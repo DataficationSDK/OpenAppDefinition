@@ -88,7 +88,7 @@ export class LocalSession implements ViewSession {
     };
     for (const [name, model] of Object.entries(coreModels())) this.models.set(name, model);
     for (const [name, model] of Object.entries(options.models ?? {})) if (isObject(model)) this.models.set(name, model as ControlModel);
-    this.support = new SupportDecider(app, options.controls);
+    this.support = new SupportDecider(options.controls);
     this.mode = typeof options.mode === 'string' && MODE.test(options.mode) ? options.mode : null;
     this.design = new DesignContext(app.linked, options.registry, this.mode);
     this.services = { acceptFiles: (files) => this.acceptFiles(files) };

@@ -104,7 +104,43 @@ test('an expression error in one prop is contained: the prop is left out, the ot
   assert.equal(s.props['label'], 'Total');
   assert.equal(s.props['format'], 'currency');
   assert.ok(!('value' in s.props));
-  assert.ok(session.current().diagnostics.some((x) => x.code === 'view.expression' && x.message.includes('value')));
+  const diag = session.current().diagnostics.find((x) => x.code === 'view.expression' && x.message.includes('value'));
+  assert.ok(diag !== undefined);
+  assert.match(diag.message, /\(expression\.error: /, 'the runtime\'s error code and message are in the diagnostic');
+  assert.ok(diag.message.length < 500);
+});
+
+test('a prop that is really null is kept apart from a failure, and view bindings see env.surface as visual', async () => {
+  const d = viewDef(
+    { control: 'core:stack', children: [{ control: 'core:progress', id: 'p', props: { label: 'Loading', value: '=state.amount' } }, { control: 'core:text', id: 's', props: { value: '=`${env.surface}`' } }] },
+    { state: { amount: { type: 'number?' } } },
+  );
+  const { session } = await open(d);
+  assert.equal(find(session.current(), 'p').props['value'], null);
+  assert.ok(!session.current().diagnostics.some((x) => x.code === 'view.expression'));
+  assert.equal(find(session.current(), 's').props['value'], 'visual');
+});
+
+test('the minute change of env.now resolves a view that reads it, and gives no new revision to one that does not', async () => {
+  const reads = viewDef({ control: 'core:text', id: 'clock', props: { value: '=`${env.now}`' } });
+  const ignores = viewDef({ control: 'core:text', id: 'still', props: { value: 'Nothing about time' } });
+  const a = new ManualScheduler();
+  const withClock = await open(reads, { schedule: a.schedule });
+  const b = new ManualScheduler();
+  const withoutClock = await open(ignores, { schedule: b.schedule });
+  const firstA = withClock.session.current();
+  const firstB = withoutClock.session.current();
+  for (const { clock, app } of [withClock, withoutClock]) {
+    clock.advance(60_000);
+    await app.settled();
+  }
+  assert.ok(a.size > 0, 'the change naming env.now scheduled a resolve');
+  a.flush();
+  b.flush();
+  assert.equal(withClock.session.current().revision, firstA.revision + 1);
+  assert.notEqual(find(withClock.session.current(), 'clock').props['value'], find(firstA, 'clock').props['value']);
+  assert.equal(withoutClock.session.current().revision, firstB.revision, 'nothing changed, so no new revision');
+  assert.equal(withoutClock.session.current(), firstB);
 });
 
 test('a prop of the wrong type is left out with a diagnostic, so a painter only sees values that fit the contract', async () => {

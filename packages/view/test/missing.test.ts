@@ -74,6 +74,22 @@ test('without a controls function the session follows the app\'s resolution repo
   assert.equal(find(t, 'map').replaced?.by, 'placeholder');
 });
 
+test('an embedded part view follows the part\'s own resolution report', async () => {
+  const parent = viewDef(
+    { control: 'core:stack', children: [{ part: 'fp', view: 'panel' }] },
+    { uses: { catalogs: { core: CORE, vt: VT }, definitions: { fancy: { id: 'com.example.fancypart', version: '^1.0.0' } } }, parts: { fp: { definition: 'fancy' } } },
+  );
+  const { app, session } = await open(parent, {}, { controls: coreOnly });
+  const t = session.current();
+  const fancy = find(t, 'partFancy');
+  assert.deepEqual(fancy.part, ['fp']);
+  assert.equal(fancy.replaced?.by, 'degradeTo');
+  assert.equal(fancy.control, 'org.openappdefinition.viewtest:plain');
+  assert.equal(find(t, 'partMap').replaced?.by, 'placeholder');
+  assert.equal(code(await session.event(fancy.key, 'press', {})), 'ok');
+  assert.equal(state(app.parts['fp']!)['pressed'], 1);
+});
+
 test('a control whose visual support is degraded is drawn, and says so', async () => {
   const { session } = await open(definition);
   const fancy = find(session.current(), 'fancy');

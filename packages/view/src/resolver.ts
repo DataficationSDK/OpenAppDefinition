@@ -12,7 +12,7 @@
  */
 import { catalogTypeContext, controlContract, isRequiredField, joinPointer, parsePointer } from '@openappdefinition/core';
 import type { Catalog, ContractMatch, ControlContract, FieldMap, PropField, TypeContext, TypeRef } from '@openappdefinition/core';
-import type { App, Principal } from '@openappdefinition/runtime';
+import type { App, EvalResult, EvalScope, Principal } from '@openappdefinition/runtime';
 import { CORE_CATALOG_ID } from './core-models.ts';
 import type { DesignContext } from './design.ts';
 import { typeProblem } from './fields.ts';
@@ -114,81 +114,61 @@ const MAX_DIAGNOSTICS = 200;
 const MAX_EGRESS_PER_RESOLVE = 256;
 const MAX_KEY_TEXT = 200;
 
-/**
- * Wrappers of definition values, one per definition site for the life of the
- * definition. They are shared by every session, because the runtime caches
- * compiled values by identity and never forgets them: a wrapper made per
- * session or per call would grow that cache without bound.
- */
-const WRAPPERS = new WeakMap<object, Map<string, object>>();
+export type Evaluated = { ok: true; value: Json } | { ok: false; error: { code: string; message: string } };
 
-function wrapper(owner: object, name: string, make: () => unknown): object {
-  let m = WRAPPERS.get(owner);
-  if (m === undefined) {
-    m = new Map();
-    WRAPPERS.set(owner, m);
-  }
-  let w = m.get(name);
-  if (w === undefined) {
-    w = { v: make() };
-    m.set(name, w);
-  }
-  return w;
+const MAX_ERROR_TEXT = 300;
+
+/** The runtime's error for a failed expression, bounded in length for a diagnostic. */
+export function errorText(r: Evaluated): string {
+  if (r.ok) return '';
+  const text = `${r.error.code}: ${r.error.message}`;
+  return text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}...` : text;
 }
 
 /**
- * Evaluates definition values through the app's own evaluator. A value is
- * wrapped in `{ v: value }`: a wrapper evaluates to an object unless the
- * expression fails, so a failure is told apart from a `null` result. Only
- * definition content is ever evaluated, never anything a painter sent.
+ * Evaluates definition values through the app's own evaluator, telling a
+ * failure apart from a value that is `null`. Only definition content is
+ * ever evaluated, never anything a painter sent.
  */
 export class Evaluator {
+  private run(app: App, value: unknown, scope: EvalScope): Evaluated {
+    let r: EvalResult;
+    try {
+      r = app.tryEvaluate(value, scope);
+    } catch (e) {
+      return { ok: false, error: { code: 'expression.error', message: e instanceof Error ? e.message : String(e) } };
+    }
+    if (!isObject(r) || r.ok !== true) {
+      const error = isObject(r) && isObject(r.error) ? r.error : undefined;
+      return { ok: false, error: { code: String(error?.code ?? 'expression.error'), message: String(error?.message ?? 'the value could not be evaluated') } };
+    }
+    return { ok: true, value: toJson(r.value) };
+  }
+
   /** A dynamic value found at `owner[name]`. */
-  value(app: App, owner: object, name: string, scope: Parameters<App['evaluate']>[1]): { ok: true; value: Json } | { ok: false } {
-    return this.run(app, wrapper(owner, `value:${name}`, () => (owner as Record<string, unknown>)[name]), scope);
+  value(app: App, owner: object, name: string, scope: EvalScope): Evaluated {
+    return this.run(app, (owner as Record<string, unknown>)[name], scope);
   }
 
   /** An always-expression found at `owner[name]`. */
-  expression(app: App, owner: object, name: string, scope: Parameters<App['evaluate']>[1]): { ok: true; value: Json } | { ok: false } {
+  expression(app: App, owner: object, name: string, scope: EvalScope): Evaluated {
     const source = (owner as Record<string, unknown>)[name];
-    if (typeof source !== 'string') return { ok: false };
-    return this.run(app, wrapper(owner, `expr:${name}`, () => `=${source}`), scope);
+    if (typeof source !== 'string') return { ok: false, error: { code: 'expression.syntax', message: 'the expression is not text' } };
+    return this.run(app, `=${source}`, scope);
   }
 
   /** The whole props object of a node at once; fails when any prop fails. */
-  props(app: App, node: object, scope: Parameters<App['evaluate']>[1]): Record<string, Json> | undefined {
+  props(app: App, node: object, scope: EvalScope): Record<string, Json> | undefined {
     const props = own(node, 'props');
     if (!isObject(props)) return {};
-    let r: unknown;
-    try {
-      r = app.evaluate(props, scope);
-    } catch {
-      return undefined;
-    }
-    return isObject(r) ? (toJson(r) as Record<string, Json>) : undefined;
+    const r = this.run(app, props, scope);
+    return r.ok && isObject(r.value) ? (r.value as Record<string, Json>) : undefined;
   }
 
-  /**
-   * The current value at a state path the definition names, or `null` when
-   * it cannot be read. Evaluated as text, which the runtime caches by text.
-   */
+  /** The current value at a state path the definition names, or `null` when it cannot be read. */
   path(app: App, path: string): Json {
-    try {
-      return toJson(app.evaluate(`=${path}`));
-    } catch {
-      return null;
-    }
-  }
-
-  private run(app: App, w: object, scope: Parameters<App['evaluate']>[1]): { ok: true; value: Json } | { ok: false } {
-    let r: unknown;
-    try {
-      r = app.evaluate(w, scope);
-    } catch {
-      return { ok: false };
-    }
-    if (!isObject(r)) return { ok: false };
-    return { ok: true, value: toJson(r['v']) };
+    const r = this.run(app, `=${path}`, { surface: 'visual' });
+    return r.ok ? r.value : null;
   }
 }
 
@@ -266,8 +246,8 @@ class Run {
     this.diag({ code, message, key: inst.key, pointer: inst.pointer, ...(ctx.part.length > 0 ? { part: [...ctx.part] } : {}) });
   }
 
-  private scope(ctx: Ctx, locals: Record<string, Json>): Parameters<App['evaluate']>[1] {
-    return { locals, view: ctx.view, principal: this.in.principal };
+  private scope(ctx: Ctx, locals: Record<string, Json>): EvalScope {
+    return { locals, view: ctx.view, principal: this.in.principal, surface: 'visual' };
   }
 
   run(): ResolveOutput {
@@ -283,7 +263,7 @@ class Run {
     let title: string | null = null;
     if (Object.hasOwn(viewDef, 'title')) {
       const t = this.in.evaluator.value(app, viewDef, 'title', this.scope(ctx, {}));
-      if (!t.ok) this.diag({ code: 'view.expression', message: 'the view title could not be evaluated', pointer: joinPointer('/surfaces/visual/views', this.in.view, 'title') });
+      if (!t.ok) this.diag({ code: 'view.expression', message: `the view title could not be evaluated (${errorText(t)})`, pointer: joinPointer('/surfaces/visual/views', this.in.view, 'title') });
       else if (typeof t.value === 'string') title = t.value;
       else if (typeof t.value === 'number' || typeof t.value === 'boolean') title = String(t.value);
     }
@@ -303,7 +283,7 @@ class Run {
     if (!Object.hasOwn(inst.def, 'when')) return true;
     const r = this.in.evaluator.expression(ctx.app, inst.def, 'when', this.scope(ctx, inst.locals));
     if (!r.ok) {
-      this.at(inst, ctx, 'view.expression', 'the node\'s when could not be evaluated; the node is left out');
+      this.at(inst, ctx, 'view.expression', `the node's when could not be evaluated (${errorText(r)}); the node is left out`);
       return false;
     }
     if (typeof r.value !== 'boolean') this.at(inst, ctx, 'view.expression', 'the node\'s when is not a boolean; the node is left out');
@@ -320,7 +300,7 @@ class Run {
     const where = { key: keyBase, pointer };
     const listed = this.in.evaluator.expression(ctx.app, each, 'in', this.scope(ctx, locals));
     if (!listed.ok || !Array.isArray(listed.value)) {
-      this.at(where, ctx, 'view.each', listed.ok ? 'each.in is not a list; nothing is repeated' : 'each.in could not be evaluated; nothing is repeated');
+      this.at(where, ctx, 'view.each', listed.ok ? 'each.in is not a list; nothing is repeated' : `each.in could not be evaluated (${errorText(listed)}); nothing is repeated`);
       return [];
     }
     const as = typeof each['as'] === 'string' ? each['as'] : 'item';
@@ -449,7 +429,7 @@ class Run {
     for (const name of Object.keys(props)) {
       const r = ev.value(ctx.app, props, name, scope);
       if (r.ok) define(out, name, r.value);
-      else this.at(inst, ctx, 'view.expression', `the prop ${name} could not be evaluated; it is left out`);
+      else this.at(inst, ctx, 'view.expression', `the prop ${name} could not be evaluated (${errorText(r)}); it is left out`);
     }
     return out;
   }

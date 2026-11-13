@@ -1,0 +1,30 @@
+{
+  "oad": "0.1",
+  "id": "com.example.fancypart",
+  "version": "1.0.0",
+  "meta": { "name": "Fancy part", "description": "A part whose view uses controls a painter may lack." },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "vt": { "id": "org.openappdefinition.viewtest", "version": "^1.0.0" }
+    }
+  },
+  "state": { "pressed": { "type": "integer", "initial": 0, "description": "How many presses." } },
+  "exports": { "state": ["pressed"], "views": ["panel"] },
+  "surfaces": {
+    "visual": {
+      "start": "panel",
+      "views": {
+        "panel": {
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "vt:fancy", "id": "partFancy", "props": { "label": "Part fancy" }, "on": { "press": { "set": "state.pressed", "to": "=state.pressed + 1" } } },
+              { "control": "vt:map", "id": "partMap", "props": { "label": "Part map" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
