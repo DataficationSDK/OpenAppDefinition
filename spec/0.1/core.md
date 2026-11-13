@@ -280,7 +280,7 @@ A network request made in order to present or run the app is an outside effect e
 - A host MUST NOT make such a request unless the app holds a grant, on a capability whose contract declares the `egress` trait, whose configured origin matches the request. In the core catalog that capability is `http`, with scope `http.read`.
 - The grant's `where` and `rate` apply to such a request as they would to a read operation, with `input` being `{ "path", "query" }` of the requested address.
 - Control contracts mark props that can cause requests with `remote: true` (see `contracts.md`). Hosts and validators use the mark to find every place egress can occur.
-- A value in such a prop is a remote address when it is an absolute `http` or `https` URL. Every other value MUST be a reference the host itself issued, such as the `uri` of a file reference returned by a capability or the name of an asset bundled with the host. Loading content the host already holds is not egress and needs no grant. A value that is neither MUST NOT be loaded.
+- A value in such a prop is a remote address when it is an absolute `http` or `https` URL. Every other value MUST be a reference the host itself issued, such as the `uri` of a file reference returned by a capability or the name of an asset bundled with the host. Loading content the host already holds is not egress and needs no grant. A reference is good only for the app instance the host issued it to. A value that is neither MUST NOT be loaded.
 - The rule is enforced when content is loaded, whatever a validator reported, so an app that holds no egress grant can never cause a request. An app that shows only content the host holds requests no egress grant.
 - Following a link is a user action, not egress, provided a person activates it and the host shows the destination before leaving the app.
 - A refused request fails with `egress.denied`, and the control shows its fallback or its accessible label.
@@ -335,7 +335,7 @@ An action is a named, typed, described operation. Actions are the only entry poi
 | `input` | Field map. Default empty. |
 | `output` | Type reference of the value produced by `return`. Optional. |
 | `allow` | *Expression* guard over `input`, `state`, `user`. If present and not `true`, the invocation fails with `action.forbidden`. |
-| `confirm` | Default `false`. When `true`, the host MUST obtain confirmation from a person before running it when the caller is an agent, and SHOULD when the caller is a person. |
+| `confirm` | Default `false`. When `true`, the host MUST obtain confirmation from a person before running it when the caller is an agent, and SHOULD when the caller is a person. The host shows the person the action, its input and who is asking. An agent never confirms for itself, and a request that receives no answer is declined. A host SHOULD ask before the work starts, so that a pending answer does not hold up other work on the app. |
 | `internal` | Default `false`. When `true`, the action is callable only from steps inside this definition, including the steps of its own visual handlers. It is never a tool, an intent or an export. |
 | `steps` | Array of steps. Required. |
 
@@ -485,11 +485,12 @@ A surface exists only if its key is present. `"agent": {}` is a complete agent s
 }
 ```
 
-- **Tools.** Every non-`internal` action is a tool: its name, `description`, `input` and `output` are the tool's schema. `tools.include` or `tools.exclude` narrows the set. `describe` overrides a description for agent readers.
-- **Resources.** Every state entry that is not `sensitive` is a readable resource with its type and description. `resources.include` or `resources.exclude` narrows the set, and `include` is the only way to expose a `sensitive` entry.
-- **Events.** App events listed are observable by agents (as notifications or subscriptions, depending on the adapter).
+- **Tools.** Every non-`internal` action is a tool: its name, `description`, `input` and `output` are the tool's schema. `tools.include` or `tools.exclude` narrows the set; when both are given, `include` is applied first and `exclude` then removes from the result. `describe` overrides a description for agent readers.
+- **Resources.** Every state entry that is not `sensitive` is a readable resource with its type and description. `resources.include` or `resources.exclude` narrows the set in the same way, and `include` is the only way to expose a `sensitive` entry.
+- **Events.** App events listed are observable by agents (as notifications or subscriptions, depending on the adapter), while the agent holds access to the app. An agent learns an event's name and time. Access grants in 0.1 do not name events, so a host SHOULD withhold event payloads from agents; an agent reads what changed through the resources it has access to.
 - **Discovery.** A host MUST be able to produce, for any loaded app, a machine-readable **manifest**: the app's `id`, `version`, `meta`, instructions, tools with input and output schemas, resources with types, events, and the grants the app holds. This is how agents discover what an app can do. Adapters map the manifest onto concrete protocols (for example MCP tools and resources). An app that declares no `agent` surface exposes no tools, resources or events to agents; its manifest still carries its identity, `meta` and grants.
 - An agent invoking a tool is subject to the action's `allow` and `confirm`, and to the agent's own access to that action (section 6.1).
+- **Least privilege.** A host SHOULD show an agent only the tools and resources its access covers. A refusal MUST NOT tell an agent whether a name exists: an unknown name, an `internal` action, a name the surface does not expose and a name the agent's access does not cover are refused alike. Change notices reach an agent only for resources it may read.
 
 ### 12.2 Visual surface
 
@@ -604,12 +605,12 @@ Before running a definition, a host **resolves** it and produces a **resolution 
 - A missing optional capability leaves `capabilities.<alias>.available` as `false`. Calls to it fail with `capability.unavailable`.
 - A missing control is replaced by the node's `fallback` if present, otherwise by the control contract's declared degradation, otherwise by a host placeholder that shows the node's accessible label. The app still loads.
 - A host that lacks a whole surface simply does not serve it. The kernel is unaffected.
-- The report MUST be available to the user and to agents.
+- The report MUST be available to the user and to agents that hold access to the app. For an agent that does not hold full access, a host MAY reduce it to the name and status of each item.
 
 ## 15. Inspection, explanation and audit
 
-- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, each action, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits. The rendering is derived from structure plus `description` and `reason` text. It is deterministic, so two people looking at the same definition see the same explanation.
-- **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome), every code run, every rule firing and flow transition (with a reference to the record that caused it), and every grant issue, delegation, denial and revocation. `sensitive` values are redacted, and so is any recorded input, output or error message computed from one. The record MUST be readable by the app's user, and by agents that hold access to it.
+- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, each action, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits. The rendering is derived from structure plus `description` and `reason` text. It is deterministic, so two people looking at the same definition see the same explanation. An explanation is meant to be shown and passed on, so it MUST NOT print a value written in the definition for an entry marked `sensitive`. It describes the whole definition, so a host SHOULD give it only to principals that hold full access to the app or hold the definition itself.
+- **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome), every code run, every rule firing and flow transition (with a reference to the record that caused it), and every grant issue, delegation, denial and revocation. `sensitive` values are redacted, and so is any recorded input, output or error message computed from one. The record MUST be readable by the app's user, and by agents that hold access to it. An agent reads in full only the records of its own invocations, whose input it supplied and whose output it received. The other records it may see, which are those its invocations caused and, for an agent with full access, every record of the instance, are given in outline: what happened, when, and to which action, rule, flow or operation, without inputs, outputs or messages.
 - **Why.** From any audit record, a user MUST be able to walk the cause chain back to the principal action or trigger that started it.
 
 ## 16. Versioning, identity and history
