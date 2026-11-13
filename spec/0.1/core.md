@@ -99,7 +99,7 @@ The expression language is defined in `expressions.md`. In short: it uses a subs
 
 A **type reference** is either a string shorthand or a JSON Schema object.
 
-- Shorthand primitives: `string`, `number`, `integer`, `boolean`, `date` (ISO 8601 calendar date), `datetime` (ISO 8601 UTC timestamp), `duration` (ISO 8601 duration), `any`.
+- Shorthand primitives: `string`, `number`, `integer`, `boolean`, `date` (ISO 8601 calendar date), `datetime` (ISO 8601 timestamp with `Z` or a numeric offset; hosts produce UTC with `Z`), `duration` (ISO 8601 duration), `any`.
 - A name defined in this document's `types`: `Transaction`.
 - A type defined by a catalog, written `alias:TypeName` with an alias from `uses.catalogs`: `finance:Transaction`.
 - Suffix `[]` for a list and `?` for nullable, list first: `Transaction[]`, `string?`, `finance:Transaction[]?`. At most one of each is allowed; deeper nesting needs a named type.
@@ -133,10 +133,12 @@ Expressions read from a fixed set of root names. Which roots are present depends
 | `parts` | For each part: `{ "state": { exported entries } }`. | Wherever `state` is. |
 | `user` | The acting principal (section 6.1). | Wherever `state` is. |
 | `input` | The action's input, or the operation input in a grant's `where`. | Action guards and steps; grant `where`. |
-| `event` | The payload of the trigger or control event. | Rule `if` and `do`, flow transitions, visual handlers. |
-| `view` | The current view's input values. | Visual surface. |
-| `item`, `index` | The current element and its position. | `where` of `remove` and `patch`, collection flow transitions, and `each` when `as` is not given. |
+| `event` | The payload of the trigger or control event. | Rule `if` and `do`, flow transitions and `enter` and `exit` steps, visual handlers. |
+| `view` | The current view's input values, by field name (`view.requestId`). | Visual surface. |
+| `item`, `index` | The current element and its position. | `where` of `remove` and `patch`, the steps of a collection flow, and `each` (`item` only when `as` is not given). |
 | `error` | `{ "code", "message" }` of the failed step. | `onError` steps. |
+
+A grant's `where` is the exception to the table: it sees only `input` and `env`, so a permission never depends on app state the app itself can change.
 
 Local names bound by `as` (on `call`, `run`, `code` and `each` steps, and on a node's `each`) join the scope for the steps that follow or the nodes inside. A local name MUST NOT be any root name in this table. Variables bound by list macros inside an expression are separate and MAY reuse any name (see `expressions.md`).
 
@@ -163,7 +165,7 @@ Local names bound by `as` (on `call`, `run`, `code` and `each` steps, and on a n
     "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" }
   },
   "definitions": {
-    "budgetApp": { "id": "com.example.budget", "version": "^1.2.0", "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU" }
+    "budgetApp": { "id": "com.example.budget", "version": "^1.2.0", "digest": "sha256-RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o" }
   },
   "design": { "id": "com.example.brand", "version": "^2.0.0" }
 }
@@ -243,7 +245,7 @@ A request that names `code` MAY set only `reason`, `rate`, `duration` and `requi
 
 Enforcement rules:
 
-1. A host MUST refuse a capability operation unless an issued, unexpired, unrevoked grant held by the app covers the operation's scope, satisfies `where`, and is within `rate`.
+1. A host MUST refuse a capability operation unless an issued, unexpired, unrevoked grant held by the app covers the operation's scope, satisfies `where`, and is within `rate`. Likewise a host MUST NOT deliver a capability event to the app unless such a grant covers the event's scope.
 2. A host MUST refuse to run a code module without an issued grant naming it.
 3. The definition's requests are an upper bound. A host MUST NOT issue the app more than it requested.
 4. Issued grants are scoped, time-limited and revocable. Revocation takes effect before the next operation.
@@ -329,7 +331,7 @@ An action is a named, typed, described operation. Actions are the only entry poi
 | `output` | Type reference of the value produced by `return`. Optional. |
 | `allow` | *Expression* guard over `input`, `state`, `user`. If present and not `true`, the invocation fails with `action.forbidden`. |
 | `confirm` | Default `false`. When `true`, the host MUST obtain confirmation from a person before running it when the caller is an agent, and SHOULD when the caller is a person. |
-| `internal` | Default `false`. When `true`, the action is callable only from steps inside this definition, never from a surface or a parent. |
+| `internal` | Default `false`. When `true`, the action is callable only from steps inside this definition, including the steps of its own visual handlers. It is never a tool, an intent or an export. |
 | `steps` | Array of steps. Required. |
 
 ### 8.1 Steps
@@ -358,7 +360,7 @@ A step is an object with exactly one **kind key** from the table below, plus tha
 
 ### 8.2 Execution semantics
 
-- **Scope.** Expressions in steps see `state`, `input`, `env`, `user`, `flows`, `parts`, `capabilities`, `event` (when triggered by a rule or flow), and local names bound by `as`. Local names MUST NOT shadow these root names.
+- **Scope.** Expressions in an action's steps see `state`, `sources`, `input`, `env`, `user`, `flows`, `parts`, `capabilities` and local names bound by `as` (section 3.4). The steps of a rule, a flow or a visual handler see `event` in place of `input`. An action run from such steps receives only what the `run` step's `with` passes.
 - **Transaction.** State writes made by an action are applied atomically when the outermost action completes. Steps see their own pending writes. If the action fails, its writes are discarded. Outside effects (capability calls) that already happened are not undone; they are recorded in the audit log.
 - **Termination.** There are no unbounded loops. `each` iterates a finite list. `run` MUST NOT recurse: the static call graph of actions MUST be acyclic, which is a load-time check.
 - **Effectful functions.** `random()` and `uuid()` are available only in step expressions, never in `derive`, guards or view bindings. Time comes from `env.now`, which is fixed for the duration of an action.
@@ -580,10 +582,10 @@ The included definition declares what it offers in its own `exports`:
 - **Encapsulation.** A parent sees only what a part exports: `parts.budget.state.remaining` in expressions, `{ "run": "budget.logDeposit" }` in steps, `{ "event": "budget.goalReached" }` in rule triggers, `{ "part": "budget", "view": "summary" }` in views. Everything else is private.
 - **Inputs.** `exports.inputs` maps an input name to a stored state *path* in the part. The parent's `with` drives it reactively: the part's value follows the parent's expression, and the part can no longer write it.
 - **State.** Each part instance has its own isolated state. Nothing is shared implicitly. A definition MAY be included more than once under different part names.
-- **Capabilities.** `parts.<name>.capabilities` maps each of the part's capability aliases to one of the parent's. Contracts MUST be compatible. Unmapped part capabilities are bound by the host as if the part were standalone.
+- **Capabilities.** `parts.<name>.capabilities` maps each of the part's capability aliases to one of the parent's. Contracts MUST be compatible: the same catalog id and contract name, at the same major version. Unmapped part capabilities are bound by the host as if the part were standalone.
 - **Grants.** A part's grant requests become part of the parent's and are shown to the approver as such, attributed to the part. `parts.<name>.grants` MAY attenuate a request (an additional `where`, which is combined with the part's own by logical and, a lower `rate`, a shorter `duration`, fewer `scopes`) or decline it with `false`. A parent can never widen what a part requested, and a part can never exercise more than the parent holds.
 - **Versions.** A part is resolved by its semver range, and by `digest` when given. Two parts MAY resolve to different versions of the same definition; instances are independent.
-- **Limits.** The include graph MUST be acyclic. Hosts MUST support a depth of at least 8.
+- **Limits.** The include graph MUST be acyclic and MUST NOT be more than 8 levels deep, a depth every host supports.
 
 ## 14. Resolution and graceful degradation
 
@@ -606,7 +608,7 @@ Before running a definition, a host **resolves** it and produces a **resolution 
 - **Spec version.** `oad` is `MAJOR.MINOR`. A host that supports `0.x` MUST reject documents with a higher minor unless it declares support for it. From 1.0 on, minor versions only add; a 1.2 host runs any 1.x document, ignoring nothing silently: unknown constructs are reported as `degraded` or `missing` in the resolution report.
 - **Definition version.** Semver. Removing or renaming an export, action, action input field or agent-exposed state entry is a breaking change and requires a major bump.
 - **Digest.** The digest of a document is `sha256-` followed by the base64url (no padding) SHA-256 of its canonical JSON form (RFC 8785, JCS). Digests pin exact content in `uses.definitions`, `meta.derivedFrom`, catalogs and history.
-- **History.** A definition does not carry its own change log. History is a sidecar document (`*.oad.history.json`) of the form `{ "oadHistory": "0.1", "id", "base", "entries" }`, where `id` is the definition's id and `entries` is an ordered list of `{ "version", "at", "by": { "kind": "person" | "agent", "id" }, "intent", "patch", "digest" }`. `patch` is an RFC 6902 JSON Patch from the previous entry's document, `intent` is the request that led to the change, in the requester's words, and `digest` is the digest of the document after the patch. `base` is optional: `{ "version", "digest" }` of the document the first patch applies to. Without `base`, the first patch applies to the empty object, so the history rebuilds the definition from nothing. Applying inverse patches undoes AI edits one at a time. Keeping it beside the file keeps the definition small and lets a definition be shared without its past.
+- **History.** A definition does not carry its own change log. History is a sidecar document (`*.oad.history.json`) of the form `{ "oadHistory": "0.1", "id", "base", "entries" }`, where `id` is the definition's id and `entries` is an ordered list of `{ "version", "at", "by": { "kind": "person" | "agent", "id" }, "intent", "patch", "digest" }`. `patch` is an RFC 6902 JSON Patch from the previous entry's document, `intent` is the request that led to the change, in the requester's words, and `digest` is the digest of the document after the patch. `base` is optional: `{ "version", "digest" }` of the document the first patch applies to. Without `base`, the first patch applies to the empty object, so the history rebuilds the definition from nothing. Edits are undone one at a time by replaying the history up to the entry before; a JSON Patch alone does not carry the values it removed. Keeping it beside the file keeps the definition small and lets a definition be shared without its past.
 - **Signatures.** Detached signatures over the digest are carried in a sidecar and are specified in `contracts.md` together with catalog signing.
 
 ## 17. Errors
