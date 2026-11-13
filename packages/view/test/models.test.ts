@@ -416,7 +416,7 @@ test('canvas: pointer targets must be named shapes and keys must be listed', asy
 test('a host can register a model for another catalog\'s control; without one its slots stay empty with a diagnostic', async () => {
   const d = viewDef(
     { control: 'vt:gallery', id: 'g', props: { label: 'Pictures', items: '=state.items' }, slots: { tile: { control: 'core:text', props: { value: '=`${index}:${item}`' } } } },
-    { uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' }, vt: { id: 'org.openappdefinition.viewtest', version: '^1.0.0' } } }, state: { items: { type: 'string[]', initial: ['x', 'y'] } } },
+    { uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' }, vt: { id: 'org.openappdefinition.viewtest', version: '^1.0.0' } } }, state: { items: { type: 'string[]', initial: ['x', 'y'] } } },
   );
   const bare = await open(d);
   assert.deepEqual(find(bare.session.current(), 'g').slots, {});

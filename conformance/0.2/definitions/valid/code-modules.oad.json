@@ -1,0 +1,65 @@
+{
+  "oad": "0.2",
+  "id": "com.example.word-game",
+  "version": "2.1.0",
+  "meta": {
+    "name": "Word game",
+    "description": "Inline and external code modules, each gated by a code grant."
+  },
+  "state": {
+    "word": { "type": "string", "initial": "" },
+    "score": { "type": "integer", "initial": 0 },
+    "valid": { "type": "boolean", "initial": true }
+  },
+  "code": {
+    "scoreWord": {
+      "description": "Scores a word by letter rarity and length.",
+      "runtime": "js",
+      "input": { "word": { "type": "string" } },
+      "output": "integer",
+      "source": "export default function ({ word }) { return word.length * 2; }",
+      "limits": { "timeMs": 50, "memoryMb": 16 }
+    },
+    "checkDictionary": {
+      "description": "Checks a word against a bundled word list.",
+      "runtime": "js",
+      "input": { "word": { "type": "string" } },
+      "output": "boolean",
+      "module": {
+        "uri": "https://example.com/modules/dictionary-1.4.0.js",
+        "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+      }
+    }
+  },
+  "grants": {
+    "scoring": {
+      "code": "scoreWord",
+      "reason": "Runs a small scoring function for the game."
+    },
+    "dictionary": {
+      "code": "checkDictionary",
+      "reason": "Checks that played words are real words.",
+      "rate": { "count": 600, "per": "PT1H" },
+      "duration": "P30D",
+      "required": false
+    }
+  },
+  "actions": {
+    "play": {
+      "description": "Play a word and add its score.",
+      "input": { "word": { "type": "string", "description": "The word to play" } },
+      "steps": [
+        { "code": "checkDictionary", "with": { "word": "=input.word" }, "as": "isWord", "onError": [ { "set": "state.valid", "to": true } ] },
+        { "set": "state.valid", "to": "=isWord" },
+        {
+          "if": "isWord",
+          "then": [
+            { "code": "scoreWord", "with": { "word": "=input.word" }, "as": "points" },
+            { "set": "state.score", "to": "=state.score + points" },
+            { "set": "state.word", "to": "=input.word" }
+          ]
+        }
+      ]
+    }
+  }
+}

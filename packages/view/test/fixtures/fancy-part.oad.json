@@ -1,11 +1,11 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.fancypart",
   "version": "1.0.0",
   "meta": { "name": "Fancy part", "description": "A part whose view uses controls a painter may lack." },
   "uses": {
     "catalogs": {
-      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
       "vt": { "id": "org.openappdefinition.viewtest", "version": "^1.0.0" }
     }
   },

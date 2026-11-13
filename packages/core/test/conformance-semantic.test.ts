@@ -8,7 +8,7 @@ import type { Diagnostic } from '../src/index.ts';
 import { loadRegistryFromDirectory } from '../src/node.ts';
 
 const repo = new URL('../../../', import.meta.url);
-const semantic = new URL('conformance/0.1/semantic/', repo);
+const semantic = new URL('conformance/0.2/semantic/', repo);
 
 function readJson(url: URL): unknown {
   return JSON.parse(readFileSync(url, 'utf8'));
@@ -113,7 +113,7 @@ const core = readJson(new URL('catalogs/core/core.oadcatalog.json', repo));
 const defaultDesign = readJson(new URL('catalogs/core/default.oaddesign.json', repo));
 const coreRegistry = new MemoryRegistry().add(core as never).add(defaultDesign as never);
 
-const fixtureRegistryDir = new URL('conformance/0.1/definitions/registry/', repo);
+const fixtureRegistryDir = new URL('conformance/0.2/definitions/registry/', repo);
 const fixtureRegistry = new MemoryRegistry().add(core as never).add(defaultDesign as never);
 for (const file of readdirSync(fixtureRegistryDir).filter((f) => f.endsWith('.json')).sort()) {
   fixtureRegistry.add(readJson(new URL(file, fixtureRegistryDir)) as never);
@@ -127,7 +127,7 @@ const expectedWarnings: Record<string, string[]> = {
   'rules.oad.json': ['trigger.noBackground /rules/weeklyReminder/when/every'],
 };
 
-const schemaValidDir = new URL('conformance/0.1/definitions/valid/', repo);
+const schemaValidDir = new URL('conformance/0.2/definitions/valid/', repo);
 for (const file of readdirSync(schemaValidDir).filter((f) => f.endsWith('.json')).sort()) {
   test(`definitions/valid/${file} has no semantic errors and only its deliberate warnings`, () => {
     const { ok, diagnostics } = check(readJson(new URL(file, schemaValidDir)), fixtureRegistry);
@@ -148,15 +148,15 @@ test('the default design system passes checkDesign against the core catalog', ()
 });
 
 test('schema-enforced codes are still rejected by the schema', () => {
-  const base = { oad: '0.1', id: 'com.example.x', version: '1.0.0', meta: { name: 'x', description: 'x' } };
+  const base = { oad: '0.2', id: 'com.example.x', version: '1.0.0', meta: { name: 'x', description: 'x' } };
   const samples: Record<string, [DocumentKind, unknown]> = {
     'name.reserved': ['definition', { ...base, state: { in: { type: 'string' } } }],
     'name.shadowsRoot': ['definition', { ...base, actions: { a: { description: 'x', steps: [{ each: '[]', as: 'state', do: [] }] } } }],
     'contract.egressWithoutOrigin': ['catalog', {
-      oadCatalog: '0.1', id: 'com.example.c', version: '1.0.0', meta: { name: 'x', description: 'x' },
+      oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'x', description: 'x' },
       contracts: { web: { kind: 'capability', intent: 'x', interface: { config: {}, traits: ['egress'] } } },
     }],
-    'design.missingToken': ['design', { oadDesign: '0.1', id: 'com.example.d', version: '1.0.0', meta: { name: 'x', description: 'x' }, tokens: { color: {}, space: {} } }],
+    'design.missingToken': ['design', { oadDesign: '0.2', id: 'com.example.d', version: '1.0.0', meta: { name: 'x', description: 'x' }, tokens: { color: {}, space: {} } }],
   };
   for (const [code, info] of Object.entries(DIAGNOSTIC_CODES)) {
     if (info.schemaEnforced !== true) continue;

@@ -103,7 +103,7 @@ canonical form (RFC 8785).
 
 ```sh
 oad digest app.oad.json
-oad digest app.oad.json --verify sha256-uTRCFsjnV130TkvXWzq5ngb4EgFXqIHx0Ou__W0q-jg
+oad digest app.oad.json --verify sha256-0Kww2dABHeGdyVIPBidFzO-3dWsFFBAgSCXf8_jCC7M
 ```
 
 `--verify <digest>` exits 1 when the digest differs; `--json` prints the
@@ -148,7 +148,7 @@ oad patch app.oad.json --patch edit.json --in-place \
 
 With `--history`, the change is appended to the history sidecar beside the
 output: `app.oad.json` has `app.oad.history.json` (the format is in
-`spec/0.1/core.md`, section 16). Each entry holds the version, a UTC time,
+`spec/0.2/core.md`, section 16). Each entry holds the version, a UTC time,
 who made the change, the intent, the patch and the digest of the result.
 
 - A missing history is started without a `base`. Its first entry adds the

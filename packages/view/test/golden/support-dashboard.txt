@@ -1,5 +1,5 @@
 view home "Support tickets"
-design org.openappdefinition.design.default 0.1.0
+design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - paragraph (text) "Updated 0 minutes ago. Refreshes every hour." caption
   - generic (grid) 3 columns [variant dashboard]

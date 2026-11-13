@@ -1,6 +1,6 @@
 /**
  * The semantic check of a definition: schema validation, linking, then every
- * rule in spec/0.1/validation.md. Collects all diagnostics and never throws.
+ * rule in spec/0.2/validation.md. Collects all diagnostics and never throws.
  */
 import {
   ExprSyntaxError,

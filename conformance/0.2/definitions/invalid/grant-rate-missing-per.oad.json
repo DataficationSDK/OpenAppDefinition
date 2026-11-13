@@ -1,0 +1,35 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  },
+  "capabilities": {
+    "bank": {
+      "contract": "finance:accounts",
+      "description": "Bank access."
+    }
+  },
+  "uses": {
+    "catalogs": {
+      "finance": {
+        "id": "com.example.finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "grants": {
+    "g": {
+      "capability": "bank",
+      "scopes": [
+        "transactions.read"
+      ],
+      "reason": "Read.",
+      "rate": {
+        "count": 5
+      }
+    }
+  }
+}

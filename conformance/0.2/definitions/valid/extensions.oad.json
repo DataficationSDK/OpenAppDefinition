@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.extended",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Extended",
+    "description": "Carries vendor extensions under reverse-DNS namespaces, which hosts that do not understand them ignore."
+  },
+  "state": {
+    "count": { "type": "integer", "initial": 0 }
+  },
+  "actions": {
+    "increment": {
+      "description": "Add one to the count.",
+      "steps": [ { "set": "state.count", "to": "=state.count + 1" } ]
+    }
+  },
+  "extensions": {
+    "com.vendor.analytics": {
+      "trackActions": ["increment"],
+      "sampleRate": 0.1,
+      "anything": { "nested": [1, 2, { "free": "form" }] }
+    },
+    "org.example-host.layout-hints": {
+      "preferredWidth": "narrow"
+    }
+  }
+}

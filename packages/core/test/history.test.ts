@@ -7,7 +7,7 @@ import { deepEqualJson } from '../src/patch.ts';
 
 const by = { kind: 'agent' as const, id: 'builder' };
 
-const v1 = { oad: '0.1', id: 'com.example.trip', version: '1.0.0', meta: { name: 'Trip', description: 'Saves for a trip.' } };
+const v1 = { oad: '0.2', id: 'com.example.trip', version: '1.0.0', meta: { name: 'Trip', description: 'Saves for a trip.' } };
 const v2 = { ...v1, version: '1.1.0', state: { goal: { type: 'number', initial: 5000 } } };
 const v3 = { ...v2, version: '1.2.0', state: { goal: { type: 'number', initial: 6000, description: 'Target' } } };
 
@@ -21,7 +21,7 @@ async function build(): Promise<History> {
 
 test('appendHistory records patch, digest, version, author and time', async () => {
   const h = await build();
-  assert.equal(h.oadHistory, '0.1');
+  assert.equal(h.oadHistory, '0.2');
   assert.equal(h.entries.length, 3);
   assert.deepEqual(h.entries.map((e) => e.version), ['1.0.0', '1.1.0', '1.2.0']);
   assert.equal(h.entries[0]!.at, '2026-01-01T10:00:00Z');
@@ -78,12 +78,12 @@ test('replayHistory with a base', async () => {
 });
 
 test('replayHistory never throws on malformed input', async () => {
-  for (const bad of [null, 42, 'x', {}, { oadHistory: '0.1', id: 'a.b', entries: 'no' }, { oadHistory: '0.1', id: 'a.b', entries: [null] }, { oadHistory: '0.1', id: 'a.b', entries: [{ patch: [], digest: 'sha256-x' }] }]) {
+  for (const bad of [null, 42, 'x', {}, { oadHistory: '0.2', id: 'a.b', entries: 'no' }, { oadHistory: '0.2', id: 'a.b', entries: [null] }, { oadHistory: '0.2', id: 'a.b', entries: [{ patch: [], digest: 'sha256-x' }] }]) {
     const r = await replayHistory(bad as unknown as History);
     assert.equal(r.ok, false);
     assert.ok(r.errors.length === 1);
   }
-  const r = await replayHistory({ oadHistory: '0.1', id: 'a.b', entries: [] } as History, { a: 1 });
+  const r = await replayHistory({ oadHistory: '0.2', id: 'a.b', entries: [] } as History, { a: 1 });
   assert.equal(r.errors[0]!.code, 'history.baseMismatch');
 });
 

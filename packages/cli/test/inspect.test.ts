@@ -120,7 +120,7 @@ test('a definition that fails its checks is not explained, diffed or given a man
   const t = tempDir();
   try {
     const file = join(t.dir, 'broken.oad.json');
-    writeJson(file, { oad: '0.1', id: 'com.example.broken', version: '1.0.0', meta: { name: 'Broken', description: 'Broken.' }, actions: { go: { description: 'Go.', steps: [{ set: 'state.nothing', to: 1 }] } } });
+    writeJson(file, { oad: '0.2', id: 'com.example.broken', version: '1.0.0', meta: { name: 'Broken', description: 'Broken.' }, actions: { go: { description: 'Go.', steps: [{ set: 'state.nothing', to: 1 }] } } });
     for (const argv of [['explain', file], ['manifest', file], ['diff', file, file]]) {
       const r = await run(argv);
       assert.equal(r.code, 1, argv[0]);

@@ -1,0 +1,100 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.finance",
+  "version": "1.3.0",
+  "meta": {
+    "name": "Finance",
+    "description": "Capability contracts for reading accounts and making payments.",
+    "publisher": "Example Finance Working Group",
+    "license": "Apache-2.0"
+  },
+  "types": {
+    "Transaction": {
+      "type": "object",
+      "required": ["id", "amount", "postedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "amount": { "type": "number" },
+        "memo": { "type": "string" },
+        "postedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Payment": {
+      "type": "object",
+      "properties": {
+        "to": { "type": "string" },
+        "amount": { "type": "number" },
+        "settles": { "$ref": "#/types/Transaction" }
+      }
+    }
+  },
+  "contracts": {
+    "accounts": {
+      "kind": "capability",
+      "intent": "Read a person's bank accounts and transactions.",
+      "since": "1.0.0",
+      "interface": {
+        "config": {
+          "accountKind": { "type": "string", "description": "Which kind of account to read.", "required": false }
+        },
+        "operations": {
+          "listTransactions": {
+            "description": "List transactions, newest first.",
+            "input": { "since": { "type": "date", "required": false } },
+            "output": "Transaction[]",
+            "scope": "transactions.read",
+            "effect": "read"
+          },
+          "getBalance": {
+            "description": "Read the current balance.",
+            "output": "number",
+            "scope": "balance.read",
+            "effect": "read"
+          }
+        },
+        "events": {
+          "transactionPosted": {
+            "description": "A new transaction appeared.",
+            "payload": { "transaction": { "type": "Transaction" } },
+            "scope": "transactions.read"
+          }
+        },
+        "scopes": {
+          "transactions.read": { "description": "Read your transactions.", "sensitivity": "high" },
+          "balance.read": { "description": "Read your balance.", "sensitivity": "medium" }
+        },
+        "traits": ["background", "offline"]
+      }
+    },
+    "payments": {
+      "kind": "capability",
+      "intent": "Send a payment from a person's account.",
+      "interface": {
+        "operations": {
+          "send": {
+            "description": "Send a payment.",
+            "input": {
+              "to": { "type": "string", "description": "Payee identifier." },
+              "amount": { "type": "number" },
+              "memo": { "type": "string", "default": "" }
+            },
+            "output": "Payment",
+            "scope": "payments.send",
+            "effect": "external"
+          },
+          "cancel": {
+            "description": "Cancel a pending payment.",
+            "input": { "id": { "type": "string" } },
+            "scope": "payments.send",
+            "effect": "write"
+          }
+        },
+        "scopes": {
+          "payments.send": { "description": "Send money from your account.", "sensitivity": "high" }
+        },
+        "traits": ["multiUser"]
+      },
+      "requires": [ { "contract": "accounts", "scopes": ["balance.read"] } ]
+    }
+  }
+}

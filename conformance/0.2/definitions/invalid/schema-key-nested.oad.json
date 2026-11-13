@@ -1,0 +1,10 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule.",
+    "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json"
+  }
+}

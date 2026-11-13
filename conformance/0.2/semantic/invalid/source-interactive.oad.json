@@ -1,0 +1,43 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A state source calls an interactive operation."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "reason": "Read items."
+    }
+  },
+  "state": {
+    "picked": {
+      "type": "t:Item?",
+      "source": {
+        "call": "store.pick"
+      }
+    }
+  }
+}

@@ -8,7 +8,7 @@ import { linkDefinition, readDefinition, repo } from './load.ts';
 
 type Def = Record<string, any>;
 
-const kitchenSink = join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json');
+const kitchenSink = join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json');
 const tripSavings = join(repo, 'examples/trip-savings/trip-savings.oad.json');
 const tripPlanner = join(repo, 'examples/trip-planner/trip-planner.oad.json');
 

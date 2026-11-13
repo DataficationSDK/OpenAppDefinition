@@ -31,11 +31,11 @@ export function testRegistry(extra: unknown[] = []): MemoryRegistry {
   return reg;
 }
 
-export const CORE = { id: 'org.openappdefinition.core', version: '^0.1.0' };
+export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 
 export function def(body: Record<string, unknown>, id = 'com.example.test'): Definition {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id,
     version: '1.0.0',
     meta: { name: 'Test', description: 'A test app.' },
@@ -61,7 +61,7 @@ export class FakeProvider implements CapabilityProvider {
   handlers: Record<string, Handler>;
   readonly calls: { op: string; input: Record<string, unknown> }[] = [];
 
-  constructor(id: string, contract: string, handlers: Record<string, Handler> = {}, version = '0.1.0') {
+  constructor(id: string, contract: string, handlers: Record<string, Handler> = {}, version = '0.2.0') {
     this.id = id;
     this.contract = contract;
     this.version = version;

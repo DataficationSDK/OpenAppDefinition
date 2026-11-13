@@ -1,0 +1,24 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  },
+  "state": {
+    "n": {
+      "type": "integer",
+      "initial": 0
+    },
+    "items": {
+      "type": "string[]",
+      "initial": []
+    }
+  },
+  "actions": {
+    "go": {
+      "steps": []
+    }
+  }
+}

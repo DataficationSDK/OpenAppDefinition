@@ -1,6 +1,6 @@
 {
   "name": "@openappdefinition/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
@@ -14,13 +14,13 @@
     "shoot": "node scripts/shoot.ts"
   },
   "dependencies": {
-    "@openappdefinition/core": "0.1.0",
-    "@openappdefinition/grants": "0.1.0",
-    "@openappdefinition/inspect": "0.1.0",
-    "@openappdefinition/providers": "0.1.0",
-    "@openappdefinition/runtime": "0.1.0",
-    "@openappdefinition/sandbox": "0.1.0",
-    "@openappdefinition/view": "0.1.0"
+    "@openappdefinition/core": "0.2.0",
+    "@openappdefinition/grants": "0.2.0",
+    "@openappdefinition/inspect": "0.2.0",
+    "@openappdefinition/providers": "0.2.0",
+    "@openappdefinition/runtime": "0.2.0",
+    "@openappdefinition/sandbox": "0.2.0",
+    "@openappdefinition/view": "0.2.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

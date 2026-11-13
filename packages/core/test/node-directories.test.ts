@@ -15,7 +15,7 @@ test('loadRegistryFromDirectories merges directories and reports one that cannot
   const missing = join(CORE_CATALOG_DIRECTORY, 'no-such-folder');
   const examples = join(CORE_CATALOG_DIRECTORY, '../../examples/catalogs');
   const registry = await loadRegistryFromDirectories([CORE_CATALOG_DIRECTORY, missing, examples], { onError: (file) => problems.push(file) });
-  assert.ok(registry.catalog('org.openappdefinition.core', '^0.1.0') !== undefined);
+  assert.ok(registry.catalog('org.openappdefinition.core', '^0.2.0') !== undefined);
   assert.ok(registry.catalog('com.example.finance', '^1.0.0') !== undefined);
   assert.deepEqual(problems, [missing]);
 });
@@ -30,7 +30,7 @@ test('dependency trees and hidden folders are not searched', async () => {
     }
     const problems: string[] = [];
     const registry = await loadRegistryFromDirectory(dir, { onError: (file) => problems.push(file) });
-    assert.ok(registry.catalog('org.openappdefinition.core', '^0.1.0') !== undefined);
+    assert.ok(registry.catalog('org.openappdefinition.core', '^0.2.0') !== undefined);
     assert.deepEqual(problems, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });

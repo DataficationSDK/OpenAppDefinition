@@ -1,7 +1,7 @@
 {
-  "oadCatalog": "0.1",
+  "oadCatalog": "0.2",
   "id": "org.openappdefinition.core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "meta": {
     "name": "OAD Core",
     "description": "Baseline controls and capabilities that every host is expected to understand: layout, content, input, action, data and freeform drawing controls, plus typed access to notifications, background timing, the network, files, device media, location, people, record collections, sharing and the clipboard.",

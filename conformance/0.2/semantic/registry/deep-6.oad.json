@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-deep-6",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Level 6 of a chain of nine included definitions."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "next": {
+        "id": "com.example.semantic-deep-7",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "inner": {
+      "definition": "next"
+    }
+  }
+}

@@ -215,7 +215,7 @@ test('capability events stop when the grant is revoked or expires, recorded once
 });
 
 test('egress: http(s) needs a matching egress grant; other values only when the host issued them', async () => {
-  const http = new FakeProvider('com.example.http', 'org.openappdefinition.core:http', {}, '0.1.0');
+  const http = new FakeProvider('com.example.http', 'org.openappdefinition.core:http', {}, '0.2.0');
   const { host } = makeHost({ providers: [http], isHostReference: (v) => v.startsWith('host-file:') });
   const app = await loadOk(
     host,

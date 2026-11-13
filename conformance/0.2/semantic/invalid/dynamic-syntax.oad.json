@@ -1,0 +1,35 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An expression inside a dynamic value does not parse."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "last": {
+      "type": "any"
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save a label.",
+      "steps": [
+        {
+          "set": "state.last",
+          "to": {
+            "label": "=`unclosed ${state.last`"
+          }
+        }
+      ]
+    }
+  }
+}

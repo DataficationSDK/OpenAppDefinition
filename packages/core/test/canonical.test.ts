@@ -70,7 +70,7 @@ test('canonicalize handles huge strings', () => {
 });
 
 test('digest matches an independent SHA-256 of the canonical text', async () => {
-  const values = [{}, [], '', null, { b: 'é€😀', a: [1.5, -0, 1e21] }, { oad: '0.1', id: 'com.example.x', version: '1.0.0', meta: { name: 'X', description: 'Y' } }];
+  const values = [{}, [], '', null, { b: 'é€😀', a: [1.5, -0, 1e21] }, { oad: '0.2', id: 'com.example.x', version: '1.0.0', meta: { name: 'X', description: 'Y' } }];
   for (const v of values) assert.equal(await digest(v), nodeDigest(canonicalize(v)));
 });
 

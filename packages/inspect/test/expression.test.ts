@@ -202,7 +202,7 @@ test('no faithful phrase falls back to the formula, clearly marked', () => {
 });
 
 function vectors(): { file: string; expr?: string; value?: unknown; syntaxError?: boolean }[] {
-  const dir = join(repo, 'conformance/0.1/expressions');
+  const dir = join(repo, 'conformance/0.2/expressions');
   const out: { file: string; expr?: string; value?: unknown; syntaxError?: boolean }[] = [];
   for (const file of readdirSync(dir).sort()) {
     if (!file.endsWith('.json')) continue;
@@ -240,7 +240,7 @@ test('every conformance vector renders without throwing', () => {
 });
 
 test('steps read as sentences', async () => {
-  const linked = await linkDefinition(readDefinition(join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json')));
+  const linked = await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json')));
   const words = (steps: unknown[], ctx: ExpressionContext = { input: 'action' }): string[] => describeSteps(steps, '/actions/x/steps', { linked, ...ctx }).map((l) => renderText(l.text));
   assert.deepEqual(words([{ set: 'state.goal', to: '=input.amount' }]), ['set goal to the amount given']);
   assert.deepEqual(words([{ set: 'state.draft', to: null }]), ['clear draft']);

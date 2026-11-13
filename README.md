@@ -13,15 +13,15 @@ A definition describes what an app does, never how a platform draws or runs it:
 
 | Path | Holds |
 | --- | --- |
-| [`spec/0.1/core.md`](spec/0.1/core.md) | The core specification. |
-| [`spec/0.1/contracts.md`](spec/0.1/contracts.md) | Catalogs, contracts, design systems, trust. |
-| `spec/0.1/schema/` | JSON Schemas. |
-| `conformance/0.1/` | Fixtures and test vectors for any implementation. |
+| [`spec/0.2/core.md`](spec/0.2/core.md) | The core specification. |
+| [`spec/0.2/contracts.md`](spec/0.2/contracts.md) | Catalogs, contracts, design systems, trust. |
+| `spec/0.2/schema/` | JSON Schemas. |
+| `conformance/0.2/` | Fixtures and test vectors for any implementation. |
 | `catalogs/` | The core catalog of controls and capabilities. |
 | `examples/` | Example definitions. |
 | `packages/` | TypeScript reference implementation. |
 
-The specification also has chapters on [expressions](spec/0.1/expressions.md) and [validation](spec/0.1/validation.md).
+The specification also has chapters on [expressions](spec/0.2/expressions.md) and [validation](spec/0.2/validation.md).
 
 ## Reference implementation
 
@@ -69,7 +69,7 @@ node packages/cli/src/bin.ts help
 
 ## Status
 
-Working draft of version 0.1. Everything may change. The reference implementation checks, explains, edits and runs definitions, for people in a browser and for agents over the Model Context Protocol, from one running instance. There is no voice host yet, and the providers are reference ones meant for trying apps out, not for production use. [`examples/FRICTION.md`](examples/FRICTION.md) lists what the example apps found missing or awkward in 0.1.
+Working draft of version 0.2. Everything may change. The reference implementation checks, explains, edits and runs definitions, for people in a browser and for agents over the Model Context Protocol, from one running instance. There is no voice host yet, and the providers are reference ones meant for trying apps out, not for production use. [`examples/FRICTION.md`](examples/FRICTION.md) lists what the example apps found missing or awkward in 0.1.
 
 ## License
 

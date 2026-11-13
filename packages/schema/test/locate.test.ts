@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { locate } from '../src/index.ts';
 import type { Located } from '../src/index.ts';
 
-const fixtures = new URL('../../../conformance/0.1/', import.meta.url);
+const fixtures = new URL('../../../conformance/0.2/', import.meta.url);
 
 function fixture(path: string): unknown {
   return JSON.parse(readFileSync(new URL(path, fixtures), 'utf8'));

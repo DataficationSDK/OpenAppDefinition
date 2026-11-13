@@ -11,7 +11,7 @@ import type { AppRef, Principal } from '@openappdefinition/runtime';
 /** The catalog every reference provider implements a contract of. */
 export const CORE_CATALOG = 'org.openappdefinition.core';
 /** The core catalog version the reference providers implement. */
-export const CORE_VERSION = '0.1.0';
+export const CORE_VERSION = '0.2.0';
 
 /** A source of fresh, unique identifiers. */
 export type IdSource = () => string;

@@ -120,7 +120,7 @@ test('lists state resources and the fixed resources, and reads them', async () =
   assert.equal(await readText(s.client, `${base}/state/remaining`), '75');
 
   const manifest = JSON.parse(await readText(s.client, `${base}/manifest`));
-  assert.equal(manifest.oadAgentManifest, '0.1');
+  assert.equal(manifest.oadAgentManifest, '0.2');
   assert.equal(manifest.id, 'com.example.savings');
   assert.deepEqual(manifest.tools.map((t: { name: string }) => t.name), SAVINGS_TOOLS);
   assert.deepEqual(manifest.resources.map((r: { name: string }) => r.name), SAVINGS_RESOURCES);

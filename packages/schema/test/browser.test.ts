@@ -43,10 +43,10 @@ test('no file under src imports a Node built-in module', () => {
   assert.deepEqual(offenders, []);
 });
 
-test('the schemas are imported as JSON modules from spec/0.1/schema', () => {
+test('the schemas are imported as JSON modules from spec/0.2/schema', () => {
   const text = readFileSync(join(srcDir, 'schemas.ts'), 'utf8');
   for (const kind of ['common', 'definition', 'catalog', 'design', 'history', 'signature']) {
-    assert.match(text, new RegExp(`from '\\.\\./\\.\\./\\.\\./spec/0\\.1/schema/${kind}\\.schema\\.json' with \\{ type: 'json' \\}`));
+    assert.match(text, new RegExp(`from '\\.\\./\\.\\./\\.\\./spec/0\\.2/schema/${kind}\\.schema\\.json' with \\{ type: 'json' \\}`));
   }
 });
 

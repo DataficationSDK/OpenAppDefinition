@@ -1,6 +1,6 @@
 {
-  "$schema": "https://openappdefinition.org/schema/0.1/catalog.schema.json",
-  "oadCatalog": "0.1",
+  "$schema": "https://openappdefinition.org/schema/0.2/catalog.schema.json",
+  "oadCatalog": "0.2",
   "id": "com.example.finance",
   "version": "1.0.0",
   "meta": {

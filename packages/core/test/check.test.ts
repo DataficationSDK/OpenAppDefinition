@@ -5,7 +5,7 @@ import { DIAGNOSTIC_CODES, MemoryRegistry, check, checkCatalog, checkDesign, exp
 import type { Catalog, Definition } from '../src/index.ts';
 
 const catalog: Catalog = {
-  oadCatalog: '0.1',
+  oadCatalog: '0.2',
   id: 'com.example.ui',
   version: '1.0.0',
   meta: { name: 'UI', description: 'Controls.' },
@@ -33,16 +33,16 @@ const catalog: Catalog = {
 const registry = new MemoryRegistry().add(catalog);
 
 function definition(extra: Partial<Definition>): Definition {
-  return { oad: '0.1', id: 'com.example.app', version: '1.0.0', meta: { name: 'App', description: 'An app.' }, uses: { catalogs: { ui: { id: 'com.example.ui', version: '^1.0.0' } } }, ...extra };
+  return { oad: '0.2', id: 'com.example.app', version: '1.0.0', meta: { name: 'App', description: 'An app.' }, uses: { catalogs: { ui: { id: 'com.example.ui', version: '^1.0.0' } } }, ...extra };
 }
 
 test('check never throws on malformed input', () => {
-  const cyclic: Record<string, unknown> = { oad: '0.1' };
+  const cyclic: Record<string, unknown> = { oad: '0.2' };
   cyclic['self'] = cyclic;
   let deep: unknown = {};
   for (let i = 0; i < 100000; i++) deep = { a: deep };
-  const getter = { oad: '0.1', get id(): string { throw new Error('boom'); } };
-  const inputs: unknown[] = [null, undefined, 42, 'text', [], [1, 2], cyclic, deep, getter, { oad: 1 }, Object.create(null), { oad: '0.1', state: 'nope' }];
+  const getter = { oad: '0.2', get id(): string { throw new Error('boom'); } };
+  const inputs: unknown[] = [null, undefined, 42, 'text', [], [1, 2], cyclic, deep, getter, { oad: 1 }, Object.create(null), { oad: '0.2', state: 'nope' }];
   for (const input of inputs) {
     const result = check(input, registry);
     assert.equal(result.ok, false);
@@ -59,7 +59,7 @@ test('check never throws on malformed input', () => {
 
 test('check is not fooled by prototype-named keys and does not pollute prototypes', () => {
   const doc = JSON.parse(`{
-    "oad": "0.1", "id": "com.example.app", "version": "1.0.0",
+    "oad": "0.2", "id": "com.example.app", "version": "1.0.0",
     "meta": { "name": "App", "description": "An app." },
     "state": { "__proto__": { "type": "string" }, "constructor": { "type": "number", "initial": 1 }, "toString": { "type": "number", "derive": "state.constructor + state.hasOwnProperty" } },
     "actions": { "__proto__": { "description": "x", "steps": [ { "run": "constructor" } ] } }
@@ -188,8 +188,8 @@ test('staticValue unescapes literals and refuses expressions', () => {
   assert.deepEqual(JSON.stringify(staticValue(JSON.parse('{"__proto__": "=="}'))!.value), '{"__proto__":"="}');
 });
 
-test('spec/0.1/validation.md lists exactly the diagnostic codes, with their severities', () => {
-  const text = readFileSync(new URL('../../../spec/0.1/validation.md', import.meta.url), 'utf8');
+test('spec/0.2/validation.md lists exactly the diagnostic codes, with their severities', () => {
+  const text = readFileSync(new URL('../../../spec/0.2/validation.md', import.meta.url), 'utf8');
   const rows = [...text.matchAll(/^\| `([a-z][A-Za-z]*\.[a-z][A-Za-z]*)` \| (error|warning) \| (.+) \|$/gm)];
   const documented = new Map(rows.map((m) => [m[1]!, { severity: m[2]!, rule: m[3]! }]));
   assert.deepEqual([...documented.keys()].sort(), Object.keys(DIAGNOSTIC_CODES).sort());

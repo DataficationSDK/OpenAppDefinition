@@ -1,6 +1,6 @@
 {
-  "$schema": "https://openappdefinition.org/schema/0.1/catalog.schema.json",
-  "oadCatalog": "0.1",
+  "$schema": "https://openappdefinition.org/schema/0.2/catalog.schema.json",
+  "oadCatalog": "0.2",
   "id": "com.example.premium-charts",
   "version": "1.2.0",
   "meta": {
@@ -128,7 +128,7 @@
       "conformance": [
         {
           "suite": "Open App Definition control conformance",
-          "version": "0.1.0",
+          "version": "0.2.0",
           "result": "partial",
           "report": "https://charts.example.com/conformance/1.2.0/report.json"
         }

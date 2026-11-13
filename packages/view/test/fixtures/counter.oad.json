@@ -1,9 +1,9 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.counter",
   "version": "1.0.0",
   "meta": { "name": "Counter", "description": "Counts presses." },
-  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } },
   "state": {
     "count": { "type": "integer", "initial": 0, "description": "How many presses." },
     "note": { "type": "string?", "description": "A note." }

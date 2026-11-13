@@ -27,11 +27,11 @@ export function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-export const CORE = { id: 'org.openappdefinition.core', version: '^0.1.0' };
+export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 
 /** A small part with one exported action and one exported entry. */
 export const PIGGY: Record<string, unknown> = {
-  oad: '0.1',
+  oad: '0.2',
   id: 'com.example.piggy',
   version: '1.0.0',
   meta: { name: 'Piggy', description: 'Counts coins.' },
@@ -64,7 +64,7 @@ export function savings(agent: Record<string, unknown> | null = {}): Definition 
     };
   }
   return {
-    oad: '0.1',
+    oad: '0.2',
     id: 'com.example.savings',
     version: '1.2.0',
     meta: { name: 'Savings', description: 'Tracks money set aside.' },
@@ -187,7 +187,7 @@ export interface Sent {
 export function makeHost(config: Partial<HostConfig> = {}): TestHost & { notifications: Sent[] } {
   const clock = new ManualClock('2026-03-02T09:00:00Z');
   const notifications: Sent[] = [];
-  const notify = new FakeProvider('test.notify', 'org.openappdefinition.core:notify', { send: (i) => (notifications.push({ title: i['title'], body: i['body'] }), `n${notifications.length}`), sendTo: () => 'n0' }, '0.1.0');
+  const notify = new FakeProvider('test.notify', 'org.openappdefinition.core:notify', { send: (i) => (notifications.push({ title: i['title'], body: i['body'] }), `n${notifications.length}`), sendTo: () => 'n0' }, '0.2.0');
   const host = new Host({ registry: registry(), approver: approveAll, random: new SeededRandom(7), storage: new MemoryStorage(), providers: [notify], ...config, clock });
   return { host, clock, notifications };
 }

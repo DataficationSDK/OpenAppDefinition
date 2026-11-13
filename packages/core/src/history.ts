@@ -22,7 +22,7 @@ export interface HistoryEntry {
 }
 
 export interface History {
-  oadHistory: '0.1';
+  oadHistory: '0.2';
   id: string;
   base?: { version: string; digest: string };
   entries: HistoryEntry[];
@@ -65,14 +65,14 @@ function nowUtc(): string {
 
 /** A new, empty history for the definition `id`, optionally starting from a known base document. */
 export function createHistory(id: string, base?: { version: string; digest: string }): History {
-  const h: History = { oadHistory: '0.1', id, entries: [] };
+  const h: History = { oadHistory: '0.2', id, entries: [] };
   if (base !== undefined) h.base = { version: base.version, digest: base.digest };
   return h;
 }
 
 function structureError(history: unknown): string | undefined {
   if (!isObj(history)) return 'a history must be an object';
-  if (history['oadHistory'] !== '0.1') return 'oadHistory must be "0.1"';
+  if (history['oadHistory'] !== '0.2') return 'oadHistory must be "0.2"';
   if (typeof history['id'] !== 'string') return 'id must be a string';
   const base = history['base'];
   if (base !== undefined && (!isObj(base) || typeof base['digest'] !== 'string' || typeof base['version'] !== 'string')) {

@@ -1,0 +1,15 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  },
+  "capabilities": {
+    "bank": {
+      "contract": "accounts",
+      "description": "Bank access."
+    }
+  }
+}

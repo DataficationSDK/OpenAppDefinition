@@ -1,0 +1,607 @@
+[
+  {
+    "file": "missing-oad.oad.json",
+    "violates": "The required key oad is missing.",
+    "pointer": ""
+  },
+  {
+    "file": "wrong-spec-version.oad.json",
+    "violates": "oad must be \"0.2\" for this schema.",
+    "pointer": "/oad"
+  },
+  {
+    "file": "spec-version-with-patch.oad.json",
+    "violates": "oad is MAJOR.MINOR, not a full semantic version.",
+    "pointer": "/oad"
+  },
+  {
+    "file": "missing-meta.oad.json",
+    "violates": "The required key meta is missing.",
+    "pointer": ""
+  },
+  {
+    "file": "meta-missing-description.oad.json",
+    "violates": "meta.description is required.",
+    "pointer": "/meta"
+  },
+  {
+    "file": "derived-from-missing-version.oad.json",
+    "violates": "meta.derivedFrom requires id and version.",
+    "pointer": "/meta/derivedFrom"
+  },
+  {
+    "file": "id-single-segment.oad.json",
+    "violates": "id must have at least two reverse-DNS segments.",
+    "pointer": "/id"
+  },
+  {
+    "file": "id-uppercase.oad.json",
+    "violates": "id must be lowercase.",
+    "pointer": "/id"
+  },
+  {
+    "file": "version-not-semver.oad.json",
+    "violates": "version must be a full semantic version.",
+    "pointer": "/version"
+  },
+  {
+    "file": "unknown-top-level-key.oad.json",
+    "violates": "Unknown top-level keys are an error outside extensions.",
+    "pointer": "/settings"
+  },
+  {
+    "file": "extension-namespace-not-reverse-dns.oad.json",
+    "violates": "Extension keys must be reverse-DNS namespaces.",
+    "pointer": "/extensions/analytics"
+  },
+  {
+    "file": "uses-catalog-bad-range.oad.json",
+    "violates": "A catalog reference version must be a semver range.",
+    "pointer": "/uses/catalogs/core/version"
+  },
+  {
+    "file": "uses-definition-bad-digest.oad.json",
+    "violates": "A digest must be sha256- followed by 43 base64url characters.",
+    "pointer": "/uses/definitions/budget/digest"
+  },
+  {
+    "file": "state-name-uppercase.oad.json",
+    "violates": "State names must match ^[a-z][a-zA-Z0-9]*$.",
+    "pointer": "/state/Goal"
+  },
+  {
+    "file": "type-name-lowercase.oad.json",
+    "violates": "Type names must match ^[A-Z][a-zA-Z0-9]*$.",
+    "pointer": "/types/transaction"
+  },
+  {
+    "file": "type-shorthand-generic.oad.json",
+    "violates": "A type shorthand is a primitive or type name with optional [] and ?.",
+    "pointer": "/state/tags/type"
+  },
+  {
+    "file": "type-shorthand-nullable-before-list.oad.json",
+    "violates": "In a type shorthand the list suffix comes before the nullable suffix.",
+    "pointer": "/state/tags/type"
+  },
+  {
+    "file": "type-schema-unsupported-keyword.oad.json",
+    "violates": "Type schemas are restricted; anyOf is not an allowed keyword.",
+    "pointer": "/types/Shape/anyOf"
+  },
+  {
+    "file": "type-schema-ref-outside-types.oad.json",
+    "violates": "$ref in a type schema must have the form #/types/Name.",
+    "pointer": "/types/Order/properties/total/$ref"
+  },
+  {
+    "file": "state-missing-type.oad.json",
+    "violates": "Every state entry requires type.",
+    "pointer": "/state/goal"
+  },
+  {
+    "file": "state-initial-and-derive.oad.json",
+    "violates": "A state entry may have at most one of initial, derive and source.",
+    "pointer": "/state/total"
+  },
+  {
+    "file": "state-derive-and-source.oad.json",
+    "violates": "A state entry may have at most one of initial, derive and source.",
+    "pointer": "/state/total"
+  },
+  {
+    "file": "state-unknown-scope.oad.json",
+    "violates": "scope must be session, device, user or shared.",
+    "pointer": "/state/goal/scope"
+  },
+  {
+    "file": "state-conflict-with-session-scope.oad.json",
+    "violates": "conflict applies only to user and shared scope.",
+    "pointer": "/state/draft/conflict"
+  },
+  {
+    "file": "state-key-without-merge.oad.json",
+    "violates": "key names the element key for list merges, so conflict must be merge.",
+    "pointer": "/state/items"
+  },
+  {
+    "file": "sourced-state-with-scope.oad.json",
+    "violates": "scope applies only to stored state.",
+    "pointer": "/state/balance/scope"
+  },
+  {
+    "file": "refresh-on-unknown-occasion.oad.json",
+    "violates": "refresh.on entries are open, change or alias.event.",
+    "pointer": "/state/balance/source/refresh/on/0"
+  },
+  {
+    "file": "derive-with-leading-equals.oad.json",
+    "violates": "derive is always an expression and is written without a leading =.",
+    "pointer": "/state/total/derive"
+  },
+  {
+    "file": "action-missing-description.oad.json",
+    "violates": "Actions require description.",
+    "pointer": "/actions/go"
+  },
+  {
+    "file": "action-missing-steps.oad.json",
+    "violates": "Actions require steps.",
+    "pointer": "/actions/go"
+  },
+  {
+    "file": "action-unknown-field.oad.json",
+    "violates": "Actions have no guard field; the guard is allow.",
+    "pointer": "/actions/go/guard"
+  },
+  {
+    "file": "allow-with-leading-equals.oad.json",
+    "violates": "allow is always an expression and is written without a leading =.",
+    "pointer": "/actions/go/allow"
+  },
+  {
+    "file": "input-field-missing-type.oad.json",
+    "violates": "Field map entries require type.",
+    "pointer": "/actions/go/input/amount"
+  },
+  {
+    "file": "input-field-required-with-default.oad.json",
+    "violates": "A field with a default is not required.",
+    "pointer": "/actions/go/input/amount/required"
+  },
+  {
+    "file": "step-without-kind.oad.json",
+    "violates": "A step must have exactly one step kind key.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "step-with-two-kinds.oad.json",
+    "violates": "A step must have exactly one step kind key.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "set-step-missing-to.oad.json",
+    "violates": "A set step requires to.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "set-step-path-is-expression.oad.json",
+    "violates": "A set target is a path, written without =.",
+    "pointer": "/actions/go/steps/0/set"
+  },
+  {
+    "file": "append-step-missing-value.oad.json",
+    "violates": "An append step requires value.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "remove-step-missing-where.oad.json",
+    "violates": "A remove step requires where.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "call-step-bad-operation.oad.json",
+    "violates": "call names an operation as alias.operation.",
+    "pointer": "/actions/go/steps/0/call"
+  },
+  {
+    "file": "run-step-unknown-field.oad.json",
+    "violates": "A run step has no onSuccess field.",
+    "pointer": "/actions/go/steps/0/onSuccess"
+  },
+  {
+    "file": "on-error-on-set-step.oad.json",
+    "violates": "onError is allowed only on call, run and code steps.",
+    "pointer": "/actions/go/steps/0/onError"
+  },
+  {
+    "file": "send-step-missing-flow.oad.json",
+    "violates": "A send step requires to.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "emit-flow-event-name.oad.json",
+    "violates": "emit takes an app event name; flow: events are raised by flows.",
+    "pointer": "/actions/go/steps/0/emit"
+  },
+  {
+    "file": "if-step-missing-then.oad.json",
+    "violates": "An if step requires then.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "each-step-as-invalid-name.oad.json",
+    "violates": "each.as must be a name.",
+    "pointer": "/actions/go/steps/0/as"
+  },
+  {
+    "file": "nested-step-invalid.oad.json",
+    "violates": "Steps nested in then are validated as steps.",
+    "pointer": "/actions/go/steps/0/then/0"
+  },
+  {
+    "file": "fail-step-missing-message.oad.json",
+    "violates": "A fail step requires message.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "navigate-in-action.oad.json",
+    "violates": "navigate is only legal inside visual event handlers.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "rule-missing-description.oad.json",
+    "violates": "Rules require description.",
+    "pointer": "/rules/r"
+  },
+  {
+    "file": "rule-trigger-two-keys.oad.json",
+    "violates": "when holds exactly one trigger.",
+    "pointer": "/rules/r/when"
+  },
+  {
+    "file": "rule-trigger-empty.oad.json",
+    "violates": "when holds exactly one trigger.",
+    "pointer": "/rules/r/when"
+  },
+  {
+    "file": "rule-every-not-duration.oad.json",
+    "violates": "every takes an ISO 8601 duration.",
+    "pointer": "/rules/r/when/every"
+  },
+  {
+    "file": "rule-unknown-lifecycle.oad.json",
+    "violates": "lifecycle is install, open or close.",
+    "pointer": "/rules/r/when/lifecycle"
+  },
+  {
+    "file": "rule-event-malformed.oad.json",
+    "violates": "event is name, alias.event, part.name, action:name or flow:name.",
+    "pointer": "/rules/r/when/event"
+  },
+  {
+    "file": "rule-initial-on-changes.oad.json",
+    "violates": "initial is allowed only beside becomes.",
+    "pointer": "/rules/r/when/initial"
+  },
+  {
+    "file": "grant-capability-and-code.oad.json",
+    "violates": "A grant names exactly one of capability or code.",
+    "pointer": "/grants/g"
+  },
+  {
+    "file": "grant-neither-capability-nor-code.oad.json",
+    "violates": "A grant names exactly one of capability or code.",
+    "pointer": "/grants/g"
+  },
+  {
+    "file": "grant-empty-scopes.oad.json",
+    "violates": "A capability grant requires a non-empty scopes list.",
+    "pointer": "/grants/g/scopes"
+  },
+  {
+    "file": "grant-missing-reason.oad.json",
+    "violates": "Grants require reason.",
+    "pointer": "/grants/g"
+  },
+  {
+    "file": "code-grant-with-scopes.oad.json",
+    "violates": "scopes apply only to capability grants.",
+    "pointer": "/grants/g/scopes"
+  },
+  {
+    "file": "grant-rate-missing-per.oad.json",
+    "violates": "rate requires count and per.",
+    "pointer": "/grants/g/rate"
+  },
+  {
+    "file": "capability-missing-description.oad.json",
+    "violates": "Capabilities require description.",
+    "pointer": "/capabilities/bank"
+  },
+  {
+    "file": "capability-contract-without-alias.oad.json",
+    "violates": "contract is alias:name.",
+    "pointer": "/capabilities/bank/contract"
+  },
+  {
+    "file": "code-source-and-module.oad.json",
+    "violates": "A code module has exactly one of source or module.",
+    "pointer": "/code/m"
+  },
+  {
+    "file": "code-without-source-or-module.oad.json",
+    "violates": "A code module has exactly one of source or module.",
+    "pointer": "/code/m"
+  },
+  {
+    "file": "code-runtime-wasm.oad.json",
+    "violates": "runtime wasm is reserved and not valid in 0.2.",
+    "pointer": "/code/m/runtime"
+  },
+  {
+    "file": "code-module-missing-digest.oad.json",
+    "violates": "module requires uri and digest.",
+    "pointer": "/code/m/module"
+  },
+  {
+    "file": "flow-missing-initial.oad.json",
+    "violates": "Flows require initial.",
+    "pointer": "/flows/f"
+  },
+  {
+    "file": "flow-final-state-with-transitions.oad.json",
+    "violates": "A final state has no outgoing transitions.",
+    "pointer": "/flows/f/states/start/on"
+  },
+  {
+    "file": "flow-after-key-not-duration.oad.json",
+    "violates": "after is keyed by ISO 8601 durations.",
+    "pointer": "/flows/f/states/start/after/3 days"
+  },
+  {
+    "file": "flow-transition-missing-to.oad.json",
+    "violates": "A transition requires to.",
+    "pointer": "/flows/f/states/start/on/go"
+  },
+  {
+    "file": "flow-empty-transition-list.oad.json",
+    "violates": "A transition list must not be empty.",
+    "pointer": "/flows/f/states/start/on/go"
+  },
+  {
+    "file": "flow-over-missing-key.oad.json",
+    "violates": "over requires collection, key and field.",
+    "pointer": "/flows/f/over"
+  },
+  {
+    "file": "unknown-surface.oad.json",
+    "violates": "Surfaces are agent, visual and voice.",
+    "pointer": "/surfaces/chat"
+  },
+  {
+    "file": "agent-tools-include-and-exclude.oad.json",
+    "violates": "tools takes include or exclude, not both.",
+    "pointer": "/surfaces/agent/tools/exclude"
+  },
+  {
+    "file": "visual-missing-start.oad.json",
+    "violates": "A visual surface requires start.",
+    "pointer": "/surfaces/visual"
+  },
+  {
+    "file": "view-named-back.oad.json",
+    "violates": "back is reserved for navigation and cannot name a view.",
+    "pointer": "/surfaces/visual/views/back"
+  },
+  {
+    "file": "node-control-and-part.oad.json",
+    "violates": "A node is a control node or a part node, not both.",
+    "pointer": "/surfaces/visual/views/home/body"
+  },
+  {
+    "file": "node-control-without-alias.oad.json",
+    "violates": "control is alias:name.",
+    "pointer": "/surfaces/visual/views/home/body/control"
+  },
+  {
+    "file": "bind-target-is-expression.oad.json",
+    "violates": "bind values are paths, written without =.",
+    "pointer": "/surfaces/visual/views/home/body/bind/value"
+  },
+  {
+    "file": "node-each-missing-in.oad.json",
+    "violates": "each requires in.",
+    "pointer": "/surfaces/visual/views/home/body/each"
+  },
+  {
+    "file": "navigate-back-with-input.oad.json",
+    "violates": "navigate back takes no with.",
+    "pointer": "/surfaces/visual/views/home/body/on/press/with"
+  },
+  {
+    "file": "handler-nested-step-invalid.oad.json",
+    "violates": "Steps nested in a handler are validated as handler steps.",
+    "pointer": "/surfaces/visual/views/home/body/on/press/0/then/0"
+  },
+  {
+    "file": "part-node-with-props.oad.json",
+    "violates": "A part node has only part and view.",
+    "pointer": "/surfaces/visual/views/home/body/props"
+  },
+  {
+    "file": "slot-not-a-node.oad.json",
+    "violates": "A slot holds a node.",
+    "pointer": "/surfaces/visual/views/home/body/slots/item"
+  },
+  {
+    "file": "voice-intent-missing-examples.oad.json",
+    "violates": "Voice intents require examples.",
+    "pointer": "/surfaces/voice/intents/save"
+  },
+  {
+    "file": "part-missing-definition.oad.json",
+    "violates": "Parts require definition.",
+    "pointer": "/parts/budget"
+  },
+  {
+    "file": "part-grant-true.oad.json",
+    "violates": "A part grant is attenuated with an object or declined with false; true is not allowed.",
+    "pointer": "/parts/budget/grants/readSavings"
+  },
+  {
+    "file": "part-grant-attenuation-reason.oad.json",
+    "violates": "An attenuation may only tighten where, rate, duration and scopes.",
+    "pointer": "/parts/budget/grants/readSavings/reason"
+  },
+  {
+    "file": "exports-state-not-list.oad.json",
+    "violates": "exports.state is a list of state names.",
+    "pointer": "/exports/state"
+  },
+  {
+    "file": "exports-input-not-path.oad.json",
+    "violates": "exports.inputs maps names to paths.",
+    "pointer": "/exports/inputs/goal"
+  },
+  {
+    "file": "state-name-reserved-word.oad.json",
+    "violates": "Names must not be the reserved words true, false, null or in.",
+    "pointer": "/state/null"
+  },
+  {
+    "file": "input-field-reserved-word.oad.json",
+    "violates": "Field-map keys are names, so in is not allowed.",
+    "pointer": "/actions/go/input/in"
+  },
+  {
+    "file": "flow-state-reserved-word.oad.json",
+    "violates": "Flow state names are names, so true is not allowed.",
+    "pointer": "/flows/f/states/true"
+  },
+  {
+    "file": "each-as-root-name.oad.json",
+    "violates": "A local name bound by as must not be an expression root name such as item.",
+    "pointer": "/actions/go/steps/0/as"
+  },
+  {
+    "file": "call-as-root-name.oad.json",
+    "violates": "A local name bound by as must not be an expression root name such as state.",
+    "pointer": "/actions/go/steps/0/as"
+  },
+  {
+    "file": "schema-key-not-uri.oad.json",
+    "violates": "$schema holds a URI or relative reference, which cannot contain whitespace.",
+    "pointer": "/$schema"
+  },
+  {
+    "file": "schema-key-nested.oad.json",
+    "violates": "$schema is allowed only at the top level.",
+    "pointer": "/meta/$schema"
+  },
+  {
+    "file": "extension-value-not-object.oad.json",
+    "violates": "Extension values are objects.",
+    "pointer": "/extensions/com.vendor.flag"
+  },
+  {
+    "file": "meta-icon-empty.oad.json",
+    "violates": "meta.icon is a non-empty icon name.",
+    "pointer": "/meta/icon"
+  },
+  {
+    "file": "role-missing-description.oad.json",
+    "violates": "Roles require a description.",
+    "pointer": "/roles/manager"
+  },
+  {
+    "file": "type-oneof-single-member.oad.json",
+    "violates": "oneOf in a type schema needs at least two members.",
+    "pointer": "/types/Shape/oneOf"
+  },
+  {
+    "file": "type-oneof-member-unsupported-keyword.oad.json",
+    "violates": "oneOf members are restricted type schemas too.",
+    "pointer": "/types/Shape/oneOf/1/not"
+  },
+  {
+    "file": "type-format-unsupported.oad.json",
+    "violates": "format is limited to date, date-time, duration and uri.",
+    "pointer": "/types/Contact/properties/email/format"
+  },
+  {
+    "file": "catalog-type-lowercase-name.oad.json",
+    "violates": "A catalog type reference is alias:TypeName, with an uppercase type name.",
+    "pointer": "/state/deposits/type"
+  },
+  {
+    "file": "catalog-type-reserved-alias.oad.json",
+    "violates": "The alias in alias:TypeName is a name, so in is not allowed.",
+    "pointer": "/state/deposits/type"
+  },
+  {
+    "file": "catalog-type-suffix-order.oad.json",
+    "violates": "In a catalog type reference the list suffix comes before the nullable suffix.",
+    "pointer": "/state/deposits/type"
+  },
+  {
+    "file": "type-schema-ref-catalog-without-name.oad.json",
+    "violates": "A $ref names #/types/Name or alias:TypeName.",
+    "pointer": "/types/Order/properties/total/$ref"
+  },
+  {
+    "file": "write-target-outside-state.oad.json",
+    "violates": "Write targets start with state. followed by a stored entry name, or item.",
+    "pointer": "/actions/go/steps/0/set"
+  },
+  {
+    "file": "write-target-dollar-segment.oad.json",
+    "violates": "Path segments start with a letter or underscore, never $.",
+    "pointer": "/actions/go/steps/0/set"
+  },
+  {
+    "file": "write-target-reserved-entry.oad.json",
+    "violates": "The state entry named in a write target is a name, so null is not allowed.",
+    "pointer": "/actions/go/steps/0/append"
+  },
+  {
+    "file": "changes-trigger-not-state.oad.json",
+    "violates": "changes watches a state path.",
+    "pointer": "/rules/r/when/changes"
+  },
+  {
+    "file": "flow-over-not-state.oad.json",
+    "violates": "over.collection is a path to a stored list.",
+    "pointer": "/flows/f/over/collection"
+  },
+  {
+    "file": "bind-to-item.oad.json",
+    "violates": "bind targets are stored state paths.",
+    "pointer": "/surfaces/visual/views/home/body/bind/value"
+  },
+  {
+    "file": "exports-input-not-state.oad.json",
+    "violates": "exports.inputs maps names to stored state paths.",
+    "pointer": "/exports/inputs/goal"
+  },
+  {
+    "file": "part-node-with-each.oad.json",
+    "violates": "A part node carries only part, view, id and when.",
+    "pointer": "/surfaces/visual/views/home/body/each"
+  },
+  {
+    "file": "part-node-with-fallback.oad.json",
+    "violates": "A part node carries only part, view, id and when.",
+    "pointer": "/surfaces/visual/views/home/body/fallback"
+  },
+  {
+    "file": "part-node-when-with-equals.oad.json",
+    "violates": "when is always an expression and is written without a leading =.",
+    "pointer": "/surfaces/visual/views/home/body/when"
+  },
+  {
+    "file": "node-each-as-root-name.oad.json",
+    "violates": "The as of a node each is a local name, so index is not allowed.",
+    "pointer": "/surfaces/visual/views/home/body/each/as"
+  }
+]

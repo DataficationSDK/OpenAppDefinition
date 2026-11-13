@@ -1,6 +1,6 @@
 {
   "name": "@openappdefinition/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@openappdefinition/expr": "0.1.0",
-    "@openappdefinition/schema": "0.1.0"
+    "@openappdefinition/expr": "0.2.0",
+    "@openappdefinition/schema": "0.2.0"
   }
 }

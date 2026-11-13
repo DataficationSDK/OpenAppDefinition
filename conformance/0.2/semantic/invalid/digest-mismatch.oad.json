@@ -1,0 +1,29 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The pinned digest is not the digest of the definition the range resolves to."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.semantic-part",
+        "version": "^1.0.0",
+        "digest": "sha256-RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o"
+      }
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp"
+    }
+  }
+}

@@ -1,9 +1,9 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.purchase-approvals",
   "version": "1.0.0",
   "meta": { "name": "Purchase Approvals", "description": "Purchase requests move from draft through manager review to approval, with escalation when a manager does not answer." },
-  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } },
   "roles": {
     "requester": { "description": "Asks for purchases." },
     "manager": { "description": "Approves or rejects purchases." }

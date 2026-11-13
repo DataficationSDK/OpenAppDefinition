@@ -5,7 +5,7 @@ import { canonicalize, digest, verifyDigest } from '../src/canonical.ts';
 import { PatchError, applyPatch, deepEqualJson, diff, invertPatch } from '../src/patch.ts';
 import type { PatchOperation } from '../src/patch.ts';
 
-const conformance = new URL('../../../conformance/0.1/', import.meta.url);
+const conformance = new URL('../../../conformance/0.2/', import.meta.url);
 
 function load<T>(path: string): T[] {
   const vectors = JSON.parse(readFileSync(new URL(path, conformance), 'utf8')) as T[];

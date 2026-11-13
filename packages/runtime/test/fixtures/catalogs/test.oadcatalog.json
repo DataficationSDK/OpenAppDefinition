@@ -1,5 +1,5 @@
 {
-  "oadCatalog": "0.1",
+  "oadCatalog": "0.2",
   "id": "org.openappdefinition.test",
   "version": "1.2.0",
   "meta": { "name": "Runtime test catalog", "description": "Capabilities the runtime tests bind to fake providers." },

@@ -1,5 +1,5 @@
 {
-  "oadAgentManifest": "0.1",
+  "oadAgentManifest": "0.2",
   "id": "com.example.support-dashboard-premium",
   "version": "1.0.0",
   "meta": {
@@ -15,7 +15,7 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-bHsq5fKe7O9_v5T3Xozo8NoNy-8NCrSZP6DgNfVCVjQ"
+      "digest": "sha256-10zw1Kroqqvbt8iY_sPVtCn65jFQ6WJWy4vxP7gAGOw"
     }
   },
   "instructions": "Use findTickets to look tickets up. The counts by priority come from the 500 most recently updated open tickets; chartIsPartial says whether there are more.",

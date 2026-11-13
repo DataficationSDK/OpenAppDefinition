@@ -1,6 +1,6 @@
 {
-  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
-  "oad": "0.1",
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
   "id": "com.example.support-dashboard-premium",
   "version": "1.0.0",
   "meta": {
@@ -12,15 +12,15 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-bHsq5fKe7O9_v5T3Xozo8NoNy-8NCrSZP6DgNfVCVjQ"
+      "digest": "sha256-10zw1Kroqqvbt8iY_sPVtCn65jFQ6WJWy4vxP7gAGOw"
     }
   },
   "uses": {
     "catalogs": {
-      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
       "charts": { "id": "com.example.premium-charts", "version": "^1.2.0" }
     },
-    "design": { "id": "org.openappdefinition.design.default", "version": "^0.1.0" }
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
   },
   "types": {
     "Ticket": {

@@ -300,7 +300,7 @@ export class Kernel implements Runtime {
       currency: this.envConfig.currency === undefined ? null : this.envConfig.currency,
       online: this.envConfig.online ?? true,
       surface,
-      host: this.envConfig.host ?? { name: 'oad-reference-runtime', version: '0.1.0' },
+      host: this.envConfig.host ?? { name: 'oad-reference-runtime', version: '0.2.0' },
     });
   }
 

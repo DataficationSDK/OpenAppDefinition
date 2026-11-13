@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { schemas, validateDocument } from '../src/index.ts';
 
-const schemaDir = new URL('../../../spec/0.1/schema/', import.meta.url);
+const schemaDir = new URL('../../../spec/0.2/schema/', import.meta.url);
 const digest = 'sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU';
 
 function minimal(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id: 'com.example.test',
     version: '1.0.0',
     meta: { name: 'Test', description: 'A test definition.' },
@@ -16,11 +16,11 @@ function minimal(extra: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-test('schemas are read from spec/0.1/schema, not copied', () => {
+test('schemas are read from spec/0.2/schema, not copied', () => {
   for (const [kind, schema] of Object.entries(schemas)) {
     const file = JSON.parse(readFileSync(new URL(`${kind}.schema.json`, schemaDir), 'utf8')) as object;
     assert.deepEqual(schema, file, `${kind} schema differs from the file on disk`);
-    assert.equal((schema as { $id: string }).$id, `https://openappdefinition.org/schema/0.1/${kind}.schema.json`);
+    assert.equal((schema as { $id: string }).$id, `https://openappdefinition.org/schema/0.2/${kind}.schema.json`);
   }
 });
 
@@ -119,7 +119,7 @@ test('issues are de-duplicated and do not dump every oneOf branch', () => {
 
 test('a non-object where a node is expected gets one clear issue', () => {
   const doc = minimal({
-    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' } } },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
     surfaces: { visual: { start: 'home', views: { home: { body: 'core:text' } } } },
   });
   const { issues } = validateDocument('definition', doc);
@@ -147,8 +147,8 @@ function design(): {
   modes: Record<string, Record<string, Record<string, unknown>>>;
 } {
   return {
-    $schema: 'https://openappdefinition.org/schema/0.1/design.schema.json',
-    oadDesign: '0.1',
+    $schema: 'https://openappdefinition.org/schema/0.2/design.schema.json',
+    oadDesign: '0.2',
     id: 'com.example.brand',
     version: '2.0.0',
     meta: { name: 'Example Brand', description: 'House style.', publisher: 'Example', license: 'CC-BY-4.0' },
@@ -217,8 +217,8 @@ test('design systems: tokens, required minimum, modes and value formats', () => 
 });
 
 const history = {
-  $schema: 'https://openappdefinition.org/schema/0.1/history.schema.json',
-  oadHistory: '0.1',
+  $schema: 'https://openappdefinition.org/schema/0.2/history.schema.json',
+  oadHistory: '0.2',
   id: 'com.example.trip-savings',
   base: { version: '0.9.0', digest },
   entries: [
@@ -256,7 +256,7 @@ test('history sidecars are objects with a marker, id, optional base and entries'
   assert.deepEqual(validateDocument('history', history.entries).issues, [{ pointer: '', message: 'must be object', keyword: 'type' }]);
   const { oadHistory: _marker, ...noMarker } = history;
   assert.deepEqual(pointers(noMarker), ['']);
-  assert.deepEqual(pointers({ ...history, oadHistory: '0.2' }), ['/oadHistory']);
+  assert.deepEqual(pointers({ ...history, oadHistory: '0.3' }), ['/oadHistory']);
   const { id: _id, ...noId } = history;
   assert.deepEqual(pointers(noId), ['']);
   assert.deepEqual(pointers({ ...history, base: { version: '0.9.0' } }), ['/base']);
@@ -273,8 +273,8 @@ test('history sidecars are objects with a marker, id, optional base and entries'
 });
 
 const signature = {
-  $schema: 'https://openappdefinition.org/schema/0.1/signature.schema.json',
-  oadSignature: '0.1',
+  $schema: 'https://openappdefinition.org/schema/0.2/signature.schema.json',
+  oadSignature: '0.2',
   digest,
   signatures: [
     {
@@ -302,14 +302,14 @@ test('signature sidecars carry the oadSignature marker', () => {
 });
 
 test('$schema is allowed at the top level of every document kind, and only there', () => {
-  const uri = 'https://openappdefinition.org/schema/0.1/definition.schema.json';
+  const uri = 'https://openappdefinition.org/schema/0.2/definition.schema.json';
   assert.deepEqual(validateDocument('definition', minimal({ $schema: uri })), { valid: true, issues: [] });
   assert.deepEqual(validateDocument('definition', minimal({ $schema: '../schema/definition.schema.json' })), { valid: true, issues: [] });
   assert.deepEqual(validateDocument('definition', minimal({ $schema: 'definition schema.json' })).issues.map((i) => i.pointer), ['/$schema']);
   assert.deepEqual(validateDocument('definition', minimal({ $schema: 42 })).issues.map((i) => i.pointer), ['/$schema']);
   const nested = minimal({ meta: { name: 'Test', description: 'A test.', $schema: uri } });
   assert.deepEqual(validateDocument('definition', nested).issues.map((i) => i.pointer), ['/meta/$schema']);
-  const catalog = { $schema: uri, oadCatalog: '0.1', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' }, contracts: {} };
+  const catalog = { $schema: uri, oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' }, contracts: {} };
   assert.deepEqual(validateDocument('catalog', catalog), { valid: true, issues: [] });
   for (const kind of ['definition', 'catalog', 'design', 'history', 'signature'] as const) {
     const properties = (schemas[kind] as { properties: Record<string, unknown> }).properties;
@@ -346,7 +346,7 @@ test('paths follow the path grammar and write targets start at state or item', (
     assert.equal(set(bad), false, bad);
   }
   const bind = minimal({
-    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' } } },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
     surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:textInput', bind: { value: 'item.name' } } } } } },
   });
   assert.deepEqual(validateDocument('definition', bind).issues.map((i) => i.pointer), ['/surfaces/visual/views/home/body/bind/value']);

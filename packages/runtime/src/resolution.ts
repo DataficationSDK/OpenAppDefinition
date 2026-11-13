@@ -219,7 +219,7 @@ async function bindNode(h: HostServices, app: AppRef, node: AppNode, items: Repo
 function envForConfig(h: HostServices): Record<string, unknown> {
   const now = h.clock.now();
   const env = h.env ?? h.config.env;
-  return { now, today: now.slice(0, 10), timezone: env?.timezone ?? 'UTC', locale: env?.locale ?? 'en-US', currency: env?.currency ?? null, online: env?.online ?? true, surface: null, host: env?.host ?? { name: 'oad-reference-runtime', version: '0.1.0' } };
+  return { now, today: now.slice(0, 10), timezone: env?.timezone ?? 'UTC', locale: env?.locale ?? 'en-US', currency: env?.currency ?? null, online: env?.online ?? true, surface: null, host: env?.host ?? { name: 'oad-reference-runtime', version: '0.2.0' } };
 }
 
 async function checkCode(h: HostServices, node: AppNode, items: ReportItem[]): Promise<void> {

@@ -1,5 +1,5 @@
 /**
- * Generates the semantic conformance fixtures in conformance/0.1/semantic:
+ * Generates the semantic conformance fixtures in conformance/0.2/semantic:
  * the registry the fixtures resolve against, the valid definitions, and one
  * invalid document per rule with its manifest entry.
  *
@@ -36,7 +36,7 @@ const REQUIRED_COLORS = ['surface', 'text', 'textMuted', 'outline', 'accent', 'o
 function definition(id: string, description: string, extra: Doc = {}): Doc {
   const { uses, ...rest } = extra;
   return {
-    oad: '0.1',
+    oad: '0.2',
     id,
     version: '1.0.0',
     meta: { name: 'Semantic fixture', description },
@@ -58,7 +58,7 @@ const surfaces = { visual: { support: 'full' }, voice: { support: 'full' } };
 
 function testCatalog(): Doc {
   return {
-    oadCatalog: '0.1',
+    oadCatalog: '0.2',
     id: CATALOG_ID,
     version: '1.2.0',
     meta: { name: 'Semantic test catalog', description: 'A small catalog of controls and capabilities used by the semantic conformance fixtures.' },
@@ -205,7 +205,7 @@ function registry(): Record<string, Doc> {
   const files: Record<string, Doc> = {
     'test.oadcatalog.json': testCatalog(),
     'test.oaddesign.json': {
-      oadDesign: '0.1',
+      oadDesign: '0.2',
       id: 'com.example.semantic-design',
       version: '1.0.0',
       meta: { name: 'Semantic test design', description: 'A design system for the semantic fixtures.' },
@@ -260,7 +260,7 @@ function registry(): Record<string, Doc> {
 function valid(): Record<string, Doc> {
   return {
     'minimal.oad.json': {
-      oad: '0.1',
+      oad: '0.2',
       id: 'com.example.semantic-minimal',
       version: '1.0.0',
       meta: { name: 'Minimal', description: 'Only the four required keys, which is semantically clean.' },
@@ -914,7 +914,7 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
 
   // Catalogs
   const catalog = (description: string, contracts: Doc): Doc => ({
-    oadCatalog: '0.1',
+    oadCatalog: '0.2',
     id: 'com.example.semantic-catalog',
     version: '1.0.0',
     meta: { name: 'Semantic catalog fixture', description },
@@ -945,7 +945,7 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
 
   // Design systems, checked against the registry
   const design = (description: string, extra: Doc): Doc => ({
-    oadDesign: '0.1',
+    oadDesign: '0.2',
     id: 'com.example.semantic-design-fixture',
     version: '1.0.0',
     meta: { name: 'Design fixture', description },
@@ -972,7 +972,7 @@ function serialize(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-/** Every fixture file, keyed by its path relative to conformance/0.1/semantic. */
+/** Every fixture file, keyed by its path relative to conformance/0.2/semantic. */
 export function semanticFixtures(): Map<string, string> {
   const files = new Map<string, string>();
   for (const [name, doc] of Object.entries(registry())) files.set(`registry/${name}`, serialize(doc));
@@ -987,8 +987,8 @@ export function semanticFixtures(): Map<string, string> {
   return files;
 }
 
-/** The default output folder, conformance/0.1/semantic in this repository. */
-export const SEMANTIC_DIR = fileURLToPath(new URL('../../../conformance/0.1/semantic/', import.meta.url));
+/** The default output folder, conformance/0.2/semantic in this repository. */
+export const SEMANTIC_DIR = fileURLToPath(new URL('../../../conformance/0.2/semantic/', import.meta.url));
 
 /** Writes the fixtures, removing stale files from the folders the script owns. */
 export function writeSemanticFixtures(dir: string = SEMANTIC_DIR): number {

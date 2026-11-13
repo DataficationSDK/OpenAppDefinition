@@ -6,12 +6,12 @@
 import type { Design } from '@openappdefinition/core';
 
 export const DEFAULT_DESIGN_ID = 'org.openappdefinition.design.default';
-export const DEFAULT_DESIGN_RANGE = '^0.1.0';
+export const DEFAULT_DESIGN_RANGE = '^0.2.0';
 
 export const DEFAULT_DESIGN: Design = {
-  "oadDesign": "0.1",
+  "oadDesign": "0.2",
   "id": "org.openappdefinition.design.default",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "meta": {
     "name": "OAD Default",
     "description": "A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, a categorical palette for chart series and canvas shapes that stays distinguishable under common color vision deficiencies, and a dark mode with the same contrast guarantees.",

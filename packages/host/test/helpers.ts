@@ -24,7 +24,7 @@ export function tempDir(t: { after(fn: () => void | Promise<void>): void }): str
   return dir;
 }
 
-export const CORE = { id: 'org.openappdefinition.core', version: '^0.1.0' };
+export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 
 /**
  * A counter with a visual and an agent surface, an action that needs
@@ -33,7 +33,7 @@ export const CORE = { id: 'org.openappdefinition.core', version: '^0.1.0' };
  */
 export function counterDefinition(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id: 'com.example.hostcounter',
     version: '1.0.0',
     meta: { name: 'Counter', description: 'Counts presses.' },

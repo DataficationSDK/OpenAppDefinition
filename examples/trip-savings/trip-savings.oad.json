@@ -1,6 +1,6 @@
 {
-  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
-  "oad": "0.1",
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
   "id": "com.example.trip-savings",
   "version": "1.0.0",
   "meta": {
@@ -12,10 +12,10 @@
   },
   "uses": {
     "catalogs": {
-      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
       "finance": { "id": "com.example.finance", "version": "^1.0.0" }
     },
-    "design": { "id": "org.openappdefinition.design.default", "version": "^0.1.0" }
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
   },
   "types": {
     "CashDeposit": {

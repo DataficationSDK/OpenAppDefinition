@@ -37,7 +37,7 @@ const surfaceDef = def({
 
 /**
  * core.md section 12.1 lets `include` and `exclude` be given together, while
- * the 0.1 definition schema accepts only one of them, so a definition that
+ * the 0.2 definition schema accepts only one of them, so a definition that
  * passes its checks cannot carry both. The exclusions are therefore added to
  * the loaded definition, which the runtime reads on every call.
  */

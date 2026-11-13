@@ -1,5 +1,5 @@
 {
-  "oadDesign": "0.1",
+  "oadDesign": "0.2",
   "id": "com.example.brand",
   "version": "1.0.0",
   "meta": { "name": "Example brand", "description": "A small house style for tests." },

@@ -1,5 +1,5 @@
 view home "Trip savings"
-design org.openappdefinition.design.default 0.1.0
+design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - progressbar (progress) "Saved toward your trip" 2039.52 of 5000
   - generic (grid) 2 columns

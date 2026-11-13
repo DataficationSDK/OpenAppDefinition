@@ -1,5 +1,5 @@
 view play "Word Builder"
-design org.openappdefinition.design.default 0.1.0
+design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - application (canvas) "Word Builder board" 15 shape(s) "Ready to start." [on pointer, key]
   - generic (stack) horizontal [variant toolbar]

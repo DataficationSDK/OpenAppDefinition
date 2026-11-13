@@ -9,10 +9,10 @@ import { mentionsFileRef, placeholderSvg, replaceFileRefs } from '../src/fileref
 import type { FileRef } from '../src/index.ts';
 import { EXAMPLES, aborted, alice, appA, appB, counter, ctx, exampleRegistry, readJson, refuses, repo, ticks } from './helpers.ts';
 
-const CORE = { id: 'org.openappdefinition.core', version: '^0.1.0' };
+const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 
 const child = {
-  oad: '0.1',
+  oad: '0.2',
   id: 'com.example.child',
   version: '1.0.0',
   meta: { name: 'Child', description: 'A part.' },
@@ -24,7 +24,7 @@ const child = {
 };
 
 const parent = {
-  oad: '0.1',
+  oad: '0.2',
   id: 'com.example.parent',
   version: '1.0.0',
   meta: { name: 'Parent', description: 'Uses a part.' },

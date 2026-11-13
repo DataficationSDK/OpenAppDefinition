@@ -1,6 +1,6 @@
 /**
  * Golden files: the rendered text explanation and the agent manifest of
- * every definition under conformance/0.1/semantic/valid/ and of every
+ * every definition under conformance/0.2/semantic/valid/ and of every
  * example app that passes `check`.
  *
  * To regenerate after an intended change, run from packages/inspect:

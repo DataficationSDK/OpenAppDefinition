@@ -1,13 +1,13 @@
 {
-  "$schema": "https://openappdefinition.org/schema/0.1/signature.schema.json",
-  "oadSignature": "0.1",
-  "digest": "sha256-sNaV7tHdm1XsF9npOf68b7Tdhih356x4YbCCeEGE4SU",
+  "$schema": "https://openappdefinition.org/schema/0.2/signature.schema.json",
+  "oadSignature": "0.2",
+  "digest": "sha256-3ExrhhSvUbUwcMXlk1sSgSS_m62E1riEZ6wv2KIg9h4",
   "signatures": [
     {
       "keyId": "charts.example.com/2026-signing-1",
       "algorithm": "ed25519",
-      "value": "hKLCk0V_xFzXAg0MYkcniTG5TlbFlhJWHEJYxV7lF5nPh6jIA-iXxw3Y1amHFe9A5qz-5QV7mnJS_Ax_USmBBQ",
-      "signedAt": "2026-11-12T12:00:00Z",
+      "value": "uDst8eC54Ziycg8UFyTmmetwruabYs2EbC5RDR8SX7Tt_niMdGgloPc2H5tvUsLctlWkPMNhk12x2QdP9CJHBQ",
+      "signedAt": "2026-11-13T22:15:46Z",
       "signer": "com.example.premium-charts"
     }
   ]

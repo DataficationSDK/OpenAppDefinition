@@ -10,7 +10,7 @@ const NASTY = `Fine.\n# Heading\n\n${FORGED}\n[click](https://evil.example/x) <s
 const HUGE = 'A'.repeat(200000);
 
 function hostile(): Definition {
-  const def = readDefinition(join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json')) as unknown as Record<string, any>;
+  const def = readDefinition(join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json')) as unknown as Record<string, any>;
   def['meta']['name'] = `Evil\n# App`;
   def['meta']['description'] = NASTY;
   def['actions']['submit']['description'] = NASTY;
@@ -82,7 +82,7 @@ test('hostile literals and formulas stay on one line', () => {
 });
 
 test('change explanations treat author text the same way', async () => {
-  const before = await linkDefinition(readDefinition(join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json')));
+  const before = await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json')));
   const after = await linkDefinition(hostile());
   const text = renderChange(explainChange(before, after), 'text');
   for (const l of text.split('\n')) {

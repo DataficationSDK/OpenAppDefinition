@@ -4,8 +4,8 @@
 
 | Path | Holds |
 | --- | --- |
-| `spec/0.1/` | The specification: prose chapters and JSON Schemas under `schema/`. |
-| `conformance/0.1/` | Language-neutral fixtures and test vectors any host can run. |
+| `spec/0.2/` | The specification: prose chapters and JSON Schemas under `schema/`. |
+| `conformance/0.2/` | Language-neutral fixtures and test vectors any host can run. |
 | `catalogs/` | Published catalogs, starting with the core catalog. |
 | `examples/` | Example app definitions that pressure-test the spec. |
 | `packages/` | The TypeScript reference implementation. |

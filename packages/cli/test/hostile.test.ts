@@ -84,7 +84,7 @@ test('escape sequences in diagnostic messages and pointers never reach the termi
     const file = join(t.dir, `bad${ESC}[2J.oad.json`);
     const key = `x${ESC}]0;title${BEL}y`;
     writeJson(file, {
-      oad: '0.1', id: 'com.example.bad', version: '1.0.0', meta: { name: NASTY, description: NASTY },
+      oad: '0.2', id: 'com.example.bad', version: '1.0.0', meta: { name: NASTY, description: NASTY },
       state: { [key]: { type: 'integer', initial: 0 } },
       actions: { go: { description: NASTY, steps: [{ set: `state.${key}`, to: 1 }, { set: 'state.nope', to: `${ESC}[31m` }] } },
     });
@@ -109,7 +109,7 @@ test('a file that is not JSON, or not UTF-8, is an input problem', async () => {
   const t = tempDir();
   try {
     const file = join(t.dir, 'not.oad.json');
-    writeFileSync(file, `{ "oad": "0.1", ${ESC}[2J oops`);
+    writeFileSync(file, `{ "oad": "0.2", ${ESC}[2J oops`);
     const v = await run(['validate', file]);
     assert.equal(v.code, 1);
     assert.match(v.stdout, /error document\.invalid at \(root\): .*not JSON/);
@@ -152,7 +152,7 @@ test('a document nested deeper than the parser allows is refused', async () => {
   const t = tempDir();
   try {
     const deep = (n: number): string => `${'['.repeat(n)}${']'.repeat(n)}`;
-    const def = (n: number): string => `{"oad":"0.1","id":"com.example.deep","version":"1.0.0","meta":{"name":"D","description":"D."},"extensions":{"com.example.x":{"v":${deep(n)}}}}`;
+    const def = (n: number): string => `{"oad":"0.2","id":"com.example.deep","version":"1.0.0","meta":{"name":"D","description":"D."},"extensions":{"com.example.x":{"v":${deep(n)}}}}`;
     const file = join(t.dir, 'deep.oad.json');
     writeFileSync(file, def(100000));
     const v = await run(['validate', file]);

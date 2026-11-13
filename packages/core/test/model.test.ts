@@ -54,9 +54,9 @@ test('triggers, nodes, grants, code modules and contracts', () => {
 });
 
 test('document kinds', () => {
-  assert.ok(isDefinition({ oad: '0.1' }) && isCatalog({ oadCatalog: '0.1' }) && isDesign({ oadDesign: '0.1' }));
-  assert.equal(documentKind({ oadCatalog: '0.1' }), 'catalog');
-  assert.equal(documentKind({ oadDesign: '0.1' }), 'design');
-  assert.equal(documentKind({ oad: '0.1' }), 'definition');
+  assert.ok(isDefinition({ oad: '0.2' }) && isCatalog({ oadCatalog: '0.2' }) && isDesign({ oadDesign: '0.2' }));
+  assert.equal(documentKind({ oadCatalog: '0.2' }), 'catalog');
+  assert.equal(documentKind({ oadDesign: '0.2' }), 'design');
+  assert.equal(documentKind({ oad: '0.2' }), 'definition');
   assert.equal(documentKind([]), undefined);
 });

@@ -52,7 +52,7 @@ export function view(root: ViewNode | null, extra: Partial<ResolvedView> = {}): 
     title: 'Home',
     canGoBack: false,
     root,
-    design: { id: 'org.openappdefinition.design.default', version: '0.1.0', mode: null, tokens: { color: { surface: '#ffffff', text: '#1b1f24', accent: '#2a5bd7', category1: '#2a78d6', category2: '#eb6834' }, space: { small: 8, medium: 16, large: 32 }, type: {}, radius: {}, motion: {} } },
+    design: { id: 'org.openappdefinition.design.default', version: '0.2.0', mode: null, tokens: { color: { surface: '#ffffff', text: '#1b1f24', accent: '#2a5bd7', category1: '#2a78d6', category2: '#eb6834' }, space: { small: 8, medium: 16, large: 32 }, type: {}, radius: {}, motion: {} } },
     diagnostics: [],
     ...extra,
   };

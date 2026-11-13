@@ -132,7 +132,7 @@ export interface Assembled {
   dispose(): void;
 }
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 /** The surfaces a host serves for a definition: visual when it declares one and the host draws it, agent when an agent endpoint is offered, never voice. */
 export function servedSurfaces(source: LoadedSource, serve: { visual: boolean; agent: boolean }): Surface[] {

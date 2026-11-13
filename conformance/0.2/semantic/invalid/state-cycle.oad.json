@@ -1,0 +1,27 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Two derived entries read each other."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "a": {
+      "type": "number",
+      "derive": "state.b + 1"
+    },
+    "b": {
+      "type": "number",
+      "derive": "state.a + 1"
+    }
+  }
+}

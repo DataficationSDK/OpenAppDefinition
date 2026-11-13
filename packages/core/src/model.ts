@@ -1,5 +1,5 @@
 /**
- * Model types for every OAD 0.1 document kind. They describe documents that
+ * Model types for every OAD 0.2 document kind. They describe documents that
  * have passed schema validation; code that accepts unvalidated input takes
  * `unknown` and narrows it.
  */

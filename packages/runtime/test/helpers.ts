@@ -45,13 +45,13 @@ export function testRegistry(extra: unknown[] = []): MemoryRegistry {
   return reg;
 }
 
-export const CORE = { id: 'org.openappdefinition.core', version: '^0.1.0' };
+export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 export const TEST = { id: 'org.openappdefinition.test', version: '^1.0.0' };
 
 /** A definition with the boilerplate filled in. */
 export function def(body: Record<string, unknown>, id = 'com.example.test'): Definition {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id,
     version: '1.0.0',
     meta: { name: 'Test', description: 'A test app.' },

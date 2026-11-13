@@ -1,0 +1,37 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A timer rule has no background grant."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "ticks": {
+      "type": "integer",
+      "initial": 0
+    }
+  },
+  "rules": {
+    "tick": {
+      "description": "Count hours.",
+      "when": {
+        "every": "PT1H"
+      },
+      "do": [
+        {
+          "set": "state.ticks",
+          "to": "=state.ticks + 1"
+        }
+      ]
+    }
+  }
+}

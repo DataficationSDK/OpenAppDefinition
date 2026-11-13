@@ -1,5 +1,5 @@
 view home "Plan a trip"
-design org.openappdefinition.design.default 0.1.0
+design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - group (group) "Where are you going?" "Start with a destination and dates. Costs you add become your savings goal."
     - button (button) "Plan the trip" high emphasis [variant primary] [on press]

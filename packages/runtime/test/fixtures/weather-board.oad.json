@@ -1,9 +1,9 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.weather-board",
   "version": "1.0.0",
   "meta": { "name": "Weather Board", "description": "Shows notes about the weather and uses your location when the host can provide it." },
-  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } },
   "capabilities": {
     "location": { "contract": "core:location", "description": "Your approximate location, to label the board.", "required": false }
   },

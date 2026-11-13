@@ -1,0 +1,46 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.trip-savings",
+  "version": "1.4.0-beta.2+build.7",
+  "meta": {
+    "name": "Trip Savings",
+    "description": "Tracks progress toward a savings goal. Exercises $schema, every meta field, roles, uses, and an explicitly empty top level.",
+    "authors": ["Example Studio", "A. Contributor"],
+    "license": "Apache-2.0 OR MIT",
+    "tags": ["finance", "savings", "travel"],
+    "icon": "piggy-bank",
+    "homepage": "https://example.com/apps/trip-savings",
+    "derivedFrom": {
+      "id": "com.example.savings-goal",
+      "version": "2.0.1",
+      "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+    }
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
+      "legacy": { "id": "com.example.legacy-controls", "version": "1.x || 2.0.0 - 2.3.0" }
+    },
+    "definitions": {},
+    "design": null
+  },
+  "types": {},
+  "roles": {
+    "owner": { "description": "Can change the goal." },
+    "viewer": { "description": "Can see progress but not change it." }
+  },
+  "capabilities": {},
+  "grants": {},
+  "state": {},
+  "actions": {},
+  "rules": {},
+  "flows": {},
+  "code": {},
+  "parts": {},
+  "exports": {},
+  "surfaces": {
+    "agent": {}
+  },
+  "extensions": {}
+}

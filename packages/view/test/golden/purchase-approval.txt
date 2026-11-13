@@ -1,5 +1,5 @@
 view home "Purchase approvals"
-design org.openappdefinition.design.default 0.1.0
+design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - generic (stack) horizontal [variant row]
     - paragraph (text) "Requests over 500 USD need your manager's approval, then finance's." caption

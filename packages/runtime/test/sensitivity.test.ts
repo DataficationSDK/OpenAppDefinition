@@ -6,7 +6,7 @@ const ctx = { principal: alice, surface: null } as const;
 const PIN = 'PIN-1234';
 
 async function load() {
-  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n' }, '0.1.0');
+  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n' }, '0.2.0');
   const { host } = makeHost({ providers: [notify] });
   const app = await loadOk(
     host,

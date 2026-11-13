@@ -1,5 +1,5 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.budget",
   "version": "1.2.3",
   "meta": {
@@ -10,7 +10,7 @@
     "catalogs": {
       "core": {
         "id": "org.openappdefinition.core",
-        "version": "^0.1.0"
+        "version": "^0.2.0"
       },
       "t": {
         "id": "org.openappdefinition.test",

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repo, run, readJson, tempDir, writeJson } from './helpers.ts';
 
-const conformance = join(repo, 'conformance/0.1');
+const conformance = join(repo, 'conformance/0.2');
 
 interface FileResult {
   file: string;
@@ -77,7 +77,7 @@ test('the hint names every missing catalog, design system and definition once, a
     const file = join(t.dir, 'lonely', 'lonely.oad.json');
     const esc = String.fromCharCode(0x1b);
     writeJson(file, {
-      oad: '0.1', id: 'com.example.lonely', version: '1.0.0', meta: { name: 'Lonely', description: 'Uses things nobody has.' },
+      oad: '0.2', id: 'com.example.lonely', version: '1.0.0', meta: { name: 'Lonely', description: 'Uses things nobody has.' },
       uses: {
         catalogs: { a: { id: `com.example.missing${esc}[2J`, version: '^1.0.0' }, b: { id: 'com.example.other', version: '^1.0.0' } },
         design: { id: 'com.example.design', version: '^1.0.0' },
@@ -100,7 +100,7 @@ test('a file named on the command line gets its diagnostics, not a registry note
     const sibling = join(t.dir, 'app', 'sibling.oad.json');
     writeJson(join(t.dir, 'app', 'good.oad.json'), readJson(join(repo, 'examples/trip-savings/trip-savings.oad.json')));
     // JSON, so it is checked against a registry, but without an id it is no registry document.
-    writeFileSync(broken, '{ "oad": "0.1", "meta": { "name": "Broken" } }');
+    writeFileSync(broken, '{ "oad": "0.2", "meta": { "name": "Broken" } }');
     writeFileSync(sibling, '{ also broken');
     const r = await run(['validate', broken]);
     assert.equal(r.code, 1);
@@ -120,12 +120,12 @@ test('a file named on the command line gets its diagnostics, not a registry note
 });
 
 function fixtures(folder: string): string[] {
-  return readdirSync(join(conformance, folder)).filter((f) => f.endsWith('.json') && f !== 'manifest.json').sort().map((f) => `conformance/0.1/${folder}/${f}`);
+  return readdirSync(join(conformance, folder)).filter((f) => f.endsWith('.json') && f !== 'manifest.json').sort().map((f) => `conformance/0.2/${folder}/${f}`);
 }
 
 for (const [folder, registry] of [
-  ['semantic/valid', 'conformance/0.1/semantic/registry'],
-  ['definitions/valid', 'conformance/0.1/definitions/registry'],
+  ['semantic/valid', 'conformance/0.2/semantic/registry'],
+  ['definitions/valid', 'conformance/0.2/definitions/registry'],
   ['catalogs/valid', undefined],
 ] as const) {
   test(`every file under conformance ${folder} passes validate`, async () => {
@@ -144,11 +144,11 @@ for (const [folder, registry] of [
 test('every file under conformance semantic/invalid fails validate with the code and pointer its manifest gives', async () => {
   const manifest = readJson(join(conformance, 'semantic/invalid/manifest.json')) as { file: string; code: string; pointer: string }[];
   const files = fixtures('semantic/invalid');
-  assert.deepEqual(manifest.map((m) => `conformance/0.1/semantic/invalid/${m.file}`).sort(), files);
-  const { code, files: results } = await validateJson(files, ['--registry', 'conformance/0.1/semantic/registry']);
+  assert.deepEqual(manifest.map((m) => `conformance/0.2/semantic/invalid/${m.file}`).sort(), files);
+  const { code, files: results } = await validateJson(files, ['--registry', 'conformance/0.2/semantic/registry']);
   assert.equal(code, 1);
   for (const entry of manifest) {
-    const file = `conformance/0.1/semantic/invalid/${entry.file}`;
+    const file = `conformance/0.2/semantic/invalid/${entry.file}`;
     const r = results.get(file)!;
     const found = r.diagnostics.some((d) => d.code === entry.code && d.pointer === entry.pointer);
     assert.ok(found, `${file}: expected ${entry.code} at ${entry.pointer}, got ${JSON.stringify(r.diagnostics)}`);
@@ -156,9 +156,9 @@ test('every file under conformance semantic/invalid fails validate with the code
     if (r.errors === 0) assert.ok(r.warnings > 0, file);
     else assert.equal(r.ok, false, file);
   }
-  const warningOnly = manifest.filter((m) => results.get(`conformance/0.1/semantic/invalid/${m.file}`)!.errors === 0).map((m) => `conformance/0.1/semantic/invalid/${m.file}`);
+  const warningOnly = manifest.filter((m) => results.get(`conformance/0.2/semantic/invalid/${m.file}`)!.errors === 0).map((m) => `conformance/0.2/semantic/invalid/${m.file}`);
   if (warningOnly.length > 0) {
-    const strict = await validateJson(warningOnly, ['--strict', '--registry', 'conformance/0.1/semantic/registry']);
+    const strict = await validateJson(warningOnly, ['--strict', '--registry', 'conformance/0.2/semantic/registry']);
     assert.equal(strict.code, 1);
     for (const file of warningOnly) assert.equal(strict.files.get(file)!.ok, false, file);
   }
@@ -168,11 +168,11 @@ for (const folder of ['definitions/invalid', 'catalogs/invalid']) {
   test(`every file under conformance ${folder} fails validate, as its manifest lists`, async () => {
     const manifest = readJson(join(conformance, folder, 'manifest.json')) as { file: string; code?: string; pointer?: string }[];
     const files = fixtures(folder);
-    assert.deepEqual(manifest.map((m) => `conformance/0.1/${folder}/${m.file}`).sort(), files);
+    assert.deepEqual(manifest.map((m) => `conformance/0.2/${folder}/${m.file}`).sort(), files);
     const { code, files: results } = await validateJson(files);
     assert.equal(code, 1);
     for (const entry of manifest) {
-      const file = `conformance/0.1/${folder}/${entry.file}`;
+      const file = `conformance/0.2/${folder}/${entry.file}`;
       const r = results.get(file)!;
       assert.equal(r.ok, false, file);
       assert.ok(r.errors > 0, file);
@@ -186,7 +186,7 @@ test('diagnostics are printed sorted, each with severity, code, pointer and mess
   try {
     const file = join(t.dir, 'bad.oad.json');
     writeJson(file, {
-      oad: '0.1', id: 'com.example.bad', version: '1.0.0', meta: { name: 'Bad', description: 'Bad.' },
+      oad: '0.2', id: 'com.example.bad', version: '1.0.0', meta: { name: 'Bad', description: 'Bad.' },
       state: { n: { type: 'integer', initial: 0 } },
       actions: { b: { description: 'B.', steps: [{ set: 'state.missing', to: 1 }] }, a: { description: 'A.', steps: [{ set: 'state.other', to: 1 }] } },
     });

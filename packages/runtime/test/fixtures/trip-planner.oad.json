@@ -1,5 +1,5 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.test-trip-planner",
   "version": "1.0.0",
   "meta": {
@@ -14,7 +14,7 @@
       },
       "core": {
         "id": "org.openappdefinition.core",
-        "version": "^0.1.0"
+        "version": "^0.2.0"
       }
     },
     "definitions": {

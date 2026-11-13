@@ -1,0 +1,34 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "labelProp names a prop the control does not declare."
+  },
+  "contracts": {
+    "badge": {
+      "kind": "control",
+      "intent": "Show a status.",
+      "interface": {
+        "props": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "full"
+        }
+      },
+      "accessibility": {
+        "role": "note",
+        "labelProp": "label"
+      }
+    }
+  }
+}

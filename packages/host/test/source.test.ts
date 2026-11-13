@@ -56,7 +56,7 @@ test('a missing definition file is a host.definition error that names the path',
 test('a definition that is not JSON is a host.definition error', async (t) => {
   const dir = tempDir(t);
   const path = join(dir, 'broken.oad.json');
-  writeFileSync(path, '{ "oad": "0.1", ');
+  writeFileSync(path, '{ "oad": "0.2", ');
   const err = await loadSource({ definition: path }).catch((e: unknown) => e);
   assert.ok(err instanceof HostError);
   assert.equal(err.code, 'host.definition');

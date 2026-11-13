@@ -1,5 +1,5 @@
 {
-  "oadCatalog": "0.1",
+  "oadCatalog": "0.2",
   "id": "org.openappdefinition.viewtest",
   "version": "1.0.0",
   "meta": { "name": "View test controls", "description": "Controls used only by the view presenter's tests." },

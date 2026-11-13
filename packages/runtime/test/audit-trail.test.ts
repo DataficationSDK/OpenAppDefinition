@@ -28,7 +28,7 @@ test('a state change names the action whose step wrote it, also a nested action 
   const app = await loadOk(
     host,
     def({
-      uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' }, t: { id: 'org.openappdefinition.test', version: '^1.0.0' } }, definitions: { budgetApp: { id: 'com.example.budget', version: '^1.2.0' } } },
+      uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' }, t: { id: 'org.openappdefinition.test', version: '^1.0.0' } }, definitions: { budgetApp: { id: 'com.example.budget', version: '^1.2.0' } } },
       capabilities: { bank: { contract: 't:bank', description: 'Bank.' } },
       grants: { readBank: { capability: 'bank', scopes: ['transactions.read'], reason: 'Read.' } },
       parts: { budget: { definition: 'budgetApp', with: { goal: '=state.goal' }, capabilities: { bank: 'bank' } } },

@@ -1,9 +1,9 @@
 {
-  "oad": "0.1",
+  "oad": "0.2",
   "id": "com.example.expense-records",
   "version": "1.0.0",
   "meta": { "name": "Expense Records", "description": "Files expenses into a shared spreadsheet, within limits you approve." },
-  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } },
   "capabilities": {
     "sheet": { "contract": "core:records", "description": "The expenses spreadsheet.", "config": { "collection": "expenses" } }
   },

@@ -5,12 +5,12 @@ import type { Definition } from '@openappdefinition/core';
 import { agentManifest, withHeldGrants } from '../src/index.ts';
 import { linkDefinition, readDefinition, repo } from './load.ts';
 
-const kitchenSink = join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json');
+const kitchenSink = join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json');
 
 test('an app with no agent surface still has a manifest that exposes nothing to agents', async () => {
-  const minimal = agentManifest(await linkDefinition(readDefinition(join(repo, 'conformance/0.1/semantic/valid/minimal.oad.json'))));
+  const minimal = agentManifest(await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/minimal.oad.json'))));
   assert.deepEqual(minimal, {
-    oadAgentManifest: '0.1',
+    oadAgentManifest: '0.2',
     id: 'com.example.semantic-minimal',
     version: '1.0.0',
     meta: { name: 'Minimal', description: 'Only the four required keys, which is semantically clean.' },
@@ -20,7 +20,7 @@ test('an app with no agent surface still has a manifest that exposes nothing to 
     requests: [],
     grants: null,
   });
-  const def = readDefinition(join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json')) as unknown as Record<string, any>;
+  const def = readDefinition(join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json')) as unknown as Record<string, any>;
   delete def['surfaces']['agent'];
   const noAgent = agentManifest(await linkDefinition(def as unknown as Definition));
   assert.deepEqual([noAgent.tools, noAgent.resources, noAgent.events], [[], [], []]);

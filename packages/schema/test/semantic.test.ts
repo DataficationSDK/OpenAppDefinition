@@ -15,8 +15,8 @@ import { validateDocument } from '../src/index.ts';
 // against the published catalogs plus the fixture registry.
 
 const repo = new URL('../../../', import.meta.url);
-const validDir = new URL('conformance/0.1/definitions/valid/', repo);
-const registryDir = new URL('conformance/0.1/definitions/registry/', repo);
+const validDir = new URL('conformance/0.2/definitions/valid/', repo);
+const registryDir = new URL('conformance/0.2/definitions/registry/', repo);
 
 function readJson(url: URL): unknown {
   return JSON.parse(readFileSync(url, 'utf8'));

@@ -8,7 +8,7 @@ import { agentManifest, explain, renderExplanation } from '../src/index.ts';
 import type { Explanation, Line, Segment } from '../src/index.ts';
 import { goldenSubjects, linkDefinition, readDefinition, repo } from './load.ts';
 
-const kitchenSink = join(repo, 'conformance/0.1/semantic/valid/kitchen-sink.oad.json');
+const kitchenSink = join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json');
 const tripSavings = join(repo, 'examples/trip-savings/trip-savings.oad.json');
 
 function segments(explanation: Explanation): Segment[] {
@@ -128,7 +128,7 @@ test('markdown and text render the same structure', async () => {
 });
 
 test('a definition that is not well formed is explained as far as possible without throwing', async () => {
-  const broken = { oad: '0.1', id: 'com.example.broken', version: '1.0.0', meta: { name: 'Broken', description: 'x' }, state: { a: 5, b: { type: 'number', derive: '1 +' } }, actions: { go: { steps: 'nope' } }, rules: { r: { when: 7 } }, grants: { g: { capability: 'nothing', scopes: 'x' } } };
+  const broken = { oad: '0.2', id: 'com.example.broken', version: '1.0.0', meta: { name: 'Broken', description: 'x' }, state: { a: 5, b: { type: 'number', derive: '1 +' } }, actions: { go: { steps: 'nope' } }, rules: { r: { when: 7 } }, grants: { g: { capability: 'nothing', scopes: 'x' } } };
   const explanation = explain(await linkDefinition(broken as unknown as Definition));
   const text = renderExplanation(explanation, 'text');
   assert.match(text, /an expression that cannot be read: `1 \+`/);

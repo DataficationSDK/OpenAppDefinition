@@ -1,5 +1,5 @@
 /**
- * Runs the language-neutral vectors in conformance/0.1/expressions/.
+ * Runs the language-neutral vectors in conformance/0.2/expressions/.
  *
  * Vector shapes (each file is a JSON array):
  *   { name, expr, scope?, budget?, effects?, expect | error | syntaxError }
@@ -41,7 +41,7 @@ interface Vector {
   identifiers?: string[];
 }
 
-const dir = new URL('../../../conformance/0.1/expressions/', import.meta.url);
+const dir = new URL('../../../conformance/0.2/expressions/', import.meta.url);
 const files = readdirSync(dir)
   .filter((f) => f.endsWith('.json'))
   .sort();

@@ -20,7 +20,7 @@ import {
 import type { Catalog, Definition } from '../src/index.ts';
 
 const catalog: Catalog = {
-  oadCatalog: '0.1',
+  oadCatalog: '0.2',
   id: 'com.example.fin',
   version: '1.0.0',
   meta: { name: 'Finance', description: 'Finance types.' },
@@ -32,7 +32,7 @@ const catalog: Catalog = {
 };
 
 const definition: Definition = {
-  oad: '0.1',
+  oad: '0.2',
   id: 'com.example.typed',
   version: '1.0.0',
   meta: { name: 'Typed', description: 'Types.' },

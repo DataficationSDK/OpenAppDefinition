@@ -1,9 +1,9 @@
-import common from '../../../spec/0.1/schema/common.schema.json' with { type: 'json' };
-import definition from '../../../spec/0.1/schema/definition.schema.json' with { type: 'json' };
-import catalog from '../../../spec/0.1/schema/catalog.schema.json' with { type: 'json' };
-import design from '../../../spec/0.1/schema/design.schema.json' with { type: 'json' };
-import history from '../../../spec/0.1/schema/history.schema.json' with { type: 'json' };
-import signature from '../../../spec/0.1/schema/signature.schema.json' with { type: 'json' };
+import common from '../../../spec/0.2/schema/common.schema.json' with { type: 'json' };
+import definition from '../../../spec/0.2/schema/definition.schema.json' with { type: 'json' };
+import catalog from '../../../spec/0.2/schema/catalog.schema.json' with { type: 'json' };
+import design from '../../../spec/0.2/schema/design.schema.json' with { type: 'json' };
+import history from '../../../spec/0.2/schema/history.schema.json' with { type: 'json' };
+import signature from '../../../spec/0.2/schema/signature.schema.json' with { type: 'json' };
 
 export type DocumentKind = 'definition' | 'catalog' | 'design' | 'history' | 'signature';
 
@@ -13,8 +13,8 @@ export const documentKinds: readonly DocumentKind[] = ['definition', 'catalog', 
 export type SchemaNode = { [key: string]: unknown };
 
 /**
- * The OAD 0.1 JSON Schemas. They are imported as JSON modules from
- * spec/0.1/schema, which stays the single source, so the package needs no
+ * The OAD 0.2 JSON Schemas. They are imported as JSON modules from
+ * spec/0.2/schema, which stays the single source, so the package needs no
  * filesystem access and a bundler can include them for the browser.
  */
 export const schemas: Record<DocumentKind | 'common', object> = {

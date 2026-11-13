@@ -1,7 +1,7 @@
 /**
  * Diagnostics reported by schema validation, linking and the semantic checks.
  * Every code is listed in `DIAGNOSTIC_CODES` with its severity and the rule it
- * enforces; `spec/0.1/validation.md` states the same rules normatively.
+ * enforces; `spec/0.2/validation.md` states the same rules normatively.
  */
 
 export type Severity = 'error' | 'warning';
@@ -26,7 +26,7 @@ export interface CodeInfo {
 export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freeze({
   // Documents
   'document.invalid': { severity: 'error', applies: 'any', rule: 'The document is JSON data: plain objects, arrays, strings, finite numbers, booleans and null, nested at most 256 levels deep.' },
-  'schema.invalid': { severity: 'error', applies: 'any', rule: 'The document validates against the OAD 0.1 JSON Schema for its kind.' },
+  'schema.invalid': { severity: 'error', applies: 'any', rule: 'The document validates against the OAD 0.2 JSON Schema for its kind.' },
 
   // Names
   'name.reserved': { severity: 'error', applies: 'any', rule: 'No name is a reserved word (true, false, null, in), and no view is named back.', schemaEnforced: true },

@@ -16,7 +16,7 @@ import { CORE, HeadlessPage, nodes, raw, tempDir, writeApp } from './helpers.ts'
  */
 function watched(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id: 'com.example.watched',
     version: '1.0.0',
     meta: { name: 'Watched', description: 'Counts what happens to it.' },

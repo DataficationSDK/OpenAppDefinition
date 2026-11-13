@@ -1,0 +1,33 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A remote prop is set without a granted egress capability."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:picture",
+            "props": {
+              "source": "https://images.example.com/cat.png",
+              "alt": "A cat"
+            }
+          }
+        }
+      }
+    }
+  }
+}

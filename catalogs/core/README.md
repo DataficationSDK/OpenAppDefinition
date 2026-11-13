@@ -5,14 +5,14 @@ Baseline controls and capabilities that every host is expected to understand: la
 | | |
 | --- | --- |
 | Catalog id | `org.openappdefinition.core` |
-| Version | `0.1.0` |
-| Format | `oadCatalog` 0.1 |
+| Version | `0.2.0` |
+| Format | `oadCatalog` 0.2 |
 | License | Apache-2.0 |
 | Files | `core.oadcatalog.json` (the catalog), `default.oaddesign.json` (the default design system) |
 
 Every contract here is descriptor-only: the catalog ships no implementations, and each host supplies its own. This file is a reading aid generated from `core.oadcatalog.json`; where they differ, the JSON is authoritative.
 
-Reference a contract from a definition through a catalog alias, for example `core:button` after `"uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } }`.
+Reference a contract from a definition through a catalog alias, for example `core:button` after `"uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } }`.
 
 ## Contracts
 
@@ -1003,7 +1003,7 @@ Copy text to the clipboard, and, with a separate and more sensitive permission, 
 
 ## Default design system
 
-`default.oaddesign.json` (`org.openappdefinition.design.default`, version `0.1.0`). A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, a categorical palette for chart series and canvas shapes that stays distinguishable under common color vision deficiencies, and a dark mode with the same contrast guarantees.
+`default.oaddesign.json` (`org.openappdefinition.design.default`, version `0.2.0`). A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, a categorical palette for chart series and canvas shapes that stays distinguishable under common color vision deficiencies, and a dark mode with the same contrast guarantees.
 
 | Token group | Names |
 | --- | --- |

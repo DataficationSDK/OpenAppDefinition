@@ -22,11 +22,11 @@ const approveAll: Approver = {
 };
 
 const definition = {
-  oad: '0.1',
+  oad: '0.2',
   id: 'com.example.tickets',
   version: '1.0.0',
   meta: { name: 'Tickets', description: 'Reads tickets from a service and keeps notes.' },
-  uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' } } },
+  uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
   capabilities: {
     api: { contract: 'core:http', description: 'The ticket service.', config: { origin: 'https://api.example.com', auth: 'host' } },
     notes: { contract: 'core:records', description: 'Shared notes.', config: { collection: 'notes' } },

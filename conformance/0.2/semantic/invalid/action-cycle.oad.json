@@ -1,0 +1,35 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Two actions run each other."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "ping": {
+      "description": "Ping.",
+      "steps": [
+        {
+          "run": "pong"
+        }
+      ]
+    },
+    "pong": {
+      "description": "Pong.",
+      "steps": [
+        {
+          "run": "ping"
+        }
+      ]
+    }
+  }
+}

@@ -16,7 +16,7 @@ import { asString, entriesOf, isObject, own, setOwn, strings } from './util.ts';
 import type { Obj } from './util.ts';
 
 /** The value of the `oadAgentManifest` marker key. */
-export const MANIFEST_FORMAT = '0.1';
+export const MANIFEST_FORMAT = '0.2';
 
 export interface ManifestTool {
   /** The action's name, which is the tool's name. */

@@ -132,7 +132,7 @@ test('maxSatisfying picks the highest matching version', () => {
 
 test('isValidRange agrees with the schema pattern for semverRange', async () => {
   const { readFileSync } = await import('node:fs');
-  const common = JSON.parse(readFileSync(new URL('../../../spec/0.1/schema/common.schema.json', import.meta.url), 'utf8'));
+  const common = JSON.parse(readFileSync(new URL('../../../spec/0.2/schema/common.schema.json', import.meta.url), 'utf8'));
   const pattern = new RegExp(common.$defs.semverRange.pattern, 'u');
   const corpus = [
     '1.2.3', '^1.2.3', '~1.2', '1.x', '1.X.x', '*', 'x', '>=1.0.0 <2.0.0', '1 - 2', '1.2.3 - 2.3.4', '1.x || >=2.5.0 || 5.0.0 - 7.2.3',

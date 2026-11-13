@@ -147,7 +147,7 @@ test('lifecycle rules: install once per instance, open and close', async () => {
 });
 
 test('the audit cause chain leads from a rule-triggered capability call back to the invocation', async () => {
-  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n1' }, '0.1.0');
+  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n1' }, '0.2.0');
   const { host } = makeHost({ providers: [notify] });
   const app = await loadOk(
     host,

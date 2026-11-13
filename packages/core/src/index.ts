@@ -1,6 +1,6 @@
 /**
  * @openappdefinition/core: the model, linking, type system, semantic checks,
- * canonical form, digests, patches and history of OAD 0.1. Runs in browsers
+ * canonical form, digests, patches and history of OAD 0.2. Runs in browsers
  * and Node alike; filesystem helpers live in `@openappdefinition/core/node`.
  */
 export * from './model.ts';

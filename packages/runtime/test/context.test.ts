@@ -82,7 +82,7 @@ test('every control item says what is drawn: the control, its fallback, the decl
     controls: (catalog, name) => (name === 'chart' || name === 'image' ? 'none' : name === 'progress' ? 'degraded' : catalog === 'org.example.widgets' && name === 'slider' ? 'none' : 'full'),
   });
   const d = def({
-    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' }, w: { id: 'org.example.widgets', version: '^0.1.0' } } },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' }, w: { id: 'org.example.widgets', version: '^0.2.0' } } },
     state: { v: { type: 'number', initial: 1 }, xs: { type: 'any[]', initial: [] } },
     surfaces: {
       visual: {

@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { validateDocument } from '../src/index.ts';
 import type { DocumentKind, SchemaIssue } from '../src/index.ts';
 
-const conformance = new URL('../../../conformance/0.1/', import.meta.url);
+const conformance = new URL('../../../conformance/0.2/', import.meta.url);
 
 interface ManifestEntry {
   file: string;

@@ -1,0 +1,45 @@
+{
+  "oadDesign": "0.2",
+  "id": "com.example.semantic-design-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Design fixture",
+    "description": "A mode introduces a color token the base tokens do not define."
+  },
+  "tokens": {
+    "color": {
+      "surface": "#336699",
+      "text": "#336699",
+      "textMuted": "#336699",
+      "outline": "#336699",
+      "accent": "#336699",
+      "onAccent": "#336699",
+      "neutral": "#336699",
+      "info": "#336699",
+      "success": "#336699",
+      "warning": "#336699",
+      "danger": "#336699",
+      "category1": "#336699",
+      "category2": "#336699",
+      "category3": "#336699",
+      "category4": "#336699",
+      "category5": "#336699",
+      "category6": "#336699",
+      "category7": "#336699",
+      "category8": "#336699"
+    },
+    "space": {
+      "small": 4,
+      "medium": 8,
+      "large": 16
+    }
+  },
+  "modes": {
+    "dark": {
+      "color": {
+        "surface": "#121212",
+        "glow": "#ffffff"
+      }
+    }
+  }
+}

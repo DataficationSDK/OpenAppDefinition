@@ -1,0 +1,38 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A step writes a derived entry."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1
+    },
+    "double": {
+      "type": "number",
+      "derive": "state.goal * 2"
+    }
+  },
+  "actions": {
+    "bump": {
+      "description": "Try to change a derived value.",
+      "steps": [
+        {
+          "set": "state.double",
+          "to": 4
+        }
+      ]
+    }
+  }
+}

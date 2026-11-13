@@ -1,0 +1,40 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "A control output has the same name as one of its props."
+  },
+  "contracts": {
+    "form": {
+      "kind": "control",
+      "intent": "Collect input.",
+      "interface": {
+        "props": {
+          "valid": {
+            "type": "boolean",
+            "required": false
+          }
+        },
+        "outputs": {
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "full"
+        }
+      },
+      "accessibility": {
+        "role": "form"
+      }
+    }
+  }
+}

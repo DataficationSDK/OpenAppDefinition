@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { validateDocument } from '../src/index.ts';
 import type { DocumentKind, SchemaIssue } from '../src/index.ts';
 
-const specDir = new URL('../../../spec/0.1/', import.meta.url);
+const specDir = new URL('../../../spec/0.2/', import.meta.url);
 
 interface Example {
   file: string;
@@ -39,7 +39,7 @@ const definitionKeys = new Set([
 
 function minimalDefinition(): Record<string, unknown> {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id: 'com.example.spec-example',
     version: '1.0.0',
     meta: { name: 'Spec example', description: 'Wraps an example from the specification.' },
@@ -48,7 +48,7 @@ function minimalDefinition(): Record<string, unknown> {
 
 function minimalCatalog(contract: Record<string, unknown>): Record<string, unknown> {
   return {
-    oadCatalog: '0.1',
+    oadCatalog: '0.2',
     id: 'com.example.spec-example',
     version: '1.0.0',
     meta: { name: 'Spec example', description: 'Wraps an example from the specification.' },

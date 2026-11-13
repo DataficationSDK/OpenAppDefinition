@@ -25,7 +25,7 @@ const tx = (id: string, amount: number, pending = false) => ({ id, amount, date:
 test('savings tracker: sourced and derived state, an edge-triggered rule, a renderer and an agent', async () => {
   let deposits = [tx('t1', 400), tx('t2', 100, true)];
   const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => deposits });
-  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n' }, '0.1.0');
+  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n' }, '0.2.0');
   const { host, clock } = makeHost({ providers: [bank, notify] });
   const app = await loadOk(host, fixture('savings-tracker'));
   assert.deepEqual(bank.connects, [{ accountKind: 'savings' }]);
@@ -77,8 +77,8 @@ test('savings tracker: sourced and derived state, an edge-triggered rule, a rend
 
 test('purchase approvals: roles, two principals sharing state, timed escalation and notifications', async () => {
   const sent: Record<string, unknown>[] = [];
-  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { sendTo: (i) => (sent.push(i), 'n') }, '0.1.0');
-  const wake = new FakeProvider('com.example.scheduler', 'org.openappdefinition.core:scheduler', {}, '0.1.0');
+  const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { sendTo: (i) => (sent.push(i), 'n') }, '0.2.0');
+  const wake = new FakeProvider('com.example.scheduler', 'org.openappdefinition.core:scheduler', {}, '0.2.0');
   const { host, clock } = makeHost({ providers: [notify, wake] });
   const ann: Principal = { id: 'ann', kind: 'person', name: 'Ann', roles: ['requester'], onBehalfOf: null };
   const max: Principal = { id: 'max', kind: 'person', name: 'Max', roles: ['manager'], onBehalfOf: null };
@@ -214,7 +214,7 @@ test('expense records: an operation denied, then rate limited, then revoked mid-
   const sheet = new FakeProvider('com.example.sheets', 'org.openappdefinition.core:records', {
     create: (i) => ({ id: `r${++n}`, ...(i['fields'] as object) }),
     list: () => ({ items: [{ id: 'r1' }] }),
-  }, '0.1.0');
+  }, '0.2.0');
   const { host, clock } = makeHost({ providers: [sheet] });
   const app = await loadOk(host, fixture('expense-records'));
   const agent = agentFor(alice);

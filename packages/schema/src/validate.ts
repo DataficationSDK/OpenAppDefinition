@@ -288,7 +288,7 @@ function dedupe(issues: SchemaIssue[]): SchemaIssue[] {
   return out.sort((a, b) => (a.pointer < b.pointer ? -1 : a.pointer > b.pointer ? 1 : 0));
 }
 
-/** Validate a document of the given kind against its OAD 0.1 schema. */
+/** Validate a document of the given kind against its OAD 0.2 schema. */
 export function validateDocument(kind: DocumentKind, doc: unknown): { valid: boolean; issues: SchemaIssue[] } {
   const issues = dedupe(collect(validatorAt(schemaId(kind), ''), doc, ''));
   return { valid: issues.length === 0, issues };

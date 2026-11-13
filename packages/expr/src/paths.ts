@@ -1,5 +1,5 @@
 /**
- * Paths name writable locations, such as `state.form.amount`. In 0.1 a path is
+ * Paths name writable locations, such as `state.form.amount`. In 0.2 a path is
  * one or more dotted names with no whitespace, indexes or expressions.
  */
 import { ExprEvalError, ExprSyntaxError } from './errors.ts';

@@ -6,7 +6,7 @@ import { CORE, agentFor, alice, connect, delegate, errorOf, loadOk, makeHost, ou
 
 /** An app that keeps documents an agent hands it: a tool that takes a file, and the files in state. */
 const DOCS = {
-  oad: '0.1',
+  oad: '0.2',
   id: 'com.example.docs',
   version: '1.0.0',
   meta: { name: 'Docs', description: 'Keeps documents.' },

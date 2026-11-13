@@ -19,6 +19,12 @@ async function assertUsable(): Promise<void> {
 }
 
 /**
+ * A time limit long enough that a module which only allocates reaches its
+ * memory limit first, also on a busy machine.
+ */
+const MEMORY_TEST_MS = 2000;
+
+/**
  * Runs `module` and asserts that it fails with code.limit within about twice
  * the time limit, then that the runner is still usable.
  */
@@ -154,12 +160,12 @@ describe('resource exhaustion', () => {
   });
 
   it('stops exponential string doubling', async () => {
-    await assertLimit(fn('() => { let s = "x"; for (;;) s += s; }'), /memory|MB/);
+    await assertLimit(fn('() => { let s = "x"; for (;;) s += s; }'), /memory|MB/, MEMORY_TEST_MS);
   });
 
   it('stops a huge array allocation', async () => {
-    await assertLimit(fn('() => new Array(1e8).fill(0)'), /memory|MB/);
-    await assertLimit(fn('() => new Uint8Array(1e9)'), /memory|MB/);
+    await assertLimit(fn('() => new Array(1e8).fill(0)'), /memory|MB/, MEMORY_TEST_MS);
+    await assertLimit(fn('() => new Uint8Array(1e9)'), /memory|MB/, MEMORY_TEST_MS);
     await assertLimit(fn('() => { const a = []; for (;;) a.push({ a }); }'), /memory|MB|ms/);
   });
 
@@ -219,7 +225,7 @@ describe('code that runs while the result is read', () => {
   });
 
   it('stops a getter that allocates without bound', async () => {
-    await assertLimit(fn('() => ({ get a() { let s = "x"; for (;;) s += s; } })'), /memory|MB/);
+    await assertLimit(fn('() => ({ get a() { let s = "x"; for (;;) s += s; } })'), /memory|MB/, MEMORY_TEST_MS);
   });
 
   it('serialises getter and proxy results as data, under the same limits', async () => {

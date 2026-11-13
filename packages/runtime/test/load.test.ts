@@ -48,7 +48,7 @@ test('a missing required capability fails the load; nothing stays connected', as
 
 test('a declined required grant fails the load and revokes what was issued; an optional one does not', async () => {
   const bank = new FakeProvider('com.b', BANK, { listTransactions: () => [] });
-  const notify = new FakeProvider('com.n', 'org.openappdefinition.core:notify', { send: () => 'x' }, '0.1.0');
+  const notify = new FakeProvider('com.n', 'org.openappdefinition.core:notify', { send: () => 'x' }, '0.2.0');
   const { host } = makeHost({ providers: [bank, notify], approver: approver({ readSavings: false }) });
   const r = await host.load(savings, { principal: alice });
   assert.equal(r.ok, false);

@@ -12,7 +12,7 @@ let cached: MemoryRegistry | undefined;
 export async function registry(): Promise<MemoryRegistry> {
   if (cached !== undefined) return cached;
   const reg = new MemoryRegistry();
-  for (const dir of ['catalogs', 'examples', 'conformance/0.1/semantic/registry']) {
+  for (const dir of ['catalogs', 'examples', 'conformance/0.2/semantic/registry']) {
     const r = await loadRegistryFromDirectory(join(repo, dir));
     for (const doc of r.documents()) reg.tryAdd(doc);
   }
@@ -33,7 +33,7 @@ export async function linkDefinition(def: Definition): Promise<Linked> {
 /** Definitions with golden files: the semantic fixtures, and every example that passes `check`. */
 export async function goldenSubjects(): Promise<{ name: string; path: string }[]> {
   const out: { name: string; path: string }[] = [];
-  const valid = join(repo, 'conformance/0.1/semantic/valid');
+  const valid = join(repo, 'conformance/0.2/semantic/valid');
   for (const file of readdirSync(valid).sort()) if (file.endsWith('.oad.json')) out.push({ name: `semantic-${file.replace('.oad.json', '')}`, path: join(valid, file) });
   const examples = join(repo, 'examples');
   const reg = await registry();

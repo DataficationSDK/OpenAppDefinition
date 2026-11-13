@@ -1,0 +1,46 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "send names an event no state handles."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "flows": {
+    "checkout": {
+      "description": "A checkout.",
+      "initial": "shopping",
+      "states": {
+        "shopping": {
+          "on": {
+            "pay": {
+              "to": "paid"
+            }
+          }
+        },
+        "paid": {
+          "final": true
+        }
+      }
+    }
+  },
+  "actions": {
+    "pay": {
+      "description": "Pay.",
+      "steps": [
+        {
+          "send": "purchase",
+          "to": "checkout"
+        }
+      ]
+    }
+  }
+}

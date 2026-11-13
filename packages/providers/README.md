@@ -1,6 +1,6 @@
 # @openappdefinition/providers
 
-Reference implementations of the ten capability contracts in the core catalog (`org.openappdefinition.core` 0.1.0), scripted providers that answer from sample data, and `providersFor`, which chooses providers for a definition. Hosts pass the result to `new Host({ providers })` from `@openappdefinition/runtime`.
+Reference implementations of the ten capability contracts in the core catalog (`org.openappdefinition.core` 0.2.0), scripted providers that answer from sample data, and `providersFor`, which chooses providers for a definition. Hosts pass the result to `new Host({ providers })` from `@openappdefinition/runtime`.
 
 `src/` runs in browsers and Node alike and uses only standard globals (`fetch`, `URL`, `AbortSignal`, `crypto`, `TextEncoder`, `structuredClone`, `queueMicrotask`). Time comes from an injected `Clock` and identifiers from an injected id source, so every test is deterministic. Node-only helpers live in `@openappdefinition/providers/node`.
 
@@ -28,7 +28,7 @@ const host = new Host({ registry, providers: set.providers, approver, clock, isH
 
 | Export | What it is |
 | --- | --- |
-| `notifyProvider`, `schedulerProvider`, `httpProvider`, `filesProvider`, `mediaProvider`, `locationProvider`, `directoryProvider`, `recordsProvider`, `shareProvider`, `clipboardProvider` | One factory per core contract. Each returns a `CapabilityProvider` with `contract: "org.openappdefinition.core:<name>"`, `version: "0.1.0"` and a default id `org.openappdefinition.providers.<name>`. |
+| `notifyProvider`, `schedulerProvider`, `httpProvider`, `filesProvider`, `mediaProvider`, `locationProvider`, `directoryProvider`, `recordsProvider`, `shareProvider`, `clipboardProvider` | One factory per core contract. Each returns a `CapabilityProvider` with `contract: "org.openappdefinition.core:<name>"`, `version: "0.2.0"` and a default id `org.openappdefinition.providers.<name>`. |
 | `FileStore` | Files held by the host, shared by the files, media and share providers. `isHostReference` and `resolve` are for the host and its renderer. |
 | `RecordStore` | Record collections, with `seed`, `snapshot` and `restore`. |
 | `scriptedProviders(linked, sample, options)` | Providers that answer from a sample document, with recorded calls, `emit` and per-operation handlers. |

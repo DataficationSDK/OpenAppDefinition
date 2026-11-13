@@ -21,7 +21,7 @@ import { loadRegistryFromDirectory } from '../src/node.ts';
 
 function catalog(version: string): Catalog {
   return {
-    oadCatalog: '0.1',
+    oadCatalog: '0.2',
     id: 'com.example.cat',
     version,
     meta: { name: 'Cat', description: 'A catalog.' },
@@ -48,7 +48,7 @@ function catalog(version: string): Catalog {
 }
 
 function definition(id: string, extra: Partial<Definition> = {}): Definition {
-  return { oad: '0.1', id, version: '1.0.0', meta: { name: id, description: 'A definition.' }, ...extra };
+  return { oad: '0.2', id, version: '1.0.0', meta: { name: id, description: 'A definition.' }, ...extra };
 }
 
 test('MemoryRegistry returns the highest version in range', () => {
@@ -60,7 +60,7 @@ test('MemoryRegistry returns the highest version in range', () => {
   assert.equal(registry.catalog('com.example.cat', 'not a range'), undefined);
   assert.equal(registry.definition('com.example.cat', '*'), undefined);
   assert.throws(() => registry.add({ hello: 'world' } as never), TypeError);
-  assert.equal(registry.tryAdd({ oad: '0.1', id: 'x.y', version: 'one' }), false);
+  assert.equal(registry.tryAdd({ oad: '0.2', id: 'x.y', version: 'one' }), false);
 });
 
 test('link resolves catalogs and offers lookups', () => {
@@ -145,7 +145,7 @@ test('link survives hostile registries and inputs', () => {
   const def = definition('com.example.app', { uses: { catalogs: { c: { id: 'x.y', version: '1' } } } });
   assert.deepEqual(link(def, throwing).diagnostics.map((d) => d.code), ['uses.catalogNotFound']);
   assert.deepEqual(link(null as never, new MemoryRegistry()).diagnostics.map((d) => d.code), ['document.invalid']);
-  const proto = JSON.parse('{"oad":"0.1","id":"a.b","version":"1.0.0","meta":{},"uses":{"catalogs":{"__proto__":{"id":"x.y","version":"1"}}}}');
+  const proto = JSON.parse('{"oad":"0.2","id":"a.b","version":"1.0.0","meta":{},"uses":{"catalogs":{"__proto__":{"id":"x.y","version":"1"}}}}');
   const result = link(proto, new MemoryRegistry());
   assert.deepEqual(result.diagnostics.map((d) => d.pointer), ['/uses/catalogs/__proto__']);
   assert.equal(({} as Record<string, unknown>)['id'], undefined);
@@ -157,7 +157,7 @@ test('loadRegistryFromDirectory loads every document kind recursively', async ()
     mkdirSync(join(dir, 'nested', 'deeper'), { recursive: true });
     writeFileSync(join(dir, 'cat.oadcatalog.json'), JSON.stringify(catalog('1.0.0')));
     writeFileSync(join(dir, 'nested', 'app.oad.json'), JSON.stringify(definition('com.example.app')));
-    writeFileSync(join(dir, 'nested', 'deeper', 'style.oaddesign.json'), JSON.stringify({ oadDesign: '0.1', id: 'com.example.style', version: '1.0.0', meta: { name: 's', description: 's' } }));
+    writeFileSync(join(dir, 'nested', 'deeper', 'style.oaddesign.json'), JSON.stringify({ oadDesign: '0.2', id: 'com.example.style', version: '1.0.0', meta: { name: 's', description: 's' } }));
     writeFileSync(join(dir, 'nested', 'broken.oad.json'), '{ not json');
     writeFileSync(join(dir, 'ignored.json'), JSON.stringify(definition('com.example.ignored')));
     const errors: string[] = [];

@@ -122,7 +122,7 @@ function checkCapability(contract: Obj, ctx: TypeContext, p: string, diags: Diag
 
 /**
  * Checks a catalog: schema validation, then the catalog rules of
- * spec/0.1/validation.md. Never throws.
+ * spec/0.2/validation.md. Never throws.
  */
 export function checkCatalog(doc: unknown): CheckResult {
   const diags = new Diagnostics();

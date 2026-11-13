@@ -1,0 +1,25 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Two types refer only to each other."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "First": {
+      "$ref": "#/types/Second"
+    },
+    "Second": {
+      "$ref": "#/types/First"
+    }
+  }
+}

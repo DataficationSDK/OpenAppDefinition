@@ -1,6 +1,6 @@
 {
-  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
-  "oad": "0.1",
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
   "id": "com.example.trip-planner",
   "version": "1.0.0",
   "meta": {
@@ -12,18 +12,18 @@
   },
   "uses": {
     "catalogs": {
-      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
       "finance": { "id": "com.example.finance", "version": "^1.0.0" }
     },
     "definitions": {
       "tripSavings": {
         "id": "com.example.trip-savings",
         "version": "^1.0.0",
-        "digest": "sha256-uTRCFsjnV130TkvXWzq5ngb4EgFXqIHx0Ou__W0q-jg",
+        "digest": "sha256-0Kww2dABHeGdyVIPBidFzO-3dWsFFBAgSCXf8_jCC7M",
         "source": "../trip-savings/trip-savings.oad.json"
       }
     },
-    "design": { "id": "org.openappdefinition.design.default", "version": "^0.1.0" }
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
   },
   "types": {
     "Cost": {

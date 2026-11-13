@@ -146,7 +146,7 @@ for (const [what, ops, pattern] of [
         assert.match(r.stdout, /needs consent before it is written:/);
         assert.match(r.stdout, pattern);
         assert.match(r.stdout, /run the command again with --allow-wider/);
-        assert.doesNotMatch(r.stdout, /"oad": "0\.1"/, 'the widened definition is not printed either');
+        assert.doesNotMatch(r.stdout, /"oad": "0\.2"/, 'the widened definition is not printed either');
         assert.equal(readFileSync(s.file, 'utf8'), original);
       }
       const j = await run(['patch', s.file, '--patch', p, '--json']);
@@ -351,7 +351,7 @@ test('a history that carries a base document reference is neither extended nor u
     const historyFile = join(s.dir, 'trip-savings', 'trip-savings.oad.history.json');
     const renamed = applyPatch(original, RENAME as never);
     const history = {
-      oadHistory: '0.1',
+      oadHistory: '0.2',
       id: 'com.example.trip-savings',
       base: { version: '1.0.0', digest: await digest(original) },
       entries: [{ version: '1.0.1', at: '2026-01-01T00:00:00Z', by: { kind: 'person', id: 'ana' }, intent: 'Rename', patch: RENAME, digest: await digest(renamed) }],

@@ -9,11 +9,11 @@ const MARKERS = ['initial-marker-1', 'default-marker-2', 'literal-marker-3', 'li
 
 function definition(): Record<string, unknown> {
   return {
-    oad: '0.1',
+    oad: '0.2',
     id: 'com.example.secrets',
     version: '1.0.0',
     meta: { name: 'Secrets', description: 'Keeps a code.' },
-    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' } } },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
     types: { Card: { type: 'object', properties: { id: { type: 'string' }, note: { type: 'string' }, status: { type: 'string' } }, required: ['id'] } },
     state: {
       pin: { type: 'string', initial: 'initial-marker-1', sensitive: true, description: 'A code.' },
