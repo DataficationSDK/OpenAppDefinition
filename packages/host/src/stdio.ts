@@ -1,0 +1,136 @@
+/**
+ * `serveAgentStdio`: the app served to an agent alone, over standard input
+ * and output. There is no person at a screen, so grant requests are
+ * answered from what the data directory already holds (approved earlier
+ * with `runApp` or `approveInTerminal`); with `approveAll` every request is
+ * approved as asked, which is for testing. Nothing but protocol messages is
+ * written to the output stream: diagnostics go to `log`, and the code
+ * worker's own output is dropped.
+ */
+import process from 'node:process';
+import type { Readable, Writable } from 'node:stream';
+import { createAgentServer } from '@openappdefinition/mcp';
+import { serveStdio } from '@openappdefinition/mcp/node';
+import type { App, ApprovalRequest, Approver, Decision } from '@openappdefinition/runtime';
+import { requestKey } from '@openappdefinition/web';
+import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
+import type { AgentOptions } from './agent.ts';
+import { assembleHost, loadFailure, loadInstance, missingRequired, shutDown } from './assemble.ts';
+import type { Assembled } from './assemble.ts';
+import { openAppData } from './data.ts';
+import type { AppData } from './data.ts';
+import { HostError, messageOf } from './errors.ts';
+import { safeLog } from './run.ts';
+import { loadSource } from './source.ts';
+import type { AppSource } from './source.ts';
+
+export interface AgentStdioOptions extends AppSource {
+  agent?: AgentOptions;
+  /** How a confirmation is obtained: `refuse` (the default) or `elicit`, asking the person at the MCP client. */
+  confirm?: 'refuse' | 'elicit';
+  /** Approve every grant request as asked, without a person. For testing only. */
+  approveAll?: boolean;
+  stdin?: NodeJS.ReadableStream;
+  stdout?: NodeJS.WritableStream;
+  /** Diagnostics. Never written to the protocol stream. */
+  log?: (line: string) => void;
+}
+
+export interface ServedAgent {
+  close(): Promise<void>;
+  closed: Promise<void>;
+}
+
+/** An approver for a host with no person present: approves everything, or nothing. */
+function unattended(approveAll: boolean, asked: string[]): Approver {
+  return {
+    async decide(requests: ApprovalRequest[]) {
+      const out: Record<string, Decision> = {};
+      for (const r of Array.isArray(requests) ? requests : []) {
+        const key = requestKey(r);
+        asked.push(key);
+        out[key] = approveAll ? {} : false;
+      }
+      return out;
+    },
+  };
+}
+
+/** Loads the app and serves it to one agent over standard input and output. */
+export async function serveAgentStdio(options: AgentStdioOptions): Promise<ServedAgent> {
+  if (options === null || typeof options !== 'object') throw new HostError('host.options', 'serveAgentStdio needs options.');
+  if (options.confirm !== undefined && options.confirm !== 'refuse' && options.confirm !== 'elicit') throw new HostError('host.options', 'confirm must be refuse or elicit.');
+  const log = safeLog(options.log);
+  const source = await loadSource(options);
+  for (const w of source.warnings) log(`warning: ${w}`);
+  if (!hasAgentSurface(source.linked)) throw new HostError('host.agent', 'The app has no agent surface, so there is nothing to serve to an agent.');
+  const agent = agentPrincipal(options.agent, source.person);
+  const approveAll = options.approveAll === true;
+  if (approveAll) log('warning: every permission the app asks for is approved without review; use this for testing only');
+  const data: AppData = await openAppData(source.dataDir, source.linked.definition.id, { log });
+  const asked: string[] = [];
+  let assembled: Assembled | undefined;
+  let app: App | undefined;
+  try {
+    assembled = assembleHost(source, data, { approver: unattended(approveAll, asked) });
+    const result = await loadInstance(assembled, source, data);
+    if (!result.ok) {
+      const missing = missingRequired(result).filter((k) => asked.includes(k));
+      if (missing.length > 0) {
+        throw new HostError(
+          'host.approval',
+          `The app needs permissions that have not been approved yet: ${missing.join(', ')}. Approve them first, in a browser with runApp or in a terminal with approveInTerminal, using the same data directory (${source.dataDir}).`,
+        );
+      }
+      throw loadFailure(result);
+    }
+    app = result.app;
+    if (!approveAll && asked.length > 0) log(`${asked.length} optional permission${asked.length === 1 ? ' was' : 's were'} not approved earlier, so what needs ${asked.length === 1 ? 'it' : 'them'} is unavailable`);
+    await app.open('agent');
+    const delegation = delegateToAgent(data.grants, app.ref, source.linked, source.person, agent, options.agent);
+    if (delegation.ignored.length > 0) log(`the agent surface does not offer ${delegation.ignored.length} of the names asked for; they were left out`);
+    log(`the agent may use ${delegation.actions.length} tools and read ${delegation.resources.length} resources`);
+  } catch (e) {
+    await shutDown(app, ['agent']);
+    assembled?.dispose();
+    await data.close();
+    throw e instanceof HostError ? e : new HostError('host.load', `The app could not be opened: ${messageOf(e)}`, { cause: e });
+  }
+
+  const opened = app;
+  const host = assembled;
+  const served = createAgentServer({ host: host.host, app: opened, principal: agent, confirmation: options.confirm === 'elicit' ? 'elicit' : 'refuse' });
+  let finished: Promise<void> | undefined;
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((r) => (resolveClosed = r));
+  const finish = (): Promise<void> => {
+    finished ??= (async () => {
+      await served.close().catch(() => {});
+      await shutDown(opened, ['agent']);
+      host.dispose();
+      await data.close();
+      log('stopped');
+      resolveClosed();
+    })();
+    return finished;
+  };
+  const previous = served.server.onclose;
+  served.server.onclose = () => {
+    previous?.();
+    void finish();
+  };
+  try {
+    await serveStdio(served, {
+      ...(options.stdin === undefined ? {} : { stdin: options.stdin as Readable }),
+      ...(options.stdout === undefined ? {} : { stdout: options.stdout as Writable }),
+    });
+  } catch (e) {
+    await finish();
+    throw new HostError('host.agent', `The agent could not be served: ${messageOf(e)}`, { cause: e });
+  }
+  const input = (options.stdin ?? process.stdin) as Readable;
+  // When the agent's side closes its output, the session is over.
+  input.once('end', () => void finish());
+  log('serving an agent over standard input and output');
+  return { close: finish, closed };
+}
