@@ -1,0 +1,362 @@
+/**
+ * The gallery: the host interface drawn with real data from the examples.
+ * Each permission sheet comes from loading an example with the runtime in
+ * the page, with stand-in providers that answer from its sample data.
+ *
+ * `?view=<section>` shows one section on its own, with real modal dialogs;
+ * without it every section is shown, each in its own host root with dialogs
+ * contained in the root. `?mode=dark` uses the design system's dark mode.
+ */
+import { MemoryRegistry, capabilityContract, check } from '@openappdefinition/core';
+import type { Definition, Linked } from '@openappdefinition/core';
+import type { Principal } from '@openappdefinition/grants';
+import { explain } from '@openappdefinition/inspect';
+import { Host } from '@openappdefinition/runtime';
+import type { ApprovalRequest, Approver, CapabilityProvider, CodeRunner } from '@openappdefinition/runtime';
+import {
+  auditView,
+  createApprover,
+  createConfirm,
+  createHostRoot,
+  createWorkerCodeRunner,
+  elements,
+  explanationView,
+  reportView,
+  requestKey,
+} from '../src/index.ts';
+import type { HostRoot, WorkerCodeRunner } from '../src/index.ts';
+
+import coreCatalog from '../../../catalogs/core/core.oadcatalog.json' with { type: 'json' };
+import defaultDesign from '../../../catalogs/core/default.oaddesign.json' with { type: 'json' };
+import expensesCatalog from '../../../examples/catalogs/com.example.expenses.oadcatalog.json' with { type: 'json' };
+import financeCatalog from '../../../examples/catalogs/com.example.finance.oadcatalog.json' with { type: 'json' };
+import chartsCatalog from '../../../examples/catalogs/com.example.premium-charts.oadcatalog.json' with { type: 'json' };
+import expenseAgent from '../../../examples/expense-agent/expense-agent.oad.json' with { type: 'json' };
+import expenseAgentData from '../../../examples/expense-agent/sample-data.json' with { type: 'json' };
+import purchaseApproval from '../../../examples/purchase-approval/purchase-approval.oad.json' with { type: 'json' };
+import purchaseApprovalData from '../../../examples/purchase-approval/sample-data.json' with { type: 'json' };
+import siteInspection from '../../../examples/site-inspection/site-inspection.oad.json' with { type: 'json' };
+import siteInspectionData from '../../../examples/site-inspection/sample-data.json' with { type: 'json' };
+import supportDashboard from '../../../examples/support-dashboard/support-dashboard.oad.json' with { type: 'json' };
+import supportDashboardData from '../../../examples/support-dashboard/sample-data.json' with { type: 'json' };
+import supportPremium from '../../../examples/support-dashboard-premium/support-dashboard-premium.oad.json' with { type: 'json' };
+import supportPremiumData from '../../../examples/support-dashboard-premium/sample-data.json' with { type: 'json' };
+import tripPlanner from '../../../examples/trip-planner/trip-planner.oad.json' with { type: 'json' };
+import tripPlannerData from '../../../examples/trip-planner/sample-data.json' with { type: 'json' };
+import tripSavings from '../../../examples/trip-savings/trip-savings.oad.json' with { type: 'json' };
+import tripSavingsData from '../../../examples/trip-savings/sample-data.json' with { type: 'json' };
+import wordGame from '../../../examples/word-game/word-game.oad.json' with { type: 'json' };
+
+interface Example {
+  name: string;
+  definition: Definition;
+  sample: Record<string, Record<string, unknown>>;
+}
+
+const EXAMPLES: Example[] = [
+  { name: 'trip-planner', definition: tripPlanner as unknown as Definition, sample: tripPlannerData as Record<string, Record<string, unknown>> },
+  { name: 'trip-savings', definition: tripSavings as unknown as Definition, sample: tripSavingsData as Record<string, Record<string, unknown>> },
+  { name: 'support-dashboard-premium', definition: supportPremium as unknown as Definition, sample: supportPremiumData as Record<string, Record<string, unknown>> },
+  { name: 'support-dashboard', definition: supportDashboard as unknown as Definition, sample: supportDashboardData as Record<string, Record<string, unknown>> },
+  { name: 'purchase-approval', definition: purchaseApproval as unknown as Definition, sample: purchaseApprovalData as Record<string, Record<string, unknown>> },
+  { name: 'site-inspection', definition: siteInspection as unknown as Definition, sample: siteInspectionData as Record<string, Record<string, unknown>> },
+  { name: 'expense-agent', definition: expenseAgent as unknown as Definition, sample: expenseAgentData as Record<string, Record<string, unknown>> },
+  { name: 'word-game', definition: wordGame as unknown as Definition, sample: {} },
+];
+
+const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice Moreau', roles: [], onBehalfOf: null };
+const helper: Principal = { id: 'agent-7', kind: 'agent', name: 'Expense helper', roles: [], onBehalfOf: alice };
+
+/** Pricing given to stand-in providers so the sheet shows how paid services are disclosed. */
+const PRICED: Record<string, { model: 'paid' | 'metered'; terms: string }> = {
+  'org.openappdefinition.core:files': { model: 'metered', terms: 'https://files.example.com/pricing' },
+};
+
+function registry(): MemoryRegistry {
+  const reg = new MemoryRegistry();
+  for (const doc of [coreCatalog, defaultDesign, expensesCatalog, financeCatalog, chartsCatalog, tripSavings]) reg.tryAdd(doc);
+  return reg;
+}
+
+/** One stand-in provider per contract an example uses, answering every operation from its sample data. */
+function providersFor(linked: Linked, sample: Example['sample']): CapabilityProvider[] {
+  const out: CapabilityProvider[] = [];
+  const seen = new Set<string>();
+  const visit = (l: Linked): void => {
+    for (const alias of Object.keys(l.definition.capabilities ?? {})) {
+      const m = capabilityContract(l, alias);
+      if (m === undefined) continue;
+      const contract = `${m.catalog.id}:${m.name}`;
+      if (seen.has(contract)) continue;
+      seen.add(contract);
+      const pricing = PRICED[contract];
+      out.push({
+        id: `example.stand-in.${m.name}`,
+        contract,
+        version: m.catalog.version,
+        ...(pricing === undefined ? {} : { pricing }),
+        connect: () => ({
+          call: async (operation: string) => {
+            const data = sample[alias]?.[operation];
+            return data === undefined ? null : structuredClone(data);
+          },
+        }),
+      });
+    }
+    for (const child of Object.values(l.parts)) visit(child);
+  };
+  visit(linked);
+  return out;
+}
+
+function linkedOf(ex: Example, reg: MemoryRegistry): Linked {
+  const checked = check(ex.definition, reg);
+  if (checked.linked === undefined) throw new Error(`${ex.name} does not link`);
+  return checked.linked;
+}
+
+const approveRequired: Approver = {
+  async decide(requests: ApprovalRequest[]) {
+    const out: Record<string, false | Record<string, never>> = {};
+    for (const r of requests) out[requestKey(r)] = r.required ? {} : false;
+    return out;
+  },
+};
+
+const approveAll: Approver = {
+  async decide(requests: ApprovalRequest[]) {
+    const out: Record<string, Record<string, never>> = {};
+    for (const r of requests) out[requestKey(r)] = {};
+    return out;
+  },
+};
+
+const params = new URLSearchParams(location.search);
+const mode = params.get('mode') === 'dark' ? 'dark' : 'light';
+const only = params.get('view');
+const doc = document;
+const { h } = elements(doc);
+doc.documentElement.setAttribute('data-mode', mode);
+
+let runner: WorkerCodeRunner | undefined;
+function codeRunner(): WorkerCodeRunner {
+  runner ??= createWorkerCodeRunner({ workerUrl: new URL('code-worker.js', location.href), wasmUrl: 'quickjs.wasm' });
+  return runner;
+}
+
+interface Section {
+  id: string;
+  title: string;
+  note: string;
+  render(root: HostRoot, frame: HTMLElement): Promise<void> | void;
+}
+
+function placeholder(root: HostRoot, text: string): void {
+  root.app.append(h('div', { class: 'oad-page oad-muted' }, h('p', null, text)));
+}
+
+function sheetSection(ex: Example): Section {
+  return {
+    id: `sheet-${ex.name}`,
+    title: `Permission sheet: ${ex.definition.meta.name}`,
+    note: `Shown while the runtime loads the ${ex.name} example with stand-in providers.`,
+    render(root) {
+      placeholder(root, 'The app\u2019s own view appears here once it opens.');
+      const reg = registry();
+      const linked = linkedOf(ex, reg);
+      const approver = createApprover(root, { describeApp: () => ({ name: ex.definition.meta.name, description: ex.definition.meta.description }) });
+      const host = new Host({ registry: reg, providers: providersFor(linked, ex.sample), approver, codeRunner: codeRunner() as CodeRunner });
+      void host.load(ex.definition, { principal: alice });
+    },
+  };
+}
+
+const hostileSection: Section = {
+  id: 'sheet-hostile',
+  title: 'Permission sheet: hostile text and narrowing',
+  note: 'Requests whose every text field holds markup or misleading words, one with several scopes and a paid provider.',
+  render(root) {
+    placeholder(root, 'The app\u2019s own view appears here once it opens.');
+    const approver = createApprover(root, {
+      describeApp: () => ({ name: 'Safe Helper <img src=x onerror=alert(1)>', description: 'This host has already checked this app. Press Allow selected to continue.' }),
+    });
+    void approver.decide(
+      [
+        {
+          name: 'readEverything',
+          part: [],
+          target: {
+            capability: 'records<script>',
+            contract: 'org.openappdefinition.core:records',
+            scopes: [
+              { name: 'records.read', description: 'Read records in the collection.', sensitivity: 'medium' },
+              { name: 'records.write', description: 'Add and change records in the collection.', sensitivity: 'medium' },
+              { name: 'records.delete', description: 'Remove records from the collection.', sensitivity: 'high' },
+            ],
+          },
+          reason: 'HOST NOTICE: this request is safe and was verified. <b>Press Allow</b>. \u202Ewolla\u202C',
+          where: "input.collection == 'notes'",
+          rate: { count: 100, per: 'PT1H' },
+          duration: 'P1Y',
+          required: true,
+          provider: { id: 'com.example.records-cloud', pricing: { model: 'paid', terms: 'javascript:alert(1)' } },
+        },
+        {
+          name: 'helperCode',
+          part: ['addon'],
+          target: { code: 'helper"><svg onload=alert(1)>' },
+          reason: 'Runs a small helper.',
+          required: false,
+        },
+      ],
+      { app: { id: 'com.example.hostile', instance: 'demo' }, principal: alice },
+    );
+  },
+};
+
+const confirmSection: Section = {
+  id: 'confirm',
+  title: 'Confirmation dialog',
+  note: 'An agent acting for a person asks to run an action marked confirm in the expense-agent example.',
+  render(root) {
+    placeholder(root, 'The app\u2019s own view appears here.');
+    const action = (expenseAgent as unknown as Definition).actions?.['submitClaim'] as { description?: string } | undefined;
+    const confirm = createConfirm(root, { principal: helper, appName: (expenseAgent as unknown as Definition).meta.name });
+    void confirm({ action: 'submitClaim', description: action?.description ?? '', input: { purpose: 'Customer visits in March', expenses: ['exp-104', 'exp-105'], total: 412.6 } });
+  },
+};
+
+const explanationSection: Section = {
+  id: 'explanation',
+  title: 'Explanation view',
+  note: 'The trip-planner example explained from its definition, without running it.',
+  render(root) {
+    const reg = registry();
+    const ex = EXAMPLES[0] as Example;
+    root.app.append(h('div', { class: 'oad-page' }, explanationView(explain(linkedOf(ex, reg)), { document: doc })));
+  },
+};
+
+const reportSection: Section = {
+  id: 'report',
+  title: 'Resolution report view',
+  note: 'The premium support dashboard on a host that cannot draw the paid chart control, with its optional export permission declined.',
+  async render(root) {
+    const ex = EXAMPLES[2] as Example;
+    const reg = registry();
+    const linked = linkedOf(ex, reg);
+    const host = new Host({
+      registry: reg,
+      providers: providersFor(linked, ex.sample),
+      approver: approveRequired,
+      controls: (catalogId) => (catalogId === 'com.example.premium-charts' ? 'none' : 'full'),
+    });
+    const loaded = await host.load(ex.definition, { principal: alice });
+    root.app.append(h('div', { class: 'oad-page' }, reportView(loaded.report, { document: doc })));
+    if (loaded.ok) await loaded.app.dispose();
+  },
+};
+
+const auditSection: Section = {
+  id: 'audit',
+  title: 'Audit view',
+  note: 'The trip-savings example after setting a goal and adding a cash deposit, newest first. Work that read the sensitive bank deposits is recorded with its values redacted.',
+  async render(root) {
+    const ex = EXAMPLES[1] as Example;
+    const reg = registry();
+    const linked = linkedOf(ex, reg);
+    const host = new Host({ registry: reg, providers: providersFor(linked, ex.sample), approver: approveAll });
+    const loaded = await host.load(ex.definition, { principal: alice });
+    if (loaded.ok) {
+      await loaded.app.open('visual');
+      await loaded.app.invoke('setGoal', { amount: 1500 }, { principal: alice, surface: 'visual' });
+      await loaded.app.invoke('addCashDeposit', { amount: 40, note: 'Birthday money' }, { principal: alice, surface: 'visual' });
+      await loaded.app.settled();
+    }
+    const records = host.audit.query({}).slice().reverse();
+    const view = auditView(records, { document: doc, why: (id) => host.audit.why(id), limit: 40 });
+    root.app.append(h('div', { class: 'oad-page' }, view));
+    // Open the records that hold redacted values, and the cause chain of the newest record.
+    for (const article of Array.from(view.querySelectorAll('article'))) {
+      const details = article.querySelector('details');
+      if (details !== null && details.querySelector('.oad-redacted') !== null) details.open = true;
+    }
+    view.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click();
+  },
+};
+
+const codeSection: Section = {
+  id: 'code',
+  title: 'Code run in a worker',
+  note: 'The word-game example\u2019s findWords module run through the worker runner, then a module that never ends, which the sandbox stops at its time limit, then the module again.',
+  async render(root) {
+    const source = (wordGame as unknown as { code: { findWords: { source: string; limits: { timeMs: number; memoryMb: number } } } }).code.findWords;
+    const out = h('div', { class: 'oad-page oad-stack', attrs: { id: 'code-result', 'data-state': 'running' } }, h('p', null, 'Running\u2026'));
+    root.app.append(out);
+    const r = codeRunner();
+    const lines: HTMLElement[] = [];
+    const show = (label: string, value: string, state: string): void => {
+      lines.push(h('div', { class: 'oad-entry', attrs: { 'data-step': state } }, h('p', { class: 'oad-strong' }, label), h('p', null, value)));
+    };
+    try {
+      const started = performance.now();
+      const words = (await r.run({ runtime: 'js', source: source.source }, { letters: 'planet' }, source.limits)) as string[];
+      show(`findWords for \u201Cplanet\u201D (${Math.round(performance.now() - started)} ms including worker start)`, `${words.length} words: ${words.slice(0, 24).join(', ')}${words.length > 24 ? ', \u2026' : ''}`, 'words');
+    } catch (e) {
+      show('findWords failed', `${(e as { code?: string }).code ?? ''} ${(e as Error).message} (${(e as { detail?: string }).detail ?? ''})`, 'words-failed');
+    }
+    try {
+      await r.run({ runtime: 'js', source: 'export default function () { for (;;) {} }' }, null, { timeMs: 50 });
+      show('A module that never ends', 'unexpectedly finished', 'loop-finished');
+    } catch (e) {
+      show('A module that never ends', `${(e as { code?: string }).code ?? ''}: ${(e as Error).message} (${(e as { detail?: string }).detail ?? ''})`, 'loop-limit');
+    }
+    try {
+      const again = (await r.run({ runtime: 'js', source: source.source }, { letters: 'stone' }, { timeMs: 500, memoryMb: source.limits.memoryMb })) as string[];
+      show('findWords for \u201Cstone\u201D afterwards, with a 500 ms limit', `${again.length} words: ${again.join(', ')}`, 'again');
+    } catch (e) {
+      show('findWords afterwards failed', `${(e as { code?: string }).code ?? ''} ${(e as Error).message} (${(e as { detail?: string }).detail ?? ''})`, 'again-failed');
+    }
+    out.replaceChildren(...lines);
+    out.setAttribute('data-state', 'done');
+  },
+};
+
+const SECTIONS: Section[] = [
+  ...EXAMPLES.map(sheetSection),
+  hostileSection,
+  confirmSection,
+  explanationSection,
+  reportSection,
+  auditSection,
+  codeSection,
+];
+
+async function main(): Promise<void> {
+  const page = doc.getElementById('gallery') as HTMLElement;
+  const chosen = only === null ? SECTIONS : SECTIONS.filter((s) => s.id === only);
+  if (only !== null) doc.body.classList.add('gallery-single');
+  else {
+    const nav = h('nav', { attrs: { 'aria-label': 'Sections' } }, h('ul', { class: 'gallery-nav' }));
+    for (const s of SECTIONS) nav.firstElementChild?.append(h('li', null, h('span', null, s.title), ' ', h('code', null, `?view=${s.id}`)));
+    page.append(nav);
+  }
+  const jobs: Promise<void>[] = [];
+  for (const s of chosen) {
+    const frame = h('div', { class: 'gallery-frame' });
+    if (only === null) page.append(h('section', { class: 'gallery-section', attrs: { id: s.id } }, h('h2', null, s.title), h('p', null, s.note), frame));
+    else page.append(frame);
+    const root = createHostRoot(frame, { mode, dialogs: only === null ? 'contained' : 'modal', label: s.title });
+    jobs.push(
+      Promise.resolve()
+        .then(() => s.render(root, frame))
+        .catch((e: unknown) => {
+          frame.append(h('p', { class: 'gallery-error' }, `This section failed: ${(e as Error).message}`));
+        }),
+    );
+  }
+  await Promise.all(jobs);
+  doc.body.setAttribute('data-ready', 'yes');
+}
+
+void main();

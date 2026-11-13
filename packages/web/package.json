@@ -8,7 +8,9 @@
   },
   "scripts": {
     "test": "node --test",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "build": "node scripts/build.ts",
+    "shoot": "node scripts/shoot.ts"
   },
   "dependencies": {
     "@openappdefinition/core": "0.1.0",

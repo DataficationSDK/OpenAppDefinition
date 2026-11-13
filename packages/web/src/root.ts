@@ -1,0 +1,416 @@
+/**
+ * The host root: one element in the embedding page that holds, inside a
+ * shadow root by default, the base styles, the design tokens, a region for
+ * an app's view and a separate layer for host dialogs.
+ *
+ * The app region and the dialog layer are siblings. The app region is its
+ * own stacking context and containing block (`contain: layout paint`), so
+ * nothing drawn in it can paint outside it or above the layer, and it is
+ * made `inert` while a host dialog is open, so it can neither take focus
+ * nor answer input. Modal dialogs are opened with `showModal`, which puts
+ * them in the browser's top layer above everything in the page.
+ */
+import { DEFAULT_DESIGN } from './default-design.ts';
+import { elements } from './dom.ts';
+import { adoptBaseStyles } from './styles.ts';
+import { applyTokens, modesOf, resolveTokens } from './theme.ts';
+import type { TokenProblem, Tokens } from './theme.ts';
+
+export interface HostRootOptions {
+  /** Mount inside a shadow root, so page styles and the host interface cannot affect each other. Default true. */
+  shadow?: boolean;
+  /** The active design system. Default: the default design system. */
+  design?: unknown;
+  /** Tokens to use as they are, instead of a design system. */
+  tokens?: Tokens;
+  /**
+   * Mode of the design system: a mode name, `light` for the base tokens, or
+   * `auto` (the default) to follow the person's colour scheme and contrast
+   * preferences where the design system offers `dark` or `highContrast`.
+   */
+  mode?: string;
+  /**
+   * `modal` (the default): dialogs use the browser's modal dialog and cover
+   * the whole page. `contained`: dialogs are drawn inside the root only,
+   * for previews and galleries; the page outside the root stays usable.
+   */
+  dialogs?: 'modal' | 'contained';
+  /** Accessible name of the app region. */
+  label?: string;
+  /** Nonce for the `<style>` fallback where constructable stylesheets are not supported. */
+  nonce?: string;
+}
+
+/** What a dialog builder returns. */
+export interface DialogContent {
+  /** The dialog's content: header, body and footer. */
+  content: Node;
+  /** Id of the element that names the dialog. */
+  labelledBy: string;
+  /** Id of the element that describes the dialog. */
+  describedBy?: string;
+  /** Where focus goes when the dialog opens. Never the approving button. */
+  initialFocus: HTMLElement;
+}
+
+export interface DialogControl<T> {
+  /** Closes the dialog with a value. Only the first call counts. */
+  done(value: T): void;
+  readonly dialog: HTMLElement;
+  /** Milliseconds since the dialog was shown; 0 until then. */
+  shownFor(): number;
+}
+
+/**
+ * How long after a dialog appears its approving button ignores activation,
+ * so a click or key press meant for what was there before cannot approve.
+ */
+export const ACTIVATION_DELAY_MS = 500;
+
+function now(): number {
+  const p = (globalThis as { performance?: { now(): number } }).performance;
+  return p !== undefined ? p.now() : Date.now();
+}
+
+export interface DialogSpec<T> {
+  build(control: DialogControl<T>): DialogContent;
+  /** The value when the dialog is dismissed: Escape, closing it, or disposing the root. */
+  dismissValue: T;
+}
+
+export interface DialogHandle<T> {
+  readonly result: Promise<T>;
+  /** Dismisses the dialog if it is open or still queued. */
+  dismiss(): void;
+}
+
+export interface HostRoot {
+  readonly document: Document;
+  /** The element placed in the container. */
+  readonly host: HTMLElement;
+  readonly shadow: ShadowRoot | null;
+  /** The `.oad-root` element that holds tokens, the app region and the layer. */
+  readonly element: HTMLElement;
+  /** Region for an app's view. */
+  readonly app: HTMLElement;
+  /** Layer for host dialogs. */
+  readonly layer: HTMLElement;
+  /** The mode in effect: a mode name or `light`. */
+  readonly mode: string;
+  /** Token values that were skipped, from the last time tokens were set. */
+  readonly problems: TokenProblem[];
+  readonly disposed: boolean;
+  setDesign(design: unknown, mode?: string): TokenProblem[];
+  setTokens(tokens: Tokens): TokenProblem[];
+  setMode(mode: string): TokenProblem[];
+  /** Opens a host dialog. Dialogs are shown one at a time in the order they were opened. */
+  openDialog<T>(spec: DialogSpec<T>): DialogHandle<T>;
+  /** The focused element inside the root, if any. */
+  activeElement(): Element | null;
+  dispose(): void;
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+function focusables(container: Element): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.closest('[hidden], [inert]') === null);
+}
+
+function deepActive(doc: Document): Element | null {
+  let a: Element | null = doc.activeElement;
+  while (a !== null && a.shadowRoot !== null && a.shadowRoot.activeElement !== null) a = a.shadowRoot.activeElement;
+  return a;
+}
+
+interface Pending {
+  spec: DialogSpec<unknown>;
+  resolve(value: unknown): void;
+  dismissed: boolean;
+  dismiss?: () => void;
+}
+
+/** Creates the host root in a container. */
+export function createHostRoot(container: Element, options: HostRootOptions = {}): HostRoot {
+  const doc = container.ownerDocument;
+  const { h } = elements(doc);
+  const useShadow = options.shadow !== false;
+  const contained = options.dialogs === 'contained';
+  const host = h('div', { class: 'oad-host', attrs: { 'data-oad-host': true } });
+  let shadow: ShadowRoot | null = null;
+  if (useShadow) {
+    shadow = host.attachShadow({ mode: 'open' });
+    adoptBaseStyles(shadow, options.nonce === undefined ? {} : { nonce: options.nonce });
+  } else {
+    adoptBaseStyles(doc, options.nonce === undefined ? {} : { nonce: options.nonce });
+  }
+  const app = h('div', { class: 'oad-app', attrs: { role: 'region', 'aria-label': options.label ?? 'App' } });
+  const layer = h('div', { class: 'oad-layer', attrs: { 'data-oad-layer': true } });
+  const element = h('div', { class: 'oad-root', attrs: { 'data-dialogs': contained ? 'contained' : 'modal' } }, app, layer);
+  (shadow ?? host).appendChild(element);
+  container.appendChild(host);
+
+  let design: unknown = options.design ?? DEFAULT_DESIGN;
+  let fixedTokens: Tokens | undefined = options.tokens;
+  let requestedMode = options.mode ?? 'auto';
+  let mode = 'light';
+  let problems: TokenProblem[] = [];
+  let disposed = false;
+
+  const win = doc.defaultView;
+  const media = (query: string): MediaQueryList | undefined => {
+    try {
+      return win?.matchMedia?.(query);
+    } catch {
+      return undefined;
+    }
+  };
+  const darkQuery = media('(prefers-color-scheme: dark)');
+  const contrastQuery = media('(prefers-contrast: more)');
+
+  const chooseMode = (): string => {
+    if (fixedTokens !== undefined) return 'light';
+    const offered = modesOf(design);
+    if (requestedMode !== 'auto') return requestedMode === 'light' || !offered.includes(requestedMode) ? 'light' : requestedMode;
+    if (contrastQuery?.matches === true && offered.includes('highContrast')) return 'highContrast';
+    if (darkQuery?.matches === true && offered.includes('dark')) return 'dark';
+    return 'light';
+  };
+
+  const refresh = (): TokenProblem[] => {
+    mode = chooseMode();
+    let tokens: Tokens;
+    const found: TokenProblem[] = [];
+    if (fixedTokens !== undefined) tokens = fixedTokens;
+    else {
+      const r = resolveTokens(design, mode === 'light' ? undefined : mode);
+      tokens = r.tokens;
+      found.push(...r.problems);
+    }
+    found.push(...applyTokens(element, tokens).problems);
+    element.setAttribute('data-mode', mode === 'dark' ? 'dark' : mode === 'light' ? 'light' : 'other');
+    problems = found;
+    return found;
+  };
+  refresh();
+  const onScheme = (): void => {
+    if (!disposed && requestedMode === 'auto') refresh();
+  };
+  darkQuery?.addEventListener?.('change', onScheme);
+  contrastQuery?.addEventListener?.('change', onScheme);
+
+  // Dialogs, one at a time.
+  const queue: Pending[] = [];
+  let active: Pending | undefined;
+  // Where focus returns once the last queued dialog has closed.
+  let restoreTo: Element | null = null;
+
+  const updateLayer = (): void => {
+    const busy = active !== undefined;
+    if (busy) {
+      layer.setAttribute('data-active', '');
+      app.setAttribute('inert', '');
+    } else {
+      layer.removeAttribute('data-active');
+      app.removeAttribute('inert');
+    }
+  };
+
+  const showNext = (): void => {
+    if (active !== undefined || disposed) return;
+    const next = queue.shift();
+    if (next === undefined) {
+      updateLayer();
+      return;
+    }
+    if (next.dismissed) {
+      next.resolve(next.spec.dismissValue);
+      showNext();
+      return;
+    }
+    active = next;
+    present(next);
+  };
+
+  const present = (p: Pending): void => {
+    if (restoreTo === null) restoreTo = deepActive(doc);
+    const dialog = doc.createElement('dialog');
+    dialog.className = 'oad-dialog';
+    let finished = false;
+    const finish = (value: unknown): void => {
+      if (finished) return;
+      finished = true;
+      dialog.removeEventListener('keydown', onKey);
+      dialog.removeEventListener('cancel', onCancel);
+      dialog.removeEventListener('close', onClose);
+      try {
+        if ((dialog as HTMLDialogElement).open && typeof (dialog as HTMLDialogElement).close === 'function') (dialog as HTMLDialogElement).close();
+      } catch {
+        // Already closed.
+      }
+      dialog.remove();
+      active = undefined;
+      updateLayer();
+      if (queue.every((q) => q.dismissed)) {
+        const target = restoreTo;
+        restoreTo = null;
+        if (target !== null && target.isConnected && typeof (target as HTMLElement).focus === 'function') {
+          try {
+            (target as HTMLElement).focus();
+          } catch {
+            // The element can no longer take focus.
+          }
+        }
+      }
+      p.resolve(value);
+      showNext();
+    };
+    p.dismiss = () => finish(p.spec.dismissValue);
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(p.spec.dismissValue);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const list = focusables(dialog);
+      if (list.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const current = (shadow?.activeElement ?? doc.activeElement) as HTMLElement | null;
+      const first = list[0] as HTMLElement;
+      const last = list[list.length - 1] as HTMLElement;
+      const inside = current !== null && dialog.contains(current);
+      if (event.shiftKey && (!inside || current === first || !list.includes(current as HTMLElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (!inside || current === last)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const onCancel = (event: Event): void => {
+      event.preventDefault();
+      finish(p.spec.dismissValue);
+    };
+    // Any other way the browser closes the dialog counts as dismissing it.
+    const onClose = (): void => finish(p.spec.dismissValue);
+    let shownAt: number | undefined;
+    let content: DialogContent;
+    try {
+      content = p.spec.build({ done: (v) => finish(v), dialog, shownFor: () => (shownAt === undefined ? 0 : now() - shownAt) });
+    } catch (e) {
+      active = undefined;
+      updateLayer();
+      p.resolve(p.spec.dismissValue);
+      showNext();
+      throw e;
+    }
+    dialog.setAttribute('aria-labelledby', content.labelledBy);
+    if (content.describedBy !== undefined) dialog.setAttribute('aria-describedby', content.describedBy);
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.appendChild(content.content);
+    dialog.addEventListener('keydown', onKey);
+    dialog.addEventListener('cancel', onCancel);
+    dialog.addEventListener('close', onClose);
+    layer.appendChild(dialog);
+    updateLayer();
+    const d = dialog as HTMLDialogElement;
+    let shown = false;
+    if (!contained && typeof d.showModal === 'function') {
+      try {
+        d.showModal();
+        shown = true;
+      } catch {
+        shown = false;
+      }
+    }
+    if (!shown) {
+      if (typeof d.show === 'function') {
+        try {
+          d.show();
+        } catch {
+          dialog.setAttribute('open', '');
+        }
+      } else dialog.setAttribute('open', '');
+    }
+    shownAt = now();
+    try {
+      content.initialFocus.focus();
+    } catch {
+      // Focus is best effort in environments without it.
+    }
+  };
+
+  const root: HostRoot = {
+    document: doc,
+    host,
+    shadow,
+    element,
+    app,
+    layer,
+    get mode() {
+      return mode;
+    },
+    get problems() {
+      return [...problems];
+    },
+    get disposed() {
+      return disposed;
+    },
+    setDesign(next, nextMode) {
+      design = next;
+      fixedTokens = undefined;
+      if (nextMode !== undefined) requestedMode = nextMode;
+      return refresh();
+    },
+    setTokens(tokens) {
+      fixedTokens = tokens;
+      return refresh();
+    },
+    setMode(next) {
+      requestedMode = next;
+      return refresh();
+    },
+    openDialog<T>(spec: DialogSpec<T>): DialogHandle<T> {
+      let resolve!: (value: T) => void;
+      const result = new Promise<T>((r) => {
+        resolve = r;
+      });
+      if (disposed) {
+        resolve(spec.dismissValue);
+        return { result, dismiss() {} };
+      }
+      const p: Pending = { spec: spec as DialogSpec<unknown>, resolve: resolve as (v: unknown) => void, dismissed: false };
+      queue.push(p);
+      showNext();
+      return {
+        result,
+        dismiss() {
+          if (active === p) p.dismiss?.();
+          else if (!p.dismissed) {
+            p.dismissed = true;
+            const i = queue.indexOf(p);
+            if (i >= 0) queue.splice(i, 1);
+            p.resolve(p.spec.dismissValue);
+          }
+        },
+      };
+    },
+    activeElement() {
+      return shadow !== null ? shadow.activeElement : element.contains(doc.activeElement) ? doc.activeElement : null;
+    },
+    dispose() {
+      if (disposed) return;
+      darkQuery?.removeEventListener?.('change', onScheme);
+      contrastQuery?.removeEventListener?.('change', onScheme);
+      const waiting = queue.splice(0);
+      active?.dismiss?.();
+      disposed = true;
+      for (const p of [...waiting, ...queue.splice(0)]) p.resolve(p.spec.dismissValue);
+      host.remove();
+    },
+  };
+  return root;
+}

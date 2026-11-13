@@ -1,0 +1,19 @@
+/* Styles of the gallery page itself. The host interface is styled inside its own shadow roots. */
+:root { color-scheme: light; --page: #eef0f3; --ink: #1b1f24; --muted: #59616b; --line: #d3d7dc; }
+:root[data-mode="dark"] { color-scheme: dark; --page: #0e1012; --ink: #eceef1; --muted: #a9b0b9; --line: #3a3f46; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 72rem; margin: 0 auto; padding: 24px 16px 64px; display: flex; flex-direction: column; gap: 32px; }
+h1 { font-size: 28px; margin: 0 0 8px; }
+h2 { font-size: 20px; margin: 0 0 4px; }
+p { margin: 0 0 12px; color: var(--muted); }
+code { font-family: ui-monospace, Menlo, monospace; font-size: 0.875em; }
+.gallery-nav { margin: 0; padding-left: 1.25em; columns: 2 18rem; }
+.gallery-frame { position: relative; height: 760px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--page); }
+.gallery-frame > .oad-host { display: block; height: 100%; }
+.gallery-error { color: #c0352b; }
+body.gallery-single main { max-width: none; padding: 0; }
+body.gallery-single .gallery-header { display: none; }
+body.gallery-single .gallery-frame { height: auto; min-height: 100vh; border: 0; border-radius: 0; overflow: visible; display: flex; flex-direction: column; }
+body.gallery-single .gallery-frame > .oad-host { flex: 1 1 auto; display: flex; flex-direction: column; height: auto; }
+@media (max-width: 480px) { .gallery-frame { height: 680px; } }

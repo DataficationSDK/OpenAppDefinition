@@ -1,0 +1,148 @@
+/** Shared test setup: a happy-dom window, the repository's catalogs and examples, and small event helpers. */
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Window } from 'happy-dom';
+import { MemoryRegistry, capabilityContract, check } from '@openappdefinition/core';
+import type { Definition, Linked } from '@openappdefinition/core';
+import type { ApprovalRequest, CapabilityProvider, Principal } from '@openappdefinition/runtime';
+
+export const here = dirname(fileURLToPath(import.meta.url));
+export const pkg = resolve(here, '..');
+export const repo = resolve(pkg, '../..');
+
+export interface Dom {
+  window: Window;
+  document: Document;
+  container: HTMLElement;
+  close(): Promise<void>;
+}
+
+/** A fresh window with a container element in its body. */
+export function dom(): Dom {
+  const window = new Window({ url: 'http://localhost/' });
+  const document = window.document as unknown as Document;
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  return {
+    window,
+    document,
+    container,
+    close: async () => {
+      await window.happyDOM.close();
+    },
+  };
+}
+
+export function readJson(path: string): unknown {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+export function exampleNames(): string[] {
+  const dir = join(repo, 'examples');
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(dir, e.name, `${e.name}.oad.json`)))
+    .map((e) => e.name)
+    .sort();
+}
+
+export function example(name: string): { definition: Definition; sample: Record<string, Record<string, unknown>> } {
+  const dir = join(repo, 'examples', name);
+  const samplePath = join(dir, 'sample-data.json');
+  return {
+    definition: readJson(join(dir, `${name}.oad.json`)) as Definition,
+    sample: (existsSync(samplePath) ? readJson(samplePath) : {}) as Record<string, Record<string, unknown>>,
+  };
+}
+
+/** The core catalogs, the example catalogs and every example definition. */
+export function registry(): MemoryRegistry {
+  const reg = new MemoryRegistry();
+  const add = (dir: string, suffixes: string[]): void => {
+    for (const f of readdirSync(dir).sort()) if (suffixes.some((s) => f.endsWith(s))) reg.tryAdd(readJson(join(dir, f)));
+  };
+  add(join(repo, 'catalogs/core'), ['.oadcatalog.json', '.oaddesign.json']);
+  add(join(repo, 'examples/catalogs'), ['.oadcatalog.json']);
+  for (const name of exampleNames()) add(join(repo, 'examples', name), ['.oad.json']);
+  return reg;
+}
+
+export function linked(definition: Definition, reg = registry()): Linked {
+  const r = check(definition, reg);
+  if (r.linked === undefined) throw new Error('does not link');
+  return r.linked;
+}
+
+/** Stand-in providers answering from an example's sample data. */
+export function standIns(l: Linked, sample: Record<string, Record<string, unknown>>, pricing: Record<string, CapabilityProvider['pricing']> = {}): CapabilityProvider[] {
+  const out: CapabilityProvider[] = [];
+  const seen = new Set<string>();
+  const visit = (x: Linked): void => {
+    for (const alias of Object.keys(x.definition.capabilities ?? {})) {
+      const m = capabilityContract(x, alias);
+      if (m === undefined) continue;
+      const contract = `${m.catalog.id}:${m.name}`;
+      if (seen.has(contract)) continue;
+      seen.add(contract);
+      const price = pricing[contract];
+      out.push({
+        id: `test.${m.name}`,
+        contract,
+        version: m.catalog.version,
+        ...(price === undefined ? {} : { pricing: price }),
+        connect: () => ({ call: async (op: string) => structuredClone(sample[alias]?.[op] ?? null) }),
+      });
+    }
+    for (const c of Object.values(x.parts)) visit(c);
+  };
+  visit(l);
+  return out;
+}
+
+export const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice', roles: [], onBehalfOf: null };
+export const helper: Principal = { id: 'agent-1', kind: 'agent', name: 'Helper', roles: [], onBehalfOf: alice };
+export const app = { id: 'com.example.test', instance: 'i-1' };
+
+/** Lets queued promise callbacks run. */
+export async function ticks(n = 5): Promise<void> {
+  for (let i = 0; i < n; i++) await new Promise<void>((r) => setImmediate(r));
+}
+
+export function key(w: Window, target: EventTarget, name: string, init: { shiftKey?: boolean } = {}): KeyboardEvent {
+  const event = new w.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }) as unknown as KeyboardEvent;
+  target.dispatchEvent(event);
+  return event;
+}
+
+/** Ticks a checkbox or picks a radio the way a person would, firing `change`. */
+export function choose(w: Window, input: HTMLInputElement, checked = true): void {
+  input.checked = checked;
+  input.dispatchEvent(new w.Event('change', { bubbles: true }) as unknown as Event);
+}
+
+export function select(w: Window, el: HTMLSelectElement, value: string): void {
+  el.value = value;
+  el.dispatchEvent(new w.Event('change', { bubbles: true }) as unknown as Event);
+}
+
+/** A capability request with sensible defaults. */
+export function capRequest(over: Partial<ApprovalRequest> & { scopes?: { name: string; description?: string; sensitivity?: string }[] } = {}): ApprovalRequest {
+  const { scopes, ...rest } = over;
+  return {
+    name: 'readThings',
+    part: [],
+    target: {
+      capability: 'store',
+      contract: 'org.openappdefinition.core:records',
+      scopes: (scopes ?? [{ name: 'records.read', description: 'Read records in the collection.', sensitivity: 'medium' }]).map((s) => ({ name: s.name, description: s.description ?? s.name, sensitivity: s.sensitivity ?? 'medium' })),
+    },
+    reason: 'Read the records.',
+    required: true,
+    provider: { id: 'test.records' },
+    ...rest,
+  } as ApprovalRequest;
+}
+
+export function codeRequest(over: Partial<ApprovalRequest> = {}): ApprovalRequest {
+  return { name: 'scoring', part: [], target: { code: 'scoreWord' }, reason: 'Scores a word.', required: true, ...over } as ApprovalRequest;
+}
