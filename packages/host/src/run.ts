@@ -23,7 +23,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { explain, egressOrigins } from '@openappdefinition/inspect';
 import { createAgentServer } from '@openappdefinition/mcp';
 import type { AgentServer, ConfirmationRequest } from '@openappdefinition/mcp';
-import type { App, ApprovalRequest, Approver, ConfirmPrompt, Decision, LoadResult, Principal, ResolutionReport } from '@openappdefinition/runtime';
+import type { App, ApprovalRequest, Approver, Clock, ConfirmPrompt, Decision, LoadResult, Principal, ResolutionReport } from '@openappdefinition/runtime';
 import { createSession, serveSession } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
@@ -78,6 +78,17 @@ export interface RunOptions extends AppSource {
   logUrl?: boolean;
   timeouts?: RunTimeouts;
   limits?: Partial<RunLimits>;
+  /**
+   * The time source for the app: `env.now` and `env.today`, `every` rules,
+   * flow `after` timers, sourced entries' `refresh.every`, scheduled wake-ups,
+   * the runtime's confirmation backstop and the agent adapter's confirmation
+   * limit, and the times the grant store and audit log record (so a grant's
+   * duration runs on the same clock). Default: the system clock. Pass a
+   * `ManualClock` from the runtime package to move time by hand in a test.
+   * The host's own waits (the permission review, a confirmation request, the
+   * page heartbeat and writes to the data directory) stay on real time.
+   */
+  clock?: Clock;
 }
 
 export type ReadyResult = { ok: true } | { ok: false; error: HostError };
@@ -231,6 +242,7 @@ class AppServer {
     mode: string | null;
     agent: Principal | undefined;
     agentOptions: AgentOptions | undefined;
+    clock: Clock | undefined;
   }) {
     this.source = parts.source;
     this.data = parts.data;
@@ -259,7 +271,7 @@ class AppServer {
       log: this.log,
     });
     const approver: Approver = { decide: (requests, ctx) => this.approve(requests, ctx) };
-    this.assembled = assembleHost(this.source, this.data, { approver, confirmTimeoutMs: this.confirmMs + CONFIRM_BACKSTOP_MS, controls: painterControls() });
+    this.assembled = assembleHost(this.source, this.data, { approver, confirmTimeoutMs: this.confirmMs + CONFIRM_BACKSTOP_MS, controls: painterControls(), ...(parts.clock === undefined ? {} : { clock: parts.clock }) });
     this.data.audit.onAppend((record) => {
       // Access may have changed: tell the agent adapters once the grant store has finished.
       if (typeof record.kind === 'string' && record.kind.startsWith('grant.')) setImmediate(() => this.refreshAgents());
@@ -752,10 +764,14 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   }
   const page = await pageBundle();
   if (page.needs.length > 0) log(`warning: the page script uses ${page.needs.join(' and ')}, which its Content Security Policy does not allow`);
-  const data = await openAppData(source.dataDir, source.linked.definition.id, { log });
+  const clock = options.clock;
+  if (clock !== undefined && (clock === null || typeof clock !== 'object' || typeof clock.now !== 'function' || typeof clock.setTimer !== 'function' || typeof clock.clearTimer !== 'function')) {
+    throw new HostError('host.options', 'clock must have now, setTimer and clearTimer.');
+  }
+  const data = await openAppData(source.dataDir, source.linked.definition.id, { log, ...(clock === undefined ? {} : { clock }) });
   let server: AppServer;
   try {
-    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, confirmMs, mode: options.mode ?? null, agent, agentOptions });
+    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, confirmMs, mode: options.mode ?? null, agent, agentOptions, clock });
     await server.listen(port);
   } catch (e) {
     await data.close();

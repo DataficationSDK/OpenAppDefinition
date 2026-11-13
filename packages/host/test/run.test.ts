@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { ManualClock } from '@openappdefinition/runtime';
 import { runApp } from '../src/index.ts';
 import type { RunOptions, RunningApp } from '../src/index.ts';
 import { HeadlessPage, byId, counterDefinition, countText, logger, tempDir, writeApp } from './helpers.ts';
@@ -195,6 +196,28 @@ test('info endpoints give the explanation, the report and the audit log', async 
   assert.equal(report.ok, true);
   const audit = (await get('audit')) as { records: { kind: string }[] };
   assert.ok(audit.records.some((r) => r.kind === 'grant.issue'));
+});
+
+test('a clock passed in drives the app, its grants and its audit log, and a malformed one is refused', async (t) => {
+  const definition = counterDefinition();
+  const home = (definition['surfaces'] as { visual: { views: { home: { body: { children: { props: Record<string, unknown> }[] } } } } }).visual.views.home;
+  home.body.children[0]!.props['value'] = '=env.now';
+  const clock = new ManualClock('2030-01-02T03:04:05Z');
+  const { running } = await start(t, { clock }, definition);
+  const page = await approvedPage(running);
+  t.after(() => page.close());
+  assert.equal(countText(page.tree()), '2030-01-02T03:04:05Z');
+  clock.advance(60_000);
+  await page.treeWhere((tree) => countText(tree) === '2030-01-02T03:05:05Z');
+  const { raw } = await import('./helpers.ts');
+  const audit = JSON.parse((await raw(page.port, { path: `${page.url.pathname}info/audit` })).body) as { records: { kind: string; at: string; data: { grant?: { issuedAt?: string } } }[] };
+  const issued = audit.records.find((r) => r.kind === 'grant.issue');
+  assert.equal(issued?.at, '2030-01-02T03:04:05Z');
+  assert.equal(issued?.data.grant?.issuedAt, '2030-01-02T03:04:05Z');
+  await assert.rejects(
+    start(t, { clock: { now: () => '2030-01-01T00:00:00Z' } as never }),
+    (e: Error & { code?: string }) => e.code === 'host.options',
+  );
 });
 
 test('close stops the server, ends the page streams and resolves closed', async (t) => {
