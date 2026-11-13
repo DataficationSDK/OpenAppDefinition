@@ -266,6 +266,12 @@ function valid(): Record<string, Doc> {
       meta: { name: 'Minimal', description: 'Only the four required keys, which is semantically clean.' },
     },
     'kitchen-sink.oad.json': kitchenSink(),
+    // A remote prop set from an expression is settled when the host loads the
+    // content, so it needs no egress grant to be valid.
+    'remote-prop-computed.oad.json': definition('com.example.semantic-remote-computed', 'Shows a picture the host already holds, with no network capability at all.', {
+      state: { picture: { type: 'string', description: 'Reference to a picture the user chose.' } },
+      surfaces: view({ control: 't:picture', props: { source: '=state.picture', alt: 'Chosen picture' } }),
+    }),
   };
 }
 
@@ -742,6 +748,11 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
     grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read items.' } },
     state: { items: { type: 't:Item[]', source: { call: 'store.list', refresh: { on: ['open', 'store.saved'] } } } },
   }));
+  bad('grant-event-withheld.oad.json', 'grant.eventWithheld', '/rules/onChange/when/event', fixture('The only grant request covering an event has a condition on a field the event payload does not carry.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read a few items at a time.', where: 'input.max <= 10' } },
+    rules: { onChange: { description: 'React to changes.', when: { event: 'store.changed' }, do: [] } },
+  }));
   bad('requires-uncovered.oad.json', 'grant.requiresUncovered', '/surfaces/visual/views/home/body/control', fixture('A control requires a capability scope no grant request covers.', {
     surfaces: view({ control: 't:feed', props: { label: 'News' } }),
   }));
@@ -750,10 +761,6 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('egress-ungranted.oad.json', 'egress.ungranted', '/surfaces/visual/views/home/body/props/source', fixture('A remote prop is set without a granted egress capability.', {
     surfaces: view({ control: 't:picture', props: { source: 'https://images.example.com/cat.png', alt: 'A cat' } }),
-  }));
-  bad('egress-ungranted-dynamic.oad.json', 'egress.ungranted', '/surfaces/visual/views/home/body/props/source', fixture('A remote prop set from an expression, in a definition with no egress capability at all.', {
-    state: { picture: { type: 'string', initial: 'https://images.example.com/cat.png' } },
-    surfaces: view({ control: 't:picture', props: { source: '=state.picture', alt: 'A cat' } }),
   }));
   bad('egress-origin-mismatch.oad.json', 'egress.originMismatch', '/surfaces/visual/views/home/body/props/source', fixture('A literal remote address is not on the granted origin.', {
     capabilities: { images: { contract: 't:web', description: 'Images for the gallery.', config: { origin: 'https://images.example.com' } } },

@@ -135,9 +135,10 @@ A value conforms to `date` when it is a calendar date `YYYY-MM-DD`, to `datetime
 | `grant.unknownTarget` | error | A grant request's `capability` or `code` MUST name a declared capability or code module. |
 | `grant.unknownScope` | error | Every scope of a capability grant request MUST be declared by the contract. |
 | `grant.uncovered` | error | The scope of every used operation, and of every capability event used in a rule trigger or a `refresh.on` list, MUST be covered. |
+| `grant.eventWithheld` | warning | A capability event used in a rule trigger or a `refresh.on` list SHOULD be able to pass the `where` of at least one grant request covering its scope. It cannot when every such `where` reads an `input` field the event payload does not carry, because a condition that cannot be evaluated withholds the event (core.md section 6). A `where` that uses `has` or `default` is not reported. |
 | `grant.requiresUncovered` | error | For every used contract, each `requires` entry MUST be covered: some capability with the required contract has grant requests listing all the required scopes. |
 | `code.noGrant` | error | Every code module MUST have a grant request naming it. |
-| `egress.ungranted` | error | A control prop the contract marks `remote` MAY be set only when some capability whose contract has the `egress` trait has a grant request. |
+| `egress.ungranted` | error | A control prop the contract marks `remote` MAY be set to a literal absolute `http` or `https` address only when some capability whose contract has the `egress` trait has a grant request. A computed value, or a reference to content the host already holds, is not reported: the host settles it when it loads the content (core.md section 6.3). |
 | `egress.originMismatch` | error | When a `remote` prop is a literal absolute http or https URL and every granted egress capability has a literal `origin`, the URL's origin MUST equal one of them. |
 | `trigger.noBackground` | warning | An `every` trigger or a flow `after` timer SHOULD come with a grant request on a capability whose contract has the `background` trait; without one it runs only while a surface is active. |
 | `duration.invalid` | error | `every`, `refresh.every`, flow `after` keys, grant `duration` and `rate.per` MUST be durations longer than zero. |

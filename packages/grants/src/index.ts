@@ -27,6 +27,7 @@ export type {
   CodeCheck,
   DelegationNarrowing,
   EgressCheck,
+  EventCheck,
   GrantFilter,
   GrantSnapshot,
   GrantStoreOptions,

@@ -396,6 +396,12 @@
     "violates": "A refresh occasion names a capability event whose scope no grant request covers."
   },
   {
+    "file": "grant-event-withheld.oad.json",
+    "code": "grant.eventWithheld",
+    "pointer": "/rules/onChange/when/event",
+    "violates": "The only grant request covering an event has a condition on a field the event payload does not carry."
+  },
+  {
     "file": "requires-uncovered.oad.json",
     "code": "grant.requiresUncovered",
     "pointer": "/surfaces/visual/views/home/body/control",
@@ -412,12 +418,6 @@
     "code": "egress.ungranted",
     "pointer": "/surfaces/visual/views/home/body/props/source",
     "violates": "A remote prop is set without a granted egress capability."
-  },
-  {
-    "file": "egress-ungranted-dynamic.oad.json",
-    "code": "egress.ungranted",
-    "pointer": "/surfaces/visual/views/home/body/props/source",
-    "violates": "A remote prop set from an expression, in a definition with no egress capability at all."
   },
   {
     "file": "egress-origin-mismatch.oad.json",

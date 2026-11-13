@@ -245,7 +245,7 @@ A request that names `code` MAY set only `reason`, `rate`, `duration` and `requi
 
 Enforcement rules:
 
-1. A host MUST refuse a capability operation unless an issued, unexpired, unrevoked grant held by the app covers the operation's scope, satisfies `where`, and is within `rate`. Likewise a host MUST NOT deliver a capability event to the app unless such a grant covers the event's scope.
+1. A host MUST refuse a capability operation unless an issued, unexpired, unrevoked grant held by the app covers the operation's scope, satisfies `where`, and is within `rate`. Likewise a host MUST NOT deliver a capability event to the app unless such a grant covers the event's scope. A grant's `where` narrows events as it narrows operations: it is evaluated with `input` set to the event payload, and an event for which it is not true, or cannot be evaluated because the payload lacks a field it reads, is not delivered. Delivery does not count against `rate`.
 2. A host MUST refuse to run a code module without an issued grant naming it.
 3. The definition's requests are an upper bound. A host MUST NOT issue the app more than it requested.
 4. Issued grants are scoped, time-limited and revocable. Revocation takes effect before the next operation.
@@ -276,7 +276,8 @@ A network request made in order to present or run the app is an outside effect e
 - A host MUST NOT make such a request unless the app holds a grant, on a capability whose contract declares the `egress` trait, whose configured origin matches the request. In the core catalog that capability is `http`, with scope `http.read`.
 - The grant's `where` and `rate` apply to such a request as they would to a read operation, with `input` being `{ "path", "query" }` of the requested address.
 - Control contracts mark props that can cause requests with `remote: true` (see `contracts.md`). Hosts and validators use the mark to find every place egress can occur.
-- Content the host already holds, such as a file reference returned by a capability or an asset bundled with the host, is not egress.
+- A value in such a prop is a remote address when it is an absolute `http` or `https` URL. Every other value MUST be a reference the host itself issued, such as the `uri` of a file reference returned by a capability or the name of an asset bundled with the host. Loading content the host already holds is not egress and needs no grant. A value that is neither MUST NOT be loaded.
+- The rule is enforced when content is loaded, whatever a validator reported, so an app that holds no egress grant can never cause a request. An app that shows only content the host holds requests no egress grant.
 - Following a link is a user action, not egress, provided a person activates it and the host shows the destination before leaving the app.
 - A refused request fails with `egress.denied`, and the control shows its fallback or its accessible label.
 

@@ -125,6 +125,18 @@ export interface OperationCheck {
   cause?: string;
 }
 
+export interface EventCheck {
+  app: AppRef;
+  /** The capability alias, in the namespace of the part that receives the event. */
+  capability: string;
+  /** The scope the contract declares for the event. */
+  scope: string;
+  /** The event payload. Grant conditions see it as `input`. */
+  payload?: unknown;
+  env?: unknown;
+  part?: string[];
+}
+
 export interface EgressCheck {
   app: AppRef;
   origin: string;
@@ -1043,6 +1055,50 @@ export class GrantStore {
   }
 
   /**
+   * Decides whether one capability event may be delivered to an app. The
+   * candidates and the chain checks are those of `authorizeOperation`, with
+   * the event payload standing in for the operation input: a grant narrowed
+   * by a condition lets through only the events whose payload satisfies it,
+   * and a condition that cannot be evaluated against the payload withholds
+   * the event. Delivery is not a use, so rates are neither checked nor
+   * consumed. A withheld event is the host filtering, not the app being
+   * refused, so nothing is written to the audit log here; the caller records
+   * what it needs.
+   */
+  authorizeEvent(check: EventCheck): AuthorizationResult {
+    try {
+      const c = readOnce(check, 'event check');
+      const now = this.clock();
+      onlyKeys(c, ['app', 'capability', 'scope', 'payload', 'env', 'part'], 'event check');
+      const app = readAppRef(own(c, 'app'), 'app');
+      const capability = own(c, 'capability');
+      const scope = own(c, 'scope');
+      if (!isName(capability) || !isScope(scope)) fail('invalid', 'event check needs a capability alias and a scope');
+      const part = readPartPath(own(c, 'part'), 'part');
+      const holder = appPrincipal(app);
+      const candidates = [...this.grants.values()].filter(
+        (g) =>
+          g.kind === 'capability' &&
+          sameApp(g.app, app) &&
+          sameRef(g.holder, holder) &&
+          g.capability === capability &&
+          samePath(g.part, part) &&
+          (g.scopes ?? []).includes(scope),
+      );
+      return this.choose(candidates, now, {
+        covers: (g) => (g.kind === 'capability' || g.kind === 'authority') && (g.scopes ?? []).includes(scope),
+        input: own(c, 'payload'),
+        env: own(c, 'env'),
+        none: `no grant lets ${capability} deliver events under ${scope}`,
+        unmetered: true,
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      return { allowed: false, code: 'grant.denied', reason: e instanceof GrantError ? message : `refused after an unexpected error: ${message}` };
+    }
+  }
+
+  /**
    * Authorizes a network request the host would make to present or run the
    * app (core section 6.3): a capability grant whose origin equals the
    * request's origin and whose scopes include the egress read scope. Its
@@ -1194,6 +1250,8 @@ export class GrantStore {
       input?: unknown;
       env?: unknown;
       none: string;
+      /** When true, rates are neither checked nor consumed. */
+      unmetered?: boolean;
     },
   ): AuthorizationResult {
     let best: Attempt | undefined;
@@ -1250,6 +1308,7 @@ export class GrantStore {
         note({ code: 'grant.denied', reason: `${w.reason} for grant ${g.id}` });
         continue;
       }
+      if (opts.unmetered === true) return { allowed: true, grant: g };
       const limited = chain.find((a) => a.rate !== undefined && this.inWindow(a, now.ms) >= a.rate.count);
       if (limited !== undefined) {
         note({ code: 'grant.rateLimited', reason: limited === g ? `grant ${g.id} has reached its rate limit` : `grant ${limited.id}, from which ${g.id} derives, has reached its rate limit` });

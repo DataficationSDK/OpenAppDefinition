@@ -1,10 +1,10 @@
 {
   "oad": "0.1",
-  "id": "com.example.semantic-fixture",
+  "id": "com.example.semantic-remote-computed",
   "version": "1.0.0",
   "meta": {
     "name": "Semantic fixture",
-    "description": "A remote prop set from an expression, in a definition with no egress capability at all."
+    "description": "Shows a picture the host already holds, with no network capability at all."
   },
   "uses": {
     "catalogs": {
@@ -17,7 +17,7 @@
   "state": {
     "picture": {
       "type": "string",
-      "initial": "https://images.example.com/cat.png"
+      "description": "Reference to a picture the user chose."
     }
   },
   "surfaces": {
@@ -29,7 +29,7 @@
             "control": "t:picture",
             "props": {
               "source": "=state.picture",
-              "alt": "A cat"
+              "alt": "Chosen picture"
             }
           }
         }

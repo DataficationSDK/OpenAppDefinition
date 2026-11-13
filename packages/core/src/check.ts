@@ -263,6 +263,8 @@ interface UsedScope {
   scope: string;
   pointer: string;
   what: string;
+  /** For an event, the names of its payload fields. Absent for an operation. */
+  payload?: string[];
 }
 
 interface RemoteUse {
@@ -861,7 +863,7 @@ class DefinitionChecker {
       return true;
     }
     const scope = asString(own(found.event, 'scope'));
-    if (scope !== undefined) this.usedScopes.push({ capability: parts.alias, scope, pointer, what: `event ${ref}` });
+    if (scope !== undefined) this.usedScopes.push({ capability: parts.alias, scope, pointer, what: `event ${ref}`, payload: keysOf(own(found.event, 'payload')) });
     return true;
   }
 
@@ -952,9 +954,37 @@ class DefinitionChecker {
 
   private coverage(): void {
     for (const use of this.usedScopes) {
-      const covered = this.capabilityGrants(use.capability).some((g) => asArray(g['scopes']).includes(use.scope));
-      if (!covered) this.add('grant.uncovered', use.pointer, `${use.what} needs scope ${use.scope}, which no grant request on ${use.capability} covers`);
+      const covering = this.capabilityGrants(use.capability).filter((g) => asArray(g['scopes']).includes(use.scope));
+      if (covering.length === 0) {
+        this.add('grant.uncovered', use.pointer, `${use.what} needs scope ${use.scope}, which no grant request on ${use.capability} covers`);
+        continue;
+      }
+      if (use.payload === undefined) continue;
+      // A condition narrows events through their payload. When every covering
+      // request reads a field the payload does not have, no event gets through.
+      const missing = covering.map((g) => this.fieldsMissingFrom(g['where'], use.payload!));
+      if (missing.every((m) => m.length > 0)) {
+        this.add('grant.eventWithheld', use.pointer, `${use.what} is never delivered: the where of every grant request covering ${use.scope} reads input.${missing[0]![0]}, which the event payload does not carry`);
+      }
     }
+  }
+
+  /** The `input` fields a grant condition reads that are not among `fields`. Empty when it cannot be told. */
+  private fieldsMissingFrom(where: unknown, fields: string[]): string[] {
+    if (typeof where !== 'string') return [];
+    let expr: Expr;
+    try {
+      expr = parse(where);
+    } catch {
+      return [];
+    }
+    // A condition that tests for presence may be written to hold without the field.
+    if (functionsUsed(expr).some((fn) => fn === 'has' || fn === 'default')) return [];
+    const out: string[] = [];
+    for (const path of references(expr)) {
+      if (path[0] === 'input' && path.length > 1 && !fields.includes(path[1]!) && !out.includes(path[1]!)) out.push(path[1]!);
+    }
+    return out;
   }
 
   private requiresCoverage(): void {
@@ -992,14 +1022,17 @@ class DefinitionChecker {
     if (this.remoteUses.length === 0) return;
     const egress = this.capabilitiesWithTrait('egress');
     for (const use of this.remoteUses) {
-      if (egress.length === 0) {
-        this.add('egress.ungranted', use.pointer, `prop ${use.prop} can fetch from the network, but no capability with the egress trait has a grant request`);
-        continue;
-      }
+      // Only a literal web address can be judged here. A computed value, or a
+      // reference to content the host already holds, is settled when the host
+      // loads it: without a matching grant the host refuses the request.
       const s = staticValue(use.value);
       if (s === undefined || typeof s.value !== 'string') continue;
       const origin = originOf(s.value);
       if (origin === undefined) continue;
+      if (egress.length === 0) {
+        this.add('egress.ungranted', use.pointer, `prop ${use.prop} names ${origin}, but no capability with the egress trait has a grant request`);
+        continue;
+      }
       const configured = egress.map((c) => {
         const o = own(c.config, 'origin');
         return typeof o === 'string' && !isExpressionString(o) ? originOf(o.startsWith('==') ? o.slice(1) : o) ?? null : undefined;
