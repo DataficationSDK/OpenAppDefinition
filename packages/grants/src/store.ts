@@ -20,7 +20,6 @@ import type {
   GrantRequest,
   IssuedGrant,
   Principal,
-  PrincipalKind,
   PrincipalRef,
   Rate,
   Validity,
@@ -184,6 +183,15 @@ export interface GrantFilter {
   parent?: string | null;
   /** Only grants that are (or are not) currently valid. */
   valid?: boolean;
+}
+
+/**
+ * What a principal may currently use of one app instance: the actions it may
+ * invoke and the state entries it may read, or `'*'` for all of them.
+ */
+export interface EffectiveAccess {
+  actions: '*' | string[];
+  resources: '*' | string[];
 }
 
 export interface GrantSnapshot {
@@ -418,6 +426,36 @@ function behalfChain(p: Principal): PrincipalRef[] | null {
     cur = own(cur as object, 'onBehalfOf');
   }
   return out;
+}
+
+/**
+ * Why an access grant's chain does not pass through every principal of the
+ * `onBehalfOf` chain, nearest first, or `null` when it does. `chain` is the
+ * grant and its ancestors, root first.
+ */
+function behalfFailure(chain: readonly IssuedGrant[], behalf: readonly PrincipalRef[]): string | null {
+  const ancestors = chain.slice(0, -1).reverse();
+  let from = 0;
+  for (const b of behalf) {
+    let found = -1;
+    for (let j = from; j < ancestors.length; j++) {
+      if (sameRef((ancestors[j] as IssuedGrant).holder, b)) {
+        found = j;
+        break;
+      }
+    }
+    if (found < 0) return `the access was not delegated by ${b.kind} ${b.id}, on whose behalf the principal acts`;
+    from = found + 1;
+  }
+  return null;
+}
+
+/** The members of an access list that a narrower list keeps. */
+function intersectList(a: readonly string[] | '*', b: readonly string[] | '*' | undefined): string[] | '*' {
+  if (b === undefined) return [];
+  if (a === '*') return b === '*' ? '*' : [...b];
+  if (b === '*') return [...a];
+  return a.filter((x) => b.includes(x));
 }
 
 function toAuditPrincipal(p: unknown, depth = 0): AuditPrincipal | undefined {
@@ -1187,25 +1225,57 @@ export class GrantStore {
       );
       return this.choose(candidates, now, {
         covers: (g) => g.kind === 'access' && sameApp(g.app, app) && listCovers(g[field], name),
-        extra: (chain) => {
-          const ancestors = chain.slice(0, -1).reverse();
-          let from = 0;
-          for (const b of behalf) {
-            let found = -1;
-            for (let j = from; j < ancestors.length; j++) {
-              if (sameRef((ancestors[j] as IssuedGrant).holder, b)) {
-                found = j;
-                break;
-              }
-            }
-            if (found < 0) return `the access was not delegated by ${b.kind} ${b.id}, on whose behalf the principal acts`;
-            from = found + 1;
-          }
-          return null;
-        },
+        extra: (chain) => behalfFailure(chain, behalf),
         none: `no access grant lets this principal ${what === 'action' ? 'invoke' : 'read'} ${name}`,
       });
     });
+  }
+
+  /**
+   * The union of what the principal's currently valid access grants to this
+   * app instance cover: exactly the actions `authorizeAction` and the
+   * resources `authorizeResource` would allow at this instant, with the same
+   * validity, chain and `onBehalfOf` checks. Rates are not consulted, so a
+   * grant that has used up its window still counts here while a use is
+   * refused with `grant.rateLimited`; nothing is consumed. Writes nothing to
+   * the audit log and never throws: a malformed argument or a broken clock
+   * yields empty lists. Lists are sorted by code point.
+   */
+  effectiveAccess(app: AppRef, principal: Principal): EffectiveAccess {
+    const none = (): EffectiveAccess => ({ actions: [], resources: [] });
+    try {
+      const appRef = readAppRef(app, 'app');
+      const ref = readPrincipalRef(principal, 'principal');
+      const behalf = behalfChain(principal);
+      if (behalf === null) return none();
+      const now = this.clock();
+      let actions: Set<string> | '*' = new Set();
+      let resources: Set<string> | '*' = new Set();
+      for (const g of this.grants.values()) {
+        if (g.kind !== 'access' || !sameApp(g.app, appRef) || !sameRef(g.holder, ref)) continue;
+        const chain = this.chainOf(g);
+        if (chain === null) continue;
+        if (chain.some((a) => this.ownState(a, now.ms) !== null)) continue;
+        if (!chain.every((a) => a.kind === 'access' && sameApp(a.app, appRef))) continue;
+        if (behalfFailure(chain, behalf) !== null) continue;
+        const conditions = mergeWhere(...chain.map((a) => a.where));
+        if (conditions.length > 0 && !whereHolds(conditions, undefined, undefined).ok) continue;
+        let a: string[] | '*' = '*';
+        let r: string[] | '*' = '*';
+        for (const link of chain) {
+          a = intersectList(a, link.actions);
+          r = intersectList(r, link.resources);
+        }
+        if (a === '*') actions = '*';
+        else if (actions !== '*') for (const x of a) actions.add(x);
+        if (r === '*') resources = '*';
+        else if (resources !== '*') for (const x of r) resources.add(x);
+      }
+      const sorted = (s: Set<string> | '*'): string[] | '*' => (s === '*' ? '*' : [...s].sort(compareCodePoints));
+      return { actions: sorted(actions), resources: sorted(resources) };
+    } catch {
+      return none();
+    }
   }
 
   /**

@@ -26,6 +26,7 @@ export type {
   AuthoritySpec,
   CodeCheck,
   DelegationNarrowing,
+  EffectiveAccess,
   EgressCheck,
   EventCheck,
   GrantFilter,
@@ -35,6 +36,8 @@ export type {
   OperationCheck,
   ResourceCheck,
 } from './store.ts';
+export { SEALED_FORMAT, openSnapshot, sealSnapshot } from './seal.ts';
+export type { OpenOptions, SealKey, SealOptions, SealedSnapshot, WebCryptoKey } from './seal.ts';
 export { describeDate, describeGrant, describePeriod } from './describe.ts';
 export type { DescribeOptions } from './describe.ts';
 export { AUDIT_KINDS, AuditError, AuditLog, REDACTED, redact } from './audit.ts';
