@@ -1,0 +1,150 @@
+/**
+ * Public types of the painter: how a session is mounted, and the interface a
+ * renderer of one control implements.
+ *
+ * A renderer draws one node of a resolved view and reports what the person
+ * did through its context. It never sees the session, a state path or a
+ * definition pointer: it names its own node implicitly, and only events and
+ * props the node offers can be sent.
+ */
+import type { Elements } from '../dom.ts';
+import type { FileRefLike, SessionResult, ViewNode } from '@openappdefinition/view';
+
+export type { FileRefLike } from '@openappdefinition/view';
+
+/** How host-issued file references become something the page can show, and how chosen files become references. */
+export interface FileAccess {
+  /** An address the page may load for a host-issued reference, or undefined when there is none. */
+  url(uri: string): string | undefined | Promise<string | undefined>;
+  /** Stores files a person chose and returns host-issued references for them. Without it a file input can only remove files. */
+  add?(files: File[]): Promise<FileRefLike[]>;
+}
+
+export interface PaintError {
+  code: string;
+  message: string;
+}
+
+export interface MountOptions {
+  /** Extra or replacement renderers, by fully qualified control name (`<catalog id>:<name>`). */
+  renderers?: Record<string, ControlRenderer>;
+  /** How host-issued file references become something the page can show, and how chosen files become references. */
+  files?: FileAccess;
+  locale?: string;
+  timeZone?: string;
+  /** Called when a request the person made was refused or failed. Default: shown in the view as a dismissible message. */
+  onError?: (error: { code: string; message: string }) => void;
+  /** Called once per node whose renderer failed; the node is drawn as a placeholder. Default: `console.warn`. */
+  onRenderError?: (error: { key: string; control: string | null; message: string }) => void;
+  /** The currency used when a control asks for currency formatting without naming one. Default `USD`. */
+  currency?: string;
+  /** How long a text field waits after the last keystroke before it sends its value. Default 300 ms. */
+  inputDelayMs?: number;
+}
+
+export interface Mounted {
+  dispose(): void;
+}
+
+/** Number and date formatting for the person's locale. */
+export interface Formats {
+  readonly locale: string;
+  readonly timeZone: string | undefined;
+  /** A number as `plain`, `currency` or `percent` (a fraction: 0.25 reads 25%). */
+  number(value: number, format?: unknown, currency?: unknown, options?: { maximumFractionDigits?: number; compact?: boolean }): string;
+  /** An ISO date (`2026-03-01`), UTC timestamp or time of day, as the person reads it. Unparseable text is returned cleaned. */
+  date(value: string, mode: 'date' | 'datetime' | 'time'): string;
+  /** The currency symbol for a currency code, or the code itself. */
+  currencySymbol(currency?: unknown): { symbol: string; before: boolean; code: string };
+}
+
+/** Sends text input at a sensible pace and knows whether a value is still on its way. */
+export interface Pacer {
+  /** A new value from the person; sent after a pause in typing, or at once with `flush`. */
+  set(value: unknown): void;
+  /** Sends a waiting value now. */
+  flush(): void;
+  /** Forgets a waiting value. */
+  cancel(): void;
+  /** True while a value waits to be sent or a sent one has not been answered. */
+  readonly busy: boolean;
+}
+
+export interface RequestOptions {
+  /** Whether a refusal is shown to the person. Default true. */
+  report?: boolean | ((error: { code: string; message: string }) => boolean);
+}
+
+/** What a renderer may use. Every method acts on the renderer's own node. */
+export interface RenderContext {
+  /** The element helper bound to the painter's document. */
+  readonly e: Elements;
+  readonly document: Document;
+  /** The node as of the latest tree. */
+  node(): ViewNode;
+  /** Whether the node offers this event now: it is listed, and the node is neither hidden nor disabled. */
+  can(event: string): boolean;
+  /** Whether the node lets a painter write this prop now. */
+  canWrite(prop: string): boolean;
+  /** Whether the author handles this event (it is in `handled`). */
+  handles(event: string): boolean;
+  /**
+   * Sends an event of the node, after every waiting text input. Resolves
+   * with the session's answer, or `undefined` when the node does not offer
+   * the event (nothing is sent then).
+   */
+  event(name: string, payload?: Record<string, unknown>, options?: RequestOptions): Promise<SessionResult | undefined>;
+  /** Writes a prop the node lets a painter write, after every waiting text input. */
+  input(prop: string, value: unknown, options?: RequestOptions): Promise<SessionResult | undefined>;
+  /** A pacer for a text field. `send` is called with the value to send; `idle` when nothing is waiting any more. */
+  pacer(send: (value: unknown) => Promise<SessionResult | undefined>, idle?: () => void): Pacer;
+  /** Sends every waiting text input of the view now. */
+  flush(): void;
+  /** Draws nodes into `container`, keeping the elements of keys already drawn there and moving them only when the order changed. */
+  children(container: Element, nodes: readonly ViewNode[]): void;
+  /** The nearest enclosing node drawn with this control (fully qualified), if any. */
+  ancestor(control: string): ViewNode | undefined;
+  /** How many enclosing nodes are drawn with this control. */
+  depth(control: string): number;
+  readonly format: Formats;
+  readonly files: FileAccess | undefined;
+  /** The default currency code. */
+  readonly currency: string;
+  /** A CSS value for a color token of the view's design, or the fallback alias when the name is not a token name. */
+  colorVar(name: unknown, fallback?: string): string;
+  /** A concrete `#rrggbb` color for a token, for drawing on a canvas; the fallback token's value when unknown. */
+  colorValue(name: unknown, fallback: string): string;
+  /** A font family value for a type token of the view's design, for drawing on a canvas. */
+  fontFamily(token?: string): string;
+  /** An icon from the fixed set as inline SVG, or null for an unknown name. Hidden from assistive technology unless a label is given. */
+  icon(name: unknown, label?: string): SVGSVGElement | null;
+  /** A document-unique id for labelling elements. */
+  id(prefix: string): string;
+  /** The layer inside the app region where overlays such as dialogs are drawn. */
+  readonly overlays: HTMLElement;
+  /**
+   * Makes an overlay modal within the app region: everything else in the
+   * view becomes inert and focus stays inside it. Returns the function that
+   * ends it and returns focus.
+   */
+  modal(overlay: HTMLElement): () => void;
+  /** Runs once the current paint is done, for focus moves. */
+  afterPaint(fn: () => void): void;
+  /** The writing direction of the app region. */
+  direction(): 'ltr' | 'rtl';
+  /** Shows a message about this node's request in the view, as text. */
+  notify(error: { code: string; message: string }): void;
+}
+
+/** The drawing of one node, created once per key. */
+export interface ControlView {
+  /** The element placed in the parent's container. */
+  readonly element: HTMLElement;
+  /** Brings the drawing up to date with the node. Called right after creation and for every tree that holds the node. */
+  update(node: ViewNode): void;
+  /** Called when the node leaves the tree or the painter is disposed. */
+  dispose?(): void;
+}
+
+/** Draws nodes of one control. */
+export type ControlRenderer = (ctx: RenderContext) => ControlView;

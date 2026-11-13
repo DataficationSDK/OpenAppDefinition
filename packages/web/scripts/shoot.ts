@@ -11,8 +11,14 @@
  * runner report time limits that were never reached. `--dump-dom` cannot
  * see into shadow roots, so the checks read the page through the protocol.
  *
+ * The playground is opened for each example with a visual surface: the
+ * permission sheet is approved, the app's view is captured in light and
+ * dark at desktop width and in light at 320 pixels, and one real
+ * interaction per example (typing into a field and pressing a button) is
+ * driven through the protocol and checked.
+ *
  * Usage, from packages/web after `node scripts/build.ts`:
- *   node scripts/shoot.ts --out <dir> --profile <dir> [--chrome <path>]
+ *   node scripts/shoot.ts --out <dir> --profile <dir> [--chrome <path>] [--only <name part>]
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -154,6 +160,273 @@ function shots(): Shot[] {
 
 async function wait(ms: number): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
+}
+
+type Evaluate = (expression: string) => Promise<unknown>;
+
+interface Target {
+  sessionId: string;
+  evaluate: Evaluate;
+  problems: string[];
+  close(): Promise<void>;
+}
+
+async function openTarget(cdp: Protocol, url: string, width: number, height: number, mode: 'light' | 'dark'): Promise<Target> {
+  const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
+  const problems: string[] = [];
+  const off = cdp.on((msg) => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === 'Runtime.exceptionThrown') problems.push(`exception: ${JSON.stringify((msg.params['exceptionDetails'] as { exception?: { description?: string } })?.exception?.description ?? msg.params).slice(0, 400)}`);
+    if (msg.method === 'Runtime.consoleAPICalled' && (msg.params['type'] === 'error' || msg.params['type'] === 'warning')) problems.push(`console ${String(msg.params['type'])}: ${JSON.stringify(msg.params['args']).slice(0, 400)}`);
+    if (msg.method === 'Log.entryAdded') {
+      const entry = msg.params['entry'] as { level?: string; text?: string; url?: string };
+      if (entry.level === 'error' || entry.level === 'warning') problems.push(`log ${entry.level}: ${String(entry.text).slice(0, 400)}${entry.url === undefined ? '' : ` (${entry.url})`}`);
+    }
+    if (msg.method === 'Page.javascriptDialogOpening') {
+      problems.push(`a JavaScript dialog opened: ${JSON.stringify(msg.params).slice(0, 200)}`);
+      void cdp.send('Page.handleJavaScriptDialog', { accept: false }, sessionId);
+    }
+  });
+  await cdp.send('Page.enable', {}, sessionId);
+  await cdp.send('Runtime.enable', {}, sessionId);
+  await cdp.send('Log.enable', {}, sessionId);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] }, sessionId);
+  await cdp.send('Page.navigate', { url }, sessionId);
+  const evaluate: Evaluate = async (expression) => {
+    const r = await cdp.send<{ result: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } }>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+    if (r.exceptionDetails !== undefined) throw new Error(`evaluation failed: ${String(r.exceptionDetails.exception?.description ?? '').slice(0, 300)}`);
+    return r.result.value;
+  };
+  return {
+    sessionId,
+    evaluate,
+    problems,
+    close: async () => {
+      off();
+      await cdp.send('Target.closeTarget', { targetId });
+    },
+  };
+}
+
+/** Helpers defined in the page for the checks below: they look inside the host root's shadow tree. */
+const PAGE_HELPERS = `(() => {
+  const shadow = () => [...document.querySelectorAll('.oad-host')].map((h) => h.shadowRoot).filter(Boolean)[0];
+  const visible = (el) => el && el.closest('[hidden], [inert]') === null && el.getClientRects().length > 0;
+  window.__oad = {
+    shadow,
+    dialog: () => { const s = shadow(); return s && s.querySelector('dialog[open]'); },
+    field: (label) => {
+      const s = shadow();
+      const labels = [...s.querySelectorAll('.oad-surface label, .oad-surface legend')].filter((l) => l.textContent.trim().startsWith(label));
+      for (const l of labels) {
+        const id = l.getAttribute('for');
+        const el = id ? s.getElementById(id) : l.parentElement && l.parentElement.querySelector('input, select, textarea');
+        if (el && visible(el)) return el;
+      }
+      return null;
+    },
+    button: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim() === text && visible(b) && !b.disabled) || null,
+    center: (el) => { el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
+    text: () => shadow().querySelector('.oad-surface-main').innerText,
+  };
+  return true;
+})()`;
+
+interface Interaction {
+  /** Steps: press a button, type into a field labelled so, or choose an option of a drop-down. */
+  steps: ({ press: string } | { type: string; into: string } | { choose: string; in: string })[];
+  /** A text the view shows afterwards, a view name it is on, or both. */
+  expectText?: string;
+  expectView?: string;
+  /** Code runs through the worker that must have finished. */
+  codeRuns?: number;
+}
+
+const INTERACTIONS: Record<string, Interaction> = {
+  'purchase-approval': { steps: [{ type: '750', into: 'Approval limit' }, { press: 'Change limit' }], expectText: 'now 750' },
+  'site-inspection': { steps: [{ press: 'Add your details' }, { type: 'Sam Lee', into: 'Your name' }, { type: 'Acme Surveys', into: 'Company' }, { press: 'Save' }], expectView: 'home', expectText: 'Sam Lee' },
+  'support-dashboard': { steps: [{ type: 'export', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'How do I export my data?' },
+  'support-dashboard-premium': { steps: [{ type: 'refund', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'Refund not received for order' },
+  'trip-planner': { steps: [{ press: 'Add a cost' }, { type: 'Flights to Lisbon', into: 'What is it?' }, { choose: 'Flights', in: 'Category' }, { type: '320', into: 'Amount' }, { press: 'Add cost' }], expectView: 'home', expectText: 'Flights to Lisbon' },
+  'trip-savings': { steps: [{ press: 'Add cash' }, { type: '25', into: 'Amount' }, { type: 'Birthday money', into: 'Note' }, { press: 'Add' }], expectView: 'home', expectText: 'Birthday money' },
+  // The game's messages are drawn on its canvas; the round starting shows the Pause button.
+  'word-game': { steps: [{ press: 'Start' }, { type: 'zzz', into: 'Type a word' }, { press: 'Try it' }], expectText: 'Pause', codeRuns: 1 },
+};
+
+const VISUAL_EXAMPLES = ['purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
+
+async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
+  for (let i = 0; i < ms / 100; i++) {
+    if ((await evaluate(expression).catch(() => false)) === true) return true;
+    await wait(100);
+  }
+  return false;
+}
+
+/** Approves the permission sheet (and any confirmation) the way a person would, after the activation delay. */
+async function approveDialogs(evaluate: Evaluate, until: string, ms: number): Promise<boolean> {
+  for (let i = 0; i < ms / 100; i++) {
+    if ((await evaluate(until).catch(() => false)) === true) return true;
+    const open = (await evaluate('!!(window.__oad && window.__oad.dialog())').catch(() => false)) === true;
+    if (open) {
+      await wait(700);
+      await evaluate(`(() => {
+        const d = window.__oad.dialog(); if (!d) return false;
+        for (const r of d.querySelectorAll('input[type=radio][value=allow]')) if (!r.disabled && !r.checked) r.click();
+        const b = d.querySelector('[data-action=confirm], [data-action=approve]'); if (b) b.click();
+        return true;
+      })()`);
+      await wait(300);
+    } else await wait(100);
+  }
+  return false;
+}
+
+async function clickAt(cdp: Protocol, sessionId: string, x: number, y: number): Promise<void> {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
+}
+
+async function playgroundShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
+  const variants: { suffix: string; width: number; height: number; mode: 'light' | 'dark'; interact: boolean }[] = [
+    { suffix: 'light', width: 1280, height: 900, mode: 'light', interact: true },
+    { suffix: 'dark', width: 1280, height: 900, mode: 'dark', interact: false },
+    { suffix: 'narrow-light', width: 320, height: 720, mode: 'light', interact: false },
+  ];
+  for (const example of VISUAL_EXAMPLES) {
+    for (const v of variants) {
+      const name = `playground-${example}-${v.suffix}`;
+      if (only !== '' && !name.includes(only)) continue;
+      const t = await openTarget(cdp, `${base}playground.html?example=${example}&mode=${v.mode}`, v.width, v.height, v.mode);
+      try {
+        await waitFor(t.evaluate, 'document.readyState === "complete" && !!document.querySelector(".oad-host")', 15000);
+        await t.evaluate(PAGE_HELPERS);
+        const ready = await approveDialogs(t.evaluate, "document.body.dataset.ready === 'yes' || document.body.dataset.ready === 'failed'", 30000);
+        const state = await t.evaluate('document.body.dataset.ready');
+        if (!ready || state !== 'yes') {
+          failures.push(`${name}: the app did not open (${String(state)})`);
+          continue;
+        }
+        await wait(800);
+        // Checks in the real browser: nothing unsafe in the app region, no top-layer element, every link safe.
+        const check = (await t.evaluate(`(() => {
+          const s = window.__oad.shadow(); const app = s.querySelector('.oad-app');
+          return {
+            unsafe: app.querySelectorAll('script, iframe, object, embed, foreignObject, use, image, [onerror], [onload], [onclick], [style*="url("]').length,
+            links: [...app.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')),
+            images: [...app.querySelectorAll('img')].map((i) => i.getAttribute('src')),
+            dialogs: app.querySelectorAll('dialog, [popover]').length,
+            placeholders: [...app.querySelectorAll('[data-oad-placeholder]')].map((p) => p.getAttribute('data-oad-placeholder') + ':' + p.textContent),
+            nodes: app.querySelectorAll('[data-oad-key]').length,
+            title: (s.querySelector('.oad-surface-title') || {}).textContent,
+          };
+        })()`)) as { unsafe: number; links: string[]; images: string[]; dialogs: number; placeholders: string[]; nodes: number; title: string };
+        log.push(`${name}: ${JSON.stringify(check)}`);
+        if (check.unsafe > 0) failures.push(`${name}: ${check.unsafe} unsafe elements in the app region`);
+        if (check.links.some((l) => !/^(https?|mailto|tel):/.test(l))) failures.push(`${name}: an unsafe link: ${check.links.join(' ')}`);
+        if (check.images.some((l) => !/^(https?|blob):/.test(l))) failures.push(`${name}: an unsafe image source: ${check.images.join(' ')}`);
+        if (check.dialogs > 0) failures.push(`${name}: the app region holds a dialog or popover element`);
+        if (check.placeholders.some((p) => p.startsWith('failed') || p.startsWith('malformed'))) failures.push(`${name}: a control could not be drawn: ${check.placeholders.join(' ')}`);
+        if (check.nodes === 0) failures.push(`${name}: nothing was drawn`);
+        if (v.width < 500) {
+          const overflow = (await t.evaluate('document.documentElement.scrollWidth')) as number;
+          if (overflow > v.width + 1) {
+            const wide = await t.evaluate(`(() => { const out = []; const visit = (root) => { for (const el of root.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.right > ${v.width} + 1 && r.width > 0) out.push(el.localName + '.' + [...el.classList].join('.') + ' ' + Math.round(r.left) + '..' + Math.round(r.right)); if (el.shadowRoot) visit(el.shadowRoot); } }; visit(document); return out.slice(0, 8); })()`);
+            failures.push(`${name}: the page is ${overflow}px wide at ${v.width}px: ${JSON.stringify(wide)}`);
+          }
+        }
+        await cdp.send('Runtime.evaluate', { expression: 'window.scrollTo(0, 0)' }, t.sessionId);
+        await wait(200);
+        const metrics = await cdp.send<{ cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics', {}, t.sessionId);
+        const height = Math.min(6000, Math.ceil(metrics.cssContentSize.height));
+        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: v.width, height, scale: 1 } }, t.sessionId);
+        const file = join(outDir, `${name}.png`);
+        writeFileSync(file, Buffer.from(shot.data, 'base64'));
+        log.push(`${name}: ${file}`);
+        {
+          // The first screen as well, at its real size, since a long page is hard to read scaled down.
+          const top = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
+          const topFile = join(outDir, `${name}-top.png`);
+          writeFileSync(topFile, Buffer.from(top.data, 'base64'));
+          log.push(`${name}: ${topFile}`);
+        }
+
+        if (v.interact) {
+          const plan = INTERACTIONS[example];
+          if (plan === undefined) continue;
+          const before = (await t.evaluate('window.__oad.text()')) as string;
+          for (const step of plan.steps) {
+            if ('press' in step) {
+              const ok = await waitFor(t.evaluate, `!!window.__oad.button(${JSON.stringify(step.press)})`, 5000);
+              if (!ok) {
+                failures.push(`${name}: no button ${step.press}`);
+                break;
+              }
+              const at = (await t.evaluate(`window.__oad.center(window.__oad.button(${JSON.stringify(step.press)}))`)) as { x: number; y: number };
+              await clickAt(cdp, t.sessionId, at.x, at.y);
+              await approveDialogs(t.evaluate, '!window.__oad.dialog()', 3000);
+              await wait(400);
+            } else if ('type' in step) {
+              const ok = await waitFor(t.evaluate, `!!window.__oad.field(${JSON.stringify(step.into)})`, 5000);
+              if (!ok) {
+                failures.push(`${name}: no field ${step.into}`);
+                break;
+              }
+              const at = (await t.evaluate(`window.__oad.center(window.__oad.field(${JSON.stringify(step.into)}))`)) as { x: number; y: number };
+              await clickAt(cdp, t.sessionId, at.x, at.y);
+              await cdp.send('Input.insertText', { text: step.type }, t.sessionId);
+              await wait(150);
+            } else {
+              const ok = await t.evaluate(`(() => { const el = window.__oad.field(${JSON.stringify(step.in)}); if (!el || el.localName !== 'select') return false; const o = [...el.options].find((x) => x.textContent === ${JSON.stringify(step.choose)}); if (!o) return false; el.focus(); el.value = o.value; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+              if (ok !== true) failures.push(`${name}: could not choose ${step.choose} in ${step.in}`);
+              await wait(150);
+            }
+          }
+          await wait(800);
+          const after = (await t.evaluate('window.__oad.text()')) as string;
+          const viewName = (await t.evaluate('document.body.dataset.view')) as string;
+          const runs = Number((await t.evaluate('document.body.dataset.codeRuns || 0')) as string);
+          log.push(`${name}: after the interaction the view is ${viewName}, ${runs} code run(s) through the worker`);
+          if (after === before) failures.push(`${name}: the view did not change after the interaction`);
+          if (plan.expectView !== undefined && viewName !== plan.expectView) failures.push(`${name}: expected the view ${plan.expectView} afterwards, got ${viewName}`);
+          if (plan.expectText !== undefined && !after.includes(plan.expectText)) failures.push(`${name}: expected ${JSON.stringify(plan.expectText)} in the view afterwards`);
+          if (plan.codeRuns !== undefined && !(runs >= plan.codeRuns)) failures.push(`${name}: expected at least ${plan.codeRuns} code run(s) through the worker, saw ${runs}`);
+          // The host's own views open as modal host dialogs over the app, and Escape closes them.
+          for (const which of ['explanation', 'report', 'audit']) {
+            await t.evaluate(`document.querySelector('[data-show=${which}]').click()`);
+            await wait(400);
+            const d = (await t.evaluate(`(() => { const d = window.__oad.dialog(); return d ? { modal: d.matches(':modal'), label: (window.__oad.shadow().getElementById(d.getAttribute('aria-labelledby')) || {}).textContent || null, inert: !!window.__oad.shadow().querySelector('.oad-app[inert]'), size: d.querySelector('.oad-dialog-body').textContent.length } : null; })()`)) as { modal: boolean; label: string | null; inert: boolean; size: number } | null;
+            log.push(`${name}: host view ${which} ${JSON.stringify(d)}`);
+            if (d === null || !d.modal || d.label === null || !d.inert || d.size < 20) failures.push(`${name}: the ${which} did not open as a labelled modal host dialog`);
+            if (which === 'report') {
+              const shotR = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
+              const fileR = join(outDir, `${name}-report.png`);
+              writeFileSync(fileR, Buffer.from(shotR.data, 'base64'));
+              log.push(`${name}: ${fileR}`);
+            }
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+            await wait(300);
+            if ((await t.evaluate('!!window.__oad.dialog()')) === true) failures.push(`${name}: Escape did not close the ${which}`);
+          }
+          await t.evaluate('window.scrollTo(0, 0)');
+          const shot2 = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
+          const file2 = join(outDir, `${name}-after.png`);
+          writeFileSync(file2, Buffer.from(shot2.data, 'base64'));
+          log.push(`${name}: ${file2}`);
+        }
+      } finally {
+        for (const p of t.problems) {
+          log.push(`${name}: ${p}`);
+          failures.push(`${name}: ${p}`);
+        }
+        await t.close();
+      }
+    }
+  }
 }
 
 async function main(): Promise<number> {
@@ -304,6 +577,7 @@ async function main(): Promise<number> {
       }
       await cdp.send('Target.closeTarget', { targetId });
     }
+    if (existsSync(join(dist, 'playground.html'))) await playgroundShots(cdp, server.url, failures, log);
     await cdp.send('Browser.close').catch(() => undefined);
     await Promise.race([exited, wait(10000)]);
   } finally {

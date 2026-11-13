@@ -1,0 +1,433 @@
+/**
+ * The canvas control: draws the scene's shapes on an HTML canvas through
+ * its 2D context, in list order. Positions are fractions of the canvas (x
+ * of its width, y of its height), and lengths that follow no axis are
+ * fractions of its width, as the `Shape` type says. Colours are token names
+ * resolved against the view's design.
+ *
+ * Pointer and key events are reported with the contract's payloads: the
+ * position as fractions of the canvas and the id of the topmost named shape
+ * under the pointer, and keys only when they are listed in `keys` (never
+ * Tab). Moves are reported only while pressed, one at a time: a move that
+ * arrives while the previous one is unanswered replaces any move waiting.
+ *
+ * Image shapes load only an `http` or `https` address the presenter let
+ * through, or an address the host gives for its own reference, and never a
+ * source listed in `blocked`. Images are loaded with the element helper and
+ * never placed in the document.
+ */
+import { clean, safeUrl, setAttr, setStyle } from '../dom.ts';
+import type { Json, ViewNode } from '@openappdefinition/view';
+import type { ControlRenderer } from '../paint/types.ts';
+import { fieldNum, fieldStr, isPlain, list, num, str } from '../paint/tree.ts';
+import { labelOf, setText } from './common.ts';
+
+export interface CanvasShape {
+  kind: 'rect' | 'circle' | 'line' | 'text' | 'image';
+  id: string | undefined;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  r: number;
+  x2: number;
+  y2: number;
+  fill: string | undefined;
+  stroke: string | undefined;
+  strokeWidth: number | undefined;
+  rotation: number;
+  opacity: number;
+  text: string;
+  size: number;
+  align: 'start' | 'center' | 'end';
+  source: string | undefined;
+}
+
+const MAX_SHAPES = 5000;
+
+export function shapesOf(node: ViewNode): CanvasShape[] {
+  const blocked = new Set(node.blocked.filter((b) => b.prop === 'scene').map((b) => b.path));
+  const out: CanvasShape[] = [];
+  list(node.props, 'scene')
+    .slice(0, MAX_SHAPES)
+    .forEach((raw, i) => {
+      if (!isPlain(raw)) return;
+      const kind = raw['kind'];
+      if (kind !== 'rect' && kind !== 'circle' && kind !== 'line' && kind !== 'text' && kind !== 'image') return;
+      const n = (k: string, d = 0): number => fieldNum(raw, k) ?? d;
+      const src = kind === 'image' && !blocked.has(`/${i}/source`) ? fieldStr(raw, 'source') : undefined;
+      const align = raw['align'];
+      out.push({
+        kind,
+        id: fieldStr(raw, 'id'),
+        x: n('x'),
+        y: n('y'),
+        width: Math.max(0, n('width')),
+        height: Math.max(0, n('height')),
+        r: Math.max(0, n('r')),
+        x2: n('x2'),
+        y2: n('y2'),
+        fill: fieldStr(raw, 'fill'),
+        stroke: fieldStr(raw, 'stroke'),
+        strokeWidth: fieldNum(raw, 'strokeWidth'),
+        rotation: n('rotation'),
+        opacity: Math.min(1, Math.max(0, n('opacity', 1))),
+        text: clean(fieldStr(raw, 'text') ?? '', 500),
+        size: Math.max(0, n('size', 0.05)),
+        align: align === 'start' || align === 'end' ? align : 'center',
+        source: src,
+      });
+    });
+  return out;
+}
+
+/** The topmost named shape at a point given in canvas fractions; `aspect` is width divided by height. */
+export function hitTest(shapes: readonly CanvasShape[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
+  // Work in units of the canvas width on both axes, so circles stay round.
+  const px = x;
+  const py = y / aspect;
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const s = shapes[i] as CanvasShape;
+    if (s.id === undefined || s.opacity === 0) continue;
+    let inside = false;
+    const rot = (cx: number, cy: number): { u: number; v: number } => {
+      if (s.rotation === 0) return { u: px - cx, v: py - cy };
+      const a = (-s.rotation * Math.PI) / 180;
+      const dx = px - cx;
+      const dy = py - cy;
+      return { u: dx * Math.cos(a) - dy * Math.sin(a), v: dx * Math.sin(a) + dy * Math.cos(a) };
+    };
+    switch (s.kind) {
+      case 'rect':
+      case 'image': {
+        const w = s.width;
+        const h = s.height / aspect;
+        const c = rot(s.x + w / 2, s.y / aspect + h / 2);
+        inside = Math.abs(c.u) <= w / 2 && Math.abs(c.v) <= h / 2;
+        break;
+      }
+      case 'circle': {
+        const dx = px - s.x;
+        const dy = py - s.y / aspect;
+        inside = dx * dx + dy * dy <= s.r * s.r;
+        break;
+      }
+      case 'line': {
+        const ax = s.x;
+        const ay = s.y / aspect;
+        const bx = s.x2;
+        const by = s.y2 / aspect;
+        const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+        const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2));
+        const d = Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
+        inside = d <= Math.max((s.strokeWidth ?? 0.004) / 2, 0.012);
+        break;
+      }
+      case 'text': {
+        const w = measure?.(s) ?? s.size * 0.6 * [...s.text].length;
+        const h = s.size;
+        const left = s.align === 'start' ? s.x : s.align === 'end' ? s.x - w : s.x - w / 2;
+        const c = rot(left + w / 2, s.y / aspect);
+        inside = Math.abs(c.u) <= w / 2 && Math.abs(c.v) <= h / 2;
+        break;
+      }
+    }
+    if (inside) return s.id;
+  }
+  return null;
+}
+
+const KEY_NAMES: Record<string, string> = { ' ': 'Space', Spacebar: 'Space' };
+
+export const canvas: ControlRenderer = (ctx) => {
+  const { h } = ctx.e;
+  const summaryId = ctx.id('canvas-summary');
+  const board = h('canvas', { class: 'oad-c-canvas-board', attrs: { tabindex: 0, 'aria-describedby': summaryId } });
+  const summary = h('p', { class: 'oad-visually-hidden', attrs: { id: summaryId, 'aria-live': 'polite' } });
+  const frame = h('div', { class: 'oad-c-canvas-frame' }, board);
+  const element = h('div', { class: 'oad-c-canvas' }, frame, summary);
+  let shapes: CanvasShape[] = [];
+  let aspect = 1;
+  let background: string | undefined;
+  const images = new Map<string, { img: HTMLImageElement | undefined; state: 'loading' | 'ready' | 'failed' }>();
+  let disposed = false;
+  let pressed: number | undefined;
+  let moveInFlight = false;
+  let moveWaiting: Record<string, Json> | undefined;
+  let frameRequested = false;
+
+  const context = (): CanvasRenderingContext2D | null => {
+    try {
+      return board.getContext('2d');
+    } catch {
+      return null;
+    }
+  };
+
+  const imageFor = (source: string): HTMLImageElement | undefined => {
+    const found = images.get(source);
+    if (found !== undefined) return found.state === 'ready' ? found.img : undefined;
+    const entry: { img: HTMLImageElement | undefined; state: 'loading' | 'ready' | 'failed' } = { img: undefined, state: 'loading' };
+    images.set(source, entry);
+    const load = (address: string | undefined, schemes: readonly ('https' | 'http' | 'blob' | 'data')[]): void => {
+      const href = address === undefined ? undefined : safeUrl(address, schemes);
+      if (href === undefined || disposed) {
+        entry.state = 'failed';
+        return;
+      }
+      const img = h('img', { src: href, attrs: { alt: '', decoding: 'async' } });
+      img.addEventListener('load', () => {
+        entry.img = img;
+        entry.state = 'ready';
+        requestDraw();
+      });
+      img.addEventListener('error', () => {
+        entry.state = 'failed';
+      });
+    };
+    if (/^https?:/i.test(source)) load(source, ['https', 'http']);
+    else if (ctx.files !== undefined) {
+      let p: Promise<string | undefined>;
+      try {
+        p = Promise.resolve(ctx.files.url(source));
+      } catch {
+        p = Promise.resolve(undefined);
+      }
+      void p.then(
+        (u) => load(typeof u === 'string' ? u : undefined, ['https', 'http', 'blob', 'data']),
+        () => {
+          entry.state = 'failed';
+        },
+      );
+    } else entry.state = 'failed';
+    return undefined;
+  };
+
+  const requestDraw = (): void => {
+    if (frameRequested || disposed) return;
+    frameRequested = true;
+    const win = ctx.document.defaultView as (Window & typeof globalThis) | null;
+    const run = (): void => {
+      frameRequested = false;
+      draw();
+    };
+    if (win !== null && typeof win.requestAnimationFrame === 'function') win.requestAnimationFrame(run);
+    else queueMicrotask(run);
+  };
+
+  const draw = (): void => {
+    if (disposed) return;
+    const g = context();
+    if (g === null) return;
+    const win = ctx.document.defaultView;
+    const ratio = Math.min(3, Math.max(1, win?.devicePixelRatio ?? 1));
+    const cssW = Math.max(1, frame.clientWidth || 320);
+    const cssH = Math.max(1, cssW / aspect);
+    const W = Math.round(cssW * ratio);
+    const H = Math.round(cssH * ratio);
+    if (board.width !== W) board.width = W;
+    if (board.height !== H) board.height = H;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.fillStyle = ctx.colorValue(background, 'surface');
+    g.fillRect(0, 0, W, H);
+    const family = ctx.fontFamily('body');
+    for (const s of shapes) {
+      g.save();
+      g.globalAlpha = s.opacity;
+      const rotate = (cx: number, cy: number): void => {
+        if (s.rotation === 0) return;
+        g.translate(cx, cy);
+        g.rotate((s.rotation * Math.PI) / 180);
+        g.translate(-cx, -cy);
+      };
+      const lw = (s.strokeWidth ?? 0.004) * W;
+      switch (s.kind) {
+        case 'rect': {
+          const x = s.x * W;
+          const y = s.y * H;
+          const w = s.width * W;
+          const hh = s.height * H;
+          rotate(x + w / 2, y + hh / 2);
+          if (s.fill !== undefined) {
+            g.fillStyle = ctx.colorValue(s.fill, 'accent');
+            g.fillRect(x, y, w, hh);
+          }
+          if (s.stroke !== undefined) {
+            g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+            g.lineWidth = lw;
+            g.strokeRect(x, y, w, hh);
+          }
+          break;
+        }
+        case 'circle': {
+          g.beginPath();
+          g.arc(s.x * W, s.y * H, s.r * W, 0, Math.PI * 2);
+          if (s.fill !== undefined) {
+            g.fillStyle = ctx.colorValue(s.fill, 'accent');
+            g.fill();
+          }
+          if (s.stroke !== undefined) {
+            g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+            g.lineWidth = lw;
+            g.stroke();
+          }
+          break;
+        }
+        case 'line': {
+          g.beginPath();
+          g.moveTo(s.x * W, s.y * H);
+          g.lineTo(s.x2 * W, s.y2 * H);
+          g.strokeStyle = ctx.colorValue(s.stroke, 'text');
+          g.lineWidth = lw;
+          g.lineCap = 'round';
+          g.stroke();
+          break;
+        }
+        case 'text': {
+          const size = Math.max(1, s.size * W);
+          g.font = `${Math.round(size)}px ${family}`;
+          g.textAlign = s.align === 'start' ? 'left' : s.align === 'end' ? 'right' : 'center';
+          g.textBaseline = 'middle';
+          rotate(s.x * W, s.y * H);
+          g.fillStyle = ctx.colorValue(s.fill, 'text');
+          g.fillText(s.text, s.x * W, s.y * H);
+          break;
+        }
+        case 'image': {
+          if (s.source === undefined) break;
+          const img = imageFor(s.source);
+          if (img === undefined) break;
+          const x = s.x * W;
+          const y = s.y * H;
+          const w = s.width * W;
+          const hh = s.height * H;
+          rotate(x + w / 2, y + hh / 2);
+          try {
+            g.drawImage(img, x, y, w, hh);
+          } catch {
+            // An image that cannot be drawn is left out.
+          }
+          break;
+        }
+      }
+      g.restore();
+    }
+  };
+
+  const position = (event: PointerEvent): { x: number; y: number } => {
+    const rect = board.getBoundingClientRect();
+    const w = rect.width || 1;
+    const hh = rect.height || 1;
+    return { x: (event.clientX - rect.left) / w, y: (event.clientY - rect.top) / hh };
+  };
+  const measure = (s: CanvasShape): number | undefined => {
+    const g = context();
+    if (g === null) return undefined;
+    const W = board.width || 1;
+    g.font = `${Math.round(Math.max(1, s.size * W))}px ${ctx.fontFamily('body')}`;
+    return g.measureText(s.text).width / W;
+  };
+  // Pointer and key events are sent only when the author handles them; otherwise the canvas is a picture.
+  const wantsPointer = (): boolean => ctx.can('pointer') && ctx.handles('pointer');
+  const sendPointer = (phase: 'down' | 'move' | 'up' | 'cancel', event: PointerEvent): void => {
+    if (!wantsPointer()) return;
+    const { x, y } = position(event);
+    const payload: Record<string, Json> = { phase, x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), target: hitTest(shapes, x, y, aspect, measure) };
+    if (phase !== 'move') {
+      void ctx.event('pointer', payload);
+      return;
+    }
+    if (moveInFlight) {
+      moveWaiting = payload;
+      return;
+    }
+    const go = (p: Record<string, Json>): void => {
+      moveInFlight = true;
+      void ctx.event('pointer', p).finally(() => {
+        moveInFlight = false;
+        const w = moveWaiting;
+        moveWaiting = undefined;
+        if (w !== undefined && pressed !== undefined && !disposed) go(w);
+      });
+    };
+    go(payload);
+  };
+
+  board.addEventListener('pointerdown', (event) => {
+    if (!wantsPointer()) return;
+    pressed = event.pointerId;
+    try {
+      board.setPointerCapture(event.pointerId);
+    } catch {
+      // Capture is best effort.
+    }
+    board.focus({ preventScroll: true });
+    sendPointer('down', event);
+  });
+  board.addEventListener('pointermove', (event) => {
+    if (pressed === event.pointerId) sendPointer('move', event);
+  });
+  board.addEventListener('pointerup', (event) => {
+    if (pressed !== event.pointerId) return;
+    pressed = undefined;
+    moveWaiting = undefined;
+    sendPointer('up', event);
+  });
+  board.addEventListener('pointercancel', (event) => {
+    if (pressed !== event.pointerId) return;
+    pressed = undefined;
+    moveWaiting = undefined;
+    sendPointer('cancel', event);
+  });
+
+  const keyName = (event: KeyboardEvent): string => KEY_NAMES[event.key] ?? event.key;
+  const takes = (name: string): boolean => name !== 'Tab' && list(ctx.node().props, 'keys').includes(name) && ctx.can('key') && ctx.handles('key');
+  board.addEventListener('keydown', (event) => {
+    const name = keyName(event);
+    if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
+    event.preventDefault();
+    void ctx.event('key', { key: name, phase: 'down', repeat: event.repeat === true });
+  });
+  board.addEventListener('keyup', (event) => {
+    const name = keyName(event);
+    if (event.ctrlKey || event.metaKey || event.altKey || !takes(name)) return;
+    event.preventDefault();
+    void ctx.event('key', { key: name, phase: 'up', repeat: false });
+  });
+
+  const Observer = (ctx.document.defaultView as unknown as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
+  const observer = Observer === undefined ? undefined : new Observer(() => requestDraw());
+  observer?.observe(frame);
+
+  return {
+    element,
+    update(node) {
+      shapes = shapesOf(node);
+      const a = num(node.props, 'aspect');
+      aspect = a !== undefined && a >= 0.1 && a <= 10 ? a : 1;
+      setStyle(frame, 'aspect-ratio', String(Number(aspect.toFixed(4))));
+      background = str(node.props, 'background');
+      const label = labelOf(node, 'Drawing');
+      const interactive = (ctx.can('pointer') && ctx.handles('pointer')) || (ctx.can('key') && ctx.handles('key'));
+      setAttr(board, 'role', interactive ? 'application' : 'img');
+      setAttr(board, 'aria-label', label);
+      setAttr(board, 'tabindex', interactive ? 0 : -1);
+      setText(board, label);
+      const sum = clean(str(node.props, 'summary') ?? '', 1000);
+      setText(summary, sum);
+      setAttr(board, 'aria-describedby', sum === '' ? null : summaryId);
+      setAttr(element, 'data-disabled', node.disabled);
+      // Forget images no longer in the scene, so a scene that changes its pictures does not keep them all.
+      const live = new Set(shapes.map((s) => s.source).filter((x): x is string => x !== undefined));
+      for (const k of [...images.keys()]) if (!live.has(k)) images.delete(k);
+      requestDraw();
+    },
+    dispose() {
+      disposed = true;
+      observer?.disconnect();
+      images.clear();
+    },
+  };
+};
+

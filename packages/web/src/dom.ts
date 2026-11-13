@@ -129,6 +129,8 @@ const ATTRIBUTES = new Set([
   'enterkeyhint',
   'download',
   'referrerpolicy',
+  // A hint to open the camera or microphone for a file input; it names a source, never an address.
+  'capture',
 ]);
 
 const ARIA = /^aria-(?:activedescendant|atomic|autocomplete|busy|checked|colcount|colindex|colspan|controls|current|describedby|description|details|disabled|errormessage|expanded|flowto|haspopup|hidden|invalid|keyshortcuts|label|labelledby|level|live|modal|multiline|multiselectable|orientation|owns|placeholder|posinset|pressed|readonly|relevant|required|roledescription|rowcount|rowindex|rowspan|selected|setsize|sort|valuemax|valuemin|valuenow|valuetext)$/;
@@ -145,6 +147,8 @@ const TAGS = new Set([
   'blockquote',
   'br',
   'button',
+  // Drawn into only through its 2D context; it holds no markup and loads nothing itself.
+  'canvas',
   'caption',
   'code',
   'col',
@@ -246,6 +250,7 @@ const STYLE_PROPERTIES = new Set([
   'grid-column',
   'grid-row',
   'grid-template-columns',
+  'aspect-ratio',
   'gap',
   'order',
   'opacity',
@@ -303,10 +308,56 @@ export class ElementError extends Error {
   }
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * SVG elements the helper creates. Nothing that references another
+ * resource or document is among them: no `image`, `use`, `a`,
+ * `foreignObject`, `script`, `style`, animation, filters or patterns.
+ */
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'title', 'desc']);
+
+/** SVG attributes whose values are geometry: numbers, lists of numbers and path commands only. */
+const SVG_GEOMETRY = new Set(['viewBox', 'd', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'stroke-width', 'stroke-dasharray', 'opacity', 'fill-opacity', 'stroke-opacity', 'font-size', 'font-weight', 'dx', 'dy']);
+const GEOMETRY_VALUE = /^[0-9eE.,\s+\-MmLlHhVvCcSsQqTtAaZz%]{0,20000}$/;
+
+/** SVG presentation attributes with keyword values, checked like CSS values so none can name a resource. */
+const SVG_PRESENTATION = new Set(['fill', 'stroke', 'transform', 'stroke-linecap', 'stroke-linejoin', 'text-anchor', 'dominant-baseline', 'preserveAspectRatio', 'vector-effect', 'pointer-events', 'focusable', 'paint-order']);
+
+/** SVG attributes that hold inert text. */
+const SVG_TEXT = new Set(['id', 'role', 'tabindex', 'lang', 'dir']);
+
+/** Properties of an SVG element. There is no way to give one an address. */
+export interface SvgProps {
+  class?: string | readonly (string | false | null | undefined)[];
+  attrs?: Record<string, string | number | boolean | null | undefined>;
+  styles?: Record<string, string | number>;
+  on?: Record<string, Listener>;
+}
+
+/** Sets one allowlisted SVG attribute, checking its value by kind. */
+export function setSvgAttr(el: Element, name: string, value: string | number | boolean | null | undefined): void {
+  const text = SVG_TEXT.has(name) || ARIA.test(name) || DATA_ATTRIBUTE.test(name);
+  if (!text && !SVG_GEOMETRY.has(name) && !SVG_PRESENTATION.has(name)) {
+    throw new ElementError(`the SVG attribute ${JSON.stringify(name.slice(0, 64))} is not allowed`);
+  }
+  if (value === false || value === null || value === undefined) {
+    el.removeAttribute(name);
+    return;
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new ElementError(`the SVG attribute ${name} needs a finite number`);
+  const s = value === true ? '' : String(value);
+  if (SVG_GEOMETRY.has(name) && !GEOMETRY_VALUE.test(s)) throw new ElementError(`the value for the SVG attribute ${name} is not geometry`);
+  if (SVG_PRESENTATION.has(name) && s !== '' && !safeStyleValue(s)) throw new ElementError(`the value for the SVG attribute ${name} is not allowed`);
+  el.setAttribute(name, s);
+}
+
 export interface Elements {
   readonly document: Document;
   /** Creates an element from the allowlist with the given properties and children. Strings become text nodes. */
   h<K extends keyof HTMLElementTagNameMap>(tag: K, props?: Props | null, ...children: Child[]): HTMLElementTagNameMap[K];
+  /** Creates an SVG element from the allowlist. Strings become text nodes. */
+  s<K extends keyof SVGElementTagNameMap>(tag: K, props?: SvgProps | null, ...children: Child[]): SVGElementTagNameMap[K];
   /** A text node. */
   text(value: unknown): Text;
   /** A document fragment holding the children. */
@@ -371,7 +422,7 @@ export function setAttr(el: Element, name: string, value: string | number | bool
 }
 
 /** Sets one allowlisted CSS property or `--oad-*` custom property through the CSS object model. */
-export function setStyle(el: HTMLElement, name: string, raw: string | number): void {
+export function setStyle(el: HTMLElement | SVGElement, name: string, raw: string | number): void {
   if (!STYLE_PROPERTIES.has(name) && !CUSTOM_PROPERTY.test(name)) throw new ElementError(`the style property ${JSON.stringify(name.slice(0, 64))} is not allowed`);
   const value = typeof raw === 'number' ? (Number.isFinite(raw) ? String(raw) : '') : raw;
   if (value === '' || !safeStyleValue(value)) throw new ElementError(`the value for the style property ${name} is not allowed`);
@@ -405,6 +456,26 @@ export function elements(doc: Document): Elements {
       if (!TAGS.has(tag)) throw new ElementError(`the element ${JSON.stringify(String(tag).slice(0, 32))} is not allowed`);
       const el = doc.createElement(tag);
       if (props !== null && props !== undefined) setProps(el, props);
+      for (const c of children) append(doc, el, c);
+      return el;
+    },
+    s(tag, props, ...children) {
+      if (!SVG_TAGS.has(tag)) throw new ElementError(`the SVG element ${JSON.stringify(String(tag).slice(0, 32))} is not allowed`);
+      const el = doc.createElementNS(SVG_NS, tag) as SVGElementTagNameMap[typeof tag];
+      if (props !== null && props !== undefined) {
+        if (props.class !== undefined) {
+          const list = typeof props.class === 'string' ? props.class.split(/\s+/) : props.class;
+          for (const c of list) if (typeof c === 'string' && c !== '') el.classList.add(c);
+        }
+        if (props.attrs !== undefined) for (const [name, value] of Object.entries(props.attrs)) setSvgAttr(el, name, value);
+        if (props.styles !== undefined) for (const [name, raw] of Object.entries(props.styles)) setStyle(el, name, raw);
+        if (props.on !== undefined) {
+          for (const [type, listener] of Object.entries(props.on)) {
+            if (typeof listener !== 'function') throw new ElementError(`the listener for ${type} is not a function`);
+            el.addEventListener(type, listener);
+          }
+        }
+      }
       for (const c of children) append(doc, el, c);
       return el;
     },

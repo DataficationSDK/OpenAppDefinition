@@ -42,7 +42,10 @@ export interface AppDescription {
 }
 
 export interface ApproverOptions {
-  /** The app's own name and description for an app instance, usually from its definition's `meta`. */
+  /**
+   * The app's own name and description for an app instance. Without it the
+   * sheet uses the `meta` the runtime passes in the approver's context.
+   */
   describeApp?: (app: AppRef) => AppDescription | undefined;
   /** Durations offered as shorter alternatives to what a request asks for. */
   durations?: readonly string[];
@@ -202,6 +205,16 @@ function entriesOf(requests: readonly unknown[], principal: Principal | undefine
   return { entries, unshown, declinedKeys };
 }
 
+/** The app's own words from the context the runtime passes; only strings are taken. */
+function metaOf(meta: unknown): AppDescription | undefined {
+  if (meta === null || typeof meta !== 'object') return undefined;
+  const m = meta as { name?: unknown; description?: unknown };
+  const out: AppDescription = {};
+  if (typeof m.name === 'string') out.name = m.name;
+  if (typeof m.description === 'string') out.description = m.description;
+  return out.name === undefined && out.description === undefined ? undefined : out;
+}
+
 function setKey(out: Record<string, Decision>, key: string, value: Decision): void {
   // Defined, not assigned, so a key such as `__proto__` is an ordinary entry.
   Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
@@ -243,7 +256,7 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
       if (entries.length === 0) return declined;
       let app: AppDescription | undefined;
       try {
-        app = ctx?.app !== undefined ? options.describeApp?.(ctx.app) : undefined;
+        app = ctx?.app !== undefined && options.describeApp !== undefined ? options.describeApp(ctx.app) : metaOf(ctx?.meta);
       } catch {
         app = undefined;
       }
@@ -497,7 +510,7 @@ function requestCard(
     limitItems.append(h('li', null, words.charAt(0).toUpperCase() + words.slice(1), '.'));
   }
   const requestedDuration = r.duration !== undefined ? durationWords(r.duration) : undefined;
-  limitItems.append(h('li', null, requestedDuration === undefined ? 'Asked for with no end date.' : `Asked for ${requestedDuration}, then it ends.`));
+  limitItems.append(h('li', null, requestedDuration === undefined ? 'No end date was asked for: it lasts until you remove it.' : `Asked for ${requestedDuration}, then it ends.`));
   limits.append(h('dt', null, 'Limits'), h('dd', null, limitItems));
 
   const options = shorterDurations(r.duration, ladder);

@@ -40,7 +40,7 @@ function files(dir: string): string[] {
 }
 
 test('the package source uses no API that inserts markup or compiles code from strings', () => {
-  const scanned = [...files(join(pkg, 'src')), ...files(join(pkg, 'gallery')), ...files(join(pkg, 'scripts'))];
+  const scanned = [...files(join(pkg, 'src')), ...files(join(pkg, 'gallery')), ...files(join(pkg, 'playground')), ...files(join(pkg, 'scripts'))];
   assert.ok(scanned.length > 10);
   const found: string[] = [];
   for (const file of scanned) {
@@ -57,8 +57,22 @@ test('the package source uses no API that inserts markup or compiles code from s
 });
 
 test('the source holds no invisible or direction-changing characters', () => {
-  for (const file of [...files(join(pkg, 'src')), ...files(join(pkg, 'gallery')), ...files(join(pkg, 'scripts')), ...files(join(pkg, 'test'))]) {
+  for (const file of [...files(join(pkg, 'src')), ...files(join(pkg, 'gallery')), ...files(join(pkg, 'playground')), ...files(join(pkg, 'scripts')), ...files(join(pkg, 'test'))]) {
     const text = readFileSync(file, 'utf8');
     assert.doesNotMatch(text, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/u, relative(pkg, file));
   }
+});
+
+test('the painter and the control renderers exist, are scanned, and never open top-layer elements', () => {
+  const drawing = [...files(join(pkg, 'src/paint')), ...files(join(pkg, 'src/controls'))];
+  assert.ok(drawing.some((f) => f.endsWith('mount.ts')));
+  assert.ok(drawing.filter((f) => f.includes('controls')).length >= 9);
+  const found: string[] = [];
+  for (const file of drawing) {
+    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (/\bshowModal\b|\bshowPopover\b|\bpopover\b|requestFullscreen|webkitRequestFullscreen|createElement\s*\(|createElementNS\s*\(/.test(line)) found.push(`${relative(pkg, file)}:${i + 1}`);
+    });
+  }
+  // Only the element helper creates elements, and drawing code never reaches the top layer.
+  assert.deepEqual(found, []);
 });

@@ -119,3 +119,23 @@ test('the approving button ignores activation for a moment after the dialog appe
   assert.equal(await pending, true);
   root.dispose();
 });
+
+test('who is asking comes from the prompt first, and from the option when the prompt does not say', async () => {
+  const root = createHostRoot(d.container);
+  const fromPrompt = createConfirm(root, { principal: alice })({ ...prompt, principal: helper });
+  let dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.match(dialog.textContent ?? '', /Helper, an agent acting for Alice/);
+  key(d.window, dialog, 'Escape');
+  assert.equal(await fromPrompt, false);
+  const fromOption = createConfirm(root, { principal: helper })(prompt);
+  dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.match(dialog.textContent ?? '', /Helper, an agent acting for Alice/);
+  key(d.window, dialog, 'Escape');
+  assert.equal(await fromOption, false);
+  const malformed = createConfirm(root, { principal: alice })({ ...prompt, principal: 'someone' as never });
+  dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.match(dialog.textContent ?? '', /Alice \(a person\)/);
+  key(d.window, dialog, 'Escape');
+  assert.equal(await malformed, false);
+  root.dispose();
+});

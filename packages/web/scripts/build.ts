@@ -6,7 +6,12 @@
  * - code-worker.js: the code worker, with the sandbox, and quickjs.wasm,
  *   the engine binary it loads;
  * - gallery.html, gallery.css and gallery.js: the gallery page, which
- *   imports host.js.
+ *   imports host.js;
+ * - playground.html, playground.css and playground.js: a page that runs
+ *   the examples in the browser, also importing host.js, and
+ *   examples/<name>.json: each example's definition, the registry
+ *   documents it needs and its sample data, read from the repository's
+ *   examples/ and catalogs/.
  *
  * Sourcemaps are written for every bundle. The build fails if a Node
  * built-in module would end up in a browser bundle.
@@ -15,7 +20,7 @@
  */
 import { build } from 'esbuild';
 import type { Metafile, Plugin } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,16 +60,76 @@ const workspaceSideEffectFree: Plugin = {
   },
 };
 
-/** The gallery imports the package from the built host.js, so the page exercises the real bundle. */
-const galleryUsesHostBundle: Plugin = {
-  name: 'gallery-uses-host-bundle',
+/** The gallery and the playground import the package from the built host.js, so the pages exercise the real bundle. */
+const pagesUseHostBundle: Plugin = {
+  name: 'pages-use-host-bundle',
   setup(b) {
     b.onResolve({ filter: /\/src\/index\.ts$/ }, (args) => {
-      if (args.importer.includes(`${join(pkg, 'gallery')}`)) return { path: './host.js', external: true };
+      if (args.importer.includes(`${join(pkg, 'gallery')}`) || args.importer.includes(`${join(pkg, 'playground')}`)) return { path: './host.js', external: true };
       return undefined;
     });
   },
 };
+
+const repo = resolve(pkg, '../..');
+
+function readJson(path: string): unknown {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+/** Every catalog, design system and definition in the repository, by id and version. */
+function documents(): { id: string; version: string; doc: unknown }[] {
+  const out: { id: string; version: string; doc: unknown }[] = [];
+  const add = (dir: string, suffixes: string[]): void => {
+    if (!existsSync(dir)) return;
+    for (const f of readdirSync(dir).sort()) {
+      if (!suffixes.some((x) => f.endsWith(x))) continue;
+      const doc = readJson(join(dir, f)) as { id?: unknown; version?: unknown };
+      if (typeof doc.id === 'string' && typeof doc.version === 'string') out.push({ id: doc.id, version: doc.version, doc });
+    }
+  };
+  add(join(repo, 'catalogs/core'), ['.oadcatalog.json', '.oaddesign.json']);
+  add(join(repo, 'examples/catalogs'), ['.oadcatalog.json', '.oaddesign.json']);
+  for (const e of readdirSync(join(repo, 'examples'), { withFileTypes: true })) if (e.isDirectory()) add(join(repo, 'examples', e.name), ['.oad.json']);
+  return out;
+}
+
+/** The registry documents a definition needs: its catalogs, its design system and its parts' definitions, with theirs. */
+function needs(definition: unknown, all: { id: string; version: string; doc: unknown }[]): unknown[] {
+  const ids = new Set<string>(['org.openappdefinition.core', 'org.openappdefinition.design.default']);
+  const visit = (d: unknown): void => {
+    const uses = (d as { uses?: { catalogs?: Record<string, { id?: unknown }>; definitions?: Record<string, { id?: unknown }>; design?: { id?: unknown } } }).uses ?? {};
+    for (const c of Object.values(uses.catalogs ?? {})) if (typeof c.id === 'string') ids.add(c.id);
+    if (typeof uses.design?.id === 'string') ids.add(uses.design.id);
+    for (const p of Object.values(uses.definitions ?? {})) {
+      if (typeof p.id !== 'string' || ids.has(p.id)) continue;
+      ids.add(p.id);
+      for (const x of all.filter((y) => y.id === p.id)) visit(x.doc);
+    }
+  };
+  visit(definition);
+  return all.filter((x) => ids.has(x.id)).map((x) => x.doc);
+}
+
+/** The examples that declare a visual surface, written for the playground. */
+function writeExamples(): string[] {
+  const all = documents();
+  const out = join(dist, 'examples');
+  mkdirSync(out, { recursive: true });
+  const names: string[] = [];
+  for (const e of readdirSync(join(repo, 'examples'), { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const file = join(repo, 'examples', e.name, `${e.name}.oad.json`);
+    if (!existsSync(file)) continue;
+    const definition = readJson(file) as { surfaces?: { visual?: unknown } };
+    if (definition.surfaces?.visual === undefined) continue;
+    const samplePath = join(repo, 'examples', e.name, 'sample-data.json');
+    const sample = existsSync(samplePath) ? readJson(samplePath) : {};
+    writeFileSync(join(out, `${e.name}.json`), JSON.stringify({ definition, documents: needs(definition, all), sample }));
+    names.push(e.name);
+  }
+  return names.sort();
+}
 
 const common = {
   bundle: true,
@@ -114,17 +179,27 @@ async function main(): Promise<void> {
     ...common,
     entryPoints: { gallery: join(pkg, 'gallery/gallery.ts') },
     outdir: dist,
-    plugins: [galleryUsesHostBundle, noNodeBuiltins, workspaceSideEffectFree],
+    plugins: [pagesUseHostBundle, noNodeBuiltins, workspaceSideEffectFree],
     loader: { '.json': 'json' },
   });
   checkInputs('gallery.js', gallery.metafile as Metafile);
-  writeFileSync(join(dist, 'meta.json'), JSON.stringify({ host: host.metafile, worker: worker.metafile, gallery: gallery.metafile }));
+  const playground = await build({
+    ...common,
+    entryPoints: { playground: join(pkg, 'playground/playground.ts') },
+    outdir: dist,
+    plugins: [pagesUseHostBundle, noNodeBuiltins, workspaceSideEffectFree],
+  });
+  checkInputs('playground.js', playground.metafile as Metafile);
+  writeFileSync(join(dist, 'meta.json'), JSON.stringify({ host: host.metafile, worker: worker.metafile, gallery: gallery.metafile, playground: playground.metafile }));
   copyFileSync(join(pkg, 'gallery/gallery.html'), join(dist, 'gallery.html'));
   copyFileSync(join(pkg, 'gallery/gallery.css'), join(dist, 'gallery.css'));
+  copyFileSync(join(pkg, 'playground/playground.html'), join(dist, 'playground.html'));
+  copyFileSync(join(pkg, 'playground/playground.css'), join(dist, 'playground.css'));
+  const examples = writeExamples();
 
   // What a Content Security Policy must allow: anything that compiles code from strings at run time.
   const report: string[] = [];
-  for (const file of ['host.js', 'code-worker.js', 'gallery.js']) {
+  for (const file of ['host.js', 'code-worker.js', 'gallery.js', 'playground.js']) {
     const text = readFileSync(join(dist, file), 'utf8');
     const found = [
       /\bnew Function\s*\(/.test(text) || /[^.\w$]Function\s*\(\s*["'`]/.test(text) ? 'Function constructor' : '',
@@ -132,9 +207,13 @@ async function main(): Promise<void> {
       /[=(;,:!&|?\s]eval\s*\(/.test(text) ? 'eval' : '',
       /WebAssembly\.(?:compile|instantiate)/.test(text) ? 'WebAssembly compilation' : '',
     ].filter((x) => x !== '');
-    report.push(`${file.padEnd(16)} ${String(statSync(join(dist, file)).size).padStart(9)} bytes${found.length > 0 ? `  uses: ${found.join(', ')}` : ''}`);
+    report.push(`${file.padEnd(40)} ${String(statSync(join(dist, file)).size).padStart(9)} bytes${found.length > 0 ? `  uses: ${found.join(', ')}` : ''}`);
   }
-  report.push(`${'quickjs.wasm'.padEnd(16)} ${String(statSync(join(dist, 'quickjs.wasm')).size).padStart(9)} bytes`);
+  report.push(`${'quickjs.wasm'.padEnd(40)} ${String(statSync(join(dist, 'quickjs.wasm')).size).padStart(9)} bytes`);
+  for (const name of examples) {
+    const file = `examples/${name}.json`;
+    report.push(`${file.padEnd(40)} ${String(statSync(join(dist, file)).size).padStart(9)} bytes`);
+  }
   writeFileSync(join(dist, 'build-report.txt'), `${report.join('\n')}\n`);
   process.stdout.write(`${report.join('\n')}\n`);
 }

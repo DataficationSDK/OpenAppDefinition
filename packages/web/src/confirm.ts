@@ -18,13 +18,14 @@ export interface ConfirmPrompt {
   action: string;
   description: string;
   input: unknown;
+  /** Who is invoking, as the runtime passes it. */
+  principal?: Principal;
 }
 
 export interface ConfirmOptions {
   /**
-   * Who is invoking: a person, or an agent acting for one. The runtime's
-   * prompt does not carry the principal, so create one confirmation
-   * function per invocation context.
+   * Who is invoking, for prompts that do not say. The runtime passes the
+   * principal in the prompt, which is used first.
    */
   principal?: Principal;
   /** The app's own name, shown as the app's words. */
@@ -92,8 +93,10 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
           const approve = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'approve' }, on: { click: onApprove } }, 'Run this action');
           const facts = h('dl', { class: 'oad-facts' });
           facts.append(h('dt', null, 'Action'), h('dd', null, idText(e, action, 120)));
-          if (options.principal !== undefined) {
-            const p = options.principal;
+          const fromPrompt = prompt?.principal;
+          const who = fromPrompt !== null && typeof fromPrompt === 'object' && typeof (fromPrompt as { id?: unknown }).id === 'string' && typeof (fromPrompt as { kind?: unknown }).kind === 'string' ? fromPrompt : options.principal;
+          if (who !== undefined) {
+            const p = who;
             facts.append(h('dt', null, 'Asked by'), h('dd', null, p.kind === 'person' && (p.onBehalfOf === null || p.onBehalfOf === undefined) ? `${principalWords(p)} (a person)` : principalWords(p)));
           }
           const content = e.fragment(

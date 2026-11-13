@@ -1,12 +1,13 @@
 /**
  * @openappdefinition/web: the browser side of the OAD reference host. The
  * element helper, design tokens, base styles and host root that interfaces
- * are built on; the host's own interface (the permission sheet, the
+ * are built on; the painter that draws an app's own views and the renderers
+ * of the core controls; the host's own interface (the permission sheet, the
  * confirmation dialog, and views of explanations, resolution reports and
  * audit records); and a code runner backed by a Web Worker.
  */
-export { clean, clear, defaultDocument, displayText, elements, ElementError, safeStyleValue, safeUrl, setAttr, setProps, setStyle, uniqueId } from './dom.ts';
-export type { Child, ElementProperties, Elements, Props, SafeUrl, UrlScheme } from './dom.ts';
+export { clean, clear, defaultDocument, displayText, elements, ElementError, safeStyleValue, safeUrl, setAttr, setProps, setStyle, setSvgAttr, uniqueId } from './dom.ts';
+export type { Child, ElementProperties, Elements, Props, SafeUrl, SvgProps, UrlScheme } from './dom.ts';
 export { applyTokens, familyValue, kebab, modesOf, resolveTokens, tokenDeclarations, tokenProperty, tokenVar } from './theme.ts';
 export type { DesignSystem, TokenGroup, TokenProblem, TokenResult, Tokens, TypeToken } from './theme.ts';
 export { DEFAULT_DESIGN } from './default-design.ts';
@@ -29,3 +30,10 @@ export { durationWords, pricingWords, principalWords, rateWords, sensitivityOf, 
 export { WorkerCodeError, createWorkerCodeRunner } from './worker-runner.ts';
 export type { WorkerCodeErrorCode, WorkerCodeRunner, WorkerCodeRunnerOptions, WorkerPort } from './worker-runner.ts';
 export type { WorkerAnswer, WorkerInit, WorkerRequest } from './worker-protocol.ts';
+export { mount } from './paint/mount.ts';
+export type { ControlRenderer, ControlView, FileAccess, FileRefLike, Formats, MountOptions, Mounted, Pacer, PaintError, RenderContext, RequestOptions } from './paint/types.ts';
+export { CORE_CONTROLS, coreRenderers, webControls } from './controls/index.ts';
+export { ICON_NAMES, hasIcon, iconElement } from './controls/icons.ts';
+export { hitTest, shapesOf } from './controls/canvas.ts';
+export type { CanvasShape } from './controls/canvas.ts';
+export { parseLocaleNumber } from './controls/inputs.ts';

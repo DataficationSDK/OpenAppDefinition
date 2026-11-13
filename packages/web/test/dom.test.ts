@@ -114,3 +114,35 @@ test('displayText removes direction overrides and invisible characters and caps 
   assert.equal([...long.text].length, 10);
   assert.equal(displayText(undefined).text, '');
 });
+
+test('SVG: only allowlisted elements and attributes; geometry and presentation values are checked; strings stay text', () => {
+  const svg = e.s('svg', { attrs: { viewBox: '0 0 24 24', role: 'img', 'aria-label': HOSTILE[0] } }, e.s('path', { attrs: { d: 'M12 5v14M5 12h14 a9 9 0 1 0 0 18z', fill: 'none', stroke: 'currentColor' } }), e.s('text', null, HOSTILE[2]));
+  assert.equal(svg.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.equal(svg.getAttribute('aria-label'), HOSTILE[0]);
+  assert.equal(svg.querySelector('text')?.textContent, HOSTILE[2]);
+  for (const tag of ['script', 'foreignObject', 'image', 'use', 'a', 'animate', 'set', 'style', 'feImage', 'pattern']) {
+    assert.throws(() => e.s(tag as 'g'), ElementError, tag);
+  }
+  assert.throws(() => e.s('rect', { attrs: { onload: 'alert(1)' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { href: 'https://x.example' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { 'xlink:href': 'https://x.example' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { style: 'fill: red' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { fill: 'url(#x)' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { filter: 'url(#x)' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { mask: 'url(#x)' } }), ElementError);
+  assert.throws(() => e.s('path', { attrs: { d: 'M0 0 url(x)' } }), ElementError);
+  assert.throws(() => e.s('rect', { attrs: { x: '"><script>' } }), ElementError);
+  assert.throws(() => e.s('g', { attrs: { transform: 'translate(1px) url(x)' } }), ElementError);
+  assert.throws(() => e.s('circle', { styles: { fill: 'url(https://evil.example)' } }), ElementError);
+  const ok = e.s('circle', { attrs: { cx: 1, cy: 2, r: 3, transform: 'rotate(-40 12 300)' }, styles: { fill: 'var(--oad-color-category1, var(--oad-ui-accent))' } });
+  assert.equal(ok.getAttribute('transform'), 'rotate(-40 12 300)');
+  assert.equal(ok.style.getPropertyValue('fill'), 'var(--oad-color-category1, var(--oad-ui-accent))');
+});
+
+test('a canvas element and the capture hint are allowed; a canvas holds no markup', () => {
+  const c = e.h('canvas', { attrs: { width: 10, height: 10, tabindex: 0 } }, HOSTILE[0]);
+  assert.equal(c.localName, 'canvas');
+  assert.equal(c.textContent, HOSTILE[0]);
+  assert.equal(c.children.length, 0);
+  assert.equal(e.h('input', { attrs: { type: 'file', capture: 'environment' } }).getAttribute('capture'), 'environment');
+});

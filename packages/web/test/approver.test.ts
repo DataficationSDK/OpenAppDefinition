@@ -496,3 +496,18 @@ test('the approving button ignores activation for a moment after the sheet appea
   assert.deepEqual(await pending, { readThings: {} });
   root.dispose();
 });
+
+test('without describeApp the sheet shows the meta the runtime passes, as the app’s own words', async () => {
+  const root = createHostRoot(d.container);
+  const approver = createApprover(root, { activationDelayMs: 0 });
+  const pending = approver.decide([capRequest()], { app, principal: alice, meta: { name: 'Meta Name', description: 'Meta words <b>here</b>.' } });
+  const dialog = root.layer.querySelector('dialog') as HTMLElement;
+  const claims = Array.from(dialog.querySelectorAll('.oad-claim')).map((c) => c.textContent ?? '');
+  assert.ok(claims.some((c) => c.includes('Meta Name')));
+  assert.ok(claims.some((c) => c.includes('Meta words <b>here</b>.')));
+  assert.equal(dialog.querySelectorAll('b').length, 0);
+  assert.match(dialog.textContent ?? '', /No end date was asked for: it lasts until you remove it\./);
+  (dialog.querySelector('[data-action="allow-nothing"]') as HTMLButtonElement).click();
+  await pending;
+  root.dispose();
+});
