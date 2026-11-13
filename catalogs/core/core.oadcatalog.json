@@ -1,0 +1,1641 @@
+{
+  "oadCatalog": "0.1",
+  "id": "org.openappdefinition.core",
+  "version": "0.1.0",
+  "meta": {
+    "name": "OAD Core",
+    "description": "Baseline controls and capabilities that every host is expected to understand: layout, content, input, action, data and freeform drawing controls, plus typed access to notifications, background timing, the network, files, device media, location, people, record collections, sharing and the clipboard.",
+    "publisher": "Open App Definition",
+    "license": "Apache-2.0"
+  },
+  "types": {
+    "Spacing": {
+      "title": "Spacing",
+      "description": "A named amount of space. The design system decides how much each name means.",
+      "type": "string",
+      "enum": ["small", "medium", "large"]
+    },
+    "Emphasis": {
+      "title": "Emphasis",
+      "description": "How much attention a part should draw relative to its neighbors. Use high for the one main thing on a view.",
+      "type": "string",
+      "enum": ["high", "medium", "low"]
+    },
+    "Tone": {
+      "title": "Tone",
+      "description": "The meaning a status carries. Hosts present each tone consistently so people learn to recognize it.",
+      "type": "string",
+      "enum": ["neutral", "info", "success", "warning", "danger"]
+    },
+    "NumberFormat": {
+      "title": "Number format",
+      "description": "How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions, so 0.25 reads as 25%.",
+      "type": "string",
+      "enum": ["plain", "currency", "percent"]
+    },
+    "SortKey": {
+      "title": "Sort key",
+      "description": "One field to order by and the direction to order it in.",
+      "type": "object",
+      "properties": {
+        "field": { "type": "string", "description": "Name of the field to order by." },
+        "direction": { "type": "string", "enum": ["asc", "desc"], "description": "asc for smallest or earliest first, desc for largest or latest first." }
+      },
+      "required": ["field", "direction"],
+      "additionalProperties": false
+    },
+    "ChoiceOption": {
+      "title": "Choice option",
+      "description": "One option a person can pick.",
+      "type": "object",
+      "properties": {
+        "value": { "type": "string", "description": "The value stored when this option is picked. Stable, not shown." },
+        "label": { "type": "string", "description": "What the person sees or hears for this option." },
+        "description": { "type": "string", "description": "Optional extra sentence explaining the option." }
+      },
+      "required": ["value", "label"],
+      "additionalProperties": false
+    },
+    "Trend": {
+      "title": "Trend",
+      "description": "Which way a figure is moving and whether that is good news.",
+      "type": "object",
+      "properties": {
+        "direction": { "type": "string", "enum": ["up", "down", "flat"], "description": "Which way the figure moved." },
+        "label": { "type": "string", "description": "Short text describing the change, such as a difference from the previous period." },
+        "sentiment": { "type": "string", "enum": ["positive", "negative", "neutral"], "description": "Whether the movement is good, bad or neither. Rising costs are up but negative." }
+      },
+      "required": ["direction"],
+      "additionalProperties": false
+    },
+    "TableColumn": {
+      "title": "Table column",
+      "description": "One column of a table: which field of each item it shows and how to read it.",
+      "type": "object",
+      "properties": {
+        "field": { "type": "string", "description": "Name of the item field shown in this column." },
+        "label": { "type": "string", "description": "Column heading, also used when the table is read aloud." },
+        "format": {
+          "type": "string",
+          "enum": ["text", "number", "currency", "percent", "date", "datetime", "boolean", "custom"],
+          "description": "How values in this column are read. custom means each cell is drawn by the table's cell template instead.",
+          "default": "text"
+        },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 currency code for currency columns. Defaults to the user's currency." },
+        "sortable": { "type": "boolean", "description": "Whether a person may order the table by this column.", "default": false }
+      },
+      "required": ["field", "label"],
+      "additionalProperties": false
+    },
+    "ChartSeries": {
+      "title": "Chart series",
+      "description": "One set of values plotted in a chart, taken from a numeric field of each item.",
+      "type": "object",
+      "properties": {
+        "field": { "type": "string", "description": "Name of the numeric item field holding this series' values." },
+        "label": { "type": "string", "description": "Name of the series, shown in legends and read aloud." },
+        "color": { "type": "string", "description": "Optional color token name from the design system. When absent the host assigns one." }
+      },
+      "required": ["field", "label"],
+      "additionalProperties": false
+    },
+    "Shape": {
+      "title": "Shape",
+      "description": "One element of a canvas scene. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width. Shapes are drawn in list order, so later shapes appear on top.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["rect", "circle", "line", "text", "image"], "description": "What to draw." },
+        "id": { "type": "string", "description": "Optional name for the shape. Pointer events report the id of the topmost named shape under the pointer." },
+        "x": { "type": "number", "description": "Horizontal position: the left edge of a rect or image, the center of a circle, the start of a line, the anchor of text." },
+        "y": { "type": "number", "description": "Vertical position: the top edge of a rect or image, the center of a circle, the start of a line, the anchor of text." },
+        "width": { "type": "number", "minimum": 0, "description": "Width of a rect or image, as a fraction of the canvas width." },
+        "height": { "type": "number", "minimum": 0, "description": "Height of a rect or image, as a fraction of the canvas height." },
+        "x2": { "type": "number", "description": "Horizontal position of the end of a line." },
+        "y2": { "type": "number", "description": "Vertical position of the end of a line." },
+        "r": { "type": "number", "minimum": 0, "description": "Radius of a circle, as a fraction of the canvas width." },
+        "fill": { "type": "string", "description": "Color token name used to fill a rect, circle or text. Absent means no fill for rects and circles and the default text color for text." },
+        "stroke": { "type": "string", "description": "Color token name used for the outline of a rect or circle, or for a line." },
+        "strokeWidth": { "type": "number", "minimum": 0, "description": "Outline or line thickness, as a fraction of the canvas width." },
+        "text": { "type": "string", "description": "The words to draw, for text shapes." },
+        "size": { "type": "number", "minimum": 0, "description": "Height of text, as a fraction of the canvas width." },
+        "align": { "type": "string", "enum": ["start", "center", "end"], "description": "Which part of the text sits at the anchor point. Defaults to center." },
+        "source": { "type": "string", "description": "For image shapes: an image address, or the uri of a FileRef." },
+        "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
+      },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "FileKind": {
+      "title": "File kind",
+      "description": "A broad kind of file, used to say what may be chosen. Hosts map each kind to concrete formats.",
+      "type": "string",
+      "enum": ["image", "video", "audio", "document", "spreadsheet", "text", "any"]
+    },
+    "FileRef": {
+      "title": "File reference",
+      "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Host-issued identifier of the file." },
+        "name": { "type": "string", "description": "File name as the user would recognize it." },
+        "mediaType": { "type": "string", "description": "IANA media type, such as image/jpeg." },
+        "size": { "type": "integer", "minimum": 0, "description": "Size in bytes, when known." },
+        "uri": { "type": "string", "description": "Host-issued address that image controls and canvas image shapes can display." }
+      },
+      "required": ["id", "name", "mediaType"],
+      "additionalProperties": false
+    },
+    "GeoPoint": {
+      "title": "Geographic point",
+      "description": "A position on Earth in WGS 84 coordinates.",
+      "type": "object",
+      "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90, "description": "Degrees north of the equator; negative is south." },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180, "description": "Degrees east of Greenwich; negative is west." },
+        "accuracy": { "type": "number", "minimum": 0, "description": "Radius of uncertainty in meters, when known." }
+      },
+      "required": ["latitude", "longitude"],
+      "additionalProperties": false
+    },
+    "Principal": {
+      "title": "Principal",
+      "description": "A person, agent or app known to the directory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Stable identifier, usable wherever a principal id is expected." },
+        "kind": { "type": "string", "enum": ["person", "agent", "app"], "description": "What sort of principal this is." },
+        "name": { "type": "string", "description": "Display name." },
+        "roles": { "type": "array", "items": { "type": "string" }, "description": "Role names the directory assigns to this principal." }
+      },
+      "required": ["id", "kind", "name", "roles"],
+      "additionalProperties": false
+    },
+    "Record": {
+      "title": "Record",
+      "description": "One record in a collection: an object with a stable id and any other fields the collection defines.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Stable identifier assigned by the provider." }
+      },
+      "required": ["id"],
+      "additionalProperties": true
+    },
+    "RecordCondition": {
+      "title": "Record condition",
+      "description": "One test a record must pass to be listed. Conditions in a list must all pass.",
+      "type": "object",
+      "properties": {
+        "field": { "type": "string", "description": "Name of the field to test." },
+        "op": {
+          "type": "string",
+          "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "contains", "in"],
+          "description": "The comparison: equal, not equal, less than, at most, greater than, at least, text contains, or value is one of a list."
+        },
+        "value": { "description": "The value to compare against. For in, a list of values." }
+      },
+      "required": ["field", "op", "value"],
+      "additionalProperties": false
+    },
+    "RecordPage": {
+      "title": "Record page",
+      "description": "One page of records from a list operation.",
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/types/Record" }, "description": "The records on this page, in the requested order." },
+        "next": { "type": "string", "description": "Cursor for the following page. Absent on the last page." },
+        "total": { "type": "integer", "minimum": 0, "description": "Total number of matching records, when the provider knows it." }
+      },
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "HttpResponse": {
+      "title": "HTTP response",
+      "description": "The answer a web service gave.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "integer", "minimum": 100, "maximum": 599, "description": "HTTP status code. Error statuses are returned here, not raised as failures." },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Response headers, with lowercase names." },
+        "body": { "description": "The response body: parsed JSON when the service declared JSON, otherwise text." }
+      },
+      "required": ["status", "headers"],
+      "additionalProperties": false
+    }
+  },
+  "contracts": {
+    "stack": {
+      "kind": "control",
+      "intent": "Arrange parts one after another, down the view or across it. The basic layout container; reach for it first.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "direction": {
+            "type": { "type": "string", "enum": ["vertical", "horizontal"] },
+            "description": "vertical places children one below another; horizontal places them side by side. A horizontal stack that does not fit may wrap.",
+            "default": "vertical"
+          },
+          "gap": { "type": "Spacing", "description": "Space between children.", "default": "medium" },
+          "align": {
+            "type": { "type": "string", "enum": ["start", "center", "end", "stretch"] },
+            "description": "How children line up across the stacking direction. stretch makes each child as wide (or tall) as the stack.",
+            "default": "stretch"
+          },
+          "label": { "type": "string", "description": "Optional name for the arrangement, announced to assistive technology. Leave it out when the stack is only visual arrangement.", "required": false }
+        },
+        "events": {},
+        "slots": {},
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Children are shown in order along the direction." },
+        "voice": { "support": "full", "note": "Children are presented in order; direction and gap have no spoken form." }
+      },
+      "accessibility": { "role": "group", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "grid": {
+      "kind": "control",
+      "intent": "Arrange parts in equal columns, filling row by row. Use for dashboards and galleries. On narrow screens the host may use fewer columns.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "columns": {
+            "type": { "type": "integer", "minimum": 1, "maximum": 6 },
+            "description": "How many columns the layout intends when there is room. The host reduces the count when space is short.",
+            "default": 2
+          },
+          "gap": { "type": "Spacing", "description": "Space between cells.", "default": "medium" },
+          "label": { "type": "string", "description": "Optional name for the arrangement, announced to assistive technology.", "required": false }
+        },
+        "events": {},
+        "slots": {},
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Responsive collapse to fewer columns is up to the host." },
+        "voice": { "support": "degraded", "note": "Children are presented in reading order, row by row; the column structure is not spoken." }
+      },
+      "accessibility": { "role": "group", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "group": {
+      "kind": "control",
+      "intent": "A titled section that gathers related parts, such as the fields of an address or the figures for one month.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "title": { "type": "string", "description": "Section title, shown and announced before the contents." },
+          "description": { "type": "string", "description": "Optional sentence under the title explaining the section.", "required": false },
+          "emphasis": { "type": "Emphasis", "description": "How prominently the section stands apart from its surroundings.", "default": "medium" }
+        },
+        "events": {},
+        "slots": {},
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Presented as a distinct section with its title." },
+        "voice": { "support": "full", "note": "The title is spoken before the contents." }
+      },
+      "accessibility": { "role": "group", "labelProp": "title" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "tabs": {
+      "kind": "control",
+      "intent": "Show one of several panels at a time, with a named tab for each. Each child is one panel, and its tab caption is the child's accessible label (for a group child, its title).",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "selected": { "type": "integer", "description": "Position of the panel being shown, counting from 0. Bind it to remember or control the open tab.", "default": 0, "bindable": true },
+          "label": { "type": "string", "description": "Optional name for the set of tabs, announced to assistive technology.", "required": false }
+        },
+        "events": {
+          "change": {
+            "description": "The person switched to another tab.",
+            "payload": { "value": { "type": "integer", "description": "Position of the newly shown panel, counting from 0." } }
+          }
+        },
+        "slots": {},
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Tabs are shown together; only the selected panel is shown." },
+        "voice": { "support": "degraded", "note": "Panel captions are offered as choices; only the selected panel is read." }
+      },
+      "accessibility": {
+        "role": "tablist",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowLeft", "does": "Moves to the previous tab." },
+          { "key": "ArrowRight", "does": "Moves to the next tab." },
+          { "key": "Home", "does": "Moves to the first tab." },
+          { "key": "End", "does": "Moves to the last tab." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "dialog": {
+      "kind": "control",
+      "intent": "Ask for a person's attention or a short decision on top of the current view, without leaving it. Shown while open is true.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "open": { "type": "boolean", "description": "Whether the dialog is showing. Bind it so the host can write false when the person dismisses it.", "default": false, "bindable": true },
+          "title": { "type": "string", "description": "What the dialog is about, shown at its top and announced when it opens." },
+          "dismissible": { "type": "boolean", "description": "Whether the person may close it without choosing anything inside.", "default": true }
+        },
+        "events": {
+          "dismiss": { "description": "The person closed the dialog without using its contents.", "payload": {} }
+        },
+        "slots": {},
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown above the view; the rest of the view is unavailable until it closes." },
+        "voice": { "support": "degraded", "note": "Spoken as a prompt: the title, then the contents, then the available actions." }
+      },
+      "accessibility": {
+        "role": "dialog",
+        "labelProp": "title",
+        "keyboard": [
+          { "key": "Escape", "does": "Dismisses the dialog when it is dismissible." },
+          { "key": "Tab", "does": "Moves focus among the dialog's contents without leaving it." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "divider": {
+      "kind": "control",
+      "intent": "Separate groups of content with a visible break.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "Optional short text naming the break, such as a date between messages.", "required": false }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a separator, with its label when given." },
+        "voice": { "support": "none", "note": "Not spoken; nothing is lost when it is omitted." }
+      },
+      "accessibility": { "role": "separator", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "text": {
+      "kind": "control",
+      "intent": "Show a piece of text, such as a sentence, a value or a note.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "string", "description": "The text to show." },
+          "style": {
+            "type": { "type": "string", "enum": ["body", "caption", "emphasis"] },
+            "description": "body for ordinary text, caption for secondary detail, emphasis for text that should stand out.",
+            "default": "body"
+          }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Style is realized by the design system." },
+        "voice": { "support": "full", "note": "The text is spoken; captions may be skipped in brief replies." }
+      },
+      "accessibility": { "role": "paragraph", "labelProp": "value" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "heading": {
+      "kind": "control",
+      "intent": "Title a view or a section of one, so people can scan and navigate by headings.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "string", "description": "The heading text." },
+          "level": {
+            "type": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "description": "1 for the view's main title, 2 for a section, 3 for a subsection.",
+            "default": 2
+          }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Size follows the level through the design system." },
+        "voice": { "support": "full", "note": "Spoken as the start of a section." }
+      },
+      "accessibility": { "role": "heading", "labelProp": "value" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "image": {
+      "kind": "control",
+      "intent": "Show a picture, such as a photo, an illustration or a picked image file.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "source": { "type": "string", "description": "Address of the image, or the uri of a FileRef." },
+          "alt": { "type": "string", "description": "What the image shows, for people who cannot see it. Use an empty string only for purely decorative images." },
+          "fit": {
+            "type": { "type": "string", "enum": ["contain", "cover"] },
+            "description": "contain shows the whole image; cover fills the space and may crop the edges.",
+            "default": "contain"
+          },
+          "size": {
+            "type": { "type": "string", "enum": ["small", "medium", "large", "fill"] },
+            "description": "How much room the image takes: small for thumbnails and avatars, fill to use the available width.",
+            "default": "fill"
+          }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Loaded and scaled by the host." },
+        "voice": { "support": "degraded", "note": "The alt text is spoken in place of the image." }
+      },
+      "accessibility": { "role": "img", "labelProp": "alt" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "icon": {
+      "kind": "control",
+      "intent": "Show a small symbol named by meaning, such as add, delete, warning or search. Hosts map names to their own symbol set.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "name": {
+            "type": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" },
+            "description": "Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. Unknown names show a neutral placeholder."
+          },
+          "label": { "type": "string", "description": "What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing.", "required": false }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Drawn from the host's symbol set." },
+        "voice": { "support": "degraded", "note": "The label is spoken; icons without a label are skipped." }
+      },
+      "accessibility": { "role": "img", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "badge": {
+      "kind": "control",
+      "intent": "Mark something with a short status or count, such as New, Overdue or 3.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "The short text or number to show." },
+          "tone": { "type": "Tone", "description": "What the status means. The design system gives each tone a consistent look.", "default": "neutral" }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a compact marker." },
+        "voice": { "support": "full", "note": "The label is spoken." }
+      },
+      "accessibility": { "role": "note", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "stat": {
+      "kind": "control",
+      "intent": "Show one key figure with its name and, optionally, which way it is moving. The building block of dashboards.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "What the figure measures." },
+          "value": { "type": "any", "description": "The figure: a number, formatted according to format, or text that is already formatted." },
+          "format": { "type": "NumberFormat", "description": "How a numeric value is read.", "default": "plain" },
+          "currency": { "type": { "type": "string", "pattern": "^[A-Z]{3}$" }, "description": "ISO 4217 currency code when format is currency. Defaults to the user's currency.", "required": false },
+          "trend": { "type": "Trend", "description": "Optional direction of change and whether it is good news.", "required": false }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "The value is prominent; the label and trend support it." },
+        "voice": { "support": "full", "note": "Spoken as label, value, then trend." }
+      },
+      "accessibility": { "role": "group", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "progress": {
+      "kind": "control",
+      "intent": "Show progress toward a numeric target, or that work is under way when the amount is unknown.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "number?", "description": "Current amount. Leave it out or null when progress cannot be measured yet.", "required": false },
+          "max": { "type": "number", "description": "The target amount that counts as complete.", "default": 100 },
+          "label": { "type": "string", "description": "What is progressing; the accessible name and visible caption." }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a measure filled toward the target." },
+        "voice": { "support": "degraded", "note": "Spoken as a percentage." }
+      },
+      "accessibility": { "role": "progressbar", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "textInput": {
+      "kind": "control",
+      "intent": "Let a person enter text: a name, an email address, a note or a longer description.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "string?", "description": "The entered text. Bind it to keep what the person types.", "required": false, "bindable": true },
+          "label": { "type": "string", "description": "What to enter; the accessible name and visible caption." },
+          "hint": { "type": "string", "description": "Optional guidance shown with the input, such as an example of what to type.", "required": false },
+          "multiline": { "type": "boolean", "description": "Whether the text may span several lines, for notes and descriptions.", "default": false },
+          "kind": {
+            "type": { "type": "string", "enum": ["text", "email", "phone", "url", "secret"] },
+            "description": "What sort of text is expected, so the host can offer a fitting keyboard and check the format. secret hides what is typed.",
+            "default": "text"
+          },
+          "required": { "type": "boolean", "description": "Whether a value must be entered before an enclosing form can submit.", "default": false },
+          "maxLength": { "type": { "type": "integer", "minimum": 1 }, "description": "Most characters allowed.", "required": false },
+          "error": { "type": "string?", "description": "A problem with the current value, in plain language. When present the input is shown as invalid and an enclosing form will not submit.", "required": false }
+        },
+        "events": {
+          "change": { "description": "The person changed the text.", "payload": { "value": { "type": "string?", "description": "The new text." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a text field, or a larger area when multiline." },
+        "voice": { "support": "full", "note": "Filled by dictation and read back for confirmation; secret values are never read back." }
+      },
+      "accessibility": { "role": "textbox", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "numberInput": {
+      "kind": "control",
+      "intent": "Let a person enter a number, such as an amount of money, a quantity or a percentage.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "number?", "description": "The entered number. Bind it to keep what the person enters.", "required": false, "bindable": true },
+          "label": { "type": "string", "description": "What to enter; the accessible name and visible caption." },
+          "hint": { "type": "string", "description": "Optional guidance shown with the input.", "required": false },
+          "min": { "type": "number", "description": "Smallest allowed value.", "required": false },
+          "max": { "type": "number", "description": "Largest allowed value.", "required": false },
+          "step": { "type": { "type": "number", "minimum": 0 }, "description": "Increment used when stepping up or down, and the precision values are rounded to.", "required": false },
+          "format": { "type": "NumberFormat", "description": "How the number is read and shown.", "default": "plain" },
+          "currency": { "type": { "type": "string", "pattern": "^[A-Z]{3}$" }, "description": "ISO 4217 currency code when format is currency. Defaults to the user's currency.", "required": false },
+          "required": { "type": "boolean", "description": "Whether a value must be entered before an enclosing form can submit.", "default": false },
+          "error": { "type": "string?", "description": "A problem with the current value, in plain language. When present the input is shown as invalid.", "required": false }
+        },
+        "events": {
+          "change": { "description": "The person changed the number.", "payload": { "value": { "type": "number?", "description": "The new number, or null when the field was cleared." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a numeric field formatted for the user's locale." },
+        "voice": { "support": "full", "note": "Spoken numbers are accepted and read back in the declared format." }
+      },
+      "accessibility": {
+        "role": "spinbutton",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowUp", "does": "Increases the value by one step." },
+          { "key": "ArrowDown", "does": "Decreases the value by one step." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "dateInput": {
+      "kind": "control",
+      "intent": "Let a person choose a calendar date, such as a due date or a birthday.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "date?", "description": "The chosen date. Bind it to keep the choice.", "required": false, "bindable": true },
+          "label": { "type": "string", "description": "What the date is for; the accessible name and visible caption." },
+          "hint": { "type": "string", "description": "Optional guidance shown with the input.", "required": false },
+          "min": { "type": "date", "description": "Earliest allowed date.", "required": false },
+          "max": { "type": "date", "description": "Latest allowed date.", "required": false },
+          "required": { "type": "boolean", "description": "Whether a date must be chosen before an enclosing form can submit.", "default": false },
+          "error": { "type": "string?", "description": "A problem with the current value, in plain language. When present the input is shown as invalid.", "required": false }
+        },
+        "events": {
+          "change": { "description": "The person chose a different date.", "payload": { "value": { "type": "date?", "description": "The new date, or null when cleared." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "The host chooses between typing and a calendar picker." },
+        "voice": { "support": "full", "note": "Spoken dates, including relative ones such as next Friday, are resolved by the host and read back." }
+      },
+      "accessibility": {
+        "role": "textbox",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "Escape", "does": "Closes an open calendar picker without changing the value." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "toggle": {
+      "kind": "control",
+      "intent": "Let a person turn one setting on or off.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "boolean", "description": "Whether the setting is on. Bind it to keep the choice.", "default": false, "bindable": true },
+          "label": { "type": "string", "description": "What the setting controls; the accessible name and visible caption." }
+        },
+        "events": {
+          "change": { "description": "The person turned the setting on or off.", "payload": { "value": { "type": "boolean", "description": "true when now on." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a switch or checkbox, at the host's choice." },
+        "voice": { "support": "full", "note": "Set by saying on or off; the new state is read back." }
+      },
+      "accessibility": {
+        "role": "switch",
+        "labelProp": "label",
+        "keyboard": [ { "key": "Space", "does": "Turns the setting on or off." } ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "choice": {
+      "kind": "control",
+      "intent": "Let a person pick exactly one option from a list. The host decides whether to show all options at once or in a drop-down.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "string?", "description": "The value of the picked option. Bind it to keep the choice.", "required": false, "bindable": true },
+          "options": { "type": "ChoiceOption[]", "description": "The options, in the order they should be offered." },
+          "label": { "type": "string", "description": "What is being chosen; the accessible name and visible caption." },
+          "hint": { "type": "string", "description": "Optional guidance shown with the options.", "required": false },
+          "required": { "type": "boolean", "description": "Whether an option must be picked before an enclosing form can submit.", "default": false },
+          "error": { "type": "string?", "description": "A problem with the current choice, in plain language. When present the input is shown as invalid.", "required": false }
+        },
+        "events": {
+          "change": { "description": "The person picked a different option.", "payload": { "value": { "type": "string?", "description": "Value of the newly picked option." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as radio buttons, a drop-down or a segmented control, depending on the number of options and space." },
+        "voice": { "support": "full", "note": "The options are read and the person says one." }
+      },
+      "accessibility": {
+        "role": "listbox",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowDown", "does": "Moves to the next option." },
+          { "key": "ArrowUp", "does": "Moves to the previous option." },
+          { "key": "Enter", "does": "Picks the focused option." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "multiChoice": {
+      "kind": "control",
+      "intent": "Let a person pick any number of options from a list, such as tags or days of the week.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "string[]", "description": "Values of the picked options. Bind it to keep the choice.", "default": [], "bindable": true },
+          "options": { "type": "ChoiceOption[]", "description": "The options, in the order they should be offered." },
+          "label": { "type": "string", "description": "What is being chosen; the accessible name and visible caption." },
+          "hint": { "type": "string", "description": "Optional guidance shown with the options.", "required": false },
+          "required": { "type": "boolean", "description": "Whether at least one option must be picked before an enclosing form can submit.", "default": false },
+          "error": { "type": "string?", "description": "A problem with the current choice, in plain language. When present the input is shown as invalid.", "required": false }
+        },
+        "events": {
+          "change": { "description": "The person picked or unpicked an option.", "payload": { "value": { "type": "string[]", "description": "Values of all options now picked." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as checkboxes, chips or a multi-select list, at the host's choice." },
+        "voice": { "support": "degraded", "note": "Long lists are read in short runs; options are added or removed one at a time by name." }
+      },
+      "accessibility": {
+        "role": "listbox",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowDown", "does": "Moves to the next option." },
+          { "key": "ArrowUp", "does": "Moves to the previous option." },
+          { "key": "Space", "does": "Picks or unpicks the focused option." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "slider": {
+      "kind": "control",
+      "intent": "Let a person set a number within a fixed range by feel, such as volume, a rating or a budget split.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "number", "description": "The current setting. Bind it to keep the choice.", "default": 0, "bindable": true },
+          "label": { "type": "string", "description": "What is being set; the accessible name and visible caption." },
+          "min": { "type": "number", "description": "Lowest value.", "default": 0 },
+          "max": { "type": "number", "description": "Highest value.", "default": 100 },
+          "step": { "type": { "type": "number", "minimum": 0 }, "description": "Increment between allowed values.", "default": 1 },
+          "format": { "type": "NumberFormat", "description": "How the value is read and shown.", "default": "plain" }
+        },
+        "events": {
+          "change": { "description": "The person moved the slider.", "payload": { "value": { "type": "number", "description": "The new setting." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a track with a handle." },
+        "voice": { "support": "degraded", "note": "Spoken as a number entry within the range.", "degradeTo": "numberInput" }
+      },
+      "accessibility": {
+        "role": "slider",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowRight", "does": "Increases the value by one step." },
+          { "key": "ArrowLeft", "does": "Decreases the value by one step." },
+          { "key": "Home", "does": "Sets the lowest value." },
+          { "key": "End", "does": "Sets the highest value." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "fileInput": {
+      "kind": "control",
+      "intent": "Let a person attach files, or take a photo or recording with the device, for example to add a receipt to an expense. Choosing is the person's own act; reading the file's contents still goes through a capability.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "FileRef[]", "description": "The files chosen so far. Bind it to keep them.", "default": [], "bindable": true },
+          "label": { "type": "string", "description": "What to attach; the accessible name and visible caption." },
+          "accept": { "type": "FileKind[]", "description": "Kinds of file that may be chosen.", "default": ["any"] },
+          "multiple": { "type": "boolean", "description": "Whether more than one file may be chosen.", "default": false },
+          "capture": {
+            "type": { "type": "string", "enum": ["none", "camera", "microphone"] },
+            "description": "A hint that the device camera or microphone is the expected source, as when photographing a receipt. Hosts without one fall back to choosing a file.",
+            "default": "none"
+          },
+          "required": { "type": "boolean", "description": "Whether a file must be chosen before an enclosing form can submit.", "default": false },
+          "error": { "type": "string?", "description": "A problem with the chosen files, in plain language. When present the input is shown as invalid.", "required": false }
+        },
+        "events": {
+          "change": { "description": "The person added or removed files.", "payload": { "value": { "type": "FileRef[]", "description": "All files now chosen." } } }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a button that opens the system file chooser or camera, with the chosen file names." },
+        "voice": { "support": "none", "note": "Files cannot be chosen by voice; offer another way to provide them." }
+      },
+      "accessibility": {
+        "role": "button",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "Enter", "does": "Opens the file chooser." },
+          { "key": "Space", "does": "Opens the file chooser." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "form": {
+      "kind": "control",
+      "intent": "Gather related inputs into one unit that is submitted together, and report whether every input is acceptable.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "Optional name of the form, announced to assistive technology.", "required": false },
+          "submitLabel": { "type": "string", "description": "Wording of the submit action the host provides, such as Save or Send. When absent the host uses its own wording.", "required": false },
+          "cancelLabel": { "type": "string", "description": "When present, the host also offers a cancel action with this wording, which raises cancel.", "required": false },
+          "valid": { "type": "boolean", "description": "Whether every input inside currently meets its constraints (required, min, max, maxLength, kind, and no error). The host writes it; bind it to state to react to validity. Values set by the app are ignored.", "default": true, "bindable": true }
+        },
+        "events": {
+          "submit": { "description": "The person submitted the form and every input inside it is acceptable. While any input is not, the host shows the problems and does not raise submit. Read the entered values from the state the inputs are bound to.", "payload": {} },
+          "cancel": { "description": "The person chose the cancel action.", "payload": {} }
+        },
+        "slots": {},
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Inputs are shown in order with the submit action after them." },
+        "voice": { "support": "full", "note": "Each input is asked in turn, then the answers are summarized and confirmed before submitting." }
+      },
+      "accessibility": {
+        "role": "form",
+        "labelProp": "label",
+        "keyboard": [ { "key": "Enter", "does": "Submits the form from a single-line input." } ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "button": {
+      "kind": "control",
+      "intent": "Let a person start something: save, send, add, delete, start a game. Attach the action to its press event.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "What pressing it does, as a short verb phrase." },
+          "emphasis": { "type": "Emphasis", "description": "high for the main action of a view, medium for ordinary actions, low for minor ones.", "default": "medium" },
+          "icon": { "type": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" }, "description": "Optional symbol name shown beside the label, from the icon vocabulary.", "required": false },
+          "destructive": { "type": "boolean", "description": "Whether the action removes something or cannot be undone. Hosts present such buttons with caution.", "default": false }
+        },
+        "events": {
+          "press": { "description": "The person activated the button.", "payload": {} }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Prominence follows emphasis through the design system." },
+        "voice": { "support": "full", "note": "Activated by saying its label or a close paraphrase." }
+      },
+      "accessibility": {
+        "role": "button",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "Enter", "does": "Activates the button." },
+          { "key": "Space", "does": "Activates the button." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "link": {
+      "kind": "control",
+      "intent": "Take a person somewhere: another view of this app, or a web address outside it. Give exactly one of view or url.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "Where the link goes, in words." },
+          "view": { "type": "string", "description": "Name of a view in this app to open.", "required": false },
+          "input": { "type": "any", "description": "Values passed to the view as its input.", "required": false },
+          "url": { "type": "string", "description": "Absolute address outside the app. The host shows where it leads before leaving.", "required": false }
+        },
+        "events": {},
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shown as a link; external addresses are marked as leaving the app." },
+        "voice": { "support": "full", "note": "Followed by saying its label; external addresses are offered to open on another device." }
+      },
+      "accessibility": {
+        "role": "link",
+        "labelProp": "label",
+        "keyboard": [ { "key": "Enter", "does": "Follows the link." } ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "list": {
+      "kind": "control",
+      "intent": "Show a collection of items one after another, each drawn by the item template, and let a person pick one. Use for feeds, inboxes and simple records.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "items": { "type": "any[]", "description": "The items to show, in order. May be left out when the node repeats its template with each instead.", "required": false },
+          "itemKey": { "type": "string", "description": "Name of the field that identifies each item, so the host can keep track of items as the list changes.", "default": "id" },
+          "label": { "type": "string", "description": "Optional name of the list, announced to assistive technology.", "required": false },
+          "empty": { "type": "string", "description": "What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state.", "required": false }
+        },
+        "events": {
+          "select": {
+            "description": "The person picked an item.",
+            "payload": {
+              "item": { "type": "any", "description": "The picked item." },
+              "index": { "type": "integer", "description": "Its position, counting from 0." }
+            }
+          }
+        },
+        "slots": {
+          "item": { "description": "Template drawn once per item.", "scope": { "item": "any", "index": "integer" } }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view." },
+        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number." }
+      },
+      "accessibility": {
+        "role": "list",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowDown", "does": "Moves to the next item." },
+          { "key": "ArrowUp", "does": "Moves to the previous item." },
+          { "key": "Enter", "does": "Picks the focused item." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "table": {
+      "kind": "control",
+      "intent": "Show records as rows with named columns so people can compare, sort, select and page through them. Use for ledgers, inventories and reports.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "items": { "type": "any[]", "description": "The records to show, one per row." },
+          "columns": { "type": "TableColumn[]", "description": "The columns, in order." },
+          "label": { "type": "string", "description": "What the table lists; the accessible name and caption." },
+          "itemKey": { "type": "string", "description": "Name of the field that identifies each record.", "default": "id" },
+          "complete": {
+            "type": "boolean",
+            "description": "true when items holds every record: the host sorts and pages them itself. false when items holds only the current page in display order: the host does not reorder it, and the app answers sort and page events, usually by changing the query of a sourced state value.",
+            "default": true
+          },
+          "sort": { "type": "SortKey?", "description": "The current ordering. Bind it to keep or control the order.", "required": false, "bindable": true },
+          "pageSize": { "type": { "type": "integer", "minimum": 1 }, "description": "How many rows to show at a time. When absent the host decides whether to page.", "required": false },
+          "page": { "type": { "type": "integer", "minimum": 1 }, "description": "Which page is shown, counting from 1. Bind it to keep or control the page.", "default": 1, "bindable": true },
+          "total": { "type": { "type": "integer", "minimum": 0 }, "description": "Total number of records when complete is false and the count is known.", "required": false },
+          "selection": {
+            "type": { "type": "string", "enum": ["single", "multiple"] },
+            "description": "single lets a person pick one row at a time; multiple lets them pick several for a bulk action.",
+            "default": "single"
+          },
+          "selected": { "type": "any[]", "description": "Keys (values of itemKey) of the selected rows. Bind it to keep or clear the selection.", "default": [], "bindable": true },
+          "empty": { "type": "string", "description": "What to show when there are no records. When absent the host shows its own empty state.", "required": false }
+        },
+        "events": {
+          "select": {
+            "description": "The person picked or unpicked a row.",
+            "payload": {
+              "item": { "type": "any", "description": "The record acted on." },
+              "index": { "type": "integer", "description": "Its position among items, counting from 0." },
+              "selected": { "type": "any[]", "description": "Keys of all rows now selected." }
+            }
+          },
+          "sort": {
+            "description": "The person asked to order rows by a column.",
+            "payload": {
+              "field": { "type": "string", "description": "Field of the chosen column." },
+              "direction": { "type": { "type": "string", "enum": ["asc", "desc"] }, "description": "Requested direction." }
+            }
+          },
+          "page": {
+            "description": "The person moved to another page.",
+            "payload": { "page": { "type": "integer", "description": "The requested page, counting from 1." } }
+          }
+        },
+        "slots": {
+          "cell": { "description": "Template for cells in columns whose format is custom, such as a status badge or a row action button.", "scope": { "item": "any", "index": "integer", "column": "TableColumn", "value": "any" } }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "On narrow screens the host may show each row as a stacked card." },
+        "voice": { "support": "degraded", "note": "Read row by row using column labels; sorting and paging are offered on request." }
+      },
+      "accessibility": {
+        "role": "table",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowDown", "does": "Moves to the next row." },
+          { "key": "ArrowUp", "does": "Moves to the previous row." },
+          { "key": "Enter", "does": "Picks the focused row, or sorts by the focused column heading." },
+          { "key": "Space", "does": "Toggles the focused row when selection is multiple." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "chart": {
+      "kind": "control",
+      "intent": "Show how numbers compare or change, drawn from a list of records. Say which field names each category and which fields hold values; the host draws the chart.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "kind": {
+            "type": { "type": "string", "enum": ["bar", "line", "area", "pie", "scatter"] },
+            "description": "bar to compare categories, line or area for change over time, pie for parts of a whole (one series), scatter for the relation between two numbers."
+          },
+          "items": { "type": "any[]", "description": "The records to plot, one per category or point, in order." },
+          "category": { "type": "string", "description": "Name of the field that labels each record: the horizontal axis for bar, line and area, the slice for pie, and the numeric horizontal value for scatter." },
+          "series": { "type": "ChartSeries[]", "description": "The value fields to plot. pie uses only the first." },
+          "label": { "type": "string", "description": "What the chart shows; the accessible name and title." },
+          "stacked": { "type": "boolean", "description": "For bar and area: stack series on top of each other instead of side by side.", "default": false },
+          "format": { "type": "NumberFormat", "description": "How values are read.", "default": "plain" },
+          "currency": { "type": { "type": "string", "pattern": "^[A-Z]{3}$" }, "description": "ISO 4217 currency code when format is currency.", "required": false }
+        },
+        "events": {
+          "select": {
+            "description": "The person picked a bar, point or slice.",
+            "payload": {
+              "item": { "type": "any", "description": "The record behind it." },
+              "series": { "type": "string", "description": "Field of the series picked." }
+            }
+          }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart." },
+        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction." }
+      },
+      "accessibility": {
+        "role": "figure",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowRight", "does": "Moves to the next data point." },
+          { "key": "ArrowLeft", "does": "Moves to the previous data point." },
+          { "key": "Enter", "does": "Picks the focused data point." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "map": {
+      "kind": "control",
+      "intent": "Show records as markers on a map, such as stores, deliveries or sightings, and let a person pick one.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "items": { "type": "any[]", "description": "The records to place on the map." },
+          "positionField": { "type": "string", "description": "Name of the field of each record that holds its GeoPoint.", "default": "position" },
+          "titleField": { "type": "string", "description": "Name of the field of each record used as the marker's title.", "default": "title" },
+          "itemKey": { "type": "string", "description": "Name of the field that identifies each record.", "default": "id" },
+          "label": { "type": "string", "description": "What the map shows; the accessible name." },
+          "center": { "type": "GeoPoint", "description": "Where to center the map. When absent the host fits all markers in view.", "required": false },
+          "scale": {
+            "type": { "type": "string", "enum": ["street", "city", "region", "country", "world"] },
+            "description": "How much area to show around the center. When absent the host fits all markers in view.",
+            "required": false
+          }
+        },
+        "events": {
+          "select": {
+            "description": "The person picked a marker.",
+            "payload": {
+              "item": { "type": "any", "description": "The record behind the marker." },
+              "index": { "type": "integer", "description": "Its position among items, counting from 0." }
+            }
+          }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Map imagery comes from the host. A host without maps should show the markers as a list of titles." },
+        "voice": { "support": "degraded", "note": "Markers are read as a list of titles, nearest first when the user's position is known to the host." }
+      },
+      "accessibility": {
+        "role": "region",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "Tab", "does": "Moves between markers." },
+          { "key": "Enter", "does": "Picks the focused marker." },
+          { "key": "ArrowUp", "does": "Pans the map; the other arrow keys pan in their own directions." },
+          { "key": "+", "does": "Zooms in." },
+          { "key": "-", "does": "Zooms out." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "canvas": {
+      "kind": "control",
+      "intent": "A drawing surface for casual games and custom visuals. The app describes what is on it as a list of simple shapes, usually derived from state, and the canvas reports where the person points and which keys they press. Motion and timing come from rules with an every trigger that update state; the canvas has no clock of its own.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "scene": { "type": "Shape[]", "description": "Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it." },
+          "label": { "type": "string", "description": "What the canvas is, such as Snake game board; the accessible name." },
+          "summary": { "type": "string", "description": "A short description of what is currently on the canvas, for people who cannot see it, such as Score 12, snake heading left.", "required": false },
+          "aspect": { "type": { "type": "number", "minimum": 0.1, "maximum": 10 }, "description": "Width divided by height. The host fits the canvas into the available space keeping this shape.", "default": 1 },
+          "background": { "type": "string", "description": "Color token name for the canvas background. When absent the design system's surface color is used.", "required": false },
+          "keys": { "type": "string[]", "description": "Keys the canvas should receive while it has focus, using W3C UI Events key values with Space for the space bar (for example ArrowLeft, Space, a). Other keys keep their usual meaning. Tab is never captured.", "default": [] }
+        },
+        "events": {
+          "pointer": {
+            "description": "The person touched, clicked or dragged on the canvas. Moves are reported only while pressed.",
+            "payload": {
+              "phase": { "type": { "type": "string", "enum": ["down", "move", "up", "cancel"] }, "description": "Which part of the gesture this is." },
+              "x": { "type": "number", "description": "Horizontal position as a fraction of the canvas width, 0 at the left edge." },
+              "y": { "type": "number", "description": "Vertical position as a fraction of the canvas height, 0 at the top edge." },
+              "target": { "type": "string?", "description": "id of the topmost named shape under the pointer, or null." }
+            }
+          },
+          "key": {
+            "description": "The person pressed or released one of the keys listed in keys while the canvas had focus.",
+            "payload": {
+              "key": { "type": "string", "description": "The key, using the same names as the keys prop." },
+              "phase": { "type": { "type": "string", "enum": ["down", "up"] }, "description": "Whether the key went down or came up." },
+              "repeat": { "type": "boolean", "description": "true when the key is held and this is an automatic repeat." }
+            }
+          }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms." },
+        "voice": { "support": "none", "note": "A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act." }
+      },
+      "accessibility": {
+        "role": "application",
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "Tab", "does": "Moves focus out of the canvas; never delivered as a key event." },
+          { "key": "Keys listed in keys", "does": "Delivered to the app as key events while the canvas has focus." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "notify": {
+      "kind": "capability",
+      "intent": "Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "send": {
+            "description": "Notify the current user. Returns an identifier for the notification.",
+            "input": {
+              "title": { "type": "string", "description": "Short headline." },
+              "body": { "type": "string", "description": "Optional detail.", "required": false },
+              "view": { "type": "string", "description": "Optional view of this app to open when the notification is opened.", "required": false },
+              "urgency": { "type": { "type": "string", "enum": ["low", "normal", "high"] }, "description": "How strongly to interrupt. high is for time-critical matters only.", "default": "normal" }
+            },
+            "output": "string",
+            "scope": "notify.self",
+            "effect": "external"
+          },
+          "sendTo": {
+            "description": "Notify another principal, by id, on the current user's behalf. Returns an identifier for the notification.",
+            "input": {
+              "to": { "type": "string", "description": "Id of the principal to notify, as given by the directory capability or a user expression." },
+              "title": { "type": "string", "description": "Short headline." },
+              "body": { "type": "string", "description": "Optional detail.", "required": false },
+              "view": { "type": "string", "description": "Optional view of this app to open when the notification is opened.", "required": false },
+              "urgency": { "type": { "type": "string", "enum": ["low", "normal", "high"] }, "description": "How strongly to interrupt.", "default": "normal" }
+            },
+            "output": "string",
+            "scope": "notify.others",
+            "effect": "external"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "notify.self": { "description": "Send you notifications.", "sensitivity": "low" },
+          "notify.others": { "description": "Send notifications to other people on your behalf.", "sensitivity": "medium" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "scheduler": {
+      "kind": "capability",
+      "intent": "Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "wakeAt": {
+            "description": "Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.",
+            "input": {
+              "at": { "type": "datetime", "description": "When to wake." },
+              "key": { "type": "string", "description": "A name the app chooses for this wake-up. Scheduling the same key again replaces the earlier one." }
+            },
+            "output": "datetime",
+            "scope": "scheduler.background",
+            "effect": "write"
+          },
+          "cancel": {
+            "description": "Cancel a pending wake-up by its key. Does nothing if none is pending.",
+            "input": { "key": { "type": "string", "description": "The key given to wakeAt." } },
+            "output": "boolean",
+            "scope": "scheduler.background",
+            "effect": "write"
+          }
+        },
+        "events": {
+          "wake": {
+            "description": "A scheduled wake-up arrived.",
+            "payload": {
+              "key": { "type": "string", "description": "The key given to wakeAt." },
+              "at": { "type": "datetime", "description": "The time it was scheduled for." }
+            },
+            "scope": "scheduler.background"
+          }
+        },
+        "scopes": {
+          "scheduler.background": { "description": "Run this app's timers and rules while you are not using it.", "sensitivity": "medium" }
+        },
+        "traits": ["background"]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "http": {
+      "kind": "capability",
+      "intent": "Read from or send to one web service. Each use names a single origin in its config, so a grant always covers exactly one service.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {
+          "origin": {
+            "type": { "type": "string", "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$" },
+            "description": "The service's origin: https, host name and optional port, with no path, such as https://api.example.com. Requests never leave this origin and redirects to other origins are not followed."
+          },
+          "auth": {
+            "type": { "type": "string", "enum": ["none", "host"] },
+            "description": "host means the host attaches credentials the user or their organization connected for this origin. The definition never contains credentials.",
+            "default": "none"
+          }
+        },
+        "operations": {
+          "get": {
+            "description": "Fetch a resource from the service without changing anything.",
+            "input": {
+              "path": { "type": { "type": "string", "pattern": "^/" }, "description": "Path on the origin, starting with /.", "default": "/" },
+              "query": { "type": { "type": "object", "additionalProperties": { "type": "string" } }, "description": "Query parameters.", "required": false },
+              "headers": { "type": { "type": "object", "additionalProperties": { "type": "string" } }, "description": "Extra request headers. Hosts may drop headers that carry credentials or cookies.", "required": false }
+            },
+            "output": "HttpResponse",
+            "scope": "http.read",
+            "effect": "read"
+          },
+          "send": {
+            "description": "Send data to the service, such as submitting a form or creating an item there.",
+            "input": {
+              "method": { "type": { "type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"] }, "description": "HTTP method.", "default": "POST" },
+              "path": { "type": { "type": "string", "pattern": "^/" }, "description": "Path on the origin, starting with /.", "default": "/" },
+              "query": { "type": { "type": "object", "additionalProperties": { "type": "string" } }, "description": "Query parameters.", "required": false },
+              "headers": { "type": { "type": "object", "additionalProperties": { "type": "string" } }, "description": "Extra request headers. Hosts may drop headers that carry credentials or cookies.", "required": false },
+              "body": { "type": "any", "description": "The data to send.", "required": false },
+              "encoding": { "type": { "type": "string", "enum": ["json", "form", "text"] }, "description": "How body is encoded on the wire.", "default": "json" }
+            },
+            "output": "HttpResponse",
+            "scope": "http.send",
+            "effect": "external"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "http.read": { "description": "Read data from the named web service, which can see that this app is asking.", "sensitivity": "high" },
+          "http.send": { "description": "Send data from this app to the named web service.", "sensitivity": "high" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "files": {
+      "kind": "capability",
+      "intent": "Work with the user's own files: ask them to choose files, read what they chose, and save new files where they decide.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "pick": {
+            "description": "Ask the user to choose one or more files. Returns an empty list if they cancel. Prompts the user, so it is not suited to a state source.",
+            "input": {
+              "accept": { "type": "FileKind[]", "description": "Kinds of file that may be chosen.", "default": ["any"] },
+              "multiple": { "type": "boolean", "description": "Whether more than one file may be chosen.", "default": false }
+            },
+            "output": "FileRef[]",
+            "scope": "files.pick",
+            "effect": "read"
+          },
+          "read": {
+            "description": "Read the contents of a file the user chose or the app saved.",
+            "input": {
+              "file": { "type": "FileRef", "description": "The file to read." },
+              "as": {
+                "type": { "type": "string", "enum": ["text", "json", "records", "base64"] },
+                "description": "text for plain text, json to parse it, records to read a CSV or spreadsheet's first sheet as a list of objects keyed by column heading, base64 for raw bytes.",
+                "default": "text"
+              }
+            },
+            "output": "any",
+            "scope": "files.read",
+            "effect": "read"
+          },
+          "save": {
+            "description": "Save a new file to a place the user chooses. Returns null if they cancel.",
+            "input": {
+              "name": { "type": "string", "description": "Suggested file name." },
+              "content": { "type": "any", "description": "What to save, encoded as given by as." },
+              "as": {
+                "type": { "type": "string", "enum": ["text", "json", "records", "base64"] },
+                "description": "text writes a string, json writes any value as JSON, records writes a list of objects as CSV, base64 writes decoded bytes.",
+                "default": "text"
+              },
+              "mediaType": { "type": "string", "description": "IANA media type of the file. When absent it is inferred from as and name.", "required": false }
+            },
+            "output": "FileRef?",
+            "scope": "files.save",
+            "effect": "write"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "files.pick": { "description": "Ask you to choose files for this app.", "sensitivity": "low" },
+          "files.read": { "description": "Read the contents of files you choose.", "sensitivity": "medium" },
+          "files.save": { "description": "Save files to a place you choose.", "sensitivity": "medium" }
+        },
+        "traits": ["offline"]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "media": {
+      "kind": "capability",
+      "intent": "Capture a photo or a short audio clip with the device, with the user taking the photo or making the recording themselves.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "capturePhoto": {
+            "description": "Open the camera for the user to take one photo. Returns null if they cancel. Prompts the user, so it is not suited to a state source.",
+            "input": {
+              "facing": { "type": { "type": "string", "enum": ["any", "front", "back"] }, "description": "Preferred camera: front faces the user, back faces away.", "default": "any" }
+            },
+            "output": "FileRef?",
+            "scope": "media.camera",
+            "effect": "read"
+          },
+          "captureAudio": {
+            "description": "Let the user record one audio clip. Returns null if they cancel. Prompts the user, so it is not suited to a state source.",
+            "input": {
+              "maxDuration": { "type": "duration", "description": "Longest recording allowed.", "required": false }
+            },
+            "output": "FileRef?",
+            "scope": "media.microphone",
+            "effect": "read"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "media.camera": { "description": "Use your camera when you choose to take a photo.", "sensitivity": "high" },
+          "media.microphone": { "description": "Use your microphone when you choose to record.", "sensitivity": "high" }
+        },
+        "traits": ["offline"]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "location": {
+      "kind": "capability",
+      "intent": "Find where the device is right now, once per request. A grant can be limited to approximate positions with a where condition on precision.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "current": {
+            "description": "Get the device's current position.",
+            "input": {
+              "precision": {
+                "type": { "type": "string", "enum": ["approximate", "precise"] },
+                "description": "approximate is accurate to roughly a neighborhood; precise is as exact as the device allows.",
+                "default": "approximate"
+              },
+              "maxAge": { "type": "duration", "description": "Accept a recently known position up to this old instead of measuring again.", "required": false }
+            },
+            "output": "GeoPoint",
+            "scope": "location.current",
+            "effect": "read"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "location.current": { "description": "See where your device is when the app asks.", "sensitivity": "high" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "directory": {
+      "kind": "capability",
+      "intent": "Look up people and their roles: who the current user is, who their manager is, who holds a role, and who matches a name. Needed for approvals, assignments and team apps.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "me": {
+            "description": "Get the current user as the directory knows them.",
+            "input": {},
+            "output": "Principal",
+            "scope": "directory.self",
+            "effect": "read"
+          },
+          "get": {
+            "description": "Get a principal by id. Returns null if there is none.",
+            "input": { "id": { "type": "string", "description": "Principal id." } },
+            "output": "Principal?",
+            "scope": "directory.read",
+            "effect": "read"
+          },
+          "manager": {
+            "description": "Get the manager of a principal, or of the current user when of is absent. Returns null if they have none.",
+            "input": { "of": { "type": "string", "description": "Principal id. Defaults to the current user.", "required": false } },
+            "output": "Principal?",
+            "scope": "directory.read",
+            "effect": "read"
+          },
+          "members": {
+            "description": "List the principals that hold a role.",
+            "input": { "role": { "type": "string", "description": "Role name as the directory knows it." } },
+            "output": "Principal[]",
+            "scope": "directory.read",
+            "effect": "read"
+          },
+          "find": {
+            "description": "Find people whose name matches some text, for choosing an assignee or approver.",
+            "input": {
+              "text": { "type": { "type": "string", "minLength": 1 }, "description": "Part of a name." },
+              "limit": { "type": { "type": "integer", "minimum": 1, "maximum": 100 }, "description": "Most results to return.", "default": 20 }
+            },
+            "output": "Principal[]",
+            "scope": "directory.read",
+            "effect": "read"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "directory.self": { "description": "See your own name and roles.", "sensitivity": "low" },
+          "directory.read": { "description": "See the names, roles and reporting lines of people in your organization.", "sensitivity": "medium" }
+        },
+        "traits": ["multiUser"]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "records": {
+      "kind": "capability",
+      "intent": "Read and change a collection of records kept somewhere else, such as tickets in a tracker, rows in a spreadsheet or rows in a database table. Adapters to those systems implement this contract. Some providers also work offline, queueing changes until they reconnect.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {
+          "collection": { "type": "string", "description": "Which collection to use, in the provider's terms: a table, sheet, project or list name." }
+        },
+        "operations": {
+          "list": {
+            "description": "List records that pass every condition, in the requested order, one page at a time.",
+            "input": {
+              "filter": { "type": "RecordCondition[]", "description": "Conditions every listed record must pass.", "default": [] },
+              "sort": { "type": "SortKey[]", "description": "Ordering, most significant first. When empty the provider's natural order is used.", "default": [] },
+              "limit": { "type": { "type": "integer", "minimum": 1, "maximum": 500 }, "description": "Most records per page.", "default": 50 },
+              "cursor": { "type": "string?", "description": "The next value from a previous page, to continue from it.", "required": false }
+            },
+            "output": "RecordPage",
+            "scope": "records.read",
+            "effect": "read"
+          },
+          "get": {
+            "description": "Get one record by id. Returns null if there is none.",
+            "input": { "id": { "type": "string", "description": "Record id." } },
+            "output": "Record?",
+            "scope": "records.read",
+            "effect": "read"
+          },
+          "create": {
+            "description": "Add a new record. The provider assigns its id.",
+            "input": { "fields": { "type": { "type": "object", "additionalProperties": true }, "description": "Field values of the new record." } },
+            "output": "Record",
+            "scope": "records.write",
+            "effect": "write"
+          },
+          "update": {
+            "description": "Change some fields of a record. Fields not given are left unchanged.",
+            "input": {
+              "id": { "type": "string", "description": "Record id." },
+              "fields": { "type": { "type": "object", "additionalProperties": true }, "description": "Field values to change." }
+            },
+            "output": "Record",
+            "scope": "records.write",
+            "effect": "write"
+          },
+          "delete": {
+            "description": "Remove a record. Returns false if there was none.",
+            "input": { "id": { "type": "string", "description": "Record id." } },
+            "output": "boolean",
+            "scope": "records.delete",
+            "effect": "write"
+          }
+        },
+        "events": {
+          "changed": {
+            "description": "A record in the collection was added, changed or removed, by this app or anyone else.",
+            "payload": {
+              "id": { "type": "string", "description": "Id of the record." },
+              "change": { "type": { "type": "string", "enum": ["created", "updated", "deleted"] }, "description": "What happened." },
+              "record": { "type": "Record?", "description": "The record as it now is. Absent when deleted.", "required": false }
+            },
+            "scope": "records.read"
+          }
+        },
+        "scopes": {
+          "records.read": { "description": "Read records in the collection.", "sensitivity": "medium" },
+          "records.write": { "description": "Add and change records in the collection.", "sensitivity": "medium" },
+          "records.delete": { "description": "Remove records from the collection.", "sensitivity": "high" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "share": {
+      "kind": "capability",
+      "intent": "Hand text, a link or files to the device's share mechanism, so the user picks where they go.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "send": {
+            "description": "Open the share mechanism with the given content. Give at least one of text, url or files. Returns false if the user cancelled, when the platform can tell.",
+            "input": {
+              "title": { "type": "string", "description": "Optional title for the shared content.", "required": false },
+              "text": { "type": "string", "description": "Text to share.", "required": false },
+              "url": { "type": "string", "description": "Address to share.", "required": false },
+              "files": { "type": "FileRef[]", "description": "Files to share.", "required": false }
+            },
+            "output": "boolean",
+            "scope": "share.send",
+            "effect": "external"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "share.send": { "description": "Offer content from this app for you to share wherever you choose.", "sensitivity": "low" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "clipboard": {
+      "kind": "capability",
+      "intent": "Copy text to the clipboard, and, with a separate and more sensitive permission, read what is on it.",
+      "since": "0.1.0",
+      "interface": {
+        "config": {},
+        "operations": {
+          "write": {
+            "description": "Put text on the clipboard, replacing what was there. Returns true when the text was copied.",
+            "input": { "text": { "type": "string", "description": "The text to copy." } },
+            "output": "boolean",
+            "scope": "clipboard.write",
+            "effect": "write"
+          },
+          "read": {
+            "description": "Get the text currently on the clipboard, or null if it holds no text.",
+            "input": {},
+            "output": "string?",
+            "scope": "clipboard.read",
+            "effect": "read"
+          }
+        },
+        "events": {},
+        "scopes": {
+          "clipboard.write": { "description": "Copy text to your clipboard.", "sensitivity": "low" },
+          "clipboard.read": { "description": "Read whatever text is on your clipboard, which may have come from other apps.", "sensitivity": "high" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    }
+  }
+}

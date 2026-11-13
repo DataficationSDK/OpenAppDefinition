@@ -1,0 +1,100 @@
+{
+  "oadDesign": "0.1",
+  "id": "org.openappdefinition.design.default",
+  "version": "0.1.0",
+  "meta": {
+    "name": "OAD Default",
+    "description": "A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, and a color-blind-safe palette for chart series and canvas shapes."
+  },
+  "tokens": {
+    "color": {
+      "surface": "#ffffff",
+      "surfaceRaised": "#f5f6f8",
+      "surfaceSunken": "#eceef1",
+      "text": "#1b1f24",
+      "textMuted": "#59616b",
+      "border": "#d3d7dc",
+      "outline": "#7b838d",
+      "accent": "#2a5bd7",
+      "onAccent": "#ffffff",
+      "focus": "#2a5bd7",
+      "neutral": "#59616b",
+      "info": "#1f6fb2",
+      "success": "#1e7a46",
+      "warning": "#965500",
+      "danger": "#c0352b",
+      "category1": "#0072b2",
+      "category2": "#e69f00",
+      "category3": "#009e73",
+      "category4": "#cc79a7",
+      "category5": "#56b4e9",
+      "category6": "#d55e00",
+      "category7": "#f0e442",
+      "category8": "#7a7a7a"
+    },
+    "space": {
+      "small": 8,
+      "medium": 16,
+      "large": 32
+    },
+    "type": {
+      "body": { "family": "system-ui", "size": 16, "weight": 400 },
+      "caption": { "family": "system-ui", "size": 13, "weight": 400 },
+      "emphasis": { "family": "system-ui", "size": 16, "weight": 600 },
+      "heading1": { "family": "system-ui", "size": 28, "weight": 700 },
+      "heading2": { "family": "system-ui", "size": 22, "weight": 600 },
+      "heading3": { "family": "system-ui", "size": 18, "weight": 600 },
+      "figure": { "family": "system-ui", "size": 32, "weight": 600 }
+    },
+    "radius": {
+      "small": 4,
+      "medium": 8,
+      "large": 16
+    },
+    "motion": {
+      "quick": "120ms",
+      "standard": "200ms",
+      "slow": "320ms"
+    }
+  },
+  "variants": {
+    "org.openappdefinition.core:button": {
+      "primary": { "emphasis": "high" },
+      "secondary": { "emphasis": "medium" },
+      "quiet": { "emphasis": "low" },
+      "danger": { "emphasis": "high", "destructive": true }
+    },
+    "org.openappdefinition.core:stack": {
+      "row": { "direction": "horizontal", "align": "center" },
+      "toolbar": { "direction": "horizontal", "gap": "small", "align": "center" },
+      "section": { "direction": "vertical", "gap": "large" }
+    },
+    "org.openappdefinition.core:grid": {
+      "dashboard": { "columns": 3, "gap": "medium" },
+      "gallery": { "columns": 4, "gap": "small" }
+    },
+    "org.openappdefinition.core:group": {
+      "card": { "emphasis": "high" },
+      "plain": { "emphasis": "low" }
+    },
+    "org.openappdefinition.core:text": {
+      "caption": { "style": "caption" },
+      "emphasis": { "style": "emphasis" }
+    },
+    "org.openappdefinition.core:badge": {
+      "info": { "tone": "info" },
+      "success": { "tone": "success" },
+      "warning": { "tone": "warning" },
+      "danger": { "tone": "danger" }
+    },
+    "org.openappdefinition.core:image": {
+      "thumbnail": { "size": "small", "fit": "cover" },
+      "hero": { "size": "fill", "fit": "cover" }
+    }
+  },
+  "catalogs": [],
+  "agent": {
+    "toolNaming": "camelCase",
+    "errorStyle": "Say what failed in plain words, then what to try next."
+  }
+}
