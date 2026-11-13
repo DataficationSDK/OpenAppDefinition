@@ -1,0 +1,1344 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.purchase-approval",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Purchase Approvals",
+    "description": "Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.",
+    "license": "Apache-2.0",
+    "tags": [
+      "approvals",
+      "purchasing",
+      "team"
+    ],
+    "icon": "check"
+  },
+  "instructions": "Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. approveRequest and rejectRequest need the user's confirmation, and sending back or rejecting needs a note in the user's words.",
+  "tools": [
+    {
+      "name": "requestPurchase",
+      "description": "Ask to buy something. The request is submitted at once unless submitNow is false, in which case it is kept as a draft. Returns the request.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "What you want to buy, in a few words."
+          },
+          "amount": {
+            "type": "number",
+            "description": "The total price, in the approval currency."
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Who you want to buy it from."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "equipment",
+              "software",
+              "services",
+              "travel",
+              "supplies",
+              "other"
+            ],
+            "description": "What kind of purchase it is."
+          },
+          "description": {
+            "type": "string",
+            "description": "Why it is needed.",
+            "default": ""
+          },
+          "neededBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it is needed, if it matters."
+          },
+          "submitNow": {
+            "type": "boolean",
+            "description": "Submit for approval straight away.",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "amount",
+          "vendor",
+          "category"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/Request",
+        "$defs": {
+          "Decision": {
+            "title": "Decision",
+            "description": "One step in a request's history: who did what, when, and why.",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "description": "Id of the person, or of the app for automatic steps."
+              },
+              "byName": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "sentBack",
+                  "rejected",
+                  "escalated",
+                  "withdrawn",
+                  "noticeFailed"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by",
+              "byName",
+              "action",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "Request": {
+            "title": "Purchase request",
+            "description": "Something someone wants to buy, and where the request stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "equipment",
+                  "software",
+                  "services",
+                  "travel",
+                  "supplies",
+                  "other"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "neededBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "requesterId": {
+                "type": "string"
+              },
+              "requesterName": {
+                "type": "string"
+              },
+              "managerId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "managerName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedToName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "managerReview",
+                  "escalated",
+                  "financeReview",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the request is in the approval flow. Changed only by the flow."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Decision"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "description",
+              "vendor",
+              "category",
+              "amount",
+              "currency",
+              "neededBy",
+              "requesterId",
+              "requesterName",
+              "managerId",
+              "managerName",
+              "escalatedTo",
+              "escalatedToName",
+              "status",
+              "createdAt",
+              "submittedAt",
+              "decidedAt",
+              "history"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "confirm": false,
+      "conditions": "(the length of the title given without spaces at either end) is more than 0, the amount given is more than 0 and (the length of the vendor given without spaces at either end) is more than 0"
+    },
+    {
+      "name": "submitRequest",
+      "description": "Submit a draft request of yours for approval, for example after correcting one that was sent back.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which request."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": false,
+      "conditions": "requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”"
+    },
+    {
+      "name": "editDraft",
+      "description": "Change a draft request of yours before submitting it again. Leave out what should stay the same.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which request."
+          },
+          "title": {
+            "type": "string",
+            "description": "New title."
+          },
+          "amount": {
+            "type": "number",
+            "description": "New total price."
+          },
+          "vendor": {
+            "type": "string",
+            "description": "New vendor."
+          },
+          "description": {
+            "type": "string",
+            "description": "New reason."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": false,
+      "conditions": "(requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”), (the amount given, or 1 if there is none) is more than 0, (the length of (the title given, or “unchanged” if there is none) without spaces at either end) is more than 0 and (the length of (the vendor given, or “unchanged” if there is none) without spaces at either end) is more than 0"
+    },
+    {
+      "name": "approveRequest",
+      "description": "Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which request."
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional comment for the record.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": true,
+      "conditions": "requests has an entry where its id is the id given"
+    },
+    {
+      "name": "sendBackRequest",
+      "description": "Send a request waiting for you back to the requester to change, saying what needs to change.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which request."
+          },
+          "note": {
+            "type": "string",
+            "description": "What needs to change."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "note"
+        ]
+      },
+      "confirm": false,
+      "conditions": "requests has an entry where its id is the id given"
+    },
+    {
+      "name": "rejectRequest",
+      "description": "Decline a request waiting for you, saying why. This ends the request.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which request."
+          },
+          "note": {
+            "type": "string",
+            "description": "Why it is declined."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "note"
+        ]
+      },
+      "confirm": true,
+      "conditions": "requests has an entry where its id is the id given"
+    },
+    {
+      "name": "withdrawRequest",
+      "description": "Take back a request of yours that has not been decided yet.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which request."
+          },
+          "note": {
+            "type": "string",
+            "description": "Optional reason.",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": false,
+      "conditions": "requests has an entry where its id is the id given and its requester id is the user's id"
+    },
+    {
+      "name": "setApprovalLimit",
+      "description": "Change the amount above which requests need manager and finance approval. Finance only.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "description": "The new limit, in the approval currency."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "threshold"
+        ]
+      },
+      "confirm": false,
+      "conditions": "the user has the finance role and the threshold given is at least 0"
+    },
+    {
+      "name": "myQueue",
+      "description": "List the requests waiting for a decision from you right now.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Request"
+        },
+        "$defs": {
+          "Decision": {
+            "title": "Decision",
+            "description": "One step in a request's history: who did what, when, and why.",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "description": "Id of the person, or of the app for automatic steps."
+              },
+              "byName": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "sentBack",
+                  "rejected",
+                  "escalated",
+                  "withdrawn",
+                  "noticeFailed"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by",
+              "byName",
+              "action",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "Request": {
+            "title": "Purchase request",
+            "description": "Something someone wants to buy, and where the request stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "equipment",
+                  "software",
+                  "services",
+                  "travel",
+                  "supplies",
+                  "other"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "neededBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "requesterId": {
+                "type": "string"
+              },
+              "requesterName": {
+                "type": "string"
+              },
+              "managerId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "managerName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedToName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "managerReview",
+                  "escalated",
+                  "financeReview",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the request is in the approval flow. Changed only by the flow."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Decision"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "description",
+              "vendor",
+              "category",
+              "amount",
+              "currency",
+              "neededBy",
+              "requesterId",
+              "requesterName",
+              "managerId",
+              "managerName",
+              "escalatedTo",
+              "escalatedToName",
+              "status",
+              "createdAt",
+              "submittedAt",
+              "decidedAt",
+              "history"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "requests",
+      "description": "Every purchase request in this team, with its history. Everyone using this app instance sees the same list.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Request"
+        },
+        "$defs": {
+          "Decision": {
+            "title": "Decision",
+            "description": "One step in a request's history: who did what, when, and why.",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "description": "Id of the person, or of the app for automatic steps."
+              },
+              "byName": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "sentBack",
+                  "rejected",
+                  "escalated",
+                  "withdrawn",
+                  "noticeFailed"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by",
+              "byName",
+              "action",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "Request": {
+            "title": "Purchase request",
+            "description": "Something someone wants to buy, and where the request stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "equipment",
+                  "software",
+                  "services",
+                  "travel",
+                  "supplies",
+                  "other"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "neededBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "requesterId": {
+                "type": "string"
+              },
+              "requesterName": {
+                "type": "string"
+              },
+              "managerId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "managerName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedToName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "managerReview",
+                  "escalated",
+                  "financeReview",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the request is in the approval flow. Changed only by the flow."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Decision"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "description",
+              "vendor",
+              "category",
+              "amount",
+              "currency",
+              "neededBy",
+              "requesterId",
+              "requesterName",
+              "managerId",
+              "managerName",
+              "escalatedTo",
+              "escalatedToName",
+              "status",
+              "createdAt",
+              "submittedAt",
+              "decidedAt",
+              "history"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "settings",
+      "description": "The approval limit and its currency. A change based on an out-of-date value is refused rather than silently overwriting someone else's.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/Settings",
+        "$defs": {
+          "Settings": {
+            "title": "Approval settings",
+            "type": "object",
+            "properties": {
+              "threshold": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Requests above this amount need manager and finance approval."
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$",
+                "description": "The currency the limit and requests are in."
+              }
+            },
+            "required": [
+              "threshold",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "openRequests",
+      "description": "Requests waiting for a decision.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Request"
+        },
+        "$defs": {
+          "Decision": {
+            "title": "Decision",
+            "description": "One step in a request's history: who did what, when, and why.",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "description": "Id of the person, or of the app for automatic steps."
+              },
+              "byName": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "sentBack",
+                  "rejected",
+                  "escalated",
+                  "withdrawn",
+                  "noticeFailed"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by",
+              "byName",
+              "action",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "Request": {
+            "title": "Purchase request",
+            "description": "Something someone wants to buy, and where the request stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "equipment",
+                  "software",
+                  "services",
+                  "travel",
+                  "supplies",
+                  "other"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "neededBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "requesterId": {
+                "type": "string"
+              },
+              "requesterName": {
+                "type": "string"
+              },
+              "managerId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "managerName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedToName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "managerReview",
+                  "escalated",
+                  "financeReview",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the request is in the approval flow. Changed only by the flow."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Decision"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "description",
+              "vendor",
+              "category",
+              "amount",
+              "currency",
+              "neededBy",
+              "requesterId",
+              "requesterName",
+              "managerId",
+              "managerName",
+              "escalatedTo",
+              "escalatedToName",
+              "status",
+              "createdAt",
+              "submittedAt",
+              "decidedAt",
+              "history"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "approvedThisMonth",
+      "description": "Total approved since the start of the month.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "overdue",
+      "description": "Requests that have waited more than five days since they were submitted.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Request"
+        },
+        "$defs": {
+          "Decision": {
+            "title": "Decision",
+            "description": "One step in a request's history: who did what, when, and why.",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "description": "Id of the person, or of the app for automatic steps."
+              },
+              "byName": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "sentBack",
+                  "rejected",
+                  "escalated",
+                  "withdrawn",
+                  "noticeFailed"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "by",
+              "byName",
+              "action",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "Request": {
+            "title": "Purchase request",
+            "description": "Something someone wants to buy, and where the request stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "equipment",
+                  "software",
+                  "services",
+                  "travel",
+                  "supplies",
+                  "other"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "neededBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "requesterId": {
+                "type": "string"
+              },
+              "requesterName": {
+                "type": "string"
+              },
+              "managerId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "managerName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedTo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "escalatedToName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "managerReview",
+                  "escalated",
+                  "financeReview",
+                  "approved",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the request is in the approval flow. Changed only by the flow."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "decidedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Decision"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "description",
+              "vendor",
+              "category",
+              "amount",
+              "currency",
+              "neededBy",
+              "requesterId",
+              "requesterName",
+              "managerId",
+              "managerName",
+              "escalatedTo",
+              "escalatedToName",
+              "status",
+              "createdAt",
+              "submittedAt",
+              "decidedAt",
+              "history"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [
+    {
+      "name": "flow:approval",
+      "description": "Raised each time the flow approval moves from one stage to another.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The stage the process moved from."
+          },
+          "to": {
+            "type": "string",
+            "description": "The stage the process moved to."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event that moved it."
+          },
+          "key": {
+            "description": "For a process per list entry, the key of the entry that moved."
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "event",
+          "key"
+        ]
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "lookUpPeople",
+      "kind": "capability",
+      "reason": "Find the requester's manager, that manager's manager for escalations, and the members of finance. The app does not search the directory by name.",
+      "required": true,
+      "capability": "people",
+      "contract": "org.openappdefinition.core:directory",
+      "scopes": [
+        {
+          "name": "directory.read",
+          "description": "See the names, roles and reporting lines of people in your organization.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 500,
+        "per": "P1D"
+      },
+      "where": "!has(input.text)"
+    },
+    {
+      "name": "notifyApprovers",
+      "kind": "capability",
+      "reason": "Tell the manager or finance that a request is waiting for them, and tell the requester when it is decided.",
+      "required": true,
+      "capability": "notify",
+      "contract": "org.openappdefinition.core:notify",
+      "scopes": [
+        {
+          "name": "notify.others",
+          "description": "Send notifications to other people on your behalf.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 200,
+        "per": "P1D"
+      }
+    },
+    {
+      "name": "escalateUnattended",
+      "kind": "capability",
+      "reason": "Escalate a request that has waited three days for its manager, even when nobody has the app open.",
+      "required": true,
+      "capability": "scheduler",
+      "contract": "org.openappdefinition.core:scheduler",
+      "scopes": [
+        {
+          "name": "scheduler.background",
+          "description": "Run this app's timers and rules while you are not using it.",
+          "sensitivity": "medium"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

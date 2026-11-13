@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.semantic-remote-computed",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Shows a picture the host already holds, with no network capability at all."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

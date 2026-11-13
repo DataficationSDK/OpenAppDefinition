@@ -1,0 +1,450 @@
+App: “Trip Planner”
+===================
+
+SUMMARY
+-------
+
+- “Trip Planner” is an app with the id “com.example.trip-planner”, version “1.0.0”.
+- Its author describes it as: “Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip Savings, whose goal follows the trip's total cost and whose deadline is the departure date.”
+- It holds 21 values and offers 6 actions.
+- On its own: it follows 4 rules that act without being asked. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.
+- Outside services: bank (required) and notify (optional).
+- Permissions: it asks for 2 permissions, 1 of them for apps it includes; 1 covers information rated high sensitivity (read savings deposits). It declines 1 more request on an included app’s behalf.
+- It can act outside the app (send, pay or publish) through: notify (send).
+- People use it on 4 screens.
+- AI agents can call 6 actions and read 12 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+- It includes 1 other app: savings.
+
+WHAT IT HOLDS (21)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Destination
+    Described as: “Where you are going.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds text, or nothing.
+    - Agents can read it.
+
+* Departs
+    Described as: “The day you leave. The savings deadline follows it.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds a date, or nothing.
+    - Agents can read it.
+
+* Returns
+    Described as: “The day you come back.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds a date, or nothing.
+    - Agents can read it.
+
+* Travelers
+    Described as: “How many people are going.”
+    - Stored. It starts as 1.
+    - Kept for you, and follows you across your devices.
+    - It holds a whole number.
+    - Agents can read it.
+
+* Costs
+    Described as: “What the trip is expected to cost, item by item.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of costs.
+    - Agents can read it.
+
+* Tasks
+    Described as: “Things to do before leaving.”
+    - Stored. It starts as a list of 5 entries with:
+        - Entry 1: a record with:
+            - Id: “flights”
+            - Label: “Book flights”
+            - Done: false
+        - Entry 2: a record with:
+            - Id: “lodging”
+            - Label: “Book somewhere to stay”
+            - Done: false
+        - Entry 3: a record with:
+            - Id: “documents”
+            - Label: “Check passports and visas”
+            - Done: false
+        - Entry 4: a record with:
+            - Id: “insurance”
+            - Label: “Arrange travel insurance”
+            - Done: false
+        - Entry 5: a record with:
+            - Id: “packing”
+            - Label: “Pack”
+            - Done: false
+    - Kept for you, and follows you across your devices.
+    - It holds a list of tasks.
+    - Agents can read it.
+
+* Draft destination
+    Described as: “The destination being typed into the trip form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft departs
+    Described as: “The departure date being chosen in the trip form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a date, or nothing.
+
+* Draft returns
+    Described as: “The return date being chosen in the trip form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a date, or nothing.
+
+* Draft travelers
+    Described as: “The number of travelers being entered in the trip form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a whole number, or nothing.
+
+* Draft label
+    Described as: “The cost being described in the cost form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft category
+    Described as: “The category being picked in the cost form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft amount
+    Described as: “The amount being entered in the cost or cash form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a number, or nothing.
+
+* Form error
+    Described as: “The problem with the last form you submitted.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Trip cost
+    Described as: “What the whole trip is expected to cost. This is the savings goal.”
+    - Calculated: the sum of amount for each of costs.
+    - It holds a number.
+    - Agents can read it.
+
+* Still to book
+    Described as: “The part of the cost not booked yet.”
+    - Calculated: the sum of amount for each of (costs where its booked is false).
+    - It holds a number.
+    - Agents can read it.
+
+* Savings left
+    Described as: “How much is still to be saved for the trip.”
+    - Calculated: remaining of the savings part.
+    - It holds a number.
+    - Agents can read it.
+
+* Savings per week
+    Described as: “How much to put aside each week to have the trip paid for by departure.”
+    - Calculated: per week of the savings part.
+    - It holds a number, or nothing.
+    - Agents can read it.
+
+* Funded
+    Described as: “Whether enough has been saved to pay for the whole trip.”
+    - Calculated: whether trip cost is more than 0 and remaining of the savings part is 0.
+    - It holds yes or no.
+    - Agents can read it.
+
+* Days to go
+    Described as: “Days until departure.”
+    - Calculated: nothing if departs is not set; otherwise the number of days from today's date to departs.
+    - It holds a whole number, or nothing.
+    - Agents can read it.
+
+* Cost by category
+    Described as: “The trip cost split by category, for the chart.”
+    - Calculated: the formula `['flights', 'lodging', 'food', 'activities', 'transport', 'other'].map(k, {category: k, label: upper(substring(k, 0, 1)) + substring(k, 1), amount: state.costs.filter(c, c.category == k).sumBy(c, c.amount)})` where its amount is more than 0.
+    - It holds a list of values of any kind.
+
+WHAT IT CAN DO (6)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Plan trip
+    Described as: “Set where the trip goes, when it leaves and comes back, and how many people are going. The departure date becomes the savings deadline.”
+    - It needs:
+        - Destination: text. Described as: “Where you are going.”
+        - Departs: a date. Described as: “The day you leave.”
+        - Returns: a date, or nothing (optional). Described as: “The day you come back, if known.”
+        - Travelers: a whole number (if left out, 1). Described as: “How many people are going.”
+    - It may be done only when (the length of the destination given without spaces at either end) is more than 0, the departs given is after today's date, (the returns given is not set or the returns given is on or after the departs given) and the travelers given is at least 1. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set destination to the destination given without spaces at either end
+        - Set departs to the departs given
+        - Set returns to the returns given
+        - Set travelers to the travelers given
+        - Clear form error
+
+* Add cost
+    Described as: “Add an expected cost of the trip, such as flights or a hotel. The savings goal grows by the same amount.”
+    - It needs:
+        - Label: text. Described as: “What it is, such as Return flights.”
+        - Category: one of “flights”, “lodging”, “food”, “activities”, “transport” or “other”. Described as: “Which kind of cost it is.”
+        - Amount: a number. Described as: “How much it will cost in total, in your currency.”
+        - Booked: yes or no (if left out, false). Described as: “Whether it is already booked.”
+    - It gives back text.
+    - It may be done only when (the length of the label given without spaces at either end) is more than 0 and the amount given is at least 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Add an entry to costs with:
+            - Id: a new unique id
+            - Label: the label given without spaces at either end
+            - Category: the category given
+            - Amount: the amount given
+            - Booked: the booked given
+        - Clear form error
+        - Finish, giving back id of the last entry of costs
+
+* Update cost
+    Described as: “Change the amount of a cost or mark it booked. Leave out what should stay the same.”
+    - It needs:
+        - Id: text. Described as: “Which cost to change.”
+        - Amount: a number (optional). Described as: “The new amount.”
+        - Booked: yes or no (optional). Described as: “Whether it is booked now.”
+    - It may be done only when (costs has an entry where its id is the id given) and (the amount given, or 0 if there is none) is at least 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - In costs, change every entry where its id is the id given, setting:
+            - Amount: the amount given, or amount of (the first entry of costs where its id is the id given, or nothing if there is none) if there is none
+            - Booked: the booked given, or booked of (the first entry of costs where its id is the id given, or nothing if there is none) if there is none
+
+* Remove cost
+    Described as: “Remove a cost from the trip. The savings goal shrinks by the same amount.”
+    - It needs:
+        - Id: text. Described as: “Which cost to remove.”
+    - It may be done only when costs has an entry where its id is the id given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Remove from costs every entry where its id is the id given
+
+* Set task done
+    Described as: “Tick a task off the list before leaving, or untick it.”
+    - It needs:
+        - Id: text. Described as: “Which task.”
+        - Done: yes or no. Described as: “Whether it is done.”
+    - It may be done only when tasks has an entry where its id is the id given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - In tasks, change every entry where its id is the id given, setting:
+            - Done: the done given
+
+* Save cash
+    Described as: “Count cash you set aside for the trip toward the savings goal.”
+    - It needs:
+        - Amount: a number. Described as: “How much, in your currency.”
+        - Note: text (if left out, “Cash for the trip”). Described as: “A short note to recognize it by.”
+    - It gives back text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Run the action add cash deposit of the savings part, keeping the result as deposit id, with:
+            - Amount: the amount given
+            - Note: the note given
+        - Clear form error
+        - Finish, giving back deposit id
+
+WHAT IT DOES ON ITS OWN (4)
+---------------------------
+
+Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+
+* Announce funded
+    Described as: “When the savings part reaches the trip's cost, tell you the trip is paid for.”
+    - When the included app savings announces goal reached, if trip cost is more than 0, then:
+        - Announce the event trip funded, with:
+            - Destination: destination
+            - Cost: trip cost
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Your trip is paid for”
+            - Body: the text “You have saved enough for [destination, or “your trip” if there is none]. Time to book what is left.”
+            - View: “home”
+            - If that fails, the failure is ignored.
+
+* Pass on milestone
+    Described as: “When the savings part passes a milestone, let agents following the trip know.”
+    - When the included app savings announces milestone reached, then:
+        - Announce the event savings milestone, with:
+            - Percent: the event's percent
+            - Destination: destination
+
+* Warn behind
+    Described as: “When the savings part reports you have fallen behind, tell you how much to set aside each week to leave on time.”
+    - When the included app savings announces fell behind, if departs is set, then:
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Trip savings are behind”
+            - Body: the text “Set aside about [(the event's per week, or 0 if there is none) rounded to a whole number] a week to have [destination, or “the trip” if there is none] paid for by [departs].”
+            - View: “home”
+            - If that fails, the failure is ignored.
+
+* Departure soon
+    Described as: “Two weeks before departure, remind you what is still to book or do.”
+    - When it becomes true that days to go is set, days to go is at most 14 and days to go is at least 0, if still to book is more than 0 or (tasks has an entry where its done is false), then:
+        - Announce the event departure soon, with:
+            - Days to go: days to go
+            - Open tasks: label for each of (tasks where its done is false)
+        - Call notify to send (this acts outside the app), with:
+            - Title: the text “[days to go] days to go”
+            - Body: the text “Still to do: [the text in (label for each of (tasks where its done is false)) joined with “, ” between each].”
+            - View: “home”
+            - If that fails, the failure is ignored.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (2)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Bank
+    Described as: “Your bank, passed to the savings part so it can see deposits into your savings accounts.”
+    - Its contract “finance:accounts” is for: “Read a person's bank accounts, the transactions on them and their balances, without moving money. Use it to track savings, budgets and spending.”
+    - Required: the app does not load without it.
+    - No step of the app calls it directly.
+    - The app asks for no permission on it, so it cannot use it.
+
+* Notify
+    Described as: “Tells you when the trip is paid for, when savings fall behind, and two weeks before you leave.”
+    - Its contract “core:notify” is for: “Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.”
+    - Optional: the app still works without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the rule announce funded, the rule warn behind and the rule departure soon.
+    - Permissions asked for on it: trip notices.
+
+WHAT IT ASKS PERMISSION FOR (3)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Trip notices
+    Reason given: “Tell you when you have saved enough for the trip, when savings fall behind, and two weeks before departure.”
+    - It asks to use notify for:
+        - “notify.self”: “Send you notifications.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user. Returns an identifier for the notification.”
+    - Limited to at most twice a day.
+    - No time limit is asked for.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+* Read savings deposits (for the included app savings)
+    Reason given: “See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.”
+    - Requested by the included app savings (“Trip Savings”), not by this app itself.
+    - It asks to use bank for:
+        - “transactions.read”: “See transactions on your connected accounts: amounts, dates and descriptions.” Sensitivity: high.
+    - This lets it:
+        - List transactions (only reads): “List transactions, newest first, filtered by kind of account, direction and date range.”
+    - It also lets the app be told when: transaction posted.
+    - Only when the account kind in the request is “savings” and the direction in the request is “in”.
+    - Limited to at most 8 times a day, narrowed by the app that includes it (the included app asked for at most 24 times a day).
+    - It may be kept for at most 9 months, narrowed by the app that includes it (the included app asked for 1 year).
+    - Required: if it is declined, the app does not load.
+
+* Progress notices (for the included app savings)
+    Reason given: “Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.”
+    - Requested by the included app savings (“Trip Savings”), not by this app itself.
+    - This app declines it, so it is never asked for, and what it covers does not work in the included app.
+    - It asks to use notify for:
+        - “notify.self”: “Send you notifications.” Sensitivity: low.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Plan a trip” if destination is not set; otherwise the text “Trip to [destination]”.
+    - From here you can start: update cost, remove cost and set task done.
+    - It leads to the screens: edit trip, add cost and add cash.
+    - It changes these values directly as you use it: draft destination, draft departs, draft returns and draft travelers.
+    - It shows the screen summary of the included app savings.
+
+* The screen edit trip
+    - Its title is “Trip details”.
+    - From here you can start: plan trip.
+    - It changes these values directly as you use it: draft destination, draft departs, draft returns, draft travelers and form error.
+
+* The screen add cost
+    - Its title is “Add a cost”.
+    - From here you can start: add cost.
+    - It changes these values directly as you use it: draft label, draft category, draft amount and form error.
+
+* The screen add cash
+    - Its title is “Add cash savings”.
+    - From here you can start: save cash.
+    - It changes these values directly as you use it: draft amount and form error.
+
+* AI agents
+    Instructions for agents: “Amounts are in the user's own currency. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.”
+    - Agents can call these actions as tools:
+        - Plan trip (the tool “planTrip”).
+        - Add cost (the tool “addCost”).
+        - Update cost (the tool “updateCost”).
+        - Remove cost (the tool “removeCost”).
+        - Set task done (the tool “setTaskDone”).
+        - Save cash (the tool “saveCash”).
+    - Agents can read: destination, departs, returns, travelers, costs, tasks, trip cost, still to book, savings left, savings per week, funded and days to go.
+    - Agents can be told when: trip funded, savings milestone and departure soon.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES (1)
+--------------------
+
+An included app keeps its own values. This app sees only what the included app shares, and the included app’s permission requests are shown with this app’s.
+
+* The included app savings
+    - It is the app “com.example.trip-savings” at a version matching “^1.0.0”, pinned to exact content by a digest.
+    - Found version “1.0.0”, named “Trip Savings”.
+    - Its author describes it as: “Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.”
+    - Its goal always follows trip cost from this app.
+    - Its target date always follows departs from this app.
+    - Its bank uses this app’s bank.
+    - Its notify uses this app’s notify.
+    - This app can read its values: saved, remaining, progress, per week and on track.
+    - This app can run its actions: add cash deposit.
+    - This app can listen for its events: goal reached, milestone reached and fell behind.
+    - This app can show its screens: summary.
+    - It asks for 2 permissions of its own, listed with this app’s permissions.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

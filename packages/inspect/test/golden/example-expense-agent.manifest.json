@@ -1,0 +1,1949 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.expense-agent",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Expense filing",
+    "description": "Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.",
+    "license": "Apache-2.0",
+    "tags": [
+      "expenses",
+      "finance",
+      "agent"
+    ],
+    "icon": "file"
+  },
+  "instructions": "Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.",
+  "tools": [
+    {
+      "name": "fileExpenses",
+      "description": "File receipts you have read. Each needs reference, merchant, date, amount, currency and category; purpose and the receipt file are optional. Returns each expense with status ready or flagged and the policy problems found.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Receipt"
+            },
+            "description": "The receipts to file, as read from the receipt images."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "receipts"
+        ],
+        "$defs": {
+          "Receipt": {
+            "title": "Receipt",
+            "description": "What an agent read from one receipt.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "description": "A stable name for this receipt, such as the receipt number or file name. Filing the same reference twice is refused."
+              },
+              "merchant": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Who was paid, as printed on the receipt."
+              },
+              "date": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the receipt."
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0,
+                "description": "The total paid, including tax and tip."
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217 code of the amount, such as USD."
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category",
+                "description": "What kind of spending it was."
+              },
+              "purpose": {
+                "type": "string",
+                "description": "What it was for, in a few words, such as Dinner with the Acme team."
+              },
+              "receipt": {
+                "$ref": "#/$defs/org.openappdefinition.core:FileRef",
+                "description": "The receipt image or document, when the agent holds a file handle for it."
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Expense"
+        },
+        "$defs": {
+          "Expense": {
+            "title": "Expense",
+            "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "merchant": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/org.openappdefinition.core:FileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "flagged",
+                  "ready",
+                  "submitted",
+                  "paid",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the expense stands. Moved only by the review flow."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why the last policy check flagged it. Empty when it passed."
+              },
+              "justification": {
+                "type": "string",
+                "description": "Why an expense outside policy should still be paid. Empty until one is given."
+              },
+              "filedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filedBy": {
+                "type": "string",
+                "description": "Id of the principal that filed it: the person, or the agent."
+              },
+              "onBehalfOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Id of the person an agent filed it for, or null when a person filed it directly."
+              },
+              "filedVia": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The surface it was filed through."
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The policy revision it was last checked against."
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "claimId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim it was submitted on."
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category",
+              "purpose",
+              "receipt",
+              "status",
+              "problems",
+              "justification",
+              "filedAt",
+              "filedBy",
+              "onBehalfOf",
+              "filedVia",
+              "policyVersion",
+              "checkedAt",
+              "claimId",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "confirm": false,
+      "conditions": "the number of entries in the receipts given is more than 0, the number of entries in the receipts given is at most 50, (the result of taking the receipts given, then taking reference from each entry, then removing repeated entries, then counting them) is the number of entries in the receipts given and (for every entry of the receipts given, expenses has no entry where its reference is the receipt's reference)"
+    },
+    {
+      "name": "justifyExpense",
+      "description": "Explain why a flagged expense should still be paid, which makes it ready to claim. Ask the user for the reason; do not invent one.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "The reference of the flagged expense."
+          },
+          "justification": {
+            "type": "string",
+            "description": "The user's reason, in their words, at least ten characters."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reference",
+          "justification"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/Expense",
+        "$defs": {
+          "Expense": {
+            "title": "Expense",
+            "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "merchant": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/org.openappdefinition.core:FileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "flagged",
+                  "ready",
+                  "submitted",
+                  "paid",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the expense stands. Moved only by the review flow."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why the last policy check flagged it. Empty when it passed."
+              },
+              "justification": {
+                "type": "string",
+                "description": "Why an expense outside policy should still be paid. Empty until one is given."
+              },
+              "filedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filedBy": {
+                "type": "string",
+                "description": "Id of the principal that filed it: the person, or the agent."
+              },
+              "onBehalfOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Id of the person an agent filed it for, or null when a person filed it directly."
+              },
+              "filedVia": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The surface it was filed through."
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The policy revision it was last checked against."
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "claimId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim it was submitted on."
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category",
+              "purpose",
+              "receipt",
+              "status",
+              "problems",
+              "justification",
+              "filedAt",
+              "filedBy",
+              "onBehalfOf",
+              "filedVia",
+              "policyVersion",
+              "checkedAt",
+              "claimId",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "confirm": false,
+      "conditions": "flagged has an entry where its reference is the reference given"
+    },
+    {
+      "name": "withdrawExpense",
+      "description": "Take back an expense that has not been claimed yet, for example a duplicate or a personal purchase.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string",
+            "description": "The reference of the expense to withdraw."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "reference"
+        ]
+      },
+      "confirm": false,
+      "conditions": "open expenses has an entry where its reference is the reference given"
+    },
+    {
+      "name": "recheckPolicy",
+      "description": "Check every open expense against the current policy again, for example after the policy changed.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    },
+    {
+      "name": "submitClaim",
+      "description": "File one claim for reimbursement covering every ready expense. This sends the expenses to your organization, which cannot be undone, so the user must confirm it.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "What the spending was for overall, such as Customer visits in March."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "purpose"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/com.example.expenses:Claim",
+        "$defs": {
+          "com.example.expenses:Claim": {
+            "title": "Claim",
+            "description": "A request for reimbursement and where it stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The expense system's identifier for the claim."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "rejected",
+                  "paid"
+                ],
+                "description": "submitted while it waits for review, approved once accepted, rejected if refused, paid once reimbursed."
+              },
+              "submittedAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it was filed."
+              },
+              "total": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Sum of the lines, in the policy currency."
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217 code of the total."
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The filer's references of the lines on the claim."
+              },
+              "note": {
+                "type": "string",
+                "description": "A reviewer's note, such as the reason for a rejection."
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "submittedAt",
+              "total",
+              "currency",
+              "references"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "confirm": true,
+      "conditions": "the number of entries in ready is more than 0, policy is set and (the length of the purpose given without spaces at either end) is more than 0"
+    },
+    {
+      "name": "refreshClaims",
+      "description": "Ask the expense system where your claims stand and update the expenses on them.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "expenses",
+      "description": "Every receipt filed with this app, open or settled, with who filed it and against which policy.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Expense"
+        },
+        "$defs": {
+          "Expense": {
+            "title": "Expense",
+            "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "merchant": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/org.openappdefinition.core:FileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "flagged",
+                  "ready",
+                  "submitted",
+                  "paid",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the expense stands. Moved only by the review flow."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why the last policy check flagged it. Empty when it passed."
+              },
+              "justification": {
+                "type": "string",
+                "description": "Why an expense outside policy should still be paid. Empty until one is given."
+              },
+              "filedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filedBy": {
+                "type": "string",
+                "description": "Id of the principal that filed it: the person, or the agent."
+              },
+              "onBehalfOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Id of the person an agent filed it for, or null when a person filed it directly."
+              },
+              "filedVia": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The surface it was filed through."
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The policy revision it was last checked against."
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "claimId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim it was submitted on."
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category",
+              "purpose",
+              "receipt",
+              "status",
+              "problems",
+              "justification",
+              "filedAt",
+              "filedBy",
+              "onBehalfOf",
+              "filedVia",
+              "policyVersion",
+              "checkedAt",
+              "claimId",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "knownClaims",
+      "description": "The claims you filed, as the expense system last reported them.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/com.example.expenses:Claim"
+        },
+        "$defs": {
+          "com.example.expenses:Claim": {
+            "title": "Claim",
+            "description": "A request for reimbursement and where it stands.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The expense system's identifier for the claim."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "approved",
+                  "rejected",
+                  "paid"
+                ],
+                "description": "submitted while it waits for review, approved once accepted, rejected if refused, paid once reimbursed."
+              },
+              "submittedAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it was filed."
+              },
+              "total": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Sum of the lines, in the policy currency."
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217 code of the total."
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The filer's references of the lines on the claim."
+              },
+              "note": {
+                "type": "string",
+                "description": "A reviewer's note, such as the reason for a rejection."
+              }
+            },
+            "required": [
+              "id",
+              "status",
+              "submittedAt",
+              "total",
+              "currency",
+              "references"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "policy",
+      "description": "Your organization's current expense policy.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/com.example.expenses:Policy",
+        "$defs": {
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "com.example.expenses:Policy": {
+            "title": "Expense policy",
+            "description": "The organization's current spending rules.",
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string",
+                "description": "Identifier of this revision of the policy, recorded with each claim."
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217 code that every limit is expressed in."
+              },
+              "limits": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/com.example.expenses:PolicyLimit"
+                },
+                "description": "Limits by category."
+              },
+              "submitBy": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 28,
+                "description": "Day of the month by which the previous month's expenses must be filed."
+              }
+            },
+            "required": [
+              "version",
+              "currency",
+              "limits",
+              "submitBy"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:PolicyLimit": {
+            "title": "Policy limit",
+            "description": "The spending limits for one category. Absent limits mean the policy sets none.",
+            "type": "object",
+            "properties": {
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category",
+                "description": "The category the limits apply to."
+              },
+              "perItem": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Most that one expense may be, in the policy currency."
+              },
+              "perDay": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Most that all expenses in this category on one day may add up to, in the policy currency."
+              },
+              "receiptOver": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Expenses above this amount need a receipt."
+              }
+            },
+            "required": [
+              "category"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "sourced",
+      "source": "claims.getPolicy"
+    },
+    {
+      "name": "openExpenses",
+      "description": "Expenses not yet submitted on a claim.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Expense"
+        },
+        "$defs": {
+          "Expense": {
+            "title": "Expense",
+            "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "merchant": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/org.openappdefinition.core:FileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "flagged",
+                  "ready",
+                  "submitted",
+                  "paid",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the expense stands. Moved only by the review flow."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why the last policy check flagged it. Empty when it passed."
+              },
+              "justification": {
+                "type": "string",
+                "description": "Why an expense outside policy should still be paid. Empty until one is given."
+              },
+              "filedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filedBy": {
+                "type": "string",
+                "description": "Id of the principal that filed it: the person, or the agent."
+              },
+              "onBehalfOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Id of the person an agent filed it for, or null when a person filed it directly."
+              },
+              "filedVia": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The surface it was filed through."
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The policy revision it was last checked against."
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "claimId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim it was submitted on."
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category",
+              "purpose",
+              "receipt",
+              "status",
+              "problems",
+              "justification",
+              "filedAt",
+              "filedBy",
+              "onBehalfOf",
+              "filedVia",
+              "policyVersion",
+              "checkedAt",
+              "claimId",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "findings",
+      "description": "The result of checking each open expense against the policy: an empty list of problems means it is within policy.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Finding"
+        },
+        "$defs": {
+          "Finding": {
+            "title": "Policy finding",
+            "description": "The result of checking one open expense against the policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "reference",
+              "problems"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "flagged",
+      "description": "Open expenses outside policy that need a justification or should be withdrawn.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Expense"
+        },
+        "$defs": {
+          "Expense": {
+            "title": "Expense",
+            "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "merchant": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/org.openappdefinition.core:FileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "flagged",
+                  "ready",
+                  "submitted",
+                  "paid",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the expense stands. Moved only by the review flow."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why the last policy check flagged it. Empty when it passed."
+              },
+              "justification": {
+                "type": "string",
+                "description": "Why an expense outside policy should still be paid. Empty until one is given."
+              },
+              "filedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filedBy": {
+                "type": "string",
+                "description": "Id of the principal that filed it: the person, or the agent."
+              },
+              "onBehalfOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Id of the person an agent filed it for, or null when a person filed it directly."
+              },
+              "filedVia": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The surface it was filed through."
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The policy revision it was last checked against."
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "claimId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim it was submitted on."
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category",
+              "purpose",
+              "receipt",
+              "status",
+              "problems",
+              "justification",
+              "filedAt",
+              "filedBy",
+              "onBehalfOf",
+              "filedVia",
+              "policyVersion",
+              "checkedAt",
+              "claimId",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "ready",
+      "description": "Open expenses that are within policy, or justified, and can go on a claim.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Expense"
+        },
+        "$defs": {
+          "Expense": {
+            "title": "Expense",
+            "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+            "type": "object",
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "merchant": {
+                "type": "string"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "category": {
+                "$ref": "#/$defs/com.example.expenses:Category"
+              },
+              "purpose": {
+                "type": "string"
+              },
+              "receipt": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/org.openappdefinition.core:FileRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "flagged",
+                  "ready",
+                  "submitted",
+                  "paid",
+                  "rejected",
+                  "withdrawn"
+                ],
+                "description": "Where the expense stands. Moved only by the review flow."
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Why the last policy check flagged it. Empty when it passed."
+              },
+              "justification": {
+                "type": "string",
+                "description": "Why an expense outside policy should still be paid. Empty until one is given."
+              },
+              "filedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "filedBy": {
+                "type": "string",
+                "description": "Id of the principal that filed it: the person, or the agent."
+              },
+              "onBehalfOf": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Id of the person an agent filed it for, or null when a person filed it directly."
+              },
+              "filedVia": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The surface it was filed through."
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The policy revision it was last checked against."
+              },
+              "checkedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "claimId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim it was submitted on."
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reference",
+              "merchant",
+              "date",
+              "amount",
+              "currency",
+              "category",
+              "purpose",
+              "receipt",
+              "status",
+              "problems",
+              "justification",
+              "filedAt",
+              "filedBy",
+              "onBehalfOf",
+              "filedVia",
+              "policyVersion",
+              "checkedAt",
+              "claimId",
+              "submittedAt"
+            ],
+            "additionalProperties": false
+          },
+          "com.example.expenses:Category": {
+            "title": "Expense category",
+            "description": "The kind of spending, as expense policies group it.",
+            "type": "string",
+            "enum": [
+              "travel",
+              "lodging",
+              "meals",
+              "groundTransport",
+              "supplies",
+              "software",
+              "other"
+            ]
+          },
+          "org.openappdefinition.core:FileRef": {
+            "title": "File reference",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Host-issued identifier of the file."
+              },
+              "name": {
+                "type": "string",
+                "description": "File name as the user would recognize it."
+              },
+              "mediaType": {
+                "type": "string",
+                "description": "IANA media type, such as image/jpeg."
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Size in bytes, when known."
+              },
+              "uri": {
+                "type": "string",
+                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "readyTotal",
+      "description": "The total of the ready expenses that are in the policy currency.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "nextDeadline",
+      "description": "The next day by which expenses must be filed.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [
+    {
+      "name": "expenseFiled",
+      "description": "Raised by the action fileExpenses.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "description": "Reference of filed."
+          },
+          "status": {
+            "description": "Status of filed."
+          },
+          "problems": {
+            "description": "Problems of filed."
+          }
+        },
+        "required": [
+          "reference",
+          "status",
+          "problems"
+        ]
+      }
+    },
+    {
+      "name": "claimSubmitted",
+      "description": "Raised by the action submitClaim.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "claimId": {
+            "description": "Id of claim."
+          },
+          "total": {
+            "description": "Total of claim."
+          },
+          "currency": {
+            "description": "Currency of claim."
+          },
+          "lines": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The size of references of claim."
+          }
+        },
+        "required": [
+          "claimId",
+          "total",
+          "currency",
+          "lines"
+        ]
+      }
+    },
+    {
+      "name": "claimSettled",
+      "description": "Raised by the action settleClaim.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "claimId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Id of the claim given."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Status of the claim given."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Note of the claim given."
+          }
+        },
+        "required": [
+          "claimId",
+          "status",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "deadlineApproaching",
+      "description": "Raised by the rule deadlineReminder.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "deadline": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Next deadline. A date, or a date and time, in ISO 8601 form."
+          },
+          "ready": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The number of entries in ready."
+          },
+          "flagged": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The number of entries in flagged."
+          }
+        },
+        "required": [
+          "deadline",
+          "ready",
+          "flagged"
+        ]
+      }
+    },
+    {
+      "name": "flow:review",
+      "description": "Raised each time the flow review moves from one stage to another.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The stage the process moved from."
+          },
+          "to": {
+            "type": "string",
+            "description": "The stage the process moved to."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event that moved it."
+          },
+          "key": {
+            "description": "For a process per list entry, the key of the entry that moved."
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "event",
+          "key"
+        ]
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "readPolicy",
+      "kind": "capability",
+      "reason": "Read the expense policy so each receipt can be checked against it before anything is filed.",
+      "required": true,
+      "capability": "claims",
+      "contract": "com.example.expenses:claims",
+      "scopes": [
+        {
+          "name": "policy.read",
+          "description": "Read your organization's expense policy.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "followClaims",
+      "kind": "capability",
+      "reason": "See whether the claims you filed were approved, refused or paid.",
+      "required": true,
+      "capability": "claims",
+      "contract": "com.example.expenses:claims",
+      "scopes": [
+        {
+          "name": "claims.read",
+          "description": "See the expense claims you have filed and where they stand.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 12,
+        "per": "P1D"
+      }
+    },
+    {
+      "name": "fileClaims",
+      "kind": "capability",
+      "reason": "File expense claims in your name. Every claim needs your confirmation first.",
+      "required": true,
+      "capability": "claims",
+      "contract": "com.example.expenses:claims",
+      "scopes": [
+        {
+          "name": "claims.submit",
+          "description": "File expense claims for reimbursement in your name.",
+          "sensitivity": "high"
+        }
+      ],
+      "rate": {
+        "count": 5,
+        "per": "P1D"
+      },
+      "duration": "P90D"
+    },
+    {
+      "name": "reminders",
+      "kind": "capability",
+      "reason": "Remind you before the filing deadline and tell you when a claim is paid or refused.",
+      "required": false,
+      "capability": "notify",
+      "contract": "org.openappdefinition.core:notify",
+      "scopes": [
+        {
+          "name": "notify.self",
+          "description": "Send you notifications.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 3,
+        "per": "P1D"
+      }
+    },
+    {
+      "name": "unattended",
+      "kind": "capability",
+      "reason": "Check on your claims every six hours and look at the filing deadline once a day, even when no agent has the app open.",
+      "required": false,
+      "capability": "scheduler",
+      "contract": "org.openappdefinition.core:scheduler",
+      "scopes": [
+        {
+          "name": "scheduler.background",
+          "description": "Run this app's timers and rules while you are not using it.",
+          "sensitivity": "medium"
+        }
+      ],
+      "duration": "P90D"
+    }
+  ],
+  "grants": null
+}

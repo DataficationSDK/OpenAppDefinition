@@ -1,0 +1,80 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-remote-computed”, version “1.0.0”.
+- Its author describes it as: “Shows a picture the host already holds, with no network capability at all.”
+- It holds 1 value and offers no actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 1 screen.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (1)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Picture
+    Described as: “Reference to a picture the user chose.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds text.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - It shows content named by picture (for the picture control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

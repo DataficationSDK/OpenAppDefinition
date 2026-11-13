@@ -1,0 +1,551 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.trip-planner",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip Planner",
+    "description": "Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip Savings, whose goal follows the trip's total cost and whose deadline is the departure date.",
+    "license": "Apache-2.0",
+    "tags": [
+      "travel",
+      "planning",
+      "savings"
+    ],
+    "icon": "calendar"
+  },
+  "instructions": "Amounts are in the user's own currency. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.",
+  "tools": [
+    {
+      "name": "planTrip",
+      "description": "Set where the trip goes, when it leaves and comes back, and how many people are going. The departure date becomes the savings deadline.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "destination": {
+            "type": "string",
+            "description": "Where you are going."
+          },
+          "departs": {
+            "type": "string",
+            "format": "date",
+            "description": "The day you leave."
+          },
+          "returns": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day you come back, if known."
+          },
+          "travelers": {
+            "type": "integer",
+            "description": "How many people are going.",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "destination",
+          "departs"
+        ]
+      },
+      "confirm": false,
+      "conditions": "(the length of the destination given without spaces at either end) is more than 0, the departs given is after today's date, (the returns given is not set or the returns given is on or after the departs given) and the travelers given is at least 1"
+    },
+    {
+      "name": "addCost",
+      "description": "Add an expected cost of the trip, such as flights or a hotel. The savings goal grows by the same amount.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "What it is, such as Return flights."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "flights",
+              "lodging",
+              "food",
+              "activities",
+              "transport",
+              "other"
+            ],
+            "description": "Which kind of cost it is."
+          },
+          "amount": {
+            "type": "number",
+            "description": "How much it will cost in total, in your currency."
+          },
+          "booked": {
+            "type": "boolean",
+            "description": "Whether it is already booked.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "category",
+          "amount"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false,
+      "conditions": "(the length of the label given without spaces at either end) is more than 0 and the amount given is at least 0"
+    },
+    {
+      "name": "updateCost",
+      "description": "Change the amount of a cost or mark it booked. Leave out what should stay the same.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which cost to change."
+          },
+          "amount": {
+            "type": "number",
+            "description": "The new amount."
+          },
+          "booked": {
+            "type": "boolean",
+            "description": "Whether it is booked now."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": false,
+      "conditions": "(costs has an entry where its id is the id given) and (the amount given, or 0 if there is none) is at least 0"
+    },
+    {
+      "name": "removeCost",
+      "description": "Remove a cost from the trip. The savings goal shrinks by the same amount.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which cost to remove."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": false,
+      "conditions": "costs has an entry where its id is the id given"
+    },
+    {
+      "name": "setTaskDone",
+      "description": "Tick a task off the list before leaving, or untick it.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which task."
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Whether it is done."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "done"
+        ]
+      },
+      "confirm": false,
+      "conditions": "tasks has an entry where its id is the id given"
+    },
+    {
+      "name": "saveCash",
+      "description": "Count cash you set aside for the trip toward the savings goal.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "How much, in your currency."
+          },
+          "note": {
+            "type": "string",
+            "description": "A short note to recognize it by.",
+            "default": "Cash for the trip"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "destination",
+      "description": "Where you are going.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "departs",
+      "description": "The day you leave. The savings deadline follows it.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "returns",
+      "description": "The day you come back.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "travelers",
+      "description": "How many people are going.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "costs",
+      "description": "What the trip is expected to cost, item by item.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Cost"
+        },
+        "$defs": {
+          "Cost": {
+            "title": "Trip cost",
+            "description": "One expected expense of the trip.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "flights",
+                  "lodging",
+                  "food",
+                  "activities",
+                  "transport",
+                  "other"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "booked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "category",
+              "amount",
+              "booked"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "tasks",
+      "description": "Things to do before leaving.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Task"
+        },
+        "$defs": {
+          "Task": {
+            "title": "Task",
+            "description": "One thing to do before leaving.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "done": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "done"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "tripCost",
+      "description": "What the whole trip is expected to cost. This is the savings goal.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "stillToBook",
+      "description": "The part of the cost not booked yet.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "savingsLeft",
+      "description": "How much is still to be saved for the trip.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "savingsPerWeek",
+      "description": "How much to put aside each week to have the trip paid for by departure.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "funded",
+      "description": "Whether enough has been saved to pay for the whole trip.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "boolean"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "daysToGo",
+      "description": "Days until departure.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [
+    {
+      "name": "tripFunded",
+      "description": "Raised by the rule announceFunded.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "destination": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Destination."
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Trip cost."
+          }
+        },
+        "required": [
+          "destination",
+          "cost"
+        ]
+      }
+    },
+    {
+      "name": "savingsMilestone",
+      "description": "Raised by the rule passOnMilestone.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "percent": {
+            "description": "The event's percent."
+          },
+          "destination": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Destination."
+          }
+        },
+        "required": [
+          "percent",
+          "destination"
+        ]
+      }
+    },
+    {
+      "name": "departureSoon",
+      "description": "Raised by the rule departureSoon.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "daysToGo": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Days to go."
+          },
+          "openTasks": {
+            "type": "array",
+            "description": "Label for each of (tasks where its done is false)."
+          }
+        },
+        "required": [
+          "daysToGo",
+          "openTasks"
+        ]
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "tripNotices",
+      "kind": "capability",
+      "reason": "Tell you when you have saved enough for the trip, when savings fall behind, and two weeks before departure.",
+      "required": false,
+      "capability": "notify",
+      "contract": "org.openappdefinition.core:notify",
+      "scopes": [
+        {
+          "name": "notify.self",
+          "description": "Send you notifications.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 2,
+        "per": "P1D"
+      }
+    },
+    {
+      "name": "readSavingsDeposits",
+      "kind": "capability",
+      "reason": "See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.",
+      "required": true,
+      "part": [
+        "savings"
+      ],
+      "capability": "bank",
+      "contract": "com.example.finance:accounts",
+      "scopes": [
+        {
+          "name": "transactions.read",
+          "description": "See transactions on your connected accounts: amounts, dates and descriptions.",
+          "sensitivity": "high"
+        }
+      ],
+      "rate": {
+        "count": 8,
+        "per": "P1D"
+      },
+      "duration": "P9M",
+      "where": "input.accountKind == 'savings' && input.direction == 'in'"
+    }
+  ],
+  "grants": null
+}

@@ -1,0 +1,709 @@
+App: “Purchase Approvals”
+=========================
+
+SUMMARY
+-------
+
+- “Purchase Approvals” is an app with the id “com.example.purchase-approval”, version “1.0.0”.
+- Its author describes it as: “Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.”
+- It holds 14 values, offers 11 actions and runs 1 multi-step process.
+- On its own: some of its processes move on by themselves after a set time. It asks for permission to keep running while you are not using it (through scheduler).
+- Outside services: people (required), notify (required) and scheduler (required).
+- Permissions: it asks for 3 permissions.
+- It can act outside the app (send, pay or publish) through: notify (send to).
+- It can change data held by: scheduler (wake at and cancel).
+- People use it on 4 screens.
+- AI agents can call 9 actions and read 5 values.
+- It names 1 role: finance. The host decides who holds each role.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (14)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Requests
+    Described as: “Every purchase request in this team, with its history. Everyone using this app instance sees the same list.”
+    - Stored. It starts as an empty list.
+    - Shared: one value for everyone who uses this copy of the app.
+    - When changes made at the same time clash, they are merged (list entries are matched by id).
+    - It holds a list of requests.
+    - Agents can read it.
+
+* Settings
+    Described as: “The approval limit and its currency. A change based on an out-of-date value is refused rather than silently overwriting someone else's.”
+    - Stored. It starts as a record with:
+        - Threshold: 500
+        - Currency: “USD”
+    - Shared: one value for everyone who uses this copy of the app.
+    - A change based on an out-of-date copy is refused.
+    - It holds settings.
+    - Agents can read it.
+
+* Draft title
+    Described as: “Title being typed in the request form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft description
+    Described as: “Description being typed in the request form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft vendor
+    Described as: “Vendor being typed in the request form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft category
+    Described as: “Category being picked in the request form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft amount
+    Described as: “Amount being entered in the request form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a number, or nothing.
+
+* Draft needed by
+    Described as: “Date being picked in the request form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a date, or nothing.
+
+* Draft limit
+    Described as: “New approval limit being entered by finance.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a number, or nothing.
+
+* Decision note
+    Described as: “Note being typed to go with a decision.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Form error
+    Described as: “The problem with the last thing you tried to do.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Open requests
+    Described as: “Requests waiting for a decision.”
+    - Calculated: requests where its status is one of “managerReview”, “escalated” or “financeReview”.
+    - It holds a list of requests.
+    - Agents can read it.
+
+* Approved this month
+    Described as: “Total approved since the start of the month.”
+    - Calculated: the sum of amount for each of (requests where its status is “approved”, its decided at is set and its decided at is on or after the start of the month containing the current time).
+    - It holds a number.
+    - Agents can read it.
+
+* Overdue
+    Described as: “Requests that have waited more than five days since they were submitted.”
+    - Calculated: open requests where its submitted at is set and (the number of days from its submitted at to the current time) is more than 5.
+    - It holds a list of requests.
+    - Agents can read it.
+
+WHAT IT CAN DO (11)
+-------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Request purchase
+    Described as: “Ask to buy something. The request is submitted at once unless submitNow is false, in which case it is kept as a draft. Returns the request.”
+    - It needs:
+        - Title: text. Described as: “What you want to buy, in a few words.”
+        - Amount: a number. Described as: “The total price, in the approval currency.”
+        - Vendor: text. Described as: “Who you want to buy it from.”
+        - Category: one of “equipment”, “software”, “services”, “travel”, “supplies” or “other”. Described as: “What kind of purchase it is.”
+        - Description: text (if left out, empty text). Described as: “Why it is needed.”
+        - Needed by: a date, or nothing (optional). Described as: “When it is needed, if it matters.”
+        - Submit now: yes or no (if left out, true). Described as: “Submit for approval straight away.”
+    - It gives back a request.
+    - It may be done only when (the length of the title given without spaces at either end) is more than 0, the amount given is more than 0 and (the length of the vendor given without spaces at either end) is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Add an entry to requests with:
+            - Id: a new unique id
+            - Title: the title given without spaces at either end
+            - Description: the description given without spaces at either end
+            - Vendor: the vendor given without spaces at either end
+            - Category: the category given
+            - Amount: the amount given
+            - Currency: currency of settings
+            - Needed by: the needed by given
+            - Requester id: the user's id
+            - Requester name: the user's name
+            - Manager id: nothing
+            - Manager name: nothing
+            - Escalated to: nothing
+            - Escalated to name: nothing
+            - Status: “draft”
+            - Created at: the current time
+            - Submitted at: nothing
+            - Decided at: nothing
+            - History: an empty list
+        - If the submit now given is true:
+            - Run the action submit request, with:
+                - Id: id of the last entry of requests
+        - Clear form error
+        - Finish, giving back the last entry of requests
+
+* Submit request
+    Described as: “Submit a draft request of yours for approval, for example after correcting one that was sent back.”
+    - It needs:
+        - Id: text. Described as: “Which request.”
+    - It may be done only when requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Run the action find manager of, keeping the result as manager, with:
+            - Person id: the user's id
+        - Send submit to the approval process for the request whose id is the id given, with:
+            - Manager id: nothing if manager is not set; otherwise id of manager
+            - Manager name: nothing if manager is not set; otherwise name of manager
+
+* Edit draft
+    Described as: “Change a draft request of yours before submitting it again. Leave out what should stay the same.”
+    - It needs:
+        - Id: text. Described as: “Which request.”
+        - Title: text (optional). Described as: “New title.”
+        - Amount: a number (optional). Described as: “New total price.”
+        - Vendor: text (optional). Described as: “New vendor.”
+        - Description: text (optional). Described as: “New reason.”
+    - It may be done only when (requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”), (the amount given, or 1 if there is none) is more than 0, (the length of (the title given, or “unchanged” if there is none) without spaces at either end) is more than 0 and (the length of (the vendor given, or “unchanged” if there is none) without spaces at either end) is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - In requests, change every entry where its id is the id given, setting:
+            - Title: the title given, or title of (the first entry of requests where its id is the id given, or nothing if there is none) if there is none
+            - Amount: the amount given, or amount of (the first entry of requests where its id is the id given, or nothing if there is none) if there is none
+            - Vendor: the vendor given, or vendor of (the first entry of requests where its id is the id given, or nothing if there is none) if there is none
+            - Description: the description given, or description of (the first entry of requests where its id is the id given, or nothing if there is none) if there is none
+
+* Approve request
+    Described as: “Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance.”
+    - It needs:
+        - Id: text. Described as: “Which request.”
+        - Note: text (if left out, empty text). Described as: “Optional comment for the record.”
+    - It gives back text.
+    - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send approve to the approval process for the request whose id is the id given, with:
+            - Note: the note given
+        - Clear decision note
+        - Finish, giving back status of (the first entry of requests where its id is the id given, or nothing if there is none)
+
+* Send back request
+    Described as: “Send a request waiting for you back to the requester to change, saying what needs to change.”
+    - It needs:
+        - Id: text. Described as: “Which request.”
+        - Note: text. Described as: “What needs to change.”
+    - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send send back to the approval process for the request whose id is the id given, with:
+            - Note: the note given
+        - Clear decision note
+
+* Reject request
+    Described as: “Decline a request waiting for you, saying why. This ends the request.”
+    - It needs:
+        - Id: text. Described as: “Which request.”
+        - Note: text. Described as: “Why it is declined.”
+    - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send reject to the approval process for the request whose id is the id given, with:
+            - Note: the note given
+        - Clear decision note
+
+* Withdraw request
+    Described as: “Take back a request of yours that has not been decided yet.”
+    - It needs:
+        - Id: text. Described as: “Which request.”
+        - Note: text (if left out, empty text). Described as: “Optional reason.”
+    - It may be done only when requests has an entry where its id is the id given and its requester id is the user's id. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send withdraw to the approval process for the request whose id is the id given, with:
+            - Note: the note given
+
+* Set approval limit
+    Described as: “Change the amount above which requests need manager and finance approval. Finance only.”
+    - It needs:
+        - Threshold: a number. Described as: “The new limit, in the approval currency.”
+    - It may be done only when the user has the finance role and the threshold given is at least 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Change settings, setting:
+            - Threshold: the threshold given
+        - Clear draft limit
+
+* My queue
+    Described as: “List the requests waiting for a decision from you right now.”
+    - It needs no input.
+    - It gives back a list of requests.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Finish, giving back open requests where (its status is “managerReview” and its manager id is the user's id), (its status is “escalated” and (its manager id is the user's id or its escalated to is the user's id)) or (its status is “financeReview”, the user has the finance role and its requester id is not the user's id)
+
+* Find manager of
+    Described as: “Look up a person's manager in the directory, or nothing if they have none or the directory cannot answer.”
+    - It needs:
+        - Person id: text. Described as: “Whose manager.”
+    - It gives back a principal, or nothing.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - Call people to manager, keeping the result as found, with:
+            - Of: the person id given
+            - If that fails:
+                - Finish, giving back nothing
+        - Finish, giving back found
+
+* Find finance team
+    Described as: “Look up who is in finance, or nobody if the directory cannot answer.”
+    - It needs no input.
+    - It gives back a list of principals.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - Call people to members, keeping the result as team, with:
+            - Role: “finance”
+            - If that fails:
+                - Finish, giving back an empty list
+        - Finish, giving back team
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The approval process
+    Described as: “A request starts as a draft. When submitted, one at or under the approval limit is approved at once; one over it goes to the requester's manager, then to finance. The manager can approve, send it back for changes or reject it; after three days without an answer it is escalated to the manager's own manager. Finance gives the final approval.”
+    - Each entry of requests goes through this process separately. Its stage is kept in its status field, and it is told apart by its id.
+    - It starts at the stage draft.
+    - Its stages:
+        - Draft
+            - Described as: “Being written or corrected by the requester. Nobody else is asked yet.”
+            - On submit, the first of these that applies:
+                - If the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review.
+                    - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                    - When it moves:
+                        - Change the request, setting:
+                            - Manager id: the event's manager id
+                            - Manager name: the event's manager name
+                            - Submitted at: the current time
+                            - Decided at: nothing
+                        - Add an entry to the request's history with:
+                            - At: the current time
+                            - By: the user's id
+                            - By name: the user's name
+                            - Action: “submitted”
+                            - Note: the text “Over the limit of [threshold of settings] [currency of settings], so it goes to [the event's manager name], then finance.”
+                - If the request's amount is more than threshold of settings, it moves to finance review.
+                    - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                    - When it moves:
+                        - Change the request, setting:
+                            - Submitted at: the current time
+                            - Decided at: nothing
+                        - Add an entry to the request's history with:
+                            - At: the current time
+                            - By: the user's id
+                            - By name: the user's name
+                            - Action: “submitted”
+                            - Note: “No manager is on file for the requester, so it goes straight to finance.”
+                - Otherwise, it moves to approved.
+                    - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                    - When it moves:
+                        - Change the request, setting:
+                            - Submitted at: the current time
+                            - Decided at: the current time
+                        - Add an entry to the request's history with:
+                            - At: the current time
+                            - By: the user's id
+                            - By name: the user's name
+                            - Action: “approved”
+                            - Note: the text “At or under the limit of [threshold of settings] [currency of settings], so it is approved without review.”
+            - On withdraw: it moves to withdrawn.
+                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “withdrawn”
+                        - Note: the event's note, or empty text if there is none
+        - Manager review
+            - Described as: “Waiting for the requester's manager.”
+            - On arriving at this stage:
+                - Call notify to send to (this acts outside the app), with:
+                    - To: the request's manager id
+                    - Title: the text “Purchase request from [the request's requester name]”
+                    - Body: the text “[the request's title]: [the request's amount] [the request's currency] from [the request's vendor]. It is waiting for your approval.”
+                    - View: “home”
+                    - If that fails:
+                        - Add an entry to the request's history with:
+                            - At: the current time
+                            - By: the user's id
+                            - By name: the user's name
+                            - Action: “noticeFailed”
+                            - Note: the text “Could not notify [the request's manager name]: [the error message]”
+            - On approve: it moves to finance review.
+                - Only allowed when the user's id is the request's manager id. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “approved”
+                        - Note: the event's note, or empty text if there is none
+            - On send back: it moves to draft.
+                - Only allowed when the user's id is the request's manager id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “sentBack”
+                        - Note: the event's note without spaces at either end
+            - On reject: it moves to rejected.
+                - Only allowed when the user's id is the request's manager id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - When it moves:
+                    - Change the request, setting:
+                        - Decided at: the current time
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “rejected”
+                        - Note: the event's note without spaces at either end
+            - On withdraw: it moves to withdrawn.
+                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “withdrawn”
+                        - Note: the event's note, or empty text if there is none
+            - If it stays at this stage for 3 days: it moves to escalated.
+                - This timer can also run while the app is not open, because the app asks for permission to run in the background.
+        - Escalated
+            - Described as: “The manager has not answered for three days, so their own manager can decide too.”
+            - On arriving at this stage:
+                - Run the action find manager of, keeping the result as skip level, with:
+                    - Person id: the request's manager id
+                - If skip level is set:
+                    - Change the request, setting:
+                        - Escalated to: id of skip level
+                        - Escalated to name: name of skip level
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “escalated”
+                        - Note: the text “No answer from [the request's manager name] for three days, so [name of skip level] can decide too.”
+                    - Call notify to send to (this acts outside the app), with:
+                        - To: id of skip level
+                        - Title: the text “Escalated purchase request from [the request's requester name]”
+                        - Body: the text “[the request's title]: [the request's amount] [the request's currency]. [the request's manager name] has not answered for three days.”
+                        - View: “home”
+                        - Urgency: “high”
+                        - If that fails:
+                            - Add an entry to the request's history with:
+                                - At: the current time
+                                - By: the user's id
+                                - By name: the user's name
+                                - Action: “noticeFailed”
+                                - Note: the text “Could not notify [name of skip level]: [the error message]”
+                - Otherwise:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “escalated”
+                        - Note: the text “No answer from [the request's manager name] for three days, and nobody above them is on file. Reminding them again.”
+                - Call notify to send to (this acts outside the app), with:
+                    - To: the request's manager id
+                    - Title: “Reminder: a purchase request is waiting for you”
+                    - Body: the text “[the request's title] from [the request's requester name] has waited three days.”
+                    - View: “home”
+                    - If that fails, the failure is ignored.
+            - On approve: it moves to finance review.
+                - Only allowed when the user's id is the request's manager id or the user's id is the request's escalated to. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “approved”
+                        - Note: the event's note, or empty text if there is none
+            - On send back: it moves to draft.
+                - Only allowed when (the user's id is the request's manager id or the user's id is the request's escalated to) and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “sentBack”
+                        - Note: the event's note without spaces at either end
+            - On reject: it moves to rejected.
+                - Only allowed when (the user's id is the request's manager id or the user's id is the request's escalated to) and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - When it moves:
+                    - Change the request, setting:
+                        - Decided at: the current time
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “rejected”
+                        - Note: the event's note without spaces at either end
+            - On withdraw: it moves to withdrawn.
+                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “withdrawn”
+                        - Note: the event's note, or empty text if there is none
+        - Finance review
+            - Described as: “Approved by the manager, or over the limit with no manager on file, and waiting for finance's final approval.”
+            - On arriving at this stage:
+                - Run the action find finance team, keeping the result as finance team
+                - For each entry of finance team where its id is not the request's requester id, called member:
+                    - Call notify to send to (this acts outside the app), with:
+                        - To: id of member
+                        - Title: “Purchase request ready for finance”
+                        - Body: the text “[the request's title]: [the request's amount] [the request's currency] for [the request's requester name].”
+                        - View: “home”
+                        - If that fails, the failure is ignored.
+            - On approve: it moves to approved.
+                - Only allowed when the user has the finance role and the user's id is not the request's requester id. Otherwise the move is refused.
+                - When it moves:
+                    - Change the request, setting:
+                        - Decided at: the current time
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “approved”
+                        - Note: the event's note, or empty text if there is none
+            - On send back: it moves to draft.
+                - Only allowed when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “sentBack”
+                        - Note: the event's note without spaces at either end
+            - On reject: it moves to rejected.
+                - Only allowed when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - When it moves:
+                    - Change the request, setting:
+                        - Decided at: the current time
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “rejected”
+                        - Note: the event's note without spaces at either end
+            - On withdraw: it moves to withdrawn.
+                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - When it moves:
+                    - Add an entry to the request's history with:
+                        - At: the current time
+                        - By: the user's id
+                        - By name: the user's name
+                        - Action: “withdrawn”
+                        - Note: the event's note, or empty text if there is none
+        - Approved (a final stage: nothing moves on from here)
+            - Described as: “Approved. The requester may go ahead and buy.”
+            - On arriving at this stage:
+                - If the user's id is not the request's requester id:
+                    - Call notify to send to (this acts outside the app), with:
+                        - To: the request's requester id
+                        - Title: “Purchase approved”
+                        - Body: the text “[the request's title] was approved. You can go ahead and buy it.”
+                        - View: “home”
+                        - If that fails, the failure is ignored.
+        - Rejected (a final stage: nothing moves on from here)
+            - Described as: “Refused. The history says why.”
+            - On arriving at this stage:
+                - Call notify to send to (this acts outside the app), with:
+                    - To: the request's requester id
+                    - Title: “Purchase request declined”
+                    - Body: the text “[the request's title] was declined: [note of the last entry of the request's history]”
+                    - View: “home”
+                    - If that fails, the failure is ignored.
+        - Withdrawn (a final stage: nothing moves on from here)
+            - Described as: “Taken back by the requester.”
+
+WHAT IT USES FROM OUTSIDE (3)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* People
+    Described as: “Your organization's directory: who your manager is, who their manager is, and who is in finance.”
+    - Its contract “core:directory” is for: “Look up people and their roles: who the current user is, who their manager is, who holds a role, and who matches a name. Needed for approvals, assignments and team apps.”
+    - Required: the app does not load without it.
+    - It can tell the app who people are and which roles they hold.
+    - The app uses it to:
+        - Manager (only reads), for the action find manager of.
+        - Members (only reads), for the action find finance team.
+    - Permissions asked for on it: look up people.
+
+* Notify
+    Described as: “Tells approvers when a request is waiting for them, and requesters when it is decided.”
+    - Its contract “core:notify” is for: “Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Send to (acts outside the app: it can send, pay or publish), for the approval process.
+    - Permissions asked for on it: notify approvers.
+
+* Scheduler
+    Described as: “Lets the three-day escalation happen even when nobody has the app open.”
+    - Its contract “core:scheduler” is for: “Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.”
+    - Required: the app does not load without it.
+    - A permission on it lets the app run while you are not using it.
+    - No step of the app calls it directly.
+    - Permissions asked for on it: escalate unattended.
+
+WHAT IT ASKS PERMISSION FOR (3)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Look up people
+    Reason given: “Find the requester's manager, that manager's manager for escalations, and the members of finance. The app does not search the directory by name.”
+    - It asks to use people for:
+        - “directory.read”: “See the names, roles and reporting lines of people in your organization.” Sensitivity: medium.
+    - This lets it:
+        - Get (only reads): “Get a principal by id. Returns null if there is none.”
+        - Manager (only reads): “Get the manager of a principal, or of the current user when of is absent. Returns null if they have none.”
+        - Members (only reads): “List the principals that hold a role.”
+        - Find (only reads): “Find people whose name matches some text, for choosing an assignee or approver.”
+    - Only when the request includes no value for text.
+    - Limited to at most 500 times a day.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+* Notify approvers
+    Reason given: “Tell the manager or finance that a request is waiting for them, and tell the requester when it is decided.”
+    - It asks to use notify for:
+        - “notify.others”: “Send notifications to other people on your behalf.” Sensitivity: medium.
+    - This lets it:
+        - Send to (acts outside the app: it can send, pay or publish): “Notify another principal, by id, on the current user's behalf. Returns an identifier for the notification.”
+    - Limited to at most 200 times a day.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+* Escalate unattended
+    Reason given: “Escalate a request that has waited three days for its manager, even when nobody has the app open.”
+    - It asks to use scheduler for:
+        - “scheduler.background”: “Run this app's timers and rules while you are not using it.” Sensitivity: medium.
+    - This lets it:
+        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.”
+        - Cancel (changes data the service holds): “Cancel a pending wake-up by its key. Does nothing if none is pending.”
+    - It also lets the app be told when: wake.
+    - Holding it lets the app run while you are not using it.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Purchase approvals”.
+    - From here you can start: set approval limit.
+    - It leads to the screens: new request and request.
+    - It changes these values directly as you use it: draft limit and form error.
+
+* The screen new request
+    - Its title is “New purchase request”.
+    - From here you can start: request purchase.
+    - It changes these values directly as you use it: draft title, draft amount, draft vendor, draft category, draft description, draft needed by and form error.
+
+* The screen request
+    - Its title is “Purchase request”.
+    - It is opened with:
+        - Id: text. Described as: “Which request to show.”
+    - From here you can start: approve request, send back request, reject request, submit request and withdraw request.
+    - It leads to the screens: edit request.
+    - It changes these values directly as you use it: decision note, form error, draft title, draft amount, draft vendor and draft description.
+
+* The screen edit request
+    - Its title is “Change your request”.
+    - It is opened with:
+        - Id: text. Described as: “Which request to change.”
+    - From here you can start: edit draft.
+    - It changes these values directly as you use it: draft title, draft amount, draft vendor, draft description and form error.
+
+* AI agents
+    Instructions for agents: “Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. approveRequest and rejectRequest need the user's confirmation, and sending back or rejecting needs a note in the user's words.”
+    - Agents can call these actions as tools:
+        - Request purchase (the tool “requestPurchase”).
+        - Submit request (the tool “submitRequest”).
+        - Edit draft (the tool “editDraft”).
+        - Approve request (the tool “approveRequest”), which needs a person to confirm each call.
+        - Send back request (the tool “sendBackRequest”).
+        - Reject request (the tool “rejectRequest”), which needs a person to confirm each call.
+        - Withdraw request (the tool “withdrawRequest”).
+        - Set approval limit (the tool “setApprovalLimit”).
+        - My queue (the tool “myQueue”).
+    - Agents can read: requests, settings, open requests, approved this month and overdue.
+    - Agents can be told when: the approval process moves.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES (1)
+---------
+
+The app never says who holds a role: the host decides, from your organization or from the app’s owner. A person who installs the app for their own use holds every role.
+
+* The finance role
+    Described as: “Gives the final approval on requests over the limit, and sets the approval limit.”

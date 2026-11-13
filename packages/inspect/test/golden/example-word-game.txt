@@ -1,0 +1,574 @@
+App: “Word Builder”
+===================
+
+SUMMARY
+-------
+
+- “Word Builder” is an app with the id “com.example.word-game”, version “1.0.0”.
+- Its author describes it as: “A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.”
+- It holds 19 values, offers 19 actions and runs 1 multi-step process.
+- On its own: it follows 2 rules that act without being asked. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.
+- Outside services: none.
+- Permissions: it asks for 1 permission.
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- People use it on 1 screen.
+- It can be used by voice.
+- It runs 1 code module of its own, in a sandbox.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (19)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Big words
+    Described as: “The hidden words a round can be dealt from.”
+    - Stored. It starts as a list of 20 entries with:
+        - Entry 1: “planet”
+        - Entry 2: “garden”
+        - Entry 3: “pirate”
+        - Entry 4: “castle”
+        - Entry 5: “dragon”
+        - Entry 6: “orange”
+        - Entry 7: “travel”
+        - Entry 8: “spider”
+        - Entry 9: “parrot”
+        - Entry 10: “basket”
+        - Entry 11: “carrot”
+        - Entry 12: “island”
+        - Entry 13: “winter”
+        - Entry 14: “candle”
+        - Entry 15: “magnet”
+        - Entry 16: “listen”
+        - Entry 17: “parent”
+        - Entry 18: “ranger”
+        - Entry 19: “ladder”
+        - Entry 20: “marble”
+    - Kept for you, and follows you across your devices.
+    - It holds a list of text values.
+
+* Base word
+    Described as: “This round's hidden word, which uses every letter.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds text, or nothing.
+
+* Tiles
+    Described as: “The letters on the board.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of tiles.
+
+* Picked
+    Described as: “The tiles picked so far for the word being built, in order.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of text values.
+
+* Possible
+    Described as: “Every word the round's letters can make, longest first.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of text values.
+
+* Found
+    Described as: “Words found this round.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of text values.
+
+* Score
+    Described as: “Points this round.”
+    - Stored. It starts as 0.
+    - Kept for you, and follows you across your devices.
+    - It holds a whole number.
+
+* Time left
+    Described as: “Seconds left in the round.”
+    - Stored. It starts as 0.
+    - Kept for you, and follows you across your devices.
+    - It holds a whole number.
+
+* Round seconds
+    Described as: “How long a round lasts on this device.”
+    - Stored. It starts as 90.
+    - Kept on this device only.
+    - It holds a whole number.
+
+* Best score
+    Described as: “The best score on this device.”
+    - Stored. It starts as 0.
+    - Kept on this device only.
+    - It holds a whole number.
+
+* Last message
+    Described as: “What the game last said about a guess.”
+    - Stored. It starts as “Say start, or tap the board, to play.”
+    - Kept for you, and follows you across your devices.
+    - It holds text.
+
+* Last tone
+    Described as: “The color token for the last message: success, danger, warning or textMuted.”
+    - Stored. It starts as “textMuted”.
+    - Kept for you, and follows you across your devices.
+    - It holds text.
+
+* Typed
+    Described as: “A word being typed instead of tapped.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Current word
+    Described as: “The word built from the picked tiles.”
+    - Calculated: the text in (ch of (the first entry of tiles where its id is the picked entry, or nothing if there is none) for each of picked) joined together.
+    - It holds text.
+
+* Missed
+    Described as: “Words the letters could make that have not been found yet.”
+    - Calculated: possible where found does not include it.
+    - It holds a list of text values.
+
+* Letters
+    Described as: “The letters on the board, left to right, for reading aloud.”
+    - Calculated: the text in ((ch in upper case) for each of (tiles sorted by pos, in ascending order)) joined with “ ” between each.
+    - It holds text.
+
+* Tile start
+    Described as: “Where the row of tiles starts, so it is centered.”
+    - Calculated: (1 minus (the number of entries in tiles times 0.125 minus 0.025)) divided by 2.
+    - It holds a number.
+
+* Scene
+    Described as: “Everything drawn on the board, worked out from the game state.”
+    - Calculated from round seconds, time left, score, found, possible, current word, last message, last tone, tiles, tile start and the current stage of the game process. The calculation is long; in words:
+        - (a list of (a record with kind set to “rect”, x set to 0.05, y set to 0.06, width set to 0.9, height set to 0.035 and fill set to “outline”), (a record with kind set to “rect”, x set to 0.05, y set to 0.06, width set to (0.9 times (the larger of time left and 0) divided by round seconds if round seconds is more than 0; otherwise 0), height set to 0.035 and fill set to (“warning” if time left is at most 10; otherwise “accent”)), (a record with kind set to “text”, x set to 0.05, y set to 0.15, text set to the text “Score [score]”, size set to 0.04 and align set to “start”), (a record with kind set to “text”, x set to 0.95, y set to 0.15, text set to the text “[the number of entries in found] of [the number of entries in possible] words”, size set to 0.035, align set to “end” and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.5, y set to 0.33, text set to (“Tap the letters” if current word is empty text; otherwise current word in upper case), size set to 0.08 and fill set to (“textMuted” if current word is empty text; otherwise “text”)) and (a record with kind set to “text”, x set to 0.5, y set to 0.46, text set to last message, size set to 0.035 and fill set to last tone)) followed by (the entries of the lists in (a list of (a record with kind set to “rect”, id set to id, x set to (tile start plus pos times 0.125), y set to 0.55, width set to 0.1, height set to 0.16, fill set to (“neutral” if used is true; otherwise “accent”), stroke set to “outline” and stroke width set to 0.003) and (a record with kind set to “text”, x set to (tile start plus pos times 0.125 plus 0.05), y set to 0.63, text set to (ch in upper case), size set to 0.06 and fill set to (“textMuted” if used is true; otherwise “onAccent”))) for each of tiles) followed by (a list of (a record with kind set to “rect”, id set to “clear”, x set to 0.08, y set to 0.8, width set to 0.24, height set to 0.13, fill set to “surface”, stroke set to “outline” and stroke width set to 0.003), (a record with kind set to “text”, x set to 0.2, y set to 0.865, text set to “Clear” and size set to 0.04), (a record with kind set to “rect”, id set to “shuffle”, x set to 0.38, y set to 0.8, width set to 0.24, height set to 0.13, fill set to “surface”, stroke set to “outline” and stroke width set to 0.003), (a record with kind set to “text”, x set to 0.5, y set to 0.865, text set to “Shuffle” and size set to 0.04), (a record with kind set to “rect”, id set to “enter”, x set to 0.68, y set to 0.8, width set to 0.24, height set to 0.13 and fill set to “success”) and (a record with kind set to “text”, x set to 0.8, y set to 0.865, text set to “Enter”, size set to 0.04 and fill set to “onAccent”)) followed by (an empty list if the game process is at the playing stage; otherwise a list of (a record with kind set to “rect”, id set to “overlay”, x set to 0, y set to 0, width set to 1, height set to 1, fill set to “surface” and opacity set to 0.94), (a record with kind set to “text”, x set to 0.5, y set to 0.38, text set to (“Word Builder” if the game process is at the ready stage; “Paused” if the game process is at the paused stage; otherwise the text “Time is up! [score] points”) and size set to 0.08) and (a record with kind set to “text”, x set to 0.5, y set to 0.56, text set to (“Tap to keep playing” if the game process is at the paused stage; “Tap to start” if the game process is at the ready stage; otherwise the text “You found [the number of entries in found] of [the number of entries in possible] words. Tap to play again.”), size set to 0.045 and fill set to “accent”)).
+    - It holds a list of shapes.
+
+* Board summary
+    Described as: “A short description of the board for people who cannot see it.”
+    - Calculated: the text “Letters [letters]. Word so far: [“none” if current word is empty text; otherwise current word in upper case]. Score [score], [time left] seconds left.” if the game process is at the playing stage; “Paused.” if the game process is at the paused stage; “Ready to start.” if the game process is at the ready stage; otherwise the text “Round over with [score] points.”
+    - It holds text.
+
+WHAT IT CAN DO (19)
+-------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Start game
+    Described as: “Start a new round with fresh letters.”
+    - It needs no input.
+    - It gives back text.
+    - It may be done only when the current stage of the game process is one of “ready” or “roundOver”. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - If the game process is at the ready stage:
+            - Send start to the game process
+        - Otherwise:
+            - Send play again to the game process
+        - Finish, giving back letters
+
+* Pause game
+    Described as: “Stop the clock for a moment.”
+    - It needs no input.
+    - It may be done only when the game process is at the playing stage. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Send pause to the game process
+
+* Resume game
+    Described as: “Start the clock again after a pause.”
+    - It needs no input.
+    - It may be done only when the game process is at the paused stage. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Send resume to the game process
+
+* End round
+    Described as: “Finish the round now and see the words that were missed.”
+    - It needs no input.
+    - It may be done only when the current stage of the game process is one of “playing” or “paused”. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Send give up to the game process
+
+* Guess word
+    Described as: “Try a word made from the letters on the board. Returns what the game says about it.”
+    - It needs:
+        - Word: text. Described as: “The word to try.”
+    - It gives back text.
+    - It may be done only when the game process is at the playing stage. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Clear typed
+        - If the formula `split(lower(trim(input.word)), '').all(c, split(lower(trim(input.word)), '').count(x, x == c) <= state.tiles.count(t, t.ch == c))`:
+            - Run the action score word, with:
+                - Word: (the word given without spaces at either end) in lower case
+        - Otherwise:
+            - Set last message to the text “[(the word given without spaces at either end) in upper case] cannot be made from these letters.”
+            - Set last tone to “danger”
+        - Finish, giving back last message
+
+* Give hint
+    Described as: “Get a clue to a word not found yet. Costs one point.”
+    - It needs no input.
+    - It gives back text.
+    - It may be done only when the game process is at the playing stage. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - If the number of entries in missed is 0:
+            - Set last message to “You have found every word!”
+        - Otherwise:
+            - Set last message to the text “Try a [the size of the first entry of missed] letter word that starts with [(the first character of the first entry of missed) in upper case].”
+            - Set score to the larger of (score minus 1) and 0
+        - Set last tone to “textMuted”
+        - Finish, giving back last message
+
+* Shuffle tiles
+    Described as: “Mix up the letters on the board, which can help spot new words.”
+    - It needs no input.
+    - It gives back text.
+    - It may be done only when the game process is at the playing stage. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - For each entry of (for each of tiles, a record with id set to id and r set to (a random number from 0 up to but not including 1)) sorted by r, in ascending order, called shuffled:
+            - In tiles, change every entry where its id is id of shuffled, setting:
+                - Pos: the position (counting from 0)
+        - Finish, giving back letters
+
+* Read letters
+    Described as: “Say the letters on the board again.”
+    - It needs no input.
+    - It gives back text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Finish, giving back “There are no letters yet.” if the number of entries in tiles is 0; otherwise letters
+
+* Check progress
+    Described as: “Say the score, the words found and the time left.”
+    - It needs no input.
+    - It gives back text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Finish, giving back the text “[score] points, [the number of entries in found] words found, [time left] seconds left.”
+
+* Set round length
+    Described as: “Change how many seconds a round lasts, between 30 and 180.”
+    - It needs:
+        - Seconds: a whole number. Described as: “Seconds per round.”
+    - It may be done only when the seconds given is at least 30, the seconds given is at most 180 and the game process is not at the playing stage. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set round seconds to the seconds given
+
+* Tap board
+    Described as: “Handle a tap on the game board: a letter, one of the buttons drawn on it, or the start and pause screen.”
+    - It needs:
+        - Target: text, or nothing. Described as: “The name of the shape that was tapped, if any.”
+        - Phase: text. Described as: “down, move, up or cancel.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - If the phase given is “down” and the target given is set:
+            - If the target given is “overlay”:
+                - If the game process is at the paused stage:
+                    - Run the action resume game
+                - Otherwise:
+                    - Run the action start game
+            - Otherwise:
+                - If the game process is at the playing stage:
+                    - If the target given starts with “tile”:
+                        - Run the action pick tile, with:
+                            - Id: the target given
+                    - If the target given is “enter”:
+                        - Run the action submit word
+                    - If the target given is “clear”:
+                        - Run the action clear word
+                    - If the target given is “shuffle”:
+                        - Run the action shuffle tiles
+
+* Press key
+    Described as: “Handle a key pressed on the game board: a letter picks a matching tile, Backspace removes the last letter, Enter tries the word and Space shuffles.”
+    - It needs:
+        - Key: text. Described as: “The key, as a W3C UI Events key value.”
+        - Phase: text. Described as: “down or up.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - If the phase given is “down” and the game process is at the playing stage:
+            - If the key given is “Enter”:
+                - Run the action submit word
+            - If the key given is “Backspace”:
+                - Run the action remove last letter
+            - If the key given is “Space”:
+                - Run the action shuffle tiles
+            - If the length of the key given is 1 and (tiles has an entry where its used is false and its ch is (the key given in lower case)):
+                - Run the action pick tile, with:
+                    - Id: id of the first entry of ((tiles where its used is false and its ch is (the key given in lower case)) sorted by pos, in ascending order)
+
+* Pick tile
+    Described as: “Add a letter tile to the word being built.”
+    - It needs:
+        - Id: text. Described as: “Which tile.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - If tiles has an entry where its id is the id given and its used is false:
+            - In tiles, change every entry where its id is the id given, setting:
+                - Used: true
+            - Add the id given to picked
+
+* Remove last letter
+    Described as: “Take the last letter off the word being built.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - If the number of entries in picked is more than 0:
+            - In tiles, change every entry where its id is the last entry of picked, setting:
+                - Used: false
+            - Set picked to picked without its last entry
+
+* Clear word
+    Described as: “Put every picked letter back.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - In tiles, change every entry where its used is true, setting:
+            - Used: false
+        - Set picked to an empty list
+
+* Submit word
+    Described as: “Try the word built from the picked tiles, then put the tiles back.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - Run the action score word, with:
+            - Word: current word
+        - Run the action clear word
+
+* Score word
+    Described as: “Check a word against this round's words and score it: 1 point for three letters, 2 for four, 4 for five, 7 for six, 10 for seven, and 5 more for the hidden word.”
+    - It needs:
+        - Word: text. Described as: “The word, in lower case.”
+    - It gives back a whole number.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - If the length of the word given is less than 3:
+            - Set last message to “Words need at least three letters.”
+            - Set last tone to “warning”
+            - Finish, giving back 0
+        - If found includes the word given:
+            - Set last message to the text “You already found [the word given in upper case].”
+            - Set last tone to “warning”
+            - Finish, giving back 0
+        - If possible does not include the word given:
+            - Set last message to the text “[the word given in upper case] is not in my word list. Try another!”
+            - Set last tone to “danger”
+            - Finish, giving back 0
+        - Add the word given to found
+        - Set score to score plus the entry at position (the smaller of the length of the word given and 7) (counting from 0) of (a list of 0, 0, 0, 1, 2, 4, 7 and 10) plus (5 if the word given is base word; otherwise 0)
+        - Set last message to the text “[the word given in upper case]! You found the hidden word!” if the word given is base word; otherwise the text “[the word given in upper case]! Plus [the entry at position (the smaller of the length of the word given and 7) (counting from 0) of (a list of 0, 0, 0, 1, 2, 4, 7 and 10)].”
+        - Set last tone to “success”
+        - Announce the event word found, with:
+            - Word: the word given
+            - Score: score
+            - Hidden: whether the word given is base word
+        - Finish, giving back the entry at position (the smaller of the length of the word given and 7) (counting from 0) of (a list of 0, 0, 0, 1, 2, 4, 7 and 10)
+
+* Deal round
+    Described as: “Pick a new hidden word at random, deal its letters in a random order, find every word they make, and start the clock.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - Set base word to a randomly chosen entry of (big words where it is not (base word, or empty text if there is none))
+        - Set tiles to an empty list
+        - For each entry of (for each of (base word split at each empty text), a record with c set to it and r set to (a random number from 0 up to but not including 1)) sorted by r, in ascending order, called letter:
+            - Add an entry to tiles with:
+                - Id: the text “tile[the position (counting from 0)]”
+                - Ch: c of letter
+                - Pos: the position (counting from 0)
+                - Used: false
+        - Run the action words in, keeping the result as words, with:
+            - Letters: base word
+        - Set possible to words
+        - Set picked to an empty list
+        - Set found to an empty list
+        - Set score to 0
+        - Set time left to round seconds
+        - Set last message to the text “Find words in these [the number of entries in tiles] letters. One word uses them all.”
+        - Set last tone to “textMuted”
+
+* Words in
+    Described as: “List the words some letters can make, or just the hidden word if the word list cannot be run.”
+    - It needs:
+        - Letters: text. Described as: “The letters.”
+    - It gives back a list of text values.
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - Run the code module find words, keeping the result as words, with:
+            - Letters: the letters given
+            - If that fails:
+                - Finish, giving back a list of the letters given
+        - Finish, giving back words
+
+WHAT IT DOES ON ITS OWN (2)
+---------------------------
+
+Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+
+* Tick
+    Described as: “Every second while a round is being played, take a second off the clock, and end the round when it runs out.”
+    - Every second, if the game process is at the playing stage, then:
+        - If time left is at most 1:
+            - Set time left to 0
+            - Send time up to the game process
+        - Otherwise:
+            - Set time left to time left minus 1
+    - This rule runs only while the app is open.
+
+* Ten second warning
+    Described as: “When ten seconds are left, say so.”
+    - When it becomes true that the game process is at the playing stage and time left is 10, then:
+        - Set last message to “Ten seconds left!”
+        - Set last tone to “warning”
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The game process
+    Described as: “The phases of the game: waiting to start, playing against the clock, paused, and the end of a round.”
+    - There is one of this process for the whole app.
+    - It starts at the stage ready.
+    - Its stages:
+        - Ready
+            - Described as: “Waiting for the first round to start.”
+            - On start: it moves to playing.
+                - There is no extra check on who may make this move.
+                - When it moves:
+                    - Run the action deal round
+        - Playing
+            - Described as: “The clock is running.”
+            - On pause: it moves to paused.
+                - There is no extra check on who may make this move.
+            - On time up: it moves to round over.
+                - There is no extra check on who may make this move.
+            - On give up: it moves to round over.
+                - There is no extra check on who may make this move.
+        - Paused
+            - Described as: “The clock is stopped until play resumes.”
+            - On resume: it moves to playing.
+                - There is no extra check on who may make this move.
+            - On give up: it moves to round over.
+                - There is no extra check on who may make this move.
+        - Round over
+            - Described as: “The round is over; the words that were missed are shown.”
+            - On arriving at this stage:
+                - Set picked to an empty list
+                - In tiles, change every entry where its used is true, setting:
+                    - Used: false
+                - If score is more than best score:
+                    - Set best score to score
+                - Set last message to the text “You found [the number of entries in found] of [the number of entries in possible] words. The hidden word was [(base word, or empty text if there is none) in upper case].”
+                - Set last tone to “textMuted”
+                - Announce the event round ended, with:
+                    - Score: score
+                    - Found: the number of entries in found
+                    - Possible: the number of entries in possible
+                    - Best: best score
+            - On play again: it moves to playing.
+                - There is no extra check on who may make this move.
+                - When it moves:
+                    - Run the action deal round
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR (1)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Word list
+    Reason given: “Runs a small built-in word list to find every word hidden in each round's letters, so the game can check your guesses and show the words you missed. It has no access to anything else.”
+    - It asks to run the code module find words.
+    - Limited to at most 120 times an hour.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+CODE IT RUNS (1)
+----------------
+
+Code runs in a sandbox, only with a permission naming it. By the rules of the standard it cannot reach the network, storage, the clock or randomness, and it cannot use outside services: it only turns its input into its output.
+
+* Find words
+    Described as: “Finds every word in the game's built-in list of about 1,400 everyday words that can be made from the given letters, longest first.”
+    - Written in JavaScript.
+    - Its code is written into the definition (7692 characters).
+    - It takes:
+        - Letters: text. Described as: “The letters of this round, such as planet.”
+    - It gives back a list of text values.
+    - Each run may take at most 50 milliseconds and 8 megabytes.
+    - It runs only with the permission word list.
+    - It is run by the action words in.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen play
+    - This is the first screen.
+    - Its title is “Word Builder”.
+    - From here you can start: tap board, press key, guess word, start game, pause game, resume game, give hint and end round.
+    - It changes these values directly as you use it: typed and round seconds.
+    - It shows content named by scene (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+* Voice
+    - It greets you with the text “Your letters are [letters]. [time left] seconds left.” if the game process is at the playing stage; “The game is paused. Say keep going to continue.” if the game process is at the paused stage; otherwise “Welcome to Word Builder. Say start to play.”
+    - Voice commands:
+        - Saying something like “start”, “let's play”, “new game”, “play again” or “next round” runs the action start game.
+            - It replies with the text “Your letters are [letters]. Find as many words as you can. Go!”
+        - Saying something like “{word}”, “try {word}”, “is {word} a word”, “I found {word}” or “how about {word}” runs the action guess word.
+            - It replies with last message.
+        - Saying something like “give me a hint”, “I'm stuck” or “help me” runs the action give hint.
+            - It replies with last message.
+        - Saying something like “what are my letters”, “say the letters again” or “repeat the letters” runs the action read letters.
+            - It replies with “Say start to get some letters.” if the number of entries in tiles is 0; otherwise the text “Your letters are [letters].”
+        - Saying something like “shuffle”, “mix them up” or “shake the letters” runs the action shuffle tiles.
+            - It replies with the text “Now they are [letters].”
+        - Saying something like “what's my score”, “how much time is left” or “how am I doing” runs the action check progress.
+            - It replies with the text “[score] points, [the number of entries in found] words found, [time left] seconds left.”
+        - Saying something like “pause”, “wait” or “hold on” runs the action pause game.
+            - It replies with “Paused. Say keep going when you are ready.”
+        - Saying something like “keep going”, “resume” or “I'm back” runs the action resume game.
+            - It replies with the text “Go! Your letters are [letters].”
+        - Saying something like “stop”, “I give up” or “end the round” runs the action end round.
+            - It replies with last message.
+    - Voice support is experimental in this version of the standard.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

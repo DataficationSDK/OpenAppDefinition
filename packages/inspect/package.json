@@ -1,0 +1,17 @@
+{
+  "name": "@openappdefinition/inspect",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@openappdefinition/core": "0.1.0",
+    "@openappdefinition/expr": "0.1.0"
+  }
+}

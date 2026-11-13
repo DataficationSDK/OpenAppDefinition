@@ -1,0 +1,91 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.site-inspection",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Site Inspection",
+    "description": "A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.",
+    "license": "Apache-2.0",
+    "tags": [
+      "inspection",
+      "safety",
+      "offline",
+      "field work"
+    ],
+    "icon": "check"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "fileReports",
+      "kind": "capability",
+      "reason": "File each finished inspection, with its answers, photos and documents, as a new report. The app cannot read, change or delete existing reports.",
+      "required": true,
+      "capability": "reports",
+      "contract": "org.openappdefinition.core:records",
+      "scopes": [
+        {
+          "name": "records.write",
+          "description": "Add and change records in the collection.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 60,
+        "per": "P1D"
+      }
+    },
+    {
+      "name": "siteLocation",
+      "kind": "capability",
+      "reason": "Record exactly where each inspection took place, once when it starts and again only if you ask.",
+      "required": false,
+      "capability": "location",
+      "contract": "org.openappdefinition.core:location",
+      "scopes": [
+        {
+          "name": "location.current",
+          "description": "See where your device is when the app asks.",
+          "sensitivity": "high"
+        }
+      ],
+      "rate": {
+        "count": 40,
+        "per": "P1D"
+      }
+    },
+    {
+      "name": "problemPhotos",
+      "kind": "capability",
+      "reason": "Let you photograph problems from inside the checklist. A photo is only taken when you press the shutter.",
+      "required": false,
+      "capability": "camera",
+      "contract": "org.openappdefinition.core:media",
+      "scopes": [
+        {
+          "name": "media.camera",
+          "description": "Use your camera when you choose to take a photo.",
+          "sensitivity": "high"
+        }
+      ]
+    },
+    {
+      "name": "sendInBackground",
+      "kind": "capability",
+      "reason": "Check every 15 minutes for a connection and send finished inspections that are waiting, even when the app is closed.",
+      "required": false,
+      "capability": "scheduler",
+      "contract": "org.openappdefinition.core:scheduler",
+      "scopes": [
+        {
+          "name": "scheduler.background",
+          "description": "Run this app's timers and rules while you are not using it.",
+          "sensitivity": "medium"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

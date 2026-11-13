@@ -1,0 +1,497 @@
+App: “Expense filing”
+=====================
+
+SUMMARY
+-------
+
+- “Expense filing” is an app with the id “com.example.expense-agent”, version “1.0.0”.
+- Its author describes it as: “Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.”
+- It holds 12 values, offers 7 actions and runs 1 multi-step process.
+- On its own: it follows 4 rules that act without being asked. It asks for permission to keep running while you are not using it (through scheduler).
+- Outside services: claims (required), notify (optional) and scheduler (optional).
+- Permissions: it asks for 5 permissions; 1 covers information rated high sensitivity (file claims).
+- It can act outside the app (send, pay or publish) through: claims (submit claim) and notify (send).
+- It can change data held by: scheduler (wake at and cancel).
+- AI agents can call 6 actions and read 9 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (12)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Expenses
+    Described as: “Every receipt filed with this app, open or settled, with who filed it and against which policy.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - When changes made at the same time clash, they are merged (list entries are matched by reference).
+    - It holds a list of expenses.
+    - Agents can read it.
+
+* Known claims
+    Described as: “The claims you filed, as the expense system last reported them.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of claims.
+    - Agents can read it.
+
+* Claims checked at
+    Described as: “When the expense system was last asked about your claims.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds a date and time, or nothing.
+
+* Last deadline reminder
+    Described as: “When you were last reminded about the filing deadline, so it happens once per month.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds a date, or nothing.
+
+* Policy
+    Described as: “Your organization's current expense policy.”
+    - Fetched by asking claims to get policy.
+    - It is fetched again every day and when the app opens.
+    - It cannot be changed by the app; it shows what the service returned last.
+    - It holds a policy.
+    - Agents can read it.
+
+* Limits
+    Described as: “The policy's limits grouped by category, for looking them up.”
+    - Calculated: limits of policy grouped by category.
+    - It holds any value.
+
+* Open expenses
+    Described as: “Expenses not yet submitted on a claim.”
+    - Calculated: expenses where its status is one of “filed”, “flagged” or “ready”.
+    - It holds a list of expenses.
+    - Agents can read it.
+
+* Findings
+    Described as: “The result of checking each open expense against the policy: an empty list of problems means it is within policy.”
+    - Calculated from open expenses, policy, limits and expenses. The calculation is long; in words:
+        - For each of open expenses, a record with reference set to the open expense's reference and problems set to (((a list of “The expense policy could not be loaded, so this has not been checked yet.”) if policy is not set; otherwise an empty list) followed by ((a list of the text “Paid in [the open expense's currency] but the policy is in [currency of policy]; finance will convert it and check the limits.”) if policy is set and the open expense's currency is not currency of policy; otherwise an empty list) followed by ((a list of the text “Over the per-item limit of [per item of the first entry of the entry of limits for the open expense's category] [the open expense's currency] for [the open expense's category].”) if policy is set, the open expense's currency is currency of policy, per item of the first entry of the entry of limits for the open expense's category is set and the open expense's amount is more than per item of the first entry of the entry of limits for the open expense's category; otherwise an empty list) followed by ((a list of the text “Together with other [the open expense's category] on [the open expense's date], over the daily limit of [per day of the first entry of the entry of limits for the open expense's category] [the open expense's currency].”) if policy is set, the open expense's currency is currency of policy, per day of the first entry of the entry of limits for the open expense's category is set and (the sum of amount for each of (open expenses where its category is the open expense's category, its date is the open expense's date and its currency is the open expense's currency)) is more than per day of the first entry of the entry of limits for the open expense's category; otherwise an empty list) followed by ((a list of “A receipt is required at this amount.”) if the open expense's receipt is not set and the open expense's amount is more than (receipt over of the first entry of the entry of limits for the open expense's category, or 1000000000 if there is none); otherwise an empty list) followed by ((a list of “Looks like the same receipt as another expense: same merchant, date and amount.”) if (expenses has an entry where its reference is not the open expense's reference, its merchant is the open expense's merchant, its date is the open expense's date, its amount is the open expense's amount, its currency is the open expense's currency and its status is not “withdrawn”); otherwise an empty list)).
+    - It holds a list of findings.
+    - Agents can read it.
+
+* Flagged
+    Described as: “Open expenses outside policy that need a justification or should be withdrawn.”
+    - Calculated: open expenses where its status is “flagged”.
+    - It holds a list of expenses.
+    - Agents can read it.
+
+* Ready
+    Described as: “Open expenses that are within policy, or justified, and can go on a claim.”
+    - Calculated: open expenses where its status is “ready”.
+    - It holds a list of expenses.
+    - Agents can read it.
+
+* Ready total
+    Described as: “The total of the ready expenses that are in the policy currency.”
+    - Calculated: the sum of amount for each of (ready where its currency is (currency of policy, or its currency if there is none)).
+    - It holds a number.
+    - Agents can read it.
+
+* Next deadline
+    Described as: “The next day by which expenses must be filed.”
+    - Calculated: nothing if policy is not set; (the start of the month containing today's date plus (submit by of policy minus 1) days) if the day of the month of today's date is at most submit by of policy; otherwise (1 month after the start of the month containing today's date) plus (submit by of policy minus 1) days.
+    - It holds a date, or nothing.
+    - Agents can read it.
+
+WHAT IT CAN DO (7)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* File expenses
+    Described as: “File one or more receipts as expenses and check each against the expense policy. Returns every filed expense with its status: ready when it is within policy, flagged with the problems found when it is not.”
+    - It needs:
+        - Receipts: a list of receipts. Described as: “The receipts to file, as read from the receipt images.”
+    - It gives back a list of expenses.
+    - It may be done only when the number of entries in the receipts given is more than 0, the number of entries in the receipts given is at most 50, (the result of taking the receipts given, then taking reference from each entry, then removing repeated entries, then counting them) is the number of entries in the receipts given and (for every entry of the receipts given, expenses has no entry where its reference is the receipt's reference). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - For each entry of the receipts given, called receipt:
+            - Add an entry to expenses with:
+                - Reference: reference of receipt
+                - Merchant: merchant of receipt
+                - Date: date of receipt
+                - Amount: amount of receipt
+                - Currency: currency of receipt
+                - Category: category of receipt
+                - Purpose: purpose of receipt, or empty text if there is none
+                - Receipt: receipt of receipt
+                - Status: “filed”
+                - Problems: an empty list
+                - Justification: empty text
+                - Filed at: the current time
+                - Filed by: the user's id
+                - On behalf of: id of the one the user acts for
+                - Filed via: where the request came from
+                - Policy version: nothing
+                - Checked at: nothing
+                - Claim id: nothing
+                - Submitted at: nothing
+            - Send check to the review process for the expense whose reference is reference of receipt
+        - For each entry of expenses where (reference for each of the receipts given) includes the expense's reference, called filed:
+            - Announce the event expense filed, with:
+                - Reference: reference of filed
+                - Status: status of filed
+                - Problems: problems of filed
+        - Finish, giving back expenses where (reference for each of the receipts given) includes the expense's reference
+
+* Justify expense
+    Described as: “Explain why a flagged expense should still be paid, which makes it ready to claim. Ask the user for the reason; do not invent one.”
+    - It needs:
+        - Reference: text. Described as: “The reference of the flagged expense.”
+        - Justification: text. Described as: “The user's reason, in their words, at least ten characters.”
+    - It gives back an expense.
+    - It may be done only when flagged has an entry where its reference is the reference given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send justify to the review process for the expense whose reference is the reference given, with:
+            - Justification: the justification given
+        - Finish, giving back the first entry of expenses where its reference is the reference given, or nothing if there is none
+
+* Withdraw expense
+    Described as: “Take back an expense that has not been claimed yet, for example a duplicate or a personal purchase.”
+    - It needs:
+        - Reference: text. Described as: “The reference of the expense to withdraw.”
+    - It may be done only when open expenses has an entry where its reference is the reference given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send withdraw to the review process for the expense whose reference is the reference given
+
+* Recheck policy
+    Described as: “Check every open expense against the current policy again, for example after the policy changed.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - For each entry of open expenses, called open:
+            - Send check to the review process for the expense whose reference is reference of open
+
+* Submit claim
+    Described as: “File one claim for reimbursement covering every ready expense. This sends the expenses to your organization, which cannot be undone, so the user must confirm it.”
+    - It needs:
+        - Purpose: text. Described as: “What the spending was for overall, such as Customer visits in March.”
+    - It gives back a claim.
+    - It may be done only when the number of entries in ready is more than 0, policy is set and (the length of the purpose given without spaces at either end) is more than 0. Otherwise it is refused.
+    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - Agents can call it as a tool.
+    - What it does:
+        - Call claims to submit claim (this acts outside the app), keeping the result as claim, with:
+            - Purpose: the purpose given
+            - Policy version: version of policy
+            - Lines: ((a record with reference set to reference, merchant set to merchant, date set to date, amount set to amount, currency set to currency, category set to category and justification set to justification) if receipt is not set; otherwise a record with reference set to reference, merchant set to merchant, date set to date, amount set to amount, currency set to currency, category set to category, justification set to justification and receipt set to receipt) for each of ready
+        - For each entry of ready, called line:
+            - Send submit to the review process for the expense whose reference is reference of line, with:
+                - Claim id: id of claim
+        - Add claim to known claims
+        - Announce the event claim submitted, with:
+            - Claim id: id of claim
+            - Total: total of claim
+            - Currency: currency of claim
+            - Lines: the size of references of claim
+        - Finish, giving back claim
+
+* Refresh claims
+    Described as: “Ask the expense system where your claims stand and update the expenses on them.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Call claims to list claims, keeping the result as latest, with:
+            - Since: 180 days before today's date
+        - Set known claims to latest
+        - Set claims checked at to the current time
+        - For each entry of latest, called claim:
+            - Run the action settle claim, with:
+                - Claim: claim
+
+* Settle claim
+    Described as: “Mark the expenses on a claim as paid or refused when the expense system says so, and tell the user.”
+    - It needs:
+        - Claim: a claim. Described as: “The claim as the expense system reports it.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - If status of the claim given is one of “paid” or “rejected” and (expenses has an entry where its claim id is id of the claim given and its status is “submitted”):
+            - For each entry of expenses where its claim id is id of the claim given and its status is “submitted”, called line:
+                - If status of the claim given is “paid”:
+                    - Send pay to the review process for the expense whose reference is reference of line
+                - Otherwise:
+                    - Send refuse to the review process for the expense whose reference is reference of line, with:
+                        - Note: note of the claim given
+            - Announce the event claim settled, with:
+                - Claim id: id of the claim given
+                - Status: status of the claim given
+                - Note: note of the claim given
+            - Call notify to send (this acts outside the app), with:
+                - Title: “Expense claim paid” if status of the claim given is “paid”; otherwise “Expense claim refused”
+                - Body: the text “Your claim for [total of the claim given] [currency of the claim given] was paid.” if status of the claim given is “paid”; otherwise the text “Your claim for [total of the claim given] [currency of the claim given] was refused. [note of the claim given, or empty text if there is none]”
+                - If that fails, the failure is ignored.
+
+WHAT IT DOES ON ITS OWN (4)
+---------------------------
+
+Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+
+* Recheck when policy changes
+    Described as: “When the organization publishes a new revision of the expense policy, check every open expense against it again.”
+    - When policy changes, if policy is set and (open expenses has an entry where its policy version is not version of policy), then:
+        - Run the action recheck policy
+
+* Follow claim updates
+    Described as: “When the expense system reports that a claim changed, update the expenses on it.”
+    - When claims reports claim updated, then:
+        - Run the action settle claim, with:
+            - Claim: the event's claim
+    - The contract of claims describes this event as: “One of the person's claims changed status.”
+
+* Poll claims
+    Described as: “Every six hours, while any claim is still being reviewed, ask the expense system where it stands. Runs unattended.”
+    - Every 6 hours, if expenses has an entry where its status is “submitted”, then:
+        - Run the action refresh claims
+            - If that fails, the failure is ignored.
+    - This rule can also run while the app is not open, because the app asks for permission to run in the background.
+
+* Deadline reminder
+    Described as: “Once a day, if the filing deadline is three days away or less and expenses are still open, remind the user once for that deadline. Runs unattended.”
+    - Every day, if next deadline is set, (the number of days from today's date to next deadline) is at most 3, (the number of days from today's date to next deadline) is at least 0, the number of entries in open expenses is more than 0 and (last deadline reminder is not set or (the number of days from last deadline reminder to today's date) is more than 7), then:
+        - Set last deadline reminder to today's date
+        - Announce the event deadline approaching, with:
+            - Deadline: next deadline
+            - Ready: the number of entries in ready
+            - Flagged: the number of entries in flagged
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Expenses due soon”
+            - Body: the text “[the number of entries in ready] ready and [the number of entries in flagged] flagged expenses must be filed by [next deadline].”
+            - Urgency: “normal”
+            - If that fails, the failure is ignored.
+    - This rule can also run while the app is not open, because the app asks for permission to run in the background.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The review process
+    Described as: “Each expense is filed, checked against the policy, flagged if it is outside it, and once it is within policy or justified it is ready to go on a claim, which is then paid or refused.”
+    - Each entry of expenses goes through this process separately. Its stage is kept in its status field, and it is told apart by its reference.
+    - It starts at the stage filed.
+    - Its stages:
+        - Filed
+            - Described as: “Just filed and not yet checked.”
+            - On check, the first of these that applies:
+                - If the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged.
+                    - There is no extra check on who may make this move.
+                    - When it moves:
+                        - Change the expense, setting:
+                            - Problems: problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none)
+                            - Policy version: version of policy
+                            - Checked at: the current time
+                - Otherwise, it moves to ready.
+                    - There is no extra check on who may make this move.
+                    - When it moves:
+                        - Change the expense, setting:
+                            - Problems: an empty list
+                            - Policy version: version of policy
+                            - Checked at: the current time
+        - Flagged
+            - Described as: “Outside policy. Waits for a justification, a correction of the policy, or withdrawal.”
+            - On justify: it moves to ready.
+                - Only allowed when (the length of (the event's justification, or empty text if there is none) without spaces at either end) is at least 10. Otherwise the move is refused.
+                - When it moves:
+                    - Change the expense, setting:
+                        - Justification: the event's justification without spaces at either end
+            - On check, the first of these that applies:
+                - If the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged.
+                    - There is no extra check on who may make this move.
+                    - When it moves:
+                        - Change the expense, setting:
+                            - Problems: problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none)
+                            - Policy version: version of policy
+                            - Checked at: the current time
+                - Otherwise, it moves to ready.
+                    - There is no extra check on who may make this move.
+                    - When it moves:
+                        - Change the expense, setting:
+                            - Problems: an empty list
+                            - Policy version: version of policy
+                            - Checked at: the current time
+            - On withdraw: it moves to withdrawn.
+                - There is no extra check on who may make this move.
+        - Ready
+            - Described as: “Within policy, or justified, and waiting to go on the next claim.”
+            - On submit: it moves to submitted.
+                - There is no extra check on who may make this move.
+                - When it moves:
+                    - Change the expense, setting:
+                        - Claim id: the event's claim id
+                        - Submitted at: the current time
+            - On check, the first of these that applies:
+                - If the expense's justification is empty text and the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged.
+                    - There is no extra check on who may make this move.
+                    - When it moves:
+                        - Change the expense, setting:
+                            - Problems: problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none)
+                            - Policy version: version of policy
+                            - Checked at: the current time
+                - Otherwise, it moves to ready.
+                    - There is no extra check on who may make this move.
+                    - When it moves:
+                        - Change the expense, setting:
+                            - Policy version: version of policy
+                            - Checked at: the current time
+            - On withdraw: it moves to withdrawn.
+                - There is no extra check on who may make this move.
+        - Submitted
+            - Described as: “On a claim that the organization is reviewing.”
+            - On pay: it moves to paid.
+                - There is no extra check on who may make this move.
+            - On refuse: it moves to rejected.
+                - There is no extra check on who may make this move.
+                - When it moves:
+                    - Change the expense, setting:
+                        - Problems: a list of (the event's note, or “The claim was refused.” if there is none)
+        - Paid (a final stage: nothing moves on from here)
+            - Described as: “Reimbursed.”
+        - Rejected (a final stage: nothing moves on from here)
+            - Described as: “The organization refused the claim it was on.”
+        - Withdrawn (a final stage: nothing moves on from here)
+            - Described as: “Taken back before it was claimed.”
+
+WHAT IT USES FROM OUTSIDE (3)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Claims
+    Described as: “Your organization's expense system: its spending policy, filing claims, and following them until they are paid.”
+    - Its contract “expenses:claims” is for: “File expense claims with an organization's expense system, read its spending policy, and follow claims until they are paid.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Get policy (only reads), for fetching policy.
+        - Submit claim (acts outside the app: it can send, pay or publish), for the action submit claim.
+        - List claims (only reads), for the action refresh claims.
+    - The app listens for: claim updated.
+    - Permissions asked for on it: read policy, follow claims and file claims.
+
+* Notify
+    Described as: “Reminds you before the monthly filing deadline and tells you when a claim is paid or refused.”
+    - Its contract “core:notify” is for: “Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.”
+    - Optional: the app still works without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the action settle claim and the rule deadline reminder.
+    - Permissions asked for on it: reminders.
+
+* Scheduler
+    Described as: “Lets the app check on your claims and the filing deadline while no agent is using it.”
+    - Its contract “core:scheduler” is for: “Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.”
+    - Optional: the app still works without it.
+    - A permission on it lets the app run while you are not using it.
+    - No step of the app calls it directly.
+    - Permissions asked for on it: unattended.
+
+WHAT IT ASKS PERMISSION FOR (5)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read policy
+    Reason given: “Read the expense policy so each receipt can be checked against it before anything is filed.”
+    - It asks to use claims for:
+        - “policy.read”: “Read your organization's expense policy.” Sensitivity: low.
+    - This lets it:
+        - Get policy (only reads): “Get the organization's current expense policy.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+* Follow claims
+    Reason given: “See whether the claims you filed were approved, refused or paid.”
+    - It asks to use claims for:
+        - “claims.read”: “See the expense claims you have filed and where they stand.” Sensitivity: medium.
+    - This lets it:
+        - List claims (only reads): “List the person's own claims, newest first.”
+    - It also lets the app be told when: claim updated.
+    - Limited to at most 12 times a day.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+* File claims
+    Reason given: “File expense claims in your name. Every claim needs your confirmation first.”
+    - It asks to use claims for:
+        - “claims.submit”: “File expense claims for reimbursement in your name.” Sensitivity: high.
+    - This lets it:
+        - Submit claim (acts outside the app: it can send, pay or publish): “File a claim for reimbursement. The organization starts reviewing it at once, so it cannot be recalled through this contract.”
+    - Limited to at most 5 times a day.
+    - It asks to keep this permission for at most 90 days.
+    - Required: if it is declined, the app does not load.
+
+* Reminders
+    Reason given: “Remind you before the filing deadline and tell you when a claim is paid or refused.”
+    - It asks to use notify for:
+        - “notify.self”: “Send you notifications.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user. Returns an identifier for the notification.”
+    - Limited to at most 3 times a day.
+    - No time limit is asked for.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+* Unattended
+    Reason given: “Check on your claims every six hours and look at the filing deadline once a day, even when no agent has the app open.”
+    - It asks to use scheduler for:
+        - “scheduler.background”: “Run this app's timers and rules while you are not using it.” Sensitivity: medium.
+    - This lets it:
+        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.”
+        - Cancel (changes data the service holds): “Cancel a pending wake-up by its key. Does nothing if none is pending.”
+    - It also lets the app be told when: wake.
+    - Holding it lets the app run while you are not using it.
+    - No limit on how often is asked for.
+    - It asks to keep this permission for at most 90 days.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* AI agents
+    Instructions for agents: “Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.”
+    - Agents can call these actions as tools:
+        - File expenses (the tool “fileExpenses”). Described for agents as: “File receipts you have read. Each needs reference, merchant, date, amount, currency and category; purpose and the receipt file are optional. Returns each expense with status ready or flagged and the policy problems found.”
+        - Justify expense (the tool “justifyExpense”).
+        - Withdraw expense (the tool “withdrawExpense”).
+        - Recheck policy (the tool “recheckPolicy”).
+        - Submit claim (the tool “submitClaim”), which needs a person to confirm each call.
+        - Refresh claims (the tool “refreshClaims”).
+    - Agents can read: expenses, known claims, policy, open expenses, findings, flagged, ready, ready total and next deadline.
+    - Agents can be told when: expense filed, claim submitted, claim settled, deadline approaching and the review process moves.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

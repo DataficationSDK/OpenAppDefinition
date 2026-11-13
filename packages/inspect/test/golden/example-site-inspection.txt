@@ -1,0 +1,581 @@
+App: “Site Inspection”
+======================
+
+SUMMARY
+-------
+
+- “Site Inspection” is an app with the id “com.example.site-inspection”, version “1.0.0”.
+- Its author describes it as: “A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.”
+- It holds 20 values and offers 15 actions.
+- On its own: it follows 2 rules that act without being asked. It asks for permission to keep running while you are not using it (through scheduler).
+- Outside services: reports (required), location (optional), camera (optional) and scheduler (optional).
+- Permissions: it asks for 4 permissions; 2 cover information rated high sensitivity (site location and problem photos).
+- It can change data held by: reports (create and update) and scheduler (wake at and cancel).
+- People use it on 3 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (20)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Checklist
+    Described as: “The items checked on every inspection. Follows you across devices; an edit based on an out-of-date checklist is refused instead of overwriting a newer one.”
+    - Stored. It starts as a list of 10 entries with:
+        - Entry 1: a record with:
+            - Id: “exits”
+            - Section: “Access and exits”
+            - Prompt: “Emergency exits and routes are clear and signed.”
+            - Photo on fail: true
+        - Entry 2: a record with:
+            - Id: “access”
+            - Section: “Access and exits”
+            - Prompt: “Site access is controlled and visitors are signed in.”
+            - Photo on fail: false
+        - Entry 3: a record with:
+            - Id: “extinguishers”
+            - Section: “Fire safety”
+            - Prompt: “Fire extinguishers are in place, charged and in date.”
+            - Photo on fail: true
+        - Entry 4: a record with:
+            - Id: “hotWork”
+            - Section: “Fire safety”
+            - Prompt: “Hot work has a permit and a fire watch.”
+            - Photo on fail: false
+        - Entry 5: a record with:
+            - Id: “ppe”
+            - Section: “People”
+            - Prompt: “Everyone on site is wearing the required protective equipment.”
+            - Photo on fail: true
+        - Entry 6: a record with:
+            - Id: “firstAid”
+            - Section: “People”
+            - Prompt: “A stocked first aid kit and a trained first aider are on site.”
+            - Photo on fail: false
+        - Entry 7: a record with:
+            - Id: “scaffold”
+            - Section: “Work at height”
+            - Prompt: “Scaffolding is tagged as inspected within the last 7 days.”
+            - Photo on fail: true
+        - Entry 8: a record with:
+            - Id: “edges”
+            - Section: “Work at height”
+            - Prompt: “Open edges and holes have guard rails or covers.”
+            - Photo on fail: true
+        - Entry 9: a record with:
+            - Id: “electrical”
+            - Section: “Equipment”
+            - Prompt: “Electrical panels are closed and cables are protected from damage.”
+            - Photo on fail: true
+        - Entry 10: a record with:
+            - Id: “housekeeping”
+            - Section: “Equipment”
+            - Prompt: “Walkways are free of debris and materials are stacked safely.”
+            - Photo on fail: true
+    - Kept for you, and follows you across your devices.
+    - A change based on an out-of-date copy is refused.
+    - It holds a list of checklist items.
+
+* Profile
+    Described as: “Who you are, as printed on each report. Follows you across devices; the latest change wins.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds a profile, or nothing.
+
+* Sent
+    Described as: “Reports you have filed from any of your devices. Lists from different devices are merged.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - When changes made at the same time clash, they are merged (list entries are matched by id).
+    - It holds a list of sent reports.
+
+* Inspections
+    Described as: “Inspections on this device: in progress, waiting to be sent, or sent. Kept on the device because their photos are.”
+    - Stored. It starts as an empty list.
+    - Kept on this device only.
+    - It holds a list of inspections.
+
+* Answers
+    Described as: “The answers, notes and photos of the inspections on this device.”
+    - Stored. It starts as an empty list.
+    - Kept on this device only.
+    - It holds a list of answers.
+
+* Current id
+    Described as: “The inspection open on this device.”
+    - Stored. It starts empty.
+    - Kept on this device only.
+    - It holds text, or nothing.
+
+* Draft site
+    Described as: “Site name being typed.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft address
+    Described as: “Site address being typed.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft name
+    Described as: “Your name being typed.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft company
+    Described as: “Your company being typed.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft license
+    Described as: “Your license number being typed.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Problem
+    Described as: “The last thing that went wrong, shown until dismissed.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Current
+    Described as: “The inspection open on this device.”
+    - Calculated: nothing if current id is not set; otherwise the first entry of inspections where its id is current id, or nothing if there is none.
+    - It holds an inspection, or nothing.
+
+* Current answers
+    Described as: “The answers of the open inspection.”
+    - Calculated: answers where its inspection id is current id.
+    - It holds a list of answers.
+
+* Answer by item
+    Described as: “The open inspection's answers, looked up by checklist item.”
+    - Calculated: current answers grouped by item id.
+    - It holds any value.
+
+* Sections
+    Described as: “The checklist's sections, in order.”
+    - Calculated: (section for each of checklist) without repeated entries.
+    - It holds a list of text values.
+
+* Unanswered
+    Described as: “Items of the open inspection not answered yet.”
+    - Calculated: the number of entries of current answers where its result is not set.
+    - It holds a whole number.
+
+* Missing photos
+    Described as: “Failed items of the open inspection that still need a photo.”
+    - Calculated: prompt for each of (current answers where the current answer's result is “fail”, the size of the current answer's photos is 0 and (checklist has an entry where its id is the current answer's item id and its photo on fail is true)).
+    - It holds a list of text values.
+
+* Drafts
+    Described as: “Inspections in progress on this device.”
+    - Calculated: inspections where its status is “draft”.
+    - It holds a list of inspections.
+
+* Queued
+    Described as: “Finished inspections waiting to be sent from this device.”
+    - Calculated: inspections where its status is “queued”.
+    - It holds a list of inspections.
+
+WHAT IT CAN DO (15)
+-------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Save profile
+    Described as: “Set the inspector name, company and license number printed on reports.”
+    - It needs:
+        - Name: text. Described as: “Your full name.”
+        - Company: text. Described as: “Who you inspect for.”
+        - License: text (if left out, empty text). Described as: “Your inspector license or card number, if any.”
+    - It may be done only when (the length of the name given without spaces at either end) is more than 0 and (the length of the company given without spaces at either end) is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set profile to a record with:
+            - Name: the name given without spaces at either end
+            - Company: the company given without spaces at either end
+            - License: the license given without spaces at either end
+
+* Start inspection
+    Described as: “Start a new inspection of a site and record where you are, when the device can tell.”
+    - It needs:
+        - Site name: text. Described as: “The site's name, such as Riverside block C.”
+        - Site address: text (if left out, empty text). Described as: “The site's address. Needed when the device cannot record a location.”
+    - It gives back text.
+    - It may be done only when (the length of the site name given without spaces at either end) is more than 0 and profile is set. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Add an entry to inspections with:
+            - Id: a new unique id
+            - Site name: the site name given without spaces at either end
+            - Site address: the site address given without spaces at either end
+            - Location: nothing
+            - Started at: the current time
+            - Finished at: nothing
+            - Documents: an empty list
+            - Status: “draft”
+            - Report id: nothing
+            - Attempts: 0
+            - Last error: nothing
+        - Set current id to id of the last entry of inspections
+        - For each entry of checklist, called check:
+            - Add an entry to answers with:
+                - Id: a new unique id
+                - Inspection id: current id
+                - Item id: id of check
+                - Prompt: prompt of check
+                - Result: nothing
+                - Note: empty text
+                - Photos: an empty list
+        - If location is available:
+            - Run the action record location
+                - If that fails:
+                    - Set problem to the text “The location could not be recorded: [the error message]”
+        - Clear draft site
+        - Clear draft address
+        - Finish, giving back current id
+
+* Record location
+    Described as: “Record where the open inspection is taking place.”
+    - It needs no input.
+    - It may be done only when current is set and status of current is “draft”. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Call location to current, keeping the result as here, with:
+            - Precision: “precise”
+            - Max age: “PT2M”
+        - In inspections, change every entry where its id is current id, setting:
+            - Location: here
+
+* Resume inspection
+    Described as: “Open an inspection in progress on this device.”
+    - It needs:
+        - Id: text. Described as: “Which inspection.”
+    - It may be done only when drafts has an entry where its id is the id given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set current id to the id given
+
+* Answer item
+    Described as: “Answer a checklist item on the open inspection: pass, fail, or not applicable.”
+    - It needs:
+        - Item id: text. Described as: “Which checklist item.”
+        - Result: one of “pass”, “fail” or “na”. Described as: “pass, fail or na.”
+    - It may be done only when current is set, status of current is “draft” and (current answers has an entry where its item id is the item id given). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - In answers, change every entry where its inspection id is current id and its item id is the item id given, setting:
+            - Result: the result given
+
+* Note item
+    Described as: “Write a note against a checklist item on the open inspection.”
+    - It needs:
+        - Item id: text. Described as: “Which checklist item.”
+        - Note: text. Described as: “The note.”
+    - It may be done only when current is set, status of current is “draft” and (current answers has an entry where its item id is the item id given). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - In answers, change every entry where its inspection id is current id and its item id is the item id given, setting:
+            - Note: the note given
+
+* Take photo
+    Described as: “Take a photo with the camera and attach it to a checklist item on the open inspection.”
+    - It needs:
+        - Item id: text. Described as: “Which checklist item.”
+    - It may be done only when camera is available, current is set, status of current is “draft” and (current answers has an entry where its item id is the item id given). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Call camera to capture photo, keeping the result as photo, with:
+            - Facing: “back”
+        - If photo is set:
+            - In answers, change every entry where its inspection id is current id and its item id is the item id given, setting:
+                - Photos: photos of (the first entry of current answers where its item id is the item id given, or nothing if there is none) followed by (a list of photo)
+
+* Set item photos
+    Described as: “Set the photos attached to a checklist item on the open inspection, for example photos chosen from the device.”
+    - It needs:
+        - Item id: text. Described as: “Which checklist item.”
+        - Photos: a list of file refs. Described as: “All the photos for the item.”
+    - It may be done only when current is set, status of current is “draft” and (current answers has an entry where its item id is the item id given). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - In answers, change every entry where its inspection id is current id and its item id is the item id given, setting:
+            - Photos: the photos given
+
+* Set documents
+    Described as: “Set the documents attached to the open inspection, such as permits or drawings.”
+    - It needs:
+        - Files: a list of file refs. Described as: “All the documents.”
+    - It may be done only when current is set and status of current is “draft”. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - In inspections, change every entry where its id is current id, setting:
+            - Documents: the files given
+
+* Finish inspection
+    Described as: “Finish the open inspection once every item is answered and every failed item that needs one has a photo. It is sent at once when there is a connection, and otherwise waits on this device.”
+    - It needs no input.
+    - It gives back text.
+    - It may be done only when current is set, status of current is “draft”, unanswered is 0, the number of entries in missing photos is 0 and (location of current is set or site address of current is not empty text). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - In inspections, change every entry where its id is current id, setting:
+            - Status: “queued”
+            - Finished at: the current time
+        - Announce the event inspection finished, with:
+            - Id: current id
+            - Site name: site name of current
+            - Failures: the number of entries of current answers where its result is “fail”
+        - Clear current id
+        - If the device is online:
+            - Run the action send waiting
+        - Finish, giving back “Sent.” if the device is online; otherwise “Saved on this device. It will be sent when there is a connection.”
+
+* Send waiting
+    Described as: “Send every finished inspection that is waiting on this device. Ones that fail stay waiting and are tried again later. Returns how many are still waiting.”
+    - It needs no input.
+    - It gives back a whole number.
+    - It may be done only when the device is online. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - For each entry of queued, called waiting:
+            - Run the action file report, with:
+                - Id: id of waiting
+                - If that fails:
+                    - In inspections, change every entry where its id is id of waiting, setting:
+                        - Attempts: attempts of waiting plus 1
+                        - Last error: the error message
+        - Finish, giving back the number of entries in queued
+
+* File report
+    Described as: “File one finished inspection as a report and record that it was sent.”
+    - It needs:
+        - Id: text. Described as: “Which inspection.”
+    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - What it does:
+        - Call reports to create (this changes data held by reports), keeping the result as report, with:
+            - Fields: a record with:
+                - Inspection id: the id given
+                - Site name: site name of (the first entry of inspections where its id is the id given, or nothing if there is none)
+                - Site address: site address of (the first entry of inspections where its id is the id given, or nothing if there is none)
+                - Location: location of (the first entry of inspections where its id is the id given, or nothing if there is none)
+                - Started at: started at of (the first entry of inspections where its id is the id given, or nothing if there is none)
+                - Finished at: finished at of (the first entry of inspections where its id is the id given, or nothing if there is none)
+                - Inspector: profile
+                - Documents: documents of (the first entry of inspections where its id is the id given, or nothing if there is none)
+                - Answers: for each of (answers where its inspection id is the id given), a record with item set to item id, prompt set to prompt, result set to result, note set to note and photos set to photos
+                - Failures: the number of entries of answers where its inspection id is the id given and its result is “fail”
+        - In inspections, change every entry where its id is the id given, setting:
+            - Status: “submitted”
+            - Report id: id of report
+            - Last error: nothing
+        - Add an entry to sent with:
+            - Id: the id given
+            - Report id: id of report
+            - Site name: site name of (the first entry of inspections where its id is the id given, or nothing if there is none)
+            - Finished at: finished at of (the first entry of inspections where its id is the id given, or nothing if there is none)
+            - Submitted at: the current time
+            - Failures: the number of entries of answers where its inspection id is the id given and its result is “fail”
+        - Announce the event report filed, with:
+            - Id: the id given
+            - Report id: id of report
+
+* Discard inspection
+    Described as: “Delete an inspection that has not been sent, with its answers and photo links, from this device.”
+    - It needs:
+        - Id: text. Described as: “Which inspection.”
+    - It may be done only when inspections has an entry where its id is the id given and its status is not “submitted”. Otherwise it is refused.
+    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - What it does:
+        - Remove from answers every entry where its inspection id is the id given
+        - Remove from inspections every entry where its id is the id given
+        - If current id is the id given:
+            - Clear current id
+
+* Add checklist item
+    Described as: “Add an item to the checklist used by future inspections.”
+    - It needs:
+        - Section: text. Described as: “The heading to list it under.”
+        - Prompt: text. Described as: “What to check, as a statement that is true when all is well.”
+        - Photo on fail: yes or no (if left out, true). Described as: “Whether a failed answer needs a photo.”
+    - It may be done only when (the length of the section given without spaces at either end) is more than 0 and (the length of the prompt given without spaces at either end) is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Add an entry to checklist with:
+            - Id: a new unique id
+            - Section: the section given without spaces at either end
+            - Prompt: the prompt given without spaces at either end
+            - Photo on fail: the photo on fail given
+
+* Remove checklist item
+    Described as: “Remove an item from the checklist used by future inspections. Inspections already started keep it.”
+    - It needs:
+        - Id: text. Described as: “Which item.”
+    - It may be done only when (checklist has an entry where its id is the id given) and the number of entries in checklist is more than 1. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Remove from checklist every entry where its id is the id given
+
+WHAT IT DOES ON ITS OWN (2)
+---------------------------
+
+Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+
+* Send when online
+    Described as: “As soon as the device is back online, send finished inspections that are waiting.”
+    - When it becomes true that the device is online, if the number of entries in queued is more than 0, then:
+        - Run the action send waiting
+            - If that fails, the failure is ignored.
+
+* Retry waiting
+    Described as: “Every 15 minutes, if inspections are still waiting and there is a connection, try sending them again. With the background permission this also happens while the app is closed.”
+    - Every 15 minutes, if the device is online and the number of entries in queued is more than 0, then:
+        - Run the action send waiting
+            - If that fails, the failure is ignored.
+    - This rule can also run while the app is not open, because the app asks for permission to run in the background.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (4)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Reports
+    Described as: “Where finished inspection reports are filed.”
+    - Its contract “core:records” is for: “Read and change a collection of records kept somewhere else, such as tickets in a tracker, rows in a spreadsheet or rows in a database table. Adapters to those systems implement this contract. Some providers also work offline, queueing changes until they reconnect.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Collection: “site-inspections”
+    - The app uses it to:
+        - Create (changes data the service holds), for the action file report.
+    - Permissions asked for on it: file reports.
+
+* Location
+    Described as: “Records where an inspection took place. Optional: without it you type the address.”
+    - Its contract “core:location” is for: “Find where the device is right now, once per request. A grant can be limited to approximate positions with a where condition on precision.”
+    - Optional: the app still works without it.
+    - The app uses it to:
+        - Current (only reads), for the action record location.
+    - Permissions asked for on it: site location.
+
+* Camera
+    Described as: “Takes photos of problems from inside the checklist. Optional: without it you attach photos from the device.”
+    - Its contract “core:media” is for: “Capture a photo or a short audio clip with the device, with the user taking the photo or making the recording themselves.”
+    - Optional: the app still works without it.
+    - It can work without a network connection.
+    - The app uses it to:
+        - Capture photo (only reads), asking you each time, for the action take photo.
+    - Permissions asked for on it: problem photos.
+
+* Scheduler
+    Described as: “Sends waiting reports when the connection comes back, even if the app is closed.”
+    - Its contract “core:scheduler” is for: “Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.”
+    - Optional: the app still works without it.
+    - A permission on it lets the app run while you are not using it.
+    - No step of the app calls it directly.
+    - Permissions asked for on it: send in background.
+
+WHAT IT ASKS PERMISSION FOR (4)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* File reports
+    Reason given: “File each finished inspection, with its answers, photos and documents, as a new report. The app cannot read, change or delete existing reports.”
+    - It asks to use reports for:
+        - “records.write”: “Add and change records in the collection.” Sensitivity: medium.
+    - This lets it:
+        - Create (changes data the service holds): “Add a new record. The provider assigns its id.”
+        - Update (changes data the service holds): “Change some fields of a record. Fields not given are left unchanged.”
+    - Limited to at most 60 times a day.
+    - No time limit is asked for.
+    - Required: if it is declined, the app does not load.
+
+* Site location
+    Reason given: “Record exactly where each inspection took place, once when it starts and again only if you ask.”
+    - It asks to use location for:
+        - “location.current”: “See where your device is when the app asks.” Sensitivity: high.
+    - This lets it:
+        - Current (only reads): “Get the device's current position.”
+    - Limited to at most 40 times a day.
+    - No time limit is asked for.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+* Problem photos
+    Reason given: “Let you photograph problems from inside the checklist. A photo is only taken when you press the shutter.”
+    - It asks to use camera for:
+        - “media.camera”: “Use your camera when you choose to take a photo.” Sensitivity: high.
+    - This lets it:
+        - Capture photo (only reads): “Open the camera for the user to take one photo. Returns null if they cancel.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+* Send in background
+    Reason given: “Check every 15 minutes for a connection and send finished inspections that are waiting, even when the app is closed.”
+    - It asks to use scheduler for:
+        - “scheduler.background”: “Run this app's timers and rules while you are not using it.” Sensitivity: medium.
+    - This lets it:
+        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.”
+        - Cancel (changes data the service holds): “Cancel a pending wake-up by its key. Does nothing if none is pending.”
+    - It also lets the app be told when: wake.
+    - Holding it lets the app run while you are not using it.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (3)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Site inspections”.
+    - From here you can start: start inspection, resume inspection, discard inspection and send waiting.
+    - It leads to the screens: profile and inspect.
+    - It changes these values directly as you use it: draft site, draft address, problem, draft name, draft company and draft license.
+
+* The screen profile
+    - Its title is “Your details”.
+    - From here you can start: save profile.
+    - It changes these values directly as you use it: draft name, draft company, draft license and problem.
+
+* The screen inspect
+    - Its title is “Inspection” if current is not set; otherwise site name of current.
+    - From here you can start: record location, answer item, note item, take photo, set item photos, set documents and finish inspection.
+    - It leads to the screens: home.
+    - It changes these values directly as you use it: problem.
+    - It shows content named by uri of photo (for the image control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

@@ -1,0 +1,423 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.trip-savings",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip Savings",
+    "description": "Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.",
+    "license": "Apache-2.0",
+    "tags": [
+      "savings",
+      "travel",
+      "goals"
+    ],
+    "icon": "star"
+  },
+  "instructions": "Amounts are in the user's own currency. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.",
+  "tools": [
+    {
+      "name": "setGoal",
+      "description": "Change how much you want to save and, optionally, the date you want it by.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "The new savings target, in your currency."
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new target date. Leave it out to keep the current date."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "confirm": false,
+      "conditions": "the amount given is more than 0 and (the by given is not set or the by given is after today's date)"
+    },
+    {
+      "name": "addCashDeposit",
+      "description": "Count money you set aside outside the bank, such as cash in a jar, toward the goal.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "How much you set aside, in your currency."
+          },
+          "note": {
+            "type": "string",
+            "description": "A short note to recognize it by, such as Birthday money.",
+            "default": "Cash"
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "When you set it aside. Leave it out for today."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false,
+      "conditions": "the amount given is more than 0"
+    },
+    {
+      "name": "removeCashDeposit",
+      "description": "Remove a cash deposit you added by mistake.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Which cash deposit to remove."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": false,
+      "conditions": "cash deposits has an entry where its id is the id given"
+    },
+    {
+      "name": "startOver",
+      "description": "Start saving from today: forget cash deposits, ignore bank deposits before today and reset the milestones. The goal and date stay as they are.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": true
+    }
+  ],
+  "resources": [
+    {
+      "name": "goal",
+      "description": "How much you want to have saved for the trip, in your own currency.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "targetDate",
+      "description": "The day you want the money by. Starts as the first day of the coming summer.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "cashDeposits",
+      "description": "Money you set aside outside the bank, which still counts toward the goal.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CashDeposit"
+        },
+        "$defs": {
+          "CashDeposit": {
+            "title": "Cash deposit",
+            "description": "Money set aside outside the bank, such as cash in a jar, that should still count toward the goal.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "amount",
+              "date",
+              "note"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "saved",
+      "description": "Everything saved toward the trip so far.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "remaining",
+      "description": "How much is still left to save.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "progress",
+      "description": "The share of the goal saved so far, from 0 to 1.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "daysLeft",
+      "description": "Days until the target date, or null when there is no date.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "perWeek",
+      "description": "How much to put aside each week from now on to reach the goal by the target date.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "onTrack",
+      "description": "Whether savings are within a tenth of where an even pace would put them today.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "boolean"
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [
+    {
+      "name": "goalReached",
+      "description": "Raised by the rule celebrateGoal.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Saved."
+          },
+          "goal": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Goal."
+          }
+        },
+        "required": [
+          "saved",
+          "goal"
+        ]
+      }
+    },
+    {
+      "name": "milestoneReached",
+      "description": "Raised by the rule celebrateHalfway.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "percent": {
+            "const": 50
+          },
+          "saved": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Saved."
+          },
+          "goal": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Goal."
+          }
+        },
+        "required": [
+          "percent",
+          "saved",
+          "goal"
+        ]
+      }
+    },
+    {
+      "name": "fellBehind",
+      "description": "Raised by the rule warnWhenBehind.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Saved."
+          },
+          "expected": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Expected by now."
+          },
+          "perWeek": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Per week."
+          }
+        },
+        "required": [
+          "saved",
+          "expected",
+          "perWeek"
+        ]
+      }
+    },
+    {
+      "name": "goalChanged",
+      "description": "Raised by the action setGoal.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The amount given."
+          },
+          "targetDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Target date. A date, or a date and time, in ISO 8601 form."
+          }
+        },
+        "required": [
+          "goal",
+          "targetDate"
+        ]
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "readSavingsDeposits",
+      "kind": "capability",
+      "reason": "See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.",
+      "required": true,
+      "capability": "bank",
+      "contract": "com.example.finance:accounts",
+      "scopes": [
+        {
+          "name": "transactions.read",
+          "description": "See transactions on your connected accounts: amounts, dates and descriptions.",
+          "sensitivity": "high"
+        }
+      ],
+      "rate": {
+        "count": 24,
+        "per": "P1D"
+      },
+      "duration": "P1Y",
+      "where": "input.accountKind == 'savings' && input.direction == 'in'"
+    },
+    {
+      "name": "progressNotices",
+      "kind": "capability",
+      "reason": "Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.",
+      "required": false,
+      "capability": "notify",
+      "contract": "org.openappdefinition.core:notify",
+      "scopes": [
+        {
+          "name": "notify.self",
+          "description": "Send you notifications.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 3,
+        "per": "P1D"
+      }
+    }
+  ],
+  "grants": null
+}

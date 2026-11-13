@@ -1,0 +1,34 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.word-game",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Word Builder",
+    "description": "A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.",
+    "license": "Apache-2.0",
+    "tags": [
+      "game",
+      "kids",
+      "words",
+      "travel"
+    ],
+    "icon": "star"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "wordList",
+      "kind": "code",
+      "reason": "Runs a small built-in word list to find every word hidden in each round's letters, so the game can check your guesses and show the words you missed. It has no access to anything else.",
+      "required": true,
+      "code": "findWords",
+      "rate": {
+        "count": 120,
+        "per": "PT1H"
+      }
+    }
+  ],
+  "grants": null
+}

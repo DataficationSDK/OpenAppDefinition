@@ -1,0 +1,402 @@
+App: “Trip Savings”
+===================
+
+SUMMARY
+-------
+
+- “Trip Savings” is an app with the id “com.example.trip-savings”, version “1.0.0”.
+- Its author describes it as: “Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.”
+- It holds 23 values and offers 4 actions.
+- On its own: it follows 3 rules that act without being asked. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.
+- Outside services: bank (required) and notify (optional).
+- Permissions: it asks for 2 permissions; 1 covers information rated high sensitivity (read savings deposits).
+- It can act outside the app (send, pay or publish) through: notify (send).
+- People use it on 4 screens.
+- AI agents can call 4 actions and read 9 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (23)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Goal
+    Described as: “How much you want to have saved for the trip, in your own currency.”
+    - Stored. It starts as 5000.
+    - Kept for you, and follows you across your devices.
+    - It holds a number.
+    - Agents can read it.
+    - An app that includes this one can set it, as the input goal.
+
+* Target date
+    Described as: “The day you want the money by. Starts as the first day of the coming summer.”
+    - Stored. It starts as the text “[the year of today's date]-06-21” if the month number (1 to 12) of today's date is less than 6; otherwise the text “[the year of today's date plus 1]-06-21”.
+    - Kept for you, and follows you across your devices.
+    - It holds a date, or nothing.
+    - Agents can read it.
+    - An app that includes this one can set it, as the input target date.
+
+* Start date
+    Described as: “The day you started saving. Only deposits from this day on count.”
+    - Stored. It starts as today's date.
+    - Kept for you, and follows you across your devices.
+    - It holds a date.
+
+* Cash deposits
+    Described as: “Money you set aside outside the bank, which still counts toward the goal.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of cash deposits.
+    - Agents can read it.
+
+* Deposits
+    Described as: “Money that arrived in your savings accounts since you started.”
+    - Fetched by asking bank to list transactions, with:
+        - Account kind: “savings”
+        - Direction: “in”
+        - Since: start date
+    - It is fetched again every 6 hours, when the app opens, when a value it is fetched with changes and when bank reports transaction posted.
+    - It cannot be changed by the app; it shows what the service returned last.
+    - It holds a list of transactions.
+    - Marked sensitive: it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
+
+* Celebrated
+    Described as: “Milestones already celebrated, as percentages of the goal, so each one is announced only once.”
+    - Stored. It starts as an empty list.
+    - Kept for you, and follows you across your devices.
+    - It holds a list of whole numbers.
+
+* Last behind notice
+    Described as: “When you were last told you were falling behind, so the reminder comes at most once a week.”
+    - Stored. It starts empty.
+    - Kept for you, and follows you across your devices.
+    - It holds a date, or nothing.
+
+* Notice problem
+    Described as: “Why the last notification could not be sent, if it failed.”
+    - Stored. It starts empty.
+    - Kept on this device only.
+    - It holds text, or nothing.
+
+* Form error
+    Described as: “The problem with the last form you submitted, shown beside the form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Draft goal
+    Described as: “The goal being typed into the goal form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a number, or nothing.
+
+* Draft date
+    Described as: “The date being chosen in the goal form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a date, or nothing.
+
+* Draft cash
+    Described as: “The amount being typed into the cash form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds a number, or nothing.
+
+* Draft note
+    Described as: “The note being typed into the cash form.”
+    - Stored. It starts empty.
+    - Kept only while the app is open, then forgotten.
+    - It holds text, or nothing.
+
+* Bank saved
+    Described as: “Money that has arrived in your savings accounts since you started, not counting deposits the bank is still processing.”
+    - Calculated: the sum of amount for each of (deposits where its pending is false).
+    - It holds a number.
+
+* Cash saved
+    Described as: “Money you set aside outside the bank.”
+    - Calculated: the sum of amount for each of cash deposits.
+    - It holds a number.
+
+* Saved
+    Described as: “Everything saved toward the trip so far.”
+    - Calculated: bank saved plus cash saved.
+    - It holds a number.
+    - Agents can read it.
+    - Apps that include this one can read it.
+
+* Remaining
+    Described as: “How much is still left to save.”
+    - Calculated: the larger of (goal minus saved) and 0.
+    - It holds a number.
+    - Agents can read it.
+    - Apps that include this one can read it.
+
+* Progress
+    Described as: “The share of the goal saved so far, from 0 to 1.”
+    - Calculated: (the smaller of (saved divided by goal) and 1) if goal is more than 0; otherwise 0.
+    - It holds a number.
+    - Agents can read it.
+    - Apps that include this one can read it.
+
+* Days left
+    Described as: “Days until the target date, or null when there is no date.”
+    - Calculated: nothing if target date is not set; otherwise the larger of (the number of days from today's date to target date) and 0.
+    - It holds a whole number, or nothing.
+    - Agents can read it.
+
+* Per week
+    Described as: “How much to put aside each week from now on to reach the goal by the target date.”
+    - Calculated: nothing if days left is not set; remaining if days left is less than 7; otherwise (remaining divided by (days left divided by 7)) rounded to 2 decimal places.
+    - It holds a number, or nothing.
+    - Agents can read it.
+    - Apps that include this one can read it.
+
+* Expected by now
+    Described as: “How much you would have saved by today if you saved the same amount every day from the start.”
+    - Calculated: nothing if target date is not set; otherwise goal times (the smaller of ((the larger of (the number of days from start date to today's date) and 0) divided by (the larger of (the number of days from start date to target date) and 1)) and 1).
+    - It holds a number, or nothing.
+
+* On track
+    Described as: “Whether savings are within a tenth of where an even pace would put them today.”
+    - Calculated: whether expected by now is not set or saved is at least expected by now times 0.9.
+    - It holds yes or no.
+    - Agents can read it.
+    - Apps that include this one can read it.
+
+* Recent deposits
+    Described as: “The twenty most recent bank and cash deposits, newest first, for display.”
+    - Calculated from deposits and cash deposits. The calculation is long; in words:
+        - The result of taking ((for each of deposits, a record with id set to id, date set to date, description set to description, amount set to amount and source set to “Bank”) followed by (for each of cash deposits, a record with id set to id, date set to date, description set to note, amount set to amount and source set to “Cash”)), then sorting by date, in ascending order, then reversing the order, then keeping the first 20.
+    - It holds a list of values of any kind.
+
+WHAT IT CAN DO (4)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Set goal
+    Described as: “Change how much you want to save and, optionally, the date you want it by.”
+    - It needs:
+        - Amount: a number. Described as: “The new savings target, in your currency.”
+        - By: a date, or nothing (optional). Described as: “The new target date. Leave it out to keep the current date.”
+    - It gives back a number.
+    - It may be done only when the amount given is more than 0 and (the by given is not set or the by given is after today's date). Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set goal to the amount given
+        - If the by given is set:
+            - Set target date to the by given
+        - Set celebrated to celebrated where it is at most saved divided by the amount given times 100
+        - Clear form error
+        - Announce the event goal changed, with:
+            - Goal: the amount given
+            - Target date: target date
+        - Finish, giving back the amount given
+
+* Add cash deposit
+    Described as: “Count money you set aside outside the bank, such as cash in a jar, toward the goal.”
+    - It needs:
+        - Amount: a number. Described as: “How much you set aside, in your currency.”
+        - Note: text (if left out, “Cash”). Described as: “A short note to recognize it by, such as Birthday money.”
+        - On: a date (optional). Described as: “When you set it aside. Leave it out for today.”
+    - It gives back text.
+    - It may be done only when the amount given is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - Apps that include this one can run it.
+    - What it does:
+        - Add an entry to cash deposits with:
+            - Id: a new unique id
+            - Amount: the amount given
+            - Date: the on given, or today's date if there is none
+            - Note: the note given
+        - Clear form error
+        - Announce the event cash deposit added, with:
+            - Amount: the amount given
+        - Finish, giving back id of the last entry of cash deposits
+
+* Remove cash deposit
+    Described as: “Remove a cash deposit you added by mistake.”
+    - It needs:
+        - Id: text. Described as: “Which cash deposit to remove.”
+    - It may be done only when cash deposits has an entry where its id is the id given. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Remove from cash deposits every entry where its id is the id given
+
+* Start over
+    Described as: “Start saving from today: forget cash deposits, ignore bank deposits before today and reset the milestones. The goal and date stay as they are.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set start date to today's date
+        - Set cash deposits to an empty list
+        - Set celebrated to an empty list
+        - Clear last behind notice
+
+WHAT IT DOES ON ITS OWN (3)
+---------------------------
+
+Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+
+* Celebrate halfway
+    Described as: “The first time your savings pass half of the goal, celebrate and send a notification.”
+    - When it becomes true that progress is at least 0.5, if celebrated does not include 50 and progress is less than 1, then:
+        - Add 50 to celebrated
+        - Announce the event milestone reached, with:
+            - Percent: 50
+            - Saved: saved
+            - Goal: goal
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Halfway there”
+            - Body: “You have saved half of what you need for the trip.”
+            - View: “home”
+            - If that fails:
+                - Set notice problem to the error message
+
+* Celebrate goal
+    Described as: “The first time your savings reach the goal, celebrate and send a notification.”
+    - When it becomes true that saved is at least goal, if celebrated does not include 100 and goal is more than 0, then:
+        - Add 100 to celebrated
+        - Announce the event goal reached, with:
+            - Saved: saved
+            - Goal: goal
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Goal reached”
+            - Body: “You have saved everything you need for the trip.”
+            - View: “home”
+            - Urgency: “high”
+            - If that fails:
+                - Set notice problem to the error message
+
+* Warn when behind
+    Described as: “When fresh bank data shows you have fallen behind an even pace, tell you how much to save each week to catch up, at most once a week.”
+    - When it becomes true that deposits has loaded, on track is false and saved is less than goal, if last behind notice is not set or (the number of days from last behind notice to today's date) is at least 7, then:
+        - Set last behind notice to today's date
+        - Announce the event fell behind, with:
+            - Saved: saved
+            - Expected: expected by now
+            - Per week: per week
+        - Call notify to send (this acts outside the app), with:
+            - Title: “A little behind”
+            - Body: the text “Putting aside [per week rounded to a whole number] a week from now on gets you there in time.”
+            - View: “home”
+            - If that fails:
+                - Set notice problem to the error message
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (2)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Bank
+    Described as: “Your bank, used only to see money arriving in your savings accounts so progress keeps itself up to date.”
+    - Its contract “finance:accounts” is for: “Read a person's bank accounts, the transactions on them and their balances, without moving money. Use it to track savings, budgets and spending.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - List transactions (only reads), for fetching deposits.
+    - The app listens for: transaction posted.
+    - Permissions asked for on it: read savings deposits.
+
+* Notify
+    Described as: “Lets the app tell you when you pass the halfway mark, reach the goal, or start falling behind.”
+    - Its contract “core:notify” is for: “Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.”
+    - Optional: the app still works without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the rule celebrate halfway, the rule celebrate goal and the rule warn when behind.
+    - Permissions asked for on it: progress notices.
+
+WHAT IT ASKS PERMISSION FOR (2)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read savings deposits
+    Reason given: “See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.”
+    - It asks to use bank for:
+        - “transactions.read”: “See transactions on your connected accounts: amounts, dates and descriptions.” Sensitivity: high.
+    - This lets it:
+        - List transactions (only reads): “List transactions, newest first, filtered by kind of account, direction and date range.”
+    - It also lets the app be told when: transaction posted.
+    - Only when the account kind in the request is “savings” and the direction in the request is “in”.
+    - Limited to at most 24 times a day.
+    - It asks to keep this permission for at most 1 year.
+    - Required: if it is declined, the app does not load.
+
+* Progress notices
+    Reason given: “Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.”
+    - It asks to use notify for:
+        - “notify.self”: “Send you notifications.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user. Returns an identifier for the notification.”
+    - Limited to at most 3 times a day.
+    - No time limit is asked for.
+    - Optional: if it is declined, the app still loads, and what it covers will not work.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is “Trip savings”.
+    - From here you can start: remove cash deposit.
+    - It leads to the screens: edit goal and add cash.
+    - It changes these values directly as you use it: draft goal and draft date.
+
+* The screen edit goal
+    - Its title is “Change your goal”.
+    - From here you can start: set goal.
+    - It changes these values directly as you use it: draft goal, draft date and form error.
+
+* The screen add cash
+    - Its title is “Add cash savings”.
+    - From here you can start: add cash deposit.
+    - It changes these values directly as you use it: draft cash, draft note and form error.
+
+* The screen summary
+    - Its title is “Trip savings”.
+
+* AI agents
+    Instructions for agents: “Amounts are in the user's own currency. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.”
+    - Agents can call these actions as tools:
+        - Set goal (the tool “setGoal”).
+        - Add cash deposit (the tool “addCashDeposit”).
+        - Remove cash deposit (the tool “removeCashDeposit”).
+        - Start over (the tool “startOver”), which needs a person to confirm each call.
+    - Agents can read: goal, target date, cash deposits, saved, remaining, progress, days left, per week and on track.
+    - Agents can be told when: goal reached, milestone reached, fell behind and goal changed.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

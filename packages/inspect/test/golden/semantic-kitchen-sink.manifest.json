@@ -1,0 +1,318 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.semantic-kitchen-sink",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Uses every part of a definition and passes every semantic check without a warning."
+  },
+  "instructions": "Submit requests for the user and approve them only when asked.",
+  "tools": [
+    {
+      "name": "submit",
+      "description": "Submit a purchase request in whole currency units.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "How much"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false,
+      "conditions": "the amount given is more than 0"
+    },
+    {
+      "name": "approve",
+      "description": "Approve a request.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "confirm": true,
+      "conditions": "the user has the manager role"
+    },
+    {
+      "name": "saveItem",
+      "description": "Save an item.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "startTour",
+      "description": "Start the tour.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    },
+    {
+      "name": "deposit",
+      "description": "Save money in the budget part.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "remind",
+      "description": "Schedule a reminder for tomorrow.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "requests",
+      "description": "Purchase requests.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Request"
+        },
+        "$defs": {
+          "Request": {
+            "type": "object",
+            "required": [
+              "id",
+              "amount"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "goal",
+      "description": "Target total.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "stored"
+    }
+  ],
+  "events": [
+    {
+      "name": "smallRequest",
+      "description": "Raised by the action submit.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "description": "Points."
+          }
+        },
+        "required": [
+          "points"
+        ]
+      }
+    },
+    {
+      "name": "flow:onboarding",
+      "description": "Raised each time the flow onboarding moves from one stage to another.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The stage the process moved from."
+          },
+          "to": {
+            "type": "string",
+            "description": "The stage the process moved to."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event that moved it."
+          },
+          "key": {
+            "description": "For a process per list entry, the key of the entry that moved."
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "event",
+          "key"
+        ]
+      }
+    }
+  ],
+  "requests": [
+    {
+      "name": "items",
+      "kind": "capability",
+      "reason": "Read and save your items.",
+      "required": true,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.read",
+          "description": "Read your items.",
+          "sensitivity": "low"
+        },
+        {
+          "name": "store.write",
+          "description": "Change your items.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 100,
+        "per": "PT1H"
+      },
+      "where": "default(input.max, 10) <= 50"
+    },
+    {
+      "name": "tell",
+      "kind": "capability",
+      "reason": "Tell you about requests.",
+      "required": true,
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "wake",
+      "kind": "capability",
+      "reason": "Remind you while the app is closed.",
+      "required": true,
+      "capability": "clock",
+      "contract": "com.example.semantic-test:clock",
+      "scopes": [
+        {
+          "name": "clock.wake",
+          "description": "Run while the app is closed.",
+          "sensitivity": "medium"
+        }
+      ]
+    },
+    {
+      "name": "images",
+      "kind": "capability",
+      "reason": "Show gallery images and news.",
+      "required": true,
+      "capability": "images",
+      "contract": "com.example.semantic-test:web",
+      "scopes": [
+        {
+          "name": "web.read",
+          "description": "Fetch from this origin.",
+          "sensitivity": "medium"
+        }
+      ],
+      "duration": "P90D"
+    },
+    {
+      "name": "scoring",
+      "kind": "code",
+      "reason": "Scores requests.",
+      "required": true,
+      "code": "score"
+    },
+    {
+      "name": "sendAlerts",
+      "kind": "capability",
+      "reason": "Tell you when you reach the goal.",
+      "required": true,
+      "part": [
+        "budget"
+      ],
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 5,
+        "per": "P1D"
+      },
+      "duration": "P7D",
+      "where": "size(input.text) < 200"
+    }
+  ],
+  "grants": null
+}

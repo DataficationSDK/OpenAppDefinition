@@ -1,0 +1,248 @@
+{
+  "oadAgentManifest": "0.1",
+  "id": "com.example.support-dashboard-premium",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Support Dashboard (premium charts)",
+    "description": "The support dashboard with its priority chart drawn by a commercial chart control that adds a target line, value labels and export. On a host without that control it falls back to the core chart and works the same.",
+    "license": "Apache-2.0",
+    "tags": [
+      "support",
+      "dashboard",
+      "tickets"
+    ],
+    "icon": "chat",
+    "derivedFrom": {
+      "id": "com.example.support-dashboard",
+      "version": "1.0.0",
+      "digest": "sha256-bHsq5fKe7O9_v5T3Xozo8NoNy-8NCrSZP6DgNfVCVjQ"
+    }
+  },
+  "instructions": "Use findTickets to look tickets up. The counts by priority come from the 500 most recently updated open tickets; chartIsPartial says whether there are more.",
+  "tools": [
+    {
+      "name": "findTickets",
+      "description": "Look up support tickets by priority, status or words in the subject, newest activity first. Returns up to the requested number of tickets.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "urgent, high, normal or low; leave out for any."
+          },
+          "status": {
+            "type": "string",
+            "description": "active (new, open or pending), new, open, pending, solved, closed, or any.",
+            "default": "active"
+          },
+          "search": {
+            "type": "string",
+            "description": "Words the subject must contain.",
+            "default": ""
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Most tickets to return, up to 100.",
+            "default": 20
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Ticket"
+        },
+        "$defs": {
+          "Ticket": {
+            "title": "Ticket",
+            "description": "One support ticket as the help desk keeps it.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "normal",
+                  "low"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "new",
+                  "open",
+                  "pending",
+                  "solved",
+                  "closed"
+                ]
+              },
+              "requester": {
+                "type": "string"
+              },
+              "assignee": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "email",
+                  "chat",
+                  "phone",
+                  "web"
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "subject",
+              "priority",
+              "status",
+              "requester",
+              "assignee",
+              "channel",
+              "createdAt",
+              "updatedAt"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "confirm": false,
+      "conditions": "the limit given is at least 1 and the limit given is at most 100"
+    }
+  ],
+  "resources": [
+    {
+      "name": "priorityChart",
+      "description": "For each priority, how many open tickets wait on the team and how many wait on the customer.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {}
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "openCount",
+      "description": "How many tickets are open, including any beyond the 500 counted in the chart.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "urgentCount",
+      "description": "Open urgent tickets.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "unassignedCount",
+      "description": "Open tickets nobody is assigned to.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "oldestOpenDays",
+      "description": "How many days the oldest open ticket has been waiting.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "derived"
+    },
+    {
+      "name": "chartIsPartial",
+      "description": "Whether there are more open tickets than the chart counts.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "boolean"
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [],
+  "requests": [
+    {
+      "name": "readTickets",
+      "kind": "capability",
+      "reason": "Read support tickets, including subjects, requesters and assignees, to count them by priority and list them. The app never changes or deletes tickets.",
+      "required": true,
+      "capability": "helpdesk",
+      "contract": "org.openappdefinition.core:records",
+      "scopes": [
+        {
+          "name": "records.read",
+          "description": "Read records in the collection.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 600,
+        "per": "PT1H"
+      }
+    },
+    {
+      "name": "chartExport",
+      "kind": "capability",
+      "reason": "The premium chart can save the chart as an image, or its numbers as a spreadsheet, to a place you pick each time. Nothing is saved without you choosing where.",
+      "required": false,
+      "capability": "files",
+      "contract": "org.openappdefinition.core:files",
+      "scopes": [
+        {
+          "name": "files.save",
+          "description": "Save files to a place you choose.",
+          "sensitivity": "medium"
+        }
+      ],
+      "rate": {
+        "count": 20,
+        "per": "P1D"
+      }
+    }
+  ],
+  "grants": null
+}
