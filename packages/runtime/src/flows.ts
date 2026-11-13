@@ -80,11 +80,12 @@ export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown
   await execSteps(f, own(own(flow.states, from), 'exit'));
   await execSteps(f, t.do);
   if (flow.collection === undefined) {
-    frame.view.setFlow(frame.node, flow.name, to);
+    frame.view.setFlow(frame.node, flow.name, to, record);
   } else {
     writePath(f, `item.${flow.collection.field}`, () => to);
   }
-  frame.view.setFlowMeta(frame.node, flow.name, instanceKey(key), { state: to, enteredAt: String(frame.env['now']) });
+  // The bookkeeping remembers this transition, so an `after` timer that later leaves the state names it as its cause.
+  frame.view.setFlowMeta(frame.node, flow.name, instanceKey(key), { state: to, enteredAt: String(frame.env['now']), ...(record === '' ? {} : { cause: record }) });
   await execSteps(f, own(own(flow.states, to), 'enter'));
   frame.view.raise({ node: frame.node, name: `flow:${flow.name}`, payload: { from, to, event, key: key ?? null }, cause: record, tainted: frame.taint.on });
 }

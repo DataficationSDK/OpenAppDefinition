@@ -87,6 +87,38 @@ export type ConfirmationPolicy =
   | { mode: 'elicit'; timeoutMs?: number }
   | { mode: 'ask'; ask: (request: ConfirmationRequest, ctx: { signal: AbortSignal }) => Promise<boolean>; timeoutMs?: number };
 
+/** A file reference as the adapter passes it to the host. */
+export interface AgentFileRef {
+  id: string;
+  name: string;
+  mediaType: string;
+  size?: number;
+  uri?: string;
+}
+
+/**
+ * How the adapter takes part in the host's tracking of file references: an
+ * agent may pass in a tool's input only a file reference the host gave it.
+ */
+export interface AgentFiles {
+  /**
+   * Told of each file reference the agent receives: an object with a string
+   * `uri` (and a string `id` when it has one), found in a tool's output or in
+   * a state resource the agent read, at any depth. The host decides whether
+   * it is one of its own.
+   */
+  given(ref: { uri: string; id?: string }): void;
+  /**
+   * Keeps a file the agent hands over and returns the reference issued for
+   * it. With it, the adapter offers the tool `host_add_file` while the agent
+   * may call a tool whose input takes a file reference. Throw an `Error` to
+   * refuse the file; its message is returned to the agent.
+   */
+  add?(file: { name: string; mediaType: string; bytes: Uint8Array }): AgentFileRef | Promise<AgentFileRef>;
+  /** Largest file `host_add_file` takes, in bytes. Default 524288. */
+  maxBytes?: number;
+}
+
 export interface AgentServerOptions {
   /** The host the app was loaded by, for its grant store, audit log and clock. */
   host: AgentHost;
@@ -100,4 +132,6 @@ export interface AgentServerOptions {
   principal: Principal;
   confirmation?: ConfirmationPolicy;
   limits?: Partial<AgentServerLimits>;
+  /** File references the agent receives, and files it hands over. Without it, neither is tracked and no file tool is offered. */
+  files?: AgentFiles;
 }

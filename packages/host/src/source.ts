@@ -17,7 +17,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } from '@openappdefinition/core/node';
-import { validateSample } from '@openappdefinition/providers';
+import { treeBindings, validateSample } from '@openappdefinition/providers';
 import type { SampleDocument } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
 import { HostError, messageOf } from './errors.ts';
@@ -33,6 +33,12 @@ export interface AppSource {
   data?: string;
   /** Who is using the app. Default `{ id: 'local-user', name: 'You' }`. */
   person?: { id: string; name?: string };
+  /**
+   * Capabilities to leave unbound, by alias (or `part.alias` for a part's own
+   * capability), as on a device that lacks them: `capabilities.<alias>.available`
+   * is false, and leaving out a required one fails the load.
+   */
+  without?: string[];
 }
 
 /** An app read from disk and checked, ready to be loaded on a host. */
@@ -49,6 +55,8 @@ export interface LoadedSource {
   /** Absolute path of the data directory. */
   dataDir: string;
   person: Principal;
+  /** Capabilities left unbound, as `AppSource.without` named them. */
+  without: string[];
   /** Problems that did not stop the load: unreadable registry files, sample entries that do not fit. */
   warnings: string[];
   /** Warnings of the definition's checks. */
@@ -193,6 +201,16 @@ function describeDiagnostics(diagnostics: readonly Diagnostic[]): string {
   return lines.join('\n');
 }
 
+const CAPABILITY_NAME = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){0,16}$/;
+
+function readWithout(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 64 || !value.every((n) => typeof n === 'string' && n.length <= 256 && CAPABILITY_NAME.test(n))) {
+    throw new HostError('host.options', 'without must be a list of capability aliases, such as camera, or part.alias for a part.');
+  }
+  return [...new Set(value as string[])];
+}
+
 /** Reads and checks an app from disk. Every failure is a `HostError` with a message a person can act on. */
 export async function loadSource(source: AppSource): Promise<LoadedSource> {
   if (source === null || typeof source !== 'object' || typeof source.definition !== 'string' || source.definition === '') {
@@ -205,6 +223,7 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
     throw new HostError('host.options', 'sample must be the path of a sample document, or false for none.');
   }
   if (source.data !== undefined && (typeof source.data !== 'string' || source.data === '')) throw new HostError('host.options', 'data must be a directory path.');
+  const without = readWithout(source.without);
   const person = personOf(source.person);
   const path = resolve(source.definition);
   const definition = await readJsonFile(path, 'definition file', 'host.definition');
@@ -235,6 +254,11 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
     throw new HostError('host.definition', `The definition ${path} does not pass its checks:\n${describeDiagnostics(checked.diagnostics)}`, { diagnostics: checked.diagnostics });
   }
   const linked = checked.linked;
+  const declared = treeBindings(linked).map((b) => [...b.path, b.alias].join('.'));
+  for (const name of without) {
+    const known = name.includes('.') ? declared.includes(name) : declared.some((d) => d === name || d.endsWith(`.${name}`));
+    if (!known) throw new HostError('host.options', `without names ${name}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
+  }
   if (sample !== undefined) {
     for (const p of validateSample(linked, sample)) warnings.push(`sample document: ${p.path === '' ? '' : `${p.path}: `}${p.message}`);
   }
@@ -247,6 +271,7 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
     ...(samplePath === undefined ? {} : { samplePath }),
     dataDir: resolve(source.data ?? '.oad'),
     person,
+    without,
     warnings,
     diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),
   };

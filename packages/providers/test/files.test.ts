@@ -237,3 +237,49 @@ test('clipboard: write then read, with a host clipboard or the in-memory default
   const e = await refuses(host.call('read', {}, ctx()), /could not be read/);
   assert.ok(!e.message.includes('/dev'));
 });
+
+test('file store: ids and uris are unguessable by default (at least 128 random bits)', () => {
+  const s = new FileStore({ clock: new ManualClock() });
+  const seen = new Set<string>();
+  for (let i = 0; i < 50; i++) {
+    const ref = s.add({ name: 'a.txt', mediaType: 'text/plain', bytes: 'x' }, appA);
+    assert.match(ref.id, /^[A-Za-z0-9_-]{22,}$/);
+    assert.match(ref.uri!, /^oad-file:[A-Za-z0-9_-]{22,}$/);
+    assert.ok(!seen.has(ref.id) && !seen.has(ref.uri!));
+    seen.add(ref.id);
+    seen.add(ref.uri!);
+  }
+});
+
+test('file store: changes are reported, a kept file comes back with its id, uri and owners, and bad records are refused', () => {
+  const s = store();
+  const changes: unknown[] = [];
+  const stop = s.onChange((c) => changes.push(c));
+  const ref = s.add(photo, appA);
+  assert.equal(s.give(ref.id, appB), true);
+  assert.equal(s.give(ref.id, appB), true, 'giving again changes nothing');
+  assert.deepEqual(changes, [{ kind: 'added', id: ref.id }, { kind: 'given', id: ref.id }]);
+  const kept = s.exportFile(ref.id)!;
+  assert.deepEqual({ ...kept, bytes: [...kept.bytes] }, { id: ref.id, uri: ref.uri, name: 'cat.png', mediaType: 'image/png', created: kept.created, owners: [appA, appB], bytes: [137, 80, 78, 71] });
+  assert.equal(s.exportFile('nothing'), undefined);
+  assert.equal(s.delete(ref.id), true);
+  assert.deepEqual(changes.at(-1), { kind: 'deleted', id: ref.id });
+  stop();
+
+  const again = store();
+  const heard: unknown[] = [];
+  again.onChange((c) => heard.push(c));
+  assert.deepEqual(again.restore(kept), ref);
+  assert.deepEqual(heard, [], 'restoring is not a change');
+  assert.deepEqual(again.refForUri(ref.uri!, appB), ref);
+  assert.equal(again.refForUri(ref.uri!, { id: 'com.example.c', instance: 'c-1' }), undefined, 'only the owners');
+  assert.equal(again.resolve(ref.uri!, appA)?.name, 'cat.png');
+  assert.throws(() => again.restore(kept), /already holds/);
+  assert.throws(() => again.restore({ ...kept, id: 'other', uri: 'https://example.com/x' }), /uri/);
+  assert.throws(() => again.restore({ ...kept, id: '../x', uri: 'oad-file:zz' }), /id/);
+  assert.throws(() => again.restore({ ...kept, id: 'n', uri: 'oad-file:n', name: '../etc/passwd' }), /file name/);
+  assert.throws(() => again.restore({ ...kept, id: 'n', uri: 'oad-file:n', owners: [] }), /owners/);
+  assert.throws(() => again.restore({ ...kept, id: 'n', uri: 'oad-file:n', owners: [{ id: 1 } as never] }), /owner/);
+  assert.throws(() => again.restore({ ...kept, id: 'n', uri: 'oad-file:n', bytes: 'text' as never }), /content/);
+  assert.throws(() => again.restore({ ...kept, id: 'n', uri: 'oad-file:n', created: 'yesterday' }), /creation/);
+});

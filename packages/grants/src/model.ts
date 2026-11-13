@@ -116,9 +116,14 @@ export interface IssuedGrant {
 /** Codes of a refused authorization, from the core error list. */
 export type DenialCode = 'grant.denied' | 'grant.expired' | 'grant.rateLimited';
 
+/**
+ * The outcome of an authorization. A refusal's `reason` is meant to be shown
+ * and never names a grant id; `grantId`, when present, is the grant that
+ * came closest to allowing the use, for audit records.
+ */
 export type AuthorizationResult =
   | { allowed: true; grant: IssuedGrant }
-  | { allowed: false; code: DenialCode; reason: string };
+  | { allowed: false; code: DenialCode; reason: string; grantId?: string };
 
 export type InvalidReason =
   | 'unknown'

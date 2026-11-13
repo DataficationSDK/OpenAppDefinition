@@ -57,7 +57,13 @@ export interface ViewNode {
   pointer: string;
   /** Part path of the definition the node comes from; `[]` for the app itself. */
   part: string[];
-  /** The author's `id` for the node, when it has one. */
+  /**
+   * The author's `id` for the node, when it has one. Inside an embedded part
+   * view it is qualified by the part path (`savings.total`), so it never
+   * collides with an id of the app's own view. The root of an embedded part
+   * view carries the id of the part node that embeds it, unqualified by that
+   * part.
+   */
   id: string | null;
   /** The fully qualified control drawn (`<catalog id>:<name>`); `null` for a placeholder. */
   control: string | null;

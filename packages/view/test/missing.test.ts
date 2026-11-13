@@ -81,11 +81,11 @@ test('an embedded part view follows the part\'s own resolution report', async ()
   );
   const { app, session } = await open(parent, {}, { controls: coreOnly });
   const t = session.current();
-  const fancy = find(t, 'partFancy');
+  const fancy = find(t, 'fp.partFancy');
   assert.deepEqual(fancy.part, ['fp']);
   assert.equal(fancy.replaced?.by, 'degradeTo');
   assert.equal(fancy.control, 'org.openappdefinition.viewtest:plain');
-  assert.equal(find(t, 'partMap').replaced?.by, 'placeholder');
+  assert.equal(find(t, 'fp.partMap').replaced?.by, 'placeholder');
   assert.equal(code(await session.event(fancy.key, 'press', {})), 'ok');
   assert.equal(state(app.parts['fp']!)['pressed'], 1);
 });

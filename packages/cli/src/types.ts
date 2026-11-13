@@ -45,6 +45,8 @@ export interface AppSource {
   data?: string;
   /** The person using the app; by default `{ id: 'local-user', name: 'You' }`. */
   person?: { id: string; name?: string };
+  /** Capabilities to leave unbound, by alias (or part.alias). */
+  without?: string[];
 }
 
 export interface AgentOptions {
@@ -59,6 +61,8 @@ export interface RunOptions extends AppSource {
   mode?: string | null;
   agent?: boolean | AgentOptions;
   log?: (line: string) => void;
+  /** Whether the host starts with a network connection; by default true. */
+  online?: boolean;
 }
 
 export interface RunningApp {

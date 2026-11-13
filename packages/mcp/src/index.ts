@@ -6,8 +6,8 @@
  * Runs wherever the MCP SDK runs; `@openappdefinition/mcp/node` adds a
  * helper for standard input and output.
  */
-export { createAgentServer, RESOURCE_NOT_FOUND } from './server.ts';
+export { ADD_FILE_TOOL, createAgentServer, RESOURCE_NOT_FOUND } from './server.ts';
 export type { AgentServer } from './server.ts';
 export { DEFAULT_LIMITS } from './limits.ts';
 export type { AgentServerLimits } from './limits.ts';
-export type { AgentApp, AgentHost, AgentServerOptions, ConfirmationPolicy, ConfirmationRequest } from './types.ts';
+export type { AgentApp, AgentFileRef, AgentFiles, AgentHost, AgentServerOptions, ConfirmationPolicy, ConfirmationRequest } from './types.ts';

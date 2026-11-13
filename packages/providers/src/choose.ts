@@ -93,7 +93,8 @@ export type CoreContract = (typeof CORE_CONTRACTS)[number];
 export function providersFor(linked: Linked, options: ProvidersForOptions = {}): ProviderSet {
   const clock = options.clock ?? new SystemClock();
   const newId = options.newId ?? randomIds();
-  const files = options.files ?? new FileStore({ newId, clock });
+  // File ids are unguessable by default (128 random bits); an id source given here is used for them too.
+  const files = options.files ?? new FileStore({ ...(options.newId === undefined ? {} : { newId: options.newId }), clock });
   const records = options.records ?? new RecordStore({ newId });
   const scripted = scriptedProviders(linked, options.sample ?? {}, { ...options.scripted, store: files });
   const reference: ReferenceProviders = {};

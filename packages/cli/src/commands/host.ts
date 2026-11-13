@@ -22,6 +22,7 @@ const SOURCE: OptionSpecs = {
   registry: { value: true, repeat: true },
   data: { value: true },
   as: { value: true },
+  without: { value: true, repeat: true },
 };
 
 export const RUN_OPTIONS: OptionSpecs = {
@@ -32,6 +33,7 @@ export const RUN_OPTIONS: OptionSpecs = {
   'agent-tools': { value: true },
   'agent-resources': { value: true },
   open: {},
+  offline: {},
 };
 
 export const SERVE_MCP_OPTIONS: OptionSpecs = {
@@ -66,6 +68,13 @@ function appSource(ctx: Context, parsed: Parsed): AppSource {
   if (data !== undefined) source.data = ctx.path(data);
   const as = one(parsed, 'as');
   if (as !== undefined) source.person = { id: plainId(as, 'as') };
+  const without = all(parsed, 'without');
+  if (without.length > 0) {
+    for (const name of without) {
+      if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)*$/.test(name)) throw new UsageError('--without takes a capability alias, such as camera, or part.alias for a part');
+    }
+    source.without = [...new Set(without)];
+  }
   return source;
 }
 
@@ -186,6 +195,7 @@ export async function runCommand(argv: readonly string[], ctx: Context): Promise
   const filter = agentFilter(parsed);
   if (filter !== undefined && !parsed.flags.has('agent')) throw new UsageError('--agent-tools and --agent-resources are used only with --agent');
   if (parsed.flags.has('agent')) options.agent = filter ?? true;
+  if (parsed.flags.has('offline')) options.online = false;
 
   // The token is known only once the app has started; from then on it is
   // removed from anything logged, so it appears only where it is printed.

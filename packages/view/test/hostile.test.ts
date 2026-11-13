@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { code, find, open, state, viewDef } from './helpers.ts';
+import { ManualScheduler, alice, code, find, open, state, viewDef } from './helpers.ts';
 
 const definition = viewDef(
   {
@@ -130,4 +130,50 @@ test('nodes of a view the person has left cannot be used', async () => {
   assert.equal(code(await session.event(go, 'press', {})), 'action.forbidden');
   assert.equal(code(await session.event(find(session.current(), 'count').key, 'press', {})), 'ok');
   assert.equal(state(app)['n'], 1);
+});
+
+test('hidden and disabled inputs cannot be changed by a painter, by event or by write, even just after the app hid or disabled them', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:textInput', id: 'hiddenName', props: { label: 'Hidden', hidden: true }, bind: { value: 'state.name' } },
+        { control: 'core:textInput', id: 'offName', props: { label: 'Off', disabled: true }, bind: { value: 'state.name' } },
+        { control: 'core:group', id: 'offGroup', props: { title: 'Off', disabled: true }, children: [{ control: 'core:choice', id: 'innerPick', props: { label: 'Pick', options: [{ value: 'a', label: 'A' }] } }] },
+        { control: 'core:textInput', id: 'live', props: { label: 'Live', disabled: '=state.locked', hidden: '=state.veiled' }, bind: { value: 'state.name' } },
+        { control: 'core:slider', id: 'gone', when: '!state.locked', props: { label: 'Gone' }, bind: { value: 'state.level' } },
+      ],
+    },
+    {
+      state: { name: { type: 'string?' }, level: { type: 'number', initial: 0 }, locked: { type: 'boolean', initial: false }, veiled: { type: 'boolean', initial: false } },
+      actions: {
+        lock: { description: 'Lock.', steps: [{ set: 'state.locked', to: true }] },
+        veil: { description: 'Veil.', steps: [{ set: 'state.locked', to: false }, { set: 'state.veiled', to: true }] },
+      },
+    },
+  );
+  const scheduler = new ManualScheduler();
+  const { app, session } = await open(d, { schedule: scheduler.schedule });
+  const t = session.current();
+  for (const id of ['hiddenName', 'offName', 'innerPick']) {
+    const key = find(t, id).key;
+    assert.equal(code(await session.input(key, 'value', 'a')), 'action.forbidden', `${id} by write`);
+    assert.equal(code(await session.event(key, 'change', { value: 'a' })), 'action.forbidden', `${id} by event`);
+  }
+  const live = find(t, 'live').key;
+  const gone = find(t, 'gone').key;
+  // The app disables one input and removes another; the painter has not seen a new tree yet.
+  assert.equal(code(await app.invoke('lock', {}, { principal: alice, surface: null })), 'ok');
+  await app.settled();
+  assert.ok(scheduler.size > 0, 'a resolve is waiting');
+  assert.equal(session.current().revision, t.revision, 'the painter still holds the old tree');
+  assert.equal(code(await session.input(live, 'value', 'sneaked')), 'action.forbidden');
+  assert.equal(code(await session.input(gone, 'value', 5)), 'action.forbidden', 'a node no longer in the tree takes no write');
+  assert.equal(code(await session.event(gone, 'change', { value: 5 })), 'action.forbidden', 'nor an event');
+  // Then hides it.
+  assert.equal(code(await app.invoke('veil', {}, { principal: alice, surface: null })), 'ok');
+  await app.settled();
+  assert.equal(code(await session.event(live, 'change', { value: 'sneaked' })), 'action.forbidden');
+  assert.equal(state(app)['name'], null);
+  assert.equal(state(app)['level'], 0);
 });

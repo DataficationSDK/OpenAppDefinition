@@ -40,7 +40,8 @@ import type { Runtime, UnitState, Frame, Caller } from './steps.ts';
 import type { StateStorage, StorageKey, StoredRecord } from './storage.ts';
 import { addDuration, dateIn } from './time.ts';
 import { Timers } from './timers.ts';
-import type { CodeRunner, EnvConfig, HostReferenceContext, Surface } from './types.ts';
+import type { CodeRunner, EnvConfig, FileRefPolicy, HostReferenceContext, Surface } from './types.ts';
+import type { TypeRef } from '@openappdefinition/core';
 import { deepEqual, deepFreeze, define, getAt, hasOwn, isObject, messageOf, own } from './util.ts';
 import { SerialQueue } from './queue.ts';
 
@@ -65,6 +66,9 @@ export interface KernelOptions {
   maxSteps: number;
   confirmTimeoutMs: number;
   isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
+  fileRefs?: FileRefPolicy | undefined;
+  /** Told once when the kernel is disposed. */
+  onDispose?: (kernel: Kernel) => void;
 }
 
 export type UnitOutcome = { ok: true; output?: unknown } | { ok: false; error: AppError };
@@ -105,6 +109,15 @@ export class Cascade {
   }
 }
 
+/** A pending or running read of a sourced entry. */
+interface RefreshState {
+  /** Another read is wanted after this one. */
+  again: boolean;
+  /** The read has evaluated its input; later requests need a read of their own. */
+  started: boolean;
+  cause: string;
+}
+
 function pathKey(node: AppNode, name: string): string {
   return `${node.path.join('.')}|${name}`;
 }
@@ -132,6 +145,8 @@ export class Kernel implements Runtime {
   readonly timers: Timers;
   readonly open = new Set<Surface>();
   readonly isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
+  readonly fileRefs: FileRefPolicy | undefined;
+  private readonly onDispose: ((kernel: Kernel) => void) | undefined;
   env: Record<string, unknown>;
   private readonly envConfig: EnvConfig;
   private readonly device: string;
@@ -141,7 +156,11 @@ export class Kernel implements Runtime {
   private readonly changeListeners = new Map<AppNode, Set<(c: { changed: string[] }) => void>>();
   private readonly eventListeners = new Map<AppNode, Set<(e: { name: string; payload: unknown }) => void>>();
   private readonly unsubscribe: (() => void)[] = [];
-  private readonly refreshing = new Map<string, { again: boolean; cause: string }>();
+  private readonly refreshing = new Map<string, RefreshState>();
+  /** The input of the latest read of each sourced entry (`path|entry`). */
+  private readonly lastInput = new Map<string, unknown>();
+  /** The environment derived values were last computed with. */
+  private envSeen: Record<string, unknown>;
   private readonly snapshots = new Map<AppNode, { gen: number; snap: Record<string, unknown> }>();
   private snapshotGen = 0;
   disposed = false;
@@ -165,10 +184,14 @@ export class Kernel implements Runtime {
     this.timeoutMs = o.timeoutMs;
     this.maxSteps = o.maxSteps;
     this.confirmTimeoutMs = o.confirmTimeoutMs;
-    this.envConfig = o.env;
+    // A copy, so a change of the environment for this host never touches the host's configuration object.
+    this.envConfig = { ...o.env };
     this.device = o.device;
     this.isHostReference = o.isHostReference;
+    this.fileRefs = o.fileRefs;
+    this.onDispose = o.onDispose;
     this.env = this.makeEnv();
+    this.envSeen = this.env;
     this.gate = new Gate(this);
     this.timers = new Timers(o.clock, () => this.isActive(), o.minIntervalMs);
     for (const n of this.nodes) this.memory.set(n, new Map());
@@ -311,8 +334,19 @@ export class Kernel implements Runtime {
     return s;
   }
 
+  /** Whether a person has a surface open (visual or voice). An agent's connection is not a person. */
+  personSurfaceOpen(): boolean {
+    return this.open.has('visual') || this.open.has('voice');
+  }
+
+  /**
+   * Whether timed work (`every` rules, flow `after` timers, timed source
+   * refreshes) may run: a person has a surface open, or the app holds a
+   * valid grant on a capability with the `background` trait. An open agent
+   * surface alone does not count; an agent's own calls run regardless.
+   */
   isActive(): boolean {
-    if (this.open.size > 0) return true;
+    if (this.personSurfaceOpen()) return true;
     for (const node of this.nodes) {
       for (const b of node.bindings.values()) {
         if (!b.available || !b.traits.includes('background')) continue;
@@ -439,11 +473,13 @@ export class Kernel implements Runtime {
    * and queues the rules it triggers one level deeper. Returns the id of the
    * record of the commit (or `cause` when nothing changed).
    */
-  commit(c: Cascade, txn: Layer, depth: number, cause: string, opts: { fireRules?: boolean; before?: Map<AppNode, Readonly<Record<string, unknown>>> } = {}): string {
+  commit(c: Cascade, txn: Layer, depth: number, cause: string, opts: { fireRules?: boolean; before?: Map<AppNode, Readonly<Record<string, unknown>>>; quiet?: boolean } = {}): string {
     const fire = opts.fireRules !== false;
     const before = new Map<AppNode, { state: Readonly<Record<string, unknown>>; flows: Readonly<Record<string, string>>; sources: Readonly<Record<string, SourceStatus>> }>();
     for (const n of this.nodes) before.set(n, { state: opts.before?.get(n) ?? c.view.state(n), flows: c.view.flows(n), sources: c.view.sources(n) });
     const events = [...txn.events];
+    const writers = new Map<AppNode, Map<string, string>>();
+    for (const [n, m] of txn.writers) writers.set(n as AppNode, new Map(m));
     txn.mergeInto(c.layer);
     c.view.touch();
     this.normalize(c);
@@ -472,18 +508,16 @@ export class Kernel implements Runtime {
       }
     }
     let record = cause;
+    /** The record of the change of each `path|key`, for rules and reads it triggers. */
+    const recordOf = new Map<string, string>();
     if (changedByNode.size > 0 || events.length > 0) {
-      const changes: Record<string, unknown> = {};
-      for (const [n, keys] of changedByNode) define(changes, n.path.join('.'), keys);
-      record = this.auditor.record({
-        kind: 'state',
-        principal: this.appPrincipal,
-        cause,
-        data: { changes, events: events.map((e) => ((e.node as AppNode).path.length === 0 ? e.name : `${(e.node as AppNode).path.join('.')}:${e.name}`)) },
-      }) || cause;
+      if (opts.quiet !== true) {
+        record = this.recordChanges(changedByNode, writers, events, cause, recordOf);
+      }
       c.commits.push(changedByNode);
       c.events.push(...events);
     }
+    const causeOf = (n: AppNode, key: string): string => recordOf.get(`${n.path.join('.')}|${key}`) ?? record;
 
     for (const n of this.nodes) {
       const keys = changedByNode.get(n);
@@ -502,7 +536,7 @@ export class Kernel implements Runtime {
           const prev = getAt(own(before.get(n)!.state, entry), rest) ?? null;
           const cur = getAt(own(c.view.state(n), entry), rest) ?? null;
           if (!deepEqual(prev, cur)) {
-            c.pending.push({ node: n, rule: r, event: { previous: prev, current: cur }, hasEvent: true, depth: depth + 1, cause: record, trigger: 'changes', tainted: n.model.sensitiveClosure.has(entry) });
+            c.pending.push({ node: n, rule: r, event: { previous: prev, current: cur }, hasEvent: true, depth: depth + 1, cause: causeOf(n, `state.${entry}`), trigger: 'changes', tainted: n.model.sensitiveClosure.has(entry) });
           }
         }
       }
@@ -510,14 +544,61 @@ export class Kernel implements Runtime {
         const deps = new Set<Dep>(keys.map((k) => (k.startsWith('state.') ? k : k.split('.')[0]!)));
         for (const e of n.model.entries.values()) {
           if (e.source === undefined || !e.source.onChange) continue;
-          if ([...e.source.deps].some((d) => deps.has(d) || (d === 'state.*' && keys.some((k) => k.startsWith('state.'))))) {
-            c.refresh.set(pathKey(n, e.name), { node: n, name: e.name, cause: record });
+          const hit = [...e.source.deps].find((d) => deps.has(d) || (d === 'state.*' && keys.some((k) => k.startsWith('state.'))));
+          if (hit !== undefined) {
+            c.refresh.set(pathKey(n, e.name), { node: n, name: e.name, cause: hit.startsWith('state.') && hit !== 'state.*' ? causeOf(n, hit) : record });
           }
         }
       }
     }
     if (fire) for (const ev of events) this.route(c, ev.node as AppNode, ev.name, ev.payload, depth + 1, record, ev.tainted === true);
     return record;
+  }
+
+  /**
+   * Writes the state records of one commit. A change names as its cause the
+   * record of the work whose step wrote it (a nested action, a part's
+   * action, a flow transition), so a commit that holds writes of several
+   * such works gives one record per work. Keys no step wrote (derived
+   * values, part exports, flow bookkeeping, source status) and the events
+   * raised go in the main record: the record of the only writer when there
+   * is one, otherwise the record of the unit's own work (`cause`). Returns
+   * the main record's id and fills `recordOf` with each key's record.
+   */
+  private recordChanges(changedByNode: Map<AppNode, string[]>, writers: Map<AppNode, Map<string, string>>, events: RaisedEvent[], cause: string, recordOf: Map<string, string>): string {
+    const writerOf = (n: AppNode, key: string): string | undefined => writers.get(n)?.get(key);
+    const distinct = new Set<string>();
+    for (const [n, keys] of changedByNode) for (const k of keys) {
+      const w = writerOf(n, k);
+      if (w !== undefined) distinct.add(w);
+    }
+    const main = distinct.size === 1 ? [...distinct][0]! : cause;
+    const groups = new Map<string, Map<AppNode, string[]>>([[main, new Map()]]);
+    for (const [n, keys] of changedByNode) {
+      for (const k of keys) {
+        const w = writerOf(n, k) ?? main;
+        let g = groups.get(w);
+        if (g === undefined) {
+          g = new Map();
+          groups.set(w, g);
+        }
+        const list = g.get(n) ?? [];
+        list.push(k);
+        g.set(n, list);
+      }
+    }
+    const eventNames = events.map((e) => ((e.node as AppNode).path.length === 0 ? e.name : `${(e.node as AppNode).path.join('.')}:${e.name}`));
+    let mainRecord: string | undefined;
+    for (const [writer, g] of groups) {
+      const isMain = writer === main;
+      if (g.size === 0 && !(isMain && events.length > 0)) continue;
+      const changes: Record<string, unknown> = {};
+      for (const [n, keys] of g) define(changes, n.path.join('.'), keys);
+      const id = this.auditor.record({ kind: 'state', principal: this.appPrincipal, cause: writer, data: { changes, events: isMain ? eventNames : [] } }) || writer;
+      for (const [n, keys] of g) for (const k of keys) recordOf.set(`${n.path.join('.')}|${k}`, id);
+      if (isMain || mainRecord === undefined) mainRecord = id;
+    }
+    return mainRecord ?? cause;
   }
 
   /** Queues the rules an app event triggers: the node's own, and the parent's for an exported event. */
@@ -863,22 +944,38 @@ export class Kernel implements Runtime {
 
   // Sourced entries
 
-  requestRefresh(node: AppNode, name: string, cause: string): void {
+  /**
+   * Asks for a read of a sourced entry. At most one read per entry is in
+   * flight. A request that arrives before the pending read has evaluated its
+   * input is already answered by that read, which sees the same state, so it
+   * is dropped: a schedule that fell due several times before its read could
+   * start reads once. A request that arrives while the read is in flight
+   * causes exactly one more read after it. `cause` is the record that led to
+   * the request, or a function that writes one; it is called only when the
+   * request leads to a read.
+   */
+  requestRefresh(node: AppNode, name: string, cause: string | (() => string)): void {
     if (this.disposed) return;
     const key = pathKey(node, name);
     const running = this.refreshing.get(key);
     if (running !== undefined) {
-      running.again = true;
-      running.cause = cause;
+      if (!running.started) return;
+      if (!running.again) {
+        running.again = true;
+        running.cause = typeof cause === 'function' ? cause() : cause;
+      } else if (typeof cause === 'string') {
+        running.cause = cause;
+      }
       return;
     }
-    const st = { again: false, cause };
+    const st: RefreshState = { again: false, started: false, cause: typeof cause === 'function' ? cause() : cause };
     this.refreshing.set(key, st);
     const work = (async () => {
       try {
         do {
           st.again = false;
-          await this.refreshOnce(node, name, st.cause);
+          st.started = false;
+          await this.refreshOnce(node, name, st);
         } while (st.again && !this.disposed);
       } catch (e) {
         this.diag(node, `refreshing state.${name} failed unexpectedly: ${messageOf(e)}`);
@@ -889,18 +986,23 @@ export class Kernel implements Runtime {
     void this.queue.track(work);
   }
 
-  private async refreshOnce(node: AppNode, name: string, cause: string): Promise<void> {
+  private async refreshOnce(node: AppNode, name: string, st: RefreshState): Promise<void> {
     const entry = node.model.entries.get(name);
     const src = entry?.source;
     if (entry === undefined || src === undefined) return;
     let input: unknown;
     let previous: SourceStatus | undefined;
+    let cause = st.cause;
     const prep = await this.serial(async (c) => {
+      // From here on, a new request needs a read of its own.
+      st.started = true;
+      cause = st.cause;
       const txn = new Layer();
       const view = this.view([c.layer, txn]);
       previous = own(view.sources(node), name) as SourceStatus | undefined;
       try {
         input = src.with === undefined ? {} : evalValue(node, src.with, this.baseScope(view, node));
+        this.lastInput.set(pathKey(node, name), input);
       } catch (e) {
         const error = toAppError(e);
         view.setSource(node, name, { status: 'error', error, updatedAt: previous?.updatedAt ?? null });
@@ -937,6 +1039,7 @@ export class Kernel implements Runtime {
       if (error === undefined) {
         view.write(node, name, output);
         view.setSource(node, name, { status: 'ready', error: null, updatedAt: String(c.env['now']) });
+        await this.saveSource(node, name, output, String(c.env['now']));
       } else {
         this.diag(node, `state.${name} could not be read: ${error.code}: ${error.message}`, error.code, `/state/${name}/source`);
         view.setSource(node, name, { status: 'error', error, updatedAt: previous?.updatedAt ?? null });
@@ -944,6 +1047,32 @@ export class Kernel implements Runtime {
       this.commit(c, txn, 0, cause);
       return { ok: true };
     });
+  }
+
+  /**
+   * Keeps the last value read for a sourced entry with the instance, for the
+   * person it was read for, so the next load starts from it while it reads
+   * again. Through the ordinary storage, under the internal entry
+   * `$source.<name>` with `user` scope. A failure to save is a diagnostic.
+   */
+  private async saveSource(node: AppNode, name: string, value: unknown, updatedAt: string): Promise<void> {
+    const entry = `$source.${name}`;
+    const key = this.storageKey(node, entry, 'user');
+    let expected = node.versions.get(entry) ?? null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const r = await this.storage.save(key, { value, updatedAt }, expected);
+        if (r.ok) {
+          node.versions.set(entry, r.version);
+          return;
+        }
+        // Another session of the same person saved first; the newer read wins.
+        expected = r.current?.version ?? null;
+      } catch (e) {
+        this.diag(node, `the last value of state.${name} could not be kept: ${messageOf(e)}`);
+        return;
+      }
+    }
   }
 
   refreshOnOpen(cause: string): void {
@@ -973,20 +1102,19 @@ export class Kernel implements Runtime {
       for (const e of node.model.entries.values()) {
         const every = e.source?.every;
         if (every === undefined) continue;
-        this.timers.add({ id: `source:${pathKey(node, e.name)}`, every, gated: true, fire: () => this.requestRefresh(node, e.name, '') });
+        // A timed read names a record of its timer as its cause, written only when the timer leads to a read.
+        const timer = (): string => this.auditor.record({ kind: 'lifecycle', principal: this.appPrincipal, data: { event: 'timer', source: e.name, part: node.path, every } });
+        this.timers.add({ id: `source:${pathKey(node, e.name)}`, every, gated: true, fire: () => this.requestRefresh(node, e.name, timer) });
       }
     }
-    // The environment refresh matters only where something reads env outside a unit's own evaluation.
-    const readsEnv = this.nodes.some(
-      (n) =>
-        [...n.model.entries.values()].some((e) => e.deps.has('env')) ||
-        n.model.rules.some((r) => r.becomes !== undefined && exprDeps(r.becomes, n.model.compiler).has('env')),
-    );
-    if (readsEnv) {
+    if (this.readsEnv()) {
+      // Derived values and data an agent reads stay current while anyone is connected, an agent
+      // included; what the refresh sets off is not timed work.
       this.timers.add({
         id: 'env',
         every: 'PT1M',
         gated: true,
+        active: () => this.open.size > 0 || this.isActive(),
         fire: () => {
           void this.queue.run(() => this.envTick());
         },
@@ -1007,21 +1135,60 @@ export class Kernel implements Runtime {
     this.syncFlowTimers();
   }
 
-  /** Moves `env` on for open views and tells every node's subscribers. */
-  private viewEnvTick(): void {
-    if (this.disposed || this.open.size === 0) return;
-    const before = this.env;
-    this.env = this.makeEnv();
-    const changed = this.envChanges(before, this.env);
-    if (changed.length === 0) return;
-    for (const node of this.nodes) this.tell(node, changed);
+  /** Whether anything reads `env` outside a unit's own evaluation: a derived entry, a `becomes` or a source's `with`. */
+  private readsEnv(): boolean {
+    return this.nodes.some(
+      (n) =>
+        [...n.model.entries.values()].some((e) => e.deps.has('env') || e.source?.deps.has('env') === true) ||
+        n.model.rules.some((r) => r.becomes !== undefined && exprDeps(r.becomes, n.model.compiler).has('env')),
+    );
   }
 
-  /** `env.now`, and `env.today` when the date moved, between two environments. */
+  /**
+   * Changes the host's environment (for now, whether it is online) and
+   * refreshes what reads it at once. Rules and reads it sets off happen only
+   * while the app is active; otherwise only derived values and the
+   * triggers' memory follow it.
+   */
+  setEnvironment(patch: { online?: boolean }): void {
+    if (this.disposed) return;
+    const online = patch.online;
+    // Applied in turn with other work, so two changes in a row are each seen.
+    void this.queue.run(() => {
+      if (typeof online === 'boolean') this.envConfig.online = online;
+      return this.envTick();
+    });
+  }
+
+  /**
+   * Called when the app becomes active (a person opens a surface): brings
+   * what reads `env` up to date without firing anything, so the memory of
+   * each `becomes` trigger is what holds at that moment and an edge that
+   * passed while the app was not active does not fire late.
+   */
+  settleEnv(): void {
+    if (this.disposed || !this.readsEnv()) return;
+    void this.queue.run(() => this.envTick(true));
+  }
+
+  /** Moves `env` on for open views and tells every node's subscribers. */
+  private viewEnvTick(): UnitOutcome {
+    if (this.disposed || this.open.size === 0) return { ok: true };
+    const before = this.envSeen;
+    this.env = this.makeEnv();
+    this.envSeen = this.env;
+    const changed = this.envChanges(before, this.env);
+    if (changed.length === 0) return { ok: true };
+    for (const node of this.nodes) this.tell(node, changed);
+    return { ok: true };
+  }
+
+  /** `env.now`, `env.today` when the date moved and `env.online` when connectivity changed, between two environments. */
   private envChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
     const out: string[] = [];
     if (before['now'] !== after['now']) out.push('env.now');
     if (before['today'] !== after['today']) out.push('env.today');
+    if (before['online'] !== after['online']) out.push('env.online');
     return out;
   }
 
@@ -1035,10 +1202,26 @@ export class Kernel implements Runtime {
     }
   }
 
-  /** Recomputes everything that reads `env`, then fires what that changes. */
-  private async envTick(): Promise<UnitOutcome> {
-    const previous = this.env;
+  /**
+   * Recomputes everything that reads `env` (derived values, `becomes`
+   * triggers, and the input of sources whose `with` reads it), then fires
+   * what that changes. A routine refresh is not recorded in the audit log;
+   * only when it sets off a rule or a read is a record of the change written,
+   * for them to name as their cause.
+   *
+   * A change of the environment sets work off only while the app is active
+   * (a person has a surface open, or a background grant is held). Otherwise,
+   * or with `settle`, derived values still follow it and the memory of each
+   * `becomes` trigger is set to what holds now, but no rule fires, no source
+   * is read and nothing is recorded, so an edge that passed while nobody was
+   * there never fires later.
+   */
+  private async envTick(settle = false): Promise<UnitOutcome> {
     return this.cascade(async (c) => {
+      const fire = !settle && this.isActive();
+      const previous = this.envSeen;
+      this.envSeen = c.env;
+      const moved = this.envChanges(previous, c.env);
       const before = new Map<AppNode, Readonly<Record<string, unknown>>>();
       for (const n of this.nodes) before.set(n, n.committed.values);
       const reversed = [...this.nodes].reverse();
@@ -1048,11 +1231,38 @@ export class Kernel implements Runtime {
         n.committed = { ...n.committed, values: recompute(this, n, forced) };
       }
       this.snapshotGen++;
-      const record = this.auditor.record({ kind: 'lifecycle', principal: this.appPrincipal, data: { event: 'env', now: c.env['now'] } });
-      this.commit(c, new Layer(), 0, record, { before });
+      this.commit(c, new Layer(), 0, '', { before, quiet: true, fireRules: fire });
+      if (!fire) {
+        // The commit above set the triggers' memory; nothing it would set off happens.
+        c.refresh.clear();
+        if (this.open.size > 0 && moved.length > 0) c.commits.push(new Map(this.nodes.map((n) => [n, moved])));
+        return { ok: true };
+      }
+      // A source whose `with` reads env is read again when the value of its `with` changes.
+      for (const n of this.nodes) {
+        for (const e of n.model.entries.values()) {
+          if (e.source === undefined || !e.source.onChange || !e.source.deps.has('env')) continue;
+          const key = pathKey(n, e.name);
+          if (c.refresh.has(key)) continue;
+          let input: unknown;
+          try {
+            input = e.source.with === undefined ? {} : evalValue(n, e.source.with, this.baseScope(c.view, n));
+          } catch {
+            // The read itself reports a `with` that cannot be evaluated.
+            input = undefined;
+          }
+          if (input !== undefined && this.lastInput.has(key) && deepEqual(this.lastInput.get(key), input)) continue;
+          c.refresh.set(key, { node: n, name: e.name, cause: '' });
+        }
+      }
+      const unattributed = c.pending.some((t) => t.cause === '') || [...c.refresh.values()].some((r) => r.cause === '');
+      if (unattributed) {
+        const record = this.auditor.record({ kind: 'lifecycle', principal: this.appPrincipal, data: { event: 'env', changed: moved } });
+        for (const t of c.pending) if (t.cause === '') t.cause = record;
+        for (const r of c.refresh.values()) if (r.cause === '') r.cause = record;
+      }
       // Open views may show env itself; they hear it with the flush of this tick.
-      const moved = this.open.size > 0 ? this.envChanges(previous, c.env) : [];
-      if (moved.length > 0) c.commits.push(new Map(this.nodes.map((n) => [n, moved])));
+      if (this.open.size > 0 && moved.length > 0) c.commits.push(new Map(this.nodes.map((n) => [n, moved])));
       return { ok: true };
     });
   }
@@ -1063,11 +1273,11 @@ export class Kernel implements Runtime {
     const wanted = new Set<string>();
     for (const node of this.nodes) {
       for (const flow of node.model.flows.values()) {
-        const instances: { key: unknown; state: string; enteredAt: string }[] = [];
+        const instances: { key: unknown; state: string; enteredAt: string; cause: string }[] = [];
         if (flow.collection === undefined) {
           const st = (own(node.committed.flows, flow.name) as string | undefined) ?? flow.initial;
           const meta = own(own(node.committed.flowMeta, flow.name), '') as FlowMeta | undefined;
-          instances.push({ key: undefined, state: st, enteredAt: meta?.enteredAt ?? String(this.env['now']) });
+          instances.push({ key: undefined, state: st, enteredAt: meta?.enteredAt ?? String(this.env['now']), cause: meta?.state === st ? (meta.cause ?? '') : '' });
         } else {
           const metas = (own(node.committed.flowMeta, flow.name) ?? {}) as Record<string, FlowMeta>;
           for (const k of Object.keys(metas)) {
@@ -1077,7 +1287,7 @@ export class Kernel implements Runtime {
             } catch {
               continue;
             }
-            instances.push({ key, state: metas[k]!.state, enteredAt: metas[k]!.enteredAt });
+            instances.push({ key, state: metas[k]!.state, enteredAt: metas[k]!.enteredAt, cause: metas[k]!.cause ?? '' });
           }
         }
         for (const inst of instances) {
@@ -1089,7 +1299,7 @@ export class Kernel implements Runtime {
             if (this.timers.has(id)) continue;
             const at = addDuration(inst.enteredAt, duration);
             if (at === undefined) continue;
-            this.timers.add({ id, at, gated: true, fire: () => void this.serial((c) => this.afterTimer(c, node, flow, inst.key, inst.state, inst.enteredAt, duration)) });
+            this.timers.add({ id, at, gated: true, fire: () => void this.serial((c) => this.afterTimer(c, node, flow, inst.key, inst.state, inst.enteredAt, duration, inst.cause)) });
           }
         }
       }
@@ -1127,20 +1337,25 @@ export class Kernel implements Runtime {
     }
   }
 
-  private async afterTimer(c: Cascade, node: AppNode, flow: FlowModel, key: unknown, state: string, enteredAt: string, duration: string): Promise<UnitOutcome> {
+  /**
+   * An `after` timer of a flow instance fell due. `cause` is the record of
+   * the transition that put the instance in the state it leaves, so the
+   * timed transition can be traced back to what started it.
+   */
+  private async afterTimer(c: Cascade, node: AppNode, flow: FlowModel, key: unknown, state: string, enteredAt: string, duration: string, cause: string): Promise<UnitOutcome> {
     const scope = this.flowScope(node, flow);
     if (scope !== undefined && !(await this.claimTimer(node, flow, scope, key, state, enteredAt, duration))) return { ok: true };
     const txn = new Layer();
     const view = this.view([c.layer, txn]);
-    const frame = this.appFrame(c, node, view, '', { event: null });
+    const frame = this.appFrame(c, node, view, cause, { event: null });
     try {
       const took = await afterElapsed(frame, flow, key, state, enteredAt, duration);
-      if (took) this.commit(c, txn, 0, '');
+      if (took) this.commit(c, txn, 0, cause);
       return { ok: true };
     } catch (e) {
       const error = toAppError(e);
       this.diag(node, `the ${duration} timer of flow ${flow.name} failed: ${error.code}: ${error.message}`, error.code, `/flows/${flow.name}`);
-      this.auditor.record({ kind: 'flow', principal: this.appPrincipal, data: { flow: flow.name, part: node.path, from: state, key: frame.taint.on ? '[redacted]' : (key ?? null), after: duration }, error: recordable(error, frame.taint) });
+      this.auditor.record({ kind: 'flow', principal: this.appPrincipal, cause, data: { flow: flow.name, part: node.path, from: state, key: frame.taint.on ? '[redacted]' : (key ?? null), after: duration }, error: recordable(error, frame.taint) });
       return { ok: false, error };
     }
   }
@@ -1165,7 +1380,7 @@ export class Kernel implements Runtime {
         if (isObject(meta)) {
           for (const k of Object.keys(meta)) {
             const m = meta[k];
-            if (isObject(m) && typeof m['state'] === 'string' && typeof m['enteredAt'] === 'string') view.setFlowMeta(node, flow.name, k, { state: m['state'], enteredAt: m['enteredAt'] });
+            if (isObject(m) && typeof m['state'] === 'string' && typeof m['enteredAt'] === 'string') view.setFlowMeta(node, flow.name, k, flowMetaOf(m['state'], m['enteredAt'], m['cause']));
           }
         }
       } else {
@@ -1272,6 +1487,11 @@ export class Kernel implements Runtime {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    try {
+      this.onDispose?.(this);
+    } catch {
+      // Ignore failures while tearing down.
+    }
     this.timers.dispose();
     this.gate.abortAll('the app was disposed');
     for (const off of this.unsubscribe.splice(0)) {
@@ -1357,24 +1577,13 @@ export class Kernel implements Runtime {
         continue;
       }
       if (e.kind === 'sourced') {
-        define(values, e.name, null);
-        define(sources, e.name, Object.freeze({ status: 'idle', error: null, updatedAt: null }));
+        // The last value read for this person, kept from an earlier session, until the first read of this one.
+        const restored = await this.restoreSource(node, e.name, e.type);
+        define(values, e.name, deepFreeze(restored?.value ?? null));
+        define(sources, e.name, Object.freeze({ status: 'idle', error: null, updatedAt: restored?.updatedAt ?? null }));
         continue;
       }
-      let initial: unknown = null;
-      if (e.initial !== undefined) {
-        try {
-          initial = evalValue(node, e.initial, envScope);
-          const problem = typeProblem(node.model.linked, e.type, initial);
-          if (problem !== undefined) {
-            this.diag(node, `the initial value of state.${e.name} does not match its type (${problem}); it starts as null`, 'state.invalidValue', `/state/${e.name}/initial`);
-            initial = null;
-          }
-        } catch (err) {
-          this.diag(node, `the initial value of state.${e.name} failed: ${messageOf(err)}`, 'expression.error', `/state/${e.name}/initial`);
-          initial = null;
-        }
-      }
+      const initial = e.initial === undefined ? null : await this.initialValue(node, e.name, e.type, e.initial, envScope);
       let value = initial;
       if (e.scope !== 'session') {
         const rec = await this.load(this.storageKey(node, e.name, e.scope));
@@ -1403,7 +1612,7 @@ export class Kernel implements Runtime {
         for (const k of Object.keys(storedMeta)) {
           const m = storedMeta[k];
           if (isObject(m) && typeof m['state'] === 'string' && typeof m['enteredAt'] === 'string' && hasOwn(flow.states, m['state'])) {
-            define(metas, k, Object.freeze({ state: m['state'], enteredAt: m['enteredAt'] }));
+            define(metas, k, Object.freeze(flowMetaOf(m['state'], m['enteredAt'], m['cause'])));
           }
         }
       }
@@ -1417,6 +1626,60 @@ export class Kernel implements Runtime {
       define(flowMeta, flow.name, Object.freeze(metas));
     }
     node.committed = { values: Object.freeze(values), flows: Object.freeze(flows), flowMeta: Object.freeze(flowMeta), sources: Object.freeze(sources) };
+  }
+
+  /**
+   * The `initial` of a stored entry. A dynamic one (any expression in it) is
+   * evaluated once for the instance and the result kept in storage, under
+   * the internal entry `$initial.<name>` with `shared` scope: every later
+   * load, and every value of the entry that starts later (a new person's
+   * `user` value, a new session's `session` value), starts from that same
+   * result, so `=env.today` stays the day the app was installed. An entry a
+   * later version of the definition adds is evaluated the first time that
+   * version loads. A constant `initial` is the same every time and is not
+   * stored.
+   */
+  private async initialValue(node: AppNode, name: string, type: TypeRef, initial: unknown, envScope: Record<string, unknown>): Promise<unknown> {
+    const dynamic = isDynamic(initial);
+    const key = this.storageKey(node, `$initial.${name}`, 'shared');
+    const stored = dynamic ? await this.load(key) : undefined;
+    if (stored !== undefined && typeProblem(node.model.linked, type, stored.value) === undefined) return stored.value;
+    let value: unknown;
+    try {
+      value = evalValue(node, initial, envScope);
+      const problem = typeProblem(node.model.linked, type, value);
+      if (problem !== undefined) {
+        this.diag(node, `the initial value of state.${name} does not match its type (${problem}); it starts as null`, 'state.invalidValue', `/state/${name}/initial`);
+        return null;
+      }
+    } catch (err) {
+      this.diag(node, `the initial value of state.${name} failed: ${messageOf(err)}`, 'expression.error', `/state/${name}/initial`);
+      return null;
+    }
+    if (!dynamic) return value;
+    try {
+      const r = await this.storage.save(key, value, stored?.version ?? null);
+      // Another session stored the instance's initial value first; that one holds.
+      if (!r.ok && r.current !== undefined && typeProblem(node.model.linked, type, r.current.value) === undefined) return r.current.value;
+    } catch (err) {
+      this.diag(node, `the initial value of state.${name} could not be kept: ${messageOf(err)}`);
+    }
+    return value;
+  }
+
+  /** The last value read for a sourced entry, kept for this session's person, when it still matches the entry's type. */
+  private async restoreSource(node: AppNode, name: string, type: TypeRef): Promise<{ value: unknown; updatedAt: string | null } | undefined> {
+    const entry = `$source.${name}`;
+    const rec = await this.load(this.storageKey(node, entry, 'user'));
+    node.versions.set(entry, rec?.version ?? null);
+    if (rec === undefined || !isObject(rec.value) || !hasOwn(rec.value, 'value')) return undefined;
+    const value = rec.value['value'];
+    if (typeProblem(node.model.linked, type, value) !== undefined) {
+      this.diag(node, `the kept value of state.${name} does not match its type and was ignored`, 'state.invalidValue');
+      return undefined;
+    }
+    const at = rec.value['updatedAt'];
+    return { value, updatedAt: typeof at === 'string' ? at : null };
   }
 
   /** Whether the instance was installed before; marks it installed. */
@@ -1434,6 +1697,19 @@ export class Kernel implements Runtime {
   }
 }
 
+
+/** Whether a dynamic value holds an expression anywhere inside it. */
+function isDynamic(value: unknown): boolean {
+  if (typeof value === 'string') return value.startsWith('=') && !value.startsWith('==');
+  if (Array.isArray(value)) return value.some(isDynamic);
+  if (isObject(value)) return Object.keys(value).some((k) => isDynamic(value[k]));
+  return false;
+}
+
+/** Flow bookkeeping read back from storage; a cause that is not a string is dropped. */
+function flowMetaOf(state: string, enteredAt: string, cause: unknown): FlowMeta {
+  return typeof cause === 'string' && cause !== '' ? { state, enteredAt, cause } : { state, enteredAt };
+}
 
 /** A stored flow record without the timer claim, for comparing contents. */
 function stripClaim(value: unknown): unknown {

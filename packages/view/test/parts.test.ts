@@ -19,6 +19,7 @@ const parent = def({
               { part: 'right', view: 'panel', when: 'state.showRight' },
               { control: 'core:text', id: 'sum', props: { value: '=`${parts.left.state.count}+${parts.right.state.count}`' } },
               { control: 'core:button', id: 'hideRight', props: { label: 'Hide right' }, on: { press: { set: 'state.showRight', to: false } } },
+              { control: 'core:text', id: 'count', props: { value: 'The parent' } },
             ],
           },
         },
@@ -78,4 +79,24 @@ test('a change inside a part, made by anything, updates the embedded view', asyn
   assert.equal(scheduler.size, 1, 'the part\'s change scheduled a resolve');
   scheduler.flush();
   assert.equal(findAll(session.current(), (n) => n.props['value'] === 'Count 1').length, 1);
+});
+
+test('the node that stands for an embedded view carries the part node\'s id; ids inside the part are qualified by the part path', async () => {
+  const { session } = await open(parent);
+  const t = session.current();
+  const left = find(t, 'leftPanel');
+  assert.equal(left.pointer, '/surfaces/visual/views/panel/body', 'the root of the embedded view');
+  assert.deepEqual(left.part, ['left']);
+  assert.equal(left.control, 'org.openappdefinition.core:stack');
+  // A part node without an id leaves the root of its view with the part's own id, qualified.
+  assert.equal(find(t, 'right.panel').pointer, '/surfaces/visual/views/panel/body');
+  assert.deepEqual(find(t, 'left.bump').part, ['left']);
+  assert.deepEqual(find(t, 'right.bump').part, ['right']);
+  assert.equal(find(t, 'left.count').props['value'], 'Count 0');
+  // The parent's own id is not shadowed by the same id inside either part.
+  const counts = findAll(t, (n) => n.id === 'count');
+  assert.equal(counts.length, 1);
+  assert.equal(counts[0]!.props['value'], 'The parent');
+  const ids = findAll(t, (n) => n.id !== null).map((n) => n.id);
+  assert.equal(new Set(ids).size, ids.length, `every id in the tree is unique: ${ids.join(', ')}`);
 });

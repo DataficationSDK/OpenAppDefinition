@@ -23,7 +23,7 @@ import type { Binding } from './node.ts';
 import type { RandomSource } from './random.ts';
 import { evalValue } from './scope.ts';
 import type { StateStorage } from './storage.ts';
-import type { ApprovalRequest, CapabilityProvider, HostConfig, LoadOptions, LoadResult, ReportItem, ResolutionReport, Surface } from './types.ts';
+import type { ApprovalRequest, CapabilityProvider, EnvConfig, HostConfig, LoadOptions, LoadResult, ReportItem, ResolutionReport, Surface } from './types.ts';
 import { entries, isObject, messageOf, own } from './util.ts';
 import { AppImpl } from './app.ts';
 import { normalizePrincipal } from './principal.ts';
@@ -35,6 +35,10 @@ export interface HostServices {
   grants: GrantStore;
   audit: AuditLog;
   storage: StateStorage;
+  /** The environment apps load with, which may differ from `config.env` after `Host.setEnvironment`. */
+  env?: EnvConfig;
+  /** Where a loaded app is registered until it is disposed, so the host can reach it. */
+  kernels?: Set<Kernel>;
 }
 
 const ALL_SURFACES: Surface[] = ['visual', 'voice', 'agent'];
@@ -214,7 +218,8 @@ async function bindNode(h: HostServices, app: AppRef, node: AppNode, items: Repo
 
 function envForConfig(h: HostServices): Record<string, unknown> {
   const now = h.clock.now();
-  return { now, today: now.slice(0, 10), timezone: h.config.env?.timezone ?? 'UTC', locale: h.config.env?.locale ?? 'en-US', currency: h.config.env?.currency ?? null, online: h.config.env?.online ?? true, surface: null, host: h.config.env?.host ?? { name: 'oad-reference-runtime', version: '0.1.0' } };
+  const env = h.env ?? h.config.env;
+  return { now, today: now.slice(0, 10), timezone: env?.timezone ?? 'UTC', locale: env?.locale ?? 'en-US', currency: env?.currency ?? null, online: env?.online ?? true, surface: null, host: env?.host ?? { name: 'oad-reference-runtime', version: '0.1.0' } };
 }
 
 async function checkCode(h: HostServices, node: AppNode, items: ReportItem[]): Promise<void> {
@@ -475,11 +480,16 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     }
   };
   const loadRecord = auditor.record({ kind: 'lifecycle', principal, data: { event: 'load', definition: def.id, version: def.version } });
+  /** A load that fails once it has begun is recorded as failed, after the record of its start. */
+  const failed = (message: string): LoadResult => {
+    auditor.record({ kind: 'lifecycle', principal, cause: loadRecord, data: { event: 'load', phase: 'result' }, error: { code: 'resolution.failed', message } });
+    return failure(items, message, checked.diagnostics);
+  };
   const bound = await bindNode(h, app, root, items, connected);
   await checkCode(h, root, items);
   if (!bound) {
     disposeConnected();
-    return failure(items, 'a required capability or part could not be bound', checked.diagnostics);
+    return failed('a required capability or part could not be bound');
   }
 
   // Access: the loading principal gets full access unless the instance already belongs to someone else.
@@ -528,7 +538,7 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     if (h.grants.validity(grant.id).valid) {
       items.push({ kind: 'grant', name: key, status: 'missing', note: `an earlier grant for it could not be withdrawn: ${why}`, detail: { grant: grant.id } });
       disposeConnected();
-      return failure(items, `an earlier grant for ${key} no longer matches what the app asks for and could not be withdrawn`, checked.diagnostics);
+      return failed(`an earlier grant for ${key} no longer matches what the app asks for and could not be withdrawn`);
     }
   }
   let decisions: Record<string, Decision> = {};
@@ -570,8 +580,26 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
       } catch (e) {
         note = e instanceof GrantError ? `the grant could not be issued: ${e.message}` : `the grant could not be issued: ${messageOf(e)}`;
       }
-    } else if (note === undefined) {
-      note = 'declined by the approver';
+    } else {
+      if (note === undefined) note = 'declined by the approver';
+      // A declined request is recorded by the grant store: which request, the decision and who
+      // declined. No decision at all, or no approver to give one, counts as declined and says so.
+      const answered = approverNote === undefined && decision !== undefined;
+      try {
+        h.grants.issue(p.request, false, {
+          app,
+          request: p.name,
+          ...(p.node.path.length > 0 ? { part: [...p.node.path] } : {}),
+          basis: p.basis,
+          ...(p.contract === undefined ? {} : { contract: p.contract }),
+          ...(p.origin === undefined ? {} : { origin: p.origin }),
+          issuer: principal,
+          ...(loadRecord === '' ? {} : { cause: loadRecord }),
+          ...(answered ? {} : { answered: false }),
+        });
+      } catch {
+        // The store records a request it cannot read as a refusal of its own.
+      }
     }
     if (grant !== null) {
       issued.push(grant);
@@ -593,7 +621,7 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
       }
     }
     disposeConnected();
-    return failure(items, `the required grant ${declinedRequired} was declined`, checked.diagnostics);
+    return failed(`the required grant ${declinedRequired} was declined`);
   }
 
   const kernel = new Kernel({
@@ -607,14 +635,17 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     auditor,
     storage: h.storage,
     codeRunner: h.config.codeRunner,
-    env: h.config.env ?? {},
+    env: h.env ?? h.config.env ?? {},
     device: h.config.device ?? 'device',
     timeoutMs: h.config.callTimeoutMs ?? 30_000,
     minIntervalMs: h.config.minIntervalMs ?? 16,
     maxSteps: h.config.maxSteps ?? 100_000,
     confirmTimeoutMs: h.config.confirmTimeoutMs ?? 120_000,
     isHostReference: h.config.isHostReference ?? (() => false),
+    fileRefs: h.config.fileRefs,
+    ...(h.kernels === undefined ? {} : { onDispose: (k: Kernel) => h.kernels!.delete(k) }),
   });
+  h.kernels?.add(kernel);
   kernel.loadRecord = loadRecord;
   for (const m of problems) kernel.diag(undefined, m);
   for (const d of checked.diagnostics) kernel.diag(undefined, `${d.code}: ${d.message}`, d.code, d.pointer);
@@ -627,7 +658,7 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     await kernel.initState();
   } catch (e) {
     await kernel.dispose();
-    return failure(items, `the app's state could not be set up: ${messageOf(e)}`, checked.diagnostics);
+    return failed(`the app's state could not be set up: ${messageOf(e)}`);
   }
   kernel.subscribeStorage();
   kernel.subscribeProviders();

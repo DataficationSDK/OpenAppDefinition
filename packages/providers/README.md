@@ -34,6 +34,7 @@ const host = new Host({ registry, providers: set.providers, approver, clock, isH
 | `scriptedProviders(linked, sample, options)` | Providers that answer from a sample document, with recorded calls, `emit` and per-operation handlers. |
 | `validateSample(linked, sample)` | Problems in a sample document. |
 | `providersFor(linked, options)` | The provider list for a definition, plus the stores, the scripted handle and the reference providers in use. |
+| `controlProviders(linked, providers, options)` | The same providers, steerable while the app runs: capabilities left unbound, offline, events delivered by hand, answers replaced. `reachesNetwork` says which operations need a network. |
 | `treeBindings(linked)` | The capabilities of a definition and its parts that a host connects a provider for. |
 | `ProviderError` | The error every provider throws. |
 | `/node`: `readSample`, `readSampleBeside`, `loadRecords`, `saveRecords` | Reading sample documents and keeping a record store in a file. |
@@ -84,13 +85,14 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 
 `filesProvider({ store?, pick?, pickable?, save?, guardFormulas?, newId?, clock? })` and `new FileStore({ newId?, clock?, maxFileBytes?, maxFiles?, uriPrefix? })`
 
-- Each file gets an `id` and a separate `uri` (`oad-file:<id>`) from the id source; with the default source (random UUIDs) neither can be guessed.
+- Each file gets an `id` and a separate `uri` (`oad-file:<id>`) from the id source; the default source gives 128 random bits in base64url, so neither can be guessed. `providersFor` passes its `newId` to the store it creates when one is given.
 - **An app instance can read only files it was itself given**: picked by its person, saved by it, or captured for it, or handed over by the host with `store.give`. Any other reference, copied or guessed, reads as no file (`that file is not available to this app`), so an app cannot even learn that another app's file exists. A forged `uri` on a real `id` is refused too.
 - `pick` asks the host's `pick` callback. Whatever it returns, only files of an accepted kind reach the app, and only the first unless `multiple`. The default picker offers the `pickable` files. Cancelling gives `[]`.
 - `save` encodes the content per `as` (`text`; `json`, pretty printed; `records` as CSV with the field names in order first seen and nested values as JSON text; `base64`, strictly decoded) and asks the host's `save` callback, which may cancel (`null` is returned) or choose another name. Names are single file names, never paths. The media type is the one given, or inferred from `as` and the name's extension. With `guardFormulas` (the default), text cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, tab or carriage return) are written with a leading `'`.
 - `read` returns `text` (UTF-8, refused if not valid), `json`, `records` (CSV or tab-separated, first row as headings, every value as text, headings required and unique) or `base64`.
 - For the host: `store.isHostReference` suits `HostConfig.isHostReference`; `store.resolve(uri, app)` returns the bytes, media type and name so a renderer can show an image. A renderer should always pass the app it draws, so one app cannot display another app's file by its `uri`.
 - Limits: 10 MiB per file and 1000 files by default.
+- **Keeping files.** The store holds files in memory. A host that keeps them elsewhere follows `onChange` (a file `added`, `given` to another instance or `deleted`), reads each one with `exportFile(id)` (id, uri, name, media type, creation time, owners and bytes) and puts it back with `restore(record)` after a restart. `restore` checks the record as strictly as a new file, takes a `uri` only of this store's own form, refuses an id or uri it already holds, and raises no change. `refForUri(uri, app)` gives the reference behind an issued `uri` to an instance that was given the file.
 
 ### media
 
@@ -154,6 +156,15 @@ A sample document maps a capability alias to outputs by operation, as in `exampl
 
 `validateSample(linked, sample)` returns `{ path, message }` problems: a key that is neither an alias of a connected capability nor the dotted key of an unmapped part capability, an operation the alias's contract lacks, and an output that does not conform to the operation's output type (checked against the contract's catalog). All eight examples' sample documents currently have no problems.
 
+## Steering providers: controlProviders
+
+`controlProviders(linked, providers, { online?, without? })` wraps a provider list (from `providersFor` or anywhere) and returns `{ providers, without, deliver, answer }`. A capability is named by its alias, which addresses every connection made under it, or by a part's dotted key (`savings.bank`), which addresses that part's only.
+
+- **Left unbound.** Connecting a capability named in `without` fails (`the host was started without it`), so the runtime reports it `missing`, `capabilities.<alias>.available` is `false`, and a required one fails the load. A name the definition does not declare is refused when the wrapper is made.
+- **Offline.** While `online()` returns false, every operation that reaches a network or a service fails with `OFFLINE_MESSAGE` before the provider is asked, and that capability's events are not passed on. `reachesNetwork(contract, operation)` decides: the core `http`, `records` and `directory` contracts, `notify.sendTo`, and every contract outside the core catalog (an outside service, whether a scripted provider or a real one answers it). `files`, `media`, `location`, `clipboard`, `share`, `scheduler` and `notify.send` act on the device and keep working.
+- **Delivering an event.** `deliver(key, event, payload)` calls the listeners the runtime subscribed under that key with a copy of the payload, as the provider would, and returns how many heard it. The runtime then checks the payload and the grant as for any event. An event the contract lacks, or a payload that is not JSON data, throws `TypeError`.
+- **Replacing an answer.** `answer(key, operation, { value } | { error } | undefined)` answers the operation with a copy of the value, or fails it with the message, from then on; `undefined` gives the provider its own answers back. A dotted key's answer comes before its alias's. An operation the contract lacks, or an answer of another shape, throws `TypeError`.
+
 ## providersFor
 
 `providersFor(linked, options)` returns `{ providers, scripted, reference, files, records, isHostReference }`:
@@ -182,10 +193,10 @@ When a core contract is used by covered and uncovered aliases alike, one provide
 - The redirect and opaque-response behaviour depends on the platform's `fetch`. In browsers, cross-origin requests are subject to CORS, and response headers not exposed by the service are invisible.
 - Scrubbing an echoed credential is best effort: a service that transforms the credential (for example decodes a basic credential) can still send it back in another form.
 - `isHostReference` in the runtime's `HostConfig` is not told which app is asking, so the egress check accepts any `uri` the store issued; only `store.resolve(uri, app)` enforces ownership for display.
-- Files, records, wake-ups, the outbox and the clipboard live in memory. Records can be saved with `saveRecords`; nothing else persists.
+- Files, records, wake-ups, the outbox and the clipboard live in memory. Records can be saved with `saveRecords`, and files kept through `onChange`, `exportFile` and `restore`; nothing else persists.
 - Spreadsheet formats other than CSV and tab-separated text are not read.
 - The location grid coarsens latitude and longitude by the same angle, so cells are narrower east to west near the poles.
 
 ## Tests
 
-From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Every test runs on a `ManualClock` and a counter id source, with an injected `fetch` and no network. `test/examples.test.ts` loads all eight examples on a `Host` with `providersFor` and their own `sample-data.json`, opens their surfaces and reports sourced entries that end in error; `test/host.test.ts` runs the reference HTTP and records providers behind the runtime's gate.
+From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Every test runs on a `ManualClock` and a counter id source, with an injected `fetch` and no network. `test/examples.test.ts` loads all eight examples on a `Host` with `providersFor` and their own `sample-data.json`, opens their surfaces and reports sourced entries that end in error; `test/host.test.ts` runs the reference HTTP and records providers behind the runtime's gate; `test/control.test.ts` covers steering providers.

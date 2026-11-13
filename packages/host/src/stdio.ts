@@ -15,7 +15,7 @@ import type { App, ApprovalRequest, Approver, Decision } from '@openappdefinitio
 import { requestKey } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions } from './agent.ts';
-import { assembleHost, loadFailure, loadInstance, missingRequired, shutDown } from './assemble.ts';
+import { agentFiles, assembleHost, loadFailure, loadInstance, missingRequired, servedSurfaces, shutDown } from './assemble.ts';
 import type { Assembled } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -74,7 +74,8 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   let assembled: Assembled | undefined;
   let app: App | undefined;
   try {
-    assembled = assembleHost(source, data, { approver: unattended(approveAll, asked, changed) });
+    // An agent alone: the agent surface is served, the visual one is not.
+    assembled = assembleHost(source, data, { approver: unattended(approveAll, asked, changed), surfaces: servedSurfaces(source, { visual: false, agent: true }) });
     const result = await loadInstance(assembled, source, data);
     if (!result.ok) {
       const missing = missingRequired(result).filter((k) => asked.includes(k));
@@ -89,6 +90,7 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
       throw loadFailure(result);
     }
     app = result.app;
+    if (source.without.length > 0) log(`left unbound: ${source.without.join(', ')}`);
     if (!approveAll && asked.length > 0) log(`${asked.length} optional permission${asked.length === 1 ? ' was' : 's were'} not approved earlier, so what needs ${asked.length === 1 ? 'it' : 'them'} is unavailable`);
     await app.open('agent');
     const delegation = delegateToAgent(data.grants, app.ref, source.linked, source.person, agent, options.agent);
@@ -103,7 +105,7 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
 
   const opened = app;
   const host = assembled;
-  const served = createAgentServer({ host: host.host, app: opened, principal: agent, confirmation: options.confirm === 'elicit' ? 'elicit' : 'refuse' });
+  const served = createAgentServer({ host: host.host, app: opened, principal: agent, confirmation: options.confirm === 'elicit' ? 'elicit' : 'refuse', files: agentFiles(host, opened, agent, log) });
   let finished: Promise<void> | undefined;
   let resolveClosed!: () => void;
   const closed = new Promise<void>((r) => (resolveClosed = r));

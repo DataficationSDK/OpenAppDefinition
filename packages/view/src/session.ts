@@ -41,6 +41,9 @@ const defaultSchedule = (run: () => void): void => {
   setTimeout(run, 0);
 };
 
+/** Local values an event wrote, with what each held before, so a refused event can be undone. */
+type Journal = Map<string, Map<string, { seed: string; value: Json } | undefined>>;
+
 interface StackEntry {
   view: string;
   input: Record<string, Json>;
@@ -271,15 +274,19 @@ export class LocalSession implements ViewSession {
     const checked = checkFields(rec.typeCtx, request, payload, supplied);
     if (!checked.ok) return refuse(checked.message, 'action.invalidInput');
     const navigations: { view: string; input: Json }[] = [];
+    // The control writes its local values before the handler runs, so a change the handler accepts shows at once.
+    // When the event is refused or fails, those writes are undone, so the view goes back to what the app's state says.
+    const journal: Journal = new Map();
     let outcome: EventOutcome = { ok: true, payload: checked.value };
     if (isObject(spec) && typeof spec.run === 'function') {
       try {
-        outcome = await spec.run(this.eventContext(rec, navigations), checked.value);
+        outcome = await spec.run(this.eventContext(rec, navigations, journal), checked.value);
       } catch (e) {
         outcome = { ok: false, error: { code: 'action.failed', message: `the control could not handle the event: ${messageOf(e).slice(0, 256)}` } };
       }
     }
     if (!isObject(outcome) || outcome.ok !== true) {
+      this.undo(journal);
       this.resolveNow();
       return { ok: false, error: errorOf(isObject(outcome) ? outcome.error : undefined) };
     }
@@ -287,6 +294,7 @@ export class LocalSession implements ViewSession {
     if (isObject(declared)) {
       const final = checkFields(rec.typeCtx, contractFields, event);
       if (!final.ok) {
+        this.undo(journal);
         this.resolveNow();
         return refuse(`the control produced a payload that does not fit its event: ${final.message}`, 'action.failed');
       }
@@ -312,6 +320,7 @@ export class LocalSession implements ViewSession {
         r = { ok: false, error: { code: 'action.failed', message: messageOf(e) }, record: '' };
       }
       if (!r.ok) {
+        this.undo(journal);
         this.resolveNow();
         return { ok: false, error: errorOf(r.error) };
       }
@@ -326,18 +335,18 @@ export class LocalSession implements ViewSession {
     return { ok: true };
   }
 
-  private eventContext(rec: NodeRecord, navigations: { view: string; input: Json }[]): EventContext {
+  private eventContext(rec: NodeRecord, navigations: { view: string; input: Json }[], journal: Journal): EventContext {
     return {
       node: this.eventNode(rec),
       services: this.services,
-      write: (prop, value) => this.writeProp(rec, prop, value),
+      write: (prop, value) => this.writeProp(rec, prop, value, journal),
       navigate: (view, input) => {
         if (typeof view === 'string') navigations.push({ view, input: toJson(input) });
       },
     };
   }
 
-  private async writeProp(rec: NodeRecord, prop: string, value: Json): Promise<SessionResult> {
+  private async writeProp(rec: NodeRecord, prop: string, value: Json, journal?: Journal): Promise<SessionResult> {
     const mode = Object.hasOwn(rec.writable, prop) ? rec.writable[prop] : undefined;
     if (mode === 'bound') {
       const pointer = rec.binds[prop];
@@ -358,11 +367,44 @@ export class LocalSession implements ViewSession {
         m = new Map();
         this.stores.local.set(rec.key, m);
       }
+      if (journal !== undefined) {
+        let before = journal.get(rec.key);
+        if (before === undefined) {
+          before = new Map();
+          journal.set(rec.key, before);
+        }
+        if (!before.has(prop)) before.set(prop, m.get(prop));
+      }
       m.set(prop, { seed: rec.seeds[prop] ?? 'null', value: toJson(value) });
       this.dirty = true;
       return { ok: true };
     }
     return refuse('that prop cannot be written');
+  }
+
+  /**
+   * Puts back the local values an event wrote. Only local view state is
+   * undone: a bound prop was written through the app, so its value already is
+   * the app's state. Nothing is written to the app, so undoing cannot start
+   * another round of writes.
+   */
+  private undo(journal: Journal): void {
+    if (journal.size === 0 || this.disposed) return;
+    for (const [key, props] of journal) {
+      let m = this.stores.local.get(key);
+      for (const [prop, before] of props) {
+        if (before === undefined) {
+          m?.delete(prop);
+          continue;
+        }
+        if (m === undefined) {
+          m = new Map();
+          this.stores.local.set(key, m);
+        }
+        m.set(prop, before);
+      }
+    }
+    this.dirty = true;
   }
 
   private checkInput(view: string, input: unknown): { ok: true; input: Record<string, Json> } | { ok: false; message: string } {

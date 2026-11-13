@@ -190,18 +190,20 @@ until interrupted (Ctrl+C), then closes the app and exits 0.
 | `--registry <dir>` | also search `<dir>` (repeatable) |
 | `--data <dir>` | where state, grants and the audit log live (default `.oad` in the working directory) |
 | `--as <id>` | the id of the person using the app |
+| `--without <alias>` | leave this capability unbound, as on a device that lacks it (repeatable; `part.alias` for a part's own); leaving out a required one stops the app from opening |
 | `--port <n>` | port to listen on |
 | `--mode <name>` | design system mode |
 | `--agent` | also serve the agent surface |
 | `--agent-tools a,b`, `--agent-resources x,y` | only these tools and resources (with `--agent`) |
 | `--open` | open the address in the default browser |
+| `--offline` | start with no network connection: `env.online` is false and every service the app reaches fails as unreachable, while device capabilities keep working |
 
 ### `oad serve-mcp <file>`
 
 Serves the agent surface over standard input and output, for an MCP client
 that starts the command itself. Standard output carries only the protocol;
 everything the command says goes to standard error. Takes the source options
-of `run` (`--sample`, `--no-sample`, `--registry`, `--data`, `--as`) and
+of `run` (`--sample`, `--no-sample`, `--registry`, `--data`, `--as`, `--without`) and
 `--agent-tools`, `--agent-resources`, `--confirm refuse|elicit` and
 `--approve-all` (for testing only; it prints a warning).
 

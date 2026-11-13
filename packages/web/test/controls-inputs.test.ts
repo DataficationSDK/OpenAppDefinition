@@ -341,3 +341,34 @@ test('a value the app sets itself makes the input untouched again, so a field cl
   assert.equal((p.el('/i').querySelector('.oad-error') as HTMLElement).hidden, true);
   await p.close();
 });
+
+test('numberInput and slider send only values on their steps, counting from min', async () => {
+  const p = paint(view(input('numberInput', { label: 'Odd', min: 1, max: 10, step: 2, value: 7 })), { locale: 'en-US' });
+  const field = p.el('/i').querySelector('input') as HTMLInputElement;
+  type(p.window, field, '4');
+  await wait(60);
+  await settle();
+  assert.deepEqual(p.session.requests.at(-1), { kind: 'input', key: '/i', prop: 'value', value: 5 }, 'rounded to a step counted from min, not from 0');
+  p.session.push(view(input('numberInput', { label: 'Odd', min: 1, max: 10, step: 2, value: 9 })));
+  await settle();
+  press(p.window, field, 'ArrowUp');
+  await wait(60);
+  await settle();
+  assert.deepEqual(p.session.requests.at(-1), { kind: 'input', key: '/i', prop: 'value', value: 9 }, 'stepping past max stops at the last step inside it');
+  p.session.push(view(input('numberInput', { label: 'Fine', min: 0.05, step: 0.1, value: null })));
+  await settle();
+  type(p.window, field, '0.27');
+  await wait(60);
+  await settle();
+  assert.deepEqual(p.session.requests.at(-1), { kind: 'input', key: '/i', prop: 'value', value: 0.25 });
+  await p.close();
+
+  const s = paint(view(input('slider', { label: 'Seconds', min: 30, max: 180, step: 15, value: 90 })));
+  const range = s.el('/i').querySelector('input[type="range"]') as HTMLInputElement;
+  range.value = '37';
+  fire(s.window, range, 'input');
+  fire(s.window, range, 'change');
+  await settle();
+  assert.deepEqual(s.session.requests, [{ kind: 'input', key: '/i', prop: 'value', value: 30 }]);
+  await s.close();
+});

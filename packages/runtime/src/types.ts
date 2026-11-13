@@ -166,6 +166,28 @@ export interface HostConfig {
    * value keep working. Default: nothing is, so every such value is refused.
    */
   isHostReference?: (value: string, ctx: HostReferenceContext) => boolean;
+  /**
+   * Decides whether a file reference in an agent's action input is one this
+   * host issued and the agent may hand to the app. Every value at a position
+   * whose declared type is the core catalog's `FileRef` (at any depth, inside
+   * lists and objects, and through a named type that is itself a `FileRef`)
+   * must be accepted, or the invocation fails with `action.invalidInput`.
+   * `ref.uri` is the reference's `uri` (`''` when it has none) and `ref.id`
+   * its `id`. Without this hook, an agent's input may hold no file
+   * reference. A person's page input is checked by the renderer, not here.
+   */
+  fileRefs?: FileRefPolicy;
+}
+
+/** The host's check of file references an agent passes in action input. */
+export interface FileRefPolicy {
+  accepts(ref: { uri: string; id?: string }, principal: Principal): boolean;
+}
+
+/** A change of the host's environment, applied to every app it has loaded. */
+export interface EnvironmentPatch {
+  /** Whether the host has network connectivity, seen as `env.online`. */
+  online?: boolean;
 }
 
 export interface LoadOptions {

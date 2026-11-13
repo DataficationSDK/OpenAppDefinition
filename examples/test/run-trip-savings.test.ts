@@ -254,7 +254,7 @@ test('falling behind an even pace: warned once, then not again within a week', a
   assert.equal(app.page.headless.status?.['state'], 'ready');
 });
 
-test('the start date is set once, when the app is installed, and kept across restarts', { todo: 'runtime: an initial value is evaluated again at every load and never stored, so startDate moves to the day of each start' }, async (t) => {
+test('the start date is set once, when the app is installed, and kept across restarts', async (t) => {
   const app = await start(t, { example: 'trip-savings', clock: START, agent: true });
   await loaded(app);
   assert.equal((await (await app.agent()).call('setGoal', { amount: 100000, by: '2026-11-24' })).ok, true);
@@ -287,7 +287,7 @@ test('the bank cannot be reached: the page says so, the rest works, and a later 
   assert.equal(stat(again.page, 'Saved so far'), BANK_SAVED + 50);
 });
 
-test('after a restart, a failed bank read still shows the figures of the last successful check', { todo: 'runtime: sourced values are not stored, so after a restart the alert promises figures the page no longer has' }, async (t) => {
+test('after a restart, a failed bank read still shows the figures of the last successful check', async (t) => {
   const app = await start(t, { example: 'trip-savings', clock: START });
   await loaded(app);
   const failing = await app.restart({ sample: withoutAnswers(exampleSample('trip-savings'), 'bank.listTransactions') });
@@ -503,7 +503,7 @@ test('every outside effect is in the audit log, and each can be traced to what c
   assert.equal(byId.get(records.find((r) => r.kind === 'action' && r.data?.['action'] === 'addCashDeposit')!.id)?.principal?.kind, 'agent');
 });
 
-test('a week of the app being open does not push the record of its outside effects out of the audit log', { todo: 'host: every minute of open time adds an env audit record, so after about a week the log has evicted what the app did' }, async (t) => {
+test('a week of the app being open does not push the record of its outside effects out of the audit log', async (t) => {
   const app = await start(t, { example: 'trip-savings', clock: START });
   await loaded(app);
   app.advance('P7D');

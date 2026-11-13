@@ -17,9 +17,10 @@
         "panel": {
           "body": {
             "control": "core:stack",
+            "id": "panel",
             "children": [
-              { "control": "core:text", "props": { "value": "=`Count ${state.count}`" } },
-              { "control": "core:button", "props": { "label": "Bump" }, "on": { "press": { "run": "bump" } } },
+              { "control": "core:text", "id": "count", "props": { "value": "=`Count ${state.count}`" } },
+              { "control": "core:button", "id": "bump", "props": { "label": "Bump" }, "on": { "press": { "run": "bump" } } },
               { "control": "core:textInput", "props": { "label": "Note" }, "bind": { "value": "state.note" } },
               { "control": "core:button", "props": { "label": "Leave" }, "on": { "press": { "navigate": "panel" } } }
             ]

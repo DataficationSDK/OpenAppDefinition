@@ -12,7 +12,7 @@ export type { PendingWake, SchedulerOptions, SchedulerProvider } from './schedul
 export { HTTP_DEFAULT_MAX_BYTES, buildUrl, canonicalOrigin, checkPath, httpProvider } from './http.ts';
 export type { FetchLike, HttpOptions, HttpProvider, HttpSecret, HttpSecrets } from './http.ts';
 export { FILE_KINDS, FileStore, filesProvider, isKind, mediaTypeOf } from './files.ts';
-export type { FileContent, FileKind, FileRef, FileStoreOptions, FilesOptions, FilesProvider, PickRequest, SaveRequest } from './files.ts';
+export type { FileContent, FileKind, FileRef, FileStoreChange, FileStoreOptions, FilesOptions, FilesProvider, PickRequest, SaveRequest, StoredFileRecord } from './files.ts';
 export { mediaProvider } from './media.ts';
 export type { AudioRequest, CaptureRequest, MediaOptions, MediaProvider, PhotoRequest } from './media.ts';
 export { APPROXIMATE_ACCURACY_METERS, APPROXIMATE_CELL_DEGREES, coarsen, locationProvider } from './location.ts';
@@ -29,3 +29,5 @@ export { CORE_CONTRACTS, providersFor } from './choose.ts';
 export type { CoreContract, ProviderSet, ProvidersForOptions, ReferenceProviders } from './choose.ts';
 export { CORE_CATALOG, CORE_VERSION, ProviderError } from './util.ts';
 export type { IdSource } from './util.ts';
+export { OFFLINE_MESSAGE, UNBOUND_MESSAGE, controlProviders, reachesNetwork } from './control.ts';
+export type { ControlledAnswer, ProviderControl, ProviderControlOptions } from './control.ts';

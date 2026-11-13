@@ -145,6 +145,17 @@ function flowMoves(records: AuditRecord[]): string[] {
   return records.filter((r) => r.kind === 'flow').map((r) => `${String(r.data?.['from'])}>${String(r.data?.['to'])} by ${String(r.principal?.id)}`);
 }
 
+/** A record's cause chain, from the record itself back to the first record. */
+function chainOf(records: AuditRecord[], from: AuditRecord): AuditRecord[] {
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const out = [from];
+  for (let r = from; r.cause !== undefined && byId.has(r.cause); ) {
+    r = byId.get(r.cause)!;
+    out.push(r);
+  }
+  return out;
+}
+
 /** Walks a record's cause chain to its first record. */
 function origin(records: AuditRecord[], from: AuditRecord): AuditRecord {
   const byId = new Map(records.map((r) => [r.id, r]));
@@ -682,17 +693,29 @@ test('three days without an answer escalates, with nobody at the page, and the m
   assert.equal(escalation.data?.['event'], null);
   assert.equal(escalation.principal?.kind, 'app');
   assert.equal(escalation.principal?.onBehalfOf?.id, SAM.id, 'on behalf of whoever runs the host at the time');
-  assert.equal(escalation.cause, undefined, 'the cause chain of a timed transition starts at the transition');
+  // A timed transition names as its cause the transition that put the request in the state it waited in: the submission.
+  const submitted = records.find((r) => r.kind === 'flow' && r.data?.['from'] === 'draft' && r.data?.['to'] === 'managerReview' && r.data?.['key'] === escalation.data?.['key'])!;
+  assert.equal(escalation.cause, submitted.id, 'caused by the move into managerReview');
+  assert.deepEqual([submitted.data?.['event'], submitted.principal?.id], ['submit', SAM.id]);
+  const chain = chainOf(records, escalation);
+  assert.deepEqual(chain.map((r) => `${r.kind}:${String(r.data?.['to'] ?? r.data?.['action'] ?? (r.data?.['handler'] === undefined ? '' : 'handler'))}`), ['flow:escalated', 'flow:managerReview', 'action:submitRequest', 'action:requestPurchase', 'action:handler']);
+  const submission = chain.at(-1)!;
+  assert.deepEqual([submission.principal?.id, submission.principal?.kind, submission.surface], [SAM.id, 'person', 'visual'], 'the chain starts where Sam submitted the request');
   // Two notices: to the manager's manager (the sample answers Marisol whoever is asked), and a reminder.
   const notices = sendTo(records).slice(1);
   assert.deepEqual(notices, [
     { to: MARISOL.id, title: 'Escalated purchase request from Sam Ortiz', by: escalation.principal!.id, outcome: 'ok', urgency: 'high' },
     { to: MARISOL.id, title: 'Reminder: a purchase request is waiting for you', by: escalation.principal!.id, outcome: 'ok' },
   ]);
-  for (const n of operations(records, 'notify.sendTo').slice(1)) assert.equal(origin(records, n).id, escalation.id, 'each notice traces back to the escalation');
+  for (const n of operations(records, 'notify.sendTo').slice(1)) {
+    const path = chainOf(records, n).map((r) => r.id);
+    assert.ok(path.includes(escalation.id), 'each notice traces back through the escalation');
+    assert.equal(origin(records, n).id, submission.id, 'and from there to the submission');
+  }
   const skip = operations(records, 'people.manager').at(-1)!;
   assert.deepEqual(skip.data?.['input'], { of: MARISOL.id });
-  assert.equal(origin(records, skip).id, escalation.id);
+  assert.ok(chainOf(records, skip).some((r) => r.id === escalation.id), 'the manager lookup traces back through the escalation');
+  assert.equal(origin(records, skip).id, submission.id);
 
   await giveAccess(idle, SAM, MARISOL);
   const m = await idle.restart({ person: MARISOL, page: true, agent: agentOf(MARISOL) });
@@ -794,7 +817,7 @@ test('the notice rate is shared by everyone on the instance, and a refused notic
   assert.deepEqual(sendTo(records).map((n) => `${n.by} ${n.outcome}`), [`${SAM.id} ok`, `${MARISOL.id} grant.rateLimited`, `${MARISOL.id} grant.rateLimited`, `${MARISOL.id} grant.rateLimited`]);
 });
 
-test('a refused notice is recorded on the request in words a person can read', { todo: 'known: the rate-limit message names an internal grant id, and the definition copies it into the history' }, async (t) => {
+test('a refused notice is recorded on the request in words a person can read', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true, approve: { notifyApprovers: { rate: { count: 1, per: 'P1D' } } } });
   await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
   await askThroughPage(app.page, { title: 'Monitor', amount: 900 });

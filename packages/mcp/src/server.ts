@@ -29,10 +29,21 @@ import type { ActionResult, InvokeContext } from '@openappdefinition/runtime';
 import { visibleAudit } from './audit.ts';
 import { clip, copyArguments, jsonText, readLimits } from './limits.ts';
 import type { AgentServerLimits } from './limits.ts';
-import type { AgentApp, AgentHost, AgentServerOptions, ConfirmationRequest } from './types.ts';
+import type { AgentApp, AgentFiles, AgentHost, AgentServerOptions, ConfirmationRequest } from './types.ts';
 
 /** JSON-RPC error code for an unknown resource, as the MCP specification gives it. */
 export const RESOURCE_NOT_FOUND = -32002;
+
+/**
+ * The tool by which an agent hands a file to the host and gets a file
+ * reference back. Its name has an underscore, which no action name can have,
+ * so it never hides an action.
+ */
+export const ADD_FILE_TOOL = 'host_add_file';
+const FILE_REF_DEF = 'org.openappdefinition.core:FileRef';
+const DEFAULT_MAX_FILE_BYTES = 512 * 1024;
+const MAX_SCAN_NODES = 20_000;
+const MAX_SCAN_DEPTH = 64;
 
 const UNKNOWN_TOOL_MESSAGE = 'There is no tool by that name that this agent may call.';
 const UNKNOWN_RESOURCE_MESSAGE = 'Resource not found.';
@@ -78,6 +89,8 @@ interface View {
   resources: Map<string, Target>;
   /** Entry name to URI, for the readable state entries. */
   stateUris: Map<string, string>;
+  /** Whether the agent may hand over a file: it may call a tool that takes one, and the host keeps them. */
+  addFile: boolean;
 }
 
 interface RecentEvent {
@@ -203,6 +216,46 @@ async function guarded<T>(run: () => T | Promise<T>): Promise<T> {
   }
 }
 
+/** Whether a tool's input schema takes a core file reference anywhere. */
+function takesFile(tool: ManifestTool): boolean {
+  const defs = own(tool.inputSchema, '$defs');
+  return isObject(defs) && Object.hasOwn(defs, FILE_REF_DEF);
+}
+
+/** Calls `found` for every object with a string `uri` inside a JSON value, within a budget. */
+function scanFileRefs(value: unknown, found: (ref: { uri: string; id?: string }) => void): void {
+  let nodes = 0;
+  const visit = (v: unknown, depth: number): void => {
+    if (++nodes > MAX_SCAN_NODES || depth > MAX_SCAN_DEPTH || v === null || typeof v !== 'object') return;
+    if (Array.isArray(v)) {
+      for (const x of v) visit(x, depth + 1);
+      return;
+    }
+    const o = v as Record<string, unknown>;
+    const uri = Object.hasOwn(o, 'uri') ? o['uri'] : undefined;
+    if (typeof uri === 'string' && uri !== '' && uri.length <= 2048) {
+      const id = Object.hasOwn(o, 'id') ? o['id'] : undefined;
+      found(typeof id === 'string' ? { uri, id } : { uri });
+    }
+    for (const k of Object.keys(o)) visit(o[k], depth + 1);
+  };
+  visit(value, 0);
+}
+
+/** Bytes of strict base64 text (the standard alphabet, padded), or undefined. */
+function strictBase64(text: string): Uint8Array | undefined {
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined;
+  try {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    // Only the canonical spelling: no stray bits in the last character.
+    return btoa(binary) === text ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function genericMessage(code: string): string {
   return `The action failed (${code}).`;
 }
@@ -221,12 +274,14 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
   if (principal.kind !== 'agent') throw new TypeError('the principal of an agent server must be an agent');
   const limits: AgentServerLimits = readLimits(options.limits);
   const policy = readPolicy(options.confirmation);
+  const files = readFiles(options.files);
 
   const ref = Object.freeze({ id: app.ref.id, instance: app.ref.instance });
   const auditPrincipal = plainCopy(principal) as unknown as AuditInput['principal'];
   const manifest: AgentManifest = agentManifest(app.linked);
   const surfaceServed = app.report.items.some((i) => i.kind === 'surface' && i.name === 'agent' && i.status === 'satisfied');
   const toolEntries = new Map<string, ToolEntry>();
+  const fileTools = new Set(manifest.tools.filter(takesFile).map((t) => t.name));
   for (const t of manifest.tools) {
     const schema = structuredSchema(app, t);
     toolEntries.set(t.name, schema === undefined ? { tool: t } : { tool: t, outputSchema: schema });
@@ -268,7 +323,24 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         }
       }
     }
-    return { access, any, full, tools, resources, stateUris };
+    const addFile = files?.add !== undefined && [...tools.keys()].some((name) => fileTools.has(name));
+    return { access, any, full, tools, resources, stateUris, addFile };
+  };
+
+  /** Tells the host of the file references in what the agent receives. */
+  const handOver = (value: unknown): void => {
+    if (files === undefined) return;
+    try {
+      scanFileRefs(value, (ref) => {
+        try {
+          files.given(ref);
+        } catch {
+          // The host's bookkeeping failing only means the reference is not accepted back.
+        }
+      });
+    } catch {
+      // As above.
+    }
   };
 
   const initial = view();
@@ -305,7 +377,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
   let eventSeq = 0;
   let eventsDropped = 0;
 
-  const fingerprint = (v: View): string => JSON.stringify([[...v.tools.keys()], [...v.resources.keys()]]);
+  const fingerprint = (v: View): string => JSON.stringify([[...v.tools.keys()], [...v.resources.keys()], v.addFile]);
   let advertised = fingerprint(initial);
 
   const notify = (send: () => Promise<void>): void => {
@@ -453,6 +525,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         inputSchema: e.tool.inputSchema as Tool['inputSchema'],
         ...(e.outputSchema !== undefined ? { outputSchema: e.outputSchema as Tool['outputSchema'] } : {}),
       }));
+      if (v.addFile) tools.push(addFileTool());
       const p = page(tools, request.params?.cursor);
       return p.nextCursor === undefined ? { tools: p.items } : { tools: p.items, nextCursor: p.nextCursor };
     }),
@@ -548,6 +621,53 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
     return genericMessage(result.error.code);
   };
 
+  const maxFileBytes = files?.maxBytes ?? DEFAULT_MAX_FILE_BYTES;
+
+  const addFileTool = (): Tool => ({
+    name: ADD_FILE_TOOL,
+    description:
+      `Hands a file to this app's host and returns a file reference for it, to pass to a tool that takes a file. ` +
+      `Give the file's name, its media type (such as image/png) and its content in base64. Files up to ${maxFileBytes} bytes are taken. ` +
+      'Only file references this app gave you, or that this tool returned, are accepted by its tools.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', minLength: 1, maxLength: 255, description: 'The file name, such as receipt.png. A name, not a path.' },
+        mediaType: { type: 'string', minLength: 3, maxLength: 255, description: 'The media type, such as image/png or application/pdf.' },
+        data: { type: 'string', description: 'The file content in base64.' },
+      },
+      required: ['name', 'mediaType', 'data'],
+      additionalProperties: false,
+    },
+  });
+
+  /** The `host_add_file` tool: decodes the file, has the host keep it, and returns its reference. */
+  const addFile = async (raw: unknown): Promise<CallToolResult> => {
+    const refuse = (message: string): CallToolResult => {
+      const error = { code: 'action.invalidInput', message: `${ADD_FILE_TOOL}: ${message}` };
+      recordRefusal(ADD_FILE_TOOL, error);
+      return toolError(error.code, error.message);
+    };
+    const args = copyArguments(raw, { ...limits, maxArgumentBytes: Math.ceil((maxFileBytes * 4) / 3) + 4096 });
+    if (!args.ok) return refuse(args.message);
+    const { name, mediaType, data } = args.value;
+    if (Object.keys(args.value).some((k) => k !== 'name' && k !== 'mediaType' && k !== 'data')) return refuse('it takes only name, mediaType and data');
+    if (typeof name !== 'string' || typeof mediaType !== 'string' || typeof data !== 'string') return refuse('it needs a name, a media type and the content in base64');
+    const bytes = strictBase64(data);
+    if (bytes === undefined) return refuse('the content is not base64');
+    if (bytes.byteLength > maxFileBytes) return refuse(`the file is larger than ${maxFileBytes} bytes`);
+    let ref: unknown;
+    try {
+      ref = await files!.add!({ name, mediaType, bytes });
+    } catch (e) {
+      return refuse(clip(e instanceof Error ? e.message : 'the file was not taken', limits.maxMessageLength));
+    }
+    const out = { id: own(ref, 'id'), name: own(ref, 'name'), mediaType: own(ref, 'mediaType'), size: own(ref, 'size'), uri: own(ref, 'uri') };
+    if (typeof out.id !== 'string' || typeof out.uri !== 'string' || typeof out.name !== 'string' || typeof out.mediaType !== 'string') return toolError('action.failed', 'The host did not issue a reference for the file.');
+    handOver(out);
+    return { content: [{ type: 'text', text: JSON.stringify(out) }] };
+  };
+
   server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
     guarded(async () => {
       if (closed) return toolError('action.failed', 'This connection is closed.');
@@ -556,6 +676,14 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
       }
       const name: unknown = request.params.name;
       const v = view();
+      if (name === ADD_FILE_TOOL && v.addFile) {
+        inFlight++;
+        try {
+          return await addFile(request.params.arguments);
+        } finally {
+          inFlight--;
+        }
+      }
       const entry = typeof name === 'string' && name.length <= limits.maxNameLength ? v.tools.get(name) : undefined;
       if (entry === undefined) {
         // Unknown, internal, excluded from the surface or not covered by the agent's access: one answer for all.
@@ -580,6 +708,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         if (text === undefined || text.length > limits.maxResultBytes) {
           return toolError('action.failed', 'The action completed and its changes are kept, but its output is larger than this connection returns.');
         }
+        handOver(result.output);
         const out: CallToolResult = { content: [{ type: 'text', text }] };
         if (entry.outputSchema !== undefined && isObject(result.output)) out.structuredContent = JSON.parse(text) as Record<string, unknown>;
         return out;
@@ -629,6 +758,7 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         if (!isObject(r) || r.ok !== true) throw notFound();
         const text = jsonText(r.value ?? null);
         if (text === undefined) throw notFound();
+        if (text.length <= limits.maxResultBytes) handOver(r.value);
         return { text, mimeType: 'application/json' };
       }
       case 'manifest': {
@@ -748,6 +878,16 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
       await server.close();
     },
   };
+}
+
+function readFiles(f: unknown): AgentFiles | undefined {
+  if (f === undefined) return undefined;
+  if (!isObject(f) || typeof f['given'] !== 'function') throw new TypeError('files needs a given function');
+  const add = own(f, 'add');
+  if (add !== undefined && typeof add !== 'function') throw new TypeError('files add must be a function');
+  const max = own(f, 'maxBytes');
+  if (max !== undefined && (typeof max !== 'number' || !Number.isSafeInteger(max) || max < 1 || max > 64 * 1024 * 1024)) throw new TypeError('files maxBytes must be a positive integer of at most 64 MiB');
+  return f as unknown as AgentFiles;
 }
 
 interface Policy {

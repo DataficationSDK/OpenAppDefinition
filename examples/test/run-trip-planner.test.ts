@@ -459,10 +459,17 @@ test('falling behind needs a date: none without one, and with one the part’s w
   await bankApplied(app);
   const agent = await app.agent();
   await call(agent, 'addCost', { label: 'Safari', category: 'activities', amount: 100000 });
+  // The trip form offers departures from today on, so it shows when the app has seen the day change.
+  await app.page.press({ control: 'button', text: 'Plan the trip' });
+  await app.page.waitForView('editTrip');
+  assert.equal(app.page.get({ control: 'dateInput', text: 'Leaving on' }).props['min'], '2026-11-13');
   app.advance('PT1M');
-  await agent.waitFor(async () => (await agent.read('daysToGo')) === null && (await agent.read('savingsLeft')) === 100000 - BANK_SAVED, 'the next day');
+  await app.page.waitFor((p) => p.get({ control: 'dateInput', text: 'Leaving on' }).props['min'] === '2026-11-14', 'the next day');
+  assert.deepEqual(await app.page.cancel(), { ok: true });
+  await app.page.waitForView('home');
+  await agent.waitFor(async () => (await agent.read('daysToGo')) === null && (await agent.read('savingsLeft')) === 100000 - BANK_SAVED, 'the planner without a date');
   await app.page.waitFor((p) => stat(p, 'Each week') === 'Set a date', 'the card without a date');
-  let records = await app.waitForAudit((r) => r.some((x) => x.at >= '2026-11-14T00:00:00Z'), 'the day to change');
+  let records = await app.audit();
   assert.equal(ruleFirings(records, 'warnWhenBehind').length, 0, 'no date, so no even pace to fall behind');
   assert.equal(await agent.read('savingsPerWeek'), null);
 
@@ -651,7 +658,13 @@ test('what persists across a restart, and what does not', async (t) => {
 
   const again = await app.restart();
   assert.deepEqual(again.reviewed, [], 'permissions given before are not asked again');
-  await bankApplied(again, 2);
+  // The bank is read again on this start, and finds what it found before.
+  const reread = await again.waitForAudit((r) => operations(r, 'bank.listTransactions').filter((x) => x.outcome === 'ok').length === 2, 'the bank read on this start');
+  const since = reread.findLastIndex((r) => r.kind === 'lifecycle' && r.data?.['event'] === 'load');
+  assert.ok(since > 0 && reread.indexOf(operations(reread, 'bank.listTransactions').at(-1)!) > since, 'the second read belongs to this start');
+  // The deposits read before the restart were restored with the state, so the read changes nothing the part derives from them.
+  const derivedAgain = reread.slice(since).filter((x) => x.kind === 'state' && ((x.data?.['changes'] as Record<string, string[]> | undefined)?.['savings'] ?? []).includes('state.deposits'));
+  assert.deepEqual(derivedAgain, [], 'the sourced value was there at once');
   const agent2 = await again.agent();
   assert.deepEqual(
     [await agent2.read('destination'), await agent2.read('travelers'), await agent2.read('tripCost'), await agent2.read('savingsLeft'), await agent2.read('funded')],
@@ -667,6 +680,7 @@ test('what persists across a restart, and what does not', async (t) => {
   assert.equal(page.get({ control: 'textInput' }).props['value'], null, 'the draft is gone');
   // The part remembers its milestones: the bank read on this start does not announce the goal again.
   const records = await again.audit();
+  assert.deepEqual(ruleFirings(records.slice(records.findLastIndex((r) => r.kind === 'lifecycle' && r.data?.['event'] === 'load')), 'celebrateGoal'), [], 'the goal rule did not fire on this start');
   assert.equal(notices(records).filter((n) => n.rule === 'announceFunded').length, 1);
   assert.equal(ruleFirings(records, 'celebrateGoal').length, 1);
 });
@@ -695,7 +709,7 @@ test('every outside effect is in the audit log, and the planner’s notice trace
   assert.equal(chain.at(-1), 'action:saveCash', chain.join(' < '));
 });
 
-test('the embedded savings card keeps the id the planner gave it', { todo: 'view: a part node’s id is dropped from the resolved tree, so savingsSummary cannot be found by id' }, async (t) => {
+test('the embedded savings card keeps the id the planner gave it', async (t) => {
   const app = await start(t, { example: 'trip-planner', clock: START, agent: true });
   const agent = await app.agent();
   await call(agent, 'addCost', { label: 'Hotel', category: 'lodging', amount: 3000 });

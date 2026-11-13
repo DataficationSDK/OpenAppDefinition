@@ -227,7 +227,8 @@ function commitEntry(frame: Frame, name: string, value: unknown, path: string): 
   }
   const problem = typeProblem(frame.node.model.linked, entry.type, data);
   if (problem !== undefined) invalid(`the value for ${path} does not match the type of state.${name} (${problem})`);
-  frame.view.write(frame.node, name, data);
+  // The record of the change names the work whose step wrote it, such as a nested action.
+  frame.view.write(frame.node, name, data, frame.cause);
 }
 
 function asList(v: unknown, what: string): unknown[] {
@@ -610,7 +611,8 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
       taint: o.taint,
       handler: false,
     };
-    if (typeof action.allow === 'string' && !guard(frame, action.allow)) throw new RuntimeError('action.forbidden', `${name} is not allowed: ${action.allow}`);
+    // The refusal never carries the guard's text, which may describe state the caller cannot see.
+    if (typeof action.allow === 'string' && !guard(frame, action.allow)) throw new RuntimeError('action.forbidden', `${name} is not allowed`);
     if (action.confirm === true && o.caller !== null) {
       // Reached inside other work: asked here, where the input is known. An approval given before
       // the invocation was queued is remembered under the same key.

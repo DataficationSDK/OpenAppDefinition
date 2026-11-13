@@ -55,6 +55,37 @@ export function textProblems(props: Props): ViewProblem[] {
   return out;
 }
 
+/**
+ * Whether `value` is `base` plus a whole number of steps. A step of 0, or
+ * none, allows every value. The comparison allows for the rounding of
+ * binary fractions, so 0.3 is three steps of 0.1 and so is 0.1 + 0.2, while
+ * 0.25 is not.
+ */
+export function onStep(value: number, base: number, step: number | undefined): boolean {
+  if (step === undefined || !Number.isFinite(step) || step <= 0) return true;
+  const steps = Math.round((value - base) / step);
+  const nearest = base + steps * step;
+  const tolerance = step * 1e-9 + 8 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(base), Math.abs(nearest));
+  return Math.abs(value - nearest) <= tolerance;
+}
+
+/** A plain-language list of the first allowed values, for a refusal or a problem. */
+export function stepWords(base: number, step: number): string {
+  const digits = Math.min(10, Math.max(decimals(base), decimals(step)));
+  const at = (n: number): string => String(Number((base + n * step).toFixed(digits)));
+  return `${at(0)}, ${at(1)}, ${at(2)} and so on`;
+}
+
+function decimals(n: number): number {
+  const m = /(?:\.(\d+))?(?:e-(\d+))?$/.exec(String(n));
+  return (m?.[1]?.length ?? 0) + Number(m?.[2] ?? 0);
+}
+
+function stepProblem(props: Props, v: number, base: number, out: ViewProblem[]): void {
+  const step = finite(props['step']);
+  if (step !== undefined && !onStep(v, base, step)) out.push(problem('step', `Use a value in steps of ${step}: ${stepWords(base, step)}.`));
+}
+
 export function numberProblems(props: Props): ViewProblem[] {
   const out: ViewProblem[] = [];
   const v = finite(props['value']);
@@ -65,6 +96,7 @@ export function numberProblems(props: Props): ViewProblem[] {
     const max = finite(props['max']);
     if (min !== undefined && v < min) out.push(problem('min', `Enter ${min} or more.`));
     if (max !== undefined && v > max) out.push(problem('max', `Enter ${max} or less.`));
+    stepProblem(props, v, min ?? 0, out);
   }
   authorError(props, out);
   return out;
@@ -134,6 +166,7 @@ export function sliderProblems(props: Props): ViewProblem[] {
   const max = finite(props['max']);
   if (v !== undefined && min !== undefined && v < min) out.push(problem('min', `Set ${min} or more.`));
   if (v !== undefined && max !== undefined && v > max) out.push(problem('max', `Set ${max} or less.`));
+  if (v !== undefined) stepProblem(props, v, min ?? 0, out);
   return out;
 }
 
@@ -168,12 +201,48 @@ export function acceptsMediaType(accept: Json | undefined, mediaType: string): b
   return kinds.some((k) => typeof k === 'string' && KIND_TYPES[k] !== undefined && KIND_TYPES[k]!(t));
 }
 
+/** Media types of common file name extensions, for a file whose media type says nothing of its kind. */
+const EXTENSION_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff',
+  mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+  mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', flac: 'audio/flac', opus: 'audio/opus',
+  pdf: 'application/pdf', rtf: 'application/rtf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', odt: 'application/vnd.oasis.opendocument.text', odp: 'application/vnd.oasis.opendocument.presentation',
+  txt: 'text/plain', md: 'text/markdown', csv: 'text/csv',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+};
+
+/** Media types that name no kind of file, so the file's name decides. */
+const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream', 'application/unknown']);
+
+/**
+ * The media type that decides the kind of a host-issued file reference: its
+ * `mediaType`, or, when that says nothing of the kind, the one its name's
+ * extension stands for. `undefined` when neither tells.
+ */
+export function fileMediaType(file: Json | undefined): string | undefined {
+  if (!isObject(file)) return undefined;
+  const given = typeof file['mediaType'] === 'string' ? file['mediaType'].toLowerCase().split(';')[0]!.trim() : '';
+  if (!GENERIC_TYPES.has(given)) return given;
+  const name = typeof file['name'] === 'string' ? file['name'] : '';
+  const dot = name.lastIndexOf('.');
+  return dot < 0 ? undefined : EXTENSION_TYPES[name.slice(dot + 1).toLowerCase()];
+}
+
+/** Whether a file reference is of a kind `accept` allows. A file whose kind cannot be told is accepted only where any kind is. */
+export function acceptsFile(accept: Json | undefined, file: Json | undefined): boolean {
+  const t = fileMediaType(file);
+  if (t !== undefined) return acceptsMediaType(accept, t);
+  const kinds = Array.isArray(accept) && accept.length > 0 ? accept : ['any'];
+  return kinds.includes('any');
+}
+
 export function fileProblems(props: Props): ViewProblem[] {
   const out: ViewProblem[] = [];
   const v = Array.isArray(props['value']) ? props['value'] : [];
   if (v.length === 0 && isTrue(props['required'])) out.push(problem('required', 'Choose a file.'));
   if (v.length > 1 && !isTrue(props['multiple'])) out.push(problem('multiple', 'Choose only one file.'));
-  if (v.some((f) => !isObject(f) || typeof f['mediaType'] !== 'string' || !acceptsMediaType(props['accept'], f['mediaType']))) {
+  if (v.some((f) => !isObject(f) || typeof f['mediaType'] !== 'string' || !acceptsFile(props['accept'], f))) {
     out.push(problem('accept', 'Choose a file of an accepted kind.'));
   }
   authorError(props, out);

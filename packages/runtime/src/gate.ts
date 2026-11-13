@@ -120,7 +120,8 @@ export class Gate {
       contract: b.contractId,
       ...(opts.cause === '' ? {} : { cause: opts.cause }),
     });
-    if (!auth.allowed) return fail(auth.code, auth.reason, { input: recordedInput });
+    // The message never names a grant; the record keeps the id of the grant that came closest.
+    if (!auth.allowed) return fail(auth.code, auth.reason, { input: recordedInput, ...(auth.grantId === undefined ? {} : { grant: auth.grantId }) });
     base['grant'] = auth.grant.id;
     base['provider'] = b.provider?.id ?? null;
     let raw: unknown;
@@ -231,7 +232,10 @@ export class Gate {
     const source = own(mod, 'source');
     if (runner === undefined || typeof source !== 'string') return fail('code.unsupported', `this host cannot run the code module ${name}`);
     const auth = this.host.grants.authorizeCode({ app: this.host.app, module: name, part: node.path, ...(opts.cause === '' ? {} : { cause: opts.cause }) });
-    if (!auth.allowed) return fail(auth.code, auth.reason);
+    if (!auth.allowed) {
+      if (auth.grantId !== undefined) data['grant'] = auth.grantId;
+      return fail(auth.code, auth.reason);
+    }
     data['grant'] = auth.grant.id;
     const tctx = definitionTypeContext(node.model.linked);
     let input: Record<string, unknown>;

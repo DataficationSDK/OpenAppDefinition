@@ -516,7 +516,7 @@ test('the round length: set with the slider between rounds, used by the next rou
   assert.equal(stat(p2, 'Best on this device'), 1);
 });
 
-test('the slider refuses a length between its steps', { todo: 'view: a slider’s step is not checked, so the page can set a round of 37 seconds on a slider that moves in steps of 15' }, async (t) => {
+test('the slider refuses a length between its steps', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
   const r = await app.page.input({ control: 'slider' }, 37);
   assert.equal(!r.ok && r.error.code, 'action.invalidInput');
@@ -601,7 +601,7 @@ test('a word list module that runs too long, throws, uses too much memory or ret
   );
 });
 
-test('nobody looking: with the page closed the clock stands still', { todo: 'host: the visual surface is opened at load and stays open whether or not a page is connected, so every rules keep running with nobody looking' }, async (t) => {
+test('nobody looking: with the page closed the clock stands still', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
   await tapToStart(app.page);
   app.page.headless.close();
@@ -626,7 +626,7 @@ test('the voice surface: described, but not served by this host', async (t) => {
   }
 });
 
-test('the resolution report says the voice surface is not served', { todo: 'host: the report lists every declared surface as satisfied because the host never tells the runtime which surfaces it serves' }, async (t) => {
+test('the resolution report says the voice surface is not served', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
   const report = (await pageInfo(app, 'report')) as { items: { kind: string; name: string; status: string }[] };
   assert.equal(report.items.find((i) => i.kind === 'surface' && i.name === 'voice')?.status, 'missing');

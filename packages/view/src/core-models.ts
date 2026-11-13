@@ -7,13 +7,16 @@
  * control alike.
  */
 import {
+  acceptsFile,
   choiceProblems,
   dateProblems,
   fileProblems,
   multiChoiceProblems,
   numberProblems,
+  onStep,
   optionValues,
   sliderProblems,
+  stepWords,
   textProblems,
 } from './constraints.ts';
 import { isObject, jsonEqual, stableText } from './json.ts';
@@ -111,21 +114,36 @@ const multiChoiceCheck: ValueCheck = (node, v) => {
   return undefined;
 };
 
+/** A value between two steps is refused as one outside the range is. Steps count from `min`, or from 0 without one. */
+function stepCheck(node: EventNode, v: number): string | undefined {
+  const step = node.props['step'];
+  const min = node.props['min'];
+  const base = typeof min === 'number' ? min : 0;
+  if (typeof step !== 'number' || onStep(v, base, step)) return undefined;
+  return `the value is between two steps; it moves in steps of ${step}: ${stepWords(base, step)}`;
+}
+
 const sliderCheck: ValueCheck = (node, v) => {
   if (typeof v !== 'number') return 'the value must be a number';
   const min = node.props['min'];
   const max = node.props['max'];
   if (typeof min === 'number' && v < min) return `the value is below ${min}`;
   if (typeof max === 'number' && v > max) return `the value is above ${max}`;
-  return undefined;
+  return stepCheck(node, v);
 };
+
+/** A number input shows a value outside its range as a problem, so the person can type on, but a value between steps is refused. */
+const numberCheck: ValueCheck = (node, v) => (typeof v === 'number' ? stepCheck(node, v) : undefined);
 
 const fileCheck: ValueCheck = (node, v, services) => {
   if (!Array.isArray(v)) return 'the value must be a list of files';
   if (v.length > 1 && node.props['multiple'] !== true) return 'this input takes one file';
   const held = new Set(list(node.props['value']).map((f) => stableText(f)));
   const added = v.filter((f) => !held.has(stableText(f)));
-  if (added.length > 0 && !services.acceptFiles(added, node)) return 'the host did not issue these files';
+  if (added.length === 0) return undefined;
+  // The kind is told here, from the reference, so every painter gets the same answer; files the app put there may stay.
+  if (added.some((f) => !acceptsFile(node.props['accept'], f))) return 'a file is not of a kind this input accepts';
+  if (!services.acceptFiles(added, node)) return 'the host did not issue these files';
   return undefined;
 };
 
@@ -536,7 +554,7 @@ export function coreModels(): Record<string, ControlModel> {
   const core = (name: string): string => `${CORE_CATALOG_ID}:${name}`;
   return {
     [core('textInput')]: inputModel(textProblems),
-    [core('numberInput')]: inputModel(numberProblems),
+    [core('numberInput')]: inputModel(numberProblems, numberCheck),
     [core('dateInput')]: inputModel(dateProblems),
     [core('toggle')]: inputModel(() => []),
     [core('choice')]: inputModel(choiceProblems, choiceCheck),

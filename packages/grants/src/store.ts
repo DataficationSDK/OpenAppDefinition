@@ -87,6 +87,12 @@ export interface IssueContext {
   authority?: string;
   /** Audit record that led to this. */
   cause?: string;
+  /**
+   * `false` when the decision is a decline because nobody answered the
+   * request (no approver, a failed approver, or no decision for it). The
+   * denial record then says so. Default `true`.
+   */
+  answered?: boolean;
 }
 
 export interface AccessSpec {
@@ -485,9 +491,15 @@ function toAuditPrincipal(p: unknown, depth = 0): AuditPrincipal | undefined {
   return out;
 }
 
+/**
+ * One candidate grant that did not allow a use. `reason` may be shown to
+ * whoever asked, so it never names a grant id; `grant` is the id, kept for
+ * the audit record.
+ */
 interface Attempt {
   code: DenialCode;
   reason: string;
+  grant?: string;
 }
 
 const CODE_RANK: Record<DenialCode, number> = { 'grant.denied': 0, 'grant.expired': 1, 'grant.rateLimited': 2 };
@@ -688,7 +700,7 @@ export class GrantStore {
 
   private issueInner(request: GrantRequest, decision: unknown, rawContext: IssueContext): IssuedGrant | null {
     const context = readOnce(rawContext, 'issue context');
-    onlyKeys(context, ['app', 'request', 'part', 'basis', 'contract', 'origin', 'issuer', 'authority', 'cause'], 'issue context');
+    onlyKeys(context, ['app', 'request', 'part', 'basis', 'contract', 'origin', 'issuer', 'authority', 'cause', 'answered'], 'issue context');
     const app = readAppRef(own(context, 'app'), 'app');
     const requestName = own(context, 'request');
     if (!isName(requestName)) fail('invalid', 'the request name must be a name');
@@ -698,6 +710,8 @@ export class GrantStore {
     const issuer = readPrincipalRef(own(context, 'issuer'), 'issuer');
     const cause = own(context, 'cause');
     if (cause !== undefined && !isId(cause)) fail('invalid', 'cause must be an id');
+    const answered = own(context, 'answered');
+    if (answered !== undefined && typeof answered !== 'boolean') fail('invalid', 'answered must be true or false');
     const req = readRequest(request);
     if (decision !== false && !isPlainObject(decision)) fail('invalid', 'a decision is false or an object');
     const n = readNarrowing(req, decision, 'decision');
@@ -705,7 +719,9 @@ export class GrantStore {
     const auditBase = { app, principal: toAuditPrincipal(own(context, 'issuer')) as AuditPrincipal, ...(cause === undefined ? {} : { cause: cause as string }) };
 
     if (n === null) {
-      this.record({ ...auditBase, kind: 'grant.deny', data: { check: 'issue', request: requestName, part: part ?? [], decision: 'declined' }, outcome: 'ok' });
+      const data: Record<string, unknown> = { check: 'issue', request: requestName, part: part ?? [], decision: 'declined' };
+      if (answered === false) data['answered'] = false;
+      this.record({ ...auditBase, kind: 'grant.deny', data, outcome: 'ok' });
       return null;
     }
 
@@ -1327,6 +1343,8 @@ export class GrantStore {
           const v = own(c, key);
           if (typeof v === 'string' || (Array.isArray(v) && v.every((x) => typeof x === 'string'))) data[key] = v;
         }
+        // The message never names a grant; the record does.
+        if (result.grantId !== undefined) data['grant'] = result.grantId;
         const app = own(c, 'app');
         const principal = own(c, 'principal') ?? (isAppRef(app) ? appPrincipal(app) : undefined);
         this.refusal(app, principal, own(c, 'cause'), data, { code: result.code, message: result.reason });
@@ -1360,15 +1378,15 @@ export class GrantStore {
     for (const g of this.ordered(candidates)) {
       const chain = this.chainOf(g);
       if (chain === null) {
-        note({ code: 'grant.denied', reason: `grant ${g.id} has a broken chain` });
+        note({ code: 'grant.denied', reason: 'the grant for this use has a broken chain', grant: g.id });
         continue;
       }
       let failed: Attempt | undefined;
       for (const a of chain) {
         const s = this.ownState(a, now.ms);
-        if (s === 'expired') failed = failed ?? { code: 'grant.expired', reason: a === g ? `grant ${g.id} has expired` : `grant ${a.id}, from which ${g.id} derives, has expired` };
-        else if (s === 'revoked') failed = { code: 'grant.denied', reason: a === g ? `grant ${g.id} was revoked` : `grant ${a.id}, from which ${g.id} derives, was revoked` };
-        else if (s === 'notYetValid') failed = { code: 'grant.denied', reason: `grant ${a.id} is not valid yet` };
+        if (s === 'expired') failed = failed ?? { code: 'grant.expired', reason: a === g ? 'the grant for this use has expired' : 'a grant the grant for this use derives from has expired', grant: g.id };
+        else if (s === 'revoked') failed = { code: 'grant.denied', reason: a === g ? 'the grant for this use was revoked' : 'a grant the grant for this use derives from was revoked', grant: g.id };
+        else if (s === 'notYetValid') failed = { code: 'grant.denied', reason: 'the grant for this use is not valid yet', grant: g.id };
         if (failed !== undefined && failed.code === 'grant.denied') break;
       }
       if (failed !== undefined) {
@@ -1376,13 +1394,13 @@ export class GrantStore {
         continue;
       }
       if (!chain.every((a) => opts.covers(a))) {
-        note({ code: 'grant.denied', reason: `grant ${g.id} derives from a grant that does not cover this use` });
+        note({ code: 'grant.denied', reason: 'the grant for this use derives from a grant that does not cover it', grant: g.id });
         continue;
       }
       if (opts.extra !== undefined) {
         const why = opts.extra(chain);
         if (why !== null) {
-          note({ code: 'grant.denied', reason: why });
+          note({ code: 'grant.denied', reason: why, grant: g.id });
           continue;
         }
       }
@@ -1396,25 +1414,26 @@ export class GrantStore {
         }
       }
       if (data === null) {
-        note({ code: 'grant.denied', reason: `the input or environment is not plain data (${dataError})` });
+        note({ code: 'grant.denied', reason: `the input or environment is not plain data (${dataError})`, grant: g.id });
         continue;
       }
       const w = conditions.length === 0 ? ({ ok: true } as const) : whereHolds(conditions, data?.input, data?.env);
       if (!w.ok) {
-        note({ code: 'grant.denied', reason: `${w.reason} for grant ${g.id}` });
+        note({ code: 'grant.denied', reason: w.reason, grant: g.id });
         continue;
       }
       if (opts.unmetered === true) return { allowed: true, grant: g };
       const limited = chain.find((a) => a.rate !== undefined && this.inWindow(a, now.ms) >= a.rate.count);
       if (limited !== undefined) {
-        note({ code: 'grant.rateLimited', reason: limited === g ? `grant ${g.id} has reached its rate limit` : `grant ${limited.id}, from which ${g.id} derives, has reached its rate limit` });
+        note({ code: 'grant.rateLimited', reason: limited === g ? 'the grant for this use has reached its rate limit' : 'a grant the grant for this use derives from has reached its rate limit', grant: g.id });
         continue;
       }
       for (const a of chain) if (a.rate !== undefined) this.recordUse(a, now);
       return { allowed: true, grant: g };
     }
     const b = best as Attempt | undefined;
-    return b === undefined ? { allowed: false, code: 'grant.denied', reason: opts.none } : { allowed: false, code: b.code, reason: b.reason };
+    if (b === undefined) return { allowed: false, code: 'grant.denied', reason: opts.none };
+    return b.grant === undefined ? { allowed: false, code: b.code, reason: b.reason } : { allowed: false, code: b.code, reason: b.reason, grantId: b.grant };
   }
 
   private inWindow(g: IssuedGrant, ms: number): number {

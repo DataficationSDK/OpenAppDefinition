@@ -431,3 +431,160 @@ test('a host can register a model for another catalog\'s control; without one it
   const tiles = findAll(withModel.session.current(), (n) => n.control === 'org.openappdefinition.core:text');
   assert.deepEqual(tiles.map((t) => t.props['value']), ['0:x', '1:y']);
 });
+
+test('a change the handler refuses or fails is not shown: the view shows what the app state says', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        {
+          control: 'core:table',
+          id: 'tbl',
+          props: { label: 'Rows', items: '=state.rows', pageSize: 2, page: '=state.page', sort: '=state.sort', columns: [{ field: 'name', label: 'Name', sortable: true }] },
+          on: { page: { run: 'goToPage', with: { page: '=event.page' } }, sort: { run: 'sortBy', with: { field: '=event.field' } } },
+        },
+        {
+          control: 'core:choice',
+          id: 'pick',
+          props: { label: 'Pick', value: '=state.pick', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }] },
+          on: { change: { run: 'setPick', with: { value: '=event.value' } } },
+        },
+        { control: 'core:textInput', id: 'echo', props: { label: 'Echo', value: '=state.word' }, on: { change: { set: 'state.seen', to: '=event.value' } } },
+        { control: 'core:dialog', id: 'dlg', props: { title: 'Sure?', open: '=state.open' }, on: { dismiss: { run: 'closeDialog' } }, children: [] },
+      ],
+    },
+    {
+      state: {
+        rows: { type: 'any[]', initial: rows(6) },
+        page: { type: 'integer', initial: 1 },
+        sort: { type: 'any', initial: null },
+        pick: { type: 'string?', initial: 'a' },
+        word: { type: 'string', initial: 'start' },
+        seen: { type: 'string?' },
+        open: { type: 'boolean', initial: true },
+      },
+      actions: {
+        goToPage: { description: 'Show a page.', input: { page: { type: 'integer', description: 'The page.' } }, allow: 'input.page <= 2', steps: [{ set: 'state.page', to: '=input.page' }] },
+        sortBy: { description: 'Sort.', input: { field: { type: 'string', description: 'The field.' } }, allow: 'false', steps: [] },
+        setPick: { description: 'Pick.', input: { value: { type: 'string?', description: 'The pick.' } }, allow: "input.value != 'c'", steps: [{ set: 'state.pick', to: '=input.value' }] },
+        closeDialog: { description: 'Close.', allow: 'false', steps: [{ set: 'state.open', to: false }] },
+      },
+    },
+  );
+  const { app, session } = await open(d);
+  const node = (id: string) => find(session.current(), id);
+
+  // An accepted page move shows at once.
+  assert.equal(code(await session.event(node('tbl').key, 'page', { page: 2 })), 'ok');
+  assert.equal(state(app)['page'], 2);
+  assert.equal(node('tbl').props['page'], 2);
+  assert.equal(display(node('tbl'))['page'], 2);
+  // A refused one leaves the table on the page whose rows it shows, by event and by input.
+  assert.equal(code(await session.event(node('tbl').key, 'page', { page: 3 })), 'action.forbidden');
+  assert.equal(node('tbl').props['page'], 2);
+  assert.equal(display(node('tbl'))['page'], 2);
+  assert.equal(code(await session.input(node('tbl').key, 'page', 3)), 'action.forbidden');
+  assert.equal(node('tbl').props['page'], 2);
+  await session.settled();
+  assert.equal(node('tbl').props['page'], 2, 'and stays there once everything has settled');
+  // A refused sort undoes both the sort and the page it reset.
+  assert.equal(code(await session.event(node('tbl').key, 'sort', { field: 'name', direction: 'desc' })), 'action.forbidden');
+  assert.equal(node('tbl').props['sort'], null);
+  assert.equal(node('tbl').props['page'], 2);
+
+  // A choice whose value the app refuses keeps showing the app's value.
+  assert.equal(code(await session.event(node('pick').key, 'change', { value: 'c' })), 'action.forbidden');
+  assert.equal(node('pick').props['value'], 'a');
+  assert.equal(code(await session.input(node('pick').key, 'value', 'c')), 'action.forbidden');
+  assert.equal(node('pick').props['value'], 'a');
+  assert.equal(code(await session.input(node('pick').key, 'value', 'b')), 'ok');
+  assert.equal(node('pick').props['value'], 'b');
+
+  // A change whose handler is accepted but leaves the author's value alone is kept, as before.
+  assert.equal(code(await session.input(node('echo').key, 'value', 'typed')), 'ok');
+  assert.equal(node('echo').props['value'], 'typed');
+  assert.equal(state(app)['seen'], 'typed');
+
+  // A dialog whose dismiss handler is refused stays open.
+  assert.equal(code(await session.event(node('dlg').key, 'dismiss', {})), 'action.forbidden');
+  assert.equal(node('dlg').props['open'], true);
+  assert.equal(display(node('dlg'))['open'], true);
+  assert.equal(code(await session.input(node('dlg').key, 'open', false)), 'action.forbidden');
+  assert.equal(node('dlg').props['open'], true);
+
+  // Nothing keeps writing once a refusal is undone.
+  const revision = session.current().revision;
+  await session.settled();
+  await session.settled();
+  assert.equal(session.current().revision, revision);
+});
+
+test('slider and number input refuse a value between their steps, counting from min or from 0', async () => {
+  const d = viewDef({
+    control: 'core:stack',
+    children: [
+      { control: 'core:slider', id: 'secs', props: { label: 'Seconds', min: 30, max: 180, step: 15 } },
+      { control: 'core:slider', id: 'tenths', props: { label: 'Tenths', min: 0, max: 1, step: 0.1 } },
+      { control: 'core:slider', id: 'plain', props: { label: 'Plain', min: 0, max: 10 } },
+      { control: 'core:numberInput', id: 'cents', props: { label: 'Cents', step: 0.01 } },
+      { control: 'core:numberInput', id: 'odd', props: { label: 'Odd', min: 1, step: 2 } },
+      { control: 'core:numberInput', id: 'free', props: { label: 'Free' } },
+      { control: 'core:numberInput', id: 'stepped', props: { label: 'Stepped', step: 0.5, value: 0.3 } },
+    ],
+  });
+  const { session } = await open(d);
+  const k = (id: string) => find(session.current(), id).key;
+  const value = (id: string) => find(session.current(), id).props['value'];
+  assert.equal(code(await session.input(k('secs'), 'value', 37)), 'action.invalidInput');
+  assert.equal(code(await session.event(k('secs'), 'change', { value: 37 })), 'action.invalidInput');
+  assert.equal(code(await session.input(k('secs'), 'value', 45)), 'ok');
+  assert.equal(value('secs'), 45);
+  assert.equal(code(await session.input(k('secs'), 'value', 180)), 'ok');
+  assert.equal(code(await session.input(k('tenths'), 'value', 0.3)), 'ok', '0.3 is three steps of 0.1');
+  assert.equal(code(await session.input(k('tenths'), 'value', 0.1 + 0.2)), 'ok', 'and so is the sum a painter computes');
+  assert.equal(code(await session.input(k('tenths'), 'value', 0.7)), 'ok');
+  assert.equal(code(await session.input(k('tenths'), 'value', 0.25)), 'action.invalidInput');
+  assert.equal(code(await session.input(k('plain'), 'value', 2.5)), 'action.invalidInput', 'the default step is 1');
+  assert.equal(code(await session.input(k('cents'), 'value', 12.34)), 'ok');
+  assert.equal(code(await session.input(k('cents'), 'value', 123456789.01)), 'ok');
+  assert.equal(code(await session.input(k('cents'), 'value', -0.07)), 'ok', 'without min, steps count from 0');
+  assert.equal(code(await session.input(k('cents'), 'value', 12.345)), 'action.invalidInput');
+  assert.equal(code(await session.input(k('odd'), 'value', 4)), 'action.invalidInput', 'with min 1 and step 2, 4 is between steps');
+  assert.equal(code(await session.input(k('odd'), 'value', 5)), 'ok');
+  assert.equal(code(await session.input(k('odd'), 'value', null)), 'ok', 'an empty number input is not between steps');
+  assert.equal(code(await session.input(k('free'), 'value', 1.2345)), 'ok', 'without step any number fits');
+  assert.equal(code(await session.input(k('free'), 'value', -3)), 'ok');
+  assert.deepEqual(find(session.current(), 'stepped').problems.map((p) => p.code), ['step'], 'a value the app holds between steps is a problem');
+});
+
+test('file input: a file of a kind accept excludes is refused, even when the host issued it', async () => {
+  const d = viewDef({
+    control: 'core:stack',
+    children: [
+      { control: 'core:fileInput', id: 'docs', props: { label: 'Documents', multiple: true, accept: ['document', 'image', 'spreadsheet'] } },
+      { control: 'core:fileInput', id: 'any', props: { label: 'Anything' } },
+      { control: 'core:fileInput', id: 'held', props: { label: 'Held', multiple: true, accept: ['image'], value: [{ id: 'old', name: 'old.wav', mediaType: 'audio/wav' }] } },
+    ],
+  });
+  const { session } = await open(d, { acceptFiles: () => true });
+  const k = (id: string) => find(session.current(), id).key;
+  const memo = { id: 'm', name: 'memo.wav', mediaType: 'audio/wav' };
+  const pdf = { id: 'p', name: 'permit.pdf', mediaType: 'application/pdf' };
+  const sheet = { id: 's', name: 'costs.xlsx', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+  const photo = { id: 'i', name: 'site.jpg', mediaType: 'image/jpeg; charset=binary' };
+  const unknownType = { id: 'u', name: 'plan.PDF', mediaType: 'application/octet-stream' };
+  const unknownSound = { id: 'v', name: 'voice.mp3', mediaType: '' };
+  const r = await session.event(k('docs'), 'change', { value: [memo] });
+  assert.equal(code(r), 'action.invalidInput');
+  assert.match(!r.ok ? r.error.message : '', /kind/);
+  assert.equal(code(await session.input(k('docs'), 'value', [pdf, memo])), 'action.invalidInput');
+  assert.deepEqual(find(session.current(), 'docs').props['value'], []);
+  assert.equal(code(await session.input(k('docs'), 'value', [pdf, sheet, photo])), 'ok');
+  assert.equal(code(await session.input(k('docs'), 'value', [pdf, unknownType])), 'ok', 'a generic media type is told by the file name');
+  assert.equal(code(await session.input(k('docs'), 'value', [pdf, unknownSound])), 'action.invalidInput');
+  assert.equal(code(await session.input(k('any'), 'value', [memo])), 'ok', 'without accept every kind is taken');
+  // A file the app put there may stay while others are removed or added.
+  const held = find(session.current(), 'held').props['value'] as Json[];
+  assert.equal(code(await session.input(k('held'), 'value', [...held, photo])), 'ok');
+  assert.equal(code(await session.input(k('held'), 'value', [...held, memo])), 'action.invalidInput');
+});

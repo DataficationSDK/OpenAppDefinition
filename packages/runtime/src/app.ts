@@ -29,6 +29,7 @@ import type {
   Surface,
 } from './types.ts';
 import { define, isObject, messageOf, own } from './util.ts';
+import { fileRefsIn } from './filerefs.ts';
 
 const SURFACES: Surface[] = ['visual', 'voice', 'agent'];
 
@@ -41,6 +42,9 @@ const SURFACES: Surface[] = ['visual', 'voice', 'agent'];
  */
 export const AGENT_ACTION_REFUSAL: AppError = Object.freeze({ code: 'action.forbidden', message: 'this action is not available to the agent' });
 export const AGENT_RESOURCE_REFUSAL: AppError = Object.freeze({ code: 'action.forbidden', message: 'this resource is not available to the agent' });
+
+/** The refusal of an agent's input holding a file reference the host did not issue. It says no more than that. */
+export const FOREIGN_FILE_REF: AppError = Object.freeze({ code: 'action.invalidInput', message: 'a file reference in the input is not one this host issued' });
 
 export class AppImpl implements App {
   readonly ref: AppRef;
@@ -75,7 +79,10 @@ export class AppImpl implements App {
     if (!SURFACES.includes(surface) || this.k.disposed || !this.served.includes(surface)) return;
     const k = this.k;
     const wasClosed = k.open.size === 0;
+    const wasActive = k.isActive();
     k.open.add(surface);
+    // Becoming active: what reads env is brought up to date before anything else, firing nothing.
+    if (!wasActive && k.isActive()) k.settleEnv();
     k.timers.resync();
     if (!wasClosed) return;
     const rec = k.auditor.record({ kind: 'lifecycle', principal: k.principal, surface, cause: k.loadRecord, data: { event: 'open' } });
@@ -88,10 +95,11 @@ export class AppImpl implements App {
     const k = this.k;
     if (!k.open.has(surface) || k.disposed) return;
     k.open.delete(surface);
+    // Closing the last person's surface stops timed work even while an agent stays connected.
+    k.timers.resync();
     if (k.open.size > 0) return;
     const rec = k.auditor.record({ kind: 'lifecycle', principal: k.principal, surface, cause: k.loadRecord, data: { event: 'close' } });
     const done = k.fireLifecycle('close', rec);
-    k.timers.resync();
     await done;
   }
 
@@ -191,6 +199,32 @@ export class AppImpl implements App {
     if (a === undefined || a.internal === true) return false;
     if (this.node.path.length > 0) return this.node.model.exportedActions.has(action) && this.k.holdsAccess(principal, true);
     return this.agentExposesTool(action) && this.k.accessCovers(principal, 'action', action);
+  }
+
+  /**
+   * Whether every core `FileRef` in an agent's validated input is one the
+   * host issued, as `HostConfig.fileRefs.accepts` says. Without the hook,
+   * an agent's input may hold no file reference at all.
+   */
+  private fileRefsAccepted(admitted: Admitted, principal: Principal): boolean {
+    const refs = fileRefsIn(this.node.model.linked, admitted.action.input, admitted.input);
+    if (refs.length === 0) return true;
+    const hook = this.k.fileRefs;
+    if (hook === undefined) return false;
+    for (const ref of refs) {
+      const uri = ref['uri'];
+      const id = ref['id'];
+      const shown: { uri: string; id?: string } = { uri: typeof uri === 'string' ? uri : '' };
+      if (typeof id === 'string') shown.id = id;
+      let ok = false;
+      try {
+        ok = hook.accepts(Object.freeze(shown), principal) === true;
+      } catch {
+        ok = false;
+      }
+      if (!ok) return false;
+    }
+    return true;
   }
 
   private scopeFor(scope: EvalScope | undefined, withEvent: boolean): Record<string, unknown> {
@@ -338,6 +372,9 @@ export class AppImpl implements App {
       });
     } catch (e) {
       return this.finish({ ok: false, error: toAppError(e) }, record, principal, surface, { action, part: this.path }, taint);
+    }
+    if (principal.kind === 'agent' && !this.fileRefsAccepted(admitted, principal)) {
+      return this.finish({ ok: false, error: { ...FOREIGN_FILE_REF } }, record, principal, surface, { action, part: this.path }, taint);
     }
     let confirmed = false;
     if (admitted.action.confirm === true) {

@@ -5,7 +5,7 @@
  * browser and to an agent over the Model Context Protocol at the same time.
  */
 export { runApp, DEFAULT_LIMITS } from './run.ts';
-export type { ReadyResult, RunLimits, RunOptions, RunTimeouts, RunningApp } from './run.ts';
+export type { ProviderAnswer, ReadyResult, RunLimits, RunOptions, RunTimeouts, RunningApp } from './run.ts';
 export { serveAgentStdio } from './stdio.ts';
 export type { AgentStdioOptions, ServedAgent } from './stdio.ts';
 export { approveInTerminal, describeRequest } from './approve.ts';
@@ -16,12 +16,13 @@ export type { HostErrorCode } from './errors.ts';
 // Building blocks for other hosts.
 export { DEFAULT_PERSON, buildRegistry, loadSource, personOf } from './source.ts';
 export type { AppSource, LoadedSource } from './source.ts';
-export { AppData, ObservedAuditLog, openAppData } from './data.ts';
-export type { AppDataOptions } from './data.ts';
+export { AppData, MAX_KEPT_RECORDS, ObservedAuditLog, isKeptRecord, openAppData } from './data.ts';
+export type { AppDataOptions, ObservedAuditLogOptions, PersistedAudit } from './data.ts';
+export { FileFolder } from './files.ts';
 export { FileStateStorage, STATE_FORMAT } from './storage.ts';
 export type { StateFile } from './storage.ts';
-export { assembleHost, loadFailure, loadInstance, missingRequired } from './assemble.ts';
-export type { AssembleOptions, Assembled } from './assemble.ts';
+export { AGENT_FILE_BYTES, AgentFileRefs, agentFiles, assembleHost, loadFailure, loadInstance, missingRequired, servedSurfaces } from './assemble.ts';
+export type { AssembleOptions, Assembled, FileRefLike } from './assemble.ts';
 export { DEFAULT_AGENT, agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 export type { AgentOptions, Delegation } from './agent.ts';
 export { createNodeCodeRunner, nodeWorkerPort } from './code-runner.ts';

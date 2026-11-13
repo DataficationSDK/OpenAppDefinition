@@ -129,6 +129,30 @@ test('run passes every option through exactly and opens the address', async () =
   assert.ok(sig.unsubscribed());
 });
 
+test('--offline starts the app with no connection, and --without leaves capabilities unbound, on every host command', async () => {
+  const s = standIn();
+  const sig = signals();
+  const pending = run(['run', FILE, '--offline', '--without', 'camera', '--without', 'location', '--without', 'camera'], { host: s.host, onSignal: sig.onSignal });
+  await until(sig.subscribed);
+  sig.fire('SIGINT');
+  assert.equal((await pending).code, 0);
+  assert.deepEqual(withoutLog(s.calls.runApp[0]!), { definition: ABS, without: ['camera', 'location'], online: false });
+
+  const a = standIn();
+  const r = await run(['approve', FILE, '--without', 'savings.bank'], { host: a.host, stdin: Readable.from([]) });
+  assert.equal(r.code, 0, r.stderr);
+  const { input: _i, output: _o, ...rest } = a.calls.approve[0]!;
+  assert.deepEqual(rest, { definition: ABS, without: ['savings.bank'] });
+
+  const m = standIn();
+  const msig = signals();
+  const served = run(['serve-mcp', FILE, '--without', 'camera'], { host: m.host, onSignal: msig.onSignal, stdin: Readable.from([]) });
+  await until(msig.subscribed);
+  msig.fire('SIGTERM');
+  assert.equal((await served).code, 0);
+  assert.deepEqual(m.calls.serve[0]!.without, ['camera']);
+});
+
 test('run with no options passes only the definition, and --no-sample passes false', async () => {
   for (const [extra, expected] of [
     [[], { definition: ABS }],
@@ -234,6 +258,10 @@ test('host command options are checked before the host is called', async () => {
     ['run', FILE, '--sample', 'x.json', '--no-sample'],
     ['run', FILE, '--agent', '--agent-tools', 'a,,b'],
     ['run', FILE, '--as', `ana${ESC}[2J`],
+    ['run', FILE, '--without', '../camera'],
+    ['run', FILE, '--offline=yes'],
+    ['approve', FILE, '--offline'],
+    ['serve-mcp', FILE, '--without', 'Camera'],
     ['serve-mcp', FILE, '--confirm', 'always'],
     ['serve-mcp', FILE, '--agent'],
     ['approve', FILE, '--port', '1'],

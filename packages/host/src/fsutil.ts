@@ -64,11 +64,12 @@ const TEMP_SUFFIX = '.tmp';
  * and renaming it over the target. A crash leaves either the old file or the
  * new one, never a mix. The file is created readable by its owner only.
  */
-export async function writeFileAtomic(path: string, text: string): Promise<void> {
+export async function writeFileAtomic(path: string, text: string | Uint8Array): Promise<void> {
   const temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomBytes(6).toString('hex')}${TEMP_SUFFIX}`);
   const handle = await open(temp, 'wx', 0o600);
   try {
-    await handle.writeFile(text, 'utf8');
+    if (typeof text === 'string') await handle.writeFile(text, 'utf8');
+    else await handle.writeFile(text);
     await handle.sync();
   } catch (e) {
     await handle.close().catch(() => {});
@@ -104,6 +105,19 @@ export async function removeStaleTemporaries(dir: string): Promise<void> {
     return;
   }
   for (const name of names) if (name.startsWith('.') && name.endsWith(TEMP_SUFFIX)) await unlink(join(dir, name)).catch(() => {});
+}
+
+/** Reads a file's bytes, or undefined when it does not exist. Other failures throw, and so does a file larger than `maxBytes`. */
+export function readBytesIfExists(path: string, maxBytes: number): Buffer | undefined {
+  let buffer: Buffer;
+  try {
+    buffer = readFileSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw e;
+  }
+  if (buffer.byteLength > maxBytes) throw new Error(`${basename(path)} is larger than ${maxBytes} bytes`);
+  return buffer;
 }
 
 /** Reads a text file, or undefined when it does not exist. Other failures throw. */

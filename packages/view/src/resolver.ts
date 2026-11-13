@@ -188,6 +188,8 @@ interface Ctx {
   form: FormInput[] | null;
   views: string[];
   depth: number;
+  /** What the ids of nodes in this context start with: empty in the app's own views, the part path and a dot inside an embedded part view. */
+  idPrefix: string;
 }
 
 /** Defaults of a view's input field map. */
@@ -259,7 +261,7 @@ class Run {
       this.diag({ code: 'view.missing', message: `the app has no view ${this.in.view.slice(0, 64)}` });
       return this.output(null, null);
     }
-    const ctx: Ctx = { app, part: [], view: this.in.input, disabled: false, form: null, views: Object.keys(isObject(views) ? views : {}), depth: 0 };
+    const ctx: Ctx = { app, part: [], view: this.in.input, disabled: false, form: null, views: Object.keys(isObject(views) ? views : {}), depth: 0, idPrefix: '' };
     let title: string | null = null;
     if (Object.hasOwn(viewDef, 'title')) {
       const t = this.in.evaluator.value(app, viewDef, 'title', this.scope(ctx, {}));
@@ -404,8 +406,17 @@ class Run {
       return [];
     }
     const body = joinPointer('/surfaces/visual/views', viewName, 'body');
-    const partCtx: Ctx = { app: partApp, part: [...ctx.part, name], view: inputDefaults(own(v, 'input')), disabled: ctx.disabled, form: ctx.form, views: [], depth: ctx.depth + 1 };
-    return this.resolveAll(own(v, 'body'), body, `${inst.key}|${name}${body}`, {}, partCtx);
+    // Ids are unique only within one view, so ids inside the part's view are qualified by the part path, which no author id can contain.
+    const partCtx: Ctx = { app: partApp, part: [...ctx.part, name], view: inputDefaults(own(v, 'input')), disabled: ctx.disabled, form: ctx.form, views: [], depth: ctx.depth + 1, idPrefix: `${ctx.idPrefix}${name}.` };
+    const nodes = this.resolveAll(own(v, 'body'), body, `${inst.key}|${name}${body}`, {}, partCtx);
+    // The root of the embedded view stands for the part node, so it answers to the part node's id.
+    const id = this.nodeId(inst.def, ctx);
+    if (id !== null && nodes[0] !== undefined) nodes[0].id = id;
+    return nodes;
+  }
+
+  private nodeId(def: Record<string, unknown>, ctx: Ctx): string | null {
+    return typeof def['id'] === 'string' ? `${ctx.idPrefix}${def['id']}` : null;
   }
 
   // Props
@@ -447,7 +458,7 @@ class Run {
       props: {}, writable: {}, binds: {}, seeds: {}, events: new Set(), handlers: new Map(), hidden, disabled, memory: {}, data: undefined, display: null, views: ctx.views,
     });
     return {
-      key: inst.key, pointer: inst.pointer, part: [...ctx.part], id: typeof inst.def['id'] === 'string' ? inst.def['id'] : null, control: null, replaced, degraded: [],
+      key: inst.key, pointer: inst.pointer, part: [...ctx.part], id: this.nodeId(inst.def, ctx), control: null, replaced, degraded: [],
       accessibility: { role: 'note', label, keyboard: [] }, variant: null, props: {}, hidden, disabled, events: [], handled: [], writable: {}, problems: [], blocked: [], display: null, children: [], slots: {},
     };
   }
@@ -657,7 +668,7 @@ class Run {
       key,
       pointer,
       part: [...ctx.part],
-      id: typeof def['id'] === 'string' ? def['id'] : null,
+      id: this.nodeId(def, ctx),
       control,
       replaced,
       degraded,

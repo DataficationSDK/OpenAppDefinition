@@ -23,12 +23,12 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { explain, egressOrigins } from '@openappdefinition/inspect';
 import { createAgentServer } from '@openappdefinition/mcp';
 import type { AgentServer, ConfirmationRequest } from '@openappdefinition/mcp';
-import type { App, ApprovalRequest, Approver, Clock, ConfirmPrompt, Decision, LoadResult, Principal, ResolutionReport } from '@openappdefinition/runtime';
+import type { App, ApprovalRequest, Approver, Clock, ConfirmPrompt, Decision, LoadResult, Principal, ResolutionReport, Surface } from '@openappdefinition/runtime';
 import { createSession, serveSession } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions, Delegation } from './agent.ts';
-import { assembleHost, loadFailure, loadInstance, shutDown } from './assemble.ts';
+import { agentFiles, assembleHost, loadFailure, loadInstance, servedSurfaces, shutDown } from './assemble.ts';
 import type { Assembled } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -64,6 +64,12 @@ export interface RunTimeouts {
   approvalMs?: number;
   /** Longest wait for a confirmation. Default 120000 ms. */
   confirmMs?: number;
+  /**
+   * How long the app stays open after the last page disconnects, so that a
+   * reload does not run its `close` and `open` rules. Default 3000 ms; 0
+   * closes it at once.
+   */
+  pageGraceMs?: number;
 }
 
 export interface RunOptions extends AppSource {
@@ -89,9 +95,18 @@ export interface RunOptions extends AppSource {
    * page heartbeat and writes to the data directory) stay on real time.
    */
   clock?: Clock;
+  /**
+   * Whether the host starts with a network connection (`env.online`).
+   * Default true. While offline, the providers that reach a network or a
+   * service fail as an unreachable service would; `setOnline` changes it.
+   */
+  online?: boolean;
 }
 
 export type ReadyResult = { ok: true } | { ok: false; error: HostError };
+
+/** A replacement answer for one operation: a value to return, or a failure with a message. */
+export type ProviderAnswer = { value: unknown } | { error: string };
 
 export interface RunningApp {
   /** Address to open in a browser. It carries the access token. */
@@ -106,6 +121,29 @@ export interface RunningApp {
   close(): Promise<void>;
   /** Resolves when the server has stopped. */
   closed: Promise<void>;
+  /**
+   * Goes offline or back online: the providers that reach a network or a
+   * service fail as unreachable (or work again), their events stop (or
+   * resume), and `env.online` changes for the running app at once.
+   */
+  setOnline(online: boolean): void;
+  /**
+   * Delivers an event of a capability as its provider would, to the app's
+   * subscriptions under `alias` (or a dotted part key such as
+   * `savings.bank`). The runtime checks it like any capability event: the
+   * payload against the contract, and a grant that covers the event.
+   * Returns how many subscriptions heard it. Throws a `HostError`
+   * (`host.options`) when the app declares no such capability or event.
+   */
+  deliver(alias: string, event: string, payload: unknown): number;
+  /**
+   * Replaces the answer of one operation from now on: `{ value }` returns
+   * that value, `{ error }` fails the call with that message, `undefined`
+   * gives the provider its own answers back. The call is still checked
+   * against the app's grants first. Throws a `HostError` (`host.options`)
+   * when the app declares no such capability or operation.
+   */
+  answer(alias: string, operation: string, answer: ProviderAnswer | undefined): void;
 }
 
 export const DEFAULT_LIMITS: Readonly<RunLimits> = Object.freeze({
@@ -119,6 +157,7 @@ export const DEFAULT_LIMITS: Readonly<RunLimits> = Object.freeze({
 });
 
 const MAX_STREAM_BUFFER = 32 * 1024 * 1024;
+const DEFAULT_PAGE_GRACE_MS = 3_000;
 const HEARTBEAT_MS = 15_000;
 const MAX_AUDIT_SHOWN = 500;
 const MAX_PROMPT_TEXT = 64 * 1024;
@@ -133,6 +172,12 @@ const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/web
 function positiveInt(v: unknown, fallback: number, what: string): number {
   if (v === undefined) return fallback;
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) throw new HostError('host.options', `${what} must be a positive whole number.`);
+  return v;
+}
+
+function wholeMs(v: unknown, fallback: number, what: string): number {
+  if (v === undefined) return fallback;
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0 || v > 2_147_483_647) throw new HostError('host.options', `${what} must be a whole number of milliseconds.`);
   return v;
 }
 
@@ -222,7 +267,15 @@ class AppServer {
   private failure: Extract<LoadResult, { ok: false }> | undefined;
   private delegation: Delegation | undefined;
   private status: Record<string, unknown> = { type: 'status', state: 'loading', message: 'Opening the app…' };
-  private opened: ('visual' | 'agent')[] = [];
+  /** Whether the agent surface was opened (it is, from load, when an agent is served). */
+  private agentOpen = false;
+  /** Whether the visual surface is open: while a page is connected, and for the grace period after the last one goes. */
+  private visualOpen = false;
+  private readonly serves: Surface[];
+  private readonly pageGraceMs: number;
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Opening and closing the visual surface, one after another. */
+  private surfaceChain: Promise<void> = Promise.resolve();
   private explanation: unknown;
   private closing: Promise<void> | undefined;
   private started: Promise<void> | undefined;
@@ -243,6 +296,8 @@ class AppServer {
     agent: Principal | undefined;
     agentOptions: AgentOptions | undefined;
     clock: Clock | undefined;
+    online: boolean;
+    pageGraceMs: number;
   }) {
     this.source = parts.source;
     this.data = parts.data;
@@ -253,6 +308,8 @@ class AppServer {
     this.mode = parts.mode;
     this.agent = parts.agent;
     this.agentOptions = parts.agentOptions;
+    this.pageGraceMs = parts.pageGraceMs;
+    this.serves = servedSurfaces(this.source, { visual: true, agent: this.agent !== undefined });
     this.pageSecret = new Secret(this.token);
     if (this.agent !== undefined) {
       this.agentToken = randomBytes(32).toString('base64url');
@@ -271,7 +328,14 @@ class AppServer {
       log: this.log,
     });
     const approver: Approver = { decide: (requests, ctx) => this.approve(requests, ctx) };
-    this.assembled = assembleHost(this.source, this.data, { approver, confirmTimeoutMs: this.confirmMs + CONFIRM_BACKSTOP_MS, controls: painterControls(), ...(parts.clock === undefined ? {} : { clock: parts.clock }) });
+    this.assembled = assembleHost(this.source, this.data, {
+      approver,
+      confirmTimeoutMs: this.confirmMs + CONFIRM_BACKSTOP_MS,
+      controls: painterControls(),
+      surfaces: this.serves,
+      online: parts.online,
+      ...(parts.clock === undefined ? {} : { clock: parts.clock }),
+    });
     this.data.audit.onAppend((record) => {
       // Access may have changed: tell the agent adapters once the grant store has finished.
       if (typeof record.kind === 'string' && record.kind.startsWith('grant.')) setImmediate(() => this.refreshAgents());
@@ -284,6 +348,21 @@ class AppServer {
 
   get agentUrl(): string {
     return `${this.listening!.origin}/mcp`;
+  }
+
+  setOnline(online: boolean): void {
+    if (typeof online !== 'boolean') throw new HostError('host.options', 'setOnline takes true or false.');
+    if (online === this.assembled.online) return;
+    this.assembled.setOnline(online);
+    this.log(online ? 'the host is online again' : 'the host is offline: services cannot be reached');
+  }
+
+  deliver(alias: string, event: string, payload: unknown): number {
+    return this.assembled.deliver(alias, event, payload);
+  }
+
+  answer(alias: string, operation: string, answer: ProviderAnswer | undefined): void {
+    this.assembled.answer(alias, operation, answer);
   }
 
   async listen(port: number): Promise<void> {
@@ -323,14 +402,10 @@ class AppServer {
     }
     const app = result.app;
     this.app = app;
-    const surfaces = (this.source.definition as { surfaces?: Record<string, unknown> }).surfaces ?? {};
-    if (surfaces['visual'] !== undefined) {
-      await app.open('visual');
-      this.opened.push('visual');
-    }
     if (this.agent !== undefined) {
+      // Offered, the agent surface is served from now on; it does not count as a person having the app open.
       await app.open('agent');
-      this.opened.push('agent');
+      this.agentOpen = true;
       this.delegation = delegateToAgent(this.data.grants, app.ref, this.source.linked, this.source.person, this.agent, this.agentOptions);
       if (this.delegation.ignored.length > 0) this.log(`the agent surface does not offer ${this.delegation.ignored.length} of the names asked for; they were left out`);
       this.log(`the agent may use ${this.delegation.actions.length} tools and read ${this.delegation.resources.length} resources`);
@@ -344,6 +419,8 @@ class AppServer {
       confirm: (prompt) => this.confirm(prompt, prompt.principal ?? this.source.person),
       acceptFiles: (list) => Array.isArray(list) && list.every((f) => files.owns(f, app.ref)),
     });
+    // The visual surface is open while a page is: the pages that connected during the review see the app open, then its first tree.
+    await this.syncVisual();
     for (const conn of this.connections.values()) this.attachView(conn);
     this.setStatus({ state: 'ready' });
     this.log('the app is open');
@@ -394,6 +471,51 @@ class AppServer {
         this.log(ok ? 'the action was confirmed' : 'the action was not confirmed');
         return ok;
       });
+  }
+
+  // The visual surface follows the pages
+
+  /** Opens the visual surface when a page is connected (or within the grace period), and closes it otherwise. */
+  private syncVisual(): Promise<void> {
+    const run = this.surfaceChain.then(async () => {
+      const app = this.app;
+      if (app === undefined || this.session === undefined || this.closing !== undefined || !this.serves.includes('visual')) return;
+      const wanted = this.connections.size > 0 || this.graceTimer !== undefined;
+      if (wanted && !this.visualOpen) {
+        this.visualOpen = true;
+        this.log('the app is open on a page');
+        await app.open('visual');
+      } else if (!wanted && this.visualOpen) {
+        this.visualOpen = false;
+        this.log('no page is connected, so the app is closed on the page');
+        await app.close('visual');
+      }
+    });
+    this.surfaceChain = run.catch((e: unknown) => this.log(`error: the app's page surface could not be changed: ${messageOf(e)}`));
+    return this.surfaceChain;
+  }
+
+  /** Follows a page connecting or going away. */
+  private pagesChanged(): void {
+    if (this.closing !== undefined) return;
+    if (this.connections.size > 0) {
+      if (this.graceTimer !== undefined) {
+        clearTimeout(this.graceTimer);
+        this.graceTimer = undefined;
+      }
+      void this.syncVisual();
+      return;
+    }
+    if (!this.visualOpen || this.graceTimer !== undefined) return;
+    if (this.pageGraceMs === 0) {
+      void this.syncVisual();
+      return;
+    }
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = undefined;
+      void this.syncVisual();
+    }, this.pageGraceMs);
+    this.graceTimer.unref();
   }
 
   private refreshAgents(): void {
@@ -457,6 +579,10 @@ class AppServer {
     } catch {
       // The socket is gone.
     }
+    if (this.closing === undefined) {
+      this.log(`a page disconnected (${this.connections.size} open)`);
+      this.pagesChanged();
+    }
   }
 
   private openStream(req: IncomingMessage, res: ServerResponse): void {
@@ -481,8 +607,10 @@ class AppServer {
     this.send(conn, 'connection', JSON.stringify({ id: conn.id }));
     this.send(conn, 'host', JSON.stringify(this.status));
     for (const m of this.requests.waiting()) this.send(conn, 'host', JSON.stringify(m));
-    this.attachView(conn);
     this.log(`a page connected (${this.connections.size} open)`);
+    this.pagesChanged();
+    // The page's view starts once the app is open on it.
+    void this.surfaceChain.then(() => this.attachView(conn));
   }
 
   // Routing
@@ -675,6 +803,7 @@ class AppServer {
       app,
       principal: this.agent!,
       confirmation: { mode: 'ask', ask: (request, ctx) => this.confirmForAgent(request, ctx.signal), timeoutMs: this.confirmMs },
+      files: agentFiles(this.assembled, app, this.agent!, this.log),
     });
     let id: string | undefined;
     const transport = new StreamableHTTPServerTransport({
@@ -720,6 +849,10 @@ class AppServer {
     });
     this.requests.close();
     this.setStatus({ state: 'closed' });
+    if (this.graceTimer !== undefined) {
+      clearTimeout(this.graceTimer);
+      this.graceTimer = undefined;
+    }
     for (const conn of [...this.connections.values()]) this.drop(conn);
     for (const s of [...this.agentSessions.values()]) {
       await s.transport.close().catch(() => {});
@@ -728,8 +861,10 @@ class AppServer {
     this.agentSessions.clear();
     server?.closeAllConnections();
     await this.started?.catch(() => {});
+    await this.surfaceChain;
     await this.session?.dispose().catch(() => {});
-    await shutDown(this.app, this.opened);
+    // `close` rules run once, when the last open surface closes.
+    await shutDown(this.app, [...(this.visualOpen ? (['visual'] as const) : []), ...(this.agentOpen ? (['agent'] as const) : [])]);
     this.assembled.dispose();
     await this.data.close();
     await stopped;
@@ -750,6 +885,8 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   const limits = readLimits(options.limits);
   const approvalMs = positiveInt(options.timeouts?.approvalMs, 600_000, 'timeouts.approvalMs');
   const confirmMs = positiveInt(options.timeouts?.confirmMs, 120_000, 'timeouts.confirmMs');
+  const pageGraceMs = wholeMs(options.timeouts?.pageGraceMs, DEFAULT_PAGE_GRACE_MS, 'timeouts.pageGraceMs');
+  if (options.online !== undefined && typeof options.online !== 'boolean') throw new HostError('host.options', 'online must be true or false.');
   const log = safeLog(options.log);
   const source = await loadSource(options);
   for (const w of source.warnings) log(`warning: ${w}`);
@@ -771,7 +908,7 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   const data = await openAppData(source.dataDir, source.linked.definition.id, { log, ...(clock === undefined ? {} : { clock }) });
   let server: AppServer;
   try {
-    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, confirmMs, mode: options.mode ?? null, agent, agentOptions, clock });
+    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, confirmMs, mode: options.mode ?? null, agent, agentOptions, clock, online: options.online !== false, pageGraceMs });
     await server.listen(port);
   } catch (e) {
     await data.close();
@@ -779,13 +916,39 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   }
   log(options.logUrl === true ? `listening on ${server.url}` : `listening on ${new URL(server.url).origin}`);
   if (agent !== undefined) log(`serving an agent at ${server.agentUrl}`);
+  if (options.online === false) log('the host starts offline: services cannot be reached');
+  if (source.without.length > 0) log(`left unbound: ${source.without.join(', ')}`);
   server.start();
-  const running: RunningApp = {
-    url: server.url,
-    ready: server.ready,
-    close: () => server.close(),
-    closed: server.closed,
-  };
-  if (agent !== undefined && server.agentToken !== undefined) running.agent = { url: server.agentUrl, token: server.agentToken };
-  return running;
+  return new Running(server, agent !== undefined && server.agentToken !== undefined ? { url: server.agentUrl, token: server.agentToken } : undefined);
+}
+
+/** What `runApp` returns. The address, `ready`, `close` and `closed` are its own fields; the controls are methods. */
+class Running implements RunningApp {
+  readonly url: string;
+  declare readonly agent?: { url: string; token: string };
+  readonly ready: Promise<ReadyResult>;
+  readonly close: () => Promise<void>;
+  readonly closed: Promise<void>;
+  readonly #server: AppServer;
+
+  constructor(server: AppServer, agent: { url: string; token: string } | undefined) {
+    this.#server = server;
+    this.url = server.url;
+    if (agent !== undefined) this.agent = agent;
+    this.ready = server.ready;
+    this.close = () => server.close();
+    this.closed = server.closed;
+  }
+
+  setOnline(online: boolean): void {
+    this.#server.setOnline(online);
+  }
+
+  deliver(alias: string, event: string, payload: unknown): number {
+    return this.#server.deliver(alias, event, payload);
+  }
+
+  answer(alias: string, operation: string, answer: ProviderAnswer | undefined): void {
+    this.#server.answer(alias, operation, answer);
+  }
 }

@@ -11,7 +11,6 @@ import { cpSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { exampleDefinition, exampleSample, operations, start, tempFolder, withoutAnswers } from './drive.ts';
 import type { AuditRecord, Driven, Page } from './drive.ts';
-import type { RunOptions } from '@openappdefinition/host';
 
 const EXAMPLE = 'site-inspection';
 const START = '2026-11-13T09:00:00Z';
@@ -342,7 +341,7 @@ test('answers that are not offered, and values of the wrong kind, are refused an
   assert.deepEqual(changed, [], 'no refused value reached an action');
 });
 
-test('a document input refuses a file of a kind it does not accept', { todo: 'view: a file input accepts any file the host issued, whatever kinds its accept prop allows' }, async (t) => {
+test('a document input refuses a file of a kind it does not accept', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START });
   const page = app.page;
   await addDetails(page);
@@ -492,7 +491,7 @@ test('without the background permission the retry still runs while the app is op
   assert.deepEqual(filed.map((r) => [r.at, r.principal?.kind]), [['2026-11-13T09:30:00Z', 'app']]);
 });
 
-test('without the background permission nothing is sent while no page is open', { todo: 'host: runApp opens the visual surface at load whether or not a page is connected, so the app counts as active and every rules run without the background permission' }, async (t) => {
+test('without the background permission nothing is sent while no page is open', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), approve: { sendInBackground: false } });
   await inspectAndFinish(app);
   await app.page.waitForText(waiting(1));
@@ -508,11 +507,24 @@ test('without the background permission nothing is sent while no page is open', 
   assert.equal(firings(quiet, 'retryWaiting').length, 0);
 });
 
-test('with no connection, finishing keeps the inspection on the device and the page says so', { todo: 'host: runApp offers no way to make env.online false, so the app can only be run online' }, async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, run: { env: { online: false } } as unknown as Partial<RunOptions> });
+test('with no connection, finishing keeps the inspection on the device and the page says so', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, online: false });
   assert.equal(app.page.get({ control: 'badge' }).props['label'], 'No connection: finished inspections will be sent later');
   await inspectAndFinish(app);
-  assert.deepEqual(creates(await app.audit()), []);
+  assert.deepEqual(creates(await app.audit()), [], 'nothing was tried without a connection');
+  await app.page.waitForText(`${SITE}, finished 2026-11-13`);
+  assert.ok(app.page.shows(/^These will be sent when the device is back online\.$/));
+  assert.ok(app.page.shows('No reports sent yet.'));
+
+  // Back online, the waiting report is sent at once, by the app.
+  app.setOnline(true);
+  await app.page.waitForText(sentRow());
+  assert.equal(app.page.get({ control: 'badge' }).props['label'], 'Online');
+  assert.equal(app.page.shows(`${SITE}, finished 2026-11-13`), false, 'nothing waits any more');
+  const records = await app.audit();
+  const filed = creates(records);
+  assert.deepEqual(filed.map((r) => [r.at, outcome(r), r.principal?.kind]), [[START, 'ok', 'app']]);
+  assert.ok(causes(records, filed[0]!).includes('rule:sendWhenOnline:app'), causes(records, filed[0]!).join(' < '));
 });
 
 test('a report filed just before the device loses its last write is not filed a second time', { todo: 'definition and contract: records.create takes no idempotency key and the report is recorded as sent only when the whole unit commits, so a device that loses that write files the same inspection again' }, async (t) => {
@@ -730,7 +742,7 @@ async function inspectAndFinishOn(page: Page, site: string): Promise<void> {
   await page.waitForText(sentRow(site));
 }
 
-test('a photo taken before a restart is still shown after it', { todo: 'host: provider files live in memory, so after a restart the stored photo reference no longer loads (egress.denied) though the inspection still counts it as attached' }, async (t) => {
+test('a photo taken before a restart is still shown after it', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START });
   await addDetails(app.page);
   await begin(app.page);

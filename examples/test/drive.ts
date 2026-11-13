@@ -3,7 +3,10 @@
  * with nothing mocked beneath it: a headless page answers the permission
  * review, presses, types and answers confirmations over the same channel the
  * browser script uses; an MCP client acts as the agent; a manual clock moves
- * time; the data folder can be reopened to check what persists.
+ * time; the data folder can be reopened to check what persists. A test can
+ * also take the host offline and back (`online`, `setOnline`), deliver a
+ * capability event (`deliver`), change an operation's answer mid-run
+ * (`answer`) and leave capabilities unbound (`without`).
  *
  *   const app = await start(t, { example: 'trip-savings', clock: '2026-11-13T12:00:00Z' });
  *   await app.page.press({ text: 'Add cash' });
@@ -92,22 +95,31 @@ export function controlName(name: string): string {
   return name.startsWith('core:') ? `${CORE}:${name.slice(5)}` : name;
 }
 
-/** The rows a list or table model shows, when it derived any. */
+/** The rows a table model shows, when it derived any. */
 function shownRows(n: ViewNode): { cells?: { value: unknown }[] }[] | undefined {
   const rows = (n.display as { rows?: unknown } | null)?.rows;
   return Array.isArray(rows) ? (rows as { cells?: { value: unknown }[] }[]) : undefined;
 }
 
+/** Whether a list or table shows any item: rows of a table, the count of a list, or item slots. */
+function hasItems(n: ViewNode): boolean {
+  if ((shownRows(n)?.length ?? 0) > 0) return true;
+  const count = (n.display as { count?: unknown } | null)?.count;
+  if (typeof count === 'number' && count > 0) return true;
+  return Object.values(n.slots).some((list) => list.length > 0);
+}
+
 /**
  * The text a person would read on one node: its string and number props in a
  * fixed order, then one line per row a table shows. An `empty` text counts
- * only when there are no rows.
+ * only when the list or table shows no item.
  */
 export function nodeText(n: ViewNode): string[] {
   const out: string[] = [];
   const rows = shownRows(n);
+  const items = hasItems(n);
   for (const p of TEXT_PROPS) {
-    if (p === 'empty' && rows !== undefined && rows.length > 0) continue;
+    if (p === 'empty' && items) continue;
     const v = n.props[p];
     if (typeof v === 'string' && v !== '') out.push(v);
     else if (typeof v === 'number') out.push(String(v));
@@ -440,9 +452,16 @@ export interface StartOptions {
   page?: boolean;
   /** Resolve even when the app does not open, so a test can look at why. Default false. */
   allowFailure?: boolean;
+  /** Start with no network connection (`env.online` false; services fail as unreachable). Default: online. */
+  online?: boolean;
+  /** Capabilities to leave unbound, by alias (or `part.alias`), as on a device that lacks them. */
+  without?: string[];
   /** Extra `runApp` options. */
   run?: Partial<RunOptions>;
 }
+
+/** A replacement answer for one operation: a value, or a failure with this message. */
+export type Answer = { value: unknown } | { error: string };
 
 /** A running app with its page, clock, log and data folder. */
 export interface Driven {
@@ -471,6 +490,20 @@ export interface Driven {
   restart(options?: Partial<StartOptions>): Promise<Driven>;
   /** Advances the manual clock by milliseconds or an ISO 8601 duration such as `PT6H`. */
   advance(by: number | string): void;
+  /** Goes offline (`false`) or back online (`true`): services fail as unreachable or work again, and `env.online` follows at once. */
+  setOnline(online: boolean): void;
+  /**
+   * Delivers an event of a capability (`alias`, or `part.alias`) as its
+   * provider would; the runtime checks the payload and the grant as for any
+   * event. Returns how many subscriptions heard it.
+   */
+  deliver(alias: string, event: string, payload: unknown): number;
+  /**
+   * Replaces the answer of one operation (`alias.operation`, or
+   * `part.alias.operation`) from now on: `{ value }`, `{ error }`, or
+   * `undefined` for the sample's own answer again.
+   */
+  answer(operation: string, answer: Answer | undefined): void;
   close(): Promise<void>;
 }
 
@@ -541,7 +574,10 @@ export async function start(t: TestLike, options: StartOptions): Promise<Driven>
     ...(options.person === undefined ? {} : { person: options.person }),
     ...(clock === undefined ? {} : { clock }),
     ...(options.agent === undefined ? {} : { agent: options.agent }),
-    timeouts: { approvalMs: options.page === false ? 200 : 10_000, confirmMs: 10_000, ...options.timeouts },
+    ...(options.online === undefined ? {} : { online: options.online }),
+    ...(options.without === undefined ? {} : { without: options.without }),
+    // The app closes on the page as soon as its last page goes, so a test that closes the page sees it closed.
+    timeouts: { approvalMs: options.page === false ? 200 : 10_000, confirmMs: 10_000, pageGraceMs: 0, ...options.timeouts },
     log: (line) => log.push(line),
     ...options.run,
   });
@@ -643,6 +679,17 @@ export async function start(t: TestLike, options: StartOptions): Promise<Driven>
     advance(by) {
       if (clock === undefined) throw new Error('the app was started without a manual clock');
       clock.advance(typeof by === 'number' ? by : durationMs(by));
+    },
+    setOnline(online) {
+      running.setOnline(online);
+    },
+    deliver(alias, event, payload) {
+      return running.deliver(alias, event, payload);
+    },
+    answer(operation, answer) {
+      const dot = operation.lastIndexOf('.');
+      if (dot <= 0) throw new Error(`name the operation as alias.operation, not ${operation}`);
+      running.answer(operation.slice(0, dot), operation.slice(dot + 1), answer);
     },
     close,
   };

@@ -332,7 +332,7 @@ test('paging by cursor: the next page, pages already visited, and pages that can
   assert.equal(code(await go(3)), 'action.forbidden');
 });
 
-test('a page move the app refuses leaves the table on the page it shows', { todo: 'view: the table writes its page locally before the handler runs and keeps it when goToPage is refused, so it claims page 5 over the rows of page 2' }, async (t) => {
+test('a page move the app refuses leaves the table on the page it shows', async (t) => {
   const app = await open(t);
   const page = app.page;
   assert.deepEqual(await page.event({ control: 'table' }, 'page', { page: 2 }), { ok: true });
@@ -488,7 +488,7 @@ test('the help desk permission declined: the app does not open and the page says
   assert.match(String(app.page.headless.status?.['message']), /the required grant readTickets was declined/);
 });
 
-test('a declined permission is recorded in the audit log', { todo: 'runtime: a request the approver declines is never passed to the grant store, so no grant.deny record is written' }, async (t) => {
+test('a declined permission is recorded in the audit log', async (t) => {
   const app = await start(t, { example: EXAMPLE, approve: { readTickets: false }, allowFailure: true });
   const records = await app.auditAll();
   const denied = records.find((r) => r.kind === 'grant.deny' && r.data?.['request'] === 'readTickets');

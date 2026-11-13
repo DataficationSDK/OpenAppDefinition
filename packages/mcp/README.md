@@ -49,6 +49,7 @@ The adapter takes two narrow interfaces rather than the runtime's types. `AgentA
 | A committed change to a readable entry | `notifications/resources/updated` for its URI, to subscribers, with no value |
 | An event the surface lists | `notifications/resources/updated` for the events resource, to subscribers |
 | A change in what the agent may use | `notifications/tools/list_changed` and `notifications/resources/list_changed` |
+| A file the agent hands over (with the `files` option, while it may call a tool that takes a file) | The tool `host_add_file` |
 
 The server declares `tools` and `resources` (with `subscribe` and `listChanged`) only. There are no prompts, no sampling, no completion and no logging; `resources/templates/list` answers with an empty list.
 
@@ -64,6 +65,13 @@ The server declares `tools` and `resources` (with `subscribe` and `listChanged`)
 - **Notifications carry no values** and are sent only for entries the agent may read at the moment of sending. A subscription to an entry the agent can no longer read is dropped, so access given again later does not revive it.
 - **Error messages come from the audit log.** For a failed call the adapter returns the message the runtime recorded for it, which the runtime has replaced with a fixed message when the work read a sensitive value. Any other exception inside a handler becomes a fixed internal error.
 - **Bounded.** Arguments are copied into fresh plain JSON within a size, depth and node budget before use. Names, URIs, cursors, results, the events list, the audit view, concurrent calls and the adapter's own refusal records are all capped (see `AgentServerLimits` and `DEFAULT_LIMITS`).
+
+## Files
+
+An agent may pass in a tool's input only a file reference the host gave it (core.md section 5). The adapter takes part through the `files` option, `{ given(ref), add?(file), maxBytes? }`:
+
+- **What the agent receives.** Every object with a string `uri` (and its `id`, when it has one) found in a tool's output or in a state resource the agent read, at any depth, is passed to `given`. The host decides whether it is a reference of its own and remembers it for that agent; the runtime's `HostConfig.fileRefs` then accepts it back in that agent's input. The adapter never decides this itself.
+- **What the agent hands over.** With `add`, while the agent may call some tool whose input takes a core `FileRef`, the adapter lists the tool `host_add_file`: `{ name, mediaType, data }`, the content in strict base64, up to `maxBytes` (default 512 KiB). The file is decoded and passed to `add`, which keeps it and returns the reference it issued; the adapter passes that to `given` too and returns it to the agent. A refusal, whether the adapter's (not base64, too large, other fields) or the host's (the message of the `Error` that `add` threw), is an `action.invalidInput` tool error recorded like the adapter's other refusals. The name has an underscore, which no action name can have, so it never hides an action. Without `add`, or for an agent that may call no tool taking a file, the name is refused exactly like any unknown tool.
 
 ## Confirmation policies
 
@@ -106,4 +114,4 @@ Under every policy, anything but an explicit yes is a refusal: `false`, a thrown
 
 ## Tests
 
-From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Tests connect an SDK client over the SDK's in-memory linked transport pair and run on a manual clock. They cover listing and calling tools, reading every resource, subscriptions, events, paging, the four examples with agent surfaces (`expense-agent`, `trip-savings`, `purchase-approval`, `support-dashboard`) loaded with scripted providers from their sample data, a hostile agent (hidden and look-alike names, prototype names, oversized and nested arguments, `__proto__` keys, foreign and malformed URIs, no access, revocation and expiry mid-session, borrowed access), every confirmation policy, audit visibility and outlines with two agents on one instance (including a rule and a tool that send state the narrow agent cannot read through a capability), the explanation and report for full and narrow access, a whole narrow session that never carries an initial value of a sensitive entry, the standard input and output helper, and whole sessions through a proxy that fails on any app member an agent adapter must not use.
+From this folder: `node --test` and `../../node_modules/.bin/tsc --noEmit -p .`. Tests connect an SDK client over the SDK's in-memory linked transport pair and run on a manual clock. They cover listing and calling tools, reading every resource, subscriptions, events, paging, the four examples with agent surfaces (`expense-agent`, `trip-savings`, `purchase-approval`, `support-dashboard`) loaded with scripted providers from their sample data, a hostile agent (hidden and look-alike names, prototype names, oversized and nested arguments, `__proto__` keys, foreign and malformed URIs, no access, revocation and expiry mid-session, borrowed access), every confirmation policy, audit visibility and outlines with two agents on one instance (including a rule and a tool that send state the narrow agent cannot read through a capability), the explanation and report for full and narrow access, a whole narrow session that never carries an initial value of a sensitive entry, the standard input and output helper, file references the agent receives and files it hands over, and whole sessions through a proxy that fails on any app member an agent adapter must not use.

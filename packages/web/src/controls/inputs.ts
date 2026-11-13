@@ -143,11 +143,24 @@ export function parseLocaleNumber(text: string, locale: string): number | undefi
   return Number.isFinite(n) ? n : undefined;
 }
 
-function roundTo(n: number, step: number | undefined): number {
-  if (step === undefined || step <= 0) return n;
-  const r = Math.round(n / step) * step;
-  const digits = Math.min(10, Math.max(0, -Math.floor(Math.log10(step)) + 1));
-  return Number(r.toFixed(digits));
+function decimals(n: number): number {
+  const m = /(?:\.(\d+))?(?:e-(\d+))?$/.exec(String(n));
+  return (m?.[1]?.length ?? 0) + Number(m?.[2] ?? 0);
+}
+
+/**
+ * The step nearest to `n`, counting from `base` (the control's min, or 0) as
+ * the presenter does, which refuses a value between steps. Kept inside
+ * `min` and `max` by moving to the nearest step that is.
+ */
+export function snapToStep(n: number, step: number | undefined, base: number, min?: number, max?: number): number {
+  if (step === undefined || !Number.isFinite(step) || step <= 0) return n;
+  const digits = Math.min(10, Math.max(decimals(step), decimals(base)));
+  const at = (k: number): number => Number((base + k * step).toFixed(digits));
+  let k = Math.round((n - base) / step);
+  if (max !== undefined && at(k) > max) k = Math.floor((max - base) / step + 1e-9);
+  if (min !== undefined && at(k) < min) k = Math.ceil((min - base) / step - 1e-9);
+  return at(k);
 }
 
 /**
@@ -201,16 +214,17 @@ export const numberInput: ControlRenderer = (ctx) => {
     if (t.trim() === '') return { ok: true, value: null };
     const n = parseLocaleNumber(t, ctx.format.locale);
     if (n === undefined) return { ok: false, value: null };
-    return { ok: true, value: roundTo(n / scale(node), num(node.props, 'step')) };
+    return { ok: true, value: snapToStep(n / scale(node), num(node.props, 'step'), num(node.props, 'min') ?? 0) };
   };
   const step = (dir: 1 | -1): void => {
     const node = ctx.node();
     const p = parse(node);
-    const s = num(node.props, 'step') ?? 1;
-    const base = p.ok && p.value !== null ? p.value : (num(node.props, 'min') ?? 0);
-    let next = roundTo(base + dir * (s > 0 ? s : 1), s > 0 ? s : undefined);
+    const given = num(node.props, 'step');
+    const s = given !== undefined && given > 0 ? given : 1;
     const min = num(node.props, 'min');
     const max = num(node.props, 'max');
+    const from = p.ok && p.value !== null ? p.value : (min ?? 0);
+    let next = snapToStep(from + dir * s, given !== undefined && given > 0 ? given : undefined, min ?? 0, min, max);
     if (min !== undefined && next < min) next = min;
     if (max !== undefined && next > max) next = max;
     input.value = shown(node, next, true);
@@ -624,8 +638,12 @@ export const slider: ControlRenderer = (ctx) => {
   );
   const words = (node: ViewNode, v: number): string => ctx.format.number(v, node.props['format'], node.props['currency']);
   input.addEventListener('input', () => {
-    const v = Number(input.value);
-    if (!Number.isFinite(v)) return;
+    const node = ctx.node();
+    const raw = Number(input.value);
+    if (!Number.isFinite(raw)) return;
+    // A browser snaps a range to its step by itself; this does the same where one does not, so only a value the presenter takes is sent.
+    const min = num(node.props, 'min') ?? 0;
+    const v = snapToStep(raw, num(node.props, 'step'), min, min, num(node.props, 'max') ?? 100);
     setText(output, words(ctx.node(), v));
     setAttr(input, 'aria-valuetext', words(ctx.node(), v));
     pacer.set(v);

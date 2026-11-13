@@ -330,6 +330,34 @@ export function randomIds(): IdSource {
   return () => crypto.randomUUID();
 }
 
+const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * An id source of unguessable ids: `bytes` random bytes (default 16, that is
+ * 128 bits, and never fewer) from the platform's `crypto`, written in
+ * base64url without padding.
+ */
+export function secretIds(bytes = 16): IdSource {
+  const n = Number.isSafeInteger(bytes) && bytes >= 16 && bytes <= 64 ? bytes : 16;
+  return () => {
+    const b = crypto.getRandomValues(new Uint8Array(n));
+    let out = '';
+    let acc = 0;
+    let bits = 0;
+    for (const byte of b) {
+      acc = (acc << 8) | byte;
+      bits += 8;
+      while (bits >= 6) {
+        bits -= 6;
+        out += BASE64URL[(acc >> bits) & 63];
+      }
+      acc &= (1 << bits) - 1;
+    }
+    if (bits > 0) out += BASE64URL[(acc << (6 - bits)) & 63];
+    return out;
+  };
+}
+
 /** Reads a fresh id from an id source and checks it is usable. */
 export function nextId(ids: IdSource): string {
   const id = ids();

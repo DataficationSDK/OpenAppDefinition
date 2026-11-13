@@ -25,6 +25,8 @@ export interface SourceStatus {
 export interface FlowMeta {
   state: string;
   enteredAt: string;
+  /** The audit record of the transition that put the instance in this state, when one did. */
+  cause?: string;
 }
 
 export interface Committed {
@@ -70,6 +72,23 @@ export interface RaisedEvent {
 export class Layer {
   readonly deltas = new Map<StateNode, NodeDelta>();
   readonly events: RaisedEvent[] = [];
+  /**
+   * For each written key (`state.<entry>` or `flows.<flow>`), the audit
+   * record of the work whose step wrote it last, so the record of the change
+   * can name it as its cause.
+   */
+  readonly writers = new Map<StateNode, Map<string, string>>();
+
+  /** Notes which record's work wrote a key; an empty id leaves the key unattributed. */
+  attribute(node: StateNode, key: string, cause: string | undefined): void {
+    if (cause === undefined || cause === '') return;
+    let m = this.writers.get(node);
+    if (m === undefined) {
+      m = new Map();
+      this.writers.set(node, m);
+    }
+    m.set(key, cause);
+  }
 
   delta(node: StateNode): NodeDelta {
     let d = this.deltas.get(node);
@@ -100,6 +119,7 @@ export class Layer {
       }
       for (const [k, v] of d.sources) t.sources.set(k, v);
     }
+    for (const [node, m] of this.writers) for (const [k, cause] of m) below.attribute(node, k, cause);
     below.events.push(...this.events);
   }
 }
@@ -139,14 +159,19 @@ export class View {
     return this.layers[this.layers.length - 1]!;
   }
 
-  /** Writes an entry value (stored or sourced) into the top layer. The value is frozen. */
-  write(node: StateNode, name: string, value: unknown): void {
+  /**
+   * Writes an entry value (stored or sourced) into the top layer. The value
+   * is frozen. `cause` is the audit record of the work whose step wrote it.
+   */
+  write(node: StateNode, name: string, value: unknown, cause?: string): void {
     this.top.delta(node).values.set(name, deepFreeze(value));
+    this.top.attribute(node, `state.${name}`, cause);
     this.touch();
   }
 
-  setFlow(node: StateNode, flow: string, state: string): void {
+  setFlow(node: StateNode, flow: string, state: string, cause?: string): void {
     this.top.delta(node).flows.set(flow, state);
+    this.top.attribute(node, `flows.${flow}`, cause);
     this.touch();
   }
 

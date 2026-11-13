@@ -25,7 +25,7 @@ import {
   limitOption,
   nextId,
   plainJson,
-  randomIds,
+  secretIds,
   readBoolean,
   readConnect,
   readEnum,
@@ -68,6 +68,25 @@ export interface FileStoreOptions {
   uriPrefix?: string;
 }
 
+/** A change to a file store, as `onChange` reports it. */
+export interface FileStoreChange {
+  kind: 'added' | 'given' | 'deleted';
+  id: string;
+}
+
+/** Everything a store holds about one file, as `exportFile` gives it and `restore` takes it back. */
+export interface StoredFileRecord {
+  id: string;
+  uri: string;
+  name: string;
+  mediaType: string;
+  /** When the file was added, as an ISO 8601 UTC datetime. */
+  created: string;
+  /** The app instances that may read it. */
+  owners: AppRef[];
+  bytes: Uint8Array;
+}
+
 interface StoredFile {
   id: string;
   uri: string;
@@ -79,6 +98,11 @@ interface StoredFile {
 }
 
 const NAME = { min: 1, max: 255, singleLine: true };
+
+function appOfKey(key: string): AppRef {
+  const [id, instance] = JSON.parse(key) as [string, string];
+  return { id, instance };
+}
 const MEDIA_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}(?:\s*;\s*[a-z0-9!#$&^_.+-]+=[a-z0-9!#$&^_.+-]+)*$/i;
 
 /** Checks a file name: one name, no path. */
@@ -161,9 +185,10 @@ export class FileStore {
   readonly maxFileBytes: number;
   readonly maxFiles: number;
   private readonly prefix: string;
+  private readonly listeners = new Set<(change: FileStoreChange) => void>();
 
   constructor(options: FileStoreOptions = {}) {
-    this.ids = options.newId ?? randomIds();
+    this.ids = options.newId ?? secretIds();
     this.clock = options.clock ?? new SystemClock();
     this.maxFileBytes = limitOption(options.maxFileBytes, 'maxFileBytes', 10 * 1024 * 1024);
     this.maxFiles = limitOption(options.maxFiles, 'maxFiles', 1000);
@@ -208,6 +233,7 @@ export class FileStore {
     const f: StoredFile = { id, uri, name, mediaType, bytes, created: isoFromMs(clockMs(this.clock)), owners: new Set([instanceKey(owner)]) };
     this.byId.set(id, f);
     this.byUri.set(uri, f);
+    this.emit({ kind: 'added', id });
     return this.refOf(f);
   }
 
@@ -215,7 +241,11 @@ export class FileStore {
   give(id: string, to: AppRef): boolean {
     const f = this.byId.get(id);
     if (f === undefined) return false;
-    f.owners.add(instanceKey(to));
+    const key = instanceKey(to);
+    if (!f.owners.has(key)) {
+      f.owners.add(key);
+      this.emit({ kind: 'given', id });
+    }
     return true;
   }
 
@@ -225,7 +255,77 @@ export class FileStore {
     if (f === undefined) return false;
     this.byId.delete(id);
     this.byUri.delete(f.uri);
+    this.emit({ kind: 'deleted', id });
     return true;
+  }
+
+  /**
+   * Calls `listener` after a file is added, given to another instance or
+   * deleted, so a host can keep the store somewhere that survives a restart.
+   * Restoring a file is not a change. Returns a function that stops.
+   */
+  onChange(listener: (change: FileStoreChange) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Everything the store holds about one file, for a host to keep. */
+  exportFile(id: string): StoredFileRecord | undefined {
+    const f = typeof id === 'string' ? this.byId.get(id) : undefined;
+    if (f === undefined) return undefined;
+    return { id: f.id, uri: f.uri, name: f.name, mediaType: f.mediaType, created: f.created, owners: [...f.owners].map(appOfKey), bytes: f.bytes.slice() };
+  }
+
+  /**
+   * Puts back a file a host kept, with its own id, uri and owners. The
+   * record is checked as strictly as a new file, its `uri` must be one this
+   * store could have issued, and an id or uri already held is refused.
+   * Raises no change.
+   */
+  restore(record: StoredFileRecord): FileRef {
+    if (!isObject(record)) fail('the kept file is not usable');
+    const id = record.id;
+    const uri = record.uri;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9._~-]{1,200}$/.test(id)) fail('the kept file has no usable id');
+    if (typeof uri !== 'string' || !uri.startsWith(this.prefix) || uri.length === this.prefix.length || uri.length > 400 || !/^[A-Za-z0-9._~-]+$/.test(uri.slice(this.prefix.length))) {
+      fail('the kept file has no usable uri');
+    }
+    const name = checkFileName(record.name);
+    const mediaType = checkMediaType(record.mediaType);
+    if (!(record.bytes instanceof Uint8Array)) fail('the kept file has no content');
+    if (record.bytes.byteLength > this.maxFileBytes) fail(`the file is larger than ${this.maxFileBytes} bytes`);
+    if (typeof record.created !== 'string' || !Number.isFinite(Date.parse(record.created))) fail('the kept file has no creation time');
+    if (!Array.isArray(record.owners) || record.owners.length === 0 || record.owners.length > 1000) fail('the kept file has no owners');
+    const owners = new Set<string>();
+    for (const o of record.owners) {
+      if (!isObject(o) || typeof o.id !== 'string' || typeof o.instance !== 'string') fail('the kept file names an owner that is not an app instance');
+      owners.add(instanceKey({ id: o.id, instance: o.instance }));
+    }
+    if (this.byId.has(id) || this.byUri.has(uri)) fail('the store already holds that file');
+    if (this.byId.size >= this.maxFiles) fail('the file store is full');
+    const f: StoredFile = { id, uri, name, mediaType, bytes: record.bytes.slice(), created: record.created, owners };
+    this.byId.set(id, f);
+    this.byUri.set(uri, f);
+    return this.refOf(f);
+  }
+
+  /** The reference behind an issued `uri`, when that app instance was given the file. */
+  refForUri(uri: string, app: AppRef): FileRef | undefined {
+    const f = typeof uri === 'string' ? this.byUri.get(uri) : undefined;
+    if (f === undefined || !f.owners.has(instanceKey(app))) return undefined;
+    return this.refOf(f);
+  }
+
+  private emit(change: FileStoreChange): void {
+    for (const l of [...this.listeners]) {
+      try {
+        l({ ...change });
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
   }
 
   /** Every file, for a host's own view. */

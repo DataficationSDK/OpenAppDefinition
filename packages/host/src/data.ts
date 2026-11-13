@@ -6,7 +6,8 @@
  *   <data>/apps/<app id>/index.json  sealed: the instance id and the latest snapshot sequences
  *   <data>/apps/<app id>/state.json  stored state, versioned
  *   <data>/apps/<app id>/grants.json sealed snapshot of the grant store
- *   <data>/apps/<app id>/audit.json  sealed snapshot of the audit log
+ *   <data>/apps/<app id>/audit.json  sealed snapshot of the audit log, with the kept records it evicted
+ *   <data>/apps/<app id>/files/      files the app was given (see files.ts)
  *   <data>/apps/<app id>/lock        the process using the instance
  *
  * Directories are private to their owner and files are readable by the
@@ -26,11 +27,12 @@ import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { AuditLog, GrantStore, openSnapshot, sealSnapshot } from '@openappdefinition/grants';
-import type { AuditInput, AuditRecord } from '@openappdefinition/grants';
+import type { AuditEntry, AuditFilter, AuditInput, AuditLogOptions, AuditRecord, AuditSnapshot } from '@openappdefinition/grants';
 import { SystemClock } from '@openappdefinition/runtime';
 import type { Clock } from '@openappdefinition/runtime';
 import { HostError, messageOf } from './errors.ts';
 import { ensurePrivateDir, ensurePrivateFile, exists, readTextIfExists, removeStaleTemporaries, writeFileAtomic } from './fsutil.ts';
+import { FileFolder } from './files.ts';
 import { FileStateStorage } from './storage.ts';
 
 const INDEX_FORMAT = 'oad-host-index';
@@ -48,12 +50,111 @@ interface Index {
   state: boolean;
 }
 
-/** An audit log that tells its owner about every record appended, so changes can be persisted. */
+const KEPT_KINDS: ReadonlySet<string> = new Set(['grant.issue', 'grant.delegate', 'grant.revoke', 'access', 'update']);
+const HOST_AUDIT_FORMAT = 'oad-host-audit';
+/** Most records kept past the bound by default. */
+export const MAX_KEPT_RECORDS = 10_000;
+
+/**
+ * Whether a record is kept for the life of the instance whatever the bound.
+ * Only records of decisions are: grants issued, delegated and revoked,
+ * access given, updates, a request declined or left unanswered (a
+ * `grant.deny` whose data has `check: 'issue'`), and the lifecycle records
+ * of a load and of an update, a load that failed included (the grant
+ * records of a start name its load as their cause). A use refused under a
+ * grant (a rate reached, a condition that does not hold) is an ordinary
+ * record, as is any other lifecycle record.
+ */
+export function isKeptRecord(record: AuditRecord): boolean {
+  if (KEPT_KINDS.has(record.kind)) return true;
+  if (record.kind === 'grant.deny') return (record.data as { check?: unknown } | null)?.check === 'issue';
+  if (record.kind !== 'lifecycle') return false;
+  const event = (record.data as { event?: unknown } | null)?.event;
+  return event === 'load' || event === 'update';
+}
+
+/** The audit log as the data directory keeps it: the bounded log, and the kept records it has evicted. */
+export interface PersistedAudit {
+  format: typeof HOST_AUDIT_FORMAT;
+  version: 1;
+  log: AuditSnapshot;
+  kept: AuditRecord[];
+}
+
+function matchesFilter(r: AuditRecord, filter: AuditFilter): boolean {
+  if (filter.app !== undefined) {
+    if (r.app === null) return false;
+    if (filter.app.id !== undefined && r.app.id !== filter.app.id) return false;
+    if (filter.app.instance !== undefined && r.app.instance !== filter.app.instance) return false;
+  }
+  if (filter.kind !== undefined && !(typeof filter.kind === 'string' ? [filter.kind] : filter.kind).includes(r.kind)) return false;
+  if (filter.principal !== undefined) {
+    let found = false;
+    for (let p = r.principal; p !== undefined; p = p.onBehalfOf) if (p.id === filter.principal) found = true;
+    if (!found) return false;
+  }
+  if (filter.outcome !== undefined && r.outcome !== filter.outcome) return false;
+  if (filter.cause !== undefined && r.cause !== filter.cause) return false;
+  const at = Date.parse(r.at);
+  if (filter.from !== undefined && at < Date.parse(filter.from)) return false;
+  if (filter.to !== undefined && at >= Date.parse(filter.to)) return false;
+  return true;
+}
+
+/** A kept record read back, or undefined for one of a kind no longer kept (an earlier version kept more). */
+function readKept(value: unknown): AuditRecord | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('a kept record is not an object');
+  const r = JSON.parse(JSON.stringify(value)) as AuditRecord;
+  if (typeof r.id !== 'string' || typeof r.at !== 'string' || !Number.isFinite(Date.parse(r.at)) || typeof r.kind !== 'string' || (r.outcome !== 'ok' && r.outcome !== 'error')) throw new TypeError('a kept record is incomplete');
+  return isKeptRecord(r) ? Object.freeze(r) : undefined;
+}
+
+export interface ObservedAuditLogOptions extends AuditLogOptions {
+  /** Most records kept past the bound; when there are more, the oldest kept ones go first. Default 10000. */
+  maxKeptRecords?: number;
+}
+
+/**
+ * An audit log that tells its owner about every record appended, so changes
+ * can be persisted, and that keeps the records of grants, updates and loads
+ * for the life of the instance (see `isKeptRecord`): the bound evicts other
+ * records only. Records it keeps past the bound are older than every record
+ * the bound kept, and `query`, `get` and `why` return them in their place.
+ * The kept records have a bound of their own (`maxKeptRecords`), far above
+ * what decisions ever add up to; past it the oldest kept records go first.
+ */
 export class ObservedAuditLog extends AuditLog {
   private readonly appended = new Set<(record: AuditRecord) => void>();
+  /** Every kept record, in append order. */
+  private kept = new Map<string, AuditRecord>();
+  private readonly maxKept: number;
+
+  constructor(options: ObservedAuditLogOptions) {
+    const { maxKeptRecords, ...rest } = options;
+    super(rest);
+    const max = maxKeptRecords ?? MAX_KEPT_RECORDS;
+    if (!Number.isSafeInteger(max) || max < 1) throw new TypeError('maxKeptRecords must be a positive integer');
+    this.maxKept = max;
+  }
+
+  /** Records kept for the life of the instance, those the bound still holds included. */
+  get keptSize(): number {
+    return this.kept.size;
+  }
+
+  private trimKept(): void {
+    for (const id of this.kept.keys()) {
+      if (this.kept.size <= this.maxKept) break;
+      this.kept.delete(id);
+    }
+  }
 
   override append(input: AuditInput): AuditRecord {
     const record = super.append(input);
+    if (isKeptRecord(record)) {
+      this.kept.set(record.id, record);
+      this.trimKept();
+    }
     for (const l of [...this.appended]) {
       try {
         l(record);
@@ -71,6 +172,83 @@ export class ObservedAuditLog extends AuditLog {
       this.appended.delete(listener);
     };
   }
+
+  /** Kept records the bound has evicted, oldest first. */
+  private evictedKept(): AuditRecord[] {
+    const out: AuditRecord[] = [];
+    for (const r of this.kept.values()) {
+      const e = super.get(r.id);
+      if (e === undefined || 'evicted' in e) out.push(r);
+    }
+    return out;
+  }
+
+  override query(filter: AuditFilter = {}): AuditRecord[] {
+    const retained = super.query(filter);
+    const old = this.evictedKept().filter((r) => matchesFilter(r, filter));
+    return old.length === 0 ? retained : [...old, ...retained];
+  }
+
+  override get(id: string): AuditEntry | undefined {
+    const e = super.get(id);
+    if ((e === undefined || 'evicted' in e) && this.kept.has(id)) return this.kept.get(id);
+    return e;
+  }
+
+  override why(id: string): AuditEntry[] {
+    const out: AuditEntry[] = [];
+    const seen = new Set<string>();
+    let cur: string | undefined = id;
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur);
+      const e = this.get(cur);
+      if (e === undefined) break;
+      out.push(e);
+      cur = e.cause;
+    }
+    return out.reverse();
+  }
+
+  /** The log as the data directory keeps it. */
+  persisted(): PersistedAudit {
+    return { format: HOST_AUDIT_FORMAT, version: 1, log: this.snapshot(), kept: this.evictedKept().map((r) => JSON.parse(JSON.stringify(r)) as AuditRecord) };
+  }
+
+  /**
+   * Restores what `persisted` returned, or a plain snapshot of the audit log
+   * as earlier versions of this host kept it. Throws and leaves the log
+   * unchanged when it is not valid.
+   */
+  restorePersisted(value: unknown): void {
+    const v = value as Partial<PersistedAudit> | null;
+    const host = v !== null && typeof v === 'object' && v.format === HOST_AUDIT_FORMAT;
+    if (host && (v.version !== 1 || !Array.isArray(v.kept))) throw new TypeError('the audit log is not in a format this host reads');
+    const log = host ? v.log : value;
+    const kept = new Map<string, AuditRecord>();
+    for (const raw of host ? (v.kept as unknown[]) : []) {
+      const r = readKept(raw);
+      if (r === undefined) continue;
+      if (kept.has(r.id)) throw new TypeError('a kept record appears twice');
+      kept.set(r.id, r);
+    }
+    // Kept records inside the snapshot, read before the bound may evict them.
+    const entries = (log as { entries?: unknown } | null)?.entries;
+    const inLog: AuditRecord[] = [];
+    if (Array.isArray(entries)) {
+      for (const e of entries) {
+        if (e === null || typeof e !== 'object' || (e as { evicted?: unknown }).evicted === true) continue;
+        if (isKeptRecord(e as AuditRecord) && !kept.has((e as AuditRecord).id)) inLog.push(e as AuditRecord);
+      }
+    }
+    super.restore(log);
+    for (const r of inLog) {
+      const e = super.get(r.id);
+      const record = e !== undefined && !('evicted' in e) ? e : readKept(r);
+      if (record !== undefined) kept.set(r.id, record);
+    }
+    this.kept = kept;
+    this.trimKept();
+  }
 }
 
 export interface AppDataOptions {
@@ -82,6 +260,8 @@ export interface AppDataOptions {
   clock?: Clock;
   /** Records the audit log keeps. Default 10000. */
   maxAuditRecords?: number;
+  /** Records of decisions kept past that bound. Default 10000. */
+  maxKeptAuditRecords?: number;
 }
 
 const lockedHere = new Set<string>();
@@ -114,6 +294,8 @@ export class AppData {
   readonly storage: FileStateStorage;
   readonly grants: GrantStore;
   readonly audit: ObservedAuditLog;
+  /** Files the app was given, kept in `files/`. */
+  readonly files: FileFolder;
   private readonly key: Uint8Array;
   private readonly log: (line: string) => void;
   private readonly delayMs: number;
@@ -138,6 +320,7 @@ export class AppData {
     storage: FileStateStorage;
     grants: GrantStore;
     audit: ObservedAuditLog;
+    files: FileFolder;
     log: (line: string) => void;
     delayMs: number;
     lockPath: string;
@@ -152,11 +335,12 @@ export class AppData {
     this.storage = parts.storage;
     this.grants = parts.grants;
     this.audit = parts.audit;
+    this.files = parts.files;
     this.log = parts.log;
     this.delayMs = parts.delayMs;
     this.lockPath = parts.lockPath;
     this.lastGrants = JSON.stringify(this.grants.snapshot());
-    this.lastAudit = JSON.stringify(this.audit.snapshot());
+    this.lastAudit = JSON.stringify(this.audit.persisted());
     this.lastState = this.storage.changes;
     this.storage.onChange(() => this.changed());
     // The grant store writes a record for everything it changes, and rate windows are used by operations that are recorded too.
@@ -188,6 +372,8 @@ export class AppData {
     }
     const next: Index = { ...this.index };
     let dirty = false;
+    // Files before the state, so the stored state never names a file the folder does not hold.
+    await this.files.write();
     if (this.storage.changes !== this.lastState) {
       const revision = this.storage.changes;
       await writeFileAtomic(join(this.appDir, 'state.json'), `${JSON.stringify(this.storage.toJSON())}\n`);
@@ -206,7 +392,7 @@ export class AppData {
       this.lastGrants = grantsText;
       dirty = true;
     }
-    const audit = this.audit.snapshot();
+    const audit = this.audit.persisted();
     const auditText = JSON.stringify(audit);
     if (auditText !== this.lastAudit) {
       next.audit = this.index.audit + 1;
@@ -230,6 +416,7 @@ export class AppData {
     if (this.closed) return;
     await this.flush();
     this.closed = true;
+    this.files.detach();
     if (this.timer !== undefined) clearTimeout(this.timer);
     releaseLock(this.lockPath);
   }
@@ -358,7 +545,7 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
     const hasIndex = await exists(indexPath);
     const key = await loadKey(dir, appDir, !hasIndex, log);
     const clock = options.clock ?? new SystemClock();
-    const audit = new ObservedAuditLog({ now: () => clock.now(), newId: () => randomUUID(), ...(options.maxAuditRecords === undefined ? {} : { maxRecords: options.maxAuditRecords }) });
+    const audit = new ObservedAuditLog({ now: () => clock.now(), newId: () => randomUUID(), ...(options.maxAuditRecords === undefined ? {} : { maxRecords: options.maxAuditRecords }), ...(options.maxKeptAuditRecords === undefined ? {} : { maxKeptRecords: options.maxKeptAuditRecords }) });
     const grants = new GrantStore({ now: () => clock.now(), newId: () => randomUUID(), audit });
     let storage = new FileStateStorage();
     let index: Index;
@@ -393,7 +580,7 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
       if (index.audit > 0) {
         const a = await openSealed(files.audit, key, index.audit, appDir, 'the stored audit log');
         try {
-          audit.restore(a.value);
+          audit.restorePersisted(a.value);
         } catch (e) {
           throw untrusted(appDir, 'the stored audit log is not consistent', messageOf(e));
         }
@@ -418,7 +605,8 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
       for (const path of Object.values(files)) if (await exists(path)) await ensurePrivateFile(path, log);
     }
     await ensurePrivateFile(indexPath, log);
-    return new AppData({ dir, appDir, appId, key, index, indexSequence, storage, grants, audit, log, delayMs: options.persistDelayMs ?? 250, lockPath });
+    const fileFolder = await FileFolder.open(appDir, log);
+    return new AppData({ dir, appDir, appId, key, index, indexSequence, storage, grants, audit, files: fileFolder, log, delayMs: options.persistDelayMs ?? 250, lockPath });
   } catch (e) {
     releaseLock(lockPath);
     throw e;

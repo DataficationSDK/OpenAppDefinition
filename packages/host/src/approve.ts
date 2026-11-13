@@ -16,7 +16,7 @@ import type { Readable } from 'node:stream';
 import { phraseExpression } from '@openappdefinition/inspect';
 import type { ApprovalContext, ApprovalRequest, Approver, Decision } from '@openappdefinition/runtime';
 import { durationWords, pricingWords, rateWords, requestKey, segmentsText, sensitivityOf } from '@openappdefinition/web';
-import { assembleHost, loadInstance, shutDown } from './assemble.ts';
+import { assembleHost, loadInstance, servedSurfaces, shutDown } from './assemble.ts';
 import { openAppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import { loadSource } from './source.ts';
@@ -179,7 +179,7 @@ export async function approveInTerminal(options: ApproveOptions): Promise<Approv
   const data = await openAppData(source.dataDir, source.linked.definition.id);
   const read = options.approveAll === true ? { next: async () => undefined, close: () => {} } : lines((options.input ?? process.stdin) as Readable);
   const record = { asked: [] as string[], declined: [] as string[] };
-  const assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record) });
+  const assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record), surfaces: servedSurfaces(source, { visual: true, agent: true }) });
   try {
     const result = await loadInstance(assembled, source, data);
     const grants = result.report.items.filter((i) => i.kind === 'grant' && i.name !== 'access');

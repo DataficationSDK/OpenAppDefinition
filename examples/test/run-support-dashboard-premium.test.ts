@@ -280,7 +280,7 @@ test('saving files declined: the app opens and works, and the report says the pe
   );
 });
 
-test('a declined permission is recorded in the audit log', { todo: 'runtime: a request the approver declines is never passed to the grant store, so no grant.deny record is written' }, async (t) => {
+test('a declined permission is recorded in the audit log', async (t) => {
   const app = await open(t, { approve: { chartExport: false } });
   const records = await app.auditAll();
   const denied = records.find((r) => r.kind === 'grant.deny' && r.data?.['request'] === 'chartExport');

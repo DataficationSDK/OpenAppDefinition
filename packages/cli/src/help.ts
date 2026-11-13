@@ -17,7 +17,9 @@ const APP_OPTIONS = `  --sample <file>         sample document for scripted prov
 ${SOURCE_OPTIONS}
   --data <dir>            directory for state, grants and the audit log
                           (default: .oad in the working directory)
-  --as <id>               the id of the person using the app`;
+  --as <id>               the id of the person using the app
+  --without <alias>       leave this capability unbound, as on a device that
+                          lacks it (repeatable; part.alias for a part's own)`;
 
 export const MAIN_HELP = `oad: check, explain, edit and run Open App Definition apps
 
@@ -229,6 +231,8 @@ ${APP_OPTIONS}
   --agent-tools <a,b>     only these agent tools (with --agent)
   --agent-resources <x,y> only these agent resources (with --agent)
   --open                  open the address in the default browser
+  --offline               start with no network connection: services the
+                          app reaches fail as unreachable
   -h, --help              show this help
 
 Example:

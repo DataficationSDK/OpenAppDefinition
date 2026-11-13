@@ -78,7 +78,8 @@ test('there is no screen, and the agent sees exactly what the agent surface list
   );
   const agent = await app.agent();
   assert.match(agent.client.getInstructions() ?? '', /Only call submitClaim when the user asks to file the claim/);
-  assert.deepEqual(await agent.tools(), ['fileExpenses', 'justifyExpense', 'recheckPolicy', 'refreshClaims', 'submitClaim', 'withdrawExpense']);
+  // The host adds host_add_file, by which the agent hands over a receipt file, because fileExpenses takes one.
+  assert.deepEqual(await agent.tools(), ['fileExpenses', 'host_add_file', 'justifyExpense', 'recheckPolicy', 'refreshClaims', 'submitClaim', 'withdrawExpense']);
   const listed = ['policy', 'openExpenses', 'findings', 'flagged', 'ready', 'readyTotal', 'nextDeadline', 'knownClaims', 'expenses'];
   assert.deepEqual(await agent.resources(), [...listed, 'audit', 'events', 'manifest', 'report'].sort());
   assert.equal(((await agent.read('policy')) as { version: string }).version, '2026.10');
@@ -224,11 +225,20 @@ test('justifying and withdrawing: each guard both ways, and a re-check once a du
 test('submitting a claim: the person is asked, a declined claim changes nothing, and a confirmed one reaches the expense system', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
   const agent = await app.agent();
-  // A receipt image the person gave the app, which the agent passes on.
-  const upload = await app.page.headless.post('upload', JSON.stringify({ name: 'dinner.png', mediaType: 'image/png', data: Buffer.from('a receipt').toString('base64') }));
+  // A receipt image the person gave the page is the app's, but the agent was never given it, so it may not pass it on.
+  const upload = await app.page.headless.post('upload', JSON.stringify({ name: 'scan.png', mediaType: 'image/png', data: Buffer.from('a scan').toString('base64') }));
   assert.equal(upload.status, 200);
-  const image = JSON.parse(upload.body) as Record<string, unknown>;
+  const notGiven = JSON.parse(upload.body) as Record<string, unknown>;
+  assert.equal(code(await agent.call('fileExpenses', { receipts: [receipt('dinner', { category: 'meals', amount: 40, receipt: notGiven })] })), 'action.invalidInput');
+  assert.deepEqual(await statuses(agent), {}, 'nothing was filed');
+  // The agent hands the receipt image to the host and passes on the reference it gets back.
+  const handed = await agent.call('host_add_file', { name: 'dinner.png', mediaType: 'image/png', data: Buffer.from('a receipt').toString('base64') });
+  assert.equal(code(handed), 'ok');
+  const image = (handed.ok ? handed.value : {}) as Record<string, unknown>;
+  assert.deepEqual({ name: image['name'], mediaType: image['mediaType'], size: image['size'] }, { name: 'dinner.png', mediaType: 'image/png', size: 9 });
+  assert.notEqual(image['id'], notGiven['id']);
   await file(agent, [receipt('cab'), receipt('dinner', { category: 'meals', amount: 40, receipt: image }), receipt('lavish', { category: 'meals', amount: 300 })]);
+  assert.deepEqual((await expenses(agent)).get('dinner')!.receipt, image, 'the expense holds the reference the host issued');
   assert.deepEqual(await statuses(agent), { cab: 'ready', dinner: 'ready', lavish: 'flagged' });
 
   // A refused guard never asks the person.
@@ -274,7 +284,7 @@ test('submitting a claim: the person is asked, a declined claim changes nothing,
   assert.equal(code(await agent.call('submitClaim', { purpose: 'Again' })), 'action.forbidden', 'nothing ready any more');
 });
 
-test('a file reference the host never issued is refused', { todo: 'host: the agent surface accepts any FileRef-shaped object and passes it to the claim; the page accepts only references the file store issued' }, async (t) => {
+test('a file reference the host never issued is refused', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
   const agent = await app.agent();
   const forged = { id: 'someone-elses-file', name: 'receipt.png', mediaType: 'image/png', uri: 'oad-file:someone-elses-file' };
@@ -352,6 +362,9 @@ test('claims are checked every six hours without anyone present, but only with t
 test('the deadline reminder: once, a few days before the monthly deadline, and again the next month', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
   const agent = await app.agent();
+  // The permissions given at the start, which the audit log keeps for the life of the instance.
+  const granted = (await app.audit()).filter((r) => r.kind.startsWith('grant.') && r.at === START).map((r) => r.id);
+  assert.ok(granted.length >= 5, 'every permission given at the start is recorded');
   await file(agent, [receipt('cab'), receipt('dinner', { category: 'meals', amount: 75 })]);
   app.advance('P1D');
   await agent.waitForEvent('deadlineApproaching');
@@ -375,7 +388,9 @@ test('the deadline reminder: once, a few days before the monthly deadline, and a
   assert.equal((operations(records, 'notify.send').at(-1)!.data?.['input'] as { body: string }).body, '1 ready and 1 flagged expenses must be filed by 2026-12-05.');
   // Nothing was ever submitted, so the six-hourly claim check never asked the expense system.
   const all = await later.auditAll();
-  assert.ok(all.filter((r) => r.kind === 'lifecycle' && r.data?.['event'] === 'env').length > 4 * 360, 'several six-hour periods passed');
+  // Routine refreshes of the environment, such as the minute tick of env.now, are not recorded, so a month of the clock leaves none.
+  assert.deepEqual(all.filter((r) => r.kind === 'lifecycle' && r.data?.['event'] === 'env'), []);
+  assert.ok(granted.every((id) => all.some((r) => r.id === id)), 'the grant records from the start are still there');
   assert.equal(ruleFirings(all, 'pollClaims').length, 0);
   assert.equal(operations(all, 'claims.listClaims').length, 0);
 });

@@ -136,3 +136,13 @@ test('an app without an agent surface is refused', async (t) => {
   assert.ok(err instanceof HostError);
   assert.equal(err.code, 'host.agent');
 });
+
+test('served alone, the report names the agent surface as served and the visual one as missing', async (t) => {
+  const dir = tempDir(t);
+  const definition = writeApp(dir, counterDefinition());
+  const { client } = await serve(t, { definition, data: join(dir, 'data'), approveAll: true });
+  const uri = (await client.listResources()).resources.find((x) => x.name === 'report')!.uri;
+  const report = JSON.parse(((await client.readResource({ uri })).contents[0] as { text: string }).text) as { items: { kind: string; name: string; status: string }[] };
+  assert.deepEqual(Object.fromEntries(report.items.filter((i) => i.kind === 'surface').map((i) => [i.name, i.status])), { visual: 'missing', agent: 'satisfied' });
+  await client.close();
+});
