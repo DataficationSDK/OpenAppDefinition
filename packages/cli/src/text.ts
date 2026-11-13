@@ -1,0 +1,111 @@
+/**
+ * Making untrusted text safe to print, colour, and JSON output.
+ *
+ * Names, descriptions, reasons, diagnostic messages, file paths and error
+ * messages can all carry text from a file that anyone may have written. A
+ * terminal acts on escape sequences and control characters, so such text
+ * could repaint the screen, hide a line, or forge a prompt. Every string
+ * printed for people passes through `inline` (one line) or `block` (several
+ * lines), which replace those characters with visible escapes such as
+ * `\u001b`. Showing them, rather than dropping them, lets a reader see that
+ * the file holds something unusual.
+ */
+import type { Io } from './types.ts';
+
+/** True for characters that must not reach a terminal as they are. */
+function unsafe(c: number): boolean {
+  return (
+    c < 0x20 ||
+    (c >= 0x7f && c <= 0x9f) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    // Direction marks, embeddings, overrides and isolates, which reorder what is shown.
+    c === 0x061c ||
+    c === 0x200e ||
+    c === 0x200f ||
+    (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2066 && c <= 0x2069) ||
+    // Zero-width and invisible characters, which hide or join text.
+    (c >= 0x200b && c <= 0x200d) ||
+    c === 0x2060 ||
+    c === 0x180e ||
+    c === 0xfeff ||
+    // Lone surrogates cannot be encoded and would be replaced unpredictably.
+    (c >= 0xd800 && c <= 0xdfff)
+  );
+}
+
+function escapeChar(c: number): string {
+  if (c === 0x0a) return '\\n';
+  if (c === 0x0d) return '\\r';
+  if (c === 0x09) return '\\t';
+  return `\\u${c.toString(16).padStart(4, '0')}`;
+}
+
+const SHORTENED = ' [shortened]';
+
+function sanitize(text: string, keepNewlines: boolean, max: number): string {
+  let out = '';
+  let count = 0;
+  for (const ch of text) {
+    if (count >= max) return out + SHORTENED;
+    const c = ch.codePointAt(0)!;
+    if (keepNewlines && c === 0x0a) out += '\n';
+    else if (unsafe(c)) out += escapeChar(c);
+    else out += ch;
+    count++;
+  }
+  return out;
+}
+
+/** Untrusted text for one line of terminal output: every control character becomes a visible escape. */
+export function inline(text: unknown, max = 4000): string {
+  return sanitize(String(text), false, max);
+}
+
+/** Untrusted text spanning several lines: line feeds are kept, every other control character becomes a visible escape. */
+export function block(text: string): string {
+  return sanitize(text, true, Number.POSITIVE_INFINITY);
+}
+
+/**
+ * Serializes a value as JSON for standard output. JSON escapes the C0
+ * control characters itself; this also escapes DEL, the C1 controls, line
+ * and paragraph separators and direction overrides, which JSON permits raw
+ * but some terminals act on. Those characters can occur only inside strings,
+ * so the result parses to the same value.
+ */
+export function json(value: unknown): string {
+  const text = JSON.stringify(value, null, 2) ?? 'null';
+  let out = '';
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    out += c >= 0x20 && unsafe(c) ? `\\u${c.toString(16).padStart(4, '0')}` : ch;
+  }
+  return `${out}\n`;
+}
+
+// Colour
+
+export type Style = 'red' | 'yellow' | 'green' | 'bold' | 'dim' | 'cyan';
+
+const CODES: Record<Style, [number, number]> = {
+  red: [31, 39],
+  yellow: [33, 39],
+  green: [32, 39],
+  cyan: [36, 39],
+  bold: [1, 22],
+  dim: [2, 22],
+};
+
+export type Paint = (style: Style, text: string) => string;
+
+/** Colour for one stream: only on a terminal, and never when `NO_COLOR` is set or the terminal is `dumb`. */
+export function painter(io: Io, stream: 'stdout' | 'stderr'): Paint {
+  const on = io.isTTY[stream] === true && io.env['NO_COLOR'] === undefined && io.env['TERM'] !== 'dumb';
+  if (!on) return (_style, text) => text;
+  return (style, text) => {
+    const [open, close] = CODES[style];
+    return `\u001b[${open}m${text}\u001b[${close}m`;
+  };
+}

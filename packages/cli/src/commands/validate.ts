@@ -1,0 +1,82 @@
+/** `oad validate <file>...`: check documents and report their diagnostics. */
+import type { Diagnostic } from '@openappdefinition/core';
+import { UsageError, expectPositionals, parseArgs } from '../args.ts';
+import type { OptionSpecs } from '../args.ts';
+import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, registries, shown } from '../context.ts';
+import type { Context } from '../context.ts';
+import { checkDocument, counts, formatDiagnostic, inputDiagnostic, kindOf, plural } from '../document.ts';
+import { InputError, readCapped, parseJson } from '../files.ts';
+import { json } from '../text.ts';
+
+export const VALIDATE_OPTIONS: OptionSpecs = {
+  help: {},
+  json: {},
+  strict: {},
+  registry: { value: true, repeat: true },
+};
+
+interface FileResult {
+  file: string;
+  kind: string | null;
+  ok: boolean;
+  errors: number;
+  warnings: number;
+  diagnostics: Diagnostic[];
+  /** Set when the file could not be read at all. */
+  unreadable?: string;
+}
+
+export async function validateCommand(argv: readonly string[], ctx: Context): Promise<number> {
+  const parsed = parseArgs(argv, VALIDATE_OPTIONS);
+  expectPositionals(parsed, ['file'], true);
+  const strict = parsed.flags.has('strict');
+  const regs = registries(ctx, parsed);
+  const results: FileResult[] = [];
+
+  for (const file of parsed.positionals) {
+    if (file === '-') throw new UsageError('validate reads files, not standard input; give a file path');
+    const path = ctx.path(file);
+    let doc: unknown;
+    try {
+      // The check reports nesting that is too deep itself, so the parse allows more.
+      doc = parseJson(await readCapped(path, file), file, Number.POSITIVE_INFINITY);
+    } catch (error) {
+      if (error instanceof UsageError) {
+        results.push({ file, kind: null, ok: false, errors: 0, warnings: 0, diagnostics: [], unreadable: error.message });
+        continue;
+      }
+      if (error instanceof InputError) {
+        results.push({ file, kind: null, ok: false, errors: 1, warnings: 0, diagnostics: [inputDiagnostic(error)] });
+        continue;
+      }
+      throw error;
+    }
+    const result = checkDocument(doc, path, await regs.for(path));
+    const { errors, warnings } = counts(result.diagnostics);
+    results.push({ file, kind: kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics });
+  }
+
+  const unreadable = results.some((r) => r.unreadable !== undefined);
+  const failed = results.some((r) => !r.ok);
+
+  if (parsed.flags.has('json')) {
+    for (const r of results) if (r.unreadable !== undefined) ctx.err(`oad: ${shown(r.unreadable)}\n`);
+    ctx.out(json({ ok: !failed, strict, files: results }));
+  } else {
+    const p = ctx.paintOut;
+    for (const r of results) {
+      if (r.unreadable !== undefined) {
+        ctx.err(`oad: ${shown(r.unreadable)}\n`);
+        continue;
+      }
+      for (const d of r.diagnostics) ctx.out(`${formatDiagnostic(d, p)}\n`);
+      const what = r.kind ?? 'document';
+      const tally = `${plural(r.errors, 'error')}, ${plural(r.warnings, 'warning')}`;
+      const verdict = r.ok ? p('green', 'passes') : p('red', 'fails');
+      const why = r.ok || r.errors > 0 ? '' : ' (warnings count as failures with --strict)';
+      ctx.out(`${shown(r.file)}: ${what} ${verdict} (${tally})${why}\n`);
+    }
+  }
+  if (unreadable) return EXIT_USAGE;
+  return failed ? EXIT_PROBLEM : EXIT_OK;
+}
