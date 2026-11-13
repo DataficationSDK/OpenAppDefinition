@@ -44,12 +44,17 @@
       "required": ["field", "direction"],
       "additionalProperties": false
     },
+    "ChoiceValue": {
+      "title": "Choice value",
+      "description": "The value of a choice option: a string, a number or a boolean. Options are compared with ==, so 1 and \"1\" are different options.",
+      "type": ["string", "number", "boolean"]
+    },
     "ChoiceOption": {
       "title": "Choice option",
       "description": "One option a person can pick.",
       "type": "object",
       "properties": {
-        "value": { "type": "string", "description": "The value stored when this option is picked. Stable, not shown." },
+        "value": { "$ref": "#/types/ChoiceValue", "description": "The value stored when this option is picked, with its own type. Stable, not shown." },
         "label": { "type": "string", "description": "What the person sees or hears for this option." },
         "description": { "type": "string", "description": "Optional extra sentence explaining the option." }
       },
@@ -82,10 +87,10 @@
         "format": {
           "type": "string",
           "enum": ["text", "number", "currency", "percent", "date", "datetime", "boolean", "custom"],
-          "description": "How values in this column are read. custom means each cell is drawn by the table's cell template instead.",
+          "description": "How values in this column are read. custom means each cell is drawn with the table's cell template, and without one its value is shown as text.",
           "default": "text"
         },
-        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 currency code for currency columns. Defaults to the user's currency." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 currency code for currency columns. Defaults to env.currency; with neither, values are shown as plain numbers." },
         "sortable": { "type": "boolean", "description": "Whether a person may order the table by this column.", "default": false }
       },
       "required": ["field", "label"],
@@ -98,14 +103,15 @@
       "properties": {
         "field": { "type": "string", "description": "Name of the numeric item field holding this series' values." },
         "label": { "type": "string", "description": "Name of the series, shown in legends and read aloud." },
-        "color": { "type": "string", "description": "Optional color token name from the design system. When absent the host assigns one." }
+        "color": { "type": "string", "description": "Optional color token name from the design system. When absent the host assigns one; an unknown name falls back to the host's nearest default and the chart is reported as degraded." },
+        "format": { "$ref": "#/types/NumberFormat", "description": "How this series' values are read. When present it overrides the chart's format." }
       },
       "required": ["field", "label"],
       "additionalProperties": false
     },
     "Shape": {
       "title": "Shape",
-      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width. Shapes are drawn in list order, so later shapes appear on top.",
+      "description": "One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top.",
       "type": "object",
       "oneOf": [
         {
@@ -194,7 +200,7 @@
             "y": { "type": "number", "description": "Top edge." },
             "width": { "type": "number", "minimum": 0, "description": "Width, as a fraction of the canvas width." },
             "height": { "type": "number", "minimum": 0, "description": "Height, as a fraction of the canvas height." },
-            "source": { "type": "string", "description": "The uri of a file reference returned by a capability, which needs no grant, or a remote address, which the host loads only under an http grant for that origin." },
+            "source": { "type": "string", "description": "The uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only under an http.read grant for that origin. It is the only part of a scene that can cause a fetch, and the address the egress rule applies to." },
             "rotation": { "type": "number", "description": "Clockwise rotation in degrees around the shape's center. Defaults to 0." },
             "opacity": { "type": "number", "minimum": 0, "maximum": 1, "description": "How opaque the shape is, from 0 (invisible) to 1 (solid). Defaults to 1." }
           },
@@ -211,14 +217,14 @@
     },
     "FileRef": {
       "title": "File reference",
-      "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+      "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Host-issued identifier of the file." },
+        "id": { "type": "string", "description": "Host-issued identifier of the file, unguessable: at least 128 random bits." },
         "name": { "type": "string", "description": "File name as the user would recognize it." },
         "mediaType": { "type": "string", "description": "IANA media type, such as image/jpeg." },
         "size": { "type": "integer", "minimum": 0, "description": "Size in bytes, when known." },
-        "uri": { "type": "string", "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant." }
+        "uri": { "type": "string", "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant." }
       },
       "required": ["id", "name", "mediaType"],
       "additionalProperties": false
@@ -237,7 +243,7 @@
     },
     "Principal": {
       "title": "Principal",
-      "description": "A person, agent or app, with the same fields as the user value that expressions see.",
+      "description": "A person, agent or app as the directory knows it, with the fields of the user value that expressions see other than person.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "description": "Stable identifier, usable wherever a principal id is expected." },
@@ -262,14 +268,14 @@
     },
     "RecordCondition": {
       "title": "Record condition",
-      "description": "One test a record must pass to be listed. Conditions in a list must all pass.",
+      "description": "One test a record must pass. Conditions in a list must all pass.",
       "type": "object",
       "properties": {
-        "field": { "type": "string", "description": "Name of the field to test." },
+        "field": { "type": "string", "description": "Name of a top-level field of the record. A missing field reads as null." },
         "op": {
           "type": "string",
           "enum": ["eq", "ne", "lt", "lte", "gt", "gte", "contains", "in"],
-          "description": "The comparison: equal, not equal, less than, at most, greater than, at least, text contains, or value is one of a list."
+          "description": "The comparison. eq, ne and in compare exactly, with no conversion between kinds; lt, lte, gt and gte hold only between two numbers or two strings; contains holds when the field and the value are both strings and the field contains the value, matching case exactly."
         },
         "value": { "description": "The value to compare against. For in, a list of values." }
       },
@@ -282,22 +288,101 @@
       "type": "object",
       "properties": {
         "items": { "type": "array", "items": { "$ref": "#/types/Record" }, "description": "The records on this page, in the requested order." },
-        "next": { "type": "string", "description": "Cursor for the following page. Absent on the last page." },
-        "total": { "type": "integer", "minimum": 0, "description": "Total number of matching records, when the provider knows it." }
+        "next": { "type": ["string", "null"], "description": "Cursor for the following page, or null when there is none. It is good only for the listing that produced it." },
+        "total": { "type": "integer", "minimum": 0, "description": "Number of records that pass the filter, across every page, when the provider knows it." }
       },
       "required": ["items"],
       "additionalProperties": false
     },
-    "HttpResponse": {
-      "title": "HTTP response",
-      "description": "The answer a web service gave.",
+    "RecordCount": {
+      "title": "Record count",
+      "description": "How many records pass a filter.",
+      "type": "object",
+      "properties": { "count": { "type": "integer", "minimum": 0, "description": "The number of records that pass the filter." } },
+      "required": ["count"],
+      "additionalProperties": false
+    },
+    "RecordMeasure": {
+      "title": "Record measure",
+      "description": "One value computed over the records of a group, told apart by op. sum and avg use only number values; min and max use the record sort order over values that are not null.",
+      "type": "object",
+      "oneOf": [
+        {
+          "title": "Count",
+          "description": "The number of records in the group.",
+          "type": "object",
+          "properties": { "op": { "const": "count", "description": "Always count." }, "field": { "type": "string", "description": "Not used: count counts the records of the group." } },
+          "required": ["op"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Sum",
+          "description": "The total of the field's number values, or 0 when there are none.",
+          "type": "object",
+          "properties": { "op": { "const": "sum", "description": "Always sum." }, "field": { "type": "string", "description": "Name of a top-level field of the record." } },
+          "required": ["op", "field"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Minimum",
+          "description": "The first of the field's values that are not null, in the record sort order, or null when there are none.",
+          "type": "object",
+          "properties": { "op": { "const": "min", "description": "Always min." }, "field": { "type": "string", "description": "Name of a top-level field of the record." } },
+          "required": ["op", "field"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Maximum",
+          "description": "The last of the field's values that are not null, in the record sort order, or null when there are none.",
+          "type": "object",
+          "properties": { "op": { "const": "max", "description": "Always max." }, "field": { "type": "string", "description": "Name of a top-level field of the record." } },
+          "required": ["op", "field"],
+          "additionalProperties": false
+        },
+        {
+          "title": "Average",
+          "description": "The mean of the field's number values, or null when there are none.",
+          "type": "object",
+          "properties": { "op": { "const": "avg", "description": "Always avg." }, "field": { "type": "string", "description": "Name of a top-level field of the record." } },
+          "required": ["op", "field"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "RecordAggregate": {
+      "title": "Record aggregate",
+      "description": "The groups of an aggregate operation, with the measures computed for each.",
       "type": "object",
       "properties": {
-        "status": { "type": "integer", "minimum": 100, "maximum": 599, "description": "HTTP status code. Error statuses are returned here, not raised as failures." },
-        "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Response headers, with lowercase names." },
-        "body": { "description": "The response body: parsed JSON when the service declared JSON, otherwise text." }
+        "groups": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "object", "additionalProperties": true, "description": "Each groupBy field mapped to the group's value; empty when there is no groupBy." },
+              "values": { "type": "object", "additionalProperties": true, "description": "Each measure name mapped to its result for the group." }
+            },
+            "required": ["key", "values"],
+            "additionalProperties": false
+          },
+          "description": "The groups, in ascending order of their keys in the record sort order, at most limit of them."
+        },
+        "truncated": { "type": "boolean", "description": "true when more groups existed than limit." }
       },
-      "required": ["status", "headers"],
+      "required": ["groups", "truncated"],
+      "additionalProperties": false
+    },
+    "HttpResponse": {
+      "title": "HTTP response",
+      "description": "The answer a web service gave. Redirects are never followed, set-cookie headers are removed, and a credential the host attached that the service echoes back is replaced with [withheld].",
+      "type": "object",
+      "properties": {
+        "status": { "type": "integer", "minimum": 100, "maximum": 599, "description": "HTTP status code. Error and redirect statuses are returned here, not raised as failures." },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Response headers, with lowercase names and without set-cookie." },
+        "body": { "description": "null when the response has no content; the parsed value when it declares a JSON media type (application/json, or application/ followed by a name ending in +json) and parses; otherwise the content decoded as UTF-8 text, with invalid sequences replaced. Binary content therefore cannot be read through http." }
+      },
+      "required": ["status", "headers", "body"],
       "additionalProperties": false
     }
   },
@@ -381,11 +466,11 @@
     },
     "tabs": {
       "kind": "control",
-      "intent": "Show one of several panels at a time, with a named tab for each. Each child is one panel, and its tab caption is the child's accessible label (for a group child, its title).",
+      "intent": "Show one of several panels at a time, with a named tab for each. Each child is one panel, counted as drawn after when and each, and its tab caption is the child's accessible label: a group's title, an embedded part view's title, and otherwise Tab followed by its position counted from 1.",
       "since": "0.1.0",
       "interface": {
         "props": {
-          "selected": { "type": "integer", "description": "Position of the panel being shown, counting from 0. Bind it to remember or control the open tab.", "default": 0, "bindable": true },
+          "selected": { "type": "integer", "description": "Position of the panel being shown among the panels as drawn, counting from 0. Bind it to remember or control the open tab.", "default": 0, "bindable": true },
           "label": { "type": "string", "description": "Optional name for the set of tabs, announced to assistive technology.", "required": false }
         },
         "events": {
@@ -416,20 +501,20 @@
     },
     "dialog": {
       "kind": "control",
-      "intent": "Ask for a person's attention or a short decision on top of the current view, without leaving it. Shown while open is true.",
+      "intent": "Ask for a person's attention or a short decision on top of the current view, without leaving it. Shown while open is true; only the app opens it.",
       "since": "0.1.0",
       "interface": {
         "props": {
-          "open": { "type": "boolean", "description": "Whether the dialog is showing. Bind it so the host can write false when the person dismisses it.", "default": false, "bindable": true },
+          "open": { "type": "boolean", "description": "Whether the dialog is showing. Only the app opens it, by making this true. When the person dismisses it the host writes false if open is bound; otherwise the dialog stays open until the app makes open false, usually in its dismiss handler.", "default": false, "bindable": true },
           "title": { "type": "string", "description": "What the dialog is about, shown at its top and announced when it opens." },
           "dismissible": { "type": "boolean", "description": "Whether the person may close it without choosing anything inside.", "default": true }
         },
-        "events": { "dismiss": { "description": "The person closed the dialog without using its contents.", "payload": {} } },
+        "events": { "dismiss": { "description": "The person closed the dialog without using its contents. The host also writes false to open when it is bound.", "payload": {} } },
         "slots": {},
         "children": "many"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Shown above the view; the rest of the view is unavailable until it closes." },
+        "visual": { "support": "full", "note": "Shown above the view, or inside the app's own region; either way the rest of the view is unavailable while it is open." },
         "voice": { "support": "degraded", "note": "Spoken as a prompt: the title, then the contents, then the available actions." }
       },
       "accessibility": {
@@ -518,7 +603,7 @@
       "since": "0.1.0",
       "interface": {
         "props": {
-          "source": { "type": "string", "description": "Where the image comes from: the uri of a file reference returned by a capability, which needs no grant, or a remote address, which the host loads only when the app holds an http grant for that origin. A refused image shows its alt text.", "remote": true },
+          "source": { "type": "string", "description": "Where the image comes from: the uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only when the app holds an http.read grant for that origin. Any other value is not loaded, and a refused image shows its alt text.", "remote": true },
           "alt": { "type": "string", "description": "What the image shows, for people who cannot see it. Use an empty string only for a purely decorative image, which the host then hides from assistive technology." },
           "fit": {
             "type": { "type": "string", "enum": ["contain", "cover"] },
@@ -551,7 +636,7 @@
         "props": {
           "name": {
             "type": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" },
-            "description": "Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. Unknown names show a neutral placeholder."
+            "description": "Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. A name the host does not know shows no symbol; the label, if any, is still given to assistive technology."
           },
           "label": { "type": "string", "description": "What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing; the icon is then hidden from assistive technology.", "required": false }
         },
@@ -596,7 +681,7 @@
           "format": { "type": "NumberFormat", "description": "How a numeric value is read.", "default": "plain" },
           "currency": {
             "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
-            "description": "ISO 4217 currency code when format is currency. Defaults to the user's currency.",
+            "description": "ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the value is shown as a plain number.",
             "required": false
           },
           "trend": { "type": "Trend", "description": "Optional direction of change and whether it is good news.", "required": false }
@@ -621,7 +706,13 @@
         "props": {
           "value": { "type": "number?", "description": "Current amount. Leave it out or null when progress cannot be measured yet.", "required": false },
           "max": { "type": "number", "description": "The target amount that counts as complete.", "default": 100 },
-          "label": { "type": "string", "description": "What is progressing; the accessible name and visible caption." }
+          "label": { "type": "string", "description": "What is progressing; the accessible name and visible caption." },
+          "format": { "type": "NumberFormat", "description": "How the amounts are read and shown.", "default": "plain" },
+          "currency": {
+            "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "description": "ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the amounts are shown as plain numbers.",
+            "required": false
+          }
         },
         "events": {},
         "slots": {},
@@ -664,21 +755,21 @@
       "since": "0.1.0",
       "interface": {
         "props": {
-          "value": { "type": "string?", "description": "The entered text. Bind it to keep what the person types.", "required": false, "bindable": true },
+          "value": { "type": "string?", "description": "The entered text. Bind it to keep what the person types; the host writes it at least when the person pauses or leaves the field, and may do so at every keystroke.", "required": false, "bindable": true },
           "label": { "type": "string", "description": "What to enter; the accessible name and visible caption." },
           "hint": { "type": "string", "description": "Optional guidance shown with the input, such as an example of what to type.", "required": false },
           "multiline": { "type": "boolean", "description": "Whether the text may span several lines, for notes and descriptions.", "default": false },
           "kind": {
             "type": { "type": "string", "enum": ["text", "email", "phone", "url", "secret"] },
-            "description": "What sort of text is expected, so the host can offer a fitting keyboard and check the format. secret hides what is typed.",
+            "description": "What sort of text is expected, so the host can offer a fitting keyboard and check the format. The checks for email, phone and url are the host's and accept any value a person could reasonably mean; secret hides what is typed.",
             "default": "text"
           },
-          "required": { "type": "boolean", "description": "Whether a value must be entered before an enclosing form can submit.", "default": false },
+          "required": { "type": "boolean", "description": "Whether a value must be entered before an enclosing form can submit. Text holding only white space counts as empty.", "default": false },
           "maxLength": { "type": { "type": "integer", "minimum": 1 }, "description": "Most characters allowed.", "required": false },
           "error": { "type": "string?", "description": "A problem with the current value, in plain language. When present the input is shown as invalid and an enclosing form will not submit.", "required": false }
         },
         "events": {
-          "change": { "description": "The person changed the text.", "payload": { "value": { "type": "string?", "description": "The new text." } } }
+          "change": { "description": "The person changed the text. Raised at least when they pause or leave the field, and possibly at every keystroke.", "payload": { "value": { "type": "string?", "description": "The new text." } } }
         },
         "slots": {},
         "children": "none"
@@ -700,17 +791,17 @@
           "value": { "type": "number?", "description": "The entered number. Bind it to keep what the person enters.", "required": false, "bindable": true },
           "label": { "type": "string", "description": "What to enter; the accessible name and visible caption." },
           "hint": { "type": "string", "description": "Optional guidance shown with the input.", "required": false },
-          "min": { "type": "number", "description": "Smallest allowed value.", "required": false },
-          "max": { "type": "number", "description": "Largest allowed value.", "required": false },
+          "min": { "type": "number", "description": "Smallest allowed value. A smaller number from the person is refused: it is not written and raises no event.", "required": false },
+          "max": { "type": "number", "description": "Largest allowed value. A larger number from the person is refused: it is not written and raises no event.", "required": false },
           "step": {
             "type": { "type": "number", "minimum": 0 },
-            "description": "Increment used when stepping up or down, and the precision values are rounded to.",
+            "description": "Increment used when stepping up or down. A number from the person that is not min (or 0 without min) plus a whole number of steps is refused, as one outside min and max is.",
             "required": false
           },
           "format": { "type": "NumberFormat", "description": "How the number is read and shown.", "default": "plain" },
           "currency": {
             "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
-            "description": "ISO 4217 currency code when format is currency. Defaults to the user's currency.",
+            "description": "ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the value is shown as a plain number.",
             "required": false
           },
           "required": { "type": "boolean", "description": "Whether a value must be entered before an enclosing form can submit.", "default": false },
@@ -744,7 +835,7 @@
       "since": "0.1.0",
       "interface": {
         "props": {
-          "value": { "type": "string?", "description": "The chosen value as an ISO 8601 string in the form mode sets: a calendar date such as 2026-03-01, a UTC timestamp such as 2026-03-01T09:30:00Z, or a time of day such as 09:30. Bind it to keep the choice.", "required": false, "bindable": true },
+          "value": { "type": "string?", "description": "The chosen value in the form mode sets: YYYY-MM-DD for date, the canonical UTC datetime YYYY-MM-DDTHH:MM:SSZ for datetime, and HH:MM on a 24-hour clock, with no date or zone, for time. Bind it to keep the choice; a state entry of type date or datetime can be bound in those modes.", "required": false, "bindable": true },
           "mode": {
             "type": { "type": "string", "enum": ["date", "datetime", "time"] },
             "description": "date for a calendar day; datetime for a moment, shown in the user's time zone and stored in UTC; time for a time of day with no date.",
@@ -752,8 +843,8 @@
           },
           "label": { "type": "string", "description": "What the date is for; the accessible name and visible caption." },
           "hint": { "type": "string", "description": "Optional guidance shown with the input.", "required": false },
-          "min": { "type": "string", "description": "Earliest allowed value, in the same form as value.", "required": false },
-          "max": { "type": "string", "description": "Latest allowed value, in the same form as value.", "required": false },
+          "min": { "type": "string", "description": "Earliest allowed value, in the form mode sets, as for value.", "required": false },
+          "max": { "type": "string", "description": "Latest allowed value, in the form mode sets, as for value.", "required": false },
           "required": { "type": "boolean", "description": "Whether a value must be chosen before an enclosing form can submit.", "default": false },
           "error": { "type": "string?", "description": "A problem with the current value, in plain language. When present the input is shown as invalid.", "required": false }
         },
@@ -813,8 +904,8 @@
       "since": "0.1.0",
       "interface": {
         "props": {
-          "value": { "type": "string?", "description": "The value of the picked option. Bind it to keep the choice.", "required": false, "bindable": true },
-          "options": { "type": "ChoiceOption[]", "description": "The options, in the order they should be offered." },
+          "value": { "type": "ChoiceValue?", "description": "The value of the picked option, with that option's type. Bind it to keep the choice.", "required": false, "bindable": true },
+          "options": { "type": "ChoiceOption[]", "description": "The options, in the order they should be offered. Values are compared with ==, and a value that is not among the options is not written." },
           "label": { "type": "string", "description": "What is being chosen; the accessible name and visible caption." },
           "hint": { "type": "string", "description": "Optional guidance shown with the options.", "required": false },
           "required": { "type": "boolean", "description": "Whether an option must be picked before an enclosing form can submit.", "default": false },
@@ -823,7 +914,7 @@
         "events": {
           "change": {
             "description": "The person picked a different option.",
-            "payload": { "value": { "type": "string?", "description": "Value of the newly picked option." } }
+            "payload": { "value": { "type": "ChoiceValue?", "description": "Value of the newly picked option." } }
           }
         },
         "slots": {},
@@ -852,8 +943,8 @@
       "since": "0.1.0",
       "interface": {
         "props": {
-          "value": { "type": "string[]", "description": "Values of the picked options. Bind it to keep the choice.", "default": [], "bindable": true },
-          "options": { "type": "ChoiceOption[]", "description": "The options, in the order they should be offered." },
+          "value": { "type": "ChoiceValue[]", "description": "Values of the picked options, each with its option's type. Bind it to keep the choice.", "default": [], "bindable": true },
+          "options": { "type": "ChoiceOption[]", "description": "The options, in the order they should be offered. Values are compared with ==, and a value that is not among the options is not written." },
           "label": { "type": "string", "description": "What is being chosen; the accessible name and visible caption." },
           "hint": { "type": "string", "description": "Optional guidance shown with the options.", "required": false },
           "required": { "type": "boolean", "description": "Whether at least one option must be picked before an enclosing form can submit.", "default": false },
@@ -862,7 +953,7 @@
         "events": {
           "change": {
             "description": "The person picked or unpicked an option.",
-            "payload": { "value": { "type": "string[]", "description": "Values of all options now picked." } }
+            "payload": { "value": { "type": "ChoiceValue[]", "description": "Values of all options now picked." } }
           }
         },
         "slots": {},
@@ -893,10 +984,15 @@
         "props": {
           "value": { "type": "number", "description": "The current setting. Bind it to keep the choice.", "default": 0, "bindable": true },
           "label": { "type": "string", "description": "What is being set; the accessible name and visible caption." },
-          "min": { "type": "number", "description": "Lowest value.", "default": 0 },
-          "max": { "type": "number", "description": "Highest value.", "default": 100 },
-          "step": { "type": { "type": "number", "minimum": 0 }, "description": "Increment between allowed values.", "default": 1 },
-          "format": { "type": "NumberFormat", "description": "How the value is read and shown.", "default": "plain" }
+          "min": { "type": "number", "description": "Lowest value. A lower number from the person is refused: it is not written and raises no event.", "default": 0 },
+          "max": { "type": "number", "description": "Highest value. A higher number from the person is refused: it is not written and raises no event.", "default": 100 },
+          "step": { "type": { "type": "number", "minimum": 0 }, "description": "Increment between allowed values. A number from the person that is not min plus a whole number of steps is refused, as one outside min and max is.", "default": 1 },
+          "format": { "type": "NumberFormat", "description": "How the value is read and shown.", "default": "plain" },
+          "currency": {
+            "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "description": "ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the value is shown as a plain number.",
+            "required": false
+          }
         },
         "events": {
           "change": { "description": "The person moved the slider.", "payload": { "value": { "type": "number", "description": "The new setting." } } }
@@ -923,13 +1019,13 @@
     },
     "fileInput": {
       "kind": "control",
-      "intent": "Let a person attach files, or take a photo or recording with the device, for example to add a receipt to an expense. Choosing is the person's own act; reading the file's contents still goes through a capability.",
+      "intent": "Let a person attach files, or take a photo or recording with the device, for example to add a receipt to an expense. Choosing a file, or taking a photo or recording, is the person's own act and needs no grant; reading the file's contents goes through a capability.",
       "since": "0.1.0",
       "interface": {
         "props": {
-          "value": { "type": "FileRef[]", "description": "The files chosen so far. Bind it to keep them.", "default": [], "bindable": true },
+          "value": { "type": "FileRef[]", "description": "The files chosen so far. The file references in it come only from the host, from its file chooser or a capture. Bind it to keep them.", "default": [], "bindable": true },
           "label": { "type": "string", "description": "What to attach; the accessible name and visible caption." },
-          "accept": { "type": "FileKind[]", "description": "Kinds of file that may be chosen.", "default": ["any"] },
+          "accept": { "type": "FileKind[]", "description": "Kinds of file that may be chosen. A file of a kind it excludes is refused.", "default": ["any"] },
           "multiple": { "type": "boolean", "description": "Whether more than one file may be chosen.", "default": false },
           "capture": {
             "type": { "type": "string", "enum": ["none", "camera", "microphone"] },
@@ -968,11 +1064,11 @@
           "cancelLabel": { "type": "string", "description": "When present, the host also offers a cancel action with this wording, which raises cancel.", "required": false }
         },
         "outputs": {
-          "valid": { "type": "boolean", "description": "Whether every input inside currently meets its constraints (required, min, max, maxLength, kind, and no error). Bind it to state to enable or explain actions based on validity." }
+          "valid": { "type": "boolean", "description": "Whether every input that counts toward the form currently meets its constraints (required, min, max, maxLength, kind, and no error), at all times. An input counts toward the innermost form that contains it, through children and slots, while it is present, not hidden and not disabled; inputs inside an embedded part view do not count. Bind it to state to enable or explain actions based on validity." }
         },
         "events": {
           "submit": {
-            "description": "The person submitted the form and every input inside it is acceptable. While any input is not, the host shows the problems and does not raise submit. Read the entered values from the state the inputs are bound to.",
+            "description": "The person submitted the form and every input that counts toward it is acceptable. When some input is not, the host shows the problems at the inputs and does not raise submit. Read the entered values from the state the inputs are bound to.",
             "payload": {}
           },
           "cancel": { "description": "The person chose the cancel action.", "payload": {} }
@@ -1026,11 +1122,13 @@
       "interface": {
         "props": {
           "label": { "type": "string", "description": "Where the link goes, in words." },
-          "view": { "type": "string", "description": "Name of a view in this app to open.", "required": false },
+          "view": { "type": "string", "description": "Name of a view in this app to open. Following the link opens it with input, as a navigate step would.", "required": false },
           "input": { "type": "any", "description": "Values passed to the view as its input.", "required": false },
           "url": { "type": "string", "description": "Absolute address outside the app. A person must activate it; the host shows where it leads before leaving and does not fetch it beforehand.", "required": false }
         },
-        "events": {},
+        "events": {
+          "activate": { "description": "The person followed the link. For a view link the host opens the view; for a url link it shows the destination before leaving the app.", "payload": {} }
+        },
         "slots": {},
         "children": "none"
       },
@@ -1056,7 +1154,10 @@
         "events": {
           "select": {
             "description": "The person picked an item.",
-            "payload": { "item": { "type": "any", "description": "The picked item." }, "index": { "type": "integer", "description": "Its position, counting from 0." } }
+            "payload": {
+              "item": { "type": "any", "description": "The element of items at the picked position, exactly as the app passed it, so a handler can read any of its fields." },
+              "index": { "type": "integer", "description": "Its position among items, counting from 0." }
+            }
           }
         },
         "slots": { "item": { "description": "Template drawn once per item.", "scope": { "item": "any", "index": "integer" }, "required": true } },
@@ -1091,13 +1192,13 @@
           "itemKey": { "type": "string", "description": "Name of the field that identifies each record.", "default": "id" },
           "complete": {
             "type": "boolean",
-            "description": "true when items holds every record: the host sorts and pages them itself. false when items holds only the current page in display order: the host does not reorder it, and the app answers sort and page events, usually by changing the query of a sourced state value.",
+            "description": "true when items holds every record: the host sorts and pages them itself, ordering numbers by size and text without regard to case, putting missing and null values last, keeping ties in their original order, and returning to page 1 after sorting. false when items is the current page in display order: the host shows it as given, neither sorts nor slices it, and raises sort and page for the app to answer, usually by changing the query of a sourced state value.",
             "default": true
           },
           "sort": { "type": "SortKey?", "description": "The current ordering. Bind it to keep or control the order.", "required": false, "bindable": true },
           "pageSize": {
             "type": { "type": "integer", "minimum": 1 },
-            "description": "How many rows to show at a time. When absent the host decides whether to page.",
+            "description": "How many rows to show at a time. When absent, a table of more than 100 rows is shown 50 at a time, and a table of 100 or fewer is not paged.",
             "required": false
           },
           "page": {
@@ -1108,17 +1209,17 @@
           },
           "total": {
             "type": { "type": "integer", "minimum": 0 },
-            "description": "Total number of records when complete is false and the count is known.",
+            "description": "Total number of records when complete is false and the count is known. Together with pageSize it tells the host how many pages to offer; without total the host offers a next page while the current one is full.",
             "required": false
           },
           "selection": {
             "type": { "type": "string", "enum": ["single", "multiple"] },
-            "description": "single lets a person pick one row at a time; multiple lets them pick several for a bulk action.",
+            "description": "single lets a person pick one row at a time, and picking the selected row again unpicks it; multiple lets them pick several for a bulk action. A host that lets people select rows presents the table in the grid role.",
             "default": "single"
           },
           "selected": {
             "type": "any[]",
-            "description": "Keys (values of itemKey) of the selected rows. Bind it to keep or clear the selection.",
+            "description": "Keys (values of itemKey) of the selected rows. When the person picks a row the host works out the new selection and writes it here when this is bound. Bind it to keep or clear the selection.",
             "default": [],
             "bindable": true
           },
@@ -1126,28 +1227,28 @@
         },
         "events": {
           "select": {
-            "description": "The person picked or unpicked a row.",
+            "description": "The person picked or unpicked a row. The payload carries the row and the new selection, which the host has worked out.",
             "payload": {
-              "item": { "type": "any", "description": "The record acted on." },
+              "item": { "type": "any", "description": "The row's element of items, exactly as the app passed it, so a handler can read any of its fields." },
               "index": { "type": "integer", "description": "Its position among items, counting from 0." },
               "selected": { "type": "any[]", "description": "Keys of all rows now selected." }
             }
           },
           "sort": {
-            "description": "The person asked to order rows by a column.",
+            "description": "The person asked to order rows by a column. With complete false the app answers it by supplying the rows in the new order.",
             "payload": {
               "field": { "type": "string", "description": "Field of the chosen column." },
               "direction": { "type": { "type": "string", "enum": ["asc", "desc"] }, "description": "Requested direction." }
             }
           },
           "page": {
-            "description": "The person moved to another page.",
+            "description": "The person moved to another page. With complete false the app answers it by supplying that page's rows.",
             "payload": { "page": { "type": "integer", "description": "The requested page, counting from 1." } }
           }
         },
         "slots": {
           "cell": {
-            "description": "Template for cells in columns whose format is custom, such as a status badge or a row action button. Needed only when some column is custom.",
+            "description": "Template for cells in columns whose format is custom, such as a status badge or a row action button. Without it, such cells show their values as text.",
             "scope": { "item": "any", "index": "integer", "column": "TableColumn", "value": "any" },
             "required": false
           }
@@ -1187,13 +1288,20 @@
           "series": { "type": "ChartSeries[]", "description": "The value fields to plot. pie uses only the first." },
           "label": { "type": "string", "description": "What the chart shows; the accessible name and title." },
           "stacked": { "type": "boolean", "description": "For bar and area: stack series on top of each other instead of side by side.", "default": false },
-          "format": { "type": "NumberFormat", "description": "How values are read.", "default": "plain" },
-          "currency": { "type": { "type": "string", "pattern": "^[A-Z]{3}$" }, "description": "ISO 4217 currency code when format is currency.", "required": false }
+          "format": { "type": "NumberFormat", "description": "How values are read, for every series that does not set its own format.", "default": "plain" },
+          "currency": {
+            "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "description": "ISO 4217 currency code for values whose format is currency. Defaults to env.currency; with neither, they are shown as plain numbers.",
+            "required": false
+          }
         },
         "events": {
           "select": {
             "description": "The person picked a bar, point or slice.",
-            "payload": { "item": { "type": "any", "description": "The record behind it." }, "series": { "type": "string", "description": "Field of the series picked." } }
+            "payload": {
+              "item": { "type": "any", "description": "The element of items behind it, exactly as the app passed it, so a handler can read any of its fields." },
+              "series": { "type": "string", "description": "Field of the series picked." }
+            }
           }
         },
         "slots": {},
@@ -1224,7 +1332,7 @@
         "props": {
           "scene": {
             "type": "Shape[]",
-            "description": "Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. Image shapes with a remote address load only when the app holds an http grant for that origin; file references returned by a capability need none.",
+            "description": "Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. Only the source of an image shape can cause a fetch: a remote address loads only when the app holds an http.read grant for that origin, and file references returned by a capability need none.",
             "remote": true
           },
           "label": { "type": "string", "description": "What the canvas is, such as Snake game board; the accessible name." },
@@ -1234,7 +1342,7 @@
             "description": "Width divided by height. The host fits the canvas into the available space keeping this shape.",
             "default": 1
           },
-          "background": { "type": "string", "description": "Color token name for the canvas background. When absent the design system's surface color is used.", "required": false },
+          "background": { "type": "string", "description": "Color token name for the canvas background. When absent the design system's surface color is used; an unknown name falls back to the host's nearest default and the canvas is reported as degraded.", "required": false },
           "keys": {
             "type": "string[]",
             "description": "Keys the canvas should receive while it has focus, using W3C UI Events key values with Space for the space bar (for example ArrowLeft, Space, a). Other keys keep their usual meaning. Tab is never captured.",
@@ -1248,7 +1356,7 @@
               "phase": { "type": { "type": "string", "enum": ["down", "move", "up", "cancel"] }, "description": "Which part of the gesture this is." },
               "x": { "type": "number", "description": "Horizontal position as a fraction of the canvas width, 0 at the left edge." },
               "y": { "type": "number", "description": "Vertical position as a fraction of the canvas height, 0 at the top edge." },
-              "target": { "type": "string?", "description": "id of the topmost named shape under the pointer, or null." }
+              "target": { "type": "string?", "description": "id of the topmost shape with an id under the pointer, or null. Hit testing measures lengths that do not follow one axis as fractions of the width, using aspect." }
             }
           },
           "key": {
@@ -1286,11 +1394,16 @@
         "config": {},
         "operations": {
           "send": {
-            "description": "Notify the current user. Returns an identifier for the notification.",
+            "description": "Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.",
             "input": {
               "title": { "type": "string", "description": "Short headline." },
               "body": { "type": "string", "description": "Optional detail.", "required": false },
-              "view": { "type": "string", "description": "Optional view of this app to open when the notification is opened.", "required": false },
+              "view": { "type": "string", "description": "Optional view of this app to open when the notification is opened. When the view does not exist, the host opens the start view.", "required": false },
+              "viewInput": {
+                "type": { "type": "object", "additionalProperties": true },
+                "description": "Optional input for view: opening the notification opens that view with this input. When the input does not fit the view's input fields, the host opens the start view.",
+                "required": false
+              },
               "urgency": {
                 "type": { "type": "string", "enum": ["low", "normal", "high"] },
                 "description": "How strongly to interrupt. high is for time-critical matters only.",
@@ -1302,12 +1415,17 @@
             "effect": "external"
           },
           "sendTo": {
-            "description": "Notify another principal, by id, on the current user's behalf. Returns an identifier for the notification.",
+            "description": "Notify another principal, by id, on behalf of the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.",
             "input": {
               "to": { "type": "string", "description": "Id of the principal to notify, as given by the directory capability or a user expression." },
               "title": { "type": "string", "description": "Short headline." },
               "body": { "type": "string", "description": "Optional detail.", "required": false },
-              "view": { "type": "string", "description": "Optional view of this app to open when the notification is opened.", "required": false },
+              "view": { "type": "string", "description": "Optional view of this app to open when the notification is opened. When the view does not exist, the host opens the start view.", "required": false },
+              "viewInput": {
+                "type": { "type": "object", "additionalProperties": true },
+                "description": "Optional input for view: opening the notification opens that view with this input. When the input does not fit the view's input fields, the host opens the start view.",
+                "required": false
+              },
               "urgency": { "type": { "type": "string", "enum": ["low", "normal", "high"] }, "description": "How strongly to interrupt.", "default": "normal" }
             },
             "output": "string",
@@ -1327,23 +1445,23 @@
     },
     "scheduler": {
       "kind": "capability",
-      "intent": "Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.",
+      "intent": "Let the app run while nobody has it open. Holding a grant on this capability permits every rules, flow after timers and timed source refreshes to run unattended, and lets rules fire on capability events and changes of the environment while no session is open. It can also wake the app at chosen moments, for the person on whose behalf each wake was scheduled.",
       "since": "0.1.0",
       "interface": {
         "config": {},
         "operations": {
           "wakeAt": {
-            "description": "Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.",
+            "description": "Wake the app once at the given time, raising the wake event on behalf of the person for whom it is scheduled. Wakes are kept by the instance, not by a session; a time that has passed is due at once, and a key that is already pending replaces the earlier wake. Returns the time the wake is due: the current time for a time that has passed, and otherwise possibly later than asked where the platform limits background work. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with capability.failed.",
             "input": {
               "at": { "type": "datetime", "description": "When to wake." },
-              "key": { "type": "string", "description": "A name the app chooses for this wake-up. Scheduling the same key again replaces the earlier one." }
+              "key": { "type": "string", "description": "A name the app chooses for this wake. Keys are per instance, not per person, so an app that keeps a wake for each person includes user.person.id in the key." }
             },
             "output": "datetime",
             "scope": "scheduler.background",
             "effect": "write"
           },
           "cancel": {
-            "description": "Cancel a pending wake-up by its key. Does nothing if none is pending.",
+            "description": "Cancel a pending wake by its key. Does nothing if none is pending.",
             "input": { "key": { "type": "string", "description": "The key given to wakeAt." } },
             "output": "boolean",
             "scope": "scheduler.background",
@@ -1352,15 +1470,20 @@
         },
         "events": {
           "wake": {
-            "description": "A scheduled wake-up arrived.",
+            "description": "A scheduled wake arrived. Each wake is delivered once and belongs to the person on whose behalf it was scheduled: the rules it fires act for that person, with the values of one of their active sessions when there is one, and otherwise with no session, the app running unattended under the scheduler grant.",
             "payload": {
               "key": { "type": "string", "description": "The key given to wakeAt." },
-              "at": { "type": "datetime", "description": "The time it was scheduled for." }
+              "at": { "type": "datetime", "description": "The time wakeAt returned." }
             },
             "scope": "scheduler.background"
           }
         },
-        "scopes": { "scheduler.background": { "description": "Run this app's timers and rules while you are not using it.", "sensitivity": "medium" } },
+        "scopes": {
+          "scheduler.background": {
+            "description": "Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns.",
+            "sensitivity": "medium"
+          }
+        },
         "traits": ["background"]
       },
       "implementations": [],
@@ -1374,23 +1497,27 @@
         "config": {
           "origin": {
             "type": { "type": "string", "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$" },
-            "description": "The service's origin: https, host name and optional port, with no path, such as https://api.example.com. Requests never leave this origin and redirects to other origins are not followed."
+            "description": "The service's origin: https, host name and optional port, with no path, such as https://api.example.com. Just before sending, the host checks that the address it built has this origin, and redirects are never followed."
           },
           "auth": {
             "type": { "type": "string", "enum": ["none", "host"] },
-            "description": "host means the host attaches credentials the user or their organization connected for this origin. The definition never contains credentials.",
+            "description": "host means the host attaches credentials that the owner of the app instance, or their organization, connected for this origin. Every call the app makes under the grant carries them, whoever is using the app. The definition never contains credentials.",
             "default": "none"
           }
         },
         "operations": {
           "get": {
-            "description": "Fetch a resource from the service without changing anything.",
+            "description": "Fetch a resource from the service without changing anything. A redirect is not followed: a 3xx response is returned as it is, and where the platform cannot return it the call fails with capability.failed.",
             "input": {
-              "path": { "type": { "type": "string", "pattern": "^/" }, "description": "Path on the origin, starting with /.", "default": "/" },
+              "path": {
+                "type": { "type": "string", "pattern": "^/" },
+                "description": "Path on the origin, starting with /, sent exactly as given and never normalized. A path with a dot segment (. or .., also percent-encoded), an encoded /, \\, . or %, a \\, a control character or any character outside the path characters of RFC 3986 fails the call with capability.failed.",
+                "default": "/"
+              },
               "query": { "type": { "type": "object", "additionalProperties": { "type": "string" } }, "description": "Query parameters.", "required": false },
               "headers": {
                 "type": { "type": "object", "additionalProperties": { "type": "string" } },
-                "description": "Extra request headers. Hosts may drop headers that carry credentials or cookies.",
+                "description": "Extra request headers. A header the app may not set fails the call with capability.failed rather than being dropped: host, cookie, cookie2, set-cookie, set-cookie2, connection, keep-alive, transfer-encoding, te, trailer, upgrade, content-length, expect, origin, referer, via, forwarded, max-forwards, http2-settings, accept-encoding, accept-charset, date, dnt, access-control-request-headers, access-control-request-method, x-real-ip, x-original-url, x-rewrite-url, any header starting with proxy-, sec- or x-forwarded-, and the method-override headers x-http-method-override, x-http-method and x-method-override.",
                 "required": false
               }
             },
@@ -1399,14 +1526,18 @@
             "effect": "read"
           },
           "send": {
-            "description": "Send data to the service, such as submitting a form or creating an item there.",
+            "description": "Send data to the service, such as submitting a form or creating an item there. A redirect is not followed: a 3xx response is returned as it is, and where the platform cannot return it the call fails with capability.failed.",
             "input": {
               "method": { "type": { "type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"] }, "description": "HTTP method.", "default": "POST" },
-              "path": { "type": { "type": "string", "pattern": "^/" }, "description": "Path on the origin, starting with /.", "default": "/" },
+              "path": {
+                "type": { "type": "string", "pattern": "^/" },
+                "description": "Path on the origin, starting with /, sent exactly as given and never normalized. A path with a dot segment (. or .., also percent-encoded), an encoded /, \\, . or %, a \\, a control character or any character outside the path characters of RFC 3986 fails the call with capability.failed.",
+                "default": "/"
+              },
               "query": { "type": { "type": "object", "additionalProperties": { "type": "string" } }, "description": "Query parameters.", "required": false },
               "headers": {
                 "type": { "type": "object", "additionalProperties": { "type": "string" } },
-                "description": "Extra request headers. Hosts may drop headers that carry credentials or cookies.",
+                "description": "Extra request headers. A header the app may not set fails the call with capability.failed rather than being dropped: host, cookie, cookie2, set-cookie, set-cookie2, connection, keep-alive, transfer-encoding, te, trailer, upgrade, content-length, expect, origin, referer, via, forwarded, max-forwards, http2-settings, accept-encoding, accept-charset, date, dnt, access-control-request-headers, access-control-request-method, x-real-ip, x-original-url, x-rewrite-url, any header starting with proxy-, sec- or x-forwarded-, and the method-override headers x-http-method-override, x-http-method and x-method-override.",
                 "required": false
               },
               "body": { "type": "any", "description": "The data to send.", "required": false },
@@ -1435,7 +1566,7 @@
         "config": {},
         "operations": {
           "pick": {
-            "description": "Ask the user to choose one or more files. Returns an empty list if they cancel.",
+            "description": "Ask the person the app is acting for to choose one or more files, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Returns an empty list if they cancel.",
             "input": {
               "accept": { "type": "FileKind[]", "description": "Kinds of file that may be chosen.", "default": ["any"] },
               "multiple": { "type": "boolean", "description": "Whether more than one file may be chosen.", "default": false }
@@ -1446,12 +1577,12 @@
             "interactive": true
           },
           "read": {
-            "description": "Read the contents of a file the user chose or the app saved.",
+            "description": "Read the contents of a file whose reference the host issued to this app instance: by pick, by save, by a capture, or for a file an agent handed to the host. Any other reference fails with capability.failed, as if the file were not available.",
             "input": {
               "file": { "type": "FileRef", "description": "The file to read." },
               "as": {
                 "type": { "type": "string", "enum": ["text", "json", "records", "base64"] },
-                "description": "text for plain text, json to parse it, records to read a CSV or spreadsheet's first sheet as a list of objects keyed by column heading, base64 for raw bytes.",
+                "description": "text for plain text, json to parse it, records to read comma- or tab-separated text as a list of objects keyed by column heading, every value as text, base64 for raw bytes.",
                 "default": "text"
               }
             },
@@ -1460,29 +1591,30 @@
             "effect": "read"
           },
           "save": {
-            "description": "Save a new file to a place the user chooses. Returns null if they cancel.",
+            "description": "Ask the person the app is acting for to choose a place, on a surface of theirs that is open, and save a new file there; with no such surface, the call fails with capability.unavailable. Returns a reference to the saved file, or null if they cancel.",
             "input": {
               "name": { "type": "string", "description": "Suggested file name." },
               "content": { "type": "any", "description": "What to save, encoded as given by as." },
               "as": {
                 "type": { "type": "string", "enum": ["text", "json", "records", "base64"] },
-                "description": "text writes a string, json writes any value as JSON, records writes a list of objects as CSV, base64 writes decoded bytes.",
+                "description": "text writes a string, json writes any value as JSON, records writes a list of objects as comma- or tab-separated text, every value as text, base64 writes decoded bytes.",
                 "default": "text"
               },
               "mediaType": { "type": "string", "description": "IANA media type of the file. When absent it is inferred from as and name.", "required": false }
             },
             "output": "FileRef?",
             "scope": "files.save",
-            "effect": "write"
+            "effect": "write",
+            "interactive": true
           }
         },
         "events": {},
         "scopes": {
           "files.pick": { "description": "Ask you to choose files for this app.", "sensitivity": "low" },
-          "files.read": { "description": "Read the contents of files you choose.", "sensitivity": "medium" },
+          "files.read": { "description": "Read the contents of files given to this app: files you choose, photos and recordings you take, files it saved, and files that other people using it shared with you.", "sensitivity": "medium" },
           "files.save": { "description": "Save files to a place you choose.", "sensitivity": "medium" }
         },
-        "traits": ["offline"]
+        "traits": ["offline", "personal"]
       },
       "implementations": [],
       "distribution": { "license": "Apache-2.0" }
@@ -1495,7 +1627,7 @@
         "config": {},
         "operations": {
           "capturePhoto": {
-            "description": "Open the camera for the user to take one photo. Returns null if they cancel.",
+            "description": "Open the camera for the person the app is acting for to take one photo, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Returns null if they cancel.",
             "input": {
               "facing": {
                 "type": { "type": "string", "enum": ["any", "front", "back"] },
@@ -1509,7 +1641,7 @@
             "interactive": true
           },
           "captureAudio": {
-            "description": "Let the user record one audio clip. Returns null if they cancel.",
+            "description": "Let the person the app is acting for record one audio clip, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Returns null if they cancel.",
             "input": { "maxDuration": { "type": "duration", "description": "Longest recording allowed.", "required": false } },
             "output": "FileRef?",
             "scope": "media.microphone",
@@ -1522,7 +1654,7 @@
           "media.camera": { "description": "Use your camera when you choose to take a photo.", "sensitivity": "high" },
           "media.microphone": { "description": "Use your microphone when you choose to record.", "sensitivity": "high" }
         },
-        "traits": ["offline"]
+        "traits": ["offline", "personal"]
       },
       "implementations": [],
       "distribution": { "license": "Apache-2.0" }
@@ -1551,7 +1683,7 @@
         },
         "events": {},
         "scopes": { "location.current": { "description": "See where your device is when the app asks.", "sensitivity": "high" } },
-        "traits": []
+        "traits": ["personal"]
       },
       "implementations": [],
       "distribution": { "license": "Apache-2.0" }
@@ -1563,7 +1695,13 @@
       "interface": {
         "config": {},
         "operations": {
-          "me": { "description": "Get the current user as the directory knows them.", "input": {}, "output": "Principal", "scope": "directory.self", "effect": "read" },
+          "me": {
+            "description": "Get the current user as the directory knows them: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person.",
+            "input": {},
+            "output": "Principal",
+            "scope": "directory.self",
+            "effect": "read"
+          },
           "get": {
             "description": "Get a principal by id. Returns null if there is none.",
             "input": { "id": { "type": "string", "description": "Id of the principal." } },
@@ -1572,7 +1710,7 @@
             "effect": "read"
           },
           "manager": {
-            "description": "Get the manager of a principal, or of the current user when of is absent. Returns null if they have none.",
+            "description": "Get the manager of a principal, or, when of is absent, of the current user: the person the acting principal is or acts for, never an agent or the app. Returns null if they have none; without of, fails with capability.failed when the acting principal has no person.",
             "input": { "of": { "type": "string", "description": "Id of the principal. Defaults to the current user.", "required": false } },
             "output": "Principal?",
             "scope": "directory.read",
@@ -1614,21 +1752,48 @@
         "config": { "collection": { "type": "string", "description": "Which collection to use, in the provider's terms: a table, sheet, project or list name." } },
         "operations": {
           "list": {
-            "description": "List records that pass every condition, in the requested order, one page at a time.",
+            "description": "List records that pass every condition, in the requested order, one page at a time. A record that exists throughout the paging and keeps its sort values is listed exactly once.",
             "input": {
               "filter": { "type": "RecordCondition[]", "description": "Conditions every listed record must pass.", "default": [] },
-              "sort": { "type": "SortKey[]", "description": "Ordering, most significant first. When empty the provider's natural order is used.", "default": [] },
+              "sort": {
+                "type": "SortKey[]",
+                "description": "Ordering by top-level fields, most significant first, in one order across kinds: missing and null first, then false before true, then numbers by size, then strings by code point, then lists and objects. Ties keep the order in which the records were created, so with no keys records come in that order.",
+                "default": []
+              },
               "limit": { "type": { "type": "integer", "minimum": 1, "maximum": 500 }, "description": "Most records per page.", "default": 50 },
-              "cursor": { "type": "string?", "description": "The next value from a previous page, to continue from it.", "required": false }
+              "cursor": { "type": "string?", "description": "The next value from a previous page, to continue from it. A cursor is good only for the listing that produced it.", "required": false }
             },
             "output": "RecordPage",
             "scope": "records.read",
-            "effect": "read"
+            "effect": "read",
+            "paging": { "cursor": "cursor", "next": "next", "items": "items" }
           },
           "get": {
             "description": "Get one record by id. Returns null if there is none.",
             "input": { "id": { "type": "string", "description": "Id of the record." } },
             "output": "Record?",
+            "scope": "records.read",
+            "effect": "read"
+          },
+          "count": {
+            "description": "Count the records that pass every condition.",
+            "input": { "filter": { "type": "RecordCondition[]", "description": "Conditions every counted record must pass.", "default": [] } },
+            "output": "RecordCount",
+            "scope": "records.read",
+            "effect": "read"
+          },
+          "aggregate": {
+            "description": "Group the records that pass every condition and compute measures for each group. Groups come in ascending order of their keys, in the order list sorts by, and truncated says when more groups existed than limit.",
+            "input": {
+              "filter": { "type": "RecordCondition[]", "description": "Conditions every aggregated record must pass.", "default": [] },
+              "groupBy": { "type": "string[]", "description": "Top-level fields whose values form each group's key. Without any, every record is in one group.", "default": [] },
+              "measures": {
+                "type": { "type": "object", "additionalProperties": { "$ref": "#/types/RecordMeasure" } },
+                "description": "What to compute for each group, by a name the app chooses: count, or sum, min, max or avg of a field."
+              },
+              "limit": { "type": { "type": "integer", "minimum": 1, "maximum": 1000 }, "description": "Most groups returned.", "default": 100 }
+            },
+            "output": "RecordAggregate",
             "scope": "records.read",
             "effect": "read"
           },
@@ -1659,7 +1824,7 @@
         },
         "events": {
           "changed": {
-            "description": "A record in the collection was added, changed or removed, by this app or anyone else.",
+            "description": "A record in the collection was added, changed or removed, by this app or anyone else. It is delivered after the write that caused it.",
             "payload": {
               "id": { "type": "string", "description": "Id of the record." },
               "change": { "type": { "type": "string", "enum": ["created", "updated", "deleted"] }, "description": "What happened." },
@@ -1686,7 +1851,7 @@
         "config": {},
         "operations": {
           "send": {
-            "description": "Open the share mechanism with the given content. Give at least one of text, url or files. Returns false if the user cancelled, when the platform can tell.",
+            "description": "Open the share mechanism with the given content for the person the app is acting for, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Give at least one of text, url or files. Returns false if the person cancelled, when the platform can tell.",
             "input": {
               "title": { "type": "string", "description": "Optional title for the shared content.", "required": false },
               "text": { "type": "string", "description": "Text to share.", "required": false },
@@ -1695,12 +1860,13 @@
             },
             "output": "boolean",
             "scope": "share.send",
-            "effect": "external"
+            "effect": "external",
+            "interactive": true
           }
         },
         "events": {},
         "scopes": { "share.send": { "description": "Offer content from this app for you to share wherever you choose.", "sensitivity": "low" } },
-        "traits": []
+        "traits": ["personal"]
       },
       "implementations": [],
       "distribution": { "license": "Apache-2.0" }
@@ -1732,7 +1898,7 @@
           "clipboard.write": { "description": "Copy text to your clipboard.", "sensitivity": "low" },
           "clipboard.read": { "description": "Read whatever text is on your clipboard, which may have come from other apps.", "sensitivity": "high" }
         },
-        "traits": []
+        "traits": ["personal"]
       },
       "implementations": [],
       "distribution": { "license": "Apache-2.0" }

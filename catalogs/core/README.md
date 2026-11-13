@@ -10,7 +10,7 @@ Baseline controls and capabilities that every host is expected to understand: la
 | License | Apache-2.0 |
 | Files | `core.oadcatalog.json` (the catalog), `default.oaddesign.json` (the default design system) |
 
-Every contract here is descriptor-only: the catalog ships no implementations, and each host supplies its own. This file is a reading aid generated from `core.oadcatalog.json`; where they differ, the JSON is authoritative.
+Every contract here is descriptor-only: the catalog ships no implementations, and each host supplies its own. This file is a reading aid generated from `core.oadcatalog.json`; where they differ, the JSON is authoritative. How the controls and capabilities behave where their declarations do not say is settled by sections 8 and 9 of `contracts.md`, and the descriptions below say the same.
 
 Reference a contract from a definition through a catalog alias, for example `core:button` after `"uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } }`.
 
@@ -48,7 +48,7 @@ Reference a contract from a definition through a catalog alias, for example `cor
 | [`chart`](#chart) | control | Show how numbers compare or change, drawn from a list of records. |
 | [`canvas`](#canvas) | control | A drawing surface for casual games and custom visuals. |
 | [`notify`](#notify) | capability | Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval. |
-| [`scheduler`](#scheduler) | capability | Let the app keep time while nobody has it open. |
+| [`scheduler`](#scheduler) | capability | Let the app run while nobody has it open. |
 | [`http`](#http) | capability | Read from or send to one web service. |
 | [`files`](#files) | capability | Work with the user's own files: ask them to choose files, read what they chose, and save new files where they decide. |
 | [`media`](#media) | capability | Capture a photo or a short audio clip with the device, with the user taking the photo or making the recording themselves. |
@@ -60,7 +60,7 @@ Reference a contract from a definition through a catalog alias, for example `cor
 
 ## Shared types
 
-Named types defined under `types` in the catalog and referenced by the contracts below. Fields marked ? may be absent. A definition refers to them through its alias for this catalog, for example `core:FileRef`.
+Named types defined under `types` in the catalog and referenced by the contracts below. Fields marked ? may be absent. A definition refers to them through its alias for this catalog, for example `core:FileRef`, and so does another catalog through its own `uses`.
 
 | Type | Description |
 | --- | --- |
@@ -69,23 +69,40 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `Tone` | The meaning a status carries. Hosts present each tone consistently so people learn to recognize it. Values: `neutral`, `info`, `success`, `warning`, `danger`. |
 | `NumberFormat` | How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions, so 0.25 reads as 25%. Values: `plain`, `currency`, `percent`. |
 | `SortKey` | One field to order by and the direction to order it in. Fields: `field`, `direction`. |
+| `ChoiceValue` | The value of a choice option: a string, a number or a boolean. Options are compared with ==, so 1 and "1" are different options. One of: `string`, `number`, `boolean`. |
 | `ChoiceOption` | One option a person can pick. Fields: `value`, `label`, `description`?. |
 | `Trend` | Which way a figure is moving and whether that is good news. Fields: `direction`, `label`?, `sentiment`?. |
 | `TableColumn` | One column of a table: which field of each item it shows and how to read it. Fields: `field`, `label`, `format`?, `currency`?, `sortable`?. |
-| `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?. |
-| `Shape` | One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width. Shapes are drawn in list order, so later shapes appear on top. Variants by `kind`: `rect` (`id`?, `x`, `y`, `width`, `height`, `fill`?, `stroke`?, `strokeWidth`?, `rotation`?, `opacity`?); `circle` (`id`?, `x`, `y`, `r`, `fill`?, `stroke`?, `strokeWidth`?, `opacity`?); `line` (`id`?, `x`, `y`, `x2`, `y2`, `stroke`?, `strokeWidth`?, `opacity`?); `text` (`id`?, `x`, `y`, `text`, `size`?, `align`?, `fill`?, `rotation`?, `opacity`?); `image` (`id`?, `x`, `y`, `width`, `height`, `source`, `rotation`?, `opacity`?). Fields marked ? are optional. |
+| `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?, `format`?. |
+| `Shape` | One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. Variants by `kind`: `rect` (`id`?, `x`, `y`, `width`, `height`, `fill`?, `stroke`?, `strokeWidth`?, `rotation`?, `opacity`?); `circle` (`id`?, `x`, `y`, `r`, `fill`?, `stroke`?, `strokeWidth`?, `opacity`?); `line` (`id`?, `x`, `y`, `x2`, `y2`, `stroke`?, `strokeWidth`?, `opacity`?); `text` (`id`?, `x`, `y`, `text`, `size`?, `align`?, `fill`?, `rotation`?, `opacity`?); `image` (`id`?, `x`, `y`, `width`, `height`, `source`, `rotation`?, `opacity`?). Fields marked ? are optional. |
 | `FileKind` | A broad kind of file, used to say what may be chosen. Hosts map each kind to concrete formats. Values: `image`, `video`, `audio`, `document`, `spreadsheet`, `text`, `any`. |
-| `FileRef` | A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host. Fields: `id`, `name`, `mediaType`, `size`?, `uri`?. |
+| `FileRef` | A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file. Fields: `id`, `name`, `mediaType`, `size`?, `uri`?. |
 | `GeoPoint` | A position on Earth in WGS 84 coordinates. Fields: `latitude`, `longitude`, `accuracy`?. |
-| `Principal` | A person, agent or app, with the same fields as the user value that expressions see. Fields: `id`, `kind`, `name`, `roles`, `onBehalfOf`. |
+| `Principal` | A person, agent or app as the directory knows it, with the fields of the user value that expressions see other than person. Fields: `id`, `kind`, `name`, `roles`, `onBehalfOf`. |
 | `Record` | One record in a collection: an object with a stable id and any other fields the collection defines. Fields: `id`. |
-| `RecordCondition` | One test a record must pass to be listed. Conditions in a list must all pass. Fields: `field`, `op`, `value`. |
+| `RecordCondition` | One test a record must pass. Conditions in a list must all pass. Fields: `field`, `op`, `value`. |
 | `RecordPage` | One page of records from a list operation. Fields: `items`, `next`?, `total`?. |
-| `HttpResponse` | The answer a web service gave. Fields: `status`, `headers`, `body`?. |
+| `RecordCount` | How many records pass a filter. Fields: `count`. |
+| `RecordMeasure` | One value computed over the records of a group, told apart by op. sum and avg use only number values; min and max use the record sort order over values that are not null. Variants by `op`: `count` (`field`?); `sum` (`field`); `min` (`field`); `max` (`field`); `avg` (`field`). Fields marked ? are optional. |
+| `RecordAggregate` | The groups of an aggregate operation, with the measures computed for each. Fields: `groups`, `truncated`. |
+| `HttpResponse` | The answer a web service gave. Redirects are never followed, set-cookie headers are removed, and a credential the host attached that the service echoes back is replaced with [withheld]. Fields: `status`, `headers`, `body`. |
 
 ## Controls
 
-Every control also accepts the common props `variant` (a design system variant name), `hidden` and `disabled`, which are not repeated below. Input controls expose their value as the bindable prop `value` and raise `change` with `{ value }`. Props marked (remote) can make the host fetch from the network: a remote address in them needs an `http` grant for its origin, while file references returned by a capability need none.
+Every control also accepts the common props `variant` (a design system variant name), `hidden` and `disabled`, which are not repeated below. Input controls expose their value as the bindable prop `value` and raise `change` with `{ value }`. Props marked (remote) can make the host fetch from the network: a remote address in them needs an `http.read` grant for its origin, while file references returned by a capability need none.
+
+These rules hold for every control:
+
+- A host raises a control's events only for something the person did. A renderer identifies what the person picked by position or key, and the host supplies the rest of the payload from the control's current props; payload fields the host supplies are ignored if a renderer sends them.
+- A value from the person that the control's own props rule out is not written and raises no event.
+- A node whose `when` is not true does not exist: it is not drawn, raises no events, writes no outputs, loads nothing and counts toward no form, and what the host held for it, such as the text in an unbound input, is discarded.
+- A node with `hidden: true` keeps its place and whatever the host holds for it, but it is not drawn or announced, loads nothing remote, raises no events, and its inputs count toward no form. Its children and slots are hidden with it.
+- A node with `disabled: true`, and every node inside it, is shown as unavailable, raises no events from the person, and its inputs count toward no form. A node inside cannot undo this with `disabled: false`.
+- A node repeated with `each` counts as one node per element wherever controls count nodes: each is a panel of `tabs` and an input of a `form`.
+- Controls that show numbers take a `NumberFormat` and, for `currency`, a currency code, which defaults to `env.currency`. With no code and `env.currency` `null`, a currency value is shown as a plain number.
+- A prop that names a design token, such as a chart series `color`, a canvas shape's `fill` and `stroke`, or a canvas `background`, takes a token name. An unknown name falls back to the host's nearest default, and the node is reported as `degraded`.
+- The keyboard listed for a control describes it in its role. A host that presents it in one of its other roles follows the keyboard conventions of that role instead.
+- The voice support level describes how a voice host that presents views reads the control out. It is independent of voice intents.
 
 ### stack
 
@@ -142,13 +159,13 @@ A titled section that gathers related parts, such as the fields of an address or
 
 ### tabs
 
-Show one of several panels at a time, with a named tab for each. Each child is one panel, and its tab caption is the child's accessible label (for a group child, its title).
+Show one of several panels at a time, with a named tab for each. Each child is one panel, counted as drawn after when and each, and its tab caption is the child's accessible label: a group's title, an embedded part view's title, and otherwise Tab followed by its position counted from 1.
 
 **Props**
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `selected` (bindable) | `integer` | `0` | Position of the panel being shown, counting from 0. Bind it to remember or control the open tab. |
+| `selected` (bindable) | `integer` | `0` | Position of the panel being shown among the panels as drawn, counting from 0. Bind it to remember or control the open tab. |
 | `label` | `string` | optional | Optional name for the set of tabs, announced to assistive technology. |
 
 **Events**
@@ -165,13 +182,13 @@ Show one of several panels at a time, with a named tab for each. Each child is o
 
 ### dialog
 
-Ask for a person's attention or a short decision on top of the current view, without leaving it. Shown while open is true.
+Ask for a person's attention or a short decision on top of the current view, without leaving it. Shown while open is true; only the app opens it.
 
 **Props**
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `open` (bindable) | `boolean` | `false` | Whether the dialog is showing. Bind it so the host can write false when the person dismisses it. |
+| `open` (bindable) | `boolean` | `false` | Whether the dialog is showing. Only the app opens it, by making this true. When the person dismisses it the host writes false if open is bound; otherwise the dialog stays open until the app makes open false, usually in its dismiss handler. |
 | `title` | `string` | required | What the dialog is about, shown at its top and announced when it opens. |
 | `dismissible` | `boolean` | `true` | Whether the person may close it without choosing anything inside. |
 
@@ -179,11 +196,11 @@ Ask for a person's attention or a short decision on top of the current view, wit
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `dismiss` | `{}` | The person closed the dialog without using its contents. |
+| `dismiss` | `{}` | The person closed the dialog without using its contents. The host also writes false to open when it is bound. |
 
 **Children:** many.
 
-**Surfaces:** visual full: Shown above the view; the rest of the view is unavailable until it closes. voice degraded: Spoken as a prompt: the title, then the contents, then the available actions.
+**Surfaces:** visual full: Shown above the view, or inside the app's own region; either way the rest of the view is unavailable while it is open. voice degraded: Spoken as a prompt: the title, then the contents, then the available actions.
 
 **Accessibility:** role `dialog` (the host may use `alertdialog` for another presentation), name from `title`. Keyboard: Escape: Dismisses the dialog when it is dismissible; Tab: Moves focus among the dialog's contents without leaving it.
 
@@ -245,7 +262,7 @@ Show a picture, such as a photo, an illustration or a picked image file.
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` (remote) | `string` | required | Where the image comes from: the uri of a file reference returned by a capability, which needs no grant, or a remote address, which the host loads only when the app holds an http grant for that origin. A refused image shows its alt text. |
+| `source` (remote) | `string` | required | Where the image comes from: the uri of a file reference returned by a capability, which needs no grant, or an absolute http or https address, which the host loads only when the app holds an http.read grant for that origin. Any other value is not loaded, and a refused image shows its alt text. |
 | `alt` | `string` | required | What the image shows, for people who cannot see it. Use an empty string only for a purely decorative image, which the host then hides from assistive technology. |
 | `fit` | `"contain" \| "cover"` | `"contain"` | contain shows the whole image; cover fills the space and may crop the edges. |
 | `size` | `"small" \| "medium" \| "large" \| "fill"` | `"fill"` | How much room the image takes: small for thumbnails and avatars, fill to use the available width. |
@@ -264,7 +281,7 @@ Show a small symbol named by meaning, such as add, delete, warning or search. Ho
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | string matching `^[a-z][a-zA-Z0-9]*$` | required | Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. Unknown names show a neutral placeholder. |
+| `name` | string matching `^[a-z][a-zA-Z0-9]*$` | required | Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. A name the host does not know shows no symbol; the label, if any, is still given to assistive technology. |
 | `label` | `string` | optional | What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing; the icon is then hidden from assistive technology. |
 
 **Children:** none.
@@ -301,7 +318,7 @@ Show one key figure with its name and, optionally, which way it is moving. The b
 | `label` | `string` | required | What the figure measures. |
 | `value` | `number \| string` | required | The figure: a number, formatted according to format, or text that is already formatted. |
 | `format` | `NumberFormat` | `"plain"` | How a numeric value is read. |
-| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to the user's currency. |
+| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the value is shown as a plain number. |
 | `trend` | `Trend` | optional | Optional direction of change and whether it is good news. |
 
 **Children:** none.
@@ -321,6 +338,8 @@ Show progress toward a numeric target, or that work is under way when the amount
 | `value` | `number?` | optional | Current amount. Leave it out or null when progress cannot be measured yet. |
 | `max` | `number` | `100` | The target amount that counts as complete. |
 | `label` | `string` | required | What is progressing; the accessible name and visible caption. |
+| `format` | `NumberFormat` | `"plain"` | How the amounts are read and shown. |
+| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the amounts are shown as plain numbers. |
 
 **Children:** none.
 
@@ -361,12 +380,12 @@ Let a person enter text: a name, an email address, a note or a longer descriptio
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `value` (bindable) | `string?` | optional | The entered text. Bind it to keep what the person types. |
+| `value` (bindable) | `string?` | optional | The entered text. Bind it to keep what the person types; the host writes it at least when the person pauses or leaves the field, and may do so at every keystroke. |
 | `label` | `string` | required | What to enter; the accessible name and visible caption. |
 | `hint` | `string` | optional | Optional guidance shown with the input, such as an example of what to type. |
 | `multiline` | `boolean` | `false` | Whether the text may span several lines, for notes and descriptions. |
-| `kind` | `"text" \| "email" \| "phone" \| "url" \| "secret"` | `"text"` | What sort of text is expected, so the host can offer a fitting keyboard and check the format. secret hides what is typed. |
-| `required` | `boolean` | `false` | Whether a value must be entered before an enclosing form can submit. |
+| `kind` | `"text" \| "email" \| "phone" \| "url" \| "secret"` | `"text"` | What sort of text is expected, so the host can offer a fitting keyboard and check the format. The checks for email, phone and url are the host's and accept any value a person could reasonably mean; secret hides what is typed. |
+| `required` | `boolean` | `false` | Whether a value must be entered before an enclosing form can submit. Text holding only white space counts as empty. |
 | `maxLength` | `integer 1..` | optional | Most characters allowed. |
 | `error` | `string?` | optional | A problem with the current value, in plain language. When present the input is shown as invalid and an enclosing form will not submit. |
 
@@ -374,7 +393,7 @@ Let a person enter text: a name, an email address, a note or a longer descriptio
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `change` | `{ value: string? }` | The person changed the text. |
+| `change` | `{ value: string? }` | The person changed the text. Raised at least when they pause or leave the field, and possibly at every keystroke. |
 
 **Children:** none.
 
@@ -393,11 +412,11 @@ Let a person enter a number, such as an amount of money, a quantity or a percent
 | `value` (bindable) | `number?` | optional | The entered number. Bind it to keep what the person enters. |
 | `label` | `string` | required | What to enter; the accessible name and visible caption. |
 | `hint` | `string` | optional | Optional guidance shown with the input. |
-| `min` | `number` | optional | Smallest allowed value. |
-| `max` | `number` | optional | Largest allowed value. |
-| `step` | `number 0..` | optional | Increment used when stepping up or down, and the precision values are rounded to. |
+| `min` | `number` | optional | Smallest allowed value. A smaller number from the person is refused: it is not written and raises no event. |
+| `max` | `number` | optional | Largest allowed value. A larger number from the person is refused: it is not written and raises no event. |
+| `step` | `number 0..` | optional | Increment used when stepping up or down. A number from the person that is not min (or 0 without min) plus a whole number of steps is refused, as one outside min and max is. |
 | `format` | `NumberFormat` | `"plain"` | How the number is read and shown. |
-| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to the user's currency. |
+| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the value is shown as a plain number. |
 | `required` | `boolean` | `false` | Whether a value must be entered before an enclosing form can submit. |
 | `error` | `string?` | optional | A problem with the current value, in plain language. When present the input is shown as invalid. |
 
@@ -421,12 +440,12 @@ Let a person choose a calendar date, a date and time, or a time of day, such as 
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `value` (bindable) | `string?` | optional | The chosen value as an ISO 8601 string in the form mode sets: a calendar date such as 2026-03-01, a UTC timestamp such as 2026-03-01T09:30:00Z, or a time of day such as 09:30. Bind it to keep the choice. |
+| `value` (bindable) | `string?` | optional | The chosen value in the form mode sets: YYYY-MM-DD for date, the canonical UTC datetime YYYY-MM-DDTHH:MM:SSZ for datetime, and HH:MM on a 24-hour clock, with no date or zone, for time. Bind it to keep the choice; a state entry of type date or datetime can be bound in those modes. |
 | `mode` | `"date" \| "datetime" \| "time"` | `"date"` | date for a calendar day; datetime for a moment, shown in the user's time zone and stored in UTC; time for a time of day with no date. |
 | `label` | `string` | required | What the date is for; the accessible name and visible caption. |
 | `hint` | `string` | optional | Optional guidance shown with the input. |
-| `min` | `string` | optional | Earliest allowed value, in the same form as value. |
-| `max` | `string` | optional | Latest allowed value, in the same form as value. |
+| `min` | `string` | optional | Earliest allowed value, in the form mode sets, as for value. |
+| `max` | `string` | optional | Latest allowed value, in the form mode sets, as for value. |
 | `required` | `boolean` | `false` | Whether a value must be chosen before an enclosing form can submit. |
 | `error` | `string?` | optional | A problem with the current value, in plain language. When present the input is shown as invalid. |
 
@@ -473,8 +492,8 @@ Let a person pick exactly one option from a list. The host decides whether to sh
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `value` (bindable) | `string?` | optional | The value of the picked option. Bind it to keep the choice. |
-| `options` | `ChoiceOption[]` | required | The options, in the order they should be offered. |
+| `value` (bindable) | `ChoiceValue?` | optional | The value of the picked option, with that option's type. Bind it to keep the choice. |
+| `options` | `ChoiceOption[]` | required | The options, in the order they should be offered. Values are compared with ==, and a value that is not among the options is not written. |
 | `label` | `string` | required | What is being chosen; the accessible name and visible caption. |
 | `hint` | `string` | optional | Optional guidance shown with the options. |
 | `required` | `boolean` | `false` | Whether an option must be picked before an enclosing form can submit. |
@@ -484,7 +503,7 @@ Let a person pick exactly one option from a list. The host decides whether to sh
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `change` | `{ value: string? }` | The person picked a different option. |
+| `change` | `{ value: ChoiceValue? }` | The person picked a different option. |
 
 **Children:** none.
 
@@ -500,8 +519,8 @@ Let a person pick any number of options from a list, such as tags or days of the
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `value` (bindable) | `string[]` | `[]` | Values of the picked options. Bind it to keep the choice. |
-| `options` | `ChoiceOption[]` | required | The options, in the order they should be offered. |
+| `value` (bindable) | `ChoiceValue[]` | `[]` | Values of the picked options, each with its option's type. Bind it to keep the choice. |
+| `options` | `ChoiceOption[]` | required | The options, in the order they should be offered. Values are compared with ==, and a value that is not among the options is not written. |
 | `label` | `string` | required | What is being chosen; the accessible name and visible caption. |
 | `hint` | `string` | optional | Optional guidance shown with the options. |
 | `required` | `boolean` | `false` | Whether at least one option must be picked before an enclosing form can submit. |
@@ -511,7 +530,7 @@ Let a person pick any number of options from a list, such as tags or days of the
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `change` | `{ value: string[] }` | The person picked or unpicked an option. |
+| `change` | `{ value: ChoiceValue[] }` | The person picked or unpicked an option. |
 
 **Children:** none.
 
@@ -529,10 +548,11 @@ Let a person set a number within a fixed range by feel, such as volume, a rating
 | --- | --- | --- | --- |
 | `value` (bindable) | `number` | `0` | The current setting. Bind it to keep the choice. |
 | `label` | `string` | required | What is being set; the accessible name and visible caption. |
-| `min` | `number` | `0` | Lowest value. |
-| `max` | `number` | `100` | Highest value. |
-| `step` | `number 0..` | `1` | Increment between allowed values. |
+| `min` | `number` | `0` | Lowest value. A lower number from the person is refused: it is not written and raises no event. |
+| `max` | `number` | `100` | Highest value. A higher number from the person is refused: it is not written and raises no event. |
+| `step` | `number 0..` | `1` | Increment between allowed values. A number from the person that is not min plus a whole number of steps is refused, as one outside min and max is. |
 | `format` | `NumberFormat` | `"plain"` | How the value is read and shown. |
+| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to env.currency; with neither, the value is shown as a plain number. |
 
 **Events**
 
@@ -548,15 +568,15 @@ Let a person set a number within a fixed range by feel, such as volume, a rating
 
 ### fileInput
 
-Let a person attach files, or take a photo or recording with the device, for example to add a receipt to an expense. Choosing is the person's own act; reading the file's contents still goes through a capability.
+Let a person attach files, or take a photo or recording with the device, for example to add a receipt to an expense. Choosing a file, or taking a photo or recording, is the person's own act and needs no grant; reading the file's contents goes through a capability.
 
 **Props**
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `value` (bindable) | `FileRef[]` | `[]` | The files chosen so far. Bind it to keep them. |
+| `value` (bindable) | `FileRef[]` | `[]` | The files chosen so far. The file references in it come only from the host, from its file chooser or a capture. Bind it to keep them. |
 | `label` | `string` | required | What to attach; the accessible name and visible caption. |
-| `accept` | `FileKind[]` | `["any"]` | Kinds of file that may be chosen. |
+| `accept` | `FileKind[]` | `["any"]` | Kinds of file that may be chosen. A file of a kind it excludes is refused. |
 | `multiple` | `boolean` | `false` | Whether more than one file may be chosen. |
 | `capture` | `"none" \| "camera" \| "microphone"` | `"none"` | A hint that the device camera or microphone is the expected source, as when photographing a receipt. Hosts without one fall back to choosing a file. |
 | `required` | `boolean` | `false` | Whether a file must be chosen before an enclosing form can submit. |
@@ -590,13 +610,13 @@ Gather related inputs into one unit that is submitted together, and report wheth
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `valid` | `boolean` | Whether every input inside currently meets its constraints (required, min, max, maxLength, kind, and no error). Bind it to state to enable or explain actions based on validity. |
+| `valid` | `boolean` | Whether every input that counts toward the form currently meets its constraints (required, min, max, maxLength, kind, and no error), at all times. An input counts toward the innermost form that contains it, through children and slots, while it is present, not hidden and not disabled; inputs inside an embedded part view do not count. Bind it to state to enable or explain actions based on validity. |
 
 **Events**
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `submit` | `{}` | The person submitted the form and every input inside it is acceptable. While any input is not, the host shows the problems and does not raise submit. Read the entered values from the state the inputs are bound to. |
+| `submit` | `{}` | The person submitted the form and every input that counts toward it is acceptable. When some input is not, the host shows the problems at the inputs and does not raise submit. Read the entered values from the state the inputs are bound to. |
 | `cancel` | `{}` | The person chose the cancel action. |
 
 **Children:** many.
@@ -639,9 +659,15 @@ Take a person somewhere: another view of this app, or a web address outside it. 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `label` | `string` | required | Where the link goes, in words. |
-| `view` | `string` | optional | Name of a view in this app to open. |
+| `view` | `string` | optional | Name of a view in this app to open. Following the link opens it with input, as a navigate step would. |
 | `input` | `any` | optional | Values passed to the view as its input. |
 | `url` | `string` | optional | Absolute address outside the app. A person must activate it; the host shows where it leads before leaving and does not fetch it beforehand. |
+
+**Events**
+
+| Event | Payload | Description |
+| --- | --- | --- |
+| `activate` | `{}` | The person followed the link. For a view link the host opens the view; for a url link it shows the destination before leaving the app. |
 
 **Children:** none.
 
@@ -692,28 +718,28 @@ Show records as rows with named columns so people can compare, sort, select and 
 | `columns` | `TableColumn[]` | required | The columns, in order. |
 | `label` | `string` | required | What the table lists; the accessible name and caption. |
 | `itemKey` | `string` | `"id"` | Name of the field that identifies each record. |
-| `complete` | `boolean` | `true` | true when items holds every record: the host sorts and pages them itself. false when items holds only the current page in display order: the host does not reorder it, and the app answers sort and page events, usually by changing the query of a sourced state value. |
+| `complete` | `boolean` | `true` | true when items holds every record: the host sorts and pages them itself, ordering numbers by size and text without regard to case, putting missing and null values last, keeping ties in their original order, and returning to page 1 after sorting. false when items is the current page in display order: the host shows it as given, neither sorts nor slices it, and raises sort and page for the app to answer, usually by changing the query of a sourced state value. |
 | `sort` (bindable) | `SortKey?` | optional | The current ordering. Bind it to keep or control the order. |
-| `pageSize` | `integer 1..` | optional | How many rows to show at a time. When absent the host decides whether to page. |
+| `pageSize` | `integer 1..` | optional | How many rows to show at a time. When absent, a table of more than 100 rows is shown 50 at a time, and a table of 100 or fewer is not paged. |
 | `page` (bindable) | `integer 1..` | `1` | Which page is shown, counting from 1. Bind it to keep or control the page. |
-| `total` | `integer 0..` | optional | Total number of records when complete is false and the count is known. |
-| `selection` | `"single" \| "multiple"` | `"single"` | single lets a person pick one row at a time; multiple lets them pick several for a bulk action. |
-| `selected` (bindable) | `any[]` | `[]` | Keys (values of itemKey) of the selected rows. Bind it to keep or clear the selection. |
+| `total` | `integer 0..` | optional | Total number of records when complete is false and the count is known. Together with pageSize it tells the host how many pages to offer; without total the host offers a next page while the current one is full. |
+| `selection` | `"single" \| "multiple"` | `"single"` | single lets a person pick one row at a time, and picking the selected row again unpicks it; multiple lets them pick several for a bulk action. A host that lets people select rows presents the table in the grid role. |
+| `selected` (bindable) | `any[]` | `[]` | Keys (values of itemKey) of the selected rows. When the person picks a row the host works out the new selection and writes it here when this is bound. Bind it to keep or clear the selection. |
 | `empty` | `string` | optional | What to show when there are no records. When absent the host shows its own empty state. |
 
 **Events**
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `select` | `{ item: any, index: integer, selected: any[] }` | The person picked or unpicked a row. |
-| `sort` | `{ field: string, direction: "asc" \| "desc" }` | The person asked to order rows by a column. |
-| `page` | `{ page: integer }` | The person moved to another page. |
+| `select` | `{ item: any, index: integer, selected: any[] }` | The person picked or unpicked a row. The payload carries the row and the new selection, which the host has worked out. |
+| `sort` | `{ field: string, direction: "asc" \| "desc" }` | The person asked to order rows by a column. With complete false the app answers it by supplying the rows in the new order. |
+| `page` | `{ page: integer }` | The person moved to another page. With complete false the app answers it by supplying that page's rows. |
 
 **Slots**
 
 | Slot | Required | Scope | Description |
 | --- | --- | --- | --- |
-| `cell` | no | `item: any, index: integer, column: TableColumn, value: any` | Template for cells in columns whose format is custom, such as a status badge or a row action button. Needed only when some column is custom. |
+| `cell` | no | `item: any, index: integer, column: TableColumn, value: any` | Template for cells in columns whose format is custom, such as a status badge or a row action button. Without it, such cells show their values as text. |
 
 **Children:** none.
 
@@ -735,8 +761,8 @@ Show how numbers compare or change, drawn from a list of records. Say which fiel
 | `series` | `ChartSeries[]` | required | The value fields to plot. pie uses only the first. |
 | `label` | `string` | required | What the chart shows; the accessible name and title. |
 | `stacked` | `boolean` | `false` | For bar and area: stack series on top of each other instead of side by side. |
-| `format` | `NumberFormat` | `"plain"` | How values are read. |
-| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. |
+| `format` | `NumberFormat` | `"plain"` | How values are read, for every series that does not set its own format. |
+| `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code for values whose format is currency. Defaults to env.currency; with neither, they are shown as plain numbers. |
 
 **Events**
 
@@ -758,11 +784,11 @@ A drawing surface for casual games and custom visuals. The app describes what is
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `scene` (remote) | `Shape[]` | required | Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. Image shapes with a remote address load only when the app holds an http grant for that origin; file references returned by a capability need none. |
+| `scene` (remote) | `Shape[]` | required | Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. Only the source of an image shape can cause a fetch: a remote address loads only when the app holds an http.read grant for that origin, and file references returned by a capability need none. |
 | `label` | `string` | required | What the canvas is, such as Snake game board; the accessible name. |
 | `summary` | `string` | optional | A short description of what is currently on the canvas, for people who cannot see it, such as Score 12, snake heading left. |
 | `aspect` | `number 0.1..10` | `1` | Width divided by height. The host fits the canvas into the available space keeping this shape. |
-| `background` | `string` | optional | Color token name for the canvas background. When absent the design system's surface color is used. |
+| `background` | `string` | optional | Color token name for the canvas background. When absent the design system's surface color is used; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. |
 | `keys` | `string[]` | `[]` | Keys the canvas should receive while it has focus, using W3C UI Events key values with Space for the space bar (for example ArrowLeft, Space, a). Other keys keep their usual meaning. Tab is never captured. |
 
 **Events**
@@ -780,7 +806,9 @@ A drawing surface for casual games and custom visuals. The app describes what is
 
 ## Capabilities
 
-Inputs marked `?` are optional; the full field descriptions are in the JSON. Each operation names the scope a grant must include to call it and its effect: `read` (no outside change; usable as a state source), `write` (changes data the capability manages) or `external` (acts in the world). Operations marked interactive ask the person for something, need an active surface and cannot be a state source.
+Inputs marked `?` are optional; the full field descriptions are in the JSON. Each operation names the scope a grant must include to call it and its effect: `read` (no outside change; usable as a state source unless interactive), `write` (changes data the capability manages) or `external` (acts in the world). A `write` or `external` operation receives the `once` key of a call that gives one. Operations marked interactive ask the person for something: they are asked of the person the app is acting for, on a surface of theirs that is active, fail with `capability.unavailable` when there is none, and cannot be a state source. Operations marked paged return their results in pages, which a caller or a state source follows while `next` is present and not `null`.
+
+Capabilities with the `personal` trait act for one person: their device, their accounts, their files. Each person answers grant requests on them for themselves, and a grant covers only what is done on that person's behalf. Where a contract speaks of the current user, it means the person the acting principal is or acts for; an agent or the app is never the current user, and when the acting principal has no person the operation fails with `capability.failed`.
 
 ### notify
 
@@ -790,8 +818,8 @@ Send a notification to the person using the app, or to another named person, suc
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `send` | `{ title: string, body?: string, view?: string, urgency?: "low" \| "normal" \| "high" }` | `string` | `notify.self` | external | Notify the current user. Returns an identifier for the notification. |
-| `sendTo` | `{ to: string, title: string, body?: string, view?: string, urgency?: "low" \| "normal" \| "high" }` | `string` | `notify.others` | external | Notify another principal, by id, on the current user's behalf. Returns an identifier for the notification. |
+| `send` | `{ title: string, body?: string, view?: string, viewInput?: object, urgency?: "low" \| "normal" \| "high" }` | `string` | `notify.self` | external | Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification. |
+| `sendTo` | `{ to: string, title: string, body?: string, view?: string, viewInput?: object, urgency?: "low" \| "normal" \| "high" }` | `string` | `notify.others` | external | Notify another principal, by id, on behalf of the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification. |
 
 **Scopes**
 
@@ -802,7 +830,7 @@ Send a notification to the person using the app, or to another named person, suc
 
 ### scheduler
 
-Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.
+Let the app run while nobody has it open. Holding a grant on this capability permits every rules, flow after timers and timed source refreshes to run unattended, and lets rules fire on capability events and changes of the environment while no session is open. It can also wake the app at chosen moments, for the person on whose behalf each wake was scheduled.
 
 **Traits:** `background`
 
@@ -810,20 +838,20 @@ Let the app keep time while nobody has it open. Holding a grant on this capabili
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `wakeAt` | `{ at: datetime, key: string }` | `datetime` | `scheduler.background` | write | Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work. |
-| `cancel` | `{ key: string }` | `boolean` | `scheduler.background` | write | Cancel a pending wake-up by its key. Does nothing if none is pending. |
+| `wakeAt` | `{ at: datetime, key: string }` | `datetime` | `scheduler.background` | write | Wake the app once at the given time, raising the wake event on behalf of the person for whom it is scheduled. Wakes are kept by the instance, not by a session; a time that has passed is due at once, and a key that is already pending replaces the earlier wake. Returns the time the wake is due: the current time for a time that has passed, and otherwise possibly later than asked where the platform limits background work. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with capability.failed. |
+| `cancel` | `{ key: string }` | `boolean` | `scheduler.background` | write | Cancel a pending wake by its key. Does nothing if none is pending. |
 
 **Events**
 
 | Event | Payload | Scope | Description |
 | --- | --- | --- | --- |
-| `wake` | `{ key: string, at: datetime }` | `scheduler.background` | A scheduled wake-up arrived. |
+| `wake` | `{ key: string, at: datetime }` | `scheduler.background` | A scheduled wake arrived. Each wake is delivered once and belongs to the person on whose behalf it was scheduled: the rules it fires act for that person, with the values of one of their active sessions when there is one, and otherwise with no session, the app running unattended under the scheduler grant. |
 
 **Scopes**
 
 | Scope | Sensitivity | Shown to approvers |
 | --- | --- | --- |
-| `scheduler.background` | medium | Run this app's timers and rules while you are not using it. |
+| `scheduler.background` | medium | Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns. |
 
 ### http
 
@@ -835,15 +863,15 @@ Read from or send to one web service. Each use names a single origin in its conf
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `origin` | string matching `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$` | required | The service's origin: https, host name and optional port, with no path, such as https://api.example.com. Requests never leave this origin and redirects to other origins are not followed. |
-| `auth` | `"none" \| "host"` | `"none"` | host means the host attaches credentials the user or their organization connected for this origin. The definition never contains credentials. |
+| `origin` | string matching `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$` | required | The service's origin: https, host name and optional port, with no path, such as https://api.example.com. Just before sending, the host checks that the address it built has this origin, and redirects are never followed. |
+| `auth` | `"none" \| "host"` | `"none"` | host means the host attaches credentials that the owner of the app instance, or their organization, connected for this origin. Every call the app makes under the grant carries them, whoever is using the app. The definition never contains credentials. |
 
 **Operations**
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `get` | `{ path?: string matching `^/`, query?: map of string, headers?: map of string }` | `HttpResponse` | `http.read` | read | Fetch a resource from the service without changing anything. |
-| `send` | `{ method?: "POST" \| "PUT" \| "PATCH" \| "DELETE", path?: string matching `^/`, query?: map of string, headers?: map of string, body?: any, encoding?: "json" \| "form" \| "text" }` | `HttpResponse` | `http.send` | external | Send data to the service, such as submitting a form or creating an item there. |
+| `get` | `{ path?: string matching `^/`, query?: map of string, headers?: map of string }` | `HttpResponse` | `http.read` | read | Fetch a resource from the service without changing anything. A redirect is not followed: a 3xx response is returned as it is, and where the platform cannot return it the call fails with capability.failed. |
+| `send` | `{ method?: "POST" \| "PUT" \| "PATCH" \| "DELETE", path?: string matching `^/`, query?: map of string, headers?: map of string, body?: any, encoding?: "json" \| "form" \| "text" }` | `HttpResponse` | `http.send` | external | Send data to the service, such as submitting a form or creating an item there. A redirect is not followed: a 3xx response is returned as it is, and where the platform cannot return it the call fails with capability.failed. |
 
 **Scopes**
 
@@ -856,36 +884,36 @@ Read from or send to one web service. Each use names a single origin in its conf
 
 Work with the user's own files: ask them to choose files, read what they chose, and save new files where they decide.
 
-**Traits:** `offline`
+**Traits:** `offline`, `personal`
 
 **Operations**
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `pick` | `{ accept?: FileKind[], multiple?: boolean }` | `FileRef[]` | `files.pick` | read, interactive | Ask the user to choose one or more files. Returns an empty list if they cancel. |
-| `read` | `{ file: FileRef, as?: "text" \| "json" \| "records" \| "base64" }` | `any` | `files.read` | read | Read the contents of a file the user chose or the app saved. |
-| `save` | `{ name: string, content: any, as?: "text" \| "json" \| "records" \| "base64", mediaType?: string }` | `FileRef?` | `files.save` | write | Save a new file to a place the user chooses. Returns null if they cancel. |
+| `pick` | `{ accept?: FileKind[], multiple?: boolean }` | `FileRef[]` | `files.pick` | read, interactive | Ask the person the app is acting for to choose one or more files, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Returns an empty list if they cancel. |
+| `read` | `{ file: FileRef, as?: "text" \| "json" \| "records" \| "base64" }` | `any` | `files.read` | read | Read the contents of a file whose reference the host issued to this app instance: by pick, by save, by a capture, or for a file an agent handed to the host. Any other reference fails with capability.failed, as if the file were not available. |
+| `save` | `{ name: string, content: any, as?: "text" \| "json" \| "records" \| "base64", mediaType?: string }` | `FileRef?` | `files.save` | write, interactive | Ask the person the app is acting for to choose a place, on a surface of theirs that is open, and save a new file there; with no such surface, the call fails with capability.unavailable. Returns a reference to the saved file, or null if they cancel. |
 
 **Scopes**
 
 | Scope | Sensitivity | Shown to approvers |
 | --- | --- | --- |
 | `files.pick` | low | Ask you to choose files for this app. |
-| `files.read` | medium | Read the contents of files you choose. |
+| `files.read` | medium | Read the contents of files given to this app: files you choose, photos and recordings you take, files it saved, and files that other people using it shared with you. |
 | `files.save` | medium | Save files to a place you choose. |
 
 ### media
 
 Capture a photo or a short audio clip with the device, with the user taking the photo or making the recording themselves.
 
-**Traits:** `offline`
+**Traits:** `offline`, `personal`
 
 **Operations**
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `capturePhoto` | `{ facing?: "any" \| "front" \| "back" }` | `FileRef?` | `media.camera` | read, interactive | Open the camera for the user to take one photo. Returns null if they cancel. |
-| `captureAudio` | `{ maxDuration?: duration }` | `FileRef?` | `media.microphone` | read, interactive | Let the user record one audio clip. Returns null if they cancel. |
+| `capturePhoto` | `{ facing?: "any" \| "front" \| "back" }` | `FileRef?` | `media.camera` | read, interactive | Open the camera for the person the app is acting for to take one photo, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Returns null if they cancel. |
+| `captureAudio` | `{ maxDuration?: duration }` | `FileRef?` | `media.microphone` | read, interactive | Let the person the app is acting for record one audio clip, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Returns null if they cancel. |
 
 **Scopes**
 
@@ -897,6 +925,8 @@ Capture a photo or a short audio clip with the device, with the user taking the 
 ### location
 
 Find where the device is right now, once per request. A grant can be limited to approximate positions with a where condition on precision.
+
+**Traits:** `personal`
 
 **Operations**
 
@@ -920,9 +950,9 @@ Look up people and their roles: who the current user is, who their manager is, w
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `me` | `{}` | `Principal` | `directory.self` | read | Get the current user as the directory knows them. |
+| `me` | `{}` | `Principal` | `directory.self` | read | Get the current user as the directory knows them: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person. |
 | `get` | `{ id: string }` | `Principal?` | `directory.read` | read | Get a principal by id. Returns null if there is none. |
-| `manager` | `{ of?: string }` | `Principal?` | `directory.read` | read | Get the manager of a principal, or of the current user when of is absent. Returns null if they have none. |
+| `manager` | `{ of?: string }` | `Principal?` | `directory.read` | read | Get the manager of a principal, or, when of is absent, of the current user: the person the acting principal is or acts for, never an agent or the app. Returns null if they have none; without of, fails with capability.failed when the acting principal has no person. |
 | `members` | `{ role: string }` | `Principal[]` | `directory.read` | read | List the principals that hold a role. |
 | `find` | `{ text: non-empty string, limit?: integer 1..100 }` | `Principal[]` | `directory.read` | read | Find people whose name matches some text, for choosing an assignee or approver. |
 
@@ -947,17 +977,21 @@ Read and change a collection of records kept somewhere else, such as tickets in 
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `list` | `{ filter?: RecordCondition[], sort?: SortKey[], limit?: integer 1..500, cursor?: string? }` | `RecordPage` | `records.read` | read | List records that pass every condition, in the requested order, one page at a time. |
+| `list` | `{ filter?: RecordCondition[], sort?: SortKey[], limit?: integer 1..500, cursor?: string? }` | `RecordPage` | `records.read` | read, paged | List records that pass every condition, in the requested order, one page at a time. A record that exists throughout the paging and keeps its sort values is listed exactly once. |
 | `get` | `{ id: string }` | `Record?` | `records.read` | read | Get one record by id. Returns null if there is none. |
+| `count` | `{ filter?: RecordCondition[] }` | `RecordCount` | `records.read` | read | Count the records that pass every condition. |
+| `aggregate` | `{ filter?: RecordCondition[], groupBy?: string[], measures: map of RecordMeasure, limit?: integer 1..1000 }` | `RecordAggregate` | `records.read` | read | Group the records that pass every condition and compute measures for each group. Groups come in ascending order of their keys, in the order list sorts by, and truncated says when more groups existed than limit. |
 | `create` | `{ fields: object }` | `Record` | `records.write` | write | Add a new record. The provider assigns its id. |
 | `update` | `{ id: string, fields: object }` | `Record` | `records.write` | write | Change some fields of a record. Fields not given are left unchanged. |
 | `delete` | `{ id: string }` | `boolean` | `records.delete` | write | Remove a record. Returns false if there was none. |
+
+**Paging:** `list` takes the cursor of the following page in `cursor`, returns it in `next` (`null` on the last page), and returns the page's list in `items`.
 
 **Events**
 
 | Event | Payload | Scope | Description |
 | --- | --- | --- | --- |
-| `changed` | `{ id: string, change: "created" \| "updated" \| "deleted", record?: Record? }` | `records.read` | A record in the collection was added, changed or removed, by this app or anyone else. |
+| `changed` | `{ id: string, change: "created" \| "updated" \| "deleted", record?: Record? }` | `records.read` | A record in the collection was added, changed or removed, by this app or anyone else. It is delivered after the write that caused it. |
 
 **Scopes**
 
@@ -971,11 +1005,13 @@ Read and change a collection of records kept somewhere else, such as tickets in 
 
 Hand text, a link or files to the device's share mechanism, so the user picks where they go.
 
+**Traits:** `personal`
+
 **Operations**
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `send` | `{ title?: string, text?: string, url?: string, files?: FileRef[] }` | `boolean` | `share.send` | external | Open the share mechanism with the given content. Give at least one of text, url or files. Returns false if the user cancelled, when the platform can tell. |
+| `send` | `{ title?: string, text?: string, url?: string, files?: FileRef[] }` | `boolean` | `share.send` | external, interactive | Open the share mechanism with the given content for the person the app is acting for, on a surface of theirs that is open; with none, the call fails with capability.unavailable. Give at least one of text, url or files. Returns false if the person cancelled, when the platform can tell. |
 
 **Scopes**
 
@@ -986,6 +1022,8 @@ Hand text, a link or files to the device's share mechanism, so the user picks wh
 ### clipboard
 
 Copy text to the clipboard, and, with a separate and more sensitive permission, read what is on it.
+
+**Traits:** `personal`
 
 **Operations**
 
