@@ -21,9 +21,31 @@ A definition describes what an app does, never how a platform draws or runs it:
 | `examples/` | Example definitions. |
 | `packages/` | TypeScript reference implementation. |
 
+The specification also has chapters on [expressions](spec/0.1/expressions.md) and [validation](spec/0.1/validation.md).
+
+## Reference implementation
+
+| Package | Does |
+| --- | --- |
+| [`expr`](packages/expr) | Parses and evaluates the expression language under a cost budget. |
+| [`schema`](packages/schema) | Validates documents against the JSON Schemas. |
+| [`core`](packages/core) | Links a definition to its catalogs, runs the semantic checks, computes digests, applies patches and history. |
+| [`grants`](packages/grants) | Issues, narrows, delegates and revokes permissions, authorizes every use, and keeps the audit log. |
+| [`sandbox`](packages/sandbox) | Runs code modules in an isolated engine with time, memory and stack limits. |
+| [`runtime`](packages/runtime) | Loads and runs a definition: state, actions, rules, flows, parts and one gate for every outside effect. |
+| [`inspect`](packages/inspect) | Explains a definition and a change to it in plain language, and builds the manifest agents read. |
+
+The packages need Node 22.18 or later and run TypeScript sources directly.
+
+```sh
+npm install
+npm test
+npm run typecheck
+```
+
 ## Status
 
-Working draft of version 0.1. Everything may change.
+Working draft of version 0.1. Everything may change. The reference implementation can check, explain and run definitions as a library. It does not yet include a screen renderer, a command-line tool, providers for the core capabilities, or an adapter that serves an app to agents. [`examples/FRICTION.md`](examples/FRICTION.md) lists what the example apps found missing or awkward in 0.1.
 
 ## License
 
