@@ -1,7 +1,11 @@
 /** Node-only helpers: loading registries from the filesystem. */
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MemoryRegistry } from './registry.ts';
+
+/** The directory that holds the core catalog and the default design system shipped with this implementation. */
+export const CORE_CATALOG_DIRECTORY: string = fileURLToPath(new URL('../../../catalogs/core/', import.meta.url));
 
 export interface LoadOptions {
   /** Called for each file that cannot be read, parsed or added. Without it, such files are skipped silently. */
@@ -37,6 +41,34 @@ export async function loadRegistryFromDirectory(dir: string, options: LoadOption
       if (!registry.tryAdd(doc)) options.onError?.(file, new TypeError('not a catalog, definition or design system with an id and a semantic version'));
     } catch (error) {
       options.onError?.(file, error);
+    }
+  }
+  return registry;
+}
+
+/**
+ * Loads several directories into one registry, in the order given, so a
+ * document in a later directory replaces one with the same id and version
+ * from an earlier directory. A directory that cannot be read is reported
+ * through `onError` and skipped.
+ */
+export async function loadRegistryFromDirectories(dirs: readonly string[], options: LoadOptions = {}): Promise<MemoryRegistry> {
+  const registry = new MemoryRegistry();
+  for (const dir of dirs) {
+    const files: string[] = [];
+    try {
+      await collect(dir, files, 0);
+    } catch (error) {
+      options.onError?.(dir, error);
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const doc: unknown = JSON.parse(await readFile(file, 'utf8'));
+        if (!registry.tryAdd(doc)) options.onError?.(file, new TypeError('not a catalog, definition or design system with an id and a semantic version'));
+      } catch (error) {
+        options.onError?.(file, error);
+      }
     }
   }
   return registry;
