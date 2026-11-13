@@ -31,9 +31,10 @@ Reference a contract from a definition through a catalog alias, for example `cor
 | [`badge`](#badge) | control | Mark something with a short status or count, such as New, Overdue or 3. |
 | [`stat`](#stat) | control | Show one key figure with its name and, optionally, which way it is moving. |
 | [`progress`](#progress) | control | Show progress toward a numeric target, or that work is under way when the amount is unknown. |
+| [`alert`](#alert) | control | Tell a person something important in place: that an action failed, that something needs attention, or that something worked. |
 | [`textInput`](#textinput) | control | Let a person enter text: a name, an email address, a note or a longer description. |
 | [`numberInput`](#numberinput) | control | Let a person enter a number, such as an amount of money, a quantity or a percentage. |
-| [`dateInput`](#dateinput) | control | Let a person choose a calendar date, such as a due date or a birthday. |
+| [`dateInput`](#dateinput) | control | Let a person choose a calendar date, a date and time, or a time of day, such as a due date, an appointment or an alarm. |
 | [`toggle`](#toggle) | control | Let a person turn one setting on or off. |
 | [`choice`](#choice) | control | Let a person pick exactly one option from a list. |
 | [`multiChoice`](#multichoice) | control | Let a person pick any number of options from a list, such as tags or days of the week. |
@@ -45,7 +46,6 @@ Reference a contract from a definition through a catalog alias, for example `cor
 | [`list`](#list) | control | Show a collection of items one after another, each drawn by the item template, and let a person pick one. |
 | [`table`](#table) | control | Show records as rows with named columns so people can compare, sort, select and page through them. |
 | [`chart`](#chart) | control | Show how numbers compare or change, drawn from a list of records. |
-| [`map`](#map) | control | Show records as markers on a map, such as stores, deliveries or sightings, and let a person pick one. |
 | [`canvas`](#canvas) | control | A drawing surface for casual games and custom visuals. |
 | [`notify`](#notify) | capability | Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval. |
 | [`scheduler`](#scheduler) | capability | Let the app keep time while nobody has it open. |
@@ -60,7 +60,7 @@ Reference a contract from a definition through a catalog alias, for example `cor
 
 ## Shared types
 
-Named types defined under `types` in the catalog and referenced by the contracts below. A field marked optional may be absent.
+Named types defined under `types` in the catalog and referenced by the contracts below. Fields marked ? may be absent. A definition refers to them through its alias for this catalog, for example `core:FileRef`.
 
 | Type | Description |
 | --- | --- |
@@ -69,23 +69,23 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `Tone` | The meaning a status carries. Hosts present each tone consistently so people learn to recognize it. Values: `neutral`, `info`, `success`, `warning`, `danger`. |
 | `NumberFormat` | How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions, so 0.25 reads as 25%. Values: `plain`, `currency`, `percent`. |
 | `SortKey` | One field to order by and the direction to order it in. Fields: `field`, `direction`. |
-| `ChoiceOption` | One option a person can pick. Fields: `value`, `label`, `description` (optional). |
-| `Trend` | Which way a figure is moving and whether that is good news. Fields: `direction`, `label` (optional), `sentiment` (optional). |
-| `TableColumn` | One column of a table: which field of each item it shows and how to read it. Fields: `field`, `label`, `format` (optional), `currency` (optional), `sortable` (optional). |
-| `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color` (optional). |
-| `Shape` | One element of a canvas scene. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width. Shapes are drawn in list order, so later shapes appear on top. Fields: `kind`, `id` (optional), `x` (optional), `y` (optional), `width` (optional), `height` (optional), `x2` (optional), `y2` (optional), `r` (optional), `fill` (optional), `stroke` (optional), `strokeWidth` (optional), `text` (optional), `size` (optional), `align` (optional), `source` (optional), `rotation` (optional), `opacity` (optional). |
+| `ChoiceOption` | One option a person can pick. Fields: `value`, `label`, `description`?. |
+| `Trend` | Which way a figure is moving and whether that is good news. Fields: `direction`, `label`?, `sentiment`?. |
+| `TableColumn` | One column of a table: which field of each item it shows and how to read it. Fields: `field`, `label`, `format`?, `currency`?, `sortable`?. |
+| `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?. |
+| `Shape` | One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width. Shapes are drawn in list order, so later shapes appear on top. Variants by `kind`: `rect` (`id`?, `x`, `y`, `width`, `height`, `fill`?, `stroke`?, `strokeWidth`?, `rotation`?, `opacity`?); `circle` (`id`?, `x`, `y`, `r`, `fill`?, `stroke`?, `strokeWidth`?, `opacity`?); `line` (`id`?, `x`, `y`, `x2`, `y2`, `stroke`?, `strokeWidth`?, `opacity`?); `text` (`id`?, `x`, `y`, `text`, `size`?, `align`?, `fill`?, `rotation`?, `opacity`?); `image` (`id`?, `x`, `y`, `width`, `height`, `source`, `rotation`?, `opacity`?). Fields marked ? are optional. |
 | `FileKind` | A broad kind of file, used to say what may be chosen. Hosts map each kind to concrete formats. Values: `image`, `video`, `audio`, `document`, `spreadsheet`, `text`, `any`. |
-| `FileRef` | A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host. Fields: `id`, `name`, `mediaType`, `size` (optional), `uri` (optional). |
-| `GeoPoint` | A position on Earth in WGS 84 coordinates. Fields: `latitude`, `longitude`, `accuracy` (optional). |
-| `Principal` | A person, agent or app known to the directory. Fields: `id`, `kind`, `name`, `roles`. |
+| `FileRef` | A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host. Fields: `id`, `name`, `mediaType`, `size`?, `uri`?. |
+| `GeoPoint` | A position on Earth in WGS 84 coordinates. Fields: `latitude`, `longitude`, `accuracy`?. |
+| `Principal` | A person, agent or app, with the same fields as the user value that expressions see. Fields: `id`, `kind`, `name`, `roles`, `onBehalfOf`. |
 | `Record` | One record in a collection: an object with a stable id and any other fields the collection defines. Fields: `id`. |
 | `RecordCondition` | One test a record must pass to be listed. Conditions in a list must all pass. Fields: `field`, `op`, `value`. |
-| `RecordPage` | One page of records from a list operation. Fields: `items`, `next` (optional), `total` (optional). |
-| `HttpResponse` | The answer a web service gave. Fields: `status`, `headers`, `body` (optional). |
+| `RecordPage` | One page of records from a list operation. Fields: `items`, `next`?, `total`?. |
+| `HttpResponse` | The answer a web service gave. Fields: `status`, `headers`, `body`?. |
 
 ## Controls
 
-Every control also accepts the common props `variant` (a design system variant name), `hidden` and `disabled`, which are not repeated below. Input controls expose their value as the bindable prop `value` and raise `change` with `{ value }`.
+Every control also accepts the common props `variant` (a design system variant name), `hidden` and `disabled`, which are not repeated below. Input controls expose their value as the bindable prop `value` and raise `change` with `{ value }`. Props marked (remote) can make the host fetch from the network: a remote address in them needs an `http` grant for its origin, while file references returned by a capability need none.
 
 ### stack
 
@@ -98,13 +98,12 @@ Arrange parts one after another, down the view or across it. The basic layout co
 | `direction` | `"vertical" \| "horizontal"` | `"vertical"` | vertical places children one below another; horizontal places them side by side. A horizontal stack that does not fit may wrap. |
 | `gap` | `Spacing` | `"medium"` | Space between children. |
 | `align` | `"start" \| "center" \| "end" \| "stretch"` | `"stretch"` | How children line up across the stacking direction. stretch makes each child as wide (or tall) as the stack. |
-| `label` | `string` | optional | Optional name for the arrangement, announced to assistive technology. Leave it out when the stack is only visual arrangement. |
 
 **Children:** many.
 
 **Surfaces:** visual full: Children are shown in order along the direction. voice full: Children are presented in order; direction and gap have no spoken form.
 
-**Accessibility:** role `group`, name from `label`.
+**Accessibility:** role `generic`, name from content or none.
 
 ### grid
 
@@ -116,13 +115,12 @@ Arrange parts in equal columns, filling row by row. Use for dashboards and galle
 | --- | --- | --- | --- |
 | `columns` | `integer 1..6` | `2` | How many columns the layout intends when there is room. The host reduces the count when space is short. |
 | `gap` | `Spacing` | `"medium"` | Space between cells. |
-| `label` | `string` | optional | Optional name for the arrangement, announced to assistive technology. |
 
 **Children:** many.
 
 **Surfaces:** visual full: Responsive collapse to fewer columns is up to the host. voice degraded: Children are presented in reading order, row by row; the column structure is not spoken.
 
-**Accessibility:** role `group`, name from `label`.
+**Accessibility:** role `generic`, name from content or none.
 
 ### group
 
@@ -140,7 +138,7 @@ A titled section that gathers related parts, such as the fields of an address or
 
 **Surfaces:** visual full: Presented as a distinct section with its title. voice full: The title is spoken before the contents.
 
-**Accessibility:** role `group`, name from `title`.
+**Accessibility:** role `group` (the host may use `region` for another presentation), name from `title`.
 
 ### tabs
 
@@ -187,7 +185,7 @@ Ask for a person's attention or a short decision on top of the current view, wit
 
 **Surfaces:** visual full: Shown above the view; the rest of the view is unavailable until it closes. voice degraded: Spoken as a prompt: the title, then the contents, then the available actions.
 
-**Accessibility:** role `dialog`, name from `title`. Keyboard: Escape: Dismisses the dialog when it is dismissible; Tab: Moves focus among the dialog's contents without leaving it.
+**Accessibility:** role `dialog` (the host may use `alertdialog` for another presentation), name from `title`. Keyboard: Escape: Dismisses the dialog when it is dismissible; Tab: Moves focus among the dialog's contents without leaving it.
 
 ### divider
 
@@ -220,7 +218,7 @@ Show a piece of text, such as a sentence, a value or a note.
 
 **Surfaces:** visual full: Style is realized by the design system. voice full: The text is spoken; captions may be skipped in brief replies.
 
-**Accessibility:** role `paragraph`, name from `value`.
+**Accessibility:** role `paragraph`, name from content or none.
 
 ### heading
 
@@ -237,7 +235,7 @@ Title a view or a section of one, so people can scan and navigate by headings.
 
 **Surfaces:** visual full: Size follows the level through the design system. voice full: Spoken as the start of a section.
 
-**Accessibility:** role `heading`, name from `value`.
+**Accessibility:** role `heading`, name from content or none.
 
 ### image
 
@@ -247,8 +245,8 @@ Show a picture, such as a photo, an illustration or a picked image file.
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | `string` | required | Address of the image, or the uri of a FileRef. |
-| `alt` | `string` | required | What the image shows, for people who cannot see it. Use an empty string only for purely decorative images. |
+| `source` (remote) | `string` | required | Where the image comes from: the uri of a file reference returned by a capability, which needs no grant, or a remote address, which the host loads only when the app holds an http grant for that origin. A refused image shows its alt text. |
+| `alt` | `string` | required | What the image shows, for people who cannot see it. Use an empty string only for a purely decorative image, which the host then hides from assistive technology. |
 | `fit` | `"contain" \| "cover"` | `"contain"` | contain shows the whole image; cover fills the space and may crop the edges. |
 | `size` | `"small" \| "medium" \| "large" \| "fill"` | `"fill"` | How much room the image takes: small for thumbnails and avatars, fill to use the available width. |
 
@@ -256,7 +254,7 @@ Show a picture, such as a photo, an illustration or a picked image file.
 
 **Surfaces:** visual full: Loaded and scaled by the host. voice degraded: The alt text is spoken in place of the image.
 
-**Accessibility:** role `img`, name from `alt`.
+**Accessibility:** role `img` (the host may use `none` for another presentation), name from `alt`.
 
 ### icon
 
@@ -267,13 +265,13 @@ Show a small symbol named by meaning, such as add, delete, warning or search. Ho
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `name` | string matching `^[a-z][a-zA-Z0-9]*$` | required | Meaning of the symbol in camelCase. Names every host should know: add, remove, edit, delete, close, check, search, filter, sort, menu, more, back, forward, up, down, home, settings, user, users, calendar, clock, location, camera, image, file, attach, download, upload, share, copy, link, mail, phone, chat, notification, star, heart, info, help, warning, error, success, lock, play, pause, stop, refresh. Unknown names show a neutral placeholder. |
-| `label` | `string` | optional | What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing. |
+| `label` | `string` | optional | What the symbol means in this place, for people who cannot see it. Leave it out when nearby text already says the same thing; the icon is then hidden from assistive technology. |
 
 **Children:** none.
 
 **Surfaces:** visual full: Drawn from the host's symbol set. voice degraded: The label is spoken; icons without a label are skipped.
 
-**Accessibility:** role `img`, name from `label`.
+**Accessibility:** role `img` (the host may use `none` for another presentation), name from `label`.
 
 ### badge
 
@@ -301,7 +299,7 @@ Show one key figure with its name and, optionally, which way it is moving. The b
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `label` | `string` | required | What the figure measures. |
-| `value` | `any` | required | The figure: a number, formatted according to format, or text that is already formatted. |
+| `value` | `number \| string` | required | The figure: a number, formatted according to format, or text that is already formatted. |
 | `format` | `NumberFormat` | `"plain"` | How a numeric value is read. |
 | `currency` | string matching `^[A-Z]{3}$` | optional | ISO 4217 currency code when format is currency. Defaults to the user's currency. |
 | `trend` | `Trend` | optional | Optional direction of change and whether it is good news. |
@@ -329,6 +327,31 @@ Show progress toward a numeric target, or that work is under way when the amount
 **Surfaces:** visual full: Shown as a measure filled toward the target. voice degraded: Spoken as a percentage.
 
 **Accessibility:** role `progressbar`, name from `label`.
+
+### alert
+
+Tell a person something important in place: that an action failed, that something needs attention, or that something worked. More prominent than a badge, and shown in the flow of the view rather than on top of it.
+
+**Props**
+
+| Name | Type | Default | Description |
+| --- | --- | --- | --- |
+| `title` | `string` | required | Short summary of what happened; the accessible name. |
+| `message` | `string` | optional | Optional detail, such as what to do next. |
+| `tone` | `Tone` | `"info"` | What the alert means. warning and danger are announced to assistive technology at once; other tones wait for a pause. |
+| `dismissible` | `boolean` | `false` | Whether the person may dismiss it. The alert does not hide itself: handle dismiss, usually by changing the state its node's when reads. |
+
+**Events**
+
+| Event | Payload | Description |
+| --- | --- | --- |
+| `dismiss` | `{}` | The person dismissed the alert. |
+
+**Children:** none.
+
+**Surfaces:** visual full: Shown inline with the tone's color and a matching symbol, so the tone never depends on color alone. voice full: Spoken when it appears, title first; dismissed by saying so when dismissible.
+
+**Accessibility:** role `status` (the host may use `alert` for another presentation), name from `title`.
 
 ### textInput
 
@@ -388,35 +411,36 @@ Let a person enter a number, such as an amount of money, a quantity or a percent
 
 **Surfaces:** visual full: Shown as a numeric field formatted for the user's locale. voice full: Spoken numbers are accepted and read back in the declared format.
 
-**Accessibility:** role `spinbutton`, name from `label`. Keyboard: ArrowUp: Increases the value by one step; ArrowDown: Decreases the value by one step.
+**Accessibility:** role `spinbutton` (the host may use `textbox` for another presentation), name from `label`. Keyboard: ArrowUp: Increases the value by one step; ArrowDown: Decreases the value by one step.
 
 ### dateInput
 
-Let a person choose a calendar date, such as a due date or a birthday.
+Let a person choose a calendar date, a date and time, or a time of day, such as a due date, an appointment or an alarm.
 
 **Props**
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `value` (bindable) | `date?` | optional | The chosen date. Bind it to keep the choice. |
+| `value` (bindable) | `string?` | optional | The chosen value as an ISO 8601 string in the form mode sets: a calendar date such as 2026-03-01, a UTC timestamp such as 2026-03-01T09:30:00Z, or a time of day such as 09:30. Bind it to keep the choice. |
+| `mode` | `"date" \| "datetime" \| "time"` | `"date"` | date for a calendar day; datetime for a moment, shown in the user's time zone and stored in UTC; time for a time of day with no date. |
 | `label` | `string` | required | What the date is for; the accessible name and visible caption. |
 | `hint` | `string` | optional | Optional guidance shown with the input. |
-| `min` | `date` | optional | Earliest allowed date. |
-| `max` | `date` | optional | Latest allowed date. |
-| `required` | `boolean` | `false` | Whether a date must be chosen before an enclosing form can submit. |
+| `min` | `string` | optional | Earliest allowed value, in the same form as value. |
+| `max` | `string` | optional | Latest allowed value, in the same form as value. |
+| `required` | `boolean` | `false` | Whether a value must be chosen before an enclosing form can submit. |
 | `error` | `string?` | optional | A problem with the current value, in plain language. When present the input is shown as invalid. |
 
 **Events**
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `change` | `{ value: date? }` | The person chose a different date. |
+| `change` | `{ value: string? }` | The person chose a different value. |
 
 **Children:** none.
 
-**Surfaces:** visual full: The host chooses between typing and a calendar picker. voice full: Spoken dates, including relative ones such as next Friday, are resolved by the host and read back.
+**Surfaces:** visual full: The host chooses between typing and a calendar or clock picker. voice full: Spoken dates and times, including relative ones such as next Friday at 3, are resolved by the host and read back.
 
-**Accessibility:** role `textbox`, name from `label`. Keyboard: Escape: Closes an open calendar picker without changing the value.
+**Accessibility:** role `textbox` (the host may use `combobox` or `group` for another presentation), name from `label`. Keyboard: Escape: Closes an open calendar picker without changing the value.
 
 ### toggle
 
@@ -439,7 +463,7 @@ Let a person turn one setting on or off.
 
 **Surfaces:** visual full: Shown as a switch or checkbox, at the host's choice. voice full: Set by saying on or off; the new state is read back.
 
-**Accessibility:** role `switch`, name from `label`. Keyboard: Space: Turns the setting on or off.
+**Accessibility:** role `switch` (the host may use `checkbox` for another presentation), name from `label`. Keyboard: Space: Turns the setting on or off.
 
 ### choice
 
@@ -466,7 +490,7 @@ Let a person pick exactly one option from a list. The host decides whether to sh
 
 **Surfaces:** visual full: Shown as radio buttons, a drop-down or a segmented control, depending on the number of options and space. voice full: The options are read and the person says one.
 
-**Accessibility:** role `listbox`, name from `label`. Keyboard: ArrowDown: Moves to the next option; ArrowUp: Moves to the previous option; Enter: Picks the focused option.
+**Accessibility:** role `listbox` (the host may use `radiogroup` or `combobox` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next option; ArrowUp: Moves to the previous option; Enter: Picks the focused option.
 
 ### multiChoice
 
@@ -493,7 +517,7 @@ Let a person pick any number of options from a list, such as tags or days of the
 
 **Surfaces:** visual full: Shown as checkboxes, chips or a multi-select list, at the host's choice. voice degraded: Long lists are read in short runs; options are added or removed one at a time by name.
 
-**Accessibility:** role `listbox`, name from `label`. Keyboard: ArrowDown: Moves to the next option; ArrowUp: Moves to the previous option; Space: Picks or unpicks the focused option.
+**Accessibility:** role `listbox` (the host may use `group` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next option; ArrowUp: Moves to the previous option; Space: Picks or unpicks the focused option.
 
 ### slider
 
@@ -561,7 +585,12 @@ Gather related inputs into one unit that is submitted together, and report wheth
 | `label` | `string` | optional | Optional name of the form, announced to assistive technology. |
 | `submitLabel` | `string` | optional | Wording of the submit action the host provides, such as Save or Send. When absent the host uses its own wording. |
 | `cancelLabel` | `string` | optional | When present, the host also offers a cancel action with this wording, which raises cancel. |
-| `valid` (bindable) | `boolean` | `true` | Whether every input inside currently meets its constraints (required, min, max, maxLength, kind, and no error). The host writes it; bind it to state to react to validity. Values set by the app are ignored. |
+
+**Outputs** (read-only; receive one by naming it in `bind`)
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `valid` | `boolean` | Whether every input inside currently meets its constraints (required, min, max, maxLength, kind, and no error). Bind it to state to enable or explain actions based on validity. |
 
 **Events**
 
@@ -612,7 +641,7 @@ Take a person somewhere: another view of this app, or a web address outside it. 
 | `label` | `string` | required | Where the link goes, in words. |
 | `view` | `string` | optional | Name of a view in this app to open. |
 | `input` | `any` | optional | Values passed to the view as its input. |
-| `url` | `string` | optional | Absolute address outside the app. The host shows where it leads before leaving. |
+| `url` | `string` | optional | Absolute address outside the app. A person must activate it; the host shows where it leads before leaving and does not fetch it beforehand. |
 
 **Children:** none.
 
@@ -622,13 +651,13 @@ Take a person somewhere: another view of this app, or a web address outside it. 
 
 ### list
 
-Show a collection of items one after another, each drawn by the item template, and let a person pick one. Use for feeds, inboxes and simple records.
+Show a collection of items one after another, each drawn by the item template, and let a person pick one. Use for feeds, inboxes and simple records. Pass the items as a prop; repeating the node itself with each would make several lists.
 
 **Props**
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `items` | `any[]` | optional | The items to show, in order. May be left out when the node repeats its template with each instead. |
+| `items` | `any[]` | required | The items to show, in order, each drawn with the item template. |
 | `itemKey` | `string` | `"id"` | Name of the field that identifies each item, so the host can keep track of items as the list changes. |
 | `label` | `string` | optional | Optional name of the list, announced to assistive technology. |
 | `empty` | `string` | optional | What to show when there are no items, such as No deposits yet. When absent the host shows its own empty state. |
@@ -641,15 +670,15 @@ Show a collection of items one after another, each drawn by the item template, a
 
 **Slots**
 
-| Slot | Scope | Description |
-| --- | --- | --- |
-| `item` | `item: any, index: integer` | Template drawn once per item. |
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `item` | yes | `item: any, index: integer` | Template drawn once per item. |
 
 **Children:** none.
 
 **Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number.
 
-**Accessibility:** role `list`, name from `label`. Keyboard: ArrowDown: Moves to the next item; ArrowUp: Moves to the previous item; Enter: Picks the focused item.
+**Accessibility:** role `list` (the host may use `listbox` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next item; ArrowUp: Moves to the previous item; Enter: Picks the focused item.
 
 ### table
 
@@ -682,15 +711,15 @@ Show records as rows with named columns so people can compare, sort, select and 
 
 **Slots**
 
-| Slot | Scope | Description |
-| --- | --- | --- |
-| `cell` | `item: any, index: integer, column: TableColumn, value: any` | Template for cells in columns whose format is custom, such as a status badge or a row action button. |
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `cell` | no | `item: any, index: integer, column: TableColumn, value: any` | Template for cells in columns whose format is custom, such as a status badge or a row action button. Needed only when some column is custom. |
 
 **Children:** none.
 
 **Surfaces:** visual full: On narrow screens the host may show each row as a stacked card. voice degraded: Read row by row using column labels; sorting and paging are offered on request.
 
-**Accessibility:** role `table`, name from `label`. Keyboard: ArrowDown: Moves to the next row; ArrowUp: Moves to the previous row; Enter: Picks the focused row, or sorts by the focused column heading; Space: Toggles the focused row when selection is multiple.
+**Accessibility:** role `table` (the host may use `grid` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next row; ArrowUp: Moves to the previous row; Enter: Picks the focused row, or sorts by the focused column heading; Space: Toggles the focused row when selection is multiple.
 
 ### chart
 
@@ -719,35 +748,7 @@ Show how numbers compare or change, drawn from a list of records. Say which fiel
 
 **Surfaces:** visual full: Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart. voice degraded: Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction.
 
-**Accessibility:** role `figure`, name from `label`. Keyboard: ArrowRight: Moves to the next data point; ArrowLeft: Moves to the previous data point; Enter: Picks the focused data point.
-
-### map
-
-Show records as markers on a map, such as stores, deliveries or sightings, and let a person pick one.
-
-**Props**
-
-| Name | Type | Default | Description |
-| --- | --- | --- | --- |
-| `items` | `any[]` | required | The records to place on the map. |
-| `positionField` | `string` | `"position"` | Name of the field of each record that holds its GeoPoint. |
-| `titleField` | `string` | `"title"` | Name of the field of each record used as the marker's title. |
-| `itemKey` | `string` | `"id"` | Name of the field that identifies each record. |
-| `label` | `string` | required | What the map shows; the accessible name. |
-| `center` | `GeoPoint` | optional | Where to center the map. When absent the host fits all markers in view. |
-| `scale` | `"street" \| "city" \| "region" \| "country" \| "world"` | optional | How much area to show around the center. When absent the host fits all markers in view. |
-
-**Events**
-
-| Event | Payload | Description |
-| --- | --- | --- |
-| `select` | `{ item: any, index: integer }` | The person picked a marker. |
-
-**Children:** none.
-
-**Surfaces:** visual full: Map imagery comes from the host. A host without maps should show the markers as a list of titles. voice degraded: Markers are read as a list of titles, nearest first when the user's position is known to the host.
-
-**Accessibility:** role `region`, name from `label`. Keyboard: Tab: Moves between markers; Enter: Picks the focused marker; ArrowUp: Pans the map; the other arrow keys pan in their own directions; +: Zooms in; -: Zooms out.
+**Accessibility:** role `figure` (the host may use `img` for another presentation), name from `label`. Keyboard: ArrowRight: Moves to the next data point; ArrowLeft: Moves to the previous data point; Enter: Picks the focused data point.
 
 ### canvas
 
@@ -757,7 +758,7 @@ A drawing surface for casual games and custom visuals. The app describes what is
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `scene` | `Shape[]` | required | Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. |
+| `scene` (remote) | `Shape[]` | required | Everything drawn on the canvas, in drawing order. Normally an expression over state, so the drawing follows the app's state as rules and actions change it. Image shapes with a remote address load only when the app holds an http grant for that origin; file references returned by a capability need none. |
 | `label` | `string` | required | What the canvas is, such as Snake game board; the accessible name. |
 | `summary` | `string` | optional | A short description of what is currently on the canvas, for people who cannot see it, such as Score 12, snake heading left. |
 | `aspect` | `number 0.1..10` | `1` | Width divided by height. The host fits the canvas into the available space keeping this shape. |
@@ -775,11 +776,11 @@ A drawing surface for casual games and custom visuals. The app describes what is
 
 **Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act.
 
-**Accessibility:** role `application`, name from `label`. Keyboard: Tab: Moves focus out of the canvas; never delivered as a key event; Keys listed in keys: Delivered to the app as key events while the canvas has focus.
+**Accessibility:** role `application` (the host may use `img` for another presentation), name from `label`. Keyboard: Tab: Moves focus out of the canvas; never delivered as a key event. Keys named in the keys prop are delivered to the app as key events while the canvas has focus.
 
 ## Capabilities
 
-Inputs marked `?` are optional; the full field descriptions are in the JSON. Each operation names the scope a grant must include to call it and its effect: `read` (no outside change; usable as a state source), `write` (changes data the capability manages) or `external` (acts in the world).
+Inputs marked `?` are optional; the full field descriptions are in the JSON. Each operation names the scope a grant must include to call it and its effect: `read` (no outside change; usable as a state source), `write` (changes data the capability manages) or `external` (acts in the world). Operations marked interactive ask the person for something, need an active surface and cannot be a state source.
 
 ### notify
 
@@ -826,7 +827,9 @@ Let the app keep time while nobody has it open. Holding a grant on this capabili
 
 ### http
 
-Read from or send to one web service. Each use names a single origin in its config, so a grant always covers exactly one service.
+Read from or send to one web service. Each use names a single origin in its config, so a grant always covers exactly one service. A grant on http.read also lets the host show images and other remote content from that origin.
+
+**Traits:** `egress`
 
 **Config**
 
@@ -846,7 +849,7 @@ Read from or send to one web service. Each use names a single origin in its conf
 
 | Scope | Sensitivity | Shown to approvers |
 | --- | --- | --- |
-| `http.read` | high | Read data from the named web service, which can see that this app is asking. |
+| `http.read` | high | Read data from the named web service, and show images and other content from it in this app. The service can see each request. |
 | `http.send` | high | Send data from this app to the named web service. |
 
 ### files
@@ -859,7 +862,7 @@ Work with the user's own files: ask them to choose files, read what they chose, 
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `pick` | `{ accept?: FileKind[], multiple?: boolean }` | `FileRef[]` | `files.pick` | read | Ask the user to choose one or more files. Returns an empty list if they cancel. Prompts the user, so it is not suited to a state source. |
+| `pick` | `{ accept?: FileKind[], multiple?: boolean }` | `FileRef[]` | `files.pick` | read, interactive | Ask the user to choose one or more files. Returns an empty list if they cancel. |
 | `read` | `{ file: FileRef, as?: "text" \| "json" \| "records" \| "base64" }` | `any` | `files.read` | read | Read the contents of a file the user chose or the app saved. |
 | `save` | `{ name: string, content: any, as?: "text" \| "json" \| "records" \| "base64", mediaType?: string }` | `FileRef?` | `files.save` | write | Save a new file to a place the user chooses. Returns null if they cancel. |
 
@@ -881,8 +884,8 @@ Capture a photo or a short audio clip with the device, with the user taking the 
 
 | Operation | Input | Output | Scope | Effect | Description |
 | --- | --- | --- | --- | --- | --- |
-| `capturePhoto` | `{ facing?: "any" \| "front" \| "back" }` | `FileRef?` | `media.camera` | read | Open the camera for the user to take one photo. Returns null if they cancel. Prompts the user, so it is not suited to a state source. |
-| `captureAudio` | `{ maxDuration?: duration }` | `FileRef?` | `media.microphone` | read | Let the user record one audio clip. Returns null if they cancel. Prompts the user, so it is not suited to a state source. |
+| `capturePhoto` | `{ facing?: "any" \| "front" \| "back" }` | `FileRef?` | `media.camera` | read, interactive | Open the camera for the user to take one photo. Returns null if they cancel. |
+| `captureAudio` | `{ maxDuration?: duration }` | `FileRef?` | `media.microphone` | read, interactive | Let the user record one audio clip. Returns null if they cancel. |
 
 **Scopes**
 
@@ -1000,7 +1003,7 @@ Copy text to the clipboard, and, with a separate and more sensitive permission, 
 
 ## Default design system
 
-`default.oaddesign.json` (`org.openappdefinition.design.default`, version `0.1.0`). A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, and a color-blind-safe palette for chart series and canvas shapes.
+`default.oaddesign.json` (`org.openappdefinition.design.default`, version `0.1.0`). A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, a categorical palette for chart series and canvas shapes that stays distinguishable under common color vision deficiencies, and a dark mode with the same contrast guarantees.
 
 | Token group | Names |
 | --- | --- |
@@ -1010,7 +1013,11 @@ Copy text to the clipboard, and, with a separate and more sensitive permission, 
 | `radius` | `small`, `medium`, `large` |
 | `motion` | `quick`, `standard`, `slow` |
 
-The `space` names match the `Spacing` type, the status colors match the `Tone` type, and `category1` to `category8` are a color-blind-safe palette for chart series and canvas shapes. Text styles map to `text` styles (`body`, `caption`, `emphasis`), heading levels (`heading1` to `heading3`) and the `stat` value (`figure`).
+Mode `dark` overrides `color.surface`, `color.surfaceRaised`, `color.surfaceSunken`, `color.text`, `color.textMuted`, `color.border`, `color.outline`, `color.accent`, `color.onAccent`, `color.focus`, `color.neutral`, `color.info`, `color.success`, `color.warning`, `color.danger`, `color.category1`, `color.category2`, `color.category3`, `color.category4`, `color.category5`, `color.category6`, `color.category7`, `color.category8`.
+
+Colors are `#rrggbb`; `space`, `radius` and type `size` are density-independent units; type `lineHeight` is a multiple of `size`; `motion` is in milliseconds. Text, muted text, accent and every tone color reach at least 4.5:1 on every surface in both modes, `outline` at least 3:1, and `onAccent` at least 4.5:1 on `accent`. In light mode `category3`, `category4` and `category5` sit below 3:1 on the surface, so charts using them must keep labels or the table view visible.
+
+The `space` names match the `Spacing` type, the status colors match the `Tone` type, and `category1` to `category8` are the categorical palette for chart series and canvas shapes, assigned in order; neighbouring slots stay distinguishable under common color vision deficiencies in both modes. Text styles map to `text` styles (`body`, `caption`, `emphasis`), heading levels (`heading1` to `heading3`) and the `stat` value (`figure`).
 
 | Control | Variants |
 | --- | --- |
@@ -1020,4 +1027,5 @@ The `space` names match the `Spacing` type, the status colors match the `Tone` t
 | `group` | `card` sets `emphasis` to `"high"`; `plain` sets `emphasis` to `"low"` |
 | `text` | `caption` sets `style` to `"caption"`; `emphasis` sets `style` to `"emphasis"` |
 | `badge` | `info` sets `tone` to `"info"`; `success` sets `tone` to `"success"`; `warning` sets `tone` to `"warning"`; `danger` sets `tone` to `"danger"` |
+| `alert` | `error` sets `tone` to `"danger"`; `notice` sets `tone` to `"warning"`, `dismissible` to `true`; `confirmation` sets `tone` to `"success"`, `dismissible` to `true` |
 | `image` | `thumbnail` sets `size` to `"small"`, `fit` to `"cover"`; `hero` sets `size` to `"fill"`, `fit` to `"cover"` |

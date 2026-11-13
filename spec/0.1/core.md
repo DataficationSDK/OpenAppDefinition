@@ -103,7 +103,7 @@ A **type reference** is either a string shorthand or a JSON Schema object.
 - A name defined in this document's `types`: `Transaction`.
 - A type defined by a catalog, written `alias:TypeName` with an alias from `uses.catalogs`: `finance:Transaction`.
 - Suffix `[]` for a list and `?` for nullable, list first: `Transaction[]`, `string?`, `finance:Transaction[]?`. At most one of each is allowed; deeper nesting needs a named type.
-- A JSON Schema object (2020-12) restricted to: `type` (a JSON type name, or an array of them such as `["string", "null"]`), `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `oneOf`, `format` (`date`, `date-time`, `duration` or `uri`), `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `default`, `description`, `title` and `$ref`. A `$ref` is `#/types/Name` for a type in the same document or, in a definition, `alias:TypeName` for a catalog type. Members of `oneOf` SHOULD be objects told apart by a `const` property, so hosts and people can name the variants. Any other JSON Schema keyword is an error.
+- A JSON Schema object (2020-12) restricted to: `type` (a JSON type name, or an array of them such as `["string", "null"]`), `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `oneOf`, `format` (`date`, `date-time`, `duration` or `uri`), `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `default`, `description`, `title` and `$ref`. A `$ref` is `#/types/Name` for a type in the same document or, in a definition, `alias:TypeName` for a catalog type. Members of `oneOf` SHOULD be objects told apart by a `const` property, so hosts and people can name the variants. The one other accepted pattern is a nullable reference: a `$ref` beside `{ "type": "null" }`. Any other JSON Schema keyword is an error.
 
 `types` is an object of type name to JSON Schema object.
 
@@ -272,6 +272,7 @@ To **use an app**, a principal needs access to its actions. A person who install
 A network request made in order to present or run the app is an outside effect even when no step asked for it: loading an image, map tiles, a font or media named by a control prop, or prefetching a link. Such a request could carry app state to a third party inside its address.
 
 - A host MUST NOT make such a request unless the app holds a grant, on a capability whose contract declares the `egress` trait, whose configured origin matches the request. In the core catalog that capability is `http`, with scope `http.read`.
+- The grant's `where` and `rate` apply to such a request as they would to a read operation, with `input` being `{ "path", "query" }` of the requested address.
 - Control contracts mark props that can cause requests with `remote: true` (see `contracts.md`). Hosts and validators use the mark to find every place egress can occur.
 - Content the host already holds, such as a file reference returned by a capability or an asset bundled with the host, is not egress.
 - Following a link is a user action, not egress, provided a person activates it and the host shows the destination before leaving the app.
