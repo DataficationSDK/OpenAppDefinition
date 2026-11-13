@@ -59,6 +59,64 @@ test('trip-planner without the folder that holds its part fails with the code ch
   assert.equal(r.code, 1);
   assert.match(r.stdout, /error uses\.definitionNotFound at \/uses\/definitions\/tripSavings: /);
   assert.match(r.stdout, /trip-planner\.oad\.json: definition fails \(1 error, 0 warnings\)/);
+  const lines = r.stdout.trimEnd().split('\n');
+  assert.equal(lines[1], 'hint: none of the folders searched holds the definition com.example.trip-savings; --registry <dir> adds a folder to search');
+  assert.doesNotMatch(r.stderr, /hint/);
+  const j = await run(['validate', '--json', 'examples/trip-planner/trip-planner.oad.json']);
+  assert.doesNotMatch(j.stdout, /hint/, 'the hint is for people only');
+  for (const command of ['explain', 'manifest']) {
+    const e = await run([command, 'examples/trip-planner/trip-planner.oad.json']);
+    assert.equal(e.code, 1);
+    assert.match(e.stderr, /^hint: none of the folders searched holds the definition com\.example\.trip-savings; --registry <dir> adds a folder to search$/m);
+  }
+});
+
+test('the hint names every missing catalog, design system and definition once, and is made safe to print', async () => {
+  const t = tempDir();
+  try {
+    const file = join(t.dir, 'lonely', 'lonely.oad.json');
+    const esc = String.fromCharCode(0x1b);
+    writeJson(file, {
+      oad: '0.1', id: 'com.example.lonely', version: '1.0.0', meta: { name: 'Lonely', description: 'Uses things nobody has.' },
+      uses: {
+        catalogs: { a: { id: `com.example.missing${esc}[2J`, version: '^1.0.0' }, b: { id: 'com.example.other', version: '^1.0.0' } },
+        design: { id: 'com.example.design', version: '^1.0.0' },
+      },
+    });
+    const r = await run(['validate', file]);
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /^hint: none of the folders searched holds the catalog com\.example\.missing\\u001b\[2J, the catalog com\.example\.other and the design system com\.example\.design; --registry <dir> adds a folder to search$/m);
+    const ok = await run(['validate', 'examples/trip-savings/trip-savings.oad.json']);
+    assert.doesNotMatch(ok.stdout, /hint/);
+  } finally {
+    t.done();
+  }
+});
+
+test('a file named on the command line gets its diagnostics, not a registry note as well', async () => {
+  const t = tempDir();
+  try {
+    const broken = join(t.dir, 'app', 'broken.oad.json');
+    const sibling = join(t.dir, 'app', 'sibling.oad.json');
+    writeJson(join(t.dir, 'app', 'good.oad.json'), readJson(join(repo, 'examples/trip-savings/trip-savings.oad.json')));
+    // JSON, so it is checked against a registry, but without an id it is no registry document.
+    writeFileSync(broken, '{ "oad": "0.1", "meta": { "name": "Broken" } }');
+    writeFileSync(sibling, '{ also broken');
+    const r = await run(['validate', broken]);
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /error schema\.invalid at /);
+    assert.doesNotMatch(r.stderr, /broken\.oad\.json/, 'no note for the file being validated');
+    assert.match(r.stderr, /note: skipped .*sibling\.oad\.json while loading the registry/, 'other unusable files are still noted');
+    const both = await run(['validate', sibling, broken]);
+    assert.doesNotMatch(both.stderr, /skipped/, 'neither named file gets a note, whichever is checked first');
+    const d = await run(['diff', broken, sibling]);
+    assert.equal(d.code, 1);
+    assert.doesNotMatch(d.stderr, /skipped/);
+    const e = await run(['explain', broken]);
+    assert.doesNotMatch(e.stderr, /skipped .*broken/);
+  } finally {
+    t.done();
+  }
 });
 
 function fixtures(folder: string): string[] {

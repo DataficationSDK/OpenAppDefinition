@@ -151,10 +151,15 @@ output: `app.oad.json` has `app.oad.history.json` (the format is in
 `spec/0.1/core.md`, section 16). Each entry holds the version, a UTC time,
 who made the change, the intent, the patch and the digest of the result.
 
-- A missing history is created with the current file as its base. A history
-  records only the base's version and digest, and replaying or undoing needs
-  the base document itself, so it is kept beside the history as
-  `app.oad.history.base.json`.
+- A missing history is started without a `base`. Its first entry adds the
+  whole current definition (one `add` at the root path) with the intent
+  "Recorded the existing definition as the start of its history", the author
+  from `--by`, the current version and its digest; the requested change is
+  the second entry. Such a history rebuilds the definition from nothing, so
+  it needs no other file.
+- A history that carries a `base` (written by another tool) starts from a
+  document the sidecar does not hold. It cannot be replayed here, so it is
+  neither extended nor undone.
 - Before appending, the existing history is replayed, and a history that does
   not reproduce the current file (because the file was edited outside it, or
   the history was altered) is not extended.
@@ -166,8 +171,10 @@ who made the change, the intent, the patch and the digest of the result.
 Reverts the last entry of the history beside `<file>` and prints the summary
 of the reversal. It takes `--out`, `--in-place`, `--dry-run`, `--json`,
 `--registry` and `--allow-wider` as `patch` does, and writes the shortened
-history beside the output. Undoing can widen what the app may do (it can
-bring back a permission a later edit removed), so the consent rule applies.
+history beside the output. The first entry, which records where the history
+starts, is never undone: there is nothing before it. Undoing can widen what
+the app may do (it can bring back a permission a later edit removed), so the
+consent rule applies.
 
 ### `oad run <file>`
 
@@ -244,8 +251,25 @@ in this order:
 4. each `--registry <dir>`, in the order given.
 
 A document in a later directory replaces one with the same id and version
-from an earlier directory. Files that cannot be read or are not OAD documents
-are reported on standard error and skipped.
+from an earlier directory. Folders named `node_modules` and folders whose
+names start with a dot are not searched. Files that cannot be read or are not
+OAD documents are reported on standard error and skipped, except a file named
+on the command line, whose own diagnostics say what is wrong with it.
+
+When the check reports that a catalog, design system or included definition
+was not found, a line after the diagnostics names the missing id and says
+that `--registry <dir>` adds a folder to search. `examples/trip-planner`
+includes `examples/trip-savings` as a part, and that folder is a sibling, not
+one of the folders searched:
+
+```console
+$ oad validate examples/trip-planner/trip-planner.oad.json
+  error uses.definitionNotFound at /uses/definitions/tripSavings: definition com.example.trip-savings ^1.0.0 was not found
+hint: none of the folders searched holds the definition com.example.trip-savings; --registry <dir> adds a folder to search
+examples/trip-planner/trip-planner.oad.json: definition fails (1 error, 0 warnings)
+$ oad validate --registry examples/trip-savings examples/trip-planner/trip-planner.oad.json
+examples/trip-planner/trip-planner.oad.json: definition passes (0 errors, 0 warnings)
+```
 
 ## Output and untrusted text
 
@@ -266,7 +290,7 @@ documents nested more than 256 levels deep are refused (1000 for `digest`).
 Writes go to a temporary file in the same folder, which is then renamed over
 the target, so a failed write leaves the original as it was. Nothing is
 written outside the paths named on the command line, apart from the history
-sidecars beside them.
+sidecar beside the output.
 
 ## Using it from code
 
@@ -286,19 +310,18 @@ imported only when `run`, `serve-mcp` or `approve` needs it.
 
 - The packages are not published, so the command runs from a checkout of
   this repository.
-- The registry search reads the definition's whole folder, recursively. A
-  definition kept in a large folder, such as a home directory, makes every
-  command slow; keep definitions in their own folders. The files found there
-  are read without the 16 MiB limit that applies to the files named on the
-  command line.
+- The registry search reads the definition's whole folder, recursively
+  (apart from `node_modules` and hidden folders). A definition kept in a
+  large folder, such as a home directory, makes every command slow; keep
+  definitions in their own folders.
 - A definition that includes a part from a sibling folder needs that folder
   as `--registry` (for example `examples/trip-planner` needs
   `--registry examples/trip-savings`).
 - The history records the patch from the previous document to the new one as
   computed by the core package, which is equivalent to the patch given but
   not always identical to it (a `test` operation, for example, is not kept).
-- Writing a definition and its history sidecars is three separate atomic
-  writes. If one of them fails, the history no longer matches the file and
-  the next `--history` edit says so rather than extending it.
+- Writing a definition and its history is two separate atomic writes, the
+  history last. If the second fails, the history no longer matches the file
+  and the next `--history` edit says so rather than extending it.
 - `run` keeps the token out of log lines only from the moment the host
   returns it; the host is expected not to log it while starting.

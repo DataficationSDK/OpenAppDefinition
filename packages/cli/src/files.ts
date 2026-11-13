@@ -220,15 +220,6 @@ export function historyPath(definitionPath: string): string {
   return join(dirname(definitionPath), `${stem(definitionPath)}.oad.history.json`);
 }
 
-/**
- * The document a history with a `base` starts from. The history records
- * only the base's version and digest, so the document itself is kept beside
- * the history, where replay and undo can find it.
- */
-export function historyBasePath(definitionPath: string): string {
-  return join(dirname(definitionPath), `${stem(definitionPath)}.oad.history.base.json`);
-}
-
 /** Resolves a path given on the command line against the working directory. */
 export function resolvePath(cwd: string, path: string): string {
   return resolve(cwd, path);

@@ -4,7 +4,7 @@ import { UsageError, expectPositionals, parseArgs } from '../args.ts';
 import type { OptionSpecs } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
-import { checkDocument, counts, formatDiagnostic, inputDiagnostic, kindOf, plural } from '../document.ts';
+import { checkDocument, counts, formatDiagnostic, inputDiagnostic, kindOf, missingHint, plural } from '../document.ts';
 import { InputError, readCapped, parseJson } from '../files.ts';
 import { json } from '../text.ts';
 
@@ -32,6 +32,9 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
   const strict = parsed.flags.has('strict');
   const regs = registries(ctx, parsed);
   const results: FileResult[] = [];
+  // Hints are for people; the JSON results carry the diagnostics they come from.
+  const hints = new Map<FileResult, string>();
+  regs.name(parsed.positionals.map((f) => ctx.path(f)));
 
   for (const file of parsed.positionals) {
     if (file === '-') throw new UsageError('validate reads files, not standard input; give a file path');
@@ -53,7 +56,10 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
     }
     const result = checkDocument(doc, path, await regs.for(path));
     const { errors, warnings } = counts(result.diagnostics);
-    results.push({ file, kind: kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics });
+    const entry: FileResult = { file, kind: kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics };
+    results.push(entry);
+    const hint = missingHint(doc, result.diagnostics);
+    if (hint !== undefined) hints.set(entry, hint);
   }
 
   const unreadable = results.some((r) => r.unreadable !== undefined);
@@ -70,6 +76,8 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
         continue;
       }
       for (const d of r.diagnostics) ctx.out(`${formatDiagnostic(d, p)}\n`);
+      const hint = hints.get(r);
+      if (hint !== undefined) ctx.out(`${hint}\n`);
       const what = r.kind ?? 'document';
       const tally = `${plural(r.errors, 'error')}, ${plural(r.warnings, 'warning')}`;
       const verdict = r.ok ? p('green', 'passes') : p('red', 'fails');

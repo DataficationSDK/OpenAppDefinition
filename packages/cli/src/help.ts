@@ -43,7 +43,7 @@ Options:
 
 Catalogs, design systems and included definitions are looked up in the core
 catalog, the document's own folder, a "catalogs" folder beside that folder,
-and every --registry directory.
+and every --registry directory. When one is not found, a hint names it.
 
 ${EXIT_CODES}
 `;
@@ -163,8 +163,8 @@ Options:
   --allow-wider           allow a change that widens what the app may do
   --history               record the change in the history beside the output
                           (<name>.oad.history.json); a missing history is
-                          created with the current file as its base, kept in
-                          <name>.oad.history.base.json
+                          started with an entry that records the current
+                          file, so it replays on its own
   --by person:<id>|agent:<id>
                           who made the change (required with --history)
   --intent <text>         the request that led to the change, in the
@@ -189,7 +189,8 @@ ${EXIT_CODES}
   undo: `Usage: oad undo <file> [options]
 
 Reverts the last change recorded in the history beside <file>
-(<name>.oad.history.json) and prints a summary of the reversal. Undoing can
+(<name>.oad.history.json) and prints a summary of the reversal. The first
+entry, which records where the history starts, is never undone. Undoing can
 widen what the app may do, for example by bringing back a permission a later
 edit removed, so the same --allow-wider rule as for patch applies.
 

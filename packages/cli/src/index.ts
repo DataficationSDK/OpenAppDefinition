@@ -7,7 +7,7 @@ export { main, version } from './main.ts';
 export { parseArgs, UsageError } from './args.ts';
 export type { OptionSpec, OptionSpecs, Parsed } from './args.ts';
 export { inline, block, json } from './text.ts';
-export { MAX_FILE_BYTES, historyPath, historyBasePath } from './files.ts';
+export { MAX_FILE_BYTES, historyPath } from './files.ts';
 export { registryDirectories } from './registry.ts';
 export { loadHost } from './host.ts';
 export { processIo } from './process.ts';

@@ -37,19 +37,32 @@ export class Registries {
   private readonly cache = new Map<string, Promise<MemoryRegistry>>();
   private readonly extra: readonly string[];
   private readonly report: (line: string) => void;
+  /**
+   * Files named on the command line. When one of them is not a usable
+   * registry document, its own diagnostics say why, so no note is printed
+   * for it while loading the registry.
+   */
+  private readonly named = new Set<string>();
 
   constructor(extra: readonly string[], report: (line: string) => void) {
     this.extra = extra;
     this.report = report;
   }
 
+  /** Records files named on the command line, before any registry that may hold them is loaded. */
+  name(files: readonly string[]): void {
+    for (const file of files) this.named.add(resolve(file));
+  }
+
   async for(file: string): Promise<MemoryRegistry> {
+    this.name([file]);
     const dirs = await registryDirectories(file, this.extra);
     const key = dirs.join('\u0000');
     let found = this.cache.get(key);
     if (found === undefined) {
       found = loadRegistryFromDirectories(dirs, {
         onError: (path, error) => {
+          if (this.named.has(resolve(path))) return;
           const message = error instanceof Error ? error.message : String(error);
           this.report(`note: skipped ${inline(path)} while loading the registry: ${inline(message, 300)}`);
         },

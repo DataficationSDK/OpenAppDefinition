@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyPatch, digest, replayHistory } from '@openappdefinition/core';
-import { copyExample, readJson, run, tempDir, writeJson } from './helpers.ts';
+import { copyExample, readJson, repo, run, tempDir, writeJson } from './helpers.ts';
 
 const RENAME = [
   { op: 'replace', path: '/meta/name', value: 'Trip Savings Plus' },
@@ -200,6 +200,21 @@ test('a patch to a definition that fails its checks needs consent, since the cha
   }
 });
 
+test('a patch that uses a catalog no folder holds is refused with a hint about --registry', async () => {
+  const s = setup();
+  try {
+    const p = s.patch('uses', [{ op: 'add', path: '/uses/catalogs/charts', value: { id: 'com.example.charts', version: '^1.0.0' } }, { op: 'replace', path: '/version', value: '1.0.1' }]);
+    const r = await run(['patch', s.file, '--patch', p, '--in-place']);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /error uses\.catalogNotFound at \/uses\/catalogs\/charts: /);
+    assert.match(r.stderr, /^hint: none of the folders searched holds the catalog com\.example\.charts; --registry <dir> adds a folder to search$/m);
+    const j = await run(['patch', s.file, '--patch', p, '--json']);
+    assert.equal(JSON.parse(j.stdout).hint, undefined);
+  } finally {
+    s.done();
+  }
+});
+
 test('--dry-run never writes, even with --allow-wider', async () => {
   const s = setup();
   try {
@@ -286,37 +301,73 @@ test('patch option rules are enforced', async () => {
   }
 });
 
-test('--history creates a history with the current file as base, then appends, verifying by replay', async () => {
+test('--history starts a self-contained history whose first entry records the existing definition, then appends, verifying by replay', async () => {
   const s = setup();
   try {
     const original = readJson(s.file);
     const historyFile = join(s.dir, 'trip-savings', 'trip-savings.oad.history.json');
-    const baseFile = join(s.dir, 'trip-savings', 'trip-savings.oad.history.base.json');
     const a = await run(['patch', s.file, '--patch', s.patch('rename', RENAME), '--in-place', '--history', '--by', 'person:ana', '--intent', 'Call it Plus']);
     assert.equal(a.code, 0, a.stderr);
-    assert.match(a.stdout, /Started the history .*trip-savings\.oad\.history\.json \(1 entry\)\./);
+    assert.match(a.stdout, /Started the history .*trip-savings\.oad\.history\.json \(2 entries\)\./);
+    assert.deepEqual(readdirSync(join(s.dir, 'trip-savings')).sort(), ['trip-savings.oad.history.json', 'trip-savings.oad.json'], 'no other file is written');
     const h1 = readJson(historyFile);
-    assert.deepEqual(Object.keys(h1), ['oadHistory', 'id', 'base', 'entries']);
+    assert.deepEqual(Object.keys(h1), ['oadHistory', 'id', 'entries'], 'no base');
     assert.equal(h1.id, 'com.example.trip-savings');
-    assert.deepEqual(h1.base, { version: '1.0.0', digest: await digest(original) });
-    assert.deepEqual(readJson(baseFile), original);
-    const e = h1.entries[0];
-    assert.equal(e.version, '1.0.1');
-    assert.match(e.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/);
-    assert.deepEqual(e.by, { kind: 'person', id: 'ana' });
-    assert.equal(e.intent, 'Call it Plus');
-    assert.equal(e.digest, await digest(readJson(s.file)));
-    assert.deepEqual(applyPatch(original, e.patch), readJson(s.file));
+    assert.equal(h1.entries.length, 2);
+    const [start, change] = h1.entries;
+    assert.deepEqual(start.patch, [{ op: 'add', path: '', value: original }]);
+    assert.equal(start.intent, 'Recorded the existing definition as the start of its history');
+    assert.equal(start.version, '1.0.0');
+    assert.deepEqual(start.by, { kind: 'person', id: 'ana' });
+    assert.equal(start.digest, await digest(original));
+    assert.equal(change.version, '1.0.1');
+    for (const e of h1.entries) assert.match(e.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/);
+    assert.deepEqual(change.by, { kind: 'person', id: 'ana' });
+    assert.equal(change.intent, 'Call it Plus');
+    assert.equal(change.digest, await digest(readJson(s.file)));
+    assert.deepEqual(applyPatch(original, change.patch), readJson(s.file));
+    const first = await replayHistory(h1);
+    assert.equal(first.ok, true, 'the history rebuilds the definition from nothing');
+    assert.deepEqual(first.document, readJson(s.file));
 
     const b = await run(['patch', s.file, '--patch', s.patch('wider', WIDER_SCOPE), '--in-place', '--allow-wider', '--history', '--by', 'agent:editor', '--intent', 'Read balances too']);
     assert.equal(b.code, 0, b.stderr);
-    assert.match(b.stdout, /Updated the history .* \(2 entries\)\./);
+    assert.match(b.stdout, /Updated the history .* \(3 entries\)\./);
     const h2 = readJson(historyFile);
-    assert.equal(h2.entries.length, 2);
-    assert.deepEqual(h2.entries[1].by, { kind: 'agent', id: 'editor' });
-    const replay = await replayHistory(h2, readJson(baseFile));
+    assert.equal(h2.entries.length, 3);
+    assert.deepEqual(h2.entries[2].by, { kind: 'agent', id: 'editor' });
+    const replay = await replayHistory(h2);
     assert.equal(replay.ok, true);
     assert.deepEqual(replay.document, readJson(s.file));
+  } finally {
+    s.done();
+  }
+});
+
+test('a history that carries a base document reference is neither extended nor undone', async () => {
+  const s = setup();
+  try {
+    const original = readJson(s.file);
+    const historyFile = join(s.dir, 'trip-savings', 'trip-savings.oad.history.json');
+    const renamed = applyPatch(original, RENAME as never);
+    const history = {
+      oadHistory: '0.1',
+      id: 'com.example.trip-savings',
+      base: { version: '1.0.0', digest: await digest(original) },
+      entries: [{ version: '1.0.1', at: '2026-01-01T00:00:00Z', by: { kind: 'person', id: 'ana' }, intent: 'Rename', patch: RENAME, digest: await digest(renamed) }],
+    };
+    writeJson(historyFile, history);
+    writeJson(s.file, renamed);
+    const text = readFileSync(historyFile, 'utf8');
+    const next = s.patch('next', [{ op: 'replace', path: '/version', value: '1.0.2' }]);
+    const p = await run(['patch', s.file, '--patch', next, '--in-place', '--history', '--by', 'agent:a', '--intent', 'Bump']);
+    assert.equal(p.code, 1);
+    assert.match(p.stderr, /starts from a base document that it does not hold, so it cannot be replayed here/);
+    const u = await run(['undo', s.file, '--in-place']);
+    assert.equal(u.code, 1);
+    assert.match(u.stderr, /starts from a base document that it does not hold/);
+    assert.equal(readFileSync(historyFile, 'utf8'), text);
+    assert.deepEqual(readJson(s.file), renamed);
   } finally {
     s.done();
   }
@@ -358,22 +409,15 @@ test('a history that does not reproduce the current file is not extended', async
     assert.equal(readJson(s.file).version, '1.0.1');
 
     // A tampered entry digest is caught by the replay.
-    writeJson(s.file, readJson(join(s.dir, 'trip-savings', 'trip-savings.oad.history.base.json')));
     const h = JSON.parse(before);
     h.entries[0].digest = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
     writeJson(historyFile, h);
+    doc.meta.description = readJson(join(repo, 'examples/trip-savings/trip-savings.oad.json')).meta.description;
+    writeJson(s.file, doc);
     const t2 = await run(['patch', s.file, '--patch', next, '--in-place', '--history', '--by', 'agent:a', '--intent', 'Bump']);
     assert.equal(t2.code, 1);
     assert.match(t2.stderr, /history\.digestMismatch/);
-
-    // A history whose base document is missing cannot be verified.
-    writeFileSync(historyFile, before);
-    writeJson(s.file, applyPatch(readJson(join(s.dir, 'trip-savings', 'trip-savings.oad.history.base.json')), RENAME as never));
-    const { rmSync } = await import('node:fs');
-    rmSync(join(s.dir, 'trip-savings', 'trip-savings.oad.history.base.json'));
-    const t3 = await run(['patch', s.file, '--patch', next, '--in-place', '--history', '--by', 'agent:a', '--intent', 'Bump']);
-    assert.equal(t3.code, 1);
-    assert.match(t3.stderr, /base document .* which is missing/);
+    assert.equal(readJson(historyFile).entries[0].digest, 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
   } finally {
     s.done();
   }
@@ -401,12 +445,14 @@ test('undo reverts the last entry, shortens the history and prints the summary o
     const u = await run(['undo', s.file, '--in-place']);
     assert.equal(u.code, 0, u.stderr);
     assert.deepEqual(readJson(s.file), JSON.parse(original));
-    assert.equal(readJson(historyFile).entries.length, 0);
-    assert.match(u.stdout, /Updated the history .* \(0 entries\)\./);
+    assert.equal(readJson(historyFile).entries.length, 1);
+    assert.match(u.stdout, /Updated the history .* \(1 entry\)\./);
 
+    // The first entry records where the history starts; there is nothing before it.
     const again = await run(['undo', s.file, '--in-place']);
     assert.equal(again.code, 1);
-    assert.match(again.stderr, /history\.empty/);
+    assert.match(again.stderr, /only its first entry, which records where it starts; there is nothing before it to go back to/);
+    assert.deepEqual(readJson(s.file), JSON.parse(original));
   } finally {
     s.done();
   }
@@ -441,9 +487,11 @@ test('undo --out writes the reverted definition and its history beside the named
     const r = await run(['undo', s.file, '--out', out]);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(readJson(out), original);
-    assert.equal(readJson(join(s.dir, 'trip-savings', 'reverted.oad.history.json')).entries.length, 0);
-    assert.ok(existsSync(join(s.dir, 'trip-savings', 'reverted.oad.history.base.json')));
-    assert.equal(readJson(join(s.dir, 'trip-savings', 'trip-savings.oad.history.json')).entries.length, 1, 'the original history is untouched');
+    const shortened = readJson(join(s.dir, 'trip-savings', 'reverted.oad.history.json'));
+    assert.equal(shortened.entries.length, 1);
+    assert.deepEqual((await replayHistory(shortened)).document, original, 'the shortened history replays on its own');
+    assert.ok(!existsSync(join(s.dir, 'trip-savings', 'reverted.oad.history.base.json')));
+    assert.equal(readJson(join(s.dir, 'trip-savings', 'trip-savings.oad.history.json')).entries.length, 2, 'the original history is untouched');
     const twice = await run(['undo', s.file, '--out', out]);
     assert.equal(twice.code, 1);
     assert.match(twice.stderr, /already exists; it is not replaced/);

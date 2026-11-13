@@ -27,8 +27,8 @@ import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_CONSENT, EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
-import { checkDocument, formatDiagnostic, counts, plural } from '../document.ts';
-import { InputError, exists, historyBasePath, historyPath, parseJson, readCapped, readJsonFile, readStreamCapped, writeAtomic } from '../files.ts';
+import { checkDocument, formatDiagnostic, counts, missingHint, plural } from '../document.ts';
+import { InputError, exists, historyPath, parseJson, readCapped, readJsonFile, readStreamCapped, writeAtomic } from '../files.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
 
@@ -78,6 +78,8 @@ interface Outcome {
   history?: { path: string; created: boolean; entries: number };
   /** The resulting definition, when it is printed rather than written. */
   definition?: unknown;
+  /** A line for people when something the result uses was not found; left out of the JSON output. */
+  hint?: string;
 }
 
 const EXIT_FOR: Record<Status, number> = {
@@ -142,20 +144,41 @@ function consentFor(before: unknown, beforePath: string, after: ReturnType<typeo
   return { change, changes };
 }
 
-/** Loads the history beside a definition and checks that it reproduces `current`. */
-async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History; base?: unknown } | { problem: string }> {
+/** The intent of the entry that starts a history for a definition that had none. */
+export const START_INTENT = 'Recorded the existing definition as the start of its history';
+
+/** The current time as a UTC datetime ending in `Z`, with milliseconds only when they are not zero. */
+function nowUtc(): string {
+  return new Date().toISOString().replace('.000Z', 'Z');
+}
+
+/**
+ * A new history for a definition that has none. It has no `base`: its first
+ * entry adds the whole definition to the empty object, so the history
+ * rebuilds the definition from nothing and needs no other file.
+ */
+async function startHistory(definition: { id: string; version: string }, by: HistoryAuthor): Promise<History> {
+  const history = createHistory(definition.id);
+  history.entries.push({
+    version: definition.version,
+    at: nowUtc(),
+    by: { kind: by.kind, id: by.id },
+    intent: START_INTENT,
+    patch: [{ op: 'add', path: '', value: definition }],
+    digest: await digest(definition),
+  });
+  return history;
+}
+
+/** Loads the history beside a definition and checks that replaying it reproduces `current`. */
+async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History } | { problem: string }> {
   const path = historyPath(definitionPath);
   const history = (await readJsonFile(path, display(path), MAX_DOCUMENT_DEPTH + 8)) as History;
-  let base: unknown;
-  const hasBase = history !== null && typeof history === 'object' && Object.hasOwn(history, 'base') && (history as { base?: unknown }).base !== undefined;
-  if (hasBase) {
-    const basePath = historyBasePath(definitionPath);
-    if (!(await exists(basePath))) {
-      return { problem: `the history starts from a base document that should be kept in ${display(basePath)}, which is missing` };
-    }
-    base = await readJsonFile(basePath, display(basePath));
+  if (history !== null && typeof history === 'object' && Object.hasOwn(history, 'base') && (history as { base?: unknown }).base !== undefined) {
+    // Such a history starts from a document it does not carry, so it cannot be replayed from the sidecar alone.
+    return { problem: `${display(path)} starts from a base document that it does not hold, so it cannot be replayed here` };
   }
-  const replay = await replayHistory(history, base);
+  const replay = await replayHistory(history);
   if (!replay.ok) {
     const e = replay.errors[0];
     return { problem: `the history does not replay: ${inline(e?.message ?? 'unknown problem')} (${inline(e?.code ?? 'history.invalid')}${e !== undefined && e.index >= 0 ? `, entry ${e.index}` : ''})` };
@@ -169,9 +192,7 @@ async function loadHistory(definitionPath: string, current: unknown, display: (p
     same = false;
   }
   if (!same) return { problem: `the history does not reproduce the current file: replaying it gives a different document` };
-  const out: { history: History; base?: unknown } = { history };
-  if (hasBase) out.base = base;
-  return out;
+  return { history };
 }
 
 export async function patchCommand(argv: readonly string[], ctx: Context): Promise<number> {
@@ -228,7 +249,6 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
 
   // The result passes its checks and consent is settled; now the history.
   let historyText: string | undefined;
-  let baseText: string | undefined;
   let historyFile: string | undefined;
   if (withHistory) {
     const beside = where.path ?? inputPath;
@@ -250,8 +270,7 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
         if (typeof id !== 'string' || typeof bv !== 'string') {
           return finish(ctx, parsed, { ...outcome, status: 'refused', message: 'a history needs the definition to have a string id and version' });
         }
-        history = createHistory(id, { version: bv, digest: await digest(before) });
-        baseText = definitionText(before);
+        history = await startHistory(before as { id: string; version: string }, author!);
         created = true;
       }
       history = await appendHistory(history, before, after, { by: author!, intent: intent! });
@@ -268,7 +287,7 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
   if (where.dryRun) return finish(ctx, parsed, { ...outcome, status: 'dry-run' });
   if (where.path === undefined) return finish(ctx, parsed, { ...outcome, status: 'printed', definition: after });
 
-  if (baseText !== undefined) await writeAtomic(historyBasePath(where.path), baseText);
+  // The history is written last: if writing the definition fails, the history still matches the file as it is.
   await writeAtomic(where.path, definitionText(after), where.label);
   if (historyText !== undefined) await writeAtomic(historyFile!, historyText);
   return finish(ctx, parsed, outcome);
@@ -283,7 +302,12 @@ async function evaluate(ctx: Context, regs: Registries, base: Outcome, inputPath
   const checked = checkDocument(after, inputPath, registry);
   const outcome: Outcome = { ...base, diagnostics: checked.diagnostics };
   if (checked.kind !== 'definition') return { ...outcome, status: 'invalid', message: `the result is a ${checked.kind}, not a definition` };
-  if (!checked.ok) return { ...outcome, status: 'invalid', message: 'the result fails its checks' };
+  if (!checked.ok) {
+    const invalid: Outcome = { ...outcome, status: 'invalid', message: 'the result fails its checks' };
+    const hint = missingHint(after, checked.diagnostics);
+    if (hint !== undefined) invalid.hint = hint;
+    return invalid;
+  }
   const consent = consentFor(before, inputPath, checked, registry);
   if (consent.change !== undefined) outcome.change = consent.change;
   outcome.consent = { needed: consent.reason !== undefined || consent.changes.length > 0, given: base.consent.given, changes: consent.changes };
@@ -320,7 +344,10 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
 
   let undone: Awaited<ReturnType<typeof undoLast>>;
   try {
-    undone = await undoLast(loaded.history, current, loaded.base);
+    if (loaded.history.entries.length === 1) {
+      return finish(ctx, parsed, { ...base, message: 'the history has only its first entry, which records where it starts; there is nothing before it to go back to' });
+    }
+    undone = await undoLast(loaded.history, current);
   } catch (error) {
     if (error instanceof HistoryError) return finish(ctx, parsed, { ...base, message: `cannot undo: ${error.message} (${error.code})` });
     throw error;
@@ -339,7 +366,6 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
   if (elsewhere && (await exists(historyPath(where.path)))) {
     return finish(ctx, parsed, { ...outcome, status: 'refused', message: `${ctx.display(historyPath(where.path))} already exists; it is not replaced` });
   }
-  if (elsewhere && loaded.base !== undefined) await writeAtomic(historyBasePath(where.path), definitionText(loaded.base));
   await writeAtomic(where.path, definitionText(undone.document), where.label);
   await writeAtomic(historyPath(where.path), serializeHistory(undone.history));
   return finish(ctx, parsed, outcome);
@@ -348,7 +374,7 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
 /** Prints an outcome and returns its exit status. */
 function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
   if (parsed.flags.has('json')) {
-    ctx.out(json(outcome));
+    ctx.out(json({ ...outcome, hint: undefined }));
     return EXIT_FOR[outcome.status];
   }
   const pe = ctx.paintErr;
@@ -356,6 +382,7 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
 
   if (outcome.status === 'invalid') {
     const lines = outcome.diagnostics.map((d) => formatDiagnostic(d, pe));
+    if (outcome.hint !== undefined) lines.push(outcome.hint);
     const { errors, warnings } = counts(outcome.diagnostics);
     ctx.err(`${lines.join('\n')}${lines.length > 0 ? '\n' : ''}oad: ${shown(outcome.file)}: ${inline(outcome.message ?? 'the result fails its checks')} after the ${verb} (${plural(errors, 'error')}, ${plural(warnings, 'warning')}); nothing was written\n`);
     return EXIT_FOR.invalid;

@@ -58,7 +58,7 @@ export async function loadChecked(ctx: Context, file: string, regs: Registries):
     return { problem: { file, message: `this is a ${result.kind}, not a definition`, diagnostics: [] } };
   }
   if (!result.ok || result.linked === undefined) {
-    reportFailure(file, result.diagnostics, ctx.paintErr, ctx.err);
+    reportFailure(file, doc, result.diagnostics, ctx.paintErr, ctx.err);
     return { problem: { file, message: 'fails its checks', diagnostics: result.diagnostics } };
   }
   return { doc, linked: result.linked };
@@ -111,6 +111,7 @@ export async function diffCommand(argv: readonly string[], ctx: Context): Promis
     return EXIT_OK;
   }
   const regs = registries(ctx, parsed);
+  regs.name([ctx.path(beforeFile), ctx.path(afterFile)]);
   const before = await loadChecked(ctx, beforeFile, regs);
   const after = await loadChecked(ctx, afterFile, regs);
   if ('problem' in before || 'problem' in after) {
