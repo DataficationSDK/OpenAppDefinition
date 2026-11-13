@@ -15,7 +15,7 @@
       "budgetApp": {
         "id": "com.example.budget",
         "version": "^1.2.0",
-        "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+        "digest": "sha256-P9ikhdU5tXuRbfdXu19Cw2BCGveNMcfKnEEf-aQCObQ",
         "source": "https://registry.example.com/com.example.budget"
       },
       "packingList": { "id": "com.example.packing", "version": "~2.4.0" }
@@ -32,6 +32,10 @@
     "budgetLeft": { "type": "number", "derive": "parts.budget.state.remaining" }
   },
   "actions": {
+    "bookTrip": {
+      "description": "Mark the trip as booked.",
+      "steps": [ { "emit": "tripBooked", "with": { "cost": "=state.tripCost" } } ]
+    },
     "saveForTrip": {
       "description": "Log a deposit toward the trip in the budget part.",
       "input": { "amount": { "type": "number" } },
@@ -51,7 +55,7 @@
       "with": { "goal": "=state.tripCost" },
       "capabilities": { "bank": "bank" },
       "grants": {
-        "readSavings": { "rate": { "count": 4, "per": "P1D" }, "duration": "P30D", "scopes": ["transactions.read"], "where": "input.accountKind == 'savings'" },
+        "readSavings": { "rate": { "count": 4, "per": "P1D" }, "duration": "P30D", "scopes": ["transactions.read"], "where": "input.since >= '2026-01-01T00:00:00Z'" },
         "sendReminders": false
       }
     },

@@ -1,0 +1,64 @@
+{
+  "oad": "0.1",
+  "id": "com.example.budget",
+  "version": "1.2.3",
+  "meta": {
+    "name": "Budget",
+    "description": "A savings budget included as a part by the parts fixture. Exports an input, state, an action, an event and a view."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "finance": { "id": "com.example.finance", "version": "^1.0.0" }
+    }
+  },
+  "capabilities": {
+    "bank": { "contract": "finance:accounts", "description": "Reads deposits into savings." },
+    "notify": { "contract": "core:notify", "description": "Tells you when the goal is reached." }
+  },
+  "grants": {
+    "readSavings": { "capability": "bank", "scopes": ["transactions.read"], "reason": "Read deposits to track the budget." },
+    "sendReminders": { "capability": "notify", "scopes": ["notify.self"], "reason": "Tell you when you reach the goal." }
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 1000, "description": "Budget target." },
+    "saved": { "type": "number", "initial": 0, "description": "Saved so far." },
+    "remaining": { "type": "number", "derive": "state.goal - state.saved", "description": "Left to save." },
+    "deposits": { "type": "finance:Transaction[]", "source": { "call": "bank.listTransactions" } }
+  },
+  "actions": {
+    "logDeposit": {
+      "description": "Record a deposit.",
+      "input": { "amount": { "type": "number", "description": "Amount saved" } },
+      "allow": "input.amount > 0",
+      "steps": [ { "set": "state.saved", "to": "=state.saved + input.amount" } ]
+    }
+  },
+  "rules": {
+    "goalReached": {
+      "description": "When savings reach the goal, raise goalReached and notify.",
+      "when": { "becomes": "state.saved >= state.goal" },
+      "do": [
+        { "emit": "goalReached", "with": { "saved": "=state.saved" } },
+        { "call": "notify.send", "with": { "title": "Budget goal reached" } }
+      ]
+    }
+  },
+  "exports": {
+    "inputs": { "goal": "state.goal" },
+    "state": ["saved", "remaining"],
+    "actions": ["logDeposit"],
+    "events": ["goalReached"],
+    "views": ["summary"]
+  },
+  "surfaces": {
+    "visual": {
+      "start": "summary",
+      "views": {
+        "summary": {
+          "body": { "control": "core:stat", "props": { "label": "Saved", "value": "=state.saved" } }
+        }
+      }
+    }
+  }
+}

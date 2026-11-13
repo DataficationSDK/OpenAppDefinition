@@ -104,71 +104,36 @@ for (const file of readdirSync(registryDir).filter((f) => f.endsWith('.json')).s
   });
 }
 
-// The schema-level fixtures were written before the semantic rules. Each is
-// checked against the core catalog and design system only; the diagnostics
-// listed here are understood: they reference catalogs and definitions that no
-// registry holds, controls the core catalog does not have, or read view
-// inputs in a form the scope table does not define.
+// The schema-level fixtures are valid at both levels. Each is checked against
+// the published core catalog and design system plus the fixture registry that
+// holds the catalogs, design system and definitions they use. None may report
+// an error; the warnings listed here are deliberate, since those timers are
+// meant to run only while a surface is active.
 const core = readJson(new URL('catalogs/core/core.oadcatalog.json', repo));
 const defaultDesign = readJson(new URL('catalogs/core/default.oaddesign.json', repo));
 const coreRegistry = new MemoryRegistry().add(core as never).add(defaultDesign as never);
 
-const expected: Record<string, string[]> = {
-  'agent-only.oad.json': [],
-  'catalog-types.oad.json': [
-    'type.unresolved /actions/pin/input/transaction/type',
-    'type.unresolved /actions/pin/output',
-    'type.unresolved /state/latest/type',
-    'type.unresolved /state/pinned/type/items/$ref',
-    'type.unresolved /state/transactions/type',
-    'slot.missing /surfaces/visual/views/statement/body/children/1',
-    'type.unresolved /types/Statement/properties/settlement/oneOf/0/$ref',
-    'type.unresolved /types/Statement/properties/transactions/items/$ref',
-    'uses.catalogNotFound /uses/catalogs/finance',
-  ],
-  'code-modules.oad.json': [],
-  'extensions.oad.json': [],
+const fixtureRegistryDir = new URL('conformance/0.1/definitions/registry/', repo);
+const fixtureRegistry = new MemoryRegistry().add(core as never).add(defaultDesign as never);
+for (const file of readdirSync(fixtureRegistryDir).filter((f) => f.endsWith('.json')).sort()) {
+  fixtureRegistry.add(readJson(new URL(file, fixtureRegistryDir)) as never);
+}
+
+const expectedWarnings: Record<string, string[]> = {
   'flows.oad.json': [
     'trigger.noBackground /flows/approval/states/managerReview/after/P3D',
     'trigger.noBackground /flows/onboarding/states/welcome/after/PT30S',
   ],
-  'full-metadata.oad.json': ['uses.catalogNotFound /uses/catalogs/legacy'],
-  'minimal.oad.json': [],
-  'names.oad.json': [],
-  'parts.oad.json': [
-    'export.unknown /exports/events/0',
-    'uses.catalogNotFound /uses/catalogs/finance',
-    'uses.definitionNotFound /uses/definitions/budgetApp',
-    'uses.definitionNotFound /uses/definitions/packingList',
-  ],
-  'rules.oad.json': [
-    'contract.unknown /capabilities/notify/contract',
-    'trigger.noBackground /rules/weeklyReminder/when/every',
-    'uses.catalogNotFound /uses/catalogs/finance',
-  ],
-  'state-kinds.oad.json': ['uses.catalogNotFound /uses/catalogs/finance'],
-  'steps.oad.json': ['contract.unknown /capabilities/notify/contract'],
-  'types.oad.json': [],
-  'visual.oad.json': [
-    'reference.unknownViewInput /surfaces/visual/views/deposit/body/children/0/props/value',
-    'reference.unknownViewInput /surfaces/visual/views/deposit/body/children/1/on/press/0/then/0/with/id',
-    'contract.unknown /surfaces/visual/views/home/body/children/3/control',
-    'slot.unknown /surfaces/visual/views/home/body/children/4/slots/empty',
-    'contract.unknown /surfaces/visual/views/home/body/children/4/slots/item/control',
-    'contract.unknown /surfaces/visual/views/home/body/children/5/control',
-    'uses.catalogNotFound /uses/catalogs/charts',
-    'uses.designNotFound /uses/design',
-  ],
-  'voice.oad.json': [],
+  'rules.oad.json': ['trigger.noBackground /rules/weeklyReminder/when/every'],
 };
 
 const schemaValidDir = new URL('conformance/0.1/definitions/valid/', repo);
 for (const file of readdirSync(schemaValidDir).filter((f) => f.endsWith('.json')).sort()) {
-  test(`definitions/valid/${file} has only its understood semantic diagnostics`, () => {
-    const { diagnostics } = check(readJson(new URL(file, schemaValidDir)), coreRegistry);
+  test(`definitions/valid/${file} has no semantic errors and only its deliberate warnings`, () => {
+    const { ok, diagnostics } = check(readJson(new URL(file, schemaValidDir)), fixtureRegistry);
+    assert.equal(ok, true, format(diagnostics));
     const actual = diagnostics.map((d) => `${d.code} ${d.pointer}`).sort();
-    assert.ok(Object.hasOwn(expected, file), `no expectation recorded for ${file}:\n${format(diagnostics)}`);
-    assert.deepEqual(actual, [...expected[file]!].sort(), format(diagnostics));
+    assert.deepEqual(actual, [...(expectedWarnings[file] ?? [])].sort(), format(diagnostics));
   });
 }
 

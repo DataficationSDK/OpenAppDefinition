@@ -1,0 +1,26 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.legacy-controls",
+  "version": "2.1.0",
+  "meta": {
+    "name": "Legacy controls",
+    "description": "An older control catalog, resolved through a range with alternatives and a hyphen range."
+  },
+  "contracts": {
+    "banner": {
+      "kind": "control",
+      "intent": "Show a one-line announcement.",
+      "interface": {
+        "props": {
+          "message": { "type": "string", "description": "The announcement." }
+        }
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "full", "note": "Read aloud." }
+      },
+      "accessibility": { "role": "status" },
+      "deprecated": { "version": "2.1.0", "note": "Use the core alert control." }
+    }
+  }
+}

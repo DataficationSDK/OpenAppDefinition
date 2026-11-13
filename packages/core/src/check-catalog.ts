@@ -51,6 +51,11 @@ function checkControl(name: string, contract: Obj, contracts: Obj, ctx: TypeCont
   const props = asObject(iface['props']);
   checkFieldMap(ctx, props, `${p}/interface/props`, diags);
   checkFieldMap(ctx, iface['outputs'], `${p}/interface/outputs`, diags);
+  for (const output of keysOf(iface['outputs'])) {
+    if (Object.hasOwn(props, output)) {
+      diags.add('contract.outputShadowsProp', joinPointer(`${p}/interface/outputs`, output), `output ${output} has the same name as a prop of ${name}`);
+    }
+  }
   for (const [event, decl] of entriesOf(iface['events'])) {
     const ep = joinPointer(`${p}/interface/events`, event);
     checkReservedName(event, ep, diags, 'event name');
@@ -188,7 +193,12 @@ export function checkDesign(doc: unknown, registry?: Registry): CheckResult {
       for (const [mode, groups] of entriesOf(own(doc, 'modes'))) {
         checkReservedName(mode, joinPointer('/modes', mode), diags, 'mode name');
         for (const [group, values] of entriesOf(groups)) {
-          for (const name of keysOf(values)) checkReservedName(name, joinPointer('/modes', mode, group, name), diags, 'token name');
+          const base = own(tokens, group);
+          for (const name of keysOf(values)) {
+            const tp = joinPointer('/modes', mode, group, name);
+            checkReservedName(name, tp, diags, 'token name');
+            if (!Object.hasOwn(asObject(base), name)) diags.add('design.unknownModeToken', tp, `mode ${mode} overrides ${group}.${name}, which the base tokens do not define`);
+          }
         }
       }
       for (const [key, presets] of entriesOf(own(doc, 'variants'))) {

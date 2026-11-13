@@ -1,0 +1,71 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.finance",
+  "version": "1.3.0",
+  "meta": {
+    "name": "Finance",
+    "description": "Capability contracts for reading bank accounts, used by the valid definition fixtures.",
+    "publisher": "Open App Definition conformance",
+    "license": "Apache-2.0"
+  },
+  "types": {
+    "Transaction": {
+      "type": "object",
+      "required": ["id", "amount", "postedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "amount": { "type": "number" },
+        "memo": { "type": "string" },
+        "postedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Payment": {
+      "type": "object",
+      "required": ["kind", "amount"],
+      "properties": {
+        "kind": { "const": "payment" },
+        "amount": { "type": "number" },
+        "settles": { "$ref": "#/types/Transaction" }
+      }
+    }
+  },
+  "contracts": {
+    "accounts": {
+      "kind": "capability",
+      "intent": "Read a person's bank accounts and transactions.",
+      "since": "1.0.0",
+      "interface": {
+        "config": {
+          "accountKind": { "type": "string", "description": "Which kind of account to read.", "required": false }
+        },
+        "operations": {
+          "listTransactions": {
+            "description": "List transactions, newest first.",
+            "input": { "since": { "type": "datetime", "required": false } },
+            "output": "Transaction[]",
+            "scope": "transactions.read",
+            "effect": "read"
+          },
+          "getBalance": {
+            "description": "Read the current balance.",
+            "output": "number",
+            "scope": "balance.read",
+            "effect": "read"
+          }
+        },
+        "events": {
+          "transactionPosted": {
+            "description": "A new transaction appeared.",
+            "payload": { "transaction": { "type": "Transaction" } },
+            "scope": "transactions.read"
+          }
+        },
+        "scopes": {
+          "transactions.read": { "description": "Read your transactions.", "sensitivity": "high" },
+          "balance.read": { "description": "Read your balance.", "sensitivity": "medium" }
+        },
+        "traits": ["offline"]
+      }
+    }
+  }
+}

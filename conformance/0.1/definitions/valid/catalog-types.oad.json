@@ -75,7 +75,11 @@
             "control": "core:stack",
             "children": [
               { "control": "core:image", "props": { "source": "https://logos.example.com/logos/bank.png", "alt": "Bank logo" } },
-              { "control": "core:list", "props": { "items": "=state.transactions", "itemKey": "id" } }
+              {
+                "control": "core:list",
+                "props": { "items": "=state.transactions", "itemKey": "id" },
+                "slots": { "item": { "control": "core:text", "props": { "value": "=`${item.memo}: ${item.amount}`" } } }
+              }
             ]
           }
         }

@@ -2,566 +2,709 @@
   {
     "file": "name-collision.oad.json",
     "code": "name.collision",
-    "pointer": "/parts/store"
+    "pointer": "/parts/store",
+    "violates": "A part shares its name with a capability alias."
   },
   {
     "file": "duplicate-node-id.oad.json",
     "code": "view.duplicateNodeId",
-    "pointer": "/surfaces/visual/views/home/body/children/1/id"
+    "pointer": "/surfaces/visual/views/home/body/children/1/id",
+    "violates": "Two nodes in one view share an id."
   },
   {
     "file": "catalog-not-found.oad.json",
     "code": "uses.catalogNotFound",
-    "pointer": "/uses/catalogs/charts"
+    "pointer": "/uses/catalogs/charts",
+    "violates": "A catalog that no registry holds."
   },
   {
     "file": "catalog-version-not-found.oad.json",
     "code": "uses.catalogNotFound",
-    "pointer": "/uses/catalogs/t"
+    "pointer": "/uses/catalogs/t",
+    "violates": "The catalog exists, but no version satisfies the range."
   },
   {
     "file": "definition-not-found.oad.json",
     "code": "uses.definitionNotFound",
-    "pointer": "/uses/definitions/missing"
+    "pointer": "/uses/definitions/missing",
+    "violates": "An included definition that no registry holds."
   },
   {
     "file": "design-not-found.oad.json",
     "code": "uses.designNotFound",
-    "pointer": "/uses/design"
+    "pointer": "/uses/design",
+    "violates": "A design system that no registry holds."
   },
   {
     "file": "digest-mismatch.oad.json",
     "code": "uses.digestMismatch",
-    "pointer": "/uses/definitions/budgetApp/digest"
+    "pointer": "/uses/definitions/budgetApp/digest",
+    "violates": "The pinned digest is not the digest of the definition the range resolves to."
   },
   {
     "file": "part-cycle.oad.json",
     "code": "part.cycle",
-    "pointer": "/uses/definitions/loop"
+    "pointer": "/uses/definitions/loop",
+    "violates": "The included definitions include each other."
   },
   {
     "file": "part-too-deep.oad.json",
     "code": "part.tooDeep",
-    "pointer": "/uses/definitions/chain"
+    "pointer": "/uses/definitions/chain",
+    "violates": "Parts nest nine levels below this definition."
   },
   {
     "file": "part-invalid.oad.json",
     "code": "part.invalid",
-    "pointer": "/uses/definitions/broken"
+    "pointer": "/uses/definitions/broken",
+    "violates": "The included definition fails its own semantic checks."
   },
   {
     "file": "type-unresolved.oad.json",
     "code": "type.unresolved",
-    "pointer": "/state/selected/type"
+    "pointer": "/state/selected/type",
+    "violates": "A state entry names a type that is not defined."
   },
   {
     "file": "type-catalog-unresolved.oad.json",
     "code": "type.unresolved",
-    "pointer": "/state/selected/type"
+    "pointer": "/state/selected/type",
+    "violates": "A state entry names a catalog type the catalog does not define."
   },
   {
     "file": "type-invalid-pattern.oad.json",
     "code": "type.invalid",
-    "pointer": "/types/Code/pattern"
+    "pointer": "/types/Code/pattern",
+    "violates": "A type pattern is not a valid regular expression."
   },
   {
     "file": "type-cycle.oad.json",
     "code": "type.cycle",
-    "pointer": "/types/First/$ref"
+    "pointer": "/types/First/$ref",
+    "violates": "Two types refer only to each other."
   },
   {
     "file": "initial-type-mismatch.oad.json",
     "code": "value.typeMismatch",
-    "pointer": "/state/goal/initial"
+    "pointer": "/state/goal/initial",
+    "violates": "A literal initial value does not match the declared type."
   },
   {
     "file": "default-type-mismatch.oad.json",
     "code": "value.typeMismatch",
-    "pointer": "/actions/save/input/amount/default"
+    "pointer": "/actions/save/input/amount/default",
+    "violates": "A field default does not match the field type."
   },
   {
     "file": "prop-type-mismatch.oad.json",
     "code": "value.typeMismatch",
-    "pointer": "/surfaces/visual/views/home/body/props/size"
-  },
-  {
-    "file": "expression-syntax.oad.json",
-    "code": "expression.syntax",
-    "pointer": "/state/remaining/derive"
-  },
-  {
-    "file": "dynamic-syntax.oad.json",
-    "code": "expression.syntax",
-    "pointer": "/actions/save/steps/0/to/label"
-  },
-  {
-    "file": "unknown-root.oad.json",
-    "code": "expression.unknownRoot",
-    "pointer": "/state/doubled/derive"
-  },
-  {
-    "file": "unknown-root-initial.oad.json",
-    "code": "expression.unknownRoot",
-    "pointer": "/state/copy/initial"
-  },
-  {
-    "file": "effect-in-derive.oad.json",
-    "code": "expression.effectNotAllowed",
-    "pointer": "/state/token/derive"
-  },
-  {
-    "file": "unknown-function.oad.json",
-    "code": "expression.unknownFunction",
-    "pointer": "/state/label/derive"
-  },
-  {
-    "file": "unknown-state-reference.oad.json",
-    "code": "reference.unknownState",
-    "pointer": "/state/remaining/derive"
-  },
-  {
-    "file": "not-sourced.oad.json",
-    "code": "reference.notSourced",
-    "pointer": "/state/loading/derive"
-  },
-  {
-    "file": "unknown-flow-reference.oad.json",
-    "code": "reference.unknownFlow",
-    "pointer": "/state/stage/derive"
-  },
-  {
-    "file": "collection-flow-reference.oad.json",
-    "code": "reference.unknownFlow",
-    "pointer": "/state/stage/derive"
-  },
-  {
-    "file": "unknown-capability-reference.oad.json",
-    "code": "reference.unknownCapability",
-    "pointer": "/state/online/derive"
-  },
-  {
-    "file": "unknown-view-input.oad.json",
-    "code": "reference.unknownViewInput",
-    "pointer": "/surfaces/visual/views/home/title"
-  },
-  {
-    "file": "unknown-input.oad.json",
-    "code": "reference.unknownInput",
-    "pointer": "/actions/save/allow"
-  },
-  {
-    "file": "state-cycle.oad.json",
-    "code": "state.cycle",
-    "pointer": "/state/a/derive"
-  },
-  {
-    "file": "source-not-read.oad.json",
-    "code": "state.sourceNotRead",
-    "pointer": "/state/saved/source/call"
-  },
-  {
-    "file": "source-interactive.oad.json",
-    "code": "state.sourceNotRead",
-    "pointer": "/state/picked/source/call"
-  },
-  {
-    "file": "write-derived.oad.json",
-    "code": "state.readonly",
-    "pointer": "/actions/bump/steps/0/set"
-  },
-  {
-    "file": "bind-derived.oad.json",
-    "code": "state.readonly",
-    "pointer": "/surfaces/visual/views/home/body/bind/value"
-  },
-  {
-    "file": "write-unknown-entry.oad.json",
-    "code": "write.invalidTarget",
-    "pointer": "/actions/save/steps/0/set"
-  },
-  {
-    "file": "write-item-outside-flow.oad.json",
-    "code": "write.invalidTarget",
-    "pointer": "/actions/save/steps/0/patch"
-  },
-  {
-    "file": "append-not-list.oad.json",
-    "code": "write.notList",
-    "pointer": "/actions/add/steps/0/append"
-  },
-  {
-    "file": "remove-nested-not-list.oad.json",
-    "code": "write.notList",
-    "pointer": "/actions/clear/steps/0/remove"
-  },
-  {
-    "file": "run-unknown-action.oad.json",
-    "code": "action.unknown",
-    "pointer": "/actions/start/steps/0/run"
-  },
-  {
-    "file": "action-cycle.oad.json",
-    "code": "action.cycle",
-    "pointer": "/actions/ping/steps/0/run"
-  },
-  {
-    "file": "action-self-cycle.oad.json",
-    "code": "action.cycle",
-    "pointer": "/actions/again/steps/0/then/0/run"
-  },
-  {
-    "file": "export-internal-action.oad.json",
-    "code": "action.internal",
-    "pointer": "/exports/actions/0"
-  },
-  {
-    "file": "tool-internal-action.oad.json",
-    "code": "action.internal",
-    "pointer": "/surfaces/agent/tools/include/0"
-  },
-  {
-    "file": "code-unknown.oad.json",
-    "code": "code.unknown",
-    "pointer": "/actions/score/steps/0/code"
-  },
-  {
-    "file": "field-unknown.oad.json",
-    "code": "field.unknown",
-    "pointer": "/actions/start/steps/0/with/amt"
-  },
-  {
-    "file": "field-missing.oad.json",
-    "code": "field.missing",
-    "pointer": "/actions/start/steps/0"
-  },
-  {
-    "file": "config-missing.oad.json",
-    "code": "field.missing",
-    "pointer": "/capabilities/store"
+    "pointer": "/surfaces/visual/views/home/body/props/size",
+    "violates": "A literal prop value is not one of the values its catalog type allows."
   },
   {
     "file": "with-type-mismatch.oad.json",
     "code": "value.typeMismatch",
-    "pointer": "/actions/start/steps/0/with/amount"
+    "pointer": "/actions/start/steps/0/with/amount",
+    "violates": "A literal input value does not match the field type."
+  },
+  {
+    "file": "expression-syntax.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/state/remaining/derive",
+    "violates": "A derived expression does not parse."
+  },
+  {
+    "file": "dynamic-syntax.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/actions/save/steps/0/to/label",
+    "violates": "An expression inside a dynamic value does not parse."
+  },
+  {
+    "file": "unknown-root.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/state/doubled/derive",
+    "violates": "A derived expression reads input, which is not in scope there."
+  },
+  {
+    "file": "unknown-root-initial.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/state/copy/initial",
+    "violates": "An initial value reads state, which is not in scope there."
+  },
+  {
+    "file": "effect-in-derive.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/state/token/derive",
+    "violates": "uuid() is called outside a step."
+  },
+  {
+    "file": "unknown-function.oad.json",
+    "code": "expression.unknownFunction",
+    "pointer": "/state/label/derive",
+    "violates": "An expression calls a function that does not exist."
+  },
+  {
+    "file": "unknown-state-reference.oad.json",
+    "code": "reference.unknownState",
+    "pointer": "/state/remaining/derive",
+    "violates": "An expression reads a state entry that does not exist."
+  },
+  {
+    "file": "not-sourced.oad.json",
+    "code": "reference.notSourced",
+    "pointer": "/state/loading/derive",
+    "violates": "sources names a stored entry."
+  },
+  {
+    "file": "unknown-flow-reference.oad.json",
+    "code": "reference.unknownFlow",
+    "pointer": "/state/stage/derive",
+    "violates": "flows names a flow that does not exist."
+  },
+  {
+    "file": "collection-flow-reference.oad.json",
+    "code": "reference.unknownFlow",
+    "pointer": "/state/stage/derive",
+    "violates": "flows names a collection flow, which has no single state."
+  },
+  {
+    "file": "unknown-capability-reference.oad.json",
+    "code": "reference.unknownCapability",
+    "pointer": "/state/online/derive",
+    "violates": "capabilities names an alias that is not declared."
+  },
+  {
+    "file": "unknown-view-input.oad.json",
+    "code": "reference.unknownViewInput",
+    "pointer": "/surfaces/visual/views/home/title",
+    "violates": "view names an input the view does not declare."
+  },
+  {
+    "file": "unknown-input.oad.json",
+    "code": "reference.unknownInput",
+    "pointer": "/actions/save/allow",
+    "violates": "An action guard reads an input field the action does not declare."
+  },
+  {
+    "file": "state-cycle.oad.json",
+    "code": "state.cycle",
+    "pointer": "/state/a/derive",
+    "violates": "Two derived entries read each other."
+  },
+  {
+    "file": "source-not-read.oad.json",
+    "code": "state.sourceNotRead",
+    "pointer": "/state/saved/source/call",
+    "violates": "A state source calls an operation that writes."
+  },
+  {
+    "file": "source-interactive.oad.json",
+    "code": "state.sourceNotRead",
+    "pointer": "/state/picked/source/call",
+    "violates": "A state source calls an interactive operation."
+  },
+  {
+    "file": "write-derived.oad.json",
+    "code": "state.readonly",
+    "pointer": "/actions/bump/steps/0/set",
+    "violates": "A step writes a derived entry."
+  },
+  {
+    "file": "bind-derived.oad.json",
+    "code": "state.readonly",
+    "pointer": "/surfaces/visual/views/home/body/bind/value",
+    "violates": "A binding targets a derived entry."
+  },
+  {
+    "file": "write-unknown-entry.oad.json",
+    "code": "write.invalidTarget",
+    "pointer": "/actions/save/steps/0/set",
+    "violates": "A step writes a state entry that does not exist."
+  },
+  {
+    "file": "write-item-outside-flow.oad.json",
+    "code": "write.invalidTarget",
+    "pointer": "/actions/save/steps/0/patch",
+    "violates": "A step writes item outside a collection flow transition."
+  },
+  {
+    "file": "append-not-list.oad.json",
+    "code": "write.notList",
+    "pointer": "/actions/add/steps/0/append",
+    "violates": "append targets a number."
+  },
+  {
+    "file": "remove-nested-not-list.oad.json",
+    "code": "write.notList",
+    "pointer": "/actions/clear/steps/0/remove",
+    "violates": "remove targets an object field whose schema type is string."
+  },
+  {
+    "file": "run-unknown-action.oad.json",
+    "code": "action.unknown",
+    "pointer": "/actions/start/steps/0/run",
+    "violates": "run names an action that does not exist."
+  },
+  {
+    "file": "action-cycle.oad.json",
+    "code": "action.cycle",
+    "pointer": "/actions/ping/steps/0/run",
+    "violates": "Two actions run each other."
+  },
+  {
+    "file": "action-self-cycle.oad.json",
+    "code": "action.cycle",
+    "pointer": "/actions/again/steps/0/then/0/run",
+    "violates": "An action runs itself."
+  },
+  {
+    "file": "export-internal-action.oad.json",
+    "code": "action.internal",
+    "pointer": "/exports/actions/0",
+    "violates": "An internal action is exported."
+  },
+  {
+    "file": "tool-internal-action.oad.json",
+    "code": "action.internal",
+    "pointer": "/surfaces/agent/tools/include/0",
+    "violates": "An internal action is listed as an agent tool."
+  },
+  {
+    "file": "code-unknown.oad.json",
+    "code": "code.unknown",
+    "pointer": "/actions/score/steps/0/code",
+    "violates": "A code step names a module that does not exist."
+  },
+  {
+    "file": "field-unknown.oad.json",
+    "code": "field.unknown",
+    "pointer": "/actions/start/steps/0/with/amt",
+    "violates": "A literal with object names an input field the action does not declare."
+  },
+  {
+    "file": "field-missing.oad.json",
+    "code": "field.missing",
+    "pointer": "/actions/start/steps/0",
+    "violates": "run omits a required input field."
+  },
+  {
+    "file": "config-missing.oad.json",
+    "code": "field.missing",
+    "pointer": "/capabilities/store",
+    "violates": "Capability config omits a required config field."
   },
   {
     "file": "contract-unknown.oad.json",
     "code": "contract.unknown",
-    "pointer": "/capabilities/bank/contract"
+    "pointer": "/capabilities/bank/contract",
+    "violates": "A capability names a contract the catalog does not have."
   },
   {
     "file": "contract-unknown-alias.oad.json",
     "code": "contract.unknown",
-    "pointer": "/surfaces/visual/views/home/body/control"
+    "pointer": "/surfaces/visual/views/home/body/control",
+    "violates": "A node names a catalog alias that is not in uses.catalogs."
   },
   {
     "file": "contract-wrong-kind.oad.json",
     "code": "contract.wrongKind",
-    "pointer": "/capabilities/layout/contract"
+    "pointer": "/capabilities/layout/contract",
+    "violates": "A capability names a control contract."
   },
   {
     "file": "node-wrong-kind.oad.json",
     "code": "contract.wrongKind",
-    "pointer": "/surfaces/visual/views/home/body/control"
+    "pointer": "/surfaces/visual/views/home/body/control",
+    "violates": "A node names a capability contract."
   },
   {
     "file": "operation-unknown.oad.json",
     "code": "operation.unknown",
-    "pointer": "/actions/sync/steps/0/call"
+    "pointer": "/actions/sync/steps/0/call",
+    "violates": "A call names an operation the contract does not have."
   },
   {
     "file": "call-unknown-capability.oad.json",
     "code": "operation.unknown",
-    "pointer": "/actions/notify/steps/0/call"
+    "pointer": "/actions/notify/steps/0/call",
+    "violates": "A call names a capability alias that is not declared."
   },
   {
     "file": "event-unknown.oad.json",
     "code": "event.unknown",
-    "pointer": "/rules/onDone/when/event"
+    "pointer": "/rules/onDone/when/event",
+    "violates": "A rule triggers on an app event no step emits."
   },
   {
     "file": "capability-event-unknown.oad.json",
     "code": "event.unknown",
-    "pointer": "/rules/onMoved/when/event"
+    "pointer": "/rules/onMoved/when/event",
+    "violates": "A rule triggers on a capability event the contract does not declare."
   },
   {
     "file": "control-event-unknown.oad.json",
     "code": "event.unknown",
-    "pointer": "/surfaces/visual/views/home/body/on/tap"
+    "pointer": "/surfaces/visual/views/home/body/on/tap",
+    "violates": "A node handles an event the control does not declare."
   },
   {
     "file": "action-event-unknown.oad.json",
     "code": "event.unknown",
-    "pointer": "/rules/after/when/event"
+    "pointer": "/rules/after/when/event",
+    "violates": "action:name names an action that does not exist."
   },
   {
     "file": "grant-unknown-capability.oad.json",
     "code": "grant.unknownTarget",
-    "pointer": "/grants/read/capability"
+    "pointer": "/grants/read/capability",
+    "violates": "A grant request names a capability that is not declared."
   },
   {
     "file": "grant-unknown-code.oad.json",
     "code": "grant.unknownTarget",
-    "pointer": "/grants/run/code"
+    "pointer": "/grants/run/code",
+    "violates": "A grant request names a code module that is not declared."
   },
   {
     "file": "grant-unknown-scope.oad.json",
     "code": "grant.unknownScope",
-    "pointer": "/grants/read/scopes/1"
+    "pointer": "/grants/read/scopes/1",
+    "violates": "A grant request names a scope the contract does not declare."
   },
   {
     "file": "grant-uncovered.oad.json",
     "code": "grant.uncovered",
-    "pointer": "/actions/load/steps/0/call"
+    "pointer": "/actions/load/steps/0/call",
+    "violates": "A call needs a scope no grant request covers."
   },
   {
     "file": "grant-uncovered-source.oad.json",
     "code": "grant.uncovered",
-    "pointer": "/state/items/source/call"
+    "pointer": "/state/items/source/call",
+    "violates": "A state source needs a scope no grant request covers."
   },
   {
     "file": "grant-uncovered-event.oad.json",
     "code": "grant.uncovered",
-    "pointer": "/rules/onChange/when/event"
+    "pointer": "/rules/onChange/when/event",
+    "violates": "A capability event trigger needs a scope no grant request covers."
+  },
+  {
+    "file": "grant-uncovered-refresh-event.oad.json",
+    "code": "grant.uncovered",
+    "pointer": "/state/items/source/refresh/on/1",
+    "violates": "A refresh occasion names a capability event whose scope no grant request covers."
   },
   {
     "file": "requires-uncovered.oad.json",
     "code": "grant.requiresUncovered",
-    "pointer": "/surfaces/visual/views/home/body/control"
+    "pointer": "/surfaces/visual/views/home/body/control",
+    "violates": "A control requires a capability scope no grant request covers."
   },
   {
     "file": "code-no-grant.oad.json",
     "code": "code.noGrant",
-    "pointer": "/code/double"
+    "pointer": "/code/double",
+    "violates": "A code module has no grant request."
   },
   {
     "file": "egress-ungranted.oad.json",
     "code": "egress.ungranted",
-    "pointer": "/surfaces/visual/views/home/body/props/source"
+    "pointer": "/surfaces/visual/views/home/body/props/source",
+    "violates": "A remote prop is set without a granted egress capability."
+  },
+  {
+    "file": "egress-ungranted-dynamic.oad.json",
+    "code": "egress.ungranted",
+    "pointer": "/surfaces/visual/views/home/body/props/source",
+    "violates": "A remote prop set from an expression, in a definition with no egress capability at all."
   },
   {
     "file": "egress-origin-mismatch.oad.json",
     "code": "egress.originMismatch",
-    "pointer": "/surfaces/visual/views/home/body/props/source"
+    "pointer": "/surfaces/visual/views/home/body/props/source",
+    "violates": "A literal remote address is not on the granted origin."
   },
   {
     "file": "every-no-background.oad.json",
     "code": "trigger.noBackground",
-    "pointer": "/rules/tick/when/every"
+    "pointer": "/rules/tick/when/every",
+    "violates": "A timer rule has no background grant."
   },
   {
     "file": "zero-duration.oad.json",
     "code": "duration.invalid",
-    "pointer": "/grants/tell/duration"
+    "pointer": "/grants/tell/duration",
+    "violates": "A grant asks for a lifetime of zero."
   },
   {
     "file": "prop-unknown.oad.json",
     "code": "prop.unknown",
-    "pointer": "/surfaces/visual/views/home/body/props/color"
+    "pointer": "/surfaces/visual/views/home/body/props/color",
+    "violates": "A node sets a prop the control does not declare."
   },
   {
     "file": "prop-missing.oad.json",
     "code": "prop.missing",
-    "pointer": "/surfaces/visual/views/home/body"
+    "pointer": "/surfaces/visual/views/home/body",
+    "violates": "A node omits a required prop."
   },
   {
     "file": "bind-not-bindable.oad.json",
     "code": "bind.invalid",
-    "pointer": "/surfaces/visual/views/home/body/bind/label"
+    "pointer": "/surfaces/visual/views/home/body/bind/label",
+    "violates": "A node binds a prop that is not bindable."
   },
   {
     "file": "slot-unknown.oad.json",
     "code": "slot.unknown",
-    "pointer": "/surfaces/visual/views/home/body/slots/footer"
+    "pointer": "/surfaces/visual/views/home/body/slots/footer",
+    "violates": "A node fills a slot the control does not declare."
   },
   {
     "file": "slot-missing.oad.json",
     "code": "slot.missing",
-    "pointer": "/surfaces/visual/views/home/body"
+    "pointer": "/surfaces/visual/views/home/body",
+    "violates": "A node leaves a required slot empty."
   },
   {
     "file": "children-none.oad.json",
     "code": "node.children",
-    "pointer": "/surfaces/visual/views/home/body/children"
+    "pointer": "/surfaces/visual/views/home/body/children",
+    "violates": "A control that takes no children has children."
   },
   {
     "file": "children-one.oad.json",
     "code": "node.children",
-    "pointer": "/surfaces/visual/views/home/body/children/1"
+    "pointer": "/surfaces/visual/views/home/body/children/1",
+    "violates": "A control that takes one child has two."
   },
   {
     "file": "view-unknown-start.oad.json",
     "code": "view.unknown",
-    "pointer": "/surfaces/visual/start"
+    "pointer": "/surfaces/visual/start",
+    "violates": "start names a view that does not exist."
   },
   {
     "file": "navigate-unknown-view.oad.json",
     "code": "view.unknown",
-    "pointer": "/surfaces/visual/views/home/body/on/press/navigate"
+    "pointer": "/surfaces/visual/views/home/body/on/press/navigate",
+    "violates": "navigate names a view that does not exist."
   },
   {
     "file": "send-unknown-flow.oad.json",
     "code": "flow.unknown",
-    "pointer": "/actions/pay/steps/0/to"
+    "pointer": "/actions/pay/steps/0/to",
+    "violates": "send names a flow that does not exist."
   },
   {
     "file": "flow-unknown-state.oad.json",
     "code": "flow.unknownState",
-    "pointer": "/flows/checkout/states/shopping/on/pay/to"
+    "pointer": "/flows/checkout/states/shopping/on/pay/to",
+    "violates": "A transition targets a state that does not exist."
   },
   {
     "file": "send-unknown-event.oad.json",
     "code": "flow.unknownEvent",
-    "pointer": "/actions/pay/steps/0/send"
+    "pointer": "/actions/pay/steps/0/send",
+    "violates": "send names an event no state handles."
   },
   {
     "file": "send-key-on-singleton.oad.json",
     "code": "flow.keyMismatch",
-    "pointer": "/actions/pay/steps/0/key"
+    "pointer": "/actions/pay/steps/0/key",
+    "violates": "send carries a key to a singleton flow."
   },
   {
     "file": "send-no-key-to-collection.oad.json",
     "code": "flow.keyMismatch",
-    "pointer": "/actions/approve/steps/0"
+    "pointer": "/actions/approve/steps/0",
+    "violates": "send omits the key a collection flow needs."
   },
   {
     "file": "flow-collection-not-list.oad.json",
     "code": "flow.invalidCollection",
-    "pointer": "/flows/approval/over/collection"
+    "pointer": "/flows/approval/over/collection",
+    "violates": "A collection flow runs over a value that is not a list."
   },
   {
     "file": "flow-unreachable.oad.json",
     "code": "flow.unreachable",
-    "pointer": "/flows/checkout/states/refunded"
+    "pointer": "/flows/checkout/states/refunded",
+    "violates": "A flow state cannot be reached."
   },
   {
     "file": "part-unknown-definition.oad.json",
     "code": "part.unknownDefinition",
-    "pointer": "/parts/budget/definition"
+    "pointer": "/parts/budget/definition",
+    "violates": "A part names an alias that is not in uses.definitions."
   },
   {
     "file": "part-node-unknown.oad.json",
     "code": "part.unknown",
-    "pointer": "/surfaces/visual/views/home/body/part"
+    "pointer": "/surfaces/visual/views/home/body/part",
+    "violates": "A part node names a part that is not declared."
   },
   {
     "file": "part-action-not-exported.oad.json",
     "code": "part.notExported",
-    "pointer": "/actions/restart/steps/0/run"
+    "pointer": "/actions/restart/steps/0/run",
+    "violates": "run names a part action the part does not export."
   },
   {
     "file": "part-state-not-exported.oad.json",
     "code": "part.notExported",
-    "pointer": "/state/target/derive"
+    "pointer": "/state/target/derive",
+    "violates": "An expression reads part state the part does not export."
   },
   {
     "file": "part-view-not-exported.oad.json",
     "code": "part.notExported",
-    "pointer": "/surfaces/visual/views/home/body/view"
+    "pointer": "/surfaces/visual/views/home/body/view",
+    "violates": "A part node names a view the part does not export."
   },
   {
     "file": "part-input-not-exported.oad.json",
     "code": "part.notExported",
-    "pointer": "/parts/budget/with/saved"
+    "pointer": "/parts/budget/with/saved",
+    "violates": "A part with names an input the part does not export."
   },
   {
     "file": "part-capability-unknown.oad.json",
     "code": "part.capabilityUnknown",
-    "pointer": "/parts/budget/capabilities/notify"
+    "pointer": "/parts/budget/capabilities/notify",
+    "violates": "A part capability mapping names a capability the part does not have."
   },
   {
     "file": "part-capability-mismatch.oad.json",
     "code": "part.capabilityMismatch",
-    "pointer": "/parts/budget/capabilities/alerts"
+    "pointer": "/parts/budget/capabilities/alerts",
+    "violates": "A part capability is mapped to a parent capability with another contract."
   },
   {
     "file": "part-grant-unknown.oad.json",
     "code": "part.grantUnknown",
-    "pointer": "/parts/budget/grants/readBank"
+    "pointer": "/parts/budget/grants/readBank",
+    "violates": "A part grant adjustment names a request the part does not make."
   },
   {
     "file": "part-grant-widens.oad.json",
     "code": "part.grantWidens",
-    "pointer": "/parts/budget/grants/sendAlerts/rate"
+    "pointer": "/parts/budget/grants/sendAlerts/rate",
+    "violates": "A part grant adjustment raises the rate."
   },
   {
     "file": "part-grant-widens-scope.oad.json",
     "code": "part.grantWidens",
-    "pointer": "/parts/budget/grants/sendAlerts/scopes/0"
+    "pointer": "/parts/budget/grants/sendAlerts/scopes/0",
+    "violates": "A part grant adjustment adds a scope the part did not request."
   },
   {
     "file": "export-unknown.oad.json",
     "code": "export.unknown",
-    "pointer": "/exports/state/0"
+    "pointer": "/exports/state/0",
+    "violates": "exports names a state entry that does not exist."
   },
   {
     "file": "export-event-not-emitted.oad.json",
     "code": "export.unknown",
-    "pointer": "/exports/events/0"
+    "pointer": "/exports/events/0",
+    "violates": "exports names an event no step emits."
   },
   {
     "file": "export-input-not-stored.oad.json",
     "code": "export.notStored",
-    "pointer": "/exports/inputs/goal"
+    "pointer": "/exports/inputs/goal",
+    "violates": "An exported input points at a derived entry."
   },
   {
     "file": "agent-unknown-tool.oad.json",
     "code": "surface.unknownName",
-    "pointer": "/surfaces/agent/tools/describe/save"
+    "pointer": "/surfaces/agent/tools/describe/save",
+    "violates": "An agent tool description names an action that does not exist."
+  },
+  {
+    "file": "agent-unknown-excluded-tool.oad.json",
+    "code": "surface.unknownName",
+    "pointer": "/surfaces/agent/tools/exclude/1",
+    "violates": "An agent tool exclusion names an action that does not exist; excluding an internal action is fine."
   },
   {
     "file": "agent-unknown-resource.oad.json",
     "code": "surface.unknownName",
-    "pointer": "/surfaces/agent/resources/exclude/0"
+    "pointer": "/surfaces/agent/resources/exclude/0",
+    "violates": "An agent resource list names a state entry that does not exist."
   },
   {
     "file": "voice-unknown-action.oad.json",
     "code": "action.unknown",
-    "pointer": "/surfaces/voice/intents/save/action"
+    "pointer": "/surfaces/voice/intents/save/action",
+    "violates": "A voice intent names an action that does not exist."
   },
   {
     "file": "voice-unknown-slot.oad.json",
     "code": "voice.unknownSlot",
-    "pointer": "/surfaces/voice/intents/add/examples/1"
+    "pointer": "/surfaces/voice/intents/add/examples/1",
+    "violates": "A voice example has a placeholder that is not an input field."
   },
   {
     "file": "catalog-scope-undeclared.oadcatalog.json",
     "code": "scope.undeclared",
-    "pointer": "/contracts/store/interface/operations/list/scope"
+    "pointer": "/contracts/store/interface/operations/list/scope",
+    "violates": "An operation uses a scope the contract does not declare."
   },
   {
     "file": "catalog-label-prop-unknown.oadcatalog.json",
     "code": "contract.unknownReference",
-    "pointer": "/contracts/badge/accessibility/labelProp"
+    "pointer": "/contracts/badge/accessibility/labelProp",
+    "violates": "labelProp names a prop the control does not declare."
   },
   {
     "file": "catalog-degrade-unknown.oadcatalog.json",
     "code": "contract.unknownReference",
-    "pointer": "/contracts/chart/surfaces/voice/degradeTo"
+    "pointer": "/contracts/chart/surfaces/voice/degradeTo",
+    "violates": "degradeTo names a contract that does not exist."
   },
   {
     "file": "catalog-requires-invalid.oadcatalog.json",
     "code": "contract.invalidRequires",
-    "pointer": "/contracts/feed/requires/0/scopes/0"
+    "pointer": "/contracts/feed/requires/0/scopes/0",
+    "violates": "requires names a scope the required contract does not declare."
+  },
+  {
+    "file": "catalog-output-shadows-prop.oadcatalog.json",
+    "code": "contract.outputShadowsProp",
+    "pointer": "/contracts/form/interface/outputs/valid",
+    "violates": "A control output has the same name as one of its props."
   },
   {
     "file": "catalog-value-change-mismatch.oadcatalog.json",
     "code": "contract.valueChangeMismatch",
-    "pointer": "/contracts/amount/interface/events/change/payload/value/type"
+    "pointer": "/contracts/amount/interface/events/change/payload/value/type",
+    "violates": "The change payload value has a different type than the bindable value prop."
   },
   {
     "file": "catalog-type-unresolved.oadcatalog.json",
     "code": "type.unresolved",
-    "pointer": "/contracts/list/interface/props/items/type"
+    "pointer": "/contracts/list/interface/props/items/type",
+    "violates": "A prop type names a type the catalog does not define."
   },
   {
     "file": "design-unknown-contract.oaddesign.json",
     "code": "design.unknownContract",
-    "pointer": "/variants/com.example.semantic-test:slider"
+    "pointer": "/variants/com.example.semantic-test:slider",
+    "violates": "A variant names a control the catalog does not have."
   },
   {
     "file": "design-unknown-variant-prop.oaddesign.json",
     "code": "design.unknownVariantProp",
-    "pointer": "/variants/com.example.semantic-test:button/primary/emphasis"
+    "pointer": "/variants/com.example.semantic-test:button/primary/emphasis",
+    "violates": "A variant preset sets a prop the control does not declare."
+  },
+  {
+    "file": "design-unknown-mode-token.oaddesign.json",
+    "code": "design.unknownModeToken",
+    "pointer": "/modes/dark/color/glow",
+    "violates": "A mode introduces a color token the base tokens do not define."
   }
 ]

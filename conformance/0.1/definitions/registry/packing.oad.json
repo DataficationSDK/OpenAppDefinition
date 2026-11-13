@@ -1,0 +1,41 @@
+{
+  "oad": "0.1",
+  "id": "com.example.packing",
+  "version": "2.4.1",
+  "meta": {
+    "name": "Packing list",
+    "description": "A packing checklist included as a part by the parts fixture. Exports an action and a view."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" }
+    }
+  },
+  "state": {
+    "items": { "type": "string[]", "initial": ["Passport", "Charger"] }
+  },
+  "actions": {
+    "reset": {
+      "description": "Start the packing list over.",
+      "steps": [ { "set": "state.items", "to": [] } ]
+    }
+  },
+  "exports": {
+    "actions": ["reset"],
+    "views": ["checklist"]
+  },
+  "surfaces": {
+    "visual": {
+      "start": "checklist",
+      "views": {
+        "checklist": {
+          "body": {
+            "control": "core:list",
+            "props": { "items": "=state.items", "label": "To pack", "empty": "Nothing left to pack." },
+            "slots": { "item": { "control": "core:text", "props": { "value": "=item" } } }
+          }
+        }
+      }
+    }
+  }
+}

@@ -14,11 +14,11 @@
   },
   "capabilities": {
     "bank": { "contract": "finance:accounts", "description": "Notices new deposits." },
-    "notify": { "contract": "core:notifications", "description": "Sends you reminders and congratulations." }
+    "notify": { "contract": "core:notify", "description": "Sends you reminders and congratulations." }
   },
   "grants": {
     "watchDeposits": { "capability": "bank", "scopes": ["transactions.read"], "reason": "Notice new deposits." },
-    "sendNotifications": { "capability": "notify", "scopes": ["notifications.send"], "reason": "Remind and congratulate you.", "rate": { "count": 10, "per": "P1D" } }
+    "sendNotifications": { "capability": "notify", "scopes": ["notify.self"], "reason": "Remind and congratulate you.", "rate": { "count": 10, "per": "P1D" } }
   },
   "state": {
     "goal": { "type": "number", "initial": 1000 },

@@ -180,6 +180,10 @@
         "last4": "4242"
       }
     },
+    "picture": {
+      "type": "string",
+      "initial": "https://images.example.com/default.png"
+    },
     "startedAt": {
       "type": "datetime",
       "initial": "=env.now"
@@ -196,7 +200,8 @@
           "on": [
             "open",
             "change",
-            "store.changed"
+            "store.changed",
+            "store.saved"
           ]
         }
       }
@@ -671,7 +676,8 @@
       "instructions": "Submit requests for the user and approve them only when asked.",
       "tools": {
         "exclude": [
-          "clearDone"
+          "clearDone",
+          "notify"
         ],
         "describe": {
           "submit": "Submit a purchase request in whole currency units."
@@ -788,6 +794,13 @@
                   "props": {
                     "text": "Hero image"
                   }
+                }
+              },
+              {
+                "control": "t:picture",
+                "props": {
+                  "source": "=state.picture",
+                  "alt": "Chosen picture"
                 }
               },
               {

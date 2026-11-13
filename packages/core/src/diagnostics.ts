@@ -71,7 +71,7 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   // Actions, code and steps
   'action.unknown': { severity: 'error', applies: 'definition', rule: 'run, voice intents and action:name triggers name existing actions; partName.actionName names an action the part exports.' },
   'action.cycle': { severity: 'error', applies: 'definition', rule: 'The static call graph of actions formed by run steps is acyclic.' },
-  'action.internal': { severity: 'error', applies: 'definition', rule: 'Internal actions are not listed in exports, agent tool lists or descriptions, or voice intents.' },
+  'action.internal': { severity: 'error', applies: 'definition', rule: 'Internal actions are not listed in exports, agent tools.include or tools.describe, or voice intents.' },
   'code.unknown': { severity: 'error', applies: 'definition', rule: 'Code steps name declared code modules.' },
   'field.unknown': { severity: 'error', applies: 'definition', rule: 'A literal input object names only fields the target declares.' },
   'field.missing': { severity: 'error', applies: 'definition', rule: 'A literal input object, or an absent one, supplies every required field of the target.' },
@@ -83,7 +83,7 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'event.unknown': { severity: 'error', applies: 'definition', rule: 'Event names in triggers, refresh lists and node handlers resolve to an emitted app event, a capability event, an action, a flow, a part export or a control event.' },
   'grant.unknownTarget': { severity: 'error', applies: 'definition', rule: 'A grant request names a declared capability or code module.' },
   'grant.unknownScope': { severity: 'error', applies: 'definition', rule: 'Grant request scopes are declared by the capability contract.' },
-  'grant.uncovered': { severity: 'error', applies: 'definition', rule: 'Every operation called and every capability event used is covered by the scopes of a grant request on that capability.' },
+  'grant.uncovered': { severity: 'error', applies: 'definition', rule: 'Every operation called, and every capability event used in a rule trigger or a refresh.on list, is covered by the scopes of a grant request on that capability.' },
   'grant.requiresUncovered': { severity: 'error', applies: 'definition', rule: 'The requires list of every contract used is covered by grant requests on capabilities with the required contracts.' },
   'code.noGrant': { severity: 'error', applies: 'definition', rule: 'Every code module has a grant request naming it.' },
   'egress.ungranted': { severity: 'error', applies: 'definition', rule: 'A control prop marked remote is set only when a capability with the egress trait has a grant request.' },
@@ -128,10 +128,12 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'contract.unknownReference': { severity: 'error', applies: 'catalog', rule: 'labelProp names a declared prop, and degradeTo and deprecated.replacement name control contracts in the same catalog.' },
   'contract.invalidRequires': { severity: 'error', applies: 'catalog', rule: 'requires entries that name a contract of the same catalog name a capability contract and scopes it declares.' },
   'contract.egressWithoutOrigin': { severity: 'error', applies: 'catalog', rule: 'A capability contract with the egress trait declares a config field named origin.', schemaEnforced: true },
+  'contract.outputShadowsProp': { severity: 'error', applies: 'catalog', rule: 'A control output does not share a name with a prop of the same control.' },
   'contract.valueChangeMismatch': { severity: 'warning', applies: 'catalog', rule: 'A bindable prop named value and a change event of the same control carry a payload field value of the same type.' },
 
   // Design systems
   'design.missingToken': { severity: 'error', applies: 'design', rule: 'A design system defines every required color and space token.', schemaEnforced: true },
+  'design.unknownModeToken': { severity: 'error', applies: 'design', rule: 'A mode overrides only tokens the base tokens define.' },
   'design.unknownContract': { severity: 'error', applies: 'design', rule: 'Variant keys name a control contract of a catalog the registry holds.' },
   'design.unknownVariantProp': { severity: 'error', applies: 'design', rule: 'Variant presets set only props the control contract declares.' },
 });

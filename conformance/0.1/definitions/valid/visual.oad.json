@@ -67,14 +67,15 @@
                 "props": { "label": "Update goal", "variant": "primary", "disabled": "=state.draftGoal == null" },
                 "on": { "press": { "run": "setGoal", "with": { "amount": "=state.draftGoal" } } }
               },
-              { "control": "core:switch", "props": { "label": "Show history" }, "bind": { "checked": "state.showHistory" } },
+              { "control": "core:toggle", "props": { "label": "Show history" }, "bind": { "value": "state.showHistory" } },
               {
                 "control": "core:list",
                 "when": "state.showHistory && size(state.deposits) > 0",
-                "props": { "label": "Deposits", "items": "=state.deposits", "itemKey": "id" },
+                "props": { "label": "Deposits", "items": "=state.deposits", "itemKey": "id", "empty": "No deposits yet." },
                 "slots": {
                   "item": {
-                    "control": "core:row",
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal", "gap": "small" },
                     "children": [
                       { "control": "core:text", "props": { "value": "=item.memo" } },
                       {
@@ -83,14 +84,13 @@
                         "on": { "press": [ { "navigate": "deposit", "with": { "id": "=item.id" } } ] }
                       }
                     ]
-                  },
-                  "empty": { "control": "core:text", "props": { "value": "No deposits yet." } }
+                  }
                 }
               },
               {
-                "control": "core:tag",
+                "control": "core:badge",
                 "each": { "in": "state.deposits.filter(d, d.amount >= 100)", "as": "big", "key": "big.id" },
-                "props": { "label": "=`Big deposit: ${big.amount}`" }
+                "props": { "label": "=`Big deposit: ${big.amount}`", "tone": "success" }
               },
               {
                 "control": "core:text",
@@ -106,7 +106,7 @@
           "body": {
             "control": "core:stack",
             "children": [
-              { "control": "core:text", "props": { "value": "=state.deposits.filter(d, d.id == view.deposit.id)[0].memo" } },
+              { "control": "core:text", "props": { "value": "=state.deposits.filter(d, d.id == view.id)[0].memo" } },
               {
                 "control": "core:button",
                 "props": { "label": "Delete" },
@@ -115,7 +115,7 @@
                     {
                       "if": "size(state.deposits) > 0",
                       "then": [
-                        { "run": "removeDeposit", "with": { "id": "=view.deposit.id" } },
+                        { "run": "removeDeposit", "with": { "id": "=view.id" } },
                         { "navigate": "back" }
                       ],
                       "else": [ { "navigate": "home" } ]

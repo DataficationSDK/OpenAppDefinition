@@ -32,14 +32,14 @@
   },
   "capabilities": {
     "notify": {
-      "contract": "core:notifications",
+      "contract": "core:notify",
       "description": "Sends you a notification with the list total."
     }
   },
   "grants": {
     "sendNotifications": {
       "capability": "notify",
-      "scopes": ["notifications.send"],
+      "scopes": ["notify.self"],
       "reason": "Tell you the total when you finish the list."
     },
     "rounding": {

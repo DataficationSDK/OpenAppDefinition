@@ -1,4 +1,9 @@
-import { readFileSync } from 'node:fs';
+import common from '../../../spec/0.1/schema/common.schema.json' with { type: 'json' };
+import definition from '../../../spec/0.1/schema/definition.schema.json' with { type: 'json' };
+import catalog from '../../../spec/0.1/schema/catalog.schema.json' with { type: 'json' };
+import design from '../../../spec/0.1/schema/design.schema.json' with { type: 'json' };
+import history from '../../../spec/0.1/schema/history.schema.json' with { type: 'json' };
+import signature from '../../../spec/0.1/schema/signature.schema.json' with { type: 'json' };
 
 export type DocumentKind = 'definition' | 'catalog' | 'design' | 'history' | 'signature';
 
@@ -7,20 +12,18 @@ export const documentKinds: readonly DocumentKind[] = ['definition', 'catalog', 
 /** A JSON Schema object as loaded from disk. */
 export type SchemaNode = { [key: string]: unknown };
 
-const schemaDir = new URL('../../../spec/0.1/schema/', import.meta.url);
-
-function load(file: string): SchemaNode {
-  return JSON.parse(readFileSync(new URL(file, schemaDir), 'utf8')) as SchemaNode;
-}
-
-/** The OAD 0.1 JSON Schemas, read from spec/0.1/schema, which stays the single source. */
+/**
+ * The OAD 0.1 JSON Schemas. They are imported as JSON modules from
+ * spec/0.1/schema, which stays the single source, so the package needs no
+ * filesystem access and a bundler can include them for the browser.
+ */
 export const schemas: Record<DocumentKind | 'common', object> = {
-  common: load('common.schema.json'),
-  definition: load('definition.schema.json'),
-  catalog: load('catalog.schema.json'),
-  design: load('design.schema.json'),
-  history: load('history.schema.json'),
-  signature: load('signature.schema.json'),
+  common,
+  definition,
+  catalog,
+  design,
+  history,
+  signature,
 };
 
 export function schemaId(kind: DocumentKind | 'common'): string {

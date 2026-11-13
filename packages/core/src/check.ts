@@ -1287,13 +1287,14 @@ class DefinitionChecker {
 
     const agent = own(surfaces, 'agent');
     const tools = own(agent, 'tools');
-    const actionName = (name: unknown, pointer: string): void => {
+    // Excluding an internal action is harmless, so only include and describe must name public actions.
+    const actionName = (name: unknown, pointer: string, exposes: boolean): void => {
       if (typeof name !== 'string') return;
       if (!Object.hasOwn(this.actions, name)) this.add('surface.unknownName', pointer, `${name} is not an action`);
-      else if (this.isInternal(name)) this.add('action.internal', pointer, `${name} is internal and is never a tool`);
+      else if (exposes && this.isInternal(name)) this.add('action.internal', pointer, `${name} is internal and is never a tool`);
     };
-    for (const list of ['include', 'exclude']) asArray(own(tools, list)).forEach((name, i) => actionName(name, `/surfaces/agent/tools/${list}/${i}`));
-    for (const name of keysOf(own(tools, 'describe'))) actionName(name, joinPointer('/surfaces/agent/tools/describe', name));
+    for (const list of ['include', 'exclude']) asArray(own(tools, list)).forEach((name, i) => actionName(name, `/surfaces/agent/tools/${list}/${i}`, list === 'include'));
+    for (const name of keysOf(own(tools, 'describe'))) actionName(name, joinPointer('/surfaces/agent/tools/describe', name), true);
     const resources = own(agent, 'resources');
     for (const list of ['include', 'exclude']) {
       asArray(own(resources, list)).forEach((name, i) => {

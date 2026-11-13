@@ -119,7 +119,7 @@ A value conforms to `date` when it is a calendar date `YYYY-MM-DD`, to `datetime
 | `write.notList` | error | The target of `append`, `remove`, and `patch` with `where` MUST be a list wherever its type is statically known. |
 | `action.unknown` | error | `run`, a voice intent's `action` and an `action:name` trigger MUST name a declared action. |
 | `action.cycle` | error | The static call graph that `run` steps form between actions MUST be acyclic. |
-| `action.internal` | error | An `internal` action MUST NOT appear in `exports.actions`, in agent `tools` lists or `describe`, or as a voice intent action. |
+| `action.internal` | error | An `internal` action MUST NOT appear in `exports.actions`, in agent `tools.include` or `tools.describe`, or as a voice intent action. Naming one in `tools.exclude` is allowed. |
 | `code.unknown` | error | A `code` step MUST name a declared code module. |
 | `field.unknown` | error | A literal input object MUST name only fields its target declares. |
 | `field.missing` | error | A literal input object MUST supply every required field of its target. |
@@ -134,7 +134,7 @@ A value conforms to `date` when it is a calendar date `YYYY-MM-DD`, to `datetime
 | `event.unknown` | error | Event names MUST resolve: a bare trigger name to an event some `emit` step raises, `alias.event` to a capability event, `action:name` to an action, `flow:name` to a flow, refresh occasions to capability events, and node `on` keys to control events. |
 | `grant.unknownTarget` | error | A grant request's `capability` or `code` MUST name a declared capability or code module. |
 | `grant.unknownScope` | error | Every scope of a capability grant request MUST be declared by the contract. |
-| `grant.uncovered` | error | The scope of every used operation and every used capability event MUST be covered. |
+| `grant.uncovered` | error | The scope of every used operation, and of every capability event used in a rule trigger or a `refresh.on` list, MUST be covered. |
 | `grant.requiresUncovered` | error | For every used contract, each `requires` entry MUST be covered: some capability with the required contract has grant requests listing all the required scopes. |
 | `code.noGrant` | error | Every code module MUST have a grant request naming it. |
 | `egress.ungranted` | error | A control prop the contract marks `remote` MAY be set only when some capability whose contract has the `egress` trait has a grant request. |
@@ -161,7 +161,7 @@ A value conforms to `date` when it is a calendar date `YYYY-MM-DD`, to `datetime
 | `flow.unreachable` | warning | Every state of a flow SHOULD be reachable from `initial`. |
 | `export.unknown` | error | `exports` MUST name existing state entries, actions and views, events some `emit` step raises, and inputs pointing at declared state entries. |
 | `export.notStored` | error | Every exported input MUST be a path into a stored state entry. |
-| `surface.unknownName` | error | Agent `tools` lists and `describe` keys MUST name actions, `resources` lists MUST name state entries, and `events.include` MUST name emitted events or `flow:<name>` of a declared flow. |
+| `surface.unknownName` | error | Agent `tools` lists and `describe` keys MUST name actions (an `exclude` list MAY name internal actions), `resources` lists MUST name state entries (an `exclude` list MAY name entries that are not exposed), and `events.include` MUST name emitted events or `flow:<name>` of a declared flow. |
 | `voice.unknownSlot` | error | Every `{slot}` placeholder in a voice example MUST name an input field of the intent's action. |
 
 ## 11. Catalogs
@@ -172,6 +172,7 @@ A value conforms to `date` when it is a calendar date `YYYY-MM-DD`, to `datetime
 | `contract.unknownReference` | error | `labelProp` MUST name a declared prop; `degradeTo` MUST name another control contract of the same catalog; `deprecated.replacement` MUST name another contract of the same kind in the same catalog. |
 | `contract.invalidRequires` | error | A `requires` entry naming a contract of the same catalog MUST name a capability contract and only scopes it declares. |
 | `contract.egressWithoutOrigin` | error | A capability contract with the `egress` trait MUST declare a config field named `origin`. *schema* |
+| `contract.outputShadowsProp` | error | A control output MUST NOT share a name with a prop of the same control. |
 | `contract.valueChangeMismatch` | warning | When a control has a bindable prop `value` and a `change` event, the event payload SHOULD have a field `value` of the same type. |
 
 The type, value and name rules of sections 4 and 6 also apply to catalogs: type references resolve within the catalog's own `types`, and defaults conform to their field types.
@@ -181,6 +182,7 @@ The type, value and name rules of sections 4 and 6 also apply to catalogs: type 
 | Code | Severity | Rule |
 | --- | --- | --- |
 | `design.missingToken` | error | A design system MUST define the color tokens `surface`, `text`, `textMuted`, `outline`, `accent`, `onAccent`, `neutral`, `info`, `success`, `warning`, `danger` and `category1` to `category8`, and the space tokens `small`, `medium` and `large`. *schema* |
+| `design.unknownModeToken` | error | A `modes` entry MUST override only tokens that the base `tokens` define, group by group. |
 | `design.unknownContract` | error | When the catalog a `variants` key names can be resolved, the key MUST name a control contract of it. |
 | `design.unknownVariantProp` | error | A variant preset MUST set only props the control contract declares; literal values MUST conform to the prop types (`value.typeMismatch`). |
 
