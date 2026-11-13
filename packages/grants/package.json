@@ -1,0 +1,16 @@
+{
+  "name": "@openappdefinition/grants",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@openappdefinition/expr": "0.1.0"
+  }
+}
