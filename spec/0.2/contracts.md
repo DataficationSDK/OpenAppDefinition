@@ -1,0 +1,274 @@
+# Open App Definition (OAD) 0.2: Catalogs and Contracts
+
+Status: working draft. Read `core.md` first.
+
+## 1. Catalogs
+
+A **catalog** is a versioned, publishable JSON document (`*.oadcatalog.json`) that holds **contracts**. A contract describes one reusable part: a **control** (a building block for visual and voice surfaces) or a **capability** (typed access to the outside world). Anyone can publish a catalog. The standard defines how parts are described, not which parts exist.
+
+```json
+{
+  "oadCatalog": "0.2",
+  "id": "org.openappdefinition.core",
+  "version": "0.2.0",
+  "meta": { "name": "OAD Core", "description": "Baseline controls and capabilities.", "publisher": "Open App Definition", "license": "Apache-2.0" },
+  "types": {},
+  "contracts": {}
+}
+```
+
+`id` and `version` follow the same rules as a definition's. `meta` has `name` and `description` (both required) and optional `publisher`, `license` and `homepage`. `types` is an optional object of shared type definitions, referenced from contracts by name and from definitions as `alias:TypeName`. `contracts` is required and is keyed by contract name.
+
+**Using other catalogs.** A catalog MAY carry `uses: { "catalogs": { alias: { "id", "version" } } }`, which names other catalogs by `id` and semver range as a definition's `uses.catalogs` does (core.md section 4). Inside the catalog, a type reference MAY then be `alias:TypeName`, a `requires` entry's `contract` MAY be `alias:contractName`, and `degradeTo` MAY be `alias:contractName`. The graph of catalogs using catalogs MUST be acyclic (`uses.catalogCycle`). This is also how a contract outside the core catalog declares a file input that the host resolves and checks (core.md section 5): it types the field with the core catalog's `FileRef`.
+
+```json
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.expenses",
+  "version": "1.0.0",
+  "meta": { "name": "Expenses", "description": "Expense claims and policies." },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } },
+  "types": { "ClaimLine": { "type": "object", "properties": { "amount": { "type": "number" }, "receipt": { "$ref": "core:FileRef" } }, "required": ["amount"] } },
+  "contracts": {}
+}
+```
+
+The core catalog, `org.openappdefinition.core` in `catalogs/core/`, is described for readers in `catalogs/core/README.md`, generated from the catalog. It is the reference for the core controls with their props, events and slots, and for the core capabilities with their operations and scopes. Sections 8 and 9 below settle how those controls and capabilities behave where their declarations do not say.
+
+**Names.** Contract names, and the names of props, outputs, events, slots, slot scope variables, operations, config fields, token and variant names, follow the name rule of core.md section 3. Scope names are one or more such names joined by dots (`transactions.read`).
+
+A catalog MAY be **private**: scoped to an organization and distributed through that organization's host configuration. Private and public catalogs share one format, so a private catalog is published later by changing where it is hosted, not what it contains.
+
+## 2. Contract shape
+
+Controls and capabilities share one envelope, so vendors of either face the same rules.
+
+```json
+{
+  "kind": "control",
+  "intent": "Show progress toward a numeric target.",
+  "since": "0.1.0",
+  "interface": {
+    "props": {
+      "value": { "type": "number", "description": "Current amount." },
+      "label": { "type": "string", "description": "Accessible name and visible caption." }
+    }
+  },
+  "surfaces": { "visual": { "support": "full" }, "voice": { "support": "degraded", "note": "Spoken as a percentage." } },
+  "accessibility": { "role": "progressbar", "labelProp": "label" },
+  "implementations": [],
+  "requires": [],
+  "distribution": { "license": "Apache-2.0" },
+  "conformance": []
+}
+```
+
+| Field | Declares | Required |
+| --- | --- | --- |
+| `kind` | `control` or `capability`. | yes |
+| `intent` | What the part is for, written so an AI can choose it and an agent can understand it. | yes |
+| `since` | Catalog version that introduced the contract. | no |
+| `deprecated` | `{ "version", "replacement", "note" }`: the catalog version that deprecated the contract, and optionally the contract in the same catalog that replaces it and a note. | no |
+| `interface` | The typed surface of the part (sections 3 and 4). | yes |
+| `surfaces` | For controls: an entry for both `visual` and `voice`, each with `support` of `full`, `degraded` or `none`, a `note` (required when `degraded`), and optional `degradeTo` naming another control contract to use instead when support is `degraded` or `none`: a contract name in the same catalog, or `alias:contractName` for a contract in a catalog this catalog uses (section 1). The host passes the replacement only the props it declares. A control named in the `degradeTo` of a used control is itself used, transitively: its `requires` must be covered, and its pricing is shown, as for any control the definition names. | controls |
+| `accessibility` | For controls: `role` (a WAI-ARIA role name, required), optional `alternateRoles` (other roles the host may use when it picks a different presentation, such as a `combobox` for a `listbox`, or when prop values make another listed role the correct one, such as `none` for a decorative image), optional `labelProp` (the prop that supplies the accessible name; omitted when the name comes from content or the role takes none), and optional `keyboard` (array of `{ "key", "does" }`). Key names are W3C UI Events `key` values, with `Space` for the space bar. `keyboard` describes the control in its `role`; a host that presents it in one of its `alternateRoles` follows the keyboard conventions of that role instead. Declared here so accessibility does not depend on each renderer. | controls |
+| `implementations` | Array of `{ "adapter", "module", "digest" }` (all required) naming shipped implementations per adapter (`web`, `skia`, `native-ios`, `mcp`, `http`, and so on). `digest` is the digest of the module's bytes (core.md section 16). The host fetches a module and checks its digest when it installs the app; that is not egress (core.md section 6.3). Empty means descriptor-only: the host supplies its own. | no |
+| `requires` | Array of `{ "contract", "scopes" }`: capabilities and scopes the part itself needs in order to work. `contract` is a contract name in the same catalog, or `alias:contractName` for a contract in a catalog this catalog uses (section 1). A definition using the part MUST request grants that cover these, so a part can never quietly widen an app's permissions. | no |
+| `distribution` | `license` (SPDX), optional `pricing` (`{ "model": "free" \| "paid" \| "metered", "terms": uri }`, with `terms` required unless the model is `free`), optional `provenance` (`{ "source": uri, "build": uri }`, with `build` optional). | no |
+| `conformance` | Array of `{ "suite", "version", "result": "pass" \| "partial", "report": uri }` referencing conformance suite results. `report` is optional. | no |
+
+Compatibility within a catalog follows semver on the catalog version: within a major version, a contract MAY gain optional props, optional operation inputs, events and operations. Anything else is breaking.
+
+## 3. Control interface
+
+```json
+"interface": {
+  "props": {
+    "value": { "type": "number", "description": "Current amount.", "bindable": false },
+    "max":   { "type": "number", "description": "Target amount.", "default": 100 },
+    "label": { "type": "string", "description": "Accessible name and visible caption." }
+  },
+  "events": {
+    "press": { "description": "The user activated the control.", "payload": {} }
+  },
+  "outputs": {
+    "valid": { "type": "boolean", "description": "Whether every input inside currently meets its constraints." }
+  },
+  "slots": {
+    "item": { "description": "Template for one row.", "scope": { "item": "any", "index": "integer" }, "required": true }
+  },
+  "children": "none"
+}
+```
+
+All of `props`, `outputs`, `events` and `slots` are optional.
+
+- `props` is a field map (core.md section 3.3) with two extra per-field keys. `bindable` (default `false`) marks a prop that may appear in a node's `bind` for a two-way binding; a bound prop counts as supplied when it is required. `remote` (default `false`) marks a prop whose value can make the host fetch from the network, such as an image address; such props fall under the egress rule of core.md section 6.3.
+- `outputs` is a field map of values the control produces and the app can only read, such as a form's validity. An output MUST NOT share a name with a prop. A node receives one by naming it in `bind`; the host writes the bound state. Only `type` and `description` are meaningful on an output.
+- `events` maps an event name to a description and a `payload` field map.
+- `slots` maps a slot name to a description, the `scope` variables the slot's template can read (name to type reference), and `required` (default `false`).
+- `children` is `none` (the default), `one` or `many`.
+- Common props every control accepts without declaring them: `variant` (string, a design-system variant name), `hidden` (boolean) and `disabled` (boolean). Section 8.2 says what `hidden` and `disabled` do.
+
+## 4. Capability interface
+
+```json
+"interface": {
+  "config": {
+    "accountKind": { "type": "string", "description": "Which kind of account to read.", "required": false }
+  },
+  "operations": {
+    "listTransactions": {
+      "description": "List transactions, newest first.",
+      "input":  { "since": { "type": "date", "required": false } },
+      "output": "Transaction[]",
+      "scope":  "transactions.read",
+      "effect": "read"
+    }
+  },
+  "events": {
+    "transactionPosted": { "description": "A new transaction appeared.", "payload": { "transaction": { "type": "Transaction" } }, "scope": "transactions.read" }
+  },
+  "scopes": {
+    "transactions.read": { "description": "Read your transactions.", "sensitivity": "high" }
+  },
+  "traits": []
+}
+```
+
+- `operations.<name>` has `description`, optional `input` (field map), optional `output` (type reference), `scope` (the scope a grant must include to call it), `effect`, optional `interactive` and optional `paging`. `effect` is `read` (no outside change, safe to retry), `write` (changes data the capability manages), or `external` (acts in the world: sends, pays, publishes). `interactive: true` marks an operation that asks the person for something, such as picking a file or taking a photo; it cannot be a state `source`. It is asked of the acting principal's person, on a surface of theirs that is active; with none, the call fails with `capability.unavailable`.
+- A `write` or `external` operation receives the `once` key of a call that gives one (core.md section 8.3). A provider that can recognize a repeated effect SHOULD perform the effect once per key and answer a repeat as it answered the first call.
+- `paging` declares that an operation returns its results in pages: `{ "cursor": inputField, "next": outputField, "items": outputField }`. `cursor` names an optional string input field that asks for the page after a given one, `next` names an output field that holds the cursor for the following page or `null` when there is none, and `items` names the output field that holds the page's list. The output MUST be a map type that declares both fields, the field `items` names MUST be a list, and `cursor` MUST name an optional input field of type `string` or `string?`; anything else is `contract.invalidPaging`. A caller follows the pages while `next` is present and not `null`. A state source can follow the pages (core.md section 7.1).
+- `events.<name>` has `description`, `payload` (field map) and `scope`. A grant condition written for the operations of a scope is applied to the payload of events under the same scope (core.md section 6), so an event SHOULD carry, under the same names, the fields those operations take as filters. An event that lacks them is withheld from every app whose grant is narrowed by them.
+- `scopes.<name>` has a plain-language `description`, shown to approvers, and `sensitivity` of `low`, `medium` or `high`. Hosts SHOULD require stronger confirmation for higher sensitivity.
+- `traits` is an array of strings that mark cross-cutting properties. The set is closed in 0.2: `background` (holding a grant on this capability permits unattended execution: timers, rules and source refreshes that run with no active surface), `offline` (operations work without a network and are queued or served locally by the provider), `multiUser` (the provider can supply identity and roles for more than one principal), `egress` (the capability's config names one network origin in a field called `origin`, and a grant on it permits the host to fetch `remote` content from that origin, per core.md section 6.3), and `personal` (the provider acts for one person: their device, their accounts, their files; a grant on it is answered by each person for themselves and covers only what is done on their behalf, per core.md section 6.4.2).
+- Only operations with `effect: "read"` that are not `interactive` MAY be used as a state `source`.
+- An operation has exactly one scope. Where a permission should depend on an input value, use one scope and let the definition's grant narrow it with `where`.
+
+## 5. Capability identity and equivalent providers
+
+A definition references a capability by **contract** (`alias:name` within a catalog `id` and version range). A **provider** is an implementation of that contract registered with a host under a provider id. Two providers that implement the same contract are equivalent as far as the definition is concerned.
+
+When several providers match, the host chooses. The choice SHOULD follow, in order: an explicit user choice, host or organization policy, the definition's `prefer` list, and then a host default. Hosts MUST show which provider is bound, and SHOULD disclose when a paid provider was selected and why.
+
+**Paid parts.** A part is paid when its `distribution.pricing.model` is `paid` or `metered`. An AI selecting parts on a person's behalf MUST NOT bind a paid capability provider, or use a control whose implementation is paid, without the approver seeing its pricing terms. A host shows those terms in the review the approver answers, beside the grant requests.
+
+## 6. Design systems
+
+A design system is a JSON document (`*.oaddesign.json`):
+
+```json
+{
+  "oadDesign": "0.2",
+  "id": "com.example.brand",
+  "version": "2.0.0",
+  "meta": { "name": "Example Brand", "description": "House style." },
+  "tokens": {
+    "color": {
+      "surface": "#ffffff", "text": "#1f1f1f", "textMuted": "#5f6368", "outline": "#747775",
+      "accent": "#0b57d0", "onAccent": "#ffffff",
+      "neutral": "#5f6368", "info": "#0b57d0", "success": "#146c2e", "warning": "#8a5300", "danger": "#b3261e",
+      "category1": "#0b57d0", "category2": "#b3261e", "category3": "#146c2e", "category4": "#8a5300",
+      "category5": "#6b3fa0", "category6": "#00687a", "category7": "#a8326b", "category8": "#5f6368"
+    },
+    "space":   { "small": 4, "medium": 12, "large": 24 },
+    "type":    { "body": { "family": "Inter", "size": 16, "weight": 400 }, "title": { "family": "Inter", "size": 24, "weight": 600 } },
+    "radius":  { "medium": 8 },
+    "motion":  { "quick": 120 }
+  },
+  "modes": {
+    "dark": { "color": { "surface": "#121212", "text": "#f1f1f1" } }
+  },
+  "variants": {
+    "org.openappdefinition.core:button": { "primary": { "emphasis": "high" }, "quiet": { "emphasis": "low" } }
+  },
+  "catalogs": [ { "id": "com.example.brand-controls", "version": "^1.0.0" } ],
+  "agent": { "toolNaming": "camelCase", "errorStyle": "Say what failed and what to try next." }
+}
+```
+
+- `meta` has `name` and `description` (both required) and optional `publisher` and `license`.
+- `tokens` groups named values. Token group names in 0.2: `color`, `space`, `type`, `radius`, `motion`. Renderers map token names onto their own styling.
+  - `color` values are `#rrggbb` or `#rrggbbaa`.
+  - `space` and `radius` values are non-negative numbers in density-independent units (one unit is a CSS pixel at standard density).
+  - `type` values are `{ "family", "size", "weight" }` with optional `lineHeight`. `family` is a font family name or one of the generic names `system-ui`, `serif`, `sans-serif` and `monospace`; `size` is in the same units as `space`; `weight` is an integer from 1 to 1000; `lineHeight` is a multiple of `size`.
+  - `motion` values are durations in milliseconds, as numbers.
+- `modes` optionally maps a mode name to a partial `tokens` object that overrides the base tokens while that mode is active. `dark` and `highContrast` are the well-known mode names; others are allowed, and a host ignores modes it does not offer. A mode MUST NOT introduce a token the base does not define.
+- Definitions and catalogs refer to colors by token name, so portability needs a common minimum. Every design system MUST define these `color` tokens: `surface`, `text`, `textMuted`, `outline`, `accent`, `onAccent`, the tones `neutral`, `info`, `success`, `warning` and `danger`, and `category1` to `category8` for data series. It MUST define the `space` tokens `small`, `medium` and `large`. A host that meets an unknown token name uses its nearest default and reports the node as `degraded`. Text, tone and accent colors SHOULD reach a contrast ratio of at least 4.5:1 against the surface colors in every mode. Where a data-series color falls below 3:1 against its surface, hosts SHOULD keep labels or a tabular view of the same data available.
+- `variants` maps a fully qualified control (`catalogId:contractName`) to named prop presets. A node selects one with the common `variant` prop. Presets MAY set only props the contract declares. The variants of the core catalog's default design system are listed in `catalogs/core/README.md`.
+- `catalogs` lists catalogs of custom controls that belong to the design system.
+- `agent` holds conventions for agent surfaces generated under this design system.
+- A design system MAY restyle and preset any control. It MUST NOT alter a contract's interface, accessibility role or required grants.
+
+## 7. Trust and distribution
+
+- **Digest.** As in core.md section 16, over the canonical JSON of the catalog, design system or definition.
+- **Signature sidecar.** A file beside the document, named after the document's file name with its final `.json` replaced by `.sig.json` (`com.example.brand.oaddesign.json` is signed by `com.example.brand.oaddesign.sig.json`), holds `{ "oadSignature": "0.2", "digest", "signatures": [ { "keyId", "algorithm", "value", "signedAt", "signer" } ] }`. `algorithm` is `ed25519` in 0.2. The signed message is the UTF-8 bytes of the `digest` string, and `value` is the signature in unpadded base64url. `signedAt` is a UTC `datetime` written with `Z`. `signer` is a reverse-DNS identity that SHOULD match or be a parent of the document `id`. How hosts establish trust in keys (pinned keys, an organization root, a public registry) is host policy and outside 0.2.
+- **Load policy.** A host MUST verify digests wherever a definition pins one. A host SHOULD verify signatures of catalogs that ship executable `implementations`, and MUST treat executable implementations from unsigned or untrusted catalogs as untrusted code.
+- **Listing and certification.** Passing the conformance suite is recorded in `conformance`. Whether a registry requires it for listing is registry policy.
+
+## 8. Control behaviour
+
+This section settles behaviour that a control's props and events do not show on their own. Sections 8.1 and 8.2 apply to every control; section 8.3 to controls of the core catalog, whose descriptions in the catalog say the same. A **renderer** is the part of a host that draws controls and takes the person's input.
+
+### 8.1 Events and values
+
+- A host raises a control's events only for something the person did, or where this section says so.
+- A renderer identifies what the person picked by position or key, and the host supplies the rest of the payload from the control's current props. In the `select` event of a list, table or chart, `item` is the element of the `items` prop at that position, exactly as the app passed it, so a handler can read any field of it; its type is the element type of the value given to `items`. Payload fields that the host supplies are ignored if a renderer sends them.
+- A value from the person that the control's own props rule out is not written and raises no event: a number outside a slider's `min` and `max`, or an option that is not among `options`. A `slider` or `numberInput` refuses a value that is not `min` plus a whole number of steps, as it refuses one outside `min` and `max`. A `fileInput` refuses a file whose kind its `accept` prop excludes.
+- A text input writes its binding and raises `change` at least when the person pauses or leaves the field; a host MAY do so at every keystroke.
+- A choice option's `value` is a string, a number or a boolean. The bound value has the type of the option picked, and options are compared with `==` (`expressions.md`).
+- Controls that show numbers take a `NumberFormat` (`plain`, `currency` or `percent`) and, for `currency`, a currency code, which defaults to `env.currency`. With no code and `env.currency` `null`, a currency value is shown as a plain number. `progress` takes a `format`, and each chart series MAY take a `format` of its own, which overrides the chart's.
+- A date input's `value`, `min` and `max` take the form its `mode` sets: `YYYY-MM-DD` for `date`, the canonical UTC datetime `YYYY-MM-DDTHH:MM:SSZ` for `datetime`, and `HH:MM` on a 24-hour clock, with no date or zone, for `time`. A state entry of type `date` or `datetime` can be bound to it in those modes.
+- A prop that names a design token, such as a chart series `color`, a canvas shape's `fill` and `stroke`, or a canvas `background`, takes a token name. An unknown name falls back to the host's nearest default, and the node is reported as `degraded` (section 6).
+
+### 8.2 Presence: `when`, `hidden` and `disabled`
+
+- A node whose `when` is not true does not exist: it is not drawn, raises no events, writes no outputs, loads nothing, and counts toward no form. What the host held for it, such as the text in an unbound input, is discarded.
+- A node with `hidden: true` keeps its place and whatever the host holds for it, but it is not drawn or announced, loads nothing remote, raises no events, and its inputs count toward no form. Its children and slots are hidden with it.
+- A node with `disabled: true`, and every node inside it, is shown as unavailable and raises no events from the person, and its inputs count toward no form. A node inside cannot undo this with `disabled: false`.
+- A node repeated with `each` counts as one node per element wherever controls count nodes: each is a panel of `tabs` and an input of a form.
+
+### 8.3 Core controls
+
+- **dialog.** Only the app opens a dialog, by making `open` true; the person cannot. When the person dismisses it, the host raises `dismiss` and, when `open` is bound, writes `false`. When `open` is not bound, the dialog stays open until the app makes `open` false, usually in its `dismiss` handler. A host MAY draw a dialog inside the app's own region rather than above everything on the screen; either way the rest of the view is unavailable while it is open.
+- **form.** An input counts toward the innermost form that contains it, through children and slots, and only while it is present, not hidden and not disabled. Inputs inside an embedded part view do not count toward the parent's forms. A `required` text input holding only white space counts as empty. The checks for `kind` (email, phone, url) are the host's and SHOULD accept any value a person could reasonably mean. When the person submits while some input is not acceptable, the host shows the problems at the inputs and does not raise `submit`; `valid` reports the state at all times.
+- **table.** With `complete` true the host sorts and pages `items` itself. It orders numbers by size and text without regard to case, puts missing and `null` values last, keeps ties in their original order, and returns to page 1 after sorting. With no `pageSize`, a table of more than 100 rows is shown 50 at a time, and a table of 100 or fewer is not paged. With `complete` false, `items` is the current page in display order: the host shows it as given, neither sorts nor slices it, and raises `sort` and `page` for the app to answer; `pageSize` and `total` tell it how many pages to offer, and without `total` it offers a next page while the current one is full. `selected` holds the keys (values of `itemKey`) of the selected rows. When the person picks a row, the host works out the new selection, writes it when `selected` is bound, and raises `select` with the row and the new `selected`; in single selection, picking the selected row again unpicks it. A host that lets people select rows presents the table in the `grid` role. A column whose `format` is `custom` is drawn with the `cell` slot, and without one its value is shown as text.
+- **tabs.** Panels are counted as drawn, after `when` and `each`. A panel's caption is the child's accessible label: a group's `title`, an embedded part view's title, and otherwise `Tab` followed by its position counted from 1.
+- **link.** `link` declares the event `activate`, with payload `{}`, raised when the person follows it. For a `view` link the host opens the view with `input` as a `navigate` step would; for a `url` link it shows the destination before leaving the app.
+- **canvas.** Positions in a scene and in `pointer` events are fractions of the canvas: `x` of its width from the left edge, `y` of its height from the top. Lengths that do not follow one axis (a radius, a stroke width, a text size) are fractions of the width, so hit testing uses `aspect`. `target` is the `id` of the topmost shape with an `id` under the pointer, or `null`. In a scene, only the `source` of an `image` shape can cause a fetch, and it is the address the egress rule applies to (core.md section 6.3).
+- **icon.** An icon whose `name` the host does not know shows no symbol; its `label`, if any, is still given to assistive technology.
+- **fileInput.** File references in `value` come only from the host, from its file chooser or a capture. Choosing a file, or taking a photo or a recording, through `fileInput` is the person's own act and needs no grant; reading the file's contents goes through a capability.
+
+## 9. Core capability behaviour
+
+The capability contracts of the core catalog settle these points, and their descriptions in the catalog say the same.
+
+**Personal capabilities.** `files`, `media`, `location`, `clipboard` and `share` have the `personal` trait; `notify`, `scheduler`, `http`, `directory` and `records` do not (core.md section 6.4.2).
+
+**The current user.** Where a contract speaks of the current user (`notify.send`, `notify.sendTo`, `directory.me`, and `directory.manager` without `of`), it means the person of the acting principal (core.md section 6.1). An agent or the app is never the current user. When the acting principal has no person, the operation fails with `capability.failed`.
+
+**notify.** `send` and `sendTo` take an optional `viewInput`, the input for `view`: opening the notification opens that view with that input. When the view does not exist or the input does not fit its `input` field map, the host opens the start view. `sendTo` sends on the current user's behalf.
+
+**scheduler.** Its scope lets the app run while nobody has it open: holding a grant on it permits `every` rules, flow `after` timers and timed source refreshes to run unattended, and the scope's description says so plainly to the approver. `wakeAt` with a time that has passed is due at once and returns the current time. A `wakeAt` whose key is already pending replaces the earlier wake. Wakes are kept by the instance, not by a session, and each `wake` is delivered once. A wake belongs to the person on whose behalf it was scheduled: the rules it fires act on that person's behalf, with the values of one of that person's active sessions when there is one, and otherwise with no session, the app running unattended under the scheduler grant (core.md section 6.4.4). Wake keys are per instance, so an app that keeps a wake for each person includes `user.person.id` in the key. The event's `at` is the time `wakeAt` returned. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with `capability.failed`.
+
+**http.**
+
+- Paths are taken literally and never normalized, so a grant's `where` sees exactly the path the service receives. A path that contains a dot segment (`.` or `..`, also percent-encoded), an encoded `/`, `\`, `.` or `%`, a `\`, a control character, or any character outside the path characters of RFC 3986 is refused, and the call fails with `capability.failed`. Just before sending, the host checks that the address it built has the configured origin.
+- Redirects are never followed. A 3xx response is returned to the app as it is; where the platform cannot return it, the call fails with `capability.failed`.
+- Headers an app may not set are refused, not dropped: the call fails with `capability.failed`. They are `host`, `cookie`, `cookie2`, `set-cookie`, `set-cookie2`, `connection`, `keep-alive`, `transfer-encoding`, `te`, `trailer`, `upgrade`, `content-length`, `expect`, `origin`, `referer`, `via`, `forwarded`, `max-forwards`, `http2-settings`, `accept-encoding`, `accept-charset`, `date`, `dnt`, `access-control-request-headers`, `access-control-request-method`, `x-real-ip`, `x-original-url`, `x-rewrite-url`, any header starting with `proxy-`, `sec-` or `x-forwarded-`, and the method-override headers `x-http-method-override`, `x-http-method` and `x-method-override`, which would let a `get` under `http.read` act as a write.
+- `set-cookie` headers are removed from responses. A credential the host attached that the service echoes back is replaced with `[withheld]`.
+- The response `body` is `null` when the response has no content; the parsed value when the response declares a JSON media type (`application/json`, or `application/` followed by a name ending in `+json`) and parses; and otherwise the content decoded as UTF-8 text, with invalid sequences replaced. Binary content therefore cannot be read through `http`.
+
+**files.** An instance can read only file references the host issued to it: by `pick`, by `save`, by a capture (`media`, `fileInput`), or for a file an agent handed to the host (core.md section 5). Any other reference fails with `capability.failed`, as if the file were not available. How long a reference stays readable, and what a reference kept in `shared` state shares, is set out in core.md section 5. `as: "records"` reads and writes comma- or tab-separated text, every value as text.
+
+**records.**
+
+- Field names in `filter`, `sort` and `groupBy` name top-level fields of a record. A missing field reads as `null`.
+- `eq`, `ne` and `in` compare exactly, with no conversion between kinds; `in` takes a list of values. `lt`, `lte`, `gt` and `gte` hold only between two numbers or two strings. `contains` holds when the field and the value are both strings and the field contains the value, matching case exactly.
+- Sorting uses one order across kinds: missing and `null` first, then `false` before `true`, then numbers by size, then strings by code point, then lists and objects. Ties keep the order in which the records were created.
+- `list` declares `paging` (`cursor`, `next`, `items`). A cursor is good only for the listing that produced it. A record that exists throughout the paging and keeps its sort values is listed exactly once. `total`, when given, counts every record that passes the filter, not only the page.
+- `count` takes an optional `filter` and returns `{ "count" }`, the number of records that pass it.
+- `aggregate` takes an optional `filter`, an optional `groupBy` (a list of field names; without it every record is in one group), `measures` (an object from a name to `{ "op", "field" }`, where `op` is `count`, `sum`, `min`, `max` or `avg`, and `field` is required for every `op` except `count`, which counts the records of the group) and an optional `limit` (the most groups returned, 1 to 1000, default 100). It returns `{ "groups": [ { "key", "values" } ], "truncated" }`: `key` maps each `groupBy` field to the group's value, `values` maps each measure name to its result, groups come in ascending order of their keys in the sort order above, and `truncated` is `true` when more groups existed than `limit`. `sum` and `avg` use only number values, and `min` and `max` use the sort order above over values that are not `null`; with no such values `sum` is 0 and the others are `null`.
+- `count` and `aggregate` are `read` operations under `records.read`.
+- `changed` is delivered after the write that caused it.

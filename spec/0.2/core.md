@@ -1,0 +1,962 @@
+# Open App Definition (OAD) 0.2: Core Specification
+
+Status: working draft.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119.
+
+## 1. What OAD is
+
+An **app definition** is a single JSON document that describes what an app does: the values it holds, the things it can do, when it does them, what it needs from the outside world, what it is permitted to touch, and how people and agents use it. A **host** loads a definition, binds real capabilities, enforces grants and serves surfaces. An AI writes and edits definitions; people and agents use the resulting apps.
+
+Four principles are fixed:
+
+1. **Intent over implementation.** A definition says what the app does, never how a platform draws or runs it.
+2. **Explicit, enforceable permissions.** Nothing has an effect outside the app unless a grant covers it.
+3. **Everything is versioned.** The spec, catalogs, contracts and definitions all carry versions.
+4. **Inspectable by any user.** A person or agent can always see what an app does, what it touches and why.
+
+## 2. The model in one page
+
+OAD is built around a **kernel** and **projections** of it.
+
+The kernel is the app itself, with no user interface in it:
+
+- **State**: named, typed values. Stored, derived from other values, or sourced from a capability.
+- **Actions**: named, typed operations. Every outside effect, and every change to state that others share, is an action or runs inside one. The handlers and bindings of a visual surface write view state and the person's own state directly, and start everything else by running an action (section 12.2).
+- **Rules**: "when X, do Y". A trigger plus steps.
+- **Flows**: explicit state machines for multi-step processes.
+- **Code**: sandboxed pure functions for logic nothing else can express.
+
+Around the kernel:
+
+- **Capabilities**: typed access to the outside world (data, devices, services), referenced by contract and bound by the host.
+- **Grants**: the permissions the app asks for. Every capability operation and every code module is gated by one.
+- **Surfaces**: projections of the kernel for a kind of user. A visual surface projects state into controls and events into actions. An agent surface projects actions into callable tools and state into readable resources. A voice surface projects actions into intents. Every surface is optional, and none of them holds logic.
+- **Parts**: other definitions included in this one.
+
+A host runs a definition as an **instance**: one installation with its own state, issued grants and audit log, owned by one person or organization and used by its members (section 6.4).
+
+Two consequences follow, and both are deliberate:
+
+- An app with no surfaces is still a complete app. A headless agent app and a visual app share one model.
+- Any action a person can trigger from a screen, an agent can call as a tool, subject to the same grants and the same guards. There is no second, weaker path for agents.
+
+## 3. Document format
+
+- A definition is a JSON document (RFC 8259), UTF-8, conventionally named `*.oad.json`.
+- JSON is the only canonical form. Tools MAY offer other authoring views, but interchange is JSON.
+- Named things live in **objects keyed by name**, not arrays, wherever order carries no meaning. This gives every element a stable JSON Pointer (`/rules/warnOverBudget`), which is what makes small, reviewable AI edits (RFC 6902 patches) reliable.
+- **Names** MUST match `^[a-z][a-zA-Z0-9]*$` and MUST NOT be one of the reserved words `true`, `false`, `null` and `in`. This applies to every key that names something: entries of `state`, `actions`, `rules`, `flows`, `code`, `capabilities`, `grants`, `parts` and `roles`, views and their `state` entries, flow states, events, intents, field-map keys, local names bound by `as`, `let` and `indexAs`, and catalog or definition aliases. Type names in `types` MUST match `^[A-Z][a-zA-Z0-9]*$`.
+- Capability aliases and part names share one namespace and MUST be distinct, because both appear before a dot in references such as `bank.listTransactions` and `budget.logDeposit`.
+- Unknown keys are an error at every level of the document. The one extension point is the top-level `extensions` object, keyed by a reverse-DNS namespace (`"com.vendor.feature": {...}`) whose values are objects. Hosts MUST ignore extension namespaces they do not understand. A top-level `$schema` key holding a schema URI or relative reference is permitted so editors can validate files.
+- `description` fields are part of the contract with users. They are the source of the plain-language explanation of the app (section 15). They are REQUIRED on actions, rules, flows, code modules and capabilities, and `reason` is REQUIRED on grants.
+
+### 3.1 Top-level shape
+
+```json
+{
+  "oad": "0.2",
+  "id": "com.example.trip-savings",
+  "version": "1.0.0",
+  "meta": { "name": "Trip Savings", "description": "Tracks progress toward a savings goal." },
+  "uses": { "catalogs": {}, "definitions": {}, "design": null },
+  "types": {},
+  "roles": {},
+  "capabilities": {},
+  "grants": {},
+  "state": {},
+  "actions": {},
+  "rules": {},
+  "flows": {},
+  "code": {},
+  "parts": {},
+  "exports": {},
+  "surfaces": {},
+  "extensions": {}
+}
+```
+
+Only `oad`, `id`, `version` and `meta` are required. Every other key defaults to empty.
+
+| Key | Meaning |
+| --- | --- |
+| `oad` | Spec version the document targets, `MAJOR.MINOR`. `0.2` for this specification (section 16). |
+| `id` | Globally unique identifier in reverse-DNS form, lowercase, segments of `[a-z0-9-]`, at least two segments. |
+| `version` | Semantic version (semver 2.0.0) of this definition. |
+| `meta` | `name` (required), `description` (required), and optional `authors` (array of strings), `license` (SPDX expression), `tags` (array of strings), `icon` (a semantic icon name, as taken by an icon control), `homepage` (absolute URI), `derivedFrom` (`{ "id", "version", "digest" }` with `digest` optional, set when a definition is forked or remixed). |
+
+### 3.2 Values and expressions
+
+Many fields accept a **dynamic value**: a JSON value that may contain expressions.
+
+- A string that starts with `=` is an expression. `"=state.goal - state.saved"` evaluates to a number.
+- A string that starts with `==` is a literal string starting with a single `=` (the first `=` is removed).
+- Any other JSON value is a literal. Objects and arrays are walked recursively, so `{ "amount": "=input.amount", "note": "Deposit" }` is a dynamic value.
+
+Some fields are **always expressions** and are written without the leading `=`: `derive`, `when`, `if`, `allow`, `where`, `becomes`, `each.in` and the other fields this document marks as *expression*.
+
+Some fields are **paths**: a reference to a writable location, such as `state.form.amount`. Paths are written without `=` and are marked *path*. A path names fields with dots. Where this document allows it, a path MAY also select one element of a list with a **selector**, `[field=expression]`: `state.answers[id=item.id].note` is the `note` of the first element of `state.answers` whose `id` equals the value of `item.id`, compared as `==` compares. The expression in a selector sees the roots of the position the path is in. Selectors are allowed in the targets of `set`, `append`, `remove` and `patch` (section 8.1) and in `bind` (section 12.2); a path with a selector anywhere else is an error (`expression.syntax`). The grammar of paths is in `expressions.md`, section "Paths". Fields of values an app writes through paths are named as identifiers; data from outside with other key shapes is read with index syntax (`row["posted-at"]`) and reshaped by an expression before it is stored.
+
+The expression language is defined in `expressions.md`. In short: it uses a subset of the syntax of the Common Expression Language (CEL) plus template strings (`` `Saved ${state.saved}` ``), is side-effect free, has no loops or recursion beyond bounded macros over finite lists, and always terminates. `expressions.md` also gives every function a signature and says how types flow through expressions, and validation uses this to report operations and values that cannot be right wherever the types involved are known (`validation.md`).
+
+### 3.3 Types
+
+A **type reference** is either a string shorthand or a JSON Schema object.
+
+- Shorthand primitives: `string`, `number`, `integer`, `boolean`, `date` (ISO 8601 calendar date), `datetime` (ISO 8601 timestamp with `Z` or a numeric offset; hosts produce UTC with `Z`), `duration` (ISO 8601 duration), `any`. Values of `date`, `datetime` and `duration` are strings in those forms (`expressions.md`, section "Date, datetime and duration formats"), so they conform wherever `string` is expected.
+- A name defined in this document's `types`: `Transaction`.
+- A type defined by a catalog, written `alias:TypeName` with an alias from `uses.catalogs`: `finance:Transaction`.
+- Suffix `[]` for a list and `?` for nullable, list first: `Transaction[]`, `string?`, `finance:Transaction[]?`. At most one of each is allowed; deeper nesting needs a named type.
+- A JSON Schema object (2020-12) restricted to: `type` (a JSON type name, or an array of them such as `["string", "null"]`), `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `enum`, `const`, `oneOf`, `format` (`date`, `date-time`, `duration` or `uri`), `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `default`, `description`, `title` and `$ref`. A `$ref` is `#/types/Name` for a type in the same document or, in a definition or in a catalog that declares `uses.catalogs`, `alias:TypeName` for a catalog type, and MAY appear wherever a schema object may, including inside `items` and `properties`. Members of `oneOf` SHOULD be objects told apart by a `const` property, so hosts and people can name the variants. The one other accepted pattern is a nullable reference: a `$ref` beside `{ "type": "null" }`. Any other JSON Schema keyword is an error.
+- A `pattern` is written in the restricted pattern dialect of `expressions.md`, section "Patterns", which can be matched in time linear in the input. A pattern outside the dialect is an error (`type.invalid`).
+
+`types` is an object of type name to JSON Schema object.
+
+A **field map** describes named inputs. It is used for action input, capability operation input, code module input, view input, control props and capability config:
+
+```json
+{
+  "amount": { "type": "number", "description": "Amount saved" },
+  "memo":   { "type": "string", "description": "Optional note", "required": false },
+  "kind":   { "type": "string", "description": "Deposit or withdrawal", "default": "deposit" }
+}
+```
+
+`type` is required. `required` defaults to `true`. A field with a `default` is optional and MUST NOT also set `required: true`. The default is a literal JSON value, used when the field is absent. An optional field with no default that the caller leaves out is absent from the value: `has(input.memo)` is `false` and reading `input.memo` fails with `missing`, so such a field is read with `has(input.memo)` or `default(input.memo, '')`.
+
+### 3.4 Expression scope
+
+Expressions read from a fixed set of root names. Which roots are present depends on where the expression sits.
+
+| Root | Holds | Present |
+| --- | --- | --- |
+| `env` | The environment (section 3.5). | Everywhere. |
+| `state` | Every state entry, by name. | Everywhere except state `initial`, capability `config` and a grant's `where`. |
+| `sources` | For each sourced entry: `{ "status", "error", "updatedAt", "partial" }` (section 7.1). | Wherever `state` is, except a view state `initial`. |
+| `capabilities` | For each alias: `{ "available": boolean }`. | As `sources`. |
+| `grants` | For each grant request: `{ "held": boolean }` (section 6). | As `sources`. |
+| `flows` | For each singleton flow: `{ "state": name }`. | As `sources`. |
+| `parts` | For each part: `{ "state": { exported entries } }`. | As `sources`. |
+| `user` | The acting principal (sections 6.1 and 6.4.4). In `derive`, the principal the value is read for (section 7). | Wherever `state` is. |
+| `input` | The action's input, or the operation input in a grant's `where`. | Action `allow`, `require`, `confirm` and steps; grant `where`; voice `reply`. |
+| `output` | The output of the action an intent ran. | Voice `reply`. |
+| `event` | The payload of the trigger or control event. In a flow, the `with` of the `send` that caused the transition, or `null` for an `after` transition. | Rule `if` and `do`; flow transitions (`if`, `allow`, `do`) and `enter` and `exit` steps; visual handlers; voice `announce`. |
+| `view` | The current view's input values and view state, by name (`view.requestId`). | Visual surface. |
+| `item`, `index` | The current element and its position. | `where` of `remove` and `patch`, and `with` of a `patch` that has `where` (section 8.1); the transitions and `enter` and `exit` steps of a collection flow; `each` (`item` only when `as` is not given, `index` only when `indexAs` is not given). |
+| `error` | `{ "code", "message" }` of the failed step. | `onError` steps and `orElse`. |
+
+The **base roots** are `env`, `state`, `sources`, `capabilities`, `flows`, `parts`, `grants` and `user`.
+
+A grant's `where` is the exception to the table: it sees only `input` and `env`, so a permission never depends on app state the app itself can change. `validation.md`, section "Expression scope", gives the roots at every position in a definition.
+
+Local names bound by `as` (on `call`, `run`, `code` and `each` steps, and on a node's `each`), by a `let` step, and by `indexAs` (on an `each` step and a node's `each`) join the scope: for a step, the steps after it in the same list, including steps nested in them (for `each`, the steps of its body); for a node's `each`, the node, the nodes inside it and their event handlers. A local name MUST NOT be any root name in this table. Variables bound by list macros inside an expression are separate and MAY reuse any name (see `expressions.md`).
+
+### 3.5 Environment
+
+`env` is read-only and supplied by the host.
+
+| Field | Meaning |
+| --- | --- |
+| `env.now` | Current UTC datetime. Fixed for the duration of an action. For derived values and view bindings the host refreshes it at least once a minute in each active session (section 6.4), and while an agent is connected. A refresh while no session is active tests no trigger and causes no source read (section 6.4.4). |
+| `env.today` | Current calendar date in `env.timezone`. |
+| `env.timezone` | IANA time zone name. |
+| `env.locale` | BCP 47 language tag. |
+| `env.currency` | ISO 4217 code of the user's default currency, or `null`. |
+| `env.online` | Whether the host currently has network connectivity. |
+| `env.surface` | The surface the current invocation came from, or that is evaluating the expression for display (a view title, a prop, a node's `when`): `visual`, `voice` or `agent`. `null` for rules, timers and derived values. |
+| `env.invocation` | The id of the audit record (section 15) of the outermost invocation: the action invoked from a surface, the visual handler, the rule firing or the timer. It lets app records point at the audit log. `null` in derived values and wherever no invocation is running. |
+| `env.host` | `{ "name", "version" }` of the host. |
+
+When an `env` field changes (`online`, `today`, or `now` when the host refreshes it), the host re-evaluates the derived values, bindings, `becomes` triggers and source `with` values that read it, as it does when state changes. A source whose `with` reads `env.now` is therefore read again each time `now` is refreshed, when its `refresh.on` includes `change`.
+
+## 4. Uses: catalogs, definitions, design
+
+```json
+"uses": {
+  "catalogs": {
+    "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+  },
+  "definitions": {
+    "budgetApp": { "id": "com.example.budget", "version": "^1.2.0", "digest": "sha256-RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o" }
+  },
+  "design": { "id": "com.example.brand", "version": "^2.0.0" }
+}
+```
+
+- `catalogs` maps a local alias to a catalog `id` and a semver range. Controls and capability contracts are referenced as `alias:contractName` (`core:list`). The core catalog's controls, with their props, events and slots, and its capabilities, with their operations, are described in `catalogs/core/README.md`.
+- `definitions` maps a local alias to another definition, by `id` and semver range. `digest` is optional and pins exact content (section 16). `source` is an optional URI hint for where to fetch it.
+- `design` optionally references a design system (section 12.4).
+- Version ranges use a subset of node-semver syntax: exact versions, comparators and space-separated comparator sets (`>=1.2.0 <2.0.0`), caret and tilde ranges, `x` and `*` wildcards, hyphen ranges, and `||` alternatives.
+
+Hosts resolve these references. How a host locates a catalog or definition by `id` (registry, local folder, bundle) is outside this document. A catalog the host cannot find does not by itself fail the load (section 14).
+
+## 5. Capabilities
+
+A capability is typed access to something outside the app. A definition never names a provider or protocol. It names a **contract** from a catalog, and the host binds any provider that implements that contract. This is what lets a definition move between hosts.
+
+```json
+"capabilities": {
+  "bank": {
+    "contract": "finance:accounts",
+    "description": "Your bank accounts, used to read deposits into savings.",
+    "config": { "accountKind": "savings" },
+    "required": true,
+    "prefer": ["com.examplebank.connector"]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `contract` | `alias:name` of a capability contract. Required. |
+| `description` | Why the app uses it, in plain language. Required. |
+| `config` | Dynamic value matching the contract's `config` field map, with only `env` in scope. Evaluated once, when the capability is bound for the instance, with the owner's `env`, and kept until an update. A required field MAY be left out for the host to supply (below). |
+| `required` | Default `true`. When `false`, the app loads without it and `capabilities.<name>.available` is `false` in expressions. |
+| `prefer` | Optional ordered list of provider ids. A preference, never a requirement: the host and user have the final say over which equivalent provider is bound. |
+
+Capabilities have **operations** (called by steps), and MAY have **events** (which trigger rules). Both are declared by the contract (see `contracts.md`).
+
+**Configuration left to the host.** A definition MAY leave out a required `config` field, such as the collection an organization keeps its tickets in, so that the definition can be shared without it. The host supplies the value when it binds the capability, from the owner or from host policy; for a `personal` capability, each person supplies it when they answer its requests, or host policy does. Leaving one out is not a validation error. The resolution report shows the value supplied, and it is part of what the approver answered (section 6, rule 5). A host that has no value reports the capability as `missing` (section 14).
+
+**Personal capabilities.** A capability whose contract has the `personal` trait (`contracts.md` section 4) acts for one person: their device, their accounts, their files. Grants on it are answered by each person for themselves (section 6.4.2).
+
+**File references.** A file reference (the core catalog's `FileRef`) is a handle the host issued; it identifies a file without containing it. Its `id` MUST be unguessable: at least 128 random bits.
+
+- A file reference in an operation input, at any depth of the input type, that the contract types as the core catalog's `FileRef` is resolved by the host, so the provider receives a file it can read. A contract in another catalog names that type through its catalog's `uses` (`contracts.md` section 1).
+- A file reference in an agent's tool input MUST be one the host issued to that agent for this instance: one the agent received from this instance (in a tool's output or a resource), or one the host gave it for a file the agent handed over. The check applies to every field typed as a file reference, at any depth of the input type, and a host SHOULD apply it to any value that carries the host's own reference form, whatever its declared type. Anything else is refused as invalid input (`action.invalidInput`).
+- A file reference stays readable for as long as the instance's stored state holds it, across restarts. A host that cannot keep the file MUST NOT leave the reference in state looking valid: reading it fails, and controls that show it show their fallback.
+- A file reference kept in `shared` state shares that file with every member whose grant covers reading it.
+- A host SHOULD give agents a way to hand a file to the host and get a reference back. How is up to the adapter.
+
+## 6. Grants
+
+The `grants` section lists what the app **asks for**. It never contains issued permissions: those are created by the host when a person approves, and they live with the host, not in the file. Who answers a request, and whom the issued grant covers, is set out in section 6.4.2.
+
+```json
+"grants": {
+  "readSavings": {
+    "capability": "bank",
+    "scopes": ["transactions.read"],
+    "reason": "Read deposits into your savings account to track progress.",
+    "rate": { "count": 24, "per": "P1D" },
+    "duration": "P90D",
+    "required": true
+  },
+  "readTickets": {
+    "capability": "helpdesk",
+    "scopes": ["http.read"],
+    "reason": "Fetch open support tickets.",
+    "where": "input.path.startsWith('/v1/tickets')"
+  },
+  "lookUpManagers": {
+    "capability": "people",
+    "scopes": ["directory.read"],
+    "operations": ["manager"],
+    "reason": "Find the manager who approves each request."
+  },
+  "scoring": {
+    "code": "scoreWord",
+    "reason": "Runs a small scoring function for the game."
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `capability` or `code` | Exactly one. The capability alias or code module name the request covers. |
+| `scopes` | For capabilities: scope names defined by the contract. Required and non-empty. |
+| `operations` | For capabilities: a non-empty list of names of operations and events of the capability. Optional. The issued grant then covers only those operations and events, within its scopes, and the list is shown to the approver. Each name MUST be an operation or event of the capability whose scope is one of `scopes` (`grant.operationUnknown`). |
+| `reason` | Plain-language justification shown to the approver. Required. |
+| `where` | *Expression* over `input` (the operation input) and `env`. A call is permitted only if it evaluates to `true`. `input` is the operation input after the contract's defaults are applied, so a field the call left out reads as its default. Optional. This is also how a permission is narrowed by an input value, for example `input.precision == 'approximate'`. |
+| `rate` | `{ "count", "per" }` with an ISO 8601 duration. Optional. Counted per issued grant: per instance for an instance grant, per person for a personal grant (section 6.4.2). Every request has its own rate, a part's included (section 13). |
+| `duration` | Longest lifetime requested for the issued grant. Optional; hosts MAY shorten it. |
+| `required` | Default `true`. When `false`, the app loads if the request is declined, and operations it would have covered fail with `grant.denied`. |
+
+A request that names `code` MAY set only `reason`, `rate`, `duration` and `required`.
+
+**Knowing what was granted.** `grants.<name>.held` is `true` while an issued grant for request `<name>` is in force for the principal acting: the instance's grant for an instance request, or the grant of the acting principal's person for a personal request (section 6.4.2). An app uses it to hide what a declined optional request would have allowed. The `grants` root is present wherever `state` is, and never in a grant's `where`. A part sees its own requests, under their own names.
+
+Enforcement rules:
+
+1. A host MUST refuse a capability operation unless an issued, unexpired, unrevoked grant covers it: the grant was issued for a request of the definition whose steps made the call (section 13), it is held for the principal acting (section 6.4.2), it includes the operation's scope and, when its request lists `operations`, names the operation, it satisfies `where`, and the call is within `rate`. Likewise a host MUST NOT deliver a capability event to the app unless such a grant covers the event's scope and, when its request lists `operations`, names the event. A grant's `where` narrows events as it narrows operations: it is evaluated with `input` set to the event payload, and an event for which it is not true, or cannot be evaluated because the payload lacks a field it reads, is not delivered. Delivery does not count against `rate`.
+2. A host MUST refuse to run a code module without an issued grant naming it. When it runs a module, it MUST refuse to run it unless the module's text is the text the grant was issued for.
+3. The definition's requests are an upper bound. A host MUST NOT issue the app more than it requested.
+4. Issued grants are scoped, time-limited and revocable. An instance grant is revoked by the owner; a personal grant by its person or by the owner. Revocation takes effect before the next operation.
+5. A grant answers one request as it was put to the approver. A host that keeps grants between runs MUST treat a kept grant as covering a request only while what the approver would be asked now is what they were asked then: the request itself, the capability it names (its contract, its `config`, including values the host supplied when binding it, and the origin it reaches) and, for a code request, the module's text. When any of these has changed the host MUST withdraw the kept grant and ask again, and SHOULD tell the approver that the request replaces one they answered before. A kept grant for a request the definition no longer makes MUST be withdrawn. Narrowing chosen by the approver is not a change: a grant issued narrower than its request stays in force while the request is unchanged. Section 6.4.1 applies this rule to updates.
+6. A request is answered by a person entitled to answer it (section 6.4.2) who can see it. A host MAY hold the review until such a person is present. When nobody entitled is present to answer (an agent served on its own, a run without a screen), a request that was not answered earlier is declined; a host MUST NOT approve it on that person's behalf. A request declined because nobody entitled was present is declined for that use only, and is asked again when such a person is present.
+
+### 6.1 Principals and delegation
+
+A **principal** is a person, an agent or an app. Expressions see the acting principal as `user`: `{ "id", "kind": "person" | "agent" | "app", "name", "roles": [...], "onBehalfOf": principal or null, "person": { "id", "name" } or null }`. A principal's **person** is the principal itself when it is a person, and otherwise the person at the end of its `onBehalfOf` chain, or none when the chain reaches no person; `user.person` gives it. A definition that records who owns something, or compares a stored person id with the caller, uses `user.person.id`, so that work an agent does for a person belongs to that person and an agent acting for the person passes the comparison. It compares with `user.id` only where the person themselves must act. A principal holds **full access** when it holds access to every action. Which principal acts at each point is set out in section 6.4.4.
+
+Delegation is **attenuation only**. A principal MAY delegate a grant it holds to another principal, and the derived grant MUST have: scopes that are a subset of the parent's, an expiry no later than the parent's, and constraints (`where`, `rate`) no looser than the parent's. Revoking a grant revokes everything derived from it. A host MUST record the delegation chain and MUST be able to show it.
+
+To **use an app**, a principal needs access to its actions. The owner of an instance holds access to all of them; a member holds the access the host's policy gives them (section 6.4). A person MAY delegate access they hold to an agent for a subset of actions, optionally time-limited. When an agent builds an app for another agent, the grants the new app requests MUST be approved by a principal that itself holds them and is allowed to delegate them, so approval always traces back to a person or organization policy.
+
+**Approval.** Who answers a grant request is set out in section 6.4.2. A person entitled to answer MAY delegate the answer to an agent for that contract; an agent never approves a request to run code. A request that receives no decision is declined. `onBehalfOf` records for whom a principal acts and lends it nothing: an agent has exactly the access, and the roles, delegated to it (section 6.4.3). A capability or code grant belongs to the instance, or the person within it, it was issued to (section 6.4.2), and cannot be delegated to another holder.
+
+**Agents and surfaces.** An agent uses an app only through its agent surface (section 12.1). A host MUST NOT let an agent run a visual handler or write a binding, whatever access the agent holds.
+
+### 6.2 Roles
+
+```json
+"roles": {
+  "finance": { "description": "Gives final approval and releases payment." },
+  "director": { "description": "Decides requests that waited too long for a manager." }
+}
+```
+
+`roles` declares the role names the app's guards refer to, each with a required `description`. A definition never says who holds a role: the host assigns roles (section 6.4.3) and exposes them as `user.roles`. A definition SHOULD declare every role its guards test.
+
+A role says what a principal may do anywhere in the app. A relationship between a principal and one record, such as "this request's manager", is not a role: store it on the record and compare it with `user.person.id` (section 6.1), or with `user.id` where the person themselves must act, as the manager's approval in section 10 does with `managerId`.
+
+### 6.3 Egress
+
+A network request made in order to present or run the app is an outside effect even when no step asked for it: loading an image, map tiles, a font or media named by a control prop, or prefetching a link. Such a request could carry app state to a third party inside its address.
+
+- A host MUST NOT make such a request unless the app holds a grant, on a capability whose contract declares the `egress` trait, whose configured origin matches the request. In the core catalog that capability is `http`, with scope `http.read`.
+- The grant's `where` and `rate` apply to such a request as they would to a read operation, with `input` being `{ "path", "query" }` of the requested address.
+- A grant request that carries `operations` (section 6) permits egress only if its list names an operation whose `effect` is `read`. Without `operations`, the rule above applies unchanged.
+- Control contracts mark props that can cause requests with `remote: true` (see `contracts.md`). Hosts and validators use the mark to find every place egress can occur.
+- A value in such a prop is a remote address when it is an absolute `http` or `https` URL. Every other value MUST be a reference the host itself issued, such as the `uri` of a file reference returned by a capability or the name of an asset bundled with the host. Loading content the host already holds is not egress and needs no grant. A reference is good only for the app instance the host issued it to. A value that is neither MUST NOT be loaded.
+- The rule is enforced when content is loaded, whatever a validator reported, so an app that holds no egress grant can never cause a request. An app that shows only content the host holds requests no egress grant.
+- Following a link is a user action, not egress, provided a person activates it and the host shows the destination before leaving the app.
+- Fetching a resource the definition or a catalog pins by digest, such as a control's implementation module or a code module's `module.uri`, is the host's own act when it installs the app, checked against the digest (section 16). It is not egress and needs no grant.
+- A refused request fails with `egress.denied`, and the control shows its fallback or its accessible label.
+
+### 6.4 Instances
+
+An **app instance** is one installation of a definition on a host: its state, its issued grants and its audit log. A definition can have many instances, on one host or several, and they share nothing.
+
+An instance has one **owner**: the person who installed it, or the person or organization the host's policy names. Where this document says the owner answers or acts, an organization does so through a person or a policy acting for it. Other people who use the instance are its **members**. How people come to use an instance, such as by invitation or through a directory group, is host policy. The owner holds access to every action (section 6.1). Unless host policy says otherwise, a member holds access to every action that is not `internal`. A person who holds no access to an instance cannot load it: the load fails with `instance.forbidden`, and nothing of the instance's state or audit log is shown.
+
+A **session** is one principal's use of an instance through a surface on one device, from when it opens the app until it closes the app or the host ends the session. Locking the device or moving the app to the background does not end a session. A person using an instance on two devices has two sessions. The session's person is the person of its principal (section 6.1).
+
+A surface is **active** while a person has it open. A session is active while its surface is, and the app is active while any session is. An agent's connection alone does not make the app active: `every` rules, flow `after` timers and timed source refreshes need a person's active session (section 6.4.4 says whose) or a `background` grant (section 9). An agent's own calls run whenever it makes them.
+
+#### 6.4.1 Updates
+
+The host records the version and digest of the definition an instance runs, including the versions and digests of the parts it resolved. Running the instance with a definition of the same `id` and a different digest is an **update**, and so is a change in any part the instance resolves.
+
+- Only the owner may update an instance. Anyone else who presents a different definition for it is refused with `instance.forbidden`, and the instance keeps the definition it runs.
+- The host MUST record an update in the audit log: who updated, and the previous and new version and digest. It SHOULD show the owner what changed before applying it.
+- Kept grants follow section 6, rule 5: a grant stays in force only while its request is unchanged. A changed instance request is asked again of the owner; a changed personal request is asked again of each person when they next use the instance.
+- A stored entry the new definition adds gets its `initial`, evaluated at the update (section 7). A stored value that no longer conforms to its entry's `type` under the new definition is replaced by the entry's `initial`, evaluated at the update. Flow state is treated the same way: a collection element whose flow field names a state the new definition no longer declares, or a singleton flow in such a state, is put in the flow's `initial` state without running `enter` steps. The resolution report says which entries were replaced and which flow instances were reset. The host SHOULD keep the replaced values, and the values of entries the new definition no longer declares, where the person they belong to can retrieve them: `shared` values for the owner and a `user` value for its person. `device` and `session` values are not kept. A member SHOULD be told, at their next use, that the definition changed.
+- A host MAY refuse an update that does not descend from the running definition, judged by its history (section 16) or its signer (`contracts.md` section 7).
+
+#### 6.4.2 Personal and instance grants
+
+Every grant request is either personal or for the instance.
+
+- A request on a capability whose contract has the `personal` trait is a **personal request**. Each person answers it for themselves, the first time they use the instance. The grant issued covers only operations done on that person's behalf: by the person, by an agent acting for them, or by the app acting on their behalf (section 6.4.4). Its `rate` is counted per person.
+- Every other request, including every code request, is an **instance request**. The owner answers it once. The grant issued covers the instance, whoever is using it, and its `rate` is counted per instance. Members are shown the instance grants and are not asked.
+- A request nobody entitled to answer has answered is declined (section 6, rule 6).
+- A member for whom a required personal request is declined cannot load the app; others are unaffected. A required instance request the owner declined fails the load for everyone.
+- With one person, nothing changes: the owner is that person and answers everything.
+
+An operation is done on a person's behalf when the person of the principal acting (section 6.1) is that person. A capability event on a personal capability is delivered under the grant of the person it concerns, and the rules it fires act on that person's behalf. `contracts.md` section 9 lists which core capabilities are personal.
+
+#### 6.4.3 Roles in an instance
+
+The owner assigns roles. The owner holds every declared role unless host policy assigns otherwise. A member holds the roles the host assigns, whether they come from the owner, from organization policy or from a capability with the `multiUser` trait (such as a directory), and none by default. A host that takes roles from a capability decides how the capability's roles map onto the app's; a definition cannot assume that a directory role is the app role of the same name. When a person delegates access to an agent (section 6.1), the delegation MAY include roles the person holds; the agent then holds exactly those, and none by default. A delegation can never carry a role its giver does not hold. The app principal holds no roles.
+
+#### 6.4.4 Who acts
+
+Every expression that reads `user`, and every grant check, uses the principal acting at that point:
+
+| Work | Acting principal |
+| --- | --- |
+| An action invoked from a surface (a voice intent, an agent's tool call, a `run` in a visual handler), and a visual handler's own steps. | The invoking principal. |
+| A flow transition taken because of a `send`, with its `exit`, `do` and `enter` steps. | The principal whose steps sent the event. `user` in the transition's `allow` is that principal. |
+| A rule fired by a write made by work that has an acting principal (an action invoked from a surface, a rule's steps, a transition's steps), or by an app event such work raised. | The app principal, on behalf of that principal's person. The trigger is tested, and the rule fires, once, with the values of that person and of the work's session when it has one. |
+| A rule fired by the result of a source read. | The app principal, on behalf of the person the value belongs to. The trigger is tested, and the rule fires, once, with that person's values and those of the session that occasioned the read when there is one. |
+| A rule fired by a change of the environment of an active session (`env.online`, `env.today`, `env.now` when the host refreshes it, or another `env` field). | The app principal, on behalf of the session's person, in that session, with its values. Each session has its own environment, so the same rule can fire in several sessions. With no active session and a `background` grant held, the environment is the host's own and the rule fires once for the instance, on behalf of the owner. |
+| An `every` rule. | The app principal. It fires once per interval in each active session, on behalf of that session's person; with no active session and a `background` grant held, once per interval for the instance, on behalf of the owner. |
+| A `lifecycle` rule. | The app principal, on behalf of the session's person. |
+| A source read. | The app principal, on behalf of the person whose value it reads; section 7.1 says whose values each occasion reads. |
+| A flow `after` transition, with its steps. | The app principal. It is taken once per flow instance; its `event` is `null`, and its `flow:<name>` payload has `"event": null`. A singleton flow, or a flow over a `shared` collection, acts on behalf of the owner, and its timers run while the app is active or a `background` grant is held. A flow over a collection that is not `shared` acts on behalf of the person whose collection holds the element, and its timers run while that person has an active session or a `background` grant is held. |
+| A rule fired by an event of a `personal` capability. | The app principal, once, on behalf of the person under whose grant the event was delivered. |
+| A rule fired by a capability event that its contract says belongs to a person. | The app principal, once, on behalf of that person. In the core catalog a scheduler `wake` belongs to the person on whose behalf it was scheduled (`contracts.md` section 9). |
+| A rule fired by any other capability event. | The app principal, once in each active session, on behalf of that session's person; with no active session and a `background` grant held, once for the instance, on behalf of the owner. |
+| `becomes`, `source.with`, `source.when` and a part's `with`. | The app principal, on behalf of the person of the place where it is evaluated: the work that made the change, the person whose value is read, or the session whose environment changed. |
+| A derived value, a view title, prop or binding. | The principal for whom the value is read (section 7). |
+
+Actions that a `run` step runs, and transitions that a `send` step causes, act as the principal of the steps that ran or sent them.
+
+**Where triggers are tested.** A `becomes` or `changes` trigger is tested where a change happens, by comparing its value before and after that change, with the values of that place. There are exactly three kinds of change: a write made by work that has an acting principal, the result of a source read, and a change of the environment of a session (the rows above). A scheduler wake or a capability event changes state only through a rule's steps or a source read, and so through one of these.
+
+- A change made in one place fires no rule in another. When one person's write makes a trigger true for another person as well, no rule fires on the other person's behalf: nobody's action makes the app act under another person's grants.
+- With no session, `session` and `device` entries hold their `initial` values and `env` is the host's own.
+- An event for a person who has no active session is delivered only when a `background` grant is held.
+- An effect that must happen once for a person, or once for the instance, carries `once` (section 8.3).
+
+**A principal with no person.** Where this section speaks of a principal's person and the principal has none (section 6.1), the principal itself stands in that place: `user`, `device` and `session` values and sourced values are kept for that principal, and the app principal acting for its work has `user.onBehalfOf` set to that principal and `user.person` `null`. A principal with no person holds no personal grant, so a call on a personal capability fails with `grant.denied`.
+
+For the app principal, `user.kind` is `app`, `user.id` is the `id` of the definition whose rule or flow is running (a part's own `id` inside a part), `user.name` is that definition's `meta.name`, `user.roles` is empty, and `user.onBehalfOf` and `user.person` are the person it acts for. Since a rule never acts as a person, anything that identifies the person who acted, such as who filed a record, is captured in the action they invoked or read from `user.person`.
+
+## 7. State
+
+```json
+"state": {
+  "goal":      { "type": "number", "initial": 5000, "description": "Savings target" },
+  "startDate": { "type": "date", "initial": "=env.today", "description": "Day saving started" },
+  "deposits":  { "type": "finance:Transaction[]", "sensitive": true, "source": { "call": "bank.listTransactions", "with": { "since": "=state.startDate" }, "refresh": { "every": "PT1H" } } },
+  "saved":     { "type": "number", "sensitive": false, "derive": "sum(default(state.deposits, []).map(d, d.amount))", "description": "Total saved, which may be shown without the transactions behind it" },
+  "remaining": { "type": "number", "derive": "state.goal - state.saved" }
+}
+```
+
+Each entry is exactly one of three kinds:
+
+- **Stored**: has `initial` or no kind key at all (starts as `null`). `initial` is a dynamic value with `env` in scope. It is evaluated once, when the instance is created, and the result is stored: every later load, and every value of the entry that starts later (a new person's `user` value, a new session's `session` value), starts from that same result, so a start date stays the day the app was installed. An entry that an update adds is evaluated at that update (section 6.4.1). Written by steps and by bindings; a `shared` entry only by actions (section 8.1). A write whose value does not conform to the entry's `type` fails with `state.invalidValue`.
+- **Derived**: has `derive` (*expression*). Recomputed when any value it reads changes. Read-only. Derived values MUST NOT form a cycle; this is a load-time error. A derived entry read during an action reflects that action's pending writes. Inside `derive`, `user` is the principal for whom the value is read: during an action, a rule, a flow transition or a `can` or `canSend` evaluation, the acting principal (section 6.4.4); on a visual or voice surface, the person using it; for an agent reading a resource, the agent. A derived entry that reads `user` therefore has one value per principal. To follow the person an agent or the app acts for, read `user.person`. `env.surface` and `env.invocation` are `null` in `derive`. A `derive` that fails, or whose value does not conform to `type`, yields `null` and a diagnostic (section 17).
+- **Sourced**: has `source`. The value is the output of a capability operation (section 7.1). Read-only.
+
+Common fields:
+
+| Field | Meaning |
+| --- | --- |
+| `type` | Type reference. Required. |
+| `description` | Recommended. |
+| `scope` | Stored entries only. Where the value lives: `session` (one value per session, gone when the session ends, section 6.4), `device` (one value per person on each device; another person using the same device does not see it), `user` (default; one value per person, following them across devices), `shared` (one value for the whole instance). |
+| `sensitive` | Whether the host keeps the value out of view (section 7.3). Default `false`, except for a derived entry that reads a sensitive entry. |
+| `internal` | Default `false`. When `true`, the entry is never an agent resource and never an export. Naming it in `resources.include` or `exports.state` is an error (`state.internal`). |
+| `conflict` | Stored entries with `user` or `shared` scope only. How concurrent or offline writes resolve: `lastWrite` (default), `merge` or `reject` (section 7.2). |
+| `key` | Stored entries with `conflict: "merge"` only. The field that identifies elements when a list value is merged. |
+
+**Ownership.** State belongs to the instance and the people who use it, never to the definition's author: a `user` value to its person, a `shared` value to the instance and so to its owner. The host stores it. A definition file carries no user data; `initial` is seed data and SHOULD be small.
+
+### 7.1 Sources
+
+```json
+"openTickets": {
+  "type": "core:RecordPage",
+  "source": {
+    "call": "tickets.list",
+    "with": { "filter": [ { "field": "team", "op": "eq", "value": "=state.teamId" } ], "limit": 500 },
+    "when": "state.teamId != null",
+    "pages": 10,
+    "refresh": { "every": "PT1H", "on": ["open", "change", "tickets.changed"] }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `call` | `alias.operation` of an operation whose `effect` is `read` and that is not `interactive`. Required. |
+| `with` | Dynamic value: the operation input. |
+| `when` | *Expression*. Optional. The entry is read only while it is `true`; otherwise its status is `idle` and its value is kept. A `when` that becomes `true` causes a read. |
+| `pages` | Integer from 1 to 50, default 1. How many pages to read and join (below). A value above 1 needs an operation that declares `paging` (`contracts.md` section 4); otherwise it is an error (`state.sourceNotPaged`). |
+| `refresh` | `{ "every", "on" }`. Optional. `every` is an ISO 8601 duration. `on` lists occasions: `open`, `change` (when the value of `with` or `when` changes) and capability events written `alias.event`. `on` defaults to `["open", "change"]` whenever it is absent, also when `every` is given. |
+
+- A sourced entry has one value per person, read on that person's behalf (section 6.4.4). Each occasion reads these persons' values:
+  - `open`: the value of the person whose session opens.
+  - `change`: `with` and `when` are evaluated for each person, and a change for a person reads that person's value.
+  - `refresh.every`: the value of each person who has an active session, once per interval for each; with no active session and a `background` grant held, the owner's value.
+  - A capability event named in `on`: the values of the persons the event reaches (section 6.4.4).
+  - A `refresh` step: the value of the acting principal's person.
+- The value is `null` until the first successful read, whatever `type` says. After that it is the output of the latest successful read. While loading, or after a failed read, the previous value is kept.
+- `type` MAY be narrower than the operation's output. An output that does not conform to `type` is a failed read with `state.invalidValue`.
+- At most one read per entry and person is in flight. A trigger that arrives during a read causes exactly one more read after it.
+- A read that would exceed the grant's `rate` is put off until the rate allows; it does not fail.
+- `refresh.every` runs while no surface is active only when the app holds a grant on a capability with the `background` trait, as an `every` rule does (section 9).
+- The host keeps the last value read, for the person it was read for, so after a restart the entry holds that value while it loads. A `becomes` trigger sees no edge for values restored at load (section 9).
+- With `pages` above 1, the host calls the operation, then, while the output's `next` field is present and not `null` and fewer than `pages` calls were made, calls it again with the same input and the `cursor` input set to that `next` value (the fields named by the operation's `paging`). The value is the output of the last call with its `items` field replaced by the items of every call, in order. Every call counts against `rate`.
+- `sources.<name>` exposes, for every sourced entry, `{ "status", "error", "updatedAt", "partial" }`. `status` is `idle`, `loading`, `ready` or `error`. `error` is `{ "code", "message" }` of the latest read when it failed, and `null` otherwise. `updatedAt` is the datetime of the latest successful read, or `null`. `partial` is `true` when the latest read stopped with pages remaining.
+- A `refresh` step asks for a read at once (section 8.1).
+
+### 7.2 Scopes, offline and conflicts
+
+- `session` and `device` values are always available, with or without a network. A `device` value belongs to one person on one device.
+- For `user` and `shared` values, a host that synchronizes them between devices or people keeps a local copy: reads see the last known value, and writes made offline are applied on reconnection under the entry's `conflict` policy.
+- `lastWrite`: the later write wins. `device` entries always resolve this way.
+- `merge` applies to the top level of the value. For a list with `key`, elements are matched by that field: an element added on either side is kept, one removed on either side is removed, and an element changed on both sides is taken whole from the later write. For an object, each top-level field is taken from the side that changed it, and a field changed on both sides from the later write. A list without `key`, and any other value, resolve as `lastWrite`.
+- `reject`: a write based on a value that has since changed fails with `state.conflict`. A write whose base still equals what storage holds is not a conflict. A write made offline that conflicts when it is applied is discarded, and the host records that in the audit log.
+
+### 7.3 Sensitivity
+
+A value that is **sensitive** is kept out of view:
+
+- The host MUST redact it in audit records, together with any recorded input, output or error message computed from it (section 15). Redaction follows the value: a recorded value that was not computed from a sensitive value is recorded in full, even when the same invocation also read sensitive values.
+- The host MUST NOT expose it on an agent surface unless `resources.include` names the entry (section 12.1).
+- An explanation MUST NOT print a value written in the definition for the entry (section 15).
+
+**What is sensitive.** A stored or sourced entry is sensitive when it sets `sensitive: true`. A derived entry that reads a sensitive entry, directly, through other derived entries or through a part's exported state, is itself sensitive unless it sets `sensitive: false`, which is the author's statement that the computed value may be shown. A derived entry MAY also set `sensitive: true` on its own account.
+
+A value is **computed from a sensitive value** when the expression that produced it has among its references (`expressions.md`, section "Static analysis") a sensitive entry, a part's exported state that is sensitive in the part, or a local name, `input` field or `event` field whose value was itself so computed. The output of a `call` or `code` step is so computed when its input was. A derived entry with `sensitive: false`, and a stored entry without `sensitive: true`, are not sensitive values, whatever was written to them. A condition does not make a value sensitive: the result of `state.secret > 100 ? 'a' : 'b'` is not computed from `state.secret`.
+
+**Messages and outputs.** A message returned to an agent (a `require` message, a `fail` message, an error's message) that was computed from a sensitive value the agent cannot read as a resource is replaced by the host's own words. A tool's output is returned as computed: an action that returns a sensitive value makes it readable by every principal that may call the action.
+
+A sourced entry whose operation's scope has sensitivity `high` SHOULD state `sensitive` either way; validation warns when it does not (`state.sensitivityUnstated`).
+
+## 8. Actions
+
+An action is a named, typed, described operation. Actions are the only entry points into the app's behavior: surfaces invoke them, rules and flows run them, parent definitions call them.
+
+```json
+"actions": {
+  "setGoal": {
+    "description": "Change the savings target.",
+    "input": { "amount": { "type": "number", "description": "New target amount" } },
+    "require": [ { "that": "input.amount > 0", "message": "The goal must be more than zero." } ],
+    "steps": [ { "set": "state.goal", "to": "=input.amount" } ]
+  },
+  "startOver": {
+    "description": "Start saving again from today.",
+    "confirm": { "message": "=`This sets aside the ${state.saved} saved so far.`" },
+    "steps": [ { "set": "state.startDate", "to": "=env.today" } ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `description` | Required. Written for both people and agents. |
+| `input` | Field map. Default empty. |
+| `output` | Type reference of the value produced by `return`. Optional. An action that ends without `return` produces `null`, and a value is checked against `output` only when a `return` ran. |
+| `allow` | *Expression* guard: who may run the action. It sees `input`, `state`, `user` and the other base roots. If present and not `true`, the invocation fails with `action.forbidden`. |
+| `require` | Array of `{ "that": expression, "message": dynamic value }`: what must hold for the action to be done now. Optional. Each `that` and `message` sees what `allow` sees. The first entry whose `that` is not `true` fails the invocation with `action.refused` and that entry's `message`. |
+| `confirm` | `true`, `false` (the default) or `{ "message": dynamic value }`. Whether a person must confirm before the action runs (below). |
+| `internal` | Default `false`. When `true`, the action is callable only from steps inside this definition, including the steps of its own visual handlers. It is never a tool, an intent or an export. |
+| `steps` | Array of steps. Required. |
+
+**Invoking an action.** An invocation passes these checks in order, and stops at the first that fails:
+
+1. The action exists, is not `internal` (unless it is run from this definition's own steps), is exposed by the surface the call came through, and the caller holds access to it (section 6.1). Otherwise the invocation fails with `action.forbidden`, with the same message whatever the reason, so that a refusal does not tell whether the name exists.
+2. The input is validated against `input` and defaults are applied. Missing required fields, unknown fields and values that do not conform fail with `action.invalidInput`.
+3. `allow` is evaluated. If it is not `true`, the invocation fails with `action.forbidden`. The refusal MUST NOT carry the guard's text.
+4. The `require` entries are evaluated in order. The first whose `that` is not `true` fails the invocation with `action.refused`, carrying that entry's `message`. A message that cannot be evaluated is replaced by the host's own words. `allow` answers who may act; `require` answers whether it can be done now, and its message is written to be shown to whoever asked.
+5. When `confirm` is set, confirmation is obtained. A declined or unanswered confirmation fails the invocation with `action.declined`.
+6. The steps run (section 8.2).
+
+A failing `allow` or `that` expression counts as not `true` (section 17).
+
+**Confirmation.** When `confirm` is `true` or an object, the host MUST obtain confirmation from a person before running the action when the caller is an agent, and SHOULD when the caller is a person. Confirmation is asked of the person of the calling principal (section 6.1); when it has none, the invocation fails with `action.declined`. The host shows the person the action, its input and who is asking. With `{ "message" }` it also shows the message, evaluated before asking with the roots `allow` sees, beside them and marked as the app's own words; a message that cannot be evaluated is replaced by the host's own words. An agent never confirms for itself, and a request that receives no answer is declined. When the answer arrives, checks 1 to 4 are evaluated again, so a confirmed invocation still fails if, meanwhile, its caller lost access or a `require` stopped holding. A host SHOULD ask before the work starts, so that a pending answer does not hold up other work on the app.
+
+Confirmation cannot be bypassed. A `run` step that targets an action with `confirm` is an error (`action.confirmBypassed`) when it is in a rule's steps, in a flow's steps (a transition's `do`, a state's `enter` or `exit`), or in an action that does not itself have `confirm`. A `run` in a visual handler, and a voice intent's action, are the person's own invocation and are allowed. When a confirmed action runs another action with `confirm`, the person is not asked twice.
+
+### 8.1 Steps
+
+A step is an object with exactly one **kind key** from the table below, plus that kind's other fields. By convention the kind key is written first. Steps run in order.
+
+| Step | Shape | Effect |
+| --- | --- | --- |
+| `set` | `{ "set": path, "to": value }` | Write a stored or view state value, or a field inside one. |
+| `append` | `{ "append": path, "value": value }` | Add an element to the end of a list. |
+| `remove` | `{ "remove": path, "where": expression }` | Remove the list elements for which `where` is true. |
+| `patch` | `{ "patch": path, "where": expression, "with": value }` | Shallow-merge `with` into each list element for which `where` is true. Without `where`, `path` is an object and `with` is merged into it. |
+| `let` | `{ "let": name, "to": value }` | Bind a local name to a value for the steps that follow. |
+| `call` | `{ "call": "alias.operation", "with": value, "as": name, "once": value, "orElse": value }` | Invoke a capability operation. The output is bound to `name` for later steps. `once` makes the effect happen at most once (section 8.3). |
+| `run` | `{ "run": "actionName", "with": value, "as": name, "orElse": value }` | Run another action in this definition, or `partName.actionName` for an exported action of a part. Its output is bound to `name`. |
+| `code` | `{ "code": "moduleName", "with": value, "as": name, "orElse": value }` | Run a sandboxed code module. Its output is bound to `name`. |
+| `refresh` | `{ "refresh": "state.<name>" }` | Ask for a sourced entry to be read again (section 7.1), without waiting for the result. Naming an entry that is not sourced is an error (`state.notSourced`). |
+| `send` | `{ "send": "eventName", "to": "flowName", "key": value, "with": value }` | Send an event to a flow instance. `key` is required for collection flows. |
+| `emit` | `{ "emit": "eventName", "with": value }` | Raise an app event that rules can trigger on and parent definitions and agents can observe. |
+| `if` | `{ "if": expression, "then": [steps], "else": [steps] }` | Branch. `else` is optional. A failing condition counts as `false`. |
+| `each` | `{ "each": expression, "as": name, "indexAs": name, "do": [steps] }` | Run steps once per element of a finite list. Without `as` the element is `item`, which hides any outer `item` for the body. The position is bound to `indexAs` when given, and otherwise to `index`, which hides any outer `index`. A value that is not a list fails the step with `expression.error`. |
+| `return` | `{ "return": value }` | End the action with an output. |
+| `fail` | `{ "fail": "code", "message": value }` | End the action with an error. `code` has the form `area.problem`; an app MAY use its own codes as well as those of section 17. |
+
+`return` and `fail` end the action whose steps contain them from any depth of `if`, `each` and `onError`. An action that a `run` step ran ends on its own `return` or `fail`; a `fail` there fails the `run` step.
+
+**Write targets.** The path of `set`, `append`, `remove` and `patch` MUST start with `state.` followed by the name of a stored entry. In a view's handlers it MAY instead start with `view.` followed by the name of one of that view's state entries (section 12.2). In the steps of a collection flow (a transition's `do` and a state's `enter` and `exit`) it MAY be `item`, which writes through to the element (section 10). Any other target is an error (`write.invalidTarget`). A binding, and a step written directly in a visual handler, MUST NOT target a `shared` stored entry (`write.sharedDirect`): shared state changes only through actions, run from the handler with `run`, so every change passes an `allow` and an agent can make it on the same terms. Entries of other scopes may be written directly, as the person using the surface. Which other steps a visual handler may hold is set out in section 12.2 (`view.handlerStep`). Writing to a derived or sourced entry is a load-time error (`state.readonly`). A part's step that writes an input its parent drives fails with `state.readonly` (section 13), and a step that writes the state field of a collection flow fails with `flow.fieldWrite` (section 10). A path MAY select list elements with selectors (section 3.2); a write through a selector that matches no element fails with `state.noElement`. `set` on a nested path creates missing intermediate objects, and fails with `state.invalidValue` if an intermediate value exists and is not an object.
+
+**Elements in `remove` and `patch`.** In `where`, `item` and `index` are the element under test. In the `with` of a `patch` that has `where`, they are the element being patched, so `{ "patch": "state.players", "where": "item.id == input.id", "with": { "score": "=item.score + 1" } }` adds one to a score. Both hide any outer `item` and `index`; name an outer element with `as` and its position with `indexAs` to keep them visible. A `where` that fails counts as `false`.
+
+**Failures.** `call`, `run` and `code` steps MAY carry `onError`, an array of steps that runs when the step fails, with `error` (`{ "code", "message" }`) in scope, and `orElse`, a dynamic value for the step's `as` name when it fails. A step with either handles its own failure: the `onError` steps run first, and when they finish normally the failure counts as handled; the `as` name is then bound to `orElse`, evaluated after the `onError` steps with `error` in scope, or to `null` without it; and the action continues with the next step. An empty `onError` handles a failure and does nothing else. A failure inside the `onError` steps fails the action. Without `onError` or `orElse`, a failed step fails the action. When a `run` step fails, the writes made by the action it ran are discarded; writes made before it by the calling steps are kept, and the calling action continues if the failure is handled.
+
+### 8.2 Execution semantics
+
+- **Scope.** Expressions in an action's steps see `state`, `sources`, `input`, `env`, `user`, `flows`, `parts`, `capabilities`, `grants` and local names (section 3.4). The steps of a rule, a flow or a visual handler see `event` in place of `input`. An action run from such steps receives only what the `run` step's `with` passes.
+- **Principal.** The principal an action, rule or transition acts as is set out in section 6.4.4.
+- **Transaction.** State writes made by an action are applied atomically when the outermost action completes. Steps see their own pending writes, and a derived entry read during the action reflects them; a `send` to a collection flow finds an element appended earlier in the same action. If the action fails, its writes are discarded. Outside effects (capability calls) that already happened are not undone; they are recorded in the audit log, and `once` (section 8.3) keeps a retry from repeating them.
+- **Only the definition runs.** A host MUST execute only steps, bindings and expressions that are part of the loaded definition. A surface names a handler or a binding by its location in the definition and supplies data for its scope; it never supplies steps.
+- **Events.** An app event raised by `emit`, an `action:<name>` event and a `flow:<name>` event are delivered only if the transaction that raised them commits. `action:<name>` is raised each time the action succeeds, including when another action ran it, with payload `{ "input", "output" }`.
+- **Termination.** There are no unbounded loops. `each` iterates a finite list. `run` MUST NOT recurse: the static call graph of actions MUST be acyclic, which is a load-time check.
+- **Effectful functions.** `random()` and `uuid()` are available only in step expressions, never in `derive`, guards or view bindings. Time comes from `env.now`, which is fixed for the duration of an action.
+
+### 8.3 Effects that happen once
+
+A `call` step MAY carry `once`: a dynamic value giving a string of 1 to 200 code points that names the effect, such as `` "=`report:${item.id}`" ``. Within an instance, a call takes effect at most once per **effect record**. A record is identified by the definition whose steps made the call (the root definition or a part instance), the capability alias, the operation, the `once` key and, for a personal capability, the person on whose behalf the call is made. The record also holds a digest of the operation input after defaults.
+
+- When a call succeeded under the same identity with an equal input, the host does not call the provider again, and the step produces the recorded output. The repeated call still needs a grant that covers it, does not count against `rate`, and is recorded in the audit log as repeated.
+- When a call succeeded under the same identity with a different input, the step fails with `capability.onceMismatch`, and the provider is not called.
+- A call made while another with the same identity is in progress waits for that call's outcome, and then follows these rules.
+- A call that failed is not recorded and may be tried again.
+- The host keeps the record outside the action's transaction, as it keeps the audit log, so a call that succeeded stays recorded when the action that made it fails. It keeps each record for at least 30 days.
+- The host also passes the key to the provider, so the provider can refuse a duplicate the host could not know about (`contracts.md` section 4).
+- `once` is allowed only on operations whose `effect` is `write` or `external` (`call.onceEffect`). A `once` value that is not a string of 1 to 200 code points fails the step with `capability.failed`, and the operation is not called.
+
+`once` is what makes a failed action safe to run again: an action that files a report and then fails on a later step can be retried, and the report is filed once. The key names the thing the effect is about; a key made with `uuid()` differs on every attempt and protects nothing. A key names the effect for the whole instance, so an effect that should happen once for each person includes `user.person.id` in its key.
+
+### 8.4 Asking in advance
+
+Two functions let a view or a rule ask whether something would be allowed, so that guards are not repeated:
+
+- `can(actionName, input?)` is `true` when `input` (default `{}`) is valid input for the action, its `allow` holds and every `require` entry holds, for the principal acting where the expression is evaluated.
+- `canSend(flowName, event, key?)` is `true` when the flow instance exists (for a collection flow, the element with that `key`), its current state has a transition for `event` that would be taken, and that transition's `allow` holds. While the transitions' `if` and `allow` are evaluated for this purpose, the root `event` is `null`.
+
+Both are usable wherever `user` is in scope, except in `derive` and in the guards they evaluate: an action's `allow` and a `require` entry's `that`, and a flow transition's `if` and `allow`, where they would recurse. `actionName` names an action as a `run` step does (`action.unknown`); `flowName` names a declared flow (`flow.unknown`) and `event` an event it handles (`flow.unknownEvent`); all three MUST be string literals. `key` is given exactly when the flow is a collection flow (`flow.keyMismatch`). Neither function runs steps, asks for confirmation or is recorded in the audit log, and `can` does not consider grants or the caller's access to the action. `expressions.md`, section "Questions about the app", defines them exactly.
+
+## 9. Rules
+
+```json
+"rules": {
+  "celebrateGoal": {
+    "description": "When savings reach the goal, send a congratulation.",
+    "when": { "becomes": "state.goal > 0 && state.saved >= state.goal" },
+    "do": [ { "call": "notify.send", "once": "=`goal:${user.person.id}:${state.goal}`", "with": { "title": "Goal reached", "body": "=`You saved ${formatNumber(state.saved, { style: 'currency' })}`" } } ]
+  }
+}
+```
+
+`when` holds exactly one trigger:
+
+| Trigger | Fires |
+| --- | --- |
+| `{ "becomes": expression }` | When the expression changes from not-true to `true` (edge-triggered). It does not fire when a session opens while the expression is already true, unless `"initial": true` is set beside it: it then fires when a session opens while the expression is true, in that session. Values restored at load make no edge (section 7.1). Where the trigger is tested is set out in section 6.4.4. |
+| `{ "changes": path }` | When the value at a state path changes. `event` is `{ "previous", "current" }`. |
+| `{ "event": name }` | On an app event raised by `emit`, a capability event `alias.event`, an action completion `action:name`, a flow transition `flow:name`, or a part's exported event `part.name`. `event` is the payload. |
+| `{ "every": duration, "foreground": boolean }` | Repeatedly at an ISO 8601 interval while the app is active, first one interval after the trigger starts running. `foreground` is optional (below). |
+| `{ "lifecycle": "install" \| "open" \| "close" }` | `install` at the first load of an instance; `open` when a session's first surface opens; `close` when its last surface closes. |
+
+`if` is an optional *expression* guard. A failing `if` counts as `false`. `do` is an array of steps, run as an anonymous internal action with the same semantics as section 8.2.
+
+A condition that must hold for an edge to mean anything belongs inside `becomes`, because `if` is tested only when the edge happens. If a goal starts at 0, `state.saved >= state.goal` is true from the start, and raising the goal to an amount below what is saved never makes it become true, so a rule with that trigger and `"if": "state.goal > 0"` never fires. With `state.goal > 0 && state.saved >= state.goal` in `becomes`, as in the example, the edge happens when the goal is set. An app that waits for a condition of the environment, such as `env.online`, and may already find it true when a session opens, sets `"initial": true`.
+
+Rules always act as the app principal, on behalf of a person, or of the principal that caused the work when it has no person (section 6.4.4): inside a rule `user.kind` is `app`, `user.roles` is empty, and `user.onBehalfOf` is that person or principal. A rule runs after the transaction that triggered it commits, in its own transaction. Where a trigger is tested, and so where and how often a rule fires, is set out in section 6.4.4: a change made in one place fires no rule in another, and other sessions receive the resulting state.
+
+- A rule with an `every` trigger runs only while a surface is active (a person has it open, section 6.4), unless the app holds a grant on a capability whose contract declares the `background` trait. Unattended execution is an outside effect and is permissioned like one. Validation warns about an `every` trigger with no such grant request (`trigger.noBackground`) unless it says `"foreground": true`, the author's statement that it is meant to run only while a surface is active.
+- A schedule (`every`, `refresh.every`) that fell due more than once while the app was not running, or across a jump of the clock, fires once when it resumes, not once per missed interval.
+- Hosts MUST bound rule cascades (a rule's writes triggering further rules). The limit is 16 levels, counting only rules whose `if` held: a rule that would run more than 16 levels below the work that started the cascade does not run, and `rule.cascade` is recorded in the audit log against that work.
+- Hosts MAY enforce a minimum interval for `every`. A host that renders a visual surface SHOULD support intervals down to 16 ms.
+
+## 10. Flows
+
+A flow is a finite state machine. Use one when a process has named stages and only certain moves between them are legal.
+
+```json
+"flows": {
+  "approval": {
+    "description": "Purchase requests move from draft through manager and finance review.",
+    "over": { "collection": "state.requests", "key": "id", "field": "status" },
+    "initial": "draft",
+    "states": {
+      "draft": {
+        "on": { "submit": [ { "to": "managerReview", "if": "item.amount > 500", "allow": "user.person.id == item.requesterId" }, { "to": "approved", "allow": "user.person.id == item.requesterId" } ] }
+      },
+      "managerReview": {
+        "description": "Waiting for the requester's manager.",
+        "on": {
+          "approve": { "to": "financeReview", "allow": "user.id == item.managerId" },
+          "reject":  { "to": "rejected", "allow": "user.id == item.managerId", "do": [ { "patch": "item", "with": { "rejectedBy": "=user.id" } } ] }
+        },
+        "after": { "P3D": { "to": "escalated" } }
+      },
+      "financeReview": { "on": { "approve": { "to": "approved", "allow": "'finance' in user.roles" }, "reject": { "to": "rejected", "allow": "'finance' in user.roles" } } },
+      "escalated": { "on": { "approve": { "to": "financeReview", "allow": "'director' in user.roles" } } },
+      "approved": { "final": true },
+      "rejected": { "final": true }
+    }
+  }
+}
+```
+
+`state.requests` is a `shared` list, so the whole team works on the same requests. Each request stores `requesterId` and `managerId` when it is filed. Only the requester, or an agent acting for them, may submit it. The filing action reads `managerId` from the directory (`directory.manager`), never from its own input, so a requester cannot name themselves; only that manager can approve the request at the first stage, and an agent acting for the manager is not the manager. No action changes `amount`, `managerId` or `requesterId` after filing, since the guards rely on them. `finance` and `director` are roles (section 6.2).
+
+- Without `over`, the flow is a **singleton**: one instance per app instance, current state readable as `flows.<name>.state`. Its bookkeeping (the current state and when the instance entered it) lives with the app instance.
+- With `over`, there is one instance **per element** of a stored list. `collection` is a *path* to that list, `key` names the element's identity field and `field` names the element field that holds the current flow state; all three are required. The flow's bookkeeping lives with the collection, in that entry's scope. In transitions and in `enter` and `exit` steps, `item` is the element and `index` its position, and steps may write to it (`{ "patch": "item", "with": {...} }`).
+- **The state field belongs to the flow.** Only the flow writes `field`. Any step that writes it, through the collection's path or through `item`, fails with `flow.fieldWrite`: a load-time error where validation can see it, and otherwise a failure of the step at run time. At run time, when a step or binding writes the collection or any path inside it, the host compares each element, by key, before and after the write. The write fails with `flow.fieldWrite` if an existing element's field changed, if an added element's field is neither absent nor `initial`, or if an existing element's key changed. An element added again after it was removed starts at `initial`. An appended element MAY omit the field or give the flow's `initial`. The host writes `initial` into an element appended without it, as it is appended, so reads always see a state. No `enter` steps run for the initial state of a new element.
+- `states.<s>.on.<event>` is a transition or an ordered array of transitions; the first whose `if` is true (or absent) is taken. A transition has `to` (required), `if` (*expression*), `allow` (*expression* guard) and `do` (steps). A false or failing `if` moves on to the next candidate. When the transition taken has an `allow` that is not true, the event fails with `flow.forbidden`, nothing moves, and the refusal MUST NOT carry the guard's text.
+- A transition taken because of a `send` acts as the principal whose steps sent the event, and `user` in its `allow` is that principal (section 6.4.4). `event` is the `with` of the `send`.
+- `enter` and `exit` are optional step arrays on a state. Order on a transition: source `exit`, transition `do`, state change, target `enter`. All run in one transaction. `to` MAY name the state the transition leaves; that state's `exit` and `enter` steps then run, and its `after` timers start again.
+- `after` maps an ISO 8601 duration to a transition taken if the instance stays in the state that long. The transition is taken once per flow instance, however many sessions have the app open; its `event` is `null`. On whose behalf it acts, and when its timers run, depends on whether the collection is `shared` (section 6.4.4); a timer that must fire while no surface is active needs a `background` grant.
+- An event sent to an element that does not exist, or to an instance whose current state has no transition for it (or none whose `if` holds), fails with `flow.noTransition`.
+- `final: true` marks a state with no outgoing transitions.
+- Every transition raises the app event `flow:<name>` with `{ "from", "to", "event", "key" }`: `event` is the event's name, or `null` for an `after` transition, and `key` is the element's key, or `null` for a singleton flow.
+- `canSend` (section 8.4) tells a view whether an event would be accepted.
+
+## 11. Code
+
+Code is the last resort, for logic that expressions, steps, rules and flows cannot express.
+
+```json
+"code": {
+  "scoreWord": {
+    "description": "Scores a word by letter rarity and length.",
+    "runtime": "js",
+    "input": { "word": { "type": "string" } },
+    "output": "integer",
+    "source": "export default function ({ word }) { return word.length * 2; }",
+    "limits": { "timeMs": 50, "memoryMb": 16 }
+  }
+}
+```
+
+- A module is a **pure function** from input to output. It has no ambient authority: no network, storage, clock, randomness, timers or host objects. Anything it needs is passed in `input`. It cannot call capabilities.
+- `runtime` is `js` (an ECMAScript module whose default export is the function) or `wasm` (reserved in 0.2).
+- `source` holds the module text inline. `module` MAY be used instead: `{ "uri", "digest" }`, where `digest` is the digest of the module's bytes (section 16).
+- Hosts MUST run code in an isolated sandbox, MUST enforce `limits` (defaults: 100 ms, 32 MB), and MUST require a grant naming the module and issued for its text (section 6, rule 2). Hosts MAY decline to support code at all; a definition that uses code on such a host fails resolution for the steps that need it (section 14).
+- Input and output are validated against their declared types and copied by value across the sandbox boundary as plain JSON data. A result that holds anything else (a function, `undefined`, a class instance, a non-finite number, a cycle) fails with `code.failed`.
+- `limits` cover everything the module does: evaluating it, the call, any promise it returns and copying the result. A returned promise is awaited; one that cannot settle fails with `code.failed`. A host MAY cap the limits a module asks for.
+- A module has no time zone: dates behave as UTC.
+
+## 12. Surfaces
+
+A surface is a projection of the kernel. Surfaces hold no logic of their own: event handlers on a visual node hold only the steps section 12.2 allows, which run as in an action body, and SHOULD be a single `run` step in anything but trivial cases.
+
+A surface exists only if its key is present. `"agent": {}` is a complete agent surface.
+
+### 12.1 Agent surface
+
+```json
+"surfaces": {
+  "agent": {
+    "instructions": "Use setGoal before logging deposits. Amounts are in the user's currency.",
+    "tools": { "include": ["setGoal", "logDeposit"], "describe": { "setGoal": "Set the savings target in whole currency units." } },
+    "resources": { "include": ["goal", "saved", "remaining"] },
+    "events": { "include": ["goalReached"] }
+  }
+}
+```
+
+- **Tools.** Every non-`internal` action is a tool: its name, `description`, `input` and `output` are the tool's schema. `tools.include` or `tools.exclude` narrows the set; a surface gives one or the other, not both. `include` MAY name a part's exported action as `part.action`. `describe` overrides a description for agent readers.
+- **Resources.** Every state entry that is neither sensitive (section 7.3) nor `internal` is a readable resource with its type and description. `resources.include` or `resources.exclude` narrows the set in the same way. `include` is the only way to expose a sensitive entry, MAY name a part's exported state entry as `part.name`, and MUST NOT name an internal entry. View state is never a resource. A derived entry that reads `user` is read for the agent (section 7).
+- **Events.** App events listed are observable by agents (as notifications or subscriptions, depending on the adapter), while the agent holds access to the app. `events.include` MAY name a part's exported event as `part.name`. An agent learns an event's name and time. Access grants in 0.2 do not name events, so a host SHOULD withhold event payloads from agents; an agent reads what changed through the resources it has access to.
+- **Files.** A file reference in a tool's input follows section 5: it MUST be one the host issued to that agent for this instance.
+- **Discovery.** A host MUST be able to produce, for any loaded app, a machine-readable **manifest**: the app's `id`, `version`, `meta`, instructions, tools with input and output schemas, resources with types, events, and the grants the app holds. This is how agents discover what an app can do. Adapters map the manifest onto concrete protocols (for example MCP tools and resources). An app that declares no `agent` surface exposes no tools, resources or events to agents; its manifest still carries its identity, `meta` and grants.
+- An agent invoking a tool is subject to the action's `allow`, `require` and `confirm`, and to the agent's own access to that action (section 6.1). A refusal for `require` carries the entry's message, which is how an agent learns why it cannot act.
+- **Least privilege.** A host SHOULD show an agent only the tools and resources its access covers. A refusal MUST NOT tell an agent whether a name exists: an unknown name, an `internal` action, a name the surface does not expose and a name the agent's access does not cover are refused alike, with `action.forbidden` (section 8). Change notices reach an agent only for resources it may read.
+
+### 12.2 Visual surface
+
+```json
+"surfaces": {
+  "visual": {
+    "start": "home",
+    "views": {
+      "home": {
+        "title": "Trip Savings",
+        "state": { "draftGoal": { "type": "number?", "initial": "=state.goal", "description": "The goal being typed" } },
+        "body": {
+          "control": "core:stack",
+          "children": [
+            { "control": "core:progress", "props": { "value": "=state.saved", "max": "=state.goal", "label": "Saved so far" } },
+            { "control": "core:numberInput", "props": { "label": "New goal" }, "bind": { "value": "view.draftGoal" } },
+            { "control": "core:button", "props": { "label": "Update goal", "disabled": "=!can('setGoal', { amount: default(view.draftGoal, 0) })" },
+              "on": { "press": { "run": "setGoal", "with": { "amount": "=view.draftGoal" } } } },
+            { "control": "core:list", "props": { "items": "=default(state.deposits, [])", "itemKey": "id" },
+              "slots": { "item": { "control": "core:text", "props": { "value": "=default(item.memo, '')" } } } },
+            { "control": "core:badge", "each": { "in": "state.milestones", "as": "m", "key": "m.id" }, "props": { "label": "=m.name" } }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+A **view** has these fields. `start` names the first view.
+
+| Field | Meaning |
+| --- | --- |
+| `title` | Dynamic value. Optional. |
+| `input` | Field map of values passed on navigation, read as `view.<name>`. Optional. |
+| `state` | View state: entries of `{ "type", "initial", "description" }` (below). Optional. |
+| `body` | The node drawn. Required. |
+
+**View state.** A view's `state` entries hold values that belong to one visit of the view, such as a form being filled in. `type` is required; `initial` is a dynamic value evaluated when the view opens, with `view` inputs, `state`, `user` and `env` in scope, and without it the entry starts as `null`. Entries are read as `view.<name>` beside the view's inputs, whose names they MUST NOT share (`name.collision`). They are written by `bind` and by `set`, `append`, `remove` and `patch` steps in that view's handlers (path `view.<name>`); a write that does not conform to `type` fails with `state.invalidValue`. A view pushed on the navigation stack opens with fresh view state; returning to a view still on the stack finds its view state as it was left; view state is gone when its view leaves the stack. Actions never see `view`: a handler passes what an action needs in `with`. View state is never a resource.
+
+A **node** is one of:
+
+- A control node: `{ "control": "alias:name", ... }`.
+- A part node: `{ "part": "partName", "view": "viewName" }`, which embeds an exported view of a part. It MAY also carry `id` and `when`, and nothing else. In the resolved view, the node that stands for the embedded view carries the part node's `id` when it has one, so edits and tests can address it, and the ids of the nodes inside the embedded view are qualified by the part's name and a dot (`savings.total`, and `outer.inner.total` for a part within a part), so they never clash with the ids of the including view. A `navigate` step in an embedded part view's handlers does nothing, and the host reports it as a diagnostic.
+
+Control node fields:
+
+| Field | Meaning |
+| --- | --- |
+| `control` | `alias:name` of a control contract. Required. |
+| `id` | Optional name, unique within the view. Gives the node a stable address for edits and tests. |
+| `props` | Object of prop name to dynamic value, matching the contract's props. |
+| `bind` | Object of bindable prop name or output name to a *path* into a stored state entry that is not `shared` (section 8.1), or into a view state entry. The path MAY select a list element (section 3.2), which is how a row of a repeated list binds to its own element. For a bindable prop the binding is two-way: the control shows the value and writes user input back. For an output the control only writes. A bound prop counts as supplied when the contract marks it required. A binding whose selector matches no element shows an empty, disabled control. |
+| `on` | Object of event name to a step or an array of steps. `event` holds the control event's payload. |
+| `children` | Array of nodes, for controls whose contract accepts children. |
+| `slots` | Object of slot name to a node, for controls with named template regions. The variables a slot's template can read are declared by the contract, not by the node. |
+| `when` | *Expression*. The node exists only while it is `true`. |
+| `each` | `{ "in": expression, "as": name, "indexAs": name, "key": expression }`. Repeats the node itself once per element. `as` defaults to `item`; the position is `index`, or the name given by `indexAs`. The names are visible to the node, the nodes inside it and their handlers. `key` is optional and gives elements a stable identity across updates. To feed a list-like control, pass the list as a prop instead. |
+| `fallback` | A node used instead if the host cannot provide the control (section 14). A fallback is a complete node of its own: it takes nothing from the node it replaces except its place, so it carries its own `props`, `bind` and `on`. The outer node's `when` and `each` apply to whichever is drawn. |
+
+**Handlers.** A visual event handler holds only steps that stay with the person and the view: `set`, `append`, `remove` and `patch` (never on `shared` state, section 8.1), `let`, `if`, `each`, `navigate`, `refresh` and `run`. A `call`, `code`, `send`, `emit` or `return` step in a handler, at any depth (also inside its `if`, `each` and `onError` steps), is an error (`view.handlerStep`). Every outside effect, flow event and app event therefore starts in an action, passes an `allow`, and can be done by an agent on the same terms. Within that limit a handler's steps run like an action's body (section 8.2), as the person using the surface. When a step fails and the failure is not handled, the handler ends: later steps, including a `navigate`, do not run, and its writes are discarded. When a handler fails and has no `onError` for the failure, the host SHOULD show the error's message to the person at the control that raised the event; for a form's `submit`, in the form.
+
+Navigation is a built-in step available only in visual handlers, including steps nested inside them: `{ "navigate": "viewName", "with": value }` and `{ "navigate": "back" }`. `with` supplies the view's input. A `navigate` to a named view pushes it on the navigation stack, except that when the stack already holds that view with equal input, navigation returns to it and closes the views above it. `navigate: "back"` closes the current view; followed by a named `navigate` in the same handler, it replaces the current view. No view may be named `back`.
+
+Props that a contract marks `remote` are subject to the egress rule in section 6.3. Behaviour that controls share, such as how `when`, `hidden` and `disabled` differ, is in `contracts.md` section 8; the core controls and their props are described in `catalogs/core/README.md`.
+
+The definition never specifies pixels, coordinates, fonts or colors. Layout intent is expressed through layout controls (stack, grid, group) and their props (`direction`, `gap` as a named size, `emphasis`), which the host and design system realize.
+
+### 12.3 Voice surface
+
+The voice surface is less proven than the agent and visual surfaces, and its shape may change in a later version.
+
+```json
+"voice": {
+  "greeting": "=`You have saved ${state.saved} of ${state.goal}.`",
+  "intents": {
+    "logDeposit": {
+      "action": "logDeposit",
+      "examples": ["I saved {amount} dollars", "add {amount} to savings"],
+      "reply": "=`Added ${input.amount}. ${state.remaining} to go.`"
+    },
+    "howFar": { "examples": ["how much is left", "how am I doing"], "reply": "=`${state.remaining} to go.`" }
+  },
+  "announce": { "goalReached": "Goal reached. Well done." }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `greeting` | Dynamic value spoken when a voice session starts. Optional. |
+| `intents` | Object of intent name to intent (below). |
+| `announce` | Object from an app event name (an `emit` name or `flow:<name>`) to a dynamic value spoken when that event is raised while a voice session is active, with `event` (the payload) in scope. Nothing is spoken when no voice session is active. Optional. |
+
+Intent fields:
+
+| Field | Meaning |
+| --- | --- |
+| `examples` | Required, at least one. Phrases a person might say, with `{slot}` placeholders that each name an input field of the action (`voice.unknownSlot`). An intent without `action` has no slots. |
+| `action` | Optional. The action the intent invokes. Without it the intent only replies. |
+| `reply` | Dynamic value spoken after the action succeeds, with `state` as it is after the action, `input`, `output`, `env` and `user` in scope. Without `action`, `input` is `{}` and `output` is `null`. Optional. |
+
+- Recognizing speech, and matching it to intents, is the host's job. Examples are guidance, not patterns. As a minimum a host MUST recognize each example as written with its slots filled, MUST convert slot values to the field's type and ask again when it cannot, MUST NOT run an action whose required input it could not fill, and MUST say so when nothing fits.
+- The person speaking is the invoking principal, and `env.surface` is `voice`. An intent's action is the person's own invocation (section 8).
+- When the action fails, the host speaks the error's message and not the reply. A refusal for `require` speaks the entry's message.
+- For an action with `confirm`, the host asks aloud and proceeds only on a clear yes.
+- A control's `surfaces.voice` support level (`contracts.md` section 2) describes how a voice host that presents views reads a view out. It is independent of intents.
+
+### 12.4 Design systems
+
+A design system is a separately versioned document referenced from `uses.design`. It supplies **tokens** (named colors, type styles, spacing, motion), **variants** (named prop presets for controls), and MAY reference a catalog of custom controls. For agent surfaces it MAY supply naming and error-message conventions. Definitions refer to tokens and variants by name only (`"variant": "primary"`, `"gap": "medium"`), so swapping the design system restyles every app that references it. A design system MAY restyle any control but MUST NOT change a control's contract (props, events, accessibility role). The design system document format is specified in `contracts.md`.
+
+## 13. Parts: building apps from apps
+
+```json
+"uses": { "definitions": { "budgetApp": { "id": "com.example.budget", "version": "^1.2.0" } } },
+"parts": {
+  "budget": {
+    "definition": "budgetApp",
+    "with": { "goal": "=state.tripCost" },
+    "capabilities": { "bank": "bank" },
+    "grants": { "readSavings": { "rate": { "count": 4, "per": "P1D" } } }
+  }
+}
+```
+
+The included definition declares what it offers in its own `exports`:
+
+```json
+"exports": {
+  "inputs":  { "goal": "state.goal" },
+  "state":   ["saved", "remaining"],
+  "actions": ["logDeposit"],
+  "events":  ["goalReached"],
+  "views":   ["summary"]
+}
+```
+
+- **Encapsulation.** A parent sees only what a part exports: `parts.budget.state.remaining` in expressions, `{ "run": "budget.logDeposit" }` in steps, `{ "event": "budget.goalReached" }` in rule triggers, `{ "part": "budget", "view": "summary" }` in views, and `budget.logDeposit`, `budget.remaining` and `budget.goalReached` in an agent surface's `include` lists (section 12.1). Everything else is private.
+- **Inputs.** `exports.inputs` maps an input name to a stored state *path* in the part. The parent's `with` drives it reactively: the part's value follows the parent's expression. A driven input is read-only inside the part: a part step that writes it fails with `state.readonly`. Its type must accept every value the parent can drive. Validation reports a known type that cannot be accepted, but not `null`. At run time a driven value that does not conform is not written: the input keeps its previous value, and the host reports `state.invalidValue`. A driven value changes like any write, so the part's `becomes` triggers over it follow section 9: one that is already true when the parent first drives the input does not fire.
+- **State.** Each part instance has its own isolated state. Nothing is shared implicitly. A definition MAY be included more than once under different part names. A host MAY let a person start a part from the state of an instance of that definition the person owns. Only `shared` entries and the person's own `user` entries are copied; other people's values, `device` and `session` values, flow bookkeeping, grants, `once` records and the audit log are not. The copy is recorded in the source instance's audit log, and the two instances are independent afterwards.
+- **Capabilities.** `parts.<name>.capabilities` maps each of the part's capability aliases to one of the parent's. Contracts MUST be compatible: the same catalog id and contract name, at the same major version. Unmapped part capabilities are bound by the host as if the part were standalone.
+- **Grants.** A part's grant requests become part of the parent's and are shown to the approver as such, attributed to the part. `parts.<name>.grants` MAY attenuate a request (an additional `where`, which is combined with the part's own by logical and, a lower `rate`, a shorter `duration`, fewer `scopes`, a shorter `operations` list) or decline it with `false`. A parent can never widen what a part requested, and a part can never exercise more than the parent holds. A call made by a part's steps is covered only by that part's requests, as the parent attenuated them; a call made by the parent's steps is covered only by the parent's requests. Each request has its own rate, also when the part's capability is mapped to the parent's. A part's request that the parent declines with `false` is not put to the approver.
+- **Versions.** A part is resolved by its semver range, and by `digest` when given. Two parts MAY resolve to different versions of the same definition; instances are independent.
+- **Limits.** The include graph MUST be acyclic and MUST NOT be more than 8 levels deep, a depth every host supports.
+
+## 14. Resolution and graceful degradation
+
+Before running a definition, a host **resolves** it and produces a **resolution report**: for every catalog, control, capability, part, surface, grant and code module, one of `satisfied`, `degraded` (with a note on what differs) or `missing`.
+
+- A missing `required` capability, a declined `required` grant, or an unresolvable part fails the load. A declined required personal request fails it only for that person (section 6.4.2).
+- A request for a capability that is unavailable, or for code the host cannot run, is not asked and does not fail the load. The steps that need it fail when they run (`capability.unavailable`, `code.unsupported`).
+- A catalog the host cannot find does not fail the load by itself. Its controls are `missing` and resolve to their fallbacks, and its capabilities are `missing`, which fails the load only if one of them is required. Validation tools still need the catalog to check a definition (`uses.catalogNotFound`).
+- A capability whose required `config` the host cannot supply is `missing` (section 5).
+- A missing optional capability leaves `capabilities.<alias>.available` as `false`. Calls to it fail with `capability.unavailable`.
+- A missing control is replaced by the node's `fallback` if present, otherwise by the control contract's declared degradation (`degradeTo`, which MAY name a contract in a catalog the control's catalog uses), otherwise by a host placeholder that shows the node's accessible label. The app still loads.
+- A host that lacks a whole surface simply does not serve it. The kernel is unaffected. A declared surface is `satisfied` only when the host serves it, and `missing` otherwise.
+- A type from a catalog the host cannot find is treated as `any` at run time, and the report marks it `degraded`.
+- A part's request that the parent declined with `false` is listed as declined by the including definition, not as `missing`. A request the parent attenuated, and that the approver granted as shown, is `satisfied`; `degraded` is for a grant narrower than what the approver was shown.
+- When `meta.derivedFrom` carries a `digest` and the host holds the definition it names, the host MUST verify the digest and fail the load on a mismatch. When the host does not hold that definition, the report says the origin is unverified.
+- The report shows configuration values the host supplied (section 5) and, after an update, which stored values were replaced and which flow instances were reset (section 6.4.1).
+- The report MUST be available to the owner, to members and to agents that hold access to the app. For an agent that does not hold full access, a host MAY reduce it to the name and status of each item.
+
+## 15. Inspection, explanation and audit
+
+- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, each action with who may run it, what it requires and whether it asks for confirmation, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits. The rendering is derived from structure plus `description`, `reason` and `require` message text. It is deterministic, so two people looking at the same definition see the same explanation. An explanation is meant to be shown and passed on, so it MUST NOT print a value written in the definition for an entry that is sensitive (section 7.3). It describes the whole definition, so a host SHOULD give it only to principals that hold full access to the app or hold the definition itself.
+- **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome; a call repeated under `once` is marked as repeated), every capability event delivered, every code run, every rule firing, timer and flow transition (with a reference to the record that caused it), every update of the instance (section 6.4.1), every grant issue, delegation, denial and revocation, and every load that failed because a required request was declined. A denial is either a declined request (which request, who declined, when) or a refused operation. Each record has a `kind`: `action`, `operation`, `event` (a capability event delivered), `egress`, `code`, `rule`, `flow`, `handler` (a visual handler's invocation), `timer` (an `every` trigger, a flow `after` timer or a timed source refresh firing), `state` (a write from a binding), `lifecycle`, `update`, `access` (access given to a principal), `grant.issue`, `grant.delegate`, `grant.deny` or `grant.revoke`. A record's id is what `env.invocation` gives (section 3.5). Routine refreshes of the environment, such as the minute tick of `env.now`, are not recorded. `every` firings at intervals under one minute are recorded as one `timer` record per minute, with a count. Writes to view state are not recorded, and successive writes from one binding while the person types form one record.
+- **Redaction.** A recorded input, output or error message is redacted when it was computed from a sensitive value (section 7.3). A value that was not is recorded in full, even when the same invocation also read sensitive values, so the log can still show, for example, the fixed text of a notification.
+- **Causes.** The record of a state change names as its cause the record of the action whose step made the write, also when that action was run by another action or belongs to a part. The record of a flow `after` transition names as its cause the record of the transition that put the flow instance in that state. A timed source read names its timer.
+- **Keeping records.** A host MAY bound the size of the log, but MUST keep the records of grants (issue, delegation, denial, revocation) and of updates for the life of the instance, and SHOULD keep at least 90 days of the rest.
+- **Who reads the audit log.** The owner can read every record of the instance. A member can read in full the records of their own invocations and of what those caused, and the other records in outline. An agent reads in full only the records of its own invocations, whose input it supplied and whose output it received. The other records it may see, which are those its invocations caused and, for an agent with full access, every record of the instance, are given in outline. A record in outline says what happened, when, and to which action, rule, flow or operation, without inputs, outputs or messages.
+- **Why.** From any audit record, a user MUST be able to walk the cause chain back to the principal action or trigger that started it.
+
+## 16. Versioning, identity and history
+
+- **Spec version.** `oad` is `MAJOR.MINOR`; this document defines `0.2`. Before 1.0 every minor version is its own format: a host or tool declares the versions it reads and refuses a document of any other version, saying which versions it reads (`document.version`, `validation.md`). `changes.md` lists what changed from 0.1. From 1.0 on, minor versions only add; a 1.2 host runs any 1.x document, ignoring nothing silently: unknown constructs are reported as `degraded` or `missing` in the resolution report.
+- **Definition version.** Semver. Removing or renaming an export, action, action input field or agent-exposed state entry is a breaking change and requires a major bump.
+- **Instance identity.** An instance runs one definition at a time, identified by `id`; running it with another digest is an update (section 6.4.1).
+- **Digest.** The digest of a JSON document (a definition, catalog, design system or history) is `sha256-` followed by the base64url (no padding) SHA-256 of its canonical JSON form (RFC 8785, JCS). The digest of any other resource, such as a code module or a control implementation module, is `sha256-` followed by the base64url (no padding) SHA-256 of its bytes. Digests pin exact content in `uses.definitions`, `meta.derivedFrom`, code `module`, catalog `implementations` and history.
+- **History.** A definition does not carry its own change log. History is a sidecar document (`*.oad.history.json`) of the form `{ "oadHistory": "0.2", "id", "base", "entries" }`, where `id` is the definition's id and `entries` is an ordered list of `{ "version", "at", "by": { "kind": "person" | "agent", "id" }, "approvedBy", "intent", "patch", "digest" }`. `at` is a UTC `datetime` written with `Z`, `patch` is an RFC 6902 JSON Patch from the previous entry's document, `intent` is the request that led to the change, in the requester's words, and `digest` is the digest of the document after the patch. `approvedBy` is optional: `{ "kind": "person", "id" }`, the person who agreed to the change. A tool that applies a change which widens what the app may do (a new or broader grant request, a new capability, code module or network origin) SHOULD record who agreed. `base` is optional: `{ "version", "digest" }` of the document the first patch applies to. Without `base`, the first patch applies to the empty object, so the history rebuilds the definition from nothing. A history with a `base` can be replayed only by someone who also holds that base document, which the sidecar does not carry; a tool that starts a history for an existing definition SHOULD therefore omit `base` and record the whole definition as the first entry. Edits are undone one at a time by replaying the history up to the entry before; a JSON Patch alone does not carry the values it removed. Keeping it beside the file keeps the definition small and lets a definition be shared without its past.
+- **Signatures.** Detached signatures over the digest are carried in a sidecar and are specified in `contracts.md` together with catalog signing.
+
+## 17. Errors
+
+Failures carry a stable `code` and a human-readable `message`. Codes defined here:
+
+| Code | Raised when |
+| --- | --- |
+| `action.invalidInput` | An action's input, or a file reference in an agent's tool input, is not valid (sections 5 and 8). |
+| `action.forbidden` | An action's `allow` is not true, or the caller has no access to the action (sections 6.1 and 8). |
+| `action.refused` | A `require` entry is not true; carries the entry's message (section 8). |
+| `action.declined` | A confirmation was declined or not answered (section 8). |
+| `action.failed` | An action failed for a reason no other code names. |
+| `instance.forbidden` | A person who holds no access to an instance tried to load it, or someone other than the owner presented a different definition for it (sections 6.4 and 6.4.1). |
+| `grant.denied` | No issued grant covers an operation (section 6). |
+| `grant.expired` | The grant that would cover an operation has expired. |
+| `grant.rateLimited` | An operation would exceed its grant's `rate`. |
+| `capability.unavailable` | A call names a capability the host could not bind (section 14). |
+| `capability.failed` | A provider failed, or an operation's input or `once` key is not valid. |
+| `capability.onceMismatch` | A call repeated a `once` key under the same identity with a different input (section 8.3). |
+| `code.unsupported` | The host cannot run the module's runtime. |
+| `code.limit` | A module exceeded its `limits`. |
+| `code.failed` | A module failed or returned something that is not plain data (section 11). |
+| `flow.forbidden` | The transition taken has an `allow` that is not true (section 10). |
+| `flow.noTransition` | A flow event has no element, or no transition to take (section 10). |
+| `flow.fieldWrite` | A step wrote the state field of a collection flow (section 10). |
+| `rule.cascade` | A rule would have run more than 16 levels below the work that started the cascade; recorded in the audit log (section 9). |
+| `state.conflict` | A write under `conflict: "reject"` was based on a stale value (section 7.2). |
+| `state.readonly` | A write targets a derived or sourced entry, or a part's driven input (sections 8.1 and 13). |
+| `state.invalidValue` | A value does not conform to its entry's type, or a source's output does not (sections 7 and 7.1). |
+| `state.noElement` | A write through a selector matched no element (section 8.1). |
+| `egress.denied` | A remote fetch is not covered by a grant (section 6.3). |
+| `expression.syntax` | An expression or path does not parse. |
+| `expression.error` | An expression failed when evaluated (`expressions.md`). |
+| `resolution.failed` | The definition could not be resolved for loading (section 14). |
+
+An app MAY use its own codes in a `fail` step (section 8.1). The diagnostics a validator reports, such as `action.confirmBypassed` or `call.onceEffect`, are listed in `validation.md`.
+
+Expression errors are contained where they occur: a failing `derive` yields `null` and a diagnostic; a failing guard or condition (`allow`, a `require` entry's `that`, `if`, the `when` of a node, `where`, `becomes`) counts as not-true and produces a diagnostic; a failing expression in a step fails the step.
+
+Elsewhere a failing expression has these effects:
+
+- A failing prop or view title is absent, so its default applies; a failing required prop gives the node's placeholder (section 14).
+- A failing `each.in` repeats nothing.
+- A failing binding or selector shows an empty, disabled control and writes nothing.
+- A failing `source.with` or `source.when` is a failed read with `expression.error`.
+- A failing `config` member is left unsupplied (section 5).
+- A failing stored `initial` or view state `initial` gives `null`.
+
+## 18. Conformance
+
+A **conforming definition** validates against the 0.2 JSON Schema and passes the semantic checks of `validation.md` (references resolve, names are unique and well-formed, expressions parse and agree with the types that can be known, derived state and the action call graph are acyclic, every capability operation used has a scope covered by some grant request, every code module has a grant request).
+
+A **conforming host** loads conforming definitions, produces resolution reports, enforces grants as in section 6, implements execution semantics as in sections 7 to 11, and provides explanation and audit as in section 15. A host declares which surfaces and code runtimes it supports. Conformance fixtures live in `conformance/0.2/`.
