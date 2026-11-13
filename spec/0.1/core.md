@@ -46,7 +46,7 @@ Two consequences follow, and both are deliberate:
 - Named things live in **objects keyed by name**, not arrays, wherever order carries no meaning. This gives every element a stable JSON Pointer (`/rules/warnOverBudget`), which is what makes small, reviewable AI edits (RFC 6902 patches) reliable.
 - **Names** MUST match `^[a-z][a-zA-Z0-9]*$` and MUST NOT be one of the reserved words `true`, `false`, `null` and `in`. This applies to every key that names something: entries of `state`, `actions`, `rules`, `flows`, `code`, `capabilities`, `grants`, `parts` and `roles`, views, flow states, events, intents, field-map keys, local names bound by `as`, and catalog or definition aliases. Type names in `types` MUST match `^[A-Z][a-zA-Z0-9]*$`.
 - Capability aliases and part names share one namespace and MUST be distinct, because both appear before a dot in references such as `bank.listTransactions` and `budget.logDeposit`.
-- Unknown keys are an error at every level of the document. The one extension point is the top-level `extensions` object, keyed by a reverse-DNS namespace (`"com.vendor.feature": {...}`) whose values are objects. Hosts MUST ignore extension namespaces they do not understand. A top-level `$schema` key holding a schema URI is permitted so editors can validate files.
+- Unknown keys are an error at every level of the document. The one extension point is the top-level `extensions` object, keyed by a reverse-DNS namespace (`"com.vendor.feature": {...}`) whose values are objects. Hosts MUST ignore extension namespaces they do not understand. A top-level `$schema` key holding a schema URI or relative reference is permitted so editors can validate files.
 - `description` fields are part of the contract with users. They are the source of the plain-language explanation of the app (section 15). They are REQUIRED on actions, rules, flows, code modules and capabilities, and `reason` is REQUIRED on grants.
 
 ### 3.1 Top-level shape
@@ -91,7 +91,7 @@ Many fields accept a **dynamic value**: a JSON value that may contain expression
 - A string that starts with `==` is a literal string starting with a single `=` (the first `=` is removed).
 - Any other JSON value is a literal. Objects and arrays are walked recursively, so `{ "amount": "=input.amount", "note": "Deposit" }` is a dynamic value.
 
-Some fields are **always expressions** and are written without the leading `=`: `derive`, `when`, `if`, `allow`, `where`, `becomes`, `each.in` and the other fields this document marks as *expression*. Some fields are **paths**: a dotted reference to a writable location, such as `state.form.amount`. Paths are written without `=` and are marked *path*.
+Some fields are **always expressions** and are written without the leading `=`: `derive`, `when`, `if`, `allow`, `where`, `becomes`, `each.in` and the other fields this document marks as *expression*. Some fields are **paths**: a dotted reference to a writable location, such as `state.form.amount`. Paths are written without `=` and are marked *path*. A path addresses fields by name only, so fields of values an app writes through paths are named as identifiers; data from outside with other key shapes is read with index syntax (`row["posted-at"]`) and reshaped by an expression before it is stored.
 
 The expression language is defined in `expressions.md`. In short: it uses a subset of the syntax of the Common Expression Language (CEL) plus template strings (`` `Saved ${state.saved}` ``), is side-effect free, has no loops or recursion beyond bounded macros over finite lists, and always terminates.
 
@@ -348,11 +348,11 @@ A step is an object with exactly one **kind key** from the table below, plus tha
 | `send` | `{ "send": "eventName", "to": "flowName", "key": value, "with": value }` | Send an event to a flow instance. `key` is required for collection flows. |
 | `emit` | `{ "emit": "eventName", "with": value }` | Raise an app event that rules can trigger on and parent definitions and agents can observe. |
 | `if` | `{ "if": expression, "then": [steps], "else": [steps] }` | Branch. `else` is optional. |
-| `each` | `{ "each": expression, "as": name, "do": [steps] }` | Run steps once per element of a finite list. `name` defaults to `item`; `index` is also in scope. |
+| `each` | `{ "each": expression, "as": name, "do": [steps] }` | Run steps once per element of a finite list. Without `as` the element is `item`, which hides any outer `item` for the body; `index` is also in scope. |
 | `return` | `{ "return": value }` | End the action with an output. |
 | `fail` | `{ "fail": "code", "message": value }` | End the action with an error. |
 
-**Write targets.** The path of `set`, `append`, `remove` and `patch` MUST start with `state.` followed by the name of a stored entry. Writing to a derived or sourced entry is a load-time error (`state.readonly`). `set` on a nested path creates missing intermediate objects, and fails with `state.invalidValue` if an intermediate value exists and is not an object. In a collection flow transition, `item` is also a write target and writes through to the element (section 10).
+**Write targets.** The path of `set`, `append`, `remove` and `patch` MUST start with `state.` followed by the name of a stored entry. Writing to a derived or sourced entry is a load-time error (`state.readonly`). `set` on a nested path creates missing intermediate objects, and fails with `state.invalidValue` if an intermediate value exists and is not an object. In the steps of a collection flow (a transition's `do` and a state's `enter` and `exit`), `item` is also a write target and writes through to the element (section 10).
 
 `call`, `run` and `code` steps MAY carry `onError`: an array of steps that runs if the step fails, with `error` (`{ "code", "message" }`) in scope. Without `onError`, a failed step fails the action.
 

@@ -8,7 +8,7 @@
   "properties": {
     "$schema": {
       "description": "Optional URI of a JSON Schema for this document, for editors. Hosts ignore it.",
-      "$ref": "common.schema.json#/$defs/uri"
+      "$ref": "common.schema.json#/$defs/uriReference"
     },
     "oadHistory": {
       "description": "Spec version the sidecar targets, MAJOR.MINOR. This schema validates version 0.1.",

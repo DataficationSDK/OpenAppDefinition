@@ -304,7 +304,8 @@ test('signature sidecars carry the oadSignature marker', () => {
 test('$schema is allowed at the top level of every document kind, and only there', () => {
   const uri = 'https://openappdefinition.org/schema/0.1/definition.schema.json';
   assert.deepEqual(validateDocument('definition', minimal({ $schema: uri })), { valid: true, issues: [] });
-  assert.deepEqual(validateDocument('definition', minimal({ $schema: 'definition.schema.json' })).issues.map((i) => i.pointer), ['/$schema']);
+  assert.deepEqual(validateDocument('definition', minimal({ $schema: '../schema/definition.schema.json' })), { valid: true, issues: [] });
+  assert.deepEqual(validateDocument('definition', minimal({ $schema: 'definition schema.json' })).issues.map((i) => i.pointer), ['/$schema']);
   assert.deepEqual(validateDocument('definition', minimal({ $schema: 42 })).issues.map((i) => i.pointer), ['/$schema']);
   const nested = minimal({ meta: { name: 'Test', description: 'A test.', $schema: uri } });
   assert.deepEqual(validateDocument('definition', nested).issues.map((i) => i.pointer), ['/meta/$schema']);

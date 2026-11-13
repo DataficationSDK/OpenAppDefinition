@@ -6,5 +6,5 @@
     "name": "Invalid fixture",
     "description": "Violates exactly one schema rule."
   },
-  "$schema": "definition.schema.json"
+  "$schema": "definition schema.json"
 }

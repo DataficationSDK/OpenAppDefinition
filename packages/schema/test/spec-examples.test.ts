@@ -111,16 +111,7 @@ export function wrap(text: string): { kind: DocumentKind; doc: unknown; anchor: 
  * the text is fixed, the entry here must be removed, and this test fails until
  * it is.
  */
-const knownDefects: { file: string; marker: string; pointer: string; reason: string }[] = [
-  {
-    file: 'contracts.md',
-    marker: '"oadDesign"',
-    pointer: '/tokens/color',
-    reason:
-      'The design system example defines only accent, surface and text, but section 6 requires every design system to define ' +
-      'surface, text, textMuted, outline, accent, onAccent, neutral, info, success, warning, danger and category1 to category8.',
-  },
-];
+const knownDefects: { file: string; marker: string; pointer: string; reason: string }[] = [];
 
 const examples = [...extractJsonBlocks('core.md'), ...extractJsonBlocks('contracts.md')];
 

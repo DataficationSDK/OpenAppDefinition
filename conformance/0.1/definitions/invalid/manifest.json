@@ -491,7 +491,7 @@
   },
   {
     "file": "schema-key-not-uri.oad.json",
-    "violates": "$schema holds an absolute URI.",
+    "violates": "$schema holds a URI or relative reference, which cannot contain whitespace.",
     "pointer": "/$schema"
   },
   {

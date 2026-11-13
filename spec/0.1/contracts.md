@@ -88,7 +88,7 @@ Compatibility within a catalog follows semver on the catalog version: within a m
 All of `props`, `outputs`, `events` and `slots` are optional.
 
 - `props` is a field map (core.md section 3.3) with two extra per-field keys. `bindable` (default `false`) marks a prop that may appear in a node's `bind` for a two-way binding; a bound prop counts as supplied when it is required. `remote` (default `false`) marks a prop whose value can make the host fetch from the network, such as an image address; such props fall under the egress rule of core.md section 6.3.
-- `outputs` is a field map of values the control produces and the app can only read, such as a form's validity. A node receives one by naming it in `bind`; the host writes the bound state. Only `type` and `description` are meaningful on an output.
+- `outputs` is a field map of values the control produces and the app can only read, such as a form's validity. An output MUST NOT share a name with a prop. A node receives one by naming it in `bind`; the host writes the bound state. Only `type` and `description` are meaningful on an output.
 - `events` maps an event name to a description and a `payload` field map.
 - `slots` maps a slot name to a description, the `scope` variables the slot's template can read (name to type reference), and `required` (default `false`).
 - `children` is `none` (the default), `one` or `many`.
@@ -144,7 +144,13 @@ A design system is a JSON document (`*.oaddesign.json`):
   "version": "2.0.0",
   "meta": { "name": "Example Brand", "description": "House style." },
   "tokens": {
-    "color":   { "accent": "#0b57d0", "surface": "#ffffff", "text": "#1f1f1f" },
+    "color": {
+      "surface": "#ffffff", "text": "#1f1f1f", "textMuted": "#5f6368", "outline": "#747775",
+      "accent": "#0b57d0", "onAccent": "#ffffff",
+      "neutral": "#5f6368", "info": "#0b57d0", "success": "#146c2e", "warning": "#8a5300", "danger": "#b3261e",
+      "category1": "#0b57d0", "category2": "#b3261e", "category3": "#146c2e", "category4": "#8a5300",
+      "category5": "#6b3fa0", "category6": "#00687a", "category7": "#a8326b", "category8": "#5f6368"
+    },
     "space":   { "small": 4, "medium": 12, "large": 24 },
     "type":    { "body": { "family": "Inter", "size": 16, "weight": 400 }, "title": { "family": "Inter", "size": 24, "weight": 600 } },
     "radius":  { "medium": 8 },
