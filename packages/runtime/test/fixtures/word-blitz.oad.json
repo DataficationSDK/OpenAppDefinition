@@ -1,0 +1,79 @@
+{
+  "oad": "0.1",
+  "id": "com.example.word-blitz",
+  "version": "1.0.0",
+  "meta": { "name": "Word Blitz", "description": "Make as many words as you can before the clock runs out." },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "grants": { "scoring": { "code": "scoreWord", "reason": "Scores each word by letter rarity and length." } },
+  "code": {
+    "scoreWord": {
+      "description": "Scores a word: rare letters count more, long words get a bonus.",
+      "runtime": "js",
+      "input": { "word": { "type": "string" } },
+      "output": "integer",
+      "source": "const rare = { q: 10, z: 10, x: 8, j: 8, k: 5 }; export default function ({ word }) { let s = 0; for (const c of word.toLowerCase()) s += rare[c] ?? 1; return word.length >= 6 ? s * 2 : s; }",
+      "limits": { "timeMs": 50, "memoryMb": 16 }
+    }
+  },
+  "state": {
+    "running": { "type": "boolean", "initial": false, "scope": "session", "description": "Whether a round is under way." },
+    "ticks": { "type": "integer", "initial": 0, "scope": "session", "description": "Tenths of a second played." },
+    "timeLeft": { "type": "number", "derive": "max(5 - state.ticks / 10, 0)", "description": "Seconds left in the round." },
+    "words": { "type": "string[]", "initial": [], "scope": "session", "description": "Words played this round." },
+    "score": { "type": "integer", "initial": 0, "scope": "session", "description": "Points this round." },
+    "best": { "type": "integer", "initial": 0, "description": "Best score ever." },
+    "lastError": { "type": "string?", "scope": "session", "description": "Why the last word did not count." }
+  },
+  "actions": {
+    "start": {
+      "description": "Start a round.",
+      "steps": [
+        { "set": "state.ticks", "to": 0 },
+        { "set": "state.words", "to": [] },
+        { "set": "state.score", "to": 0 },
+        { "set": "state.running", "to": true }
+      ]
+    },
+    "play": {
+      "description": "Play a word.",
+      "input": { "word": { "type": "string", "description": "The word." } },
+      "allow": "state.running && size(input.word) >= 2 && !(lower(input.word) in state.words)",
+      "output": "integer",
+      "steps": [
+        { "code": "scoreWord", "with": { "word": "=input.word" }, "as": "points", "onError": [{ "set": "state.lastError", "to": "=error.code" }, { "return": 0 }] },
+        { "append": "state.words", "value": "=lower(input.word)" },
+        { "set": "state.score", "to": "=state.score + points" },
+        { "return": "=points" }
+      ]
+    }
+  },
+  "rules": {
+    "tick": { "description": "Advance the clock while a round runs.", "when": { "every": "PT0.1S" }, "if": "state.running", "do": [{ "set": "state.ticks", "to": "=state.ticks + 1" }] },
+    "timeUp": {
+      "description": "End the round when time runs out.",
+      "when": { "becomes": "state.running && state.timeLeft == 0" },
+      "do": [
+        { "set": "state.running", "to": false },
+        { "if": "state.score > state.best", "then": [{ "set": "state.best", "to": "=state.score" }] },
+        { "emit": "gameOver", "with": { "score": "=state.score" } }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "game",
+      "views": {
+        "game": {
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:stat", "props": { "label": "Time", "value": "=state.timeLeft" } },
+              { "control": "core:stat", "props": { "label": "Score", "value": "=state.score" } },
+              { "control": "core:button", "props": { "label": "Start" }, "on": { "press": { "run": "start" } } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

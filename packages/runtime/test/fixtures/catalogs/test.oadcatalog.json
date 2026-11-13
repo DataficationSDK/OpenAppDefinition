@@ -1,0 +1,92 @@
+{
+  "oadCatalog": "0.1",
+  "id": "org.openappdefinition.test",
+  "version": "1.2.0",
+  "meta": { "name": "Runtime test catalog", "description": "Capabilities the runtime tests bind to fake providers." },
+  "types": {
+    "Transaction": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "format": "date" },
+        "accountKind": { "type": "string" },
+        "pending": { "type": "boolean" }
+      },
+      "required": ["id", "amount", "date"],
+      "additionalProperties": false
+    }
+  },
+  "contracts": {
+    "bank": {
+      "kind": "capability",
+      "intent": "Read and move money in bank accounts.",
+      "interface": {
+        "config": { "accountKind": { "type": "string", "description": "Which accounts.", "required": false } },
+        "operations": {
+          "listTransactions": {
+            "description": "List transactions.",
+            "input": {
+              "since": { "type": "date", "description": "Earliest date.", "required": false },
+              "accountKind": { "type": "string", "description": "Kind of account.", "default": "checking" }
+            },
+            "output": "Transaction[]",
+            "scope": "transactions.read",
+            "effect": "read"
+          },
+          "transfer": {
+            "description": "Move money.",
+            "input": { "amount": { "type": "number", "description": "How much." } },
+            "output": "string",
+            "scope": "transactions.write",
+            "effect": "external"
+          }
+        },
+        "events": {
+          "transactionPosted": {
+            "description": "A transaction appeared.",
+            "payload": {
+              "transaction": { "type": "Transaction", "description": "The transaction." },
+              "accountKind": { "type": "string", "description": "Kind of account.", "required": false }
+            },
+            "scope": "transactions.read"
+          }
+        },
+        "scopes": {
+          "transactions.read": { "description": "Read your transactions.", "sensitivity": "high" },
+          "transactions.write": { "description": "Move your money.", "sensitivity": "high" }
+        }
+      }
+    },
+    "ticker": {
+      "kind": "capability",
+      "intent": "Keep running in the background.",
+      "interface": {
+        "operations": {
+          "ping": { "description": "Ping.", "input": {}, "output": "string", "scope": "ticker.run", "effect": "read" }
+        },
+        "scopes": { "ticker.run": { "description": "Run in the background.", "sensitivity": "low" } },
+        "traits": ["background"]
+      }
+    },
+    "lookup": {
+      "kind": "capability",
+      "intent": "Look values up and store them.",
+      "interface": {
+        "operations": {
+          "get": { "description": "Get a value.", "input": { "key": { "type": "string", "description": "Key." } }, "output": "any", "scope": "lookup.read", "effect": "read" },
+          "count": { "description": "Count things.", "input": {}, "output": "integer", "scope": "lookup.read", "effect": "read" },
+          "put": { "description": "Store a value.", "input": { "key": { "type": "string", "description": "Key." }, "value": { "type": "any", "description": "Value.", "required": false } }, "output": "boolean", "scope": "lookup.write", "effect": "write" },
+          "pick": { "description": "Ask a person to pick.", "input": {}, "output": "string", "scope": "lookup.read", "effect": "read", "interactive": true }
+        },
+        "events": {
+          "changed": { "description": "A value changed.", "payload": { "key": { "type": "string", "description": "Key." } }, "scope": "lookup.read" }
+        },
+        "scopes": {
+          "lookup.read": { "description": "Read values.", "sensitivity": "low" },
+          "lookup.write": { "description": "Store values.", "sensitivity": "medium" }
+        }
+      }
+    }
+  }
+}

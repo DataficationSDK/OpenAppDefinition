@@ -1,0 +1,42 @@
+{
+  "oad": "0.1",
+  "id": "com.example.expense-records",
+  "version": "1.0.0",
+  "meta": { "name": "Expense Records", "description": "Files expenses into a shared spreadsheet, within limits you approve." },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "capabilities": {
+    "sheet": { "contract": "core:records", "description": "The expenses spreadsheet.", "config": { "collection": "expenses" } }
+  },
+  "grants": {
+    "readSheet": { "capability": "sheet", "scopes": ["records.read"], "reason": "Show what was filed." },
+    "fileSmall": {
+      "capability": "sheet",
+      "scopes": ["records.write"],
+      "reason": "File expenses under 1000 into the sheet, at most three an hour.",
+      "where": "input.fields.amount < 1000",
+      "rate": { "count": 3, "per": "PT1H" }
+    }
+  },
+  "state": {
+    "filed": { "type": "string[]", "initial": [], "description": "Ids of filed expenses." },
+    "problems": { "type": "string[]", "initial": [], "scope": "session", "description": "Why filings failed." }
+  },
+  "actions": {
+    "file": {
+      "description": "File an expense.",
+      "input": { "title": { "type": "string", "description": "What it was." }, "amount": { "type": "number", "description": "What it cost." } },
+      "output": "string",
+      "steps": [
+        { "call": "sheet.create", "with": { "fields": { "title": "=input.title", "amount": "=input.amount" } }, "as": "rec" },
+        { "append": "state.filed", "value": "=rec.id" },
+        { "return": "=rec.id" }
+      ]
+    },
+    "count": {
+      "description": "Count filed expenses in the sheet.",
+      "output": "integer",
+      "steps": [{ "call": "sheet.list", "with": { "limit": 10 }, "as": "page" }, { "return": "=size(page.items)" }]
+    }
+  },
+  "surfaces": { "agent": { "tools": { "include": ["file", "count"] }, "resources": { "include": ["filed"] } } }
+}

@@ -1,0 +1,193 @@
+{
+  "oad": "0.1",
+  "id": "com.example.budget",
+  "version": "1.2.3",
+  "meta": {
+    "name": "Budget",
+    "description": "Tracks spending against a goal amount."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.1.0"
+      },
+      "t": {
+        "id": "org.openappdefinition.test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "bank": {
+      "contract": "t:bank",
+      "description": "Your bank."
+    }
+  },
+  "grants": {
+    "readSavings": {
+      "capability": "bank",
+      "scopes": [
+        "transactions.read"
+      ],
+      "reason": "Read savings deposits.",
+      "rate": {
+        "count": 24,
+        "per": "P1D"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 0,
+      "description": "Target."
+    },
+    "logged": {
+      "type": "number",
+      "initial": 0,
+      "description": "Deposits logged by hand."
+    },
+    "remaining": {
+      "type": "number",
+      "derive": "max(state.goal - state.logged, 0)",
+      "description": "Left to save."
+    },
+    "secret": {
+      "type": "string",
+      "initial": "private",
+      "description": "Not exported."
+    },
+    "lastBank": {
+      "type": "integer",
+      "initial": 0,
+      "description": "Transactions seen at the last check."
+    }
+  },
+  "actions": {
+    "logDeposit": {
+      "description": "Log a deposit.",
+      "input": {
+        "amount": {
+          "type": "number",
+          "description": "Amount."
+        }
+      },
+      "allow": "input.amount > 0",
+      "output": "number",
+      "steps": [
+        {
+          "set": "state.logged",
+          "to": "=state.logged + input.amount"
+        },
+        {
+          "return": "=state.remaining"
+        }
+      ]
+    },
+    "checkBank": {
+      "description": "Count bank transactions.",
+      "steps": [
+        {
+          "call": "bank.listTransactions",
+          "with": {
+            "accountKind": "savings"
+          },
+          "as": "txs"
+        },
+        {
+          "set": "state.lastBank",
+          "to": "=size(txs)"
+        }
+      ]
+    },
+    "setGoal": {
+      "description": "Change the goal.",
+      "input": {
+        "amount": {
+          "type": "number",
+          "description": "Amount."
+        }
+      },
+      "steps": [
+        {
+          "set": "state.goal",
+          "to": "=input.amount"
+        }
+      ]
+    }
+  },
+  "rules": {
+    "reached": {
+      "description": "Announce the goal.",
+      "when": {
+        "becomes": "state.goal > 0 && state.remaining == 0"
+      },
+      "do": [
+        {
+          "emit": "goalReached",
+          "with": {
+            "logged": "=state.logged"
+          }
+        }
+      ]
+    }
+  },
+  "exports": {
+    "inputs": {
+      "goal": "state.goal"
+    },
+    "state": [
+      "logged",
+      "remaining"
+    ],
+    "actions": [
+      "logDeposit",
+      "checkBank",
+      "setGoal"
+    ],
+    "events": [
+      "goalReached"
+    ],
+    "views": [
+      "summary"
+    ]
+  },
+  "surfaces": {
+    "visual": {
+      "start": "summary",
+      "views": {
+        "summary": {
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:numberInput",
+                "props": {
+                  "label": "Goal"
+                },
+                "bind": {
+                  "value": "state.goal"
+                }
+              },
+              {
+                "control": "core:button",
+                "props": {
+                  "label": "Log 10"
+                },
+                "on": {
+                  "press": {
+                    "run": "logDeposit",
+                    "with": {
+                      "amount": 10
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

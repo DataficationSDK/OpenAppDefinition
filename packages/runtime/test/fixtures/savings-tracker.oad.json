@@ -1,0 +1,88 @@
+{
+  "oad": "0.1",
+  "id": "com.example.savings-tracker",
+  "version": "1.0.0",
+  "meta": { "name": "Savings Tracker", "description": "Follows deposits into savings toward a goal and celebrates reaching it." },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "t": { "id": "org.openappdefinition.test", "version": "^1.0.0" }
+    }
+  },
+  "capabilities": {
+    "bank": { "contract": "t:bank", "description": "Your bank, to see deposits into savings.", "config": { "accountKind": "savings" } },
+    "notify": { "contract": "core:notify", "description": "Tells you when you reach the goal.", "required": false }
+  },
+  "grants": {
+    "readSavings": {
+      "capability": "bank",
+      "scopes": ["transactions.read"],
+      "reason": "See deposits into savings.",
+      "where": "input.accountKind == 'savings'",
+      "rate": { "count": 50, "per": "P1D" }
+    },
+    "celebrate": { "capability": "notify", "scopes": ["notify.self"], "reason": "Tell you when you reach the goal.", "required": false }
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 1000, "description": "The savings goal." },
+    "cash": { "type": "number", "initial": 0, "description": "Cash set aside outside the bank." },
+    "deposits": {
+      "type": "t:Transaction[]",
+      "sensitive": true,
+      "description": "Deposits into savings.",
+      "source": { "call": "bank.listTransactions", "with": { "accountKind": "savings" }, "refresh": { "every": "PT1H", "on": ["open", "bank.transactionPosted"] } }
+    },
+    "saved": { "type": "number", "derive": "default(state.deposits, []).filter(d, !default(d.pending, false)).sumBy(d, d.amount) + state.cash", "description": "Saved so far." },
+    "remaining": { "type": "number", "derive": "max(state.goal - state.saved, 0)", "description": "Still to save." },
+    "progress": { "type": "number", "derive": "state.goal > 0 ? min(state.saved / state.goal, 1) : 0", "description": "Share of the goal saved." },
+    "celebrations": { "type": "integer", "initial": 0, "description": "How many times the goal was reached." },
+    "draftGoal": { "type": "number?", "scope": "session", "description": "The goal being typed." }
+  },
+  "actions": {
+    "setGoal": {
+      "description": "Change the savings goal.",
+      "input": { "amount": { "type": "number", "description": "New goal." } },
+      "allow": "input.amount > 0",
+      "steps": [{ "set": "state.goal", "to": "=input.amount" }]
+    },
+    "addCash": {
+      "description": "Count cash set aside outside the bank.",
+      "input": { "amount": { "type": "number", "description": "Amount." } },
+      "allow": "input.amount > 0",
+      "output": "number",
+      "steps": [{ "set": "state.cash", "to": "=state.cash + input.amount" }, { "return": "=state.remaining" }]
+    }
+  },
+  "rules": {
+    "goalReached": {
+      "description": "When savings reach the goal, celebrate.",
+      "when": { "becomes": "state.saved >= state.goal" },
+      "if": "state.goal > 0",
+      "do": [
+        { "set": "state.celebrations", "to": "=state.celebrations + 1" },
+        { "emit": "goalReached", "with": { "saved": "=state.saved" } },
+        { "if": "capabilities.notify.available", "then": [{ "call": "notify.send", "with": { "title": "Goal reached", "body": "=`You saved ${state.saved}`" } }] }
+      ]
+    }
+  },
+  "surfaces": {
+    "agent": { "tools": { "include": ["setGoal", "addCash"] }, "resources": { "include": ["goal", "saved", "remaining"] }, "events": { "include": ["goalReached"] } },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Savings",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:progress", "props": { "value": "=state.saved", "max": "=state.goal", "label": "Saved so far" } },
+              { "control": "core:numberInput", "props": { "label": "New goal" }, "bind": { "value": "state.draftGoal" } },
+              { "control": "core:button", "props": { "label": "Update goal" }, "on": { "press": { "run": "setGoal", "with": { "amount": "=default(state.draftGoal, state.goal)" } } } },
+              { "control": "core:chart", "props": { "label": "Deposits", "kind": "bar", "items": "=default(state.deposits, [])", "category": "date", "series": [{ "field": "amount", "label": "Saved" }] }, "fallback": { "control": "core:text", "props": { "value": "=`Saved ${state.saved}`" } } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

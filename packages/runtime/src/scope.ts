@@ -1,0 +1,115 @@
+/**
+ * Expression scopes (core section 3.4) and contained evaluation. Every
+ * expression the runtime evaluates goes through here, so errors are mapped
+ * the same way everywhere: a guard that fails counts as not true and leaves a
+ * diagnostic; anything else that fails throws a `RuntimeError` with code
+ * `expression.error`.
+ */
+import { evaluate, evaluateValue } from '@openappdefinition/expr';
+import type { Principal } from '@openappdefinition/grants';
+import { RuntimeError, toAppError } from './errors.ts';
+import type { AppNode } from './node.ts';
+import type { RandomSource } from './random.ts';
+import type { View } from './state.ts';
+import { deepFreeze, define } from './util.ts';
+
+/** The JSON form of a principal as expressions see it in `user`. */
+export function principalJson(p: Principal, depth = 0): Record<string, unknown> {
+  const roles = Array.isArray(p.roles) ? p.roles.filter((r) => typeof r === 'string') : [];
+  const behalf = p.onBehalfOf !== null && p.onBehalfOf !== undefined && depth < 16 ? principalJson(p.onBehalfOf, depth + 1) : null;
+  return deepFreeze({ id: String(p.id), kind: String(p.kind), name: typeof p.name === 'string' ? p.name : null, roles: [...roles], onBehalfOf: behalf });
+}
+
+export function capabilitiesRoot(node: AppNode): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [alias, b] of node.bindings) define(out, alias, { available: b.available });
+  return deepFreeze(out);
+}
+
+export function sourcesRoot(view: View, node: AppNode): Record<string, unknown> {
+  return view.sources(node) as Record<string, unknown>;
+}
+
+export function flowsRoot(view: View, node: AppNode): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, f] of node.model.flows) {
+    if (f.collection !== undefined) continue;
+    define(out, name, { state: view.flowState(node, name) ?? f.initial });
+  }
+  return out;
+}
+
+export interface ScopeParts {
+  env: Record<string, unknown>;
+  user: Record<string, unknown>;
+  input?: unknown;
+  event?: unknown;
+  view?: unknown;
+  error?: unknown;
+  item?: unknown;
+  index?: number;
+  locals?: Record<string, unknown>;
+  /** The state root to use instead of the view's (while derived entries are being computed). */
+  state?: Readonly<Record<string, unknown>>;
+}
+
+/** The roots present wherever `state` is, plus whatever the position adds. */
+export function buildScope(view: View, node: AppNode, parts: ScopeParts, capabilities: Record<string, unknown>): Record<string, unknown> {
+  const s: Record<string, unknown> = {};
+  if (parts.locals !== undefined) for (const k of Object.keys(parts.locals)) define(s, k, parts.locals[k]);
+  define(s, 'env', parts.env);
+  define(s, 'state', parts.state ?? view.state(node));
+  define(s, 'sources', sourcesRoot(view, node));
+  define(s, 'capabilities', capabilities);
+  define(s, 'flows', flowsRoot(view, node));
+  define(s, 'parts', view.parts(node));
+  define(s, 'user', parts.user);
+  if ('input' in parts) define(s, 'input', parts.input ?? null);
+  if ('event' in parts) define(s, 'event', parts.event ?? null);
+  if ('view' in parts) define(s, 'view', parts.view ?? {});
+  if ('error' in parts) define(s, 'error', parts.error ?? null);
+  if ('item' in parts) define(s, 'item', parts.item ?? null);
+  if (parts.index !== undefined) define(s, 'index', parts.index);
+  return s;
+}
+
+/** Evaluates an always-expression. Throws `RuntimeError` (`expression.error` or `expression.syntax`). */
+export function evalExpr(node: AppNode, source: string, scope: Record<string, unknown>, effects?: RandomSource): unknown {
+  try {
+    const expr = node.model.compiler.expr(source);
+    return evaluate(expr, scope, effects === undefined ? {} : { effects });
+  } catch (e) {
+    const err = toAppError(e, 'expression.error');
+    throw new RuntimeError(err.code, err.message);
+  }
+}
+
+/** Evaluates a dynamic value. Throws `RuntimeError`. */
+export function evalValue(node: AppNode, value: unknown, scope: Record<string, unknown>, effects?: RandomSource): unknown {
+  if (value === undefined) return null;
+  try {
+    const compiled = node.model.compiler.value(value);
+    return evaluateValue(compiled, scope, effects === undefined ? {} : { effects });
+  } catch (e) {
+    const err = toAppError(e, 'expression.error');
+    throw new RuntimeError(err.code, err.message);
+  }
+}
+
+/**
+ * Evaluates a guard. Only exactly `true` passes. A failure, or a value that
+ * is not a boolean, counts as not true and is reported through `onProblem`.
+ */
+export function evalGuard(node: AppNode, source: string, scope: Record<string, unknown>, onProblem: (message: string) => void): boolean {
+  try {
+    const v = evalExpr(node, source, scope);
+    if (typeof v !== 'boolean') {
+      onProblem(`the guard ${JSON.stringify(source)} produced a ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}, not a boolean`);
+      return false;
+    }
+    return v;
+  } catch (e) {
+    onProblem(`the guard ${JSON.stringify(source)} failed: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
+}

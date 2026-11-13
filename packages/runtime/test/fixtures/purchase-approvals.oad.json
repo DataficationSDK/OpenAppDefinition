@@ -1,0 +1,89 @@
+{
+  "oad": "0.1",
+  "id": "com.example.purchase-approvals",
+  "version": "1.0.0",
+  "meta": { "name": "Purchase Approvals", "description": "Purchase requests move from draft through manager review to approval, with escalation when a manager does not answer." },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "roles": {
+    "requester": { "description": "Asks for purchases." },
+    "manager": { "description": "Approves or rejects purchases." }
+  },
+  "types": {
+    "Request": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "number", "minimum": 0 },
+        "requester": { "type": "string" },
+        "status": { "type": "string" },
+        "decidedBy": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "required": ["id", "title", "amount", "requester"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "notify": { "contract": "core:notify", "description": "Tells people about requests that need them." },
+    "wake": { "contract": "core:scheduler", "description": "Lets escalations happen while nobody has the app open." }
+  },
+  "grants": {
+    "tellPeople": { "capability": "notify", "scopes": ["notify.others"], "reason": "Tell requesters and the director about decisions and overdue requests.", "rate": { "count": 100, "per": "P1D" } },
+    "unattended": { "capability": "wake", "scopes": ["scheduler.background"], "reason": "Escalate overdue requests even when the app is closed." }
+  },
+  "state": {
+    "requests": { "type": "Request[]", "initial": [], "scope": "shared", "conflict": "merge", "key": "id", "description": "Every purchase request." },
+    "mine": { "type": "Request[]", "derive": "state.requests.filter(r, r.requester == user.id)", "description": "Your own requests." },
+    "waiting": { "type": "integer", "derive": "state.requests.count(r, default(r.status, 'draft') == 'managerReview' || default(r.status, 'draft') == 'escalated')", "description": "Requests waiting for a manager." }
+  },
+  "flows": {
+    "approval": {
+      "description": "A request moves from draft to manager review, then to approved or rejected; a request left in review for two days escalates.",
+      "over": { "collection": "state.requests", "key": "id", "field": "status" },
+      "initial": "draft",
+      "states": {
+        "draft": { "on": { "submit": [{ "to": "managerReview", "if": "item.amount > 500" }, { "to": "approved" }] } },
+        "managerReview": {
+          "description": "Waiting for a manager.",
+          "on": {
+            "approve": { "to": "approved", "allow": "'manager' in user.roles && item.requester != user.id", "do": [{ "patch": "item", "with": { "decidedBy": "=user.id" } }] },
+            "reject": { "to": "rejected", "allow": "'manager' in user.roles", "do": [{ "patch": "item", "with": { "decidedBy": "=user.id", "reason": "=event.reason" } }] }
+          },
+          "after": { "P2D": { "to": "escalated" } }
+        },
+        "escalated": {
+          "enter": [{ "call": "notify.sendTo", "with": { "to": "director", "title": "=`Overdue: ${item.title}`", "urgency": "high" } }],
+          "on": { "approve": { "to": "approved", "allow": "'manager' in user.roles", "do": [{ "patch": "item", "with": { "decidedBy": "=user.id" } }] } }
+        },
+        "approved": { "final": true, "enter": [{ "call": "notify.sendTo", "with": { "to": "=item.requester", "title": "=`Approved: ${item.title}`" } }] },
+        "rejected": { "final": true, "enter": [{ "call": "notify.sendTo", "with": { "to": "=item.requester", "title": "=`Rejected: ${item.title}`", "body": "=item.reason" } }] }
+      }
+    }
+  },
+  "actions": {
+    "request": {
+      "description": "Ask for a purchase.",
+      "input": { "title": { "type": "string", "description": "What to buy." }, "amount": { "type": "number", "description": "What it costs." } },
+      "allow": "input.amount > 0 && 'requester' in user.roles",
+      "output": "string",
+      "steps": [
+        { "set": "state.requests", "to": "=state.requests + [{'id': uuid(), 'title': input.title, 'amount': input.amount, 'requester': user.id}]" },
+        { "send": "submit", "to": "approval", "key": "=last(state.requests).id" },
+        { "return": "=last(state.requests).id" }
+      ]
+    },
+    "approve": {
+      "description": "Approve a request waiting for you.",
+      "input": { "id": { "type": "string", "description": "The request." } },
+      "steps": [{ "send": "approve", "to": "approval", "key": "=input.id" }]
+    },
+    "reject": {
+      "description": "Reject a request waiting for you.",
+      "input": { "id": { "type": "string", "description": "The request." }, "reason": { "type": "string", "description": "Why." } },
+      "confirm": true,
+      "steps": [{ "send": "reject", "to": "approval", "key": "=input.id", "with": { "reason": "=input.reason" } }]
+    }
+  },
+  "surfaces": { "agent": { "tools": { "include": ["approve", "reject"] }, "resources": { "include": ["requests", "waiting"] } } }
+}

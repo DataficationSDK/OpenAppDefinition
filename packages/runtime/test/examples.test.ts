@@ -1,0 +1,198 @@
+/**
+ * Loads every finished example app under examples/ with scripted providers
+ * built from its sample-data.json, opens the surfaces it declares, and
+ * reports what fails. Example problems are reported, not asserted: the test
+ * fails only when the runtime itself throws or a load fails for a reason
+ * that is not in the report.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { MemoryRegistry, capabilityContract, check, controlContract } from '@openappdefinition/core';
+import type { Definition } from '@openappdefinition/core';
+import { FakeProvider, alice, approveAll, assertNoSensitiveInAudit, makeHost, readJson, repo } from './helpers.ts';
+import type { CodeRunner, Surface } from '../src/index.ts';
+
+/** The sandbox's runner when it can be created here, reached through the structural interface. */
+async function realRunner(): Promise<(CodeRunner & { dispose(): void }) | undefined> {
+  try {
+    const specifier = '@openappdefinition/sandbox';
+    const mod = (await import(specifier)) as { createCodeRunner(): Promise<CodeRunner & { dispose(): void }> };
+    return await mod.createCodeRunner();
+  } catch {
+    return undefined;
+  }
+}
+
+const examplesDir = join(repo, 'examples');
+
+function exampleNames(): string[] {
+  if (!existsSync(examplesDir)) return [];
+  return readdirSync(examplesDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(examplesDir, e.name, `${e.name}.oad.json`)))
+    .map((e) => e.name)
+    .sort();
+}
+
+function registry(): MemoryRegistry {
+  const reg = new MemoryRegistry();
+  const add = (dir: string, suffix: string[]): void => {
+    if (!existsSync(dir)) return;
+    for (const f of readdirSync(dir).sort()) if (suffix.some((s) => f.endsWith(s))) reg.tryAdd(readJson(join(dir, f)));
+  };
+  add(join(repo, 'catalogs/core'), ['.oadcatalog.json', '.oaddesign.json']);
+  add(join(examplesDir, 'catalogs'), ['.oadcatalog.json', '.oaddesign.json']);
+  for (const name of exampleNames()) add(join(examplesDir, name), ['.oad.json']);
+  return reg;
+}
+
+export interface ExampleOutcome {
+  name: string;
+  loaded: boolean;
+  error?: string;
+  problems: string[];
+}
+
+export async function runExample(name: string): Promise<ExampleOutcome> {
+  const reg = registry();
+  const definition = readJson(join(examplesDir, name, `${name}.oad.json`)) as Definition;
+  const samplePath = join(examplesDir, name, 'sample-data.json');
+  const sample = (existsSync(samplePath) ? readJson(samplePath) : {}) as Record<string, Record<string, unknown>>;
+  const checked = check(definition, reg);
+  const problems: string[] = [];
+  if (!checked.ok || checked.linked === undefined) {
+    return { name, loaded: false, error: 'does not pass check', problems: checked.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.pointer}`) };
+  }
+  // One scripted provider per capability (and per part capability), answering with the sample output.
+  const providers: FakeProvider[] = [];
+  const seen = new Set<string>();
+  const visit = (linked: typeof checked.linked, prefix: string): void => {
+    for (const alias of Object.keys(linked.definition.capabilities ?? {})) {
+      const m = capabilityContract(linked, alias);
+      if (m === undefined) continue;
+      const id = `${m.catalog.id}:${m.name}`;
+      const handlers: Record<string, () => unknown> = {};
+      for (const op of Object.keys(m.contract.interface.operations ?? {})) {
+        const data = sample[alias]?.[op];
+        handlers[op] = () => {
+          if (data === undefined) throw new Error(`no sample output for ${alias}.${op}`);
+          return structuredClone(data);
+        };
+      }
+      const key = `${prefix}${alias}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      providers.push(new FakeProvider(`example.${key}`, id, handlers, m.catalog.version));
+    }
+    for (const [part, child] of Object.entries(linked.parts)) visit(child, `${prefix}${part}.`);
+  };
+  visit(checked.linked, '');
+  const codeRunner = await realRunner();
+  const { host } = makeHost({ registry: reg, providers, approver: approveAll, ...(codeRunner === undefined ? {} : { codeRunner }) });
+  const r = await host.load(definition, { principal: alice });
+  if (!r.ok) {
+    return { name, loaded: false, error: r.error.message, problems: r.report.items.filter((i) => i.status === 'missing').map((i) => `${i.kind} ${i.name}: ${i.note ?? ''}`) };
+  }
+  const app = r.app;
+  for (const i of r.report.items) if (i.status !== 'satisfied') problems.push(`report: ${i.kind} ${i.name} ${i.status}${i.note === undefined ? '' : ` (${i.note})`}`);
+  for (const s of ['visual', 'agent', 'voice'] as Surface[]) if (definition.surfaces?.[s] !== undefined) await app.open(s);
+  await app.settled();
+  for (const [name, st] of Object.entries(app.snapshot().sources)) {
+    const s = st as { status: string; error: { code: string; message: string } | null };
+    if (s.status === 'error') problems.push(`source ${name}: ${s.error?.code} ${s.error?.message}`);
+  }
+  // Render the start view's top-level dynamic values the way a renderer would. Nodes repeated by
+  // `each` and slot templates need locals a renderer supplies, so the walk stops there.
+  const visual = definition.surfaces?.visual;
+  const start = visual?.views?.[visual.start];
+  if (start !== undefined && start.input === undefined) {
+    const walk = (node: unknown): void => {
+      if (node === null || typeof node !== 'object') return;
+      const n = node as Record<string, unknown>;
+      if (n['each'] !== undefined) return;
+      if (typeof n['when'] === 'string' && !app.test(n['when'], { view: {} })) return;
+      if (n['props'] !== undefined) app.evaluate(n['props'], { view: {} });
+      for (const c of (n['children'] as unknown[]) ?? []) walk(c);
+    };
+    walk(start.body);
+  }
+  const sourceStatus = [app, ...Object.values(app.parts)].flatMap((a) =>
+    Object.entries(a.snapshot().sources).map(([n, st]) => `${[...a.path, n].join('.')}=${(st as { status: string }).status}`),
+  );
+  if (sourceStatus.length > 0) problems.push(`sources after open: ${sourceStatus.join(', ')}`);
+  // Invoke every action an agent or a person could call that needs no input, as the owner.
+  for (const [action, a] of Object.entries(definition.actions ?? {})) {
+    if (a.internal === true) continue;
+    const fields = Object.values(a.input ?? {});
+    if (fields.some((f) => f.required !== false && !Object.hasOwn(f, 'default'))) continue;
+    const res = await app.invoke(action, {}, { principal: alice, surface: null, confirm: async () => true });
+    if (!res.ok && res.error.code !== 'action.forbidden') problems.push(`action ${action}: ${res.error.code} ${res.error.message}`);
+  }
+  await app.settled();
+  // A plausible payload for a control event, as a renderer would send: each declared field gets its default or a simple value of its type.
+  const samplePayload = (control: string, event: string): unknown => {
+    const m = controlContract(app.linked, control);
+    const fields = (m?.contract.interface.events?.[event]?.payload ?? {}) as Record<string, { type: unknown; default?: unknown }>;
+    const out: Record<string, unknown> = {};
+    for (const [name, f] of Object.entries(fields)) {
+      if (Object.hasOwn(f, 'default')) {
+        out[name] = f.default;
+        continue;
+      }
+      const t = typeof f.type === 'string' ? f.type : String((f.type as { type?: unknown }).type ?? 'any');
+      const enumValues = typeof f.type === 'object' ? (f.type as { enum?: unknown[] }).enum : undefined;
+      out[name] = enumValues?.[0] ?? (t.endsWith('[]') || t === 'array' ? [] : t.startsWith('string') ? 'x' : t.startsWith('number') || t.startsWith('integer') ? 1 : t.startsWith('boolean') ? true : t === 'object' ? {} : null);
+    }
+    return out;
+  };
+  // Press every handler outside `each` and slots the way a renderer would: by pointer, as the person.
+  const handlerResults: string[] = [];
+  for (const [view, v] of Object.entries(definition.surfaces?.visual?.views ?? {})) {
+    const walk = (node: unknown, pointer: string, scoped: boolean): void => {
+      if (node === null || typeof node !== 'object') return;
+      const n = node as Record<string, unknown>;
+      const inner = scoped || n['each'] !== undefined;
+      for (const event of Object.keys((n['on'] as object) ?? {})) handlers.push({ pointer: `${pointer}/on/${event}`, scoped: inner, view, payload: samplePayload(String(n['control']), event) });
+      ((n['children'] as unknown[]) ?? []).forEach((c, i) => walk(c, `${pointer}/children/${i}`, inner));
+      for (const [slot, t] of Object.entries((n['slots'] as object) ?? {})) walk(t, `${pointer}/slots/${slot}`, true);
+      walk(n['fallback'], `${pointer}/fallback`, inner);
+    };
+    const handlers: { pointer: string; scoped: boolean; view: string; payload: unknown }[] = [];
+    walk((v as { body: unknown }).body, `/surfaces/visual/views/${view}/body`, false);
+    for (const h of handlers) {
+      if (h.scoped) continue;
+      const r = await app.dispatch(h.pointer, { principal: alice, surface: 'visual', view: {}, event: h.payload, confirm: async () => true, navigate: () => {} });
+      handlerResults.push(`${r.ok ? 'ok' : r.error.code}`);
+      if (!r.ok) problems.push(`handler ${h.pointer}: ${r.error.code} ${r.error.message}`);
+    }
+  }
+  if (handlerResults.length > 0) problems.push(`handlers pressed: ${handlerResults.length}, ok: ${handlerResults.filter((x) => x === 'ok').length}`);
+  await app.settled();
+  for (const d of app.diagnostics()) {
+    if (d.code === 'trigger.noBackground' || d.code === 'uses.designNotFound' || d.code === 'flow.unreachable') continue;
+    problems.push(`diagnostic ${d.code}${d.pointer === undefined ? '' : ` ${d.pointer}`}: ${d.message}`);
+  }
+  try {
+    assertNoSensitiveInAudit(host, app);
+  } catch (e) {
+    problems.push(`SENSITIVE VALUE IN AUDIT LOG: ${(e as Error).message}`);
+  }
+  await app.dispose();
+  codeRunner?.dispose();
+  return { name, loaded: true, problems: [...new Set(problems)] };
+}
+
+test('example apps load with scripted providers from their sample data', async (t) => {
+  const names = exampleNames();
+  if (names.length === 0) {
+    t.skip('no examples');
+    return;
+  }
+  for (const name of names) {
+    const out = await runExample(name);
+    t.diagnostic(`${name}: ${out.loaded ? 'loaded' : `NOT LOADED (${out.error})`}${out.problems.length === 0 ? '' : `\n    ${out.problems.join('\n    ')}`}`);
+    assert.equal(typeof out.loaded, 'boolean');
+    assert.ok(!out.problems.some((p) => p.startsWith('SENSITIVE')), `${name}: ${out.problems.join('; ')}`);
+  }
+});

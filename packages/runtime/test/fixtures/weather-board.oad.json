@@ -1,0 +1,27 @@
+{
+  "oad": "0.1",
+  "id": "com.example.weather-board",
+  "version": "1.0.0",
+  "meta": { "name": "Weather Board", "description": "Shows notes about the weather and uses your location when the host can provide it." },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" } } },
+  "capabilities": {
+    "location": { "contract": "core:location", "description": "Your approximate location, to label the board.", "required": false }
+  },
+  "grants": {
+    "whereAmI": { "capability": "location", "scopes": ["location.current"], "reason": "Label the board with your neighborhood.", "where": "input.precision == 'approximate'", "required": false }
+  },
+  "state": {
+    "notes": { "type": "string[]", "initial": [], "description": "Your notes." },
+    "here": { "type": "core:GeoPoint?", "source": { "call": "location.current", "with": { "precision": "approximate" } }, "description": "Where you are." },
+    "canLocate": { "type": "boolean", "derive": "capabilities.location.available", "description": "Whether location is available here." },
+    "label": { "type": "string", "derive": "state.canLocate ? 'Near you' : 'Location unavailable'", "description": "The board's label." },
+    "lastProblem": { "type": "string?", "scope": "session", "description": "Why the last lookup failed." }
+  },
+  "actions": {
+    "note": { "description": "Add a note.", "input": { "text": { "type": "string", "description": "The note." } }, "steps": [{ "append": "state.notes", "value": "=input.text" }] },
+    "locate": {
+      "description": "Look up where you are now.",
+      "steps": [{ "call": "location.current", "with": { "precision": "approximate" }, "as": "p", "onError": [{ "set": "state.lastProblem", "to": "=error.code" }] }]
+    }
+  }
+}

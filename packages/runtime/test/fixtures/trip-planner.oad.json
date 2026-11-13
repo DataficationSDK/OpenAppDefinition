@@ -1,0 +1,172 @@
+{
+  "oad": "0.1",
+  "id": "com.example.test-trip-planner",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip Planner",
+    "description": "Plans a trip and includes a budget."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "org.openappdefinition.test",
+        "version": "^1.0.0"
+      },
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.1.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.budget",
+        "version": "^1.2.0"
+      }
+    }
+  },
+  "capabilities": {
+    "bank": {
+      "contract": "t:bank",
+      "description": "Your bank, shared with the budget."
+    }
+  },
+  "grants": {
+    "readBank": {
+      "capability": "bank",
+      "scopes": [
+        "transactions.read"
+      ],
+      "reason": "Read your transactions."
+    }
+  },
+  "state": {
+    "tripCost": {
+      "type": "number",
+      "initial": 300,
+      "description": "What the trip costs."
+    },
+    "left": {
+      "type": "number",
+      "derive": "parts.budget.state.remaining",
+      "description": "Left to save."
+    },
+    "news": {
+      "type": "string[]",
+      "initial": [],
+      "description": "What happened."
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "with": {
+        "goal": "=state.tripCost"
+      },
+      "capabilities": {
+        "bank": "bank"
+      },
+      "grants": {
+        "readSavings": {
+          "rate": {
+            "count": 2,
+            "per": "P1D"
+          },
+          "where": "input.accountKind == 'savings'"
+        }
+      }
+    }
+  },
+  "actions": {
+    "price": {
+      "description": "Set the price.",
+      "input": {
+        "cost": {
+          "type": "number",
+          "description": "Cost."
+        }
+      },
+      "steps": [
+        {
+          "set": "state.tripCost",
+          "to": "=input.cost"
+        }
+      ]
+    },
+    "deposit": {
+      "description": "Log a deposit in the budget.",
+      "input": {
+        "amount": {
+          "type": "number",
+          "description": "Amount."
+        }
+      },
+      "output": "number",
+      "steps": [
+        {
+          "run": "budget.logDeposit",
+          "with": {
+            "amount": "=input.amount"
+          },
+          "as": "left"
+        },
+        {
+          "return": "=left"
+        }
+      ]
+    },
+    "check": {
+      "description": "Check the bank through the budget.",
+      "steps": [
+        {
+          "run": "budget.checkBank"
+        }
+      ]
+    }
+  },
+  "rules": {
+    "funded": {
+      "description": "Note when the budget is met.",
+      "when": {
+        "event": "budget.goalReached"
+      },
+      "do": [
+        {
+          "append": "state.news",
+          "value": "=`funded with ${event.logged}`"
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "part": "budget",
+                "view": "summary"
+              },
+              {
+                "control": "core:button",
+                "props": {
+                  "label": "Price it"
+                },
+                "on": {
+                  "press": {
+                    "run": "price",
+                    "with": {
+                      "cost": 500
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
