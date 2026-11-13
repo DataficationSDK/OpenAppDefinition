@@ -71,9 +71,9 @@
       },
       "accessibility": { "role": "list", "labelProp": "label" },
       "implementations": [],
-      "distribution": { "license": "MIT", "pricing": { "model": "free" } },
+      "distribution": { "license": "MIT", "pricing": { "model": "free" }, "provenance": { "source": "https://git.example.com/maps" } },
       "conformance": [
-        { "suite": "oad-controls", "version": "0.1.0", "result": "partial", "report": "https://ci.example.com/maps/conformance/812-list" }
+        { "suite": "oad-controls", "version": "0.1.0", "result": "partial" }
       ]
     },
     "geo": {

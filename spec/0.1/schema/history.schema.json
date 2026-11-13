@@ -2,10 +2,52 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://openappdefinition.org/schema/0.1/history.schema.json",
   "title": "OAD 0.1 history sidecar",
-  "description": "A history sidecar (*.oad.history.json): the ordered entries that record how a definition changed. Each entry carries an RFC 6902 JSON Patch from the previous version, so applying inverse patches undoes edits one at a time.",
-  "type": "array",
-  "items": { "$ref": "#/$defs/entry" },
+  "description": "A history sidecar (*.oad.history.json): the ordered entries that record how a definition changed. Each entry carries an RFC 6902 JSON Patch from the previous entry's document, so applying inverse patches undoes edits one at a time.",
+  "type": "object",
+  "required": ["oadHistory", "id", "entries"],
+  "properties": {
+    "$schema": {
+      "description": "Optional URI of a JSON Schema for this document, for editors. Hosts ignore it.",
+      "$ref": "common.schema.json#/$defs/uri"
+    },
+    "oadHistory": {
+      "description": "Spec version the sidecar targets, MAJOR.MINOR. This schema validates version 0.1.",
+      "$ref": "common.schema.json#/$defs/specVersion",
+      "const": "0.1"
+    },
+    "id": {
+      "description": "The id of the definition this history belongs to.",
+      "$ref": "common.schema.json#/$defs/reverseDnsId"
+    },
+    "base": {
+      "description": "Optional version and digest of the document the first patch applies to. Without base, the first patch applies to the empty object.",
+      "$ref": "#/$defs/base"
+    },
+    "entries": {
+      "description": "The ordered entries, oldest first.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "additionalProperties": false,
   "$defs": {
+    "base": {
+      "title": "history base",
+      "description": "The document the first patch applies to.",
+      "type": "object",
+      "required": ["version", "digest"],
+      "properties": {
+        "version": {
+          "description": "Version of the base document.",
+          "$ref": "common.schema.json#/$defs/semver"
+        },
+        "digest": {
+          "description": "Digest of the base document.",
+          "$ref": "common.schema.json#/$defs/digest"
+        }
+      },
+      "additionalProperties": false
+    },
     "entry": {
       "title": "history entry",
       "description": "One recorded change to a definition.",
@@ -29,12 +71,12 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "patch": {
-          "description": "RFC 6902 JSON Patch from the previous version.",
+          "description": "RFC 6902 JSON Patch from the previous entry's document (or from base, or from the empty object, for the first entry).",
           "type": "array",
           "items": { "$ref": "#/$defs/patchOperation" }
         },
         "digest": {
-          "description": "Digest of the definition after the change.",
+          "description": "Digest of the document after the patch.",
           "$ref": "common.schema.json#/$defs/digest"
         }
       },
@@ -82,9 +124,17 @@
       "type": "object",
       "required": ["op", "path", "value"],
       "properties": {
-        "op": { "description": "add.", "const": "add" },
-        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" },
-        "value": { "description": "The value to add." }
+        "op": {
+          "description": "add.",
+          "const": "add"
+        },
+        "path": {
+          "description": "Target location.",
+          "$ref": "#/$defs/jsonPointer"
+        },
+        "value": {
+          "description": "The value to add."
+        }
       },
       "additionalProperties": false
     },
@@ -94,8 +144,14 @@
       "type": "object",
       "required": ["op", "path"],
       "properties": {
-        "op": { "description": "remove.", "const": "remove" },
-        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" }
+        "op": {
+          "description": "remove.",
+          "const": "remove"
+        },
+        "path": {
+          "description": "Target location.",
+          "$ref": "#/$defs/jsonPointer"
+        }
       },
       "additionalProperties": false
     },
@@ -105,9 +161,17 @@
       "type": "object",
       "required": ["op", "path", "value"],
       "properties": {
-        "op": { "description": "replace.", "const": "replace" },
-        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" },
-        "value": { "description": "The replacement value." }
+        "op": {
+          "description": "replace.",
+          "const": "replace"
+        },
+        "path": {
+          "description": "Target location.",
+          "$ref": "#/$defs/jsonPointer"
+        },
+        "value": {
+          "description": "The replacement value."
+        }
       },
       "additionalProperties": false
     },
@@ -117,9 +181,18 @@
       "type": "object",
       "required": ["op", "from", "path"],
       "properties": {
-        "op": { "description": "move.", "const": "move" },
-        "from": { "description": "Source location.", "$ref": "#/$defs/jsonPointer" },
-        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" }
+        "op": {
+          "description": "move.",
+          "const": "move"
+        },
+        "from": {
+          "description": "Source location.",
+          "$ref": "#/$defs/jsonPointer"
+        },
+        "path": {
+          "description": "Target location.",
+          "$ref": "#/$defs/jsonPointer"
+        }
       },
       "additionalProperties": false
     },
@@ -129,9 +202,18 @@
       "type": "object",
       "required": ["op", "from", "path"],
       "properties": {
-        "op": { "description": "copy.", "const": "copy" },
-        "from": { "description": "Source location.", "$ref": "#/$defs/jsonPointer" },
-        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" }
+        "op": {
+          "description": "copy.",
+          "const": "copy"
+        },
+        "from": {
+          "description": "Source location.",
+          "$ref": "#/$defs/jsonPointer"
+        },
+        "path": {
+          "description": "Target location.",
+          "$ref": "#/$defs/jsonPointer"
+        }
       },
       "additionalProperties": false
     },
@@ -141,9 +223,17 @@
       "type": "object",
       "required": ["op", "path", "value"],
       "properties": {
-        "op": { "description": "test.", "const": "test" },
-        "path": { "description": "Location to test.", "$ref": "#/$defs/jsonPointer" },
-        "value": { "description": "The expected value." }
+        "op": {
+          "description": "test.",
+          "const": "test"
+        },
+        "path": {
+          "description": "Location to test.",
+          "$ref": "#/$defs/jsonPointer"
+        },
+        "value": {
+          "description": "The expected value."
+        }
       },
       "additionalProperties": false
     }

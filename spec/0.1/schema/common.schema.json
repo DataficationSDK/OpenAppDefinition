@@ -6,9 +6,15 @@
   "$defs": {
     "name": {
       "title": "name",
-      "description": "A name: the key of a state entry, action, rule, flow, code module, capability, grant, part, role, view, or catalog or definition alias. Starts with a lowercase ASCII letter, followed by ASCII letters and digits.",
+      "description": "A name: the key of a state entry, action, rule, flow, code module, capability, grant, part, role, view, flow state, event, intent, field, slot, token or variant, a local name bound by as, or a catalog or definition alias. Starts with a lowercase ASCII letter, followed by ASCII letters and digits. It must not be one of the reserved words true, false, null and in.",
       "type": "string",
-      "pattern": "^[a-z][a-zA-Z0-9]*$"
+      "pattern": "^(?!(?:true|false|null|in)$)[a-z][a-zA-Z0-9]*$"
+    },
+    "localName": {
+      "title": "local name",
+      "description": "A local name bound by as, on a step or a node's each. A name that is also not one of the expression root names env, state, sources, capabilities, flows, parts, user, input, event, view, item, index and error.",
+      "type": "string",
+      "pattern": "^(?!(?:true|false|null|in|env|state|sources|capabilities|flows|parts|user|input|event|view|item|index|error)$)[a-z][a-zA-Z0-9]*$"
     },
     "typeName": {
       "title": "type name",
@@ -78,21 +84,21 @@
     },
     "contractRef": {
       "title": "contract reference",
-      "description": "A reference to a contract in a catalog, written alias:contractName, where alias is a key of uses.catalogs.",
+      "description": "A reference to a contract in a catalog, written alias:contractName, where alias is a key of uses.catalogs. Both parts are names.",
       "type": "string",
-      "pattern": "^[a-z][a-zA-Z0-9]*:[a-z][a-zA-Z0-9]*$"
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*:(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*$"
     },
     "qualifiedContractRef": {
       "title": "fully qualified contract reference",
       "description": "A contract named by catalog id and contract name, written catalogId:contractName, such as org.openappdefinition.core:button.",
       "type": "string",
-      "pattern": "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+:[a-z][a-zA-Z0-9]*$"
+      "pattern": "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+:(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*$"
     },
     "scopeName": {
       "title": "scope name",
-      "description": "The name of a permission scope defined by a capability contract: one or more dot-separated segments, each starting with a lowercase letter, such as transactions.read.",
+      "description": "The name of a permission scope defined by a capability contract: one or more names joined by dots, such as transactions.read.",
       "type": "string",
-      "pattern": "^[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)*$"
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)*$"
     },
     "expression": {
       "title": "expression",
@@ -104,10 +110,24 @@
     },
     "path": {
       "title": "path",
-      "description": "A dotted reference to a writable location, such as state.form.amount, written without a leading =: one or more identifiers separated by dots, with no whitespace, indexes or expressions. The first identifier is not a reserved word (true, false, null, in).",
+      "description": "A dotted reference to a writable location, such as state.form.amount, written without a leading =: one or more identifiers separated by dots, each starting with a letter or underscore, with no whitespace, indexes or expressions. The first identifier is not a reserved word (true, false, null, in).",
       "type": "string",
-      "pattern": "^(?!(?:true|false|null|in)(?:\\.|$))[A-Za-z_$][A-Za-z0-9_]*(?:\\.[A-Za-z_$][A-Za-z0-9_]*)*$",
+      "pattern": "^(?!(?:true|false|null|in)(?:\\.|$))[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
       "x-oad-kind": "path"
+    },
+    "statePath": {
+      "title": "state path",
+      "description": "A path into a stored state entry: state, a dot, the entry name, then optional field names.",
+      "type": "string",
+      "$ref": "#/$defs/path",
+      "pattern": "^state\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.|$)"
+    },
+    "writeTarget": {
+      "title": "write target",
+      "description": "The path a set, append, remove or patch step writes: a state path (state.<entry>...), or item (optionally followed by field names) inside a collection flow transition.",
+      "type": "string",
+      "$ref": "#/$defs/path",
+      "pattern": "^(?:state\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*|item)(?:\\.|$)"
     },
     "dynamicValue": {
       "title": "dynamic value",
@@ -116,7 +136,13 @@
     },
     "typeShorthand": {
       "title": "type shorthand",
-      "description": "A type reference in shorthand form: a primitive (string, number, integer, boolean, date, datetime, duration, any) or a type name, optionally followed by [] for a list and then ? for nullable, such as Transaction[], string? or number[]?.",
+      "description": "A type reference in shorthand form, as used in a definition: a primitive (string, number, integer, boolean, date, datetime, duration, any), a type name from this document, or alias:TypeName for a catalog type, optionally followed by [] for a list and then ? for nullable, such as Transaction[], string? or finance:Transaction[]?.",
+      "type": "string",
+      "pattern": "^(?:string|number|integer|boolean|date|datetime|duration|any|(?:(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*:)?[A-Z][a-zA-Z0-9]*)(?:\\[\\])?\\??$"
+    },
+    "localTypeShorthand": {
+      "title": "type shorthand",
+      "description": "A type reference in shorthand form, as used in a catalog: a primitive (string, number, integer, boolean, date, datetime, duration, any) or a type name from this document, optionally followed by [] for a list and then ? for nullable.",
       "type": "string",
       "pattern": "^(?:string|number|integer|boolean|date|datetime|duration|any|[A-Z][a-zA-Z0-9]*)(?:\\[\\])?\\??$"
     },
@@ -128,7 +154,7 @@
     },
     "typeSchema": {
       "title": "type schema",
-      "description": "A JSON Schema (2020-12) object restricted to the keywords type, properties, required, additionalProperties, items, enum, const, format, minimum, maximum, minLength, maxLength, pattern, default, description, title, and $ref of the form #/types/Name.",
+      "description": "A JSON Schema (2020-12) object, as used in a definition, restricted to the keywords type, properties, required, additionalProperties, items, enum, const, oneOf, format, minimum, maximum, minLength, maxLength, pattern, default, description, title and $ref. A $ref is #/types/Name or alias:TypeName for a catalog type.",
       "type": "object",
       "properties": {
         "type": {
@@ -168,10 +194,15 @@
         "const": {
           "description": "The only allowed value."
         },
+        "oneOf": {
+          "description": "Alternatives: the value matches exactly one of these schemas. Members should be objects told apart by a const property.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/typeSchema" },
+          "minItems": 2
+        },
         "format": {
-          "description": "A JSON Schema format name, such as date or email.",
-          "type": "string",
-          "minLength": 1
+          "description": "A format: date, date-time, duration or uri.",
+          "enum": ["date", "date-time", "duration", "uri"]
         },
         "minimum": {
           "description": "Inclusive lower bound for a number.",
@@ -207,8 +238,102 @@
           "type": "string"
         },
         "$ref": {
-          "description": "A reference to a named type, of the form #/types/Name.",
-          "title": "type reference",
+          "description": "A reference to a named type: #/types/Name for a type in this document, or alias:TypeName for a type in a catalog from uses.catalogs.",
+          "title": "type schema reference",
+          "type": "string",
+          "pattern": "^(?:#/types/[A-Z][a-zA-Z0-9]*|(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*:[A-Z][a-zA-Z0-9]*)$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "localTypeSchema": {
+      "title": "type schema",
+      "description": "A JSON Schema (2020-12) object, as used in a catalog, restricted to the same keywords as in a definition. A $ref is #/types/Name for a type in the same catalog.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "The JSON type or types the value may have.",
+          "oneOf": [
+            { "$ref": "#/$defs/jsonSchemaTypeName" },
+            { "$ref": "#/$defs/jsonSchemaTypeNameList" }
+          ]
+        },
+        "properties": {
+          "description": "Schemas for the named properties of an object value.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/localTypeSchema" }
+        },
+        "required": {
+          "description": "Property names an object value must have.",
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "additionalProperties": {
+          "description": "Whether, or with what schema, an object value may have properties not listed in properties.",
+          "oneOf": [
+            { "$ref": "#/$defs/booleanFlag" },
+            { "$ref": "#/$defs/localTypeSchema" }
+          ]
+        },
+        "items": {
+          "description": "The schema every element of an array value must satisfy.",
+          "$ref": "#/$defs/localTypeSchema"
+        },
+        "enum": {
+          "description": "The allowed values.",
+          "type": "array",
+          "minItems": 1
+        },
+        "const": {
+          "description": "The only allowed value."
+        },
+        "oneOf": {
+          "description": "Alternatives: the value matches exactly one of these schemas. Members should be objects told apart by a const property.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/localTypeSchema" },
+          "minItems": 2
+        },
+        "format": {
+          "description": "A format: date, date-time, duration or uri.",
+          "enum": ["date", "date-time", "duration", "uri"]
+        },
+        "minimum": {
+          "description": "Inclusive lower bound for a number.",
+          "type": "number"
+        },
+        "maximum": {
+          "description": "Inclusive upper bound for a number.",
+          "type": "number"
+        },
+        "minLength": {
+          "description": "Minimum length of a string.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxLength": {
+          "description": "Maximum length of a string.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "pattern": {
+          "description": "A regular expression a string must match.",
+          "type": "string"
+        },
+        "default": {
+          "description": "The value assumed when none is given."
+        },
+        "description": {
+          "description": "Plain-language description of the value.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Short human-readable title.",
+          "type": "string"
+        },
+        "$ref": {
+          "description": "A reference to a named type in this catalog, of the form #/types/Name.",
+          "title": "type schema reference",
           "type": "string",
           "pattern": "^#/types/[A-Z][a-zA-Z0-9]*$"
         }
@@ -230,22 +355,37 @@
     },
     "typeRef": {
       "title": "type reference",
-      "description": "A type reference: either a string shorthand (a primitive or a type name, with optional [] and ?) or a restricted JSON Schema object.",
+      "description": "A type reference, as used in a definition: a string shorthand or a restricted JSON Schema object. Either may name catalog types as alias:TypeName.",
       "oneOf": [
         { "$ref": "#/$defs/typeShorthand" },
         { "$ref": "#/$defs/typeSchema" }
       ]
     },
+    "localTypeRef": {
+      "title": "type reference",
+      "description": "A type reference, as used in a catalog: a string shorthand or a restricted JSON Schema object, naming only types of the same catalog.",
+      "oneOf": [
+        { "$ref": "#/$defs/localTypeShorthand" },
+        { "$ref": "#/$defs/localTypeSchema" }
+      ]
+    },
     "types": {
       "title": "types",
-      "description": "An object of type name to JSON Schema object.",
+      "description": "An object of type name to JSON Schema object, as used in a definition.",
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/typeName" },
       "additionalProperties": { "$ref": "#/$defs/typeSchema" }
     },
+    "localTypes": {
+      "title": "types",
+      "description": "An object of type name to JSON Schema object, as used in a catalog.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/typeName" },
+      "additionalProperties": { "$ref": "#/$defs/localTypeSchema" }
+    },
     "field": {
       "title": "field",
-      "description": "One named input in a field map: type (required), description, required (default true) and default. A field with a default is not required, so required may not be true when default is present.",
+      "description": "One named input in a field map, as used in a definition: type (required), description, required (default true) and default. A field with a default is optional and may not also set required to true.",
       "type": "object",
       "required": ["type"],
       "properties": {
@@ -262,7 +402,41 @@
           "type": "boolean"
         },
         "default": {
-          "description": "The value used when none is supplied. A field with a default is not required."
+          "description": "A literal JSON value used when the field is absent. A field with a default is optional."
+        }
+      },
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "default": {
+          "properties": {
+            "required": {
+              "description": "A field with a default is not required.",
+              "const": false
+            }
+          }
+        }
+      }
+    },
+    "localField": {
+      "title": "field",
+      "description": "One named input in a field map, as used in a catalog: type (required), description, required (default true) and default. A field with a default is optional and may not also set required to true.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "description": "Type reference of the field. Required.",
+          "$ref": "#/$defs/localTypeRef"
+        },
+        "description": {
+          "description": "Plain-language description of the field.",
+          "$ref": "#/$defs/text"
+        },
+        "required": {
+          "description": "Whether a value must be supplied. Defaults to true.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "A literal JSON value used when the field is absent. A field with a default is optional."
         }
       },
       "additionalProperties": false,
@@ -279,10 +453,17 @@
     },
     "fieldMap": {
       "title": "field map",
-      "description": "Named inputs, keyed by field name. Used for action input, capability operation input, view input, code module input and capability config.",
+      "description": "Named inputs, keyed by field name, as used in a definition: action input, view input and code module input.",
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },
       "additionalProperties": { "$ref": "#/$defs/field" }
+    },
+    "localFieldMap": {
+      "title": "field map",
+      "description": "Named inputs, keyed by field name, as used in a catalog: capability config, operation input, event payloads and control outputs.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/localField" }
     },
     "versionedReference": {
       "title": "versioned reference",
@@ -303,7 +484,7 @@
     },
     "extensions": {
       "title": "extensions",
-      "description": "Vendor extensions, keyed by a reverse-DNS namespace such as com.vendor.feature. Hosts ignore namespaces they do not understand. Contents are free-form.",
+      "description": "Vendor extensions, keyed by a reverse-DNS namespace such as com.vendor.feature. The one extension point of a definition. Values are objects whose contents the namespace owner defines. Hosts ignore namespaces they do not understand.",
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/reverseDnsId" },
       "additionalProperties": {

@@ -6,6 +6,10 @@
   "type": "object",
   "required": ["oad", "id", "version", "meta"],
   "properties": {
+    "$schema": {
+      "description": "Optional URI of a JSON Schema for this document, for editors. Hosts ignore it.",
+      "$ref": "common.schema.json#/$defs/uri"
+    },
     "oad": {
       "description": "Spec version the document targets, MAJOR.MINOR. This schema validates version 0.1.",
       "$ref": "common.schema.json#/$defs/specVersion",
@@ -130,11 +134,11 @@
           "uniqueItems": true
         },
         "icon": {
-          "description": "An icon for the app.",
+          "description": "A semantic icon name, as taken by an icon control.",
           "$ref": "common.schema.json#/$defs/text"
         },
         "homepage": {
-          "description": "Home page of the app.",
+          "description": "Home page of the app, as an absolute URI.",
           "$ref": "common.schema.json#/$defs/uri"
         },
         "derivedFrom": {
@@ -148,7 +152,7 @@
       "title": "derived from",
       "description": "Identity of the definition this one was forked or remixed from.",
       "type": "object",
-      "required": ["id", "version", "digest"],
+      "required": ["id", "version"],
       "properties": {
         "id": {
           "description": "Id of the original definition.",
@@ -159,7 +163,7 @@
           "$ref": "common.schema.json#/$defs/semver"
         },
         "digest": {
-          "description": "Digest pinning the exact content of the original definition.",
+          "description": "Optional digest pinning the exact content of the original definition.",
           "$ref": "common.schema.json#/$defs/digest"
         }
       },
@@ -224,15 +228,16 @@
     },
     "role": {
       "title": "role",
-      "description": "A named role that principals may hold.",
+      "description": "A role name the app's guards refer to. The host, never the definition, decides who holds it.",
       "type": "object",
       "properties": {
         "description": {
-          "description": "Plain-language description of the role.",
+          "description": "Plain-language description of the role. Required.",
           "$ref": "common.schema.json#/$defs/text"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": ["description"]
     },
     "capability": {
       "title": "capability",
@@ -313,7 +318,7 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "where": {
-          "description": "Expression over input (the operation input). A call is permitted only if it evaluates to true.",
+          "description": "Expression over input (the operation input) and env. A call is permitted only if it evaluates to true.",
           "$ref": "common.schema.json#/$defs/expression"
         },
         "rate": {
@@ -484,7 +489,7 @@
       "title": "operation reference",
       "description": "A capability operation, written alias.operation.",
       "type": "string",
-      "pattern": "^[a-z][a-zA-Z0-9]*\\.[a-z][a-zA-Z0-9]*$"
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*$"
     },
     "stateSource": {
       "title": "state source",
@@ -493,7 +498,7 @@
       "required": ["call"],
       "properties": {
         "call": {
-          "description": "The operation to call, as alias.operation. It must have effect read.",
+          "description": "The operation to call, as alias.operation. It must have effect read and not be interactive.",
           "$ref": "#/$defs/operationRef"
         },
         "with": {
@@ -509,7 +514,7 @@
     },
     "refresh": {
       "title": "refresh",
-      "description": "When a sourced value is re-read: on an interval, and/or on named occasions.",
+      "description": "When a sourced value is re-read. Without refresh, the value is read on open and on change.",
       "type": "object",
       "properties": {
         "every": {
@@ -522,7 +527,7 @@
           "items": {
             "title": "refresh occasion",
             "type": "string",
-            "pattern": "^(?:open|change|[a-z][a-zA-Z0-9]*\\.[a-z][a-zA-Z0-9]*)$"
+            "pattern": "^(?:open|change|(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)$"
           },
           "uniqueItems": true
         }
@@ -570,13 +575,13 @@
       "title": "action reference",
       "description": "An action in this definition, or partName.actionName for an exported action of a part.",
       "type": "string",
-      "pattern": "^[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)?$"
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)?$"
     },
     "errorCode": {
       "title": "error code",
-      "description": "A stable error code: dot-separated segments, each starting with a lowercase letter, such as goal.invalid.",
+      "description": "A stable error code: one or more names joined by dots, such as goal.invalid.",
       "type": "string",
-      "pattern": "^[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)*$"
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)*$"
     },
     "steps": {
       "title": "steps",
@@ -612,7 +617,7 @@
       "properties": {
         "set": {
           "description": "Path of the location to write.",
-          "$ref": "common.schema.json#/$defs/path"
+          "$ref": "common.schema.json#/$defs/writeTarget"
         },
         "to": {
           "description": "Dynamic value to write.",
@@ -629,7 +634,7 @@
       "properties": {
         "append": {
           "description": "Path of the list.",
-          "$ref": "common.schema.json#/$defs/path"
+          "$ref": "common.schema.json#/$defs/writeTarget"
         },
         "value": {
           "description": "Dynamic value of the element to add.",
@@ -646,7 +651,7 @@
       "properties": {
         "remove": {
           "description": "Path of the list.",
-          "$ref": "common.schema.json#/$defs/path"
+          "$ref": "common.schema.json#/$defs/writeTarget"
         },
         "where": {
           "description": "Expression with item and index in scope; matching elements are removed.",
@@ -663,7 +668,7 @@
       "properties": {
         "patch": {
           "description": "Path of the list, or of the object when where is absent.",
-          "$ref": "common.schema.json#/$defs/path"
+          "$ref": "common.schema.json#/$defs/writeTarget"
         },
         "where": {
           "description": "Expression with item and index in scope selecting the elements to patch.",
@@ -692,7 +697,7 @@
         },
         "as": {
           "description": "Local name the output is bound to for later steps.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "onError": {
           "description": "Steps run if the call fails, with error ({ code, message }) in scope.",
@@ -717,7 +722,7 @@
         },
         "as": {
           "description": "Local name the action output is bound to for later steps.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "onError": {
           "description": "Steps run if the action fails, with error ({ code, message }) in scope.",
@@ -742,7 +747,7 @@
         },
         "as": {
           "description": "Local name the module output is bound to for later steps.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "onError": {
           "description": "Steps run if the module fails, with error ({ code, message }) in scope.",
@@ -826,7 +831,7 @@
         },
         "as": {
           "description": "Local name of the current element. Defaults to item; index is also in scope.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "do": {
           "description": "Steps run for each element.",
@@ -916,7 +921,7 @@
         },
         "as": {
           "description": "Local name the output is bound to for later steps.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "onError": {
           "description": "Steps run if the call fails, with error ({ code, message }) in scope.",
@@ -941,7 +946,7 @@
         },
         "as": {
           "description": "Local name the action output is bound to for later steps.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "onError": {
           "description": "Steps run if the action fails, with error ({ code, message }) in scope.",
@@ -966,7 +971,7 @@
         },
         "as": {
           "description": "Local name the module output is bound to for later steps.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "onError": {
           "description": "Steps run if the module fails, with error ({ code, message }) in scope.",
@@ -1008,7 +1013,7 @@
         },
         "as": {
           "description": "Local name of the current element. Defaults to item; index is also in scope.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "do": {
           "description": "Steps run for each element.",
@@ -1041,9 +1046,7 @@
         }
       },
       "then": {
-        "properties": {
-          "with": false
-        }
+        "properties": { "with": false }
       }
     },
     "rule": {
@@ -1108,7 +1111,7 @@
       "properties": {
         "changes": {
           "description": "The state path watched for changes.",
-          "$ref": "common.schema.json#/$defs/path"
+          "$ref": "common.schema.json#/$defs/statePath"
         }
       },
       "additionalProperties": false
@@ -1123,7 +1126,7 @@
           "description": "The event: name, alias.event, part.name, action:name or flow:name.",
           "title": "event reference",
           "type": "string",
-          "pattern": "^(?:(?:action|flow):[a-z][a-zA-Z0-9]*|[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)?)$"
+          "pattern": "^(?:(?:action|flow):(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*|(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)?)$"
         }
       },
       "additionalProperties": false
@@ -1190,7 +1193,7 @@
       "properties": {
         "collection": {
           "description": "Path of the stored list.",
-          "$ref": "common.schema.json#/$defs/path"
+          "$ref": "common.schema.json#/$defs/statePath"
         },
         "key": {
           "description": "The element's identity field.",
@@ -1453,7 +1456,7 @@
       "type": "object",
       "properties": {
         "where": {
-          "description": "A tighter expression over input.",
+          "description": "An additional expression over input, combined with the part's own where by logical and.",
           "$ref": "common.schema.json#/$defs/expression"
         },
         "rate": {
@@ -1490,7 +1493,7 @@
           "description": "Maps an input name to a stored state path in this definition, which the parent's with drives.",
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
-          "additionalProperties": { "$ref": "common.schema.json#/$defs/path" }
+          "additionalProperties": { "$ref": "common.schema.json#/$defs/statePath" }
         },
         "state": {
           "description": "State entries readable by the parent as parts.<part>.state.<name>.",
@@ -1548,9 +1551,7 @@
       "additionalProperties": false,
       "dependentSchemas": {
         "include": {
-          "properties": {
-            "exclude": false
-          }
+          "properties": { "exclude": false }
         }
       }
     },
@@ -1585,9 +1586,7 @@
           "additionalProperties": false,
           "dependentSchemas": {
             "include": {
-              "properties": {
-                "exclude": false
-              }
+              "properties": { "exclude": false }
             }
           }
         },
@@ -1605,7 +1604,7 @@
               "items": {
                 "title": "app event name",
                 "type": "string",
-                "pattern": "^(?:flow:)?[a-z][a-zA-Z0-9]*$"
+                "pattern": "^(?:flow:)?(?!(?:true|false|null|in)$)[a-z][a-zA-Z0-9]*$"
               },
               "uniqueItems": true
             }
@@ -1689,10 +1688,10 @@
           "additionalProperties": { "$ref": "common.schema.json#/$defs/dynamicValue" }
         },
         "bind": {
-          "description": "Bindable prop name to a stored state path. Two-way.",
+          "description": "Bindable prop name or output name to a stored state path. Two-way for a bindable prop; write-only for an output.",
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
-          "additionalProperties": { "$ref": "common.schema.json#/$defs/path" }
+          "additionalProperties": { "$ref": "common.schema.json#/$defs/statePath" }
         },
         "on": {
           "description": "Control event name to a step or array of steps. event holds the payload.",
@@ -1728,9 +1727,9 @@
     },
     "nodeEach": {
       "title": "node repetition",
-      "description": "Repeats a node per element. as defaults to item; index is in scope.",
+      "description": "Repeats the node itself once per element. as defaults to item; index is in scope; key is optional.",
       "type": "object",
-      "required": ["in", "key"],
+      "required": ["in"],
       "properties": {
         "in": {
           "description": "Expression giving the list.",
@@ -1738,10 +1737,10 @@
         },
         "as": {
           "description": "Local name of the current element. Defaults to item.",
-          "$ref": "common.schema.json#/$defs/name"
+          "$ref": "common.schema.json#/$defs/localName"
         },
         "key": {
-          "description": "Expression giving each element's stable identity.",
+          "description": "Optional expression giving each element a stable identity across updates.",
           "$ref": "common.schema.json#/$defs/expression"
         }
       },
@@ -1749,7 +1748,7 @@
     },
     "partNode": {
       "title": "part node",
-      "description": "Embeds an exported view of a part.",
+      "description": "Embeds an exported view of a part. May also carry id and when, and nothing else.",
       "type": "object",
       "required": ["part", "view"],
       "properties": {
@@ -1760,6 +1759,14 @@
         "view": {
           "description": "The exported view name.",
           "$ref": "common.schema.json#/$defs/name"
+        },
+        "id": {
+          "description": "Optional name, unique within the view, giving the node a stable address.",
+          "$ref": "common.schema.json#/$defs/name"
+        },
+        "when": {
+          "description": "Expression; the node exists only while it is true.",
+          "$ref": "common.schema.json#/$defs/expression"
         }
       },
       "additionalProperties": false

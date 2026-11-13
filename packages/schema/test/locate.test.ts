@@ -89,6 +89,18 @@ test('locate walks visual nodes, handlers, slots, fallbacks and parts', () => {
   assert.equal(parts.get('/parts/budget/grants/readSavings/where')?.kind, 'expression');
   assert.equal(parts.get('/exports/inputs/cost')?.kind, 'path');
   assert.equal(parts.has('/parts/budget/grants/sendReminders'), false);
+  const packing = '/surfaces/visual/views/overview/body/children/2';
+  assert.equal(parts.get(`${packing}/when`)?.kind, 'expression');
+  assert.equal(parts.has(`${packing}/id`), false);
+  assert.equal(visual.get(`${body}/children/6/each/in`)?.kind, 'expression');
+  assert.equal(visual.has(`${body}/children/6/each/key`), false);
+  assert.equal(visual.get(`${body}/children/4/props/items`)?.value, '=state.deposits');
+
+  const typed = byPointer(locate('definition', fixture('definitions/valid/catalog-types.oad.json')));
+  assert.equal(typed.get('/grants/loadLogos/where')?.kind, 'expression');
+  assert.equal(typed.get('/capabilities/images/config')?.kind, 'dynamic');
+  assert.equal(typed.has('/state/transactions/type'), false);
+  assert.equal(typed.has('/types/Statement/properties/settlement/oneOf/0/$ref'), false);
 });
 
 test('locate reports nothing for documents without expressions', () => {

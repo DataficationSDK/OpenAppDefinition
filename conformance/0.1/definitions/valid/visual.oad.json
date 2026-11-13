@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "meta": {
     "name": "Trip Savings",
-    "description": "A visual surface with repetition, conditions, bindings, slots, fallbacks and navigation."
+    "description": "A visual surface with repetition (with and without key), list items fed by a prop, conditions, bindings, slots, fallbacks and navigation."
   },
   "uses": {
     "catalogs": {
@@ -71,7 +71,7 @@
               {
                 "control": "core:list",
                 "when": "state.showHistory && size(state.deposits) > 0",
-                "props": { "label": "Deposits" },
+                "props": { "label": "Deposits", "items": "=state.deposits", "itemKey": "id" },
                 "slots": {
                   "item": {
                     "control": "core:row",
@@ -91,6 +91,11 @@
                 "control": "core:tag",
                 "each": { "in": "state.deposits.filter(d, d.amount >= 100)", "as": "big", "key": "big.id" },
                 "props": { "label": "=`Big deposit: ${big.amount}`" }
+              },
+              {
+                "control": "core:text",
+                "each": { "in": "state.deposits.map(d, d.memo).filter(m, m != '')" },
+                "props": { "value": "=`${index + 1}. ${item}`" }
               }
             ]
           }

@@ -25,8 +25,8 @@
     "pointer": "/meta"
   },
   {
-    "file": "derived-from-missing-digest.oad.json",
-    "violates": "meta.derivedFrom requires id, version and digest.",
+    "file": "derived-from-missing-version.oad.json",
+    "violates": "meta.derivedFrom requires id and version.",
     "pointer": "/meta/derivedFrom"
   },
   {
@@ -86,8 +86,8 @@
   },
   {
     "file": "type-schema-unsupported-keyword.oad.json",
-    "violates": "Type schemas are restricted; oneOf is not an allowed keyword.",
-    "pointer": "/types/Shape/oneOf"
+    "violates": "Type schemas are restricted; anyOf is not an allowed keyword.",
+    "pointer": "/types/Shape/anyOf"
   },
   {
     "file": "type-schema-ref-outside-types.oad.json",
@@ -463,5 +463,145 @@
     "file": "exports-input-not-path.oad.json",
     "violates": "exports.inputs maps names to paths.",
     "pointer": "/exports/inputs/goal"
+  },
+  {
+    "file": "state-name-reserved-word.oad.json",
+    "violates": "Names must not be the reserved words true, false, null or in.",
+    "pointer": "/state/null"
+  },
+  {
+    "file": "input-field-reserved-word.oad.json",
+    "violates": "Field-map keys are names, so in is not allowed.",
+    "pointer": "/actions/go/input/in"
+  },
+  {
+    "file": "flow-state-reserved-word.oad.json",
+    "violates": "Flow state names are names, so true is not allowed.",
+    "pointer": "/flows/f/states/true"
+  },
+  {
+    "file": "each-as-root-name.oad.json",
+    "violates": "A local name bound by as must not be an expression root name such as item.",
+    "pointer": "/actions/go/steps/0/as"
+  },
+  {
+    "file": "call-as-root-name.oad.json",
+    "violates": "A local name bound by as must not be an expression root name such as state.",
+    "pointer": "/actions/go/steps/0/as"
+  },
+  {
+    "file": "schema-key-not-uri.oad.json",
+    "violates": "$schema holds an absolute URI.",
+    "pointer": "/$schema"
+  },
+  {
+    "file": "schema-key-nested.oad.json",
+    "violates": "$schema is allowed only at the top level.",
+    "pointer": "/meta/$schema"
+  },
+  {
+    "file": "extension-value-not-object.oad.json",
+    "violates": "Extension values are objects.",
+    "pointer": "/extensions/com.vendor.flag"
+  },
+  {
+    "file": "meta-icon-empty.oad.json",
+    "violates": "meta.icon is a non-empty icon name.",
+    "pointer": "/meta/icon"
+  },
+  {
+    "file": "role-missing-description.oad.json",
+    "violates": "Roles require a description.",
+    "pointer": "/roles/manager"
+  },
+  {
+    "file": "type-oneof-single-member.oad.json",
+    "violates": "oneOf in a type schema needs at least two members.",
+    "pointer": "/types/Shape/oneOf"
+  },
+  {
+    "file": "type-oneof-member-unsupported-keyword.oad.json",
+    "violates": "oneOf members are restricted type schemas too.",
+    "pointer": "/types/Shape/oneOf/1/not"
+  },
+  {
+    "file": "type-format-unsupported.oad.json",
+    "violates": "format is limited to date, date-time, duration and uri.",
+    "pointer": "/types/Contact/properties/email/format"
+  },
+  {
+    "file": "catalog-type-lowercase-name.oad.json",
+    "violates": "A catalog type reference is alias:TypeName, with an uppercase type name.",
+    "pointer": "/state/deposits/type"
+  },
+  {
+    "file": "catalog-type-reserved-alias.oad.json",
+    "violates": "The alias in alias:TypeName is a name, so in is not allowed.",
+    "pointer": "/state/deposits/type"
+  },
+  {
+    "file": "catalog-type-suffix-order.oad.json",
+    "violates": "In a catalog type reference the list suffix comes before the nullable suffix.",
+    "pointer": "/state/deposits/type"
+  },
+  {
+    "file": "type-schema-ref-catalog-without-name.oad.json",
+    "violates": "A $ref names #/types/Name or alias:TypeName.",
+    "pointer": "/types/Order/properties/total/$ref"
+  },
+  {
+    "file": "write-target-outside-state.oad.json",
+    "violates": "Write targets start with state. followed by a stored entry name, or item.",
+    "pointer": "/actions/go/steps/0/set"
+  },
+  {
+    "file": "write-target-dollar-segment.oad.json",
+    "violates": "Path segments start with a letter or underscore, never $.",
+    "pointer": "/actions/go/steps/0/set"
+  },
+  {
+    "file": "write-target-reserved-entry.oad.json",
+    "violates": "The state entry named in a write target is a name, so null is not allowed.",
+    "pointer": "/actions/go/steps/0/append"
+  },
+  {
+    "file": "changes-trigger-not-state.oad.json",
+    "violates": "changes watches a state path.",
+    "pointer": "/rules/r/when/changes"
+  },
+  {
+    "file": "flow-over-not-state.oad.json",
+    "violates": "over.collection is a path to a stored list.",
+    "pointer": "/flows/f/over/collection"
+  },
+  {
+    "file": "bind-to-item.oad.json",
+    "violates": "bind targets are stored state paths.",
+    "pointer": "/surfaces/visual/views/home/body/bind/value"
+  },
+  {
+    "file": "exports-input-not-state.oad.json",
+    "violates": "exports.inputs maps names to stored state paths.",
+    "pointer": "/exports/inputs/goal"
+  },
+  {
+    "file": "part-node-with-each.oad.json",
+    "violates": "A part node carries only part, view, id and when.",
+    "pointer": "/surfaces/visual/views/home/body/each"
+  },
+  {
+    "file": "part-node-with-fallback.oad.json",
+    "violates": "A part node carries only part, view, id and when.",
+    "pointer": "/surfaces/visual/views/home/body/fallback"
+  },
+  {
+    "file": "part-node-when-with-equals.oad.json",
+    "violates": "when is always an expression and is written without a leading =.",
+    "pointer": "/surfaces/visual/views/home/body/when"
+  },
+  {
+    "file": "node-each-as-root-name.oad.json",
+    "violates": "The as of a node each is a local name, so index is not allowed.",
+    "pointer": "/surfaces/visual/views/home/body/each/as"
   }
 ]

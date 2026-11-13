@@ -16,8 +16,8 @@
   },
   {
     "file": "meta-unknown-field.oadcatalog.json",
-    "violates": "Catalog meta has name, description, publisher and license only.",
-    "pointer": "/meta/homepage"
+    "violates": "Catalog meta has name, description, publisher, license and homepage only.",
+    "pointer": "/meta/tags"
   },
   {
     "file": "type-name-lowercase.oadcatalog.json",
@@ -133,5 +133,95 @@
     "file": "requires-empty-scopes.oadcatalog.json",
     "violates": "A requirement lists at least one scope.",
     "pointer": "/contracts/reader/requires/0/scopes"
+  },
+  {
+    "file": "contract-name-reserved-word.oadcatalog.json",
+    "violates": "Contract names must not be reserved words.",
+    "pointer": "/contracts/null"
+  },
+  {
+    "file": "catalog-type-alias-reference.oadcatalog.json",
+    "violates": "Inside a catalog, type references name only local types.",
+    "pointer": "/contracts/reader/interface/operations/read/output"
+  },
+  {
+    "file": "catalog-type-schema-alias-ref.oadcatalog.json",
+    "violates": "Inside a catalog, $ref is #/types/Name only.",
+    "pointer": "/types/Thing/properties/owner/$ref"
+  },
+  {
+    "file": "type-format-unsupported.oadcatalog.json",
+    "violates": "format is limited to date, date-time, duration and uri.",
+    "pointer": "/types/Thing/format"
+  },
+  {
+    "file": "schema-key-not-uri.oadcatalog.json",
+    "violates": "$schema holds an absolute URI.",
+    "pointer": "/$schema"
+  },
+  {
+    "file": "output-with-bindable.oadcatalog.json",
+    "violates": "outputs is a plain field map; bindable belongs to props.",
+    "pointer": "/contracts/label/interface/outputs/valid/bindable"
+  },
+  {
+    "file": "output-with-remote.oadcatalog.json",
+    "violates": "outputs is a plain field map; remote belongs to props.",
+    "pointer": "/contracts/label/interface/outputs/src/remote"
+  },
+  {
+    "file": "prop-remote-not-boolean.oadcatalog.json",
+    "violates": "remote is a boolean.",
+    "pointer": "/contracts/label/interface/props/label/remote"
+  },
+  {
+    "file": "slot-required-not-boolean.oadcatalog.json",
+    "violates": "Slot required is a boolean.",
+    "pointer": "/contracts/label/interface/slots/item/required"
+  },
+  {
+    "file": "accessibility-missing-role.oadcatalog.json",
+    "violates": "accessibility requires role.",
+    "pointer": "/contracts/label/accessibility"
+  },
+  {
+    "file": "alternate-roles-empty.oadcatalog.json",
+    "violates": "alternateRoles, when present, is a non-empty list of role names.",
+    "pointer": "/contracts/label/accessibility/alternateRoles"
+  },
+  {
+    "file": "alternate-roles-invalid-role.oadcatalog.json",
+    "violates": "alternateRoles holds WAI-ARIA role names.",
+    "pointer": "/contracts/label/accessibility/alternateRoles/0"
+  },
+  {
+    "file": "deprecated-unknown-field.oadcatalog.json",
+    "violates": "deprecated has version, replacement and note only.",
+    "pointer": "/contracts/label/deprecated/reason"
+  },
+  {
+    "file": "operation-interactive-not-boolean.oadcatalog.json",
+    "violates": "interactive is a boolean.",
+    "pointer": "/contracts/reader/interface/operations/read/interactive"
+  },
+  {
+    "file": "egress-without-origin-config.oadcatalog.json",
+    "violates": "A capability with the egress trait names its origin in a config field called origin.",
+    "pointer": "/contracts/reader/interface"
+  },
+  {
+    "file": "egress-config-without-origin.oadcatalog.json",
+    "violates": "A capability with the egress trait has a config field called origin.",
+    "pointer": "/contracts/reader/interface/config"
+  },
+  {
+    "file": "scope-name-reserved-segment.oadcatalog.json",
+    "violates": "Scope names are names joined by dots, so in is not a segment.",
+    "pointer": "/contracts/reader/interface/scopes/things.in"
+  },
+  {
+    "file": "provenance-missing-source.oadcatalog.json",
+    "violates": "provenance requires source.",
+    "pointer": "/contracts/reader/distribution/provenance"
   }
 ]

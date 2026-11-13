@@ -1,10 +1,12 @@
 {
+  "$schema": "https://openappdefinition.org/schema/0.1/catalog.schema.json",
   "oadCatalog": "0.1",
   "id": "com.example.basic-controls",
   "version": "0.1.0",
   "meta": {
     "name": "Basic controls",
-    "description": "A catalog that holds only control contracts."
+    "description": "A catalog that holds only control contracts.",
+    "homepage": "https://example.com/basic-controls"
   },
   "contracts": {
     "progress": {
@@ -101,7 +103,7 @@
         "voice": { "support": "none" }
       },
       "accessibility": { "role": "group", "labelProp": "label" },
-      "deprecated": { "version": "0.1.0", "replacement": "list" }
+      "deprecated": { "version": "0.1.0", "replacement": "list", "note": "Use list with a layout variant instead." }
     }
   }
 }

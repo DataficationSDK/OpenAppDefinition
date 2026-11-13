@@ -1,0 +1,39 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.invalid-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid catalog",
+    "description": "Violates exactly one schema rule."
+  },
+  "contracts": {
+    "reader": {
+      "kind": "capability",
+      "intent": "Read something.",
+      "interface": {
+        "operations": {
+          "read": {
+            "description": "Read it.",
+            "output": "string",
+            "scope": "things.read",
+            "effect": "read"
+          }
+        },
+        "scopes": {
+          "things.read": {
+            "description": "Read things.",
+            "sensitivity": "low"
+          }
+        },
+        "traits": [
+          "egress"
+        ],
+        "config": {
+          "host": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

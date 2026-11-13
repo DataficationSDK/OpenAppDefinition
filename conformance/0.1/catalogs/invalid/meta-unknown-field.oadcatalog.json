@@ -5,7 +5,9 @@
   "meta": {
     "name": "Invalid catalog",
     "description": "Violates exactly one schema rule.",
-    "homepage": "https://example.com"
+    "tags": [
+      "ui"
+    ]
   },
   "contracts": {
     "label": {

@@ -1,10 +1,11 @@
 {
+  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
   "oad": "0.1",
   "id": "com.example.trip-savings",
   "version": "1.4.0-beta.2+build.7",
   "meta": {
     "name": "Trip Savings",
-    "description": "Tracks progress toward a savings goal. Exercises every meta field, roles, uses, and an explicitly empty top level.",
+    "description": "Tracks progress toward a savings goal. Exercises $schema, every meta field, roles, uses, and an explicitly empty top level.",
     "authors": ["Example Studio", "A. Contributor"],
     "license": "Apache-2.0 OR MIT",
     "tags": ["finance", "savings", "travel"],
@@ -27,7 +28,7 @@
   "types": {},
   "roles": {
     "owner": { "description": "Can change the goal." },
-    "viewer": {}
+    "viewer": { "description": "Can see progress but not change it." }
   },
   "capabilities": {},
   "grants": {},

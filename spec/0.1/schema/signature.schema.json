@@ -4,8 +4,17 @@
   "title": "OAD 0.1 signature sidecar",
   "description": "A signature sidecar (<name>.sig.json) beside a definition, catalog or design system: detached signatures over the document's digest.",
   "type": "object",
-  "required": ["digest", "signatures"],
+  "required": ["oadSignature", "digest", "signatures"],
   "properties": {
+    "$schema": {
+      "description": "Optional URI of a JSON Schema for this document, for editors. Hosts ignore it.",
+      "$ref": "common.schema.json#/$defs/uri"
+    },
+    "oadSignature": {
+      "description": "Spec version the sidecar targets, MAJOR.MINOR. This schema validates version 0.1.",
+      "$ref": "common.schema.json#/$defs/specVersion",
+      "const": "0.1"
+    },
     "digest": {
       "description": "Digest of the signed document's canonical JSON form.",
       "$ref": "common.schema.json#/$defs/digest"
@@ -34,7 +43,7 @@
           "const": "ed25519"
         },
         "value": {
-          "description": "The 64-byte Ed25519 signature, encoded as unpadded base64url.",
+          "description": "The 64-byte Ed25519 signature over the UTF-8 bytes of the digest string, encoded as unpadded base64url.",
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{86}$"
         },

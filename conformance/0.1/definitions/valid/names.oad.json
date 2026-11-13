@@ -1,0 +1,48 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
+  "oad": "0.1",
+  "id": "com.example.names",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Names",
+    "description": "Names that begin with a reserved word but are not one (inner, nullable, trueCount, inbox), and local names that are not expression roots."
+  },
+  "state": {
+    "inner": { "type": "integer", "initial": 0 },
+    "nullable": { "type": "string?" },
+    "trueCount": { "type": "integer", "initial": 0 },
+    "inbox": { "type": "string[]", "initial": [] }
+  },
+  "actions": {
+    "falsePositive": {
+      "description": "Count messages that look urgent.",
+      "input": { "inValue": { "type": "string" }, "nullOk": { "type": "boolean", "default": true } },
+      "steps": [
+        {
+          "each": "state.inbox",
+          "as": "message",
+          "do": [
+            { "if": "message.contains('!')", "then": [ { "set": "state.trueCount", "to": "=state.trueCount + 1" } ] }
+          ]
+        },
+        { "set": "state.inner", "to": "=size(state.inbox)" },
+        { "run": "noop", "as": "items" }
+      ]
+    },
+    "noop": {
+      "description": "Do nothing.",
+      "internal": true,
+      "steps": []
+    }
+  },
+  "flows": {
+    "inFlow": {
+      "description": "A flow whose state names start with reserved words.",
+      "initial": "inProgress",
+      "states": {
+        "inProgress": { "on": { "nullify": { "to": "trueEnd" } } },
+        "trueEnd": { "final": true }
+      }
+    }
+  }
+}

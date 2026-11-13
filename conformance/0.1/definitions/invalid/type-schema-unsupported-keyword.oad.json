@@ -9,7 +9,7 @@
   "types": {
     "Shape": {
       "type": "object",
-      "oneOf": [
+      "anyOf": [
         {
           "required": [
             "radius"

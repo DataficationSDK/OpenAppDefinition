@@ -7,7 +7,7 @@
     "description": "Violates exactly one schema rule.",
     "derivedFrom": {
       "id": "com.example.original",
-      "version": "1.0.0"
+      "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
     }
   }
 }

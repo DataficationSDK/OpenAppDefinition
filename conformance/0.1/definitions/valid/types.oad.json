@@ -4,7 +4,8 @@
   "version": "1.0.0",
   "meta": {
     "name": "Typed records",
-    "description": "Named types that reference each other with $ref, and every form of type reference."
+    "description": "Named types that reference each other with $ref, oneOf alternatives, the allowed formats, and every form of local type reference.",
+    "derivedFrom": { "id": "com.example.invoices", "version": "0.4.0" }
   },
   "types": {
     "Money": {
@@ -19,11 +20,29 @@
       "additionalProperties": false
     },
     "Tag": { "type": "string", "enum": ["urgent", "later", "someday"] },
+    "Payment": {
+      "description": "A card or bank payment, told apart by method.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["method", "last4"],
+          "properties": { "method": { "const": "card" }, "last4": { "type": "string", "pattern": "^[0-9]{4}$" } }
+        },
+        {
+          "type": "object",
+          "required": ["method", "iban"],
+          "properties": { "method": { "const": "bank" }, "iban": { "type": "string" } }
+        },
+        { "$ref": "#/types/Money" }
+      ]
+    },
     "Invoice": {
       "type": "object",
       "required": ["id", "total"],
       "properties": {
-        "id": { "type": "string", "format": "uuid" },
+        "id": { "type": "string" },
+        "link": { "type": "string", "format": "uri" },
+        "issued": { "type": "string", "format": "date" },
         "kind": { "const": "invoice" },
         "total": { "$ref": "#/types/Money" },
         "lines": {
@@ -51,6 +70,8 @@
     "openFor": { "type": "duration", "initial": "PT0S" },
     "flags": { "type": "boolean[]", "initial": [] },
     "anything": { "type": "any" },
+    "lastPayment": { "type": "Payment?" },
+    "window": { "type": { "type": "string", "format": "duration" }, "initial": "P1D" },
     "inline": {
       "type": { "type": "object", "properties": { "x": { "type": "number" }, "y": { "type": "number" } }, "required": ["x", "y"] },
       "initial": { "x": 0, "y": 0 }

@@ -70,10 +70,13 @@ export function wrap(text: string): { kind: DocumentKind; doc: unknown; anchor: 
     if ('oad' in value) return { kind: 'definition', doc: value, anchor: '' };
     if ('oadCatalog' in value) return { kind: 'catalog', doc: value, anchor: '' };
     if ('oadDesign' in value) return { kind: 'design', doc: value, anchor: '' };
-    if ('kind' in value) return { kind: 'catalog', doc: minimalCatalog(value), anchor: '/contracts/example' };
+    // A field map may itself have a field named kind, so test for it first.
     if (isFieldMap(value)) {
       const doc = { ...minimalDefinition(), actions: { example: { description: 'Example action.', input: value, steps: [] } } };
       return { kind: 'definition', doc, anchor: '/actions/example/input' };
+    }
+    if (value['kind'] === 'control' || value['kind'] === 'capability') {
+      return { kind: 'catalog', doc: minimalCatalog(value), anchor: '/contracts/example' };
     }
     throw new Error('Unrecognized example shape');
   }
@@ -103,30 +106,45 @@ export function wrap(text: string): { kind: DocumentKind; doc: unknown; anchor: 
 
 /**
  * Examples that cannot validate under a faithful schema. Each is a defect in
- * the specification text, listed with the pointer of the offending value in
- * the wrapped document. When the text is fixed, the matching entry here must
- * be removed, and this test fails until it is.
+ * the specification text, identified by a marker string in the example, and
+ * listed with the pointer of the offending value in the wrapped document. When
+ * the text is fixed, the entry here must be removed, and this test fails until
+ * it is.
  */
-const knownDefects: Record<string, { pointer: string; reason: string }> = {
-  'core.md#2': {
-    pointer: '/actions/example/input/amount/required',
-    reason: 'The field map example sets required: true together with a default, but a field with a default is not required.',
+const knownDefects: { file: string; marker: string; pointer: string; reason: string }[] = [
+  {
+    file: 'contracts.md',
+    marker: '"oadDesign"',
+    pointer: '/tokens/color',
+    reason:
+      'The design system example defines only accent, surface and text, but section 6 requires every design system to define ' +
+      'surface, text, textMuted, outline, accent, onAccent, neutral, info, success, warning, danger and category1 to category8.',
   },
-  'core.md#3': {
-    pointer: '/uses/definitions/budgetApp/digest',
-    reason: 'The digest placeholder "sha256-..." is not a valid digest.',
-  },
-};
+];
 
 const examples = [...extractJsonBlocks('core.md'), ...extractJsonBlocks('contracts.md')];
 
+function defectFor(example: Example): (typeof knownDefects)[number] | undefined {
+  return knownDefects.find((d) => d.file === example.file && example.text.includes(d.marker));
+}
+
+function find(file: string, marker: string): Example {
+  const found = examples.filter((e) => e.file === file && e.text.includes(marker));
+  assert.equal(found.length, 1, `expected exactly one ${file} example containing ${marker}`);
+  return found[0]!;
+}
+
 test('the specification contains JSON examples', () => {
-  assert.ok(examples.length >= 15, `found only ${examples.length} examples`);
+  assert.ok(examples.length >= 20, `found only ${examples.length} examples`);
+});
+
+test('every known defect matches exactly one example', () => {
+  for (const defect of knownDefects) find(defect.file, defect.marker);
 });
 
 for (const example of examples) {
   const key = `${example.file}#${example.index}`;
-  const defect = knownDefects[key];
+  const defect = defectFor(example);
   test(`${key} (line ${example.line}) ${defect ? 'is a known defect' : 'validates'}`, () => {
     const { kind, doc } = wrap(example.text);
     const { valid, issues } = validateDocument(kind, doc);
@@ -141,6 +159,37 @@ for (const example of examples) {
     }
   });
 }
+
+test('the revised examples are present and exercise the new constructs', () => {
+  const fieldMap = wrap(find('core.md', '"Deposit or withdrawal"').text);
+  assert.equal(fieldMap.kind, 'definition');
+  assert.deepEqual(Object.keys((fieldMap.doc as { actions: { example: { input: object } } }).actions.example.input), ['amount', 'memo', 'kind']);
+
+  const roles = wrap(find('core.md', 'Approves purchase requests').text);
+  assert.deepEqual(validateDocument(roles.kind, roles.doc), { valid: true, issues: [] });
+  assert.equal(validateDocument(roles.kind, { ...(roles.doc as object), roles: { manager: {} } }).valid, false, 'roles require a description');
+
+  const grants = wrap(find('core.md', '"readTickets"').text);
+  assert.deepEqual(validateDocument(grants.kind, grants.doc), { valid: true, issues: [] });
+
+  const visual = wrap(find('core.md', 'core:badge').text);
+  assert.deepEqual(validateDocument(visual.kind, visual.doc), { valid: true, issues: [] });
+  const children = (visual.doc as { surfaces: { visual: { views: { home: { body: { children: Record<string, unknown>[] } } } } } })
+    .surfaces.visual.views.home.body.children;
+  assert.ok(children.some((c) => c['control'] === 'core:list' && !('each' in c)), 'the list is fed by a prop, not by each');
+  assert.ok(children.some((c) => c['control'] === 'core:badge' && 'each' in c), 'the badge repeats with each');
+
+  const outputs = wrap(find('contracts.md', '"outputs"').text);
+  assert.deepEqual(validateDocument(outputs.kind, outputs.doc), { valid: true, issues: [] });
+
+  // The design example is a known defect only because of the required colors; with them filled in it validates, modes included.
+  const design = wrap(find('contracts.md', '"modes"').text).doc as { tokens: { color: Record<string, string> }; modes: object };
+  assert.ok(design.modes);
+  const required = ['surface', 'text', 'textMuted', 'outline', 'accent', 'onAccent', 'neutral', 'info', 'success', 'warning', 'danger'];
+  for (let i = 1; i <= 8; i++) required.push(`category${i}`);
+  for (const name of required) design.tokens.color[name] ??= '#808080';
+  assert.deepEqual(validateDocument('design', design), { valid: true, issues: [] });
+});
 
 function format(issues: SchemaIssue[]): string {
   return issues.map((i) => `  ${i.pointer || '/'}: ${i.message} [${i.keyword}]`).join('\n');

@@ -74,7 +74,7 @@
             "children": [
               { "control": "core:text", "props": { "value": "=`Left in budget: ${state.budgetLeft}`" } },
               { "part": "budget", "view": "summary" },
-              { "part": "packing", "view": "checklist" }
+              { "part": "packing", "view": "checklist", "id": "packing", "when": "state.budgetLeft <= 0" }
             ]
           }
         }

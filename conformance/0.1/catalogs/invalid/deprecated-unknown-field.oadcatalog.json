@@ -1,0 +1,39 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.invalid-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid catalog",
+    "description": "Violates exactly one schema rule."
+  },
+  "contracts": {
+    "label": {
+      "kind": "control",
+      "intent": "Show a value.",
+      "interface": {
+        "props": {
+          "label": {
+            "type": "string"
+          }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "none"
+        }
+      },
+      "accessibility": {
+        "role": "status",
+        "labelProp": "label"
+      },
+      "deprecated": {
+        "version": "1.0.0",
+        "reason": "Superseded."
+      }
+    }
+  }
+}

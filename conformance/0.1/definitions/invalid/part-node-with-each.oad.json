@@ -1,0 +1,33 @@
+{
+  "oad": "0.1",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.1.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "part": "budget",
+            "view": "summary",
+            "each": {
+              "in": "state.items"
+            }
+          }
+        }
+      }
+    }
+  }
+}
