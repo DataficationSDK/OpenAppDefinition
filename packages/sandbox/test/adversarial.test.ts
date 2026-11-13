@@ -181,10 +181,12 @@ describe('resource exhaustion', () => {
   });
 
   it('stops deep nesting in the parser and in JSON', async () => {
-    await assertLimit(fn('() => eval("(".repeat(1e5) + "1" + ")".repeat(1e5))'), /stack/);
-    await assertLimit(fn('() => JSON.parse("[".repeat(1e5) + "]".repeat(1e5))'), /stack/);
-    await assertLimit(fn('() => { let a = []; for (let i = 0; i < 1e5; i++) a = [a]; return a; }'), /stack/);
-    await assertLimit(fn('() => { let a = []; for (let i = 0; i < 1e5; i++) a = [a]; return JSON.stringify(a).length; }'), /stack/);
+    // A generous time limit, so that the stack is the limit that trips on a slow host too.
+    const roomy = 1000;
+    await assertLimit(fn('() => eval("(".repeat(1e5) + "1" + ")".repeat(1e5))'), /stack/, roomy);
+    await assertLimit(fn('() => JSON.parse("[".repeat(1e5) + "]".repeat(1e5))'), /stack/, roomy);
+    await assertLimit(fn('() => { let a = []; for (let i = 0; i < 1e5; i++) a = [a]; return a; }'), /stack/, roomy);
+    await assertLimit(fn('() => { let a = []; for (let i = 0; i < 1e5; i++) a = [a]; return JSON.stringify(a).length; }'), /stack/, roomy);
   });
 
   it('stops module code at evaluation time', async () => {
