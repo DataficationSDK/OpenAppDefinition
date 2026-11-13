@@ -1,0 +1,701 @@
+/**
+ * Model types for every OAD 0.1 document kind. They describe documents that
+ * have passed schema validation; code that accepts unvalidated input takes
+ * `unknown` and narrows it.
+ */
+
+/** A JSON value. */
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** A dynamic value: any JSON value in which strings starting with `=` are expressions. */
+export type DynamicValue = unknown;
+
+/** An expression, written without a leading `=`. */
+export type Expression = string;
+
+/** A path: dotted names naming a writable location, such as `state.form.amount`. */
+export type Path = string;
+
+/** An ISO 8601 duration. */
+export type IsoDuration = string;
+
+// Types
+
+export type JsonTypeName = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
+
+/** A restricted JSON Schema object (core section 3.3). */
+export interface TypeSchema {
+  type?: JsonTypeName | JsonTypeName[];
+  properties?: Record<string, TypeSchema>;
+  required?: string[];
+  additionalProperties?: boolean | TypeSchema;
+  items?: TypeSchema;
+  enum?: unknown[];
+  const?: unknown;
+  oneOf?: TypeSchema[];
+  format?: 'date' | 'date-time' | 'duration' | 'uri' | string;
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  default?: unknown;
+  description?: string;
+  title?: string;
+  $ref?: string;
+}
+
+/** A type reference: a shorthand string or a restricted JSON Schema object. */
+export type TypeRef = string | TypeSchema;
+
+export interface Field {
+  type: TypeRef;
+  description?: string;
+  required?: boolean;
+  default?: unknown;
+}
+
+export type FieldMap = Record<string, Field>;
+
+// Definition
+
+export interface VersionedReference {
+  id: string;
+  version: string;
+}
+
+export interface DefinitionUse extends VersionedReference {
+  digest?: string;
+  source?: string;
+}
+
+export interface Uses {
+  catalogs?: Record<string, VersionedReference>;
+  definitions?: Record<string, DefinitionUse>;
+  design?: VersionedReference | null;
+}
+
+export interface DerivedFrom {
+  id: string;
+  version: string;
+  digest?: string;
+}
+
+export interface DefinitionMeta {
+  name: string;
+  description: string;
+  authors?: string[];
+  license?: string;
+  tags?: string[];
+  icon?: string;
+  homepage?: string;
+  derivedFrom?: DerivedFrom;
+}
+
+export interface Role {
+  description?: string;
+}
+
+export interface CapabilityUse {
+  contract: string;
+  description: string;
+  config?: DynamicValue;
+  required?: boolean;
+  prefer?: string[];
+}
+
+export interface Rate {
+  count: number;
+  per: IsoDuration;
+}
+
+export interface CapabilityGrant {
+  capability: string;
+  scopes: string[];
+  reason: string;
+  where?: Expression;
+  rate?: Rate;
+  duration?: IsoDuration;
+  required?: boolean;
+}
+
+export interface CodeGrant {
+  code: string;
+  reason: string;
+  rate?: Rate;
+  duration?: IsoDuration;
+  required?: boolean;
+}
+
+export type Grant = CapabilityGrant | CodeGrant;
+
+export interface StateCommon {
+  type: TypeRef;
+  description?: string;
+  sensitive?: boolean;
+}
+
+export interface StoredState extends StateCommon {
+  initial?: DynamicValue;
+  scope?: 'session' | 'device' | 'user' | 'shared';
+  conflict?: 'lastWrite' | 'merge' | 'reject';
+  key?: string;
+}
+
+export interface DerivedState extends StateCommon {
+  derive: Expression;
+}
+
+export interface Refresh {
+  every?: IsoDuration;
+  on?: string[];
+}
+
+export interface StateSource {
+  call: string;
+  with?: DynamicValue;
+  refresh?: Refresh;
+}
+
+export interface SourcedState extends StateCommon {
+  source: StateSource;
+}
+
+export type StateEntry = StoredState | DerivedState | SourcedState;
+
+// Steps
+
+export interface SetStep { set: Path; to: DynamicValue }
+export interface AppendStep { append: Path; value: DynamicValue }
+export interface RemoveStep { remove: Path; where: Expression }
+export interface PatchStep { patch: Path; where?: Expression; with: DynamicValue }
+export interface CallStep { call: string; with?: DynamicValue; as?: string; onError?: Step[] }
+export interface RunStep { run: string; with?: DynamicValue; as?: string; onError?: Step[] }
+export interface CodeStep { code: string; with?: DynamicValue; as?: string; onError?: Step[] }
+export interface SendStep { send: string; to: string; key?: DynamicValue; with?: DynamicValue }
+export interface EmitStep { emit: string; with?: DynamicValue }
+export interface IfStep { if: Expression; then: Step[]; else?: Step[] }
+export interface EachStep { each: Expression; as?: string; do: Step[] }
+export interface ReturnStep { return: DynamicValue }
+export interface FailStep { fail: string; message: DynamicValue }
+/** Only in visual event handlers. */
+export interface NavigateStep { navigate: string; with?: DynamicValue }
+
+export type Step =
+  | SetStep
+  | AppendStep
+  | RemoveStep
+  | PatchStep
+  | CallStep
+  | RunStep
+  | CodeStep
+  | SendStep
+  | EmitStep
+  | IfStep
+  | EachStep
+  | ReturnStep
+  | FailStep
+  | NavigateStep;
+
+export type StepKind =
+  | 'set'
+  | 'append'
+  | 'remove'
+  | 'patch'
+  | 'call'
+  | 'run'
+  | 'code'
+  | 'send'
+  | 'emit'
+  | 'if'
+  | 'each'
+  | 'return'
+  | 'fail'
+  | 'navigate';
+
+export const STEP_KINDS: readonly StepKind[] = [
+  'set',
+  'append',
+  'remove',
+  'patch',
+  'call',
+  'run',
+  'code',
+  'send',
+  'emit',
+  'if',
+  'each',
+  'return',
+  'fail',
+  'navigate',
+];
+
+export interface Action {
+  description: string;
+  input?: FieldMap;
+  output?: TypeRef;
+  allow?: Expression;
+  confirm?: boolean;
+  internal?: boolean;
+  steps: Step[];
+}
+
+// Rules
+
+export interface BecomesTrigger { becomes: Expression; initial?: boolean }
+export interface ChangesTrigger { changes: Path }
+export interface EventTrigger { event: string }
+export interface EveryTrigger { every: IsoDuration }
+export interface LifecycleTrigger { lifecycle: 'install' | 'open' | 'close' }
+export type Trigger = BecomesTrigger | ChangesTrigger | EventTrigger | EveryTrigger | LifecycleTrigger;
+export type TriggerKind = 'becomes' | 'changes' | 'event' | 'every' | 'lifecycle';
+
+export interface Rule {
+  description: string;
+  when: Trigger;
+  if?: Expression;
+  do: Step[];
+}
+
+// Flows
+
+export interface FlowOver {
+  collection: Path;
+  key: string;
+  field: string;
+}
+
+export interface Transition {
+  to: string;
+  if?: Expression;
+  allow?: Expression;
+  do?: Step[];
+}
+
+export interface FlowState {
+  description?: string;
+  on?: Record<string, Transition | Transition[]>;
+  after?: Record<IsoDuration, Transition>;
+  enter?: Step[];
+  exit?: Step[];
+  final?: boolean;
+}
+
+export interface Flow {
+  description: string;
+  over?: FlowOver;
+  initial: string;
+  states: Record<string, FlowState>;
+}
+
+// Code
+
+export interface CodeLimits {
+  timeMs?: number;
+  memoryMb?: number;
+}
+
+export interface CodeModuleCommon {
+  description: string;
+  runtime: 'js';
+  input?: FieldMap;
+  output?: TypeRef;
+  limits?: CodeLimits;
+}
+
+export interface InlineCodeModule extends CodeModuleCommon {
+  source: string;
+}
+
+export interface ExternalCodeModule extends CodeModuleCommon {
+  module: { uri: string; digest: string };
+}
+
+export type CodeModule = InlineCodeModule | ExternalCodeModule;
+
+// Parts and exports
+
+export interface GrantAttenuation {
+  where?: Expression;
+  rate?: Rate;
+  duration?: IsoDuration;
+  scopes?: string[];
+}
+
+export interface Part {
+  definition: string;
+  with?: Record<string, DynamicValue>;
+  capabilities?: Record<string, string>;
+  grants?: Record<string, false | GrantAttenuation>;
+}
+
+export interface Exports {
+  inputs?: Record<string, Path>;
+  state?: string[];
+  actions?: string[];
+  events?: string[];
+  views?: string[];
+}
+
+// Surfaces
+
+export interface IncludeOrExclude {
+  include?: string[];
+  exclude?: string[];
+}
+
+export interface AgentSurface {
+  instructions?: string;
+  tools?: IncludeOrExclude & { describe?: Record<string, string> };
+  resources?: IncludeOrExclude;
+  events?: { include?: string[] };
+}
+
+export interface NodeEach {
+  in: Expression;
+  as?: string;
+  key?: Expression;
+}
+
+export type Handler = Step | Step[];
+
+export interface ControlNode {
+  control: string;
+  id?: string;
+  props?: Record<string, DynamicValue>;
+  bind?: Record<string, Path>;
+  on?: Record<string, Handler>;
+  children?: ViewNode[];
+  slots?: Record<string, ViewNode>;
+  when?: Expression;
+  each?: NodeEach;
+  fallback?: ViewNode;
+}
+
+export interface PartNode {
+  part: string;
+  view: string;
+  id?: string;
+  when?: Expression;
+}
+
+export type ViewNode = ControlNode | PartNode;
+
+export interface View {
+  title?: DynamicValue;
+  input?: FieldMap;
+  body: ViewNode;
+}
+
+export interface VisualSurface {
+  start: string;
+  views: Record<string, View>;
+}
+
+export interface VoiceIntent {
+  action: string;
+  examples: string[];
+  reply?: DynamicValue;
+}
+
+export interface VoiceSurface {
+  greeting?: DynamicValue;
+  intents?: Record<string, VoiceIntent>;
+}
+
+export interface Surfaces {
+  agent?: AgentSurface;
+  visual?: VisualSurface;
+  voice?: VoiceSurface;
+}
+
+export interface Definition {
+  $schema?: string;
+  oad: string;
+  id: string;
+  version: string;
+  meta: DefinitionMeta;
+  uses?: Uses;
+  types?: Record<string, TypeSchema>;
+  roles?: Record<string, Role>;
+  capabilities?: Record<string, CapabilityUse>;
+  grants?: Record<string, Grant>;
+  state?: Record<string, StateEntry>;
+  actions?: Record<string, Action>;
+  rules?: Record<string, Rule>;
+  flows?: Record<string, Flow>;
+  code?: Record<string, CodeModule>;
+  parts?: Record<string, Part>;
+  exports?: Exports;
+  surfaces?: Surfaces;
+  extensions?: Record<string, Record<string, unknown>>;
+}
+
+// Catalogs and contracts
+
+export interface CatalogMeta {
+  name: string;
+  description: string;
+  publisher?: string;
+  license?: string;
+  homepage?: string;
+}
+
+export interface Deprecation {
+  version: string;
+  replacement?: string;
+  note?: string;
+}
+
+export interface Implementation {
+  adapter: string;
+  module: string;
+  digest: string;
+}
+
+export interface Requirement {
+  contract: string;
+  scopes: string[];
+}
+
+export interface Distribution {
+  license: string;
+  pricing?: { model: 'free' | 'paid' | 'metered'; terms?: string };
+  provenance?: { source: string; build?: string };
+}
+
+export interface ConformanceResult {
+  suite: string;
+  version: string;
+  result: 'pass' | 'partial';
+  report?: string;
+}
+
+export interface SurfaceSupport {
+  support: 'full' | 'degraded' | 'none';
+  note?: string;
+  degradeTo?: string;
+}
+
+export interface Accessibility {
+  role: string;
+  alternateRoles?: string[];
+  labelProp?: string;
+  keyboard?: { key: string; does: string }[];
+}
+
+export interface PropField extends Field {
+  bindable?: boolean;
+  remote?: boolean;
+}
+
+export interface ControlEvent {
+  description: string;
+  payload?: FieldMap;
+}
+
+export interface Slot {
+  description: string;
+  scope?: Record<string, TypeRef>;
+  required?: boolean;
+}
+
+export interface ControlInterface {
+  props?: Record<string, PropField>;
+  outputs?: FieldMap;
+  events?: Record<string, ControlEvent>;
+  slots?: Record<string, Slot>;
+  children?: 'none' | 'one' | 'many';
+}
+
+export interface Operation {
+  description: string;
+  input?: FieldMap;
+  output?: TypeRef;
+  scope: string;
+  effect: 'read' | 'write' | 'external';
+  interactive?: boolean;
+}
+
+export interface CapabilityEvent {
+  description: string;
+  payload?: FieldMap;
+  scope: string;
+}
+
+export interface ScopeDeclaration {
+  description: string;
+  sensitivity: 'low' | 'medium' | 'high';
+}
+
+export type Trait = 'background' | 'offline' | 'multiUser' | 'egress';
+
+export interface CapabilityInterface {
+  config?: FieldMap;
+  operations?: Record<string, Operation>;
+  events?: Record<string, CapabilityEvent>;
+  scopes?: Record<string, ScopeDeclaration>;
+  traits?: Trait[];
+}
+
+export interface ContractCommon {
+  intent: string;
+  since?: string;
+  deprecated?: Deprecation;
+  implementations?: Implementation[];
+  requires?: Requirement[];
+  distribution?: Distribution;
+  conformance?: ConformanceResult[];
+}
+
+export interface ControlContract extends ContractCommon {
+  kind: 'control';
+  interface: ControlInterface;
+  surfaces: { visual: SurfaceSupport; voice: SurfaceSupport };
+  accessibility: Accessibility;
+}
+
+export interface CapabilityContract extends ContractCommon {
+  kind: 'capability';
+  interface: CapabilityInterface;
+}
+
+export type Contract = ControlContract | CapabilityContract;
+
+export interface Catalog {
+  $schema?: string;
+  oadCatalog: string;
+  id: string;
+  version: string;
+  meta: CatalogMeta;
+  types?: Record<string, TypeSchema>;
+  contracts: Record<string, Contract>;
+}
+
+// Design systems
+
+export interface TypeStyle {
+  family: string;
+  size: number;
+  weight: number;
+  lineHeight?: number;
+}
+
+export interface Tokens {
+  color?: Record<string, string>;
+  space?: Record<string, number>;
+  type?: Record<string, TypeStyle>;
+  radius?: Record<string, number>;
+  motion?: Record<string, number>;
+}
+
+export interface Design {
+  $schema?: string;
+  oadDesign: string;
+  id: string;
+  version: string;
+  meta: { name: string; description: string; publisher?: string; license?: string };
+  tokens?: Tokens;
+  modes?: Record<string, Tokens>;
+  variants?: Record<string, Record<string, Record<string, unknown>>>;
+  catalogs?: VersionedReference[];
+  agent?: { toolNaming?: string; errorStyle?: string };
+}
+
+// Signatures
+
+export interface SignatureEntry {
+  keyId: string;
+  algorithm: 'ed25519';
+  value: string;
+  signedAt: string;
+  signer: string;
+}
+
+export interface Signature {
+  oadSignature: string;
+  digest: string;
+  signatures: SignatureEntry[];
+}
+
+// Type guards
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function has(value: unknown, key: string): boolean {
+  return isObject(value) && Object.hasOwn(value, key);
+}
+
+export function isDerivedState(entry: unknown): entry is DerivedState {
+  return has(entry, 'derive');
+}
+
+export function isSourcedState(entry: unknown): entry is SourcedState {
+  return has(entry, 'source');
+}
+
+export function isStoredState(entry: unknown): entry is StoredState {
+  return isObject(entry) && !has(entry, 'derive') && !has(entry, 'source');
+}
+
+export type StateKind = 'stored' | 'derived' | 'sourced';
+
+export function stateKind(entry: unknown): StateKind {
+  if (isDerivedState(entry)) return 'derived';
+  if (isSourcedState(entry)) return 'sourced';
+  return 'stored';
+}
+
+/** The kind key of a step, or undefined when the value has none. */
+export function stepKind(step: unknown): StepKind | undefined {
+  if (!isObject(step)) return undefined;
+  for (const kind of STEP_KINDS) if (Object.hasOwn(step, kind)) return kind;
+  return undefined;
+}
+
+export function isSetStep(step: unknown): step is SetStep { return stepKind(step) === 'set'; }
+export function isAppendStep(step: unknown): step is AppendStep { return stepKind(step) === 'append'; }
+export function isRemoveStep(step: unknown): step is RemoveStep { return stepKind(step) === 'remove'; }
+export function isPatchStep(step: unknown): step is PatchStep { return stepKind(step) === 'patch'; }
+export function isCallStep(step: unknown): step is CallStep { return stepKind(step) === 'call'; }
+export function isRunStep(step: unknown): step is RunStep { return stepKind(step) === 'run'; }
+export function isCodeStep(step: unknown): step is CodeStep { return stepKind(step) === 'code'; }
+export function isSendStep(step: unknown): step is SendStep { return stepKind(step) === 'send'; }
+export function isEmitStep(step: unknown): step is EmitStep { return stepKind(step) === 'emit'; }
+export function isIfStep(step: unknown): step is IfStep { return stepKind(step) === 'if'; }
+export function isEachStep(step: unknown): step is EachStep { return stepKind(step) === 'each'; }
+export function isReturnStep(step: unknown): step is ReturnStep { return stepKind(step) === 'return'; }
+export function isFailStep(step: unknown): step is FailStep { return stepKind(step) === 'fail'; }
+export function isNavigateStep(step: unknown): step is NavigateStep { return stepKind(step) === 'navigate'; }
+
+const TRIGGER_KINDS: readonly TriggerKind[] = ['becomes', 'changes', 'event', 'every', 'lifecycle'];
+
+export function triggerKind(trigger: unknown): TriggerKind | undefined {
+  if (!isObject(trigger)) return undefined;
+  for (const kind of TRIGGER_KINDS) if (Object.hasOwn(trigger, kind)) return kind;
+  return undefined;
+}
+
+export function isBecomesTrigger(t: unknown): t is BecomesTrigger { return triggerKind(t) === 'becomes'; }
+export function isChangesTrigger(t: unknown): t is ChangesTrigger { return triggerKind(t) === 'changes'; }
+export function isEventTrigger(t: unknown): t is EventTrigger { return triggerKind(t) === 'event'; }
+export function isEveryTrigger(t: unknown): t is EveryTrigger { return triggerKind(t) === 'every'; }
+export function isLifecycleTrigger(t: unknown): t is LifecycleTrigger { return triggerKind(t) === 'lifecycle'; }
+
+export function isControlNode(node: unknown): node is ControlNode { return has(node, 'control'); }
+export function isPartNode(node: unknown): node is PartNode { return has(node, 'part') && !has(node, 'control'); }
+
+export function isCapabilityGrant(grant: unknown): grant is CapabilityGrant { return has(grant, 'capability'); }
+export function isCodeGrant(grant: unknown): grant is CodeGrant { return has(grant, 'code') && !has(grant, 'capability'); }
+
+export function isInlineCodeModule(m: unknown): m is InlineCodeModule { return has(m, 'source'); }
+export function isExternalCodeModule(m: unknown): m is ExternalCodeModule { return has(m, 'module'); }
+
+export function isControlContract(c: unknown): c is ControlContract { return isObject(c) && c['kind'] === 'control'; }
+export function isCapabilityContract(c: unknown): c is CapabilityContract { return isObject(c) && c['kind'] === 'capability'; }
+
+export function isDefinition(doc: unknown): doc is Definition { return has(doc, 'oad'); }
+export function isCatalog(doc: unknown): doc is Catalog { return has(doc, 'oadCatalog'); }
+export function isDesign(doc: unknown): doc is Design { return has(doc, 'oadDesign'); }

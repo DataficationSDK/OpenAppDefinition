@@ -1,0 +1,17 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "The catalog exists, but no version satisfies the range."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^2.0.0"
+      }
+    }
+  }
+}

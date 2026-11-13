@@ -1,0 +1,9 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-minimal",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Minimal",
+    "description": "Only the four required keys, which is semantically clean."
+  }
+}

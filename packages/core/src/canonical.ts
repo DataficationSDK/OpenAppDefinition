@@ -1,0 +1,163 @@
+/**
+ * Canonical JSON (RFC 8785, the JSON Canonicalization Scheme) and content
+ * digests: `sha256-` followed by the unpadded base64url SHA-256 of the UTF-8
+ * bytes of the canonical form.
+ */
+import { formatPointer } from './pointer.ts';
+
+/** Raised by `canonicalize` for a value outside the JSON data model. */
+export class CanonicalizationError extends Error {
+  readonly code = 'canonical.invalid' as const;
+  /** JSON Pointer of the offending value. */
+  pointer: string;
+
+  constructor(message: string, pointer: string) {
+    super(pointer === '' ? message : `${message} (at ${pointer})`);
+    this.name = 'CanonicalizationError';
+    this.pointer = pointer;
+  }
+}
+
+/** Deepest nesting of arrays and objects `canonicalize` accepts. */
+export const MAX_CANONICAL_DEPTH = 1000;
+
+const DIGEST_RE = /^sha256-[A-Za-z0-9_-]{43}$/;
+
+function hasLoneSurrogate(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const d = s.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        i++;
+        continue;
+      }
+      return true;
+    }
+    if (c >= 0xdc00 && c <= 0xdfff) return true;
+  }
+  return false;
+}
+
+function serializeString(s: string, path: (string | number)[]): string {
+  if (hasLoneSurrogate(s)) throw new CanonicalizationError('string contains a lone surrogate', formatPointer(path));
+  // JSON.stringify escapes exactly the characters RFC 8785 requires, in the
+  // required form, once lone surrogates are excluded.
+  return JSON.stringify(s);
+}
+
+function isPlainObject(v: object): boolean {
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function serialize(value: unknown, path: (string | number)[], ancestors: Set<object>): string {
+  switch (typeof value) {
+    case 'string':
+      return serializeString(value, path);
+    case 'number':
+      if (!Number.isFinite(value)) throw new CanonicalizationError('number is not finite', formatPointer(path));
+      // Number::toString, which is what RFC 8785 specifies; -0 becomes "0".
+      return String(value);
+    case 'boolean':
+      return value ? 'true' : 'false';
+    case 'object': {
+      if (value === null) return 'null';
+      if (path.length >= MAX_CANONICAL_DEPTH) {
+        throw new CanonicalizationError(`nesting deeper than ${MAX_CANONICAL_DEPTH}`, formatPointer(path));
+      }
+      if (ancestors.has(value)) throw new CanonicalizationError('value is cyclic', formatPointer(path));
+      ancestors.add(value);
+      try {
+        if (Array.isArray(value)) {
+          const parts: string[] = [];
+          for (let i = 0; i < value.length; i++) {
+            if (!Object.hasOwn(value, i)) throw new CanonicalizationError('array has a hole', formatPointer([...path, i]));
+            path.push(i);
+            parts.push(serialize(value[i], path, ancestors));
+            path.pop();
+          }
+          return `[${parts.join(',')}]`;
+        }
+        if (!isPlainObject(value)) throw new CanonicalizationError('value is not a plain object', formatPointer(path));
+        // Default string sort compares UTF-16 code units, as RFC 8785 requires.
+        const keys = Object.keys(value).sort();
+        const parts: string[] = [];
+        for (const key of keys) {
+          const desc = Object.getOwnPropertyDescriptor(value, key);
+          if (desc === undefined || !('value' in desc)) {
+            throw new CanonicalizationError('object member is an accessor', formatPointer([...path, key]));
+          }
+          path.push(key);
+          const k = serializeString(key, path);
+          parts.push(`${k}:${serialize(desc.value, path, ancestors)}`);
+          path.pop();
+        }
+        return `{${parts.join(',')}}`;
+      } finally {
+        ancestors.delete(value);
+      }
+    }
+    default:
+      throw new CanonicalizationError(`a ${typeof value} is not a JSON value`, formatPointer(path));
+  }
+}
+
+/**
+ * Serializes a JSON value in RFC 8785 canonical form. Throws
+ * `CanonicalizationError` for values outside the JSON data model: undefined,
+ * functions, symbols, bigints, non-finite numbers, strings or keys with lone
+ * surrogates, cycles, array holes, accessors, objects that are not plain, and
+ * nesting deeper than `MAX_CANONICAL_DEPTH`.
+ */
+export function canonicalize(value: unknown): string {
+  return serialize(value, [], new Set());
+}
+
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function base64url(bytes: Uint8Array): string {
+  let out = '';
+  let i = 0;
+  for (; i + 2 < bytes.length; i += 3) {
+    const n = (bytes[i]! << 16) | (bytes[i + 1]! << 8) | bytes[i + 2]!;
+    out += B64URL[(n >> 18) & 63]! + B64URL[(n >> 12) & 63]! + B64URL[(n >> 6) & 63]! + B64URL[n & 63]!;
+  }
+  const rest = bytes.length - i;
+  if (rest === 1) {
+    const n = bytes[i]! << 16;
+    out += B64URL[(n >> 18) & 63]! + B64URL[(n >> 12) & 63]!;
+  } else if (rest === 2) {
+    const n = (bytes[i]! << 16) | (bytes[i + 1]! << 8);
+    out += B64URL[(n >> 18) & 63]! + B64URL[(n >> 12) & 63]! + B64URL[(n >> 6) & 63]!;
+  }
+  return out;
+}
+
+/** The unpadded base64url SHA-256 of `bytes`, using Web Crypto. */
+export async function sha256Base64url(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle === undefined) throw new Error('Web Crypto (globalThis.crypto.subtle) is not available');
+  const hash = await subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
+  return base64url(new Uint8Array(hash));
+}
+
+/**
+ * The digest of a JSON value: `sha256-` and the unpadded base64url SHA-256
+ * of the UTF-8 bytes of its canonical form. Rejects with
+ * `CanonicalizationError` when the value is not JSON.
+ */
+export async function digest(value: unknown): Promise<string> {
+  const text = canonicalize(value);
+  return `sha256-${await sha256Base64url(new TextEncoder().encode(text))}`;
+}
+
+/** True when `expected` is a well-formed digest equal to the digest of `value`. Never rejects. */
+export async function verifyDigest(value: unknown, expected: string): Promise<boolean> {
+  if (typeof expected !== 'string' || !DIGEST_RE.test(expected)) return false;
+  try {
+    return (await digest(value)) === expected;
+  } catch {
+    return false;
+  }
+}

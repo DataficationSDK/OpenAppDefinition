@@ -1,0 +1,23 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A grant request names a code module that is not declared."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "grants": {
+    "run": {
+      "code": "scoreWord",
+      "reason": "Score words."
+    }
+  }
+}

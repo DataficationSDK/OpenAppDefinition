@@ -1,0 +1,20 @@
+[
+  { "name": "add a new member", "doc": { "a": 1 }, "patch": [ { "op": "add", "path": "/b", "value": 2 } ] },
+  { "name": "add over an existing member", "doc": { "a": 1 }, "patch": [ { "op": "add", "path": "/a", "value": 2 } ] },
+  { "name": "add at the end of an array", "doc": { "a": [1] }, "patch": [ { "op": "add", "path": "/a/-", "value": 2 } ] },
+  { "name": "add inside an array", "doc": { "a": [1, 3] }, "patch": [ { "op": "add", "path": "/a/1", "value": 2 } ] },
+  { "name": "add at the root", "doc": { "a": 1 }, "patch": [ { "op": "add", "path": "", "value": [] } ] },
+  { "name": "remove a member", "doc": { "a": 1, "b": { "c": [1, 2] } }, "patch": [ { "op": "remove", "path": "/b" } ] },
+  { "name": "remove an array element", "doc": [1, 2, 3], "patch": [ { "op": "remove", "path": "/1" } ] },
+  { "name": "replace a value", "doc": { "a": { "b": 1 } }, "patch": [ { "op": "replace", "path": "/a/b", "value": 2 } ] },
+  { "name": "replace the root", "doc": { "a": 1 }, "patch": [ { "op": "replace", "path": "", "value": "x" } ] },
+  { "name": "move between members", "doc": { "foo": { "bar": "baz", "waldo": "fred" }, "qux": { "corge": "grault" } }, "patch": [ { "op": "move", "from": "/foo/waldo", "path": "/qux/thud" } ] },
+  { "name": "move over an existing member", "doc": { "a": 1, "b": 2 }, "patch": [ { "op": "move", "from": "/a", "path": "/b" } ] },
+  { "name": "move within an array", "doc": { "foo": ["all", "grass", "cows", "eat"] }, "patch": [ { "op": "move", "from": "/foo/1", "path": "/foo/3" } ] },
+  { "name": "move to the same place", "doc": { "a": 1 }, "patch": [ { "op": "move", "from": "/a", "path": "/a" } ] },
+  { "name": "copy to a new member", "doc": { "a": { "b": 1 } }, "patch": [ { "op": "copy", "from": "/a", "path": "/c" } ] },
+  { "name": "copy over an existing member", "doc": { "a": 1, "b": 2 }, "patch": [ { "op": "copy", "from": "/a", "path": "/b" } ] },
+  { "name": "test only", "doc": { "a": 1 }, "patch": [ { "op": "test", "path": "/a", "value": 1 } ] },
+  { "name": "a sequence of dependent operations", "doc": { "list": [1, 2, 3], "meta": { "n": 3 } }, "patch": [ { "op": "remove", "path": "/list/0" }, { "op": "add", "path": "/list/-", "value": 4 }, { "op": "replace", "path": "/meta/n", "value": 4 }, { "op": "add", "path": "/meta/m", "value": true }, { "op": "move", "from": "/meta/m", "path": "/flag" }, { "op": "copy", "from": "/list", "path": "/backup" } ] },
+  { "name": "prototype-named keys", "doc": { "__proto__": { "x": 1 } }, "patch": [ { "op": "remove", "path": "/__proto__" }, { "op": "add", "path": "/constructor", "value": 1 } ] }
+]

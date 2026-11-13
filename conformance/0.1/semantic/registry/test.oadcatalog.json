@@ -1,0 +1,214 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.semantic-test",
+  "version": "1.2.0",
+  "meta": {
+    "name": "Semantic test catalog",
+    "description": "A small catalog of controls and capabilities used by the semantic conformance fixtures."
+  },
+  "types": {
+    "Item": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "Size": { "type": "string", "enum": ["small", "large"] }
+  },
+  "contracts": {
+    "box": {
+      "kind": "control",
+      "intent": "Group other nodes.",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "Accessible name.", "required": false },
+          "size": { "type": "Size", "description": "How much room to take.", "default": "small" }
+        },
+        "children": "many"
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "group", "labelProp": "label" }
+    },
+    "frame": {
+      "kind": "control",
+      "intent": "Wrap exactly one node.",
+      "interface": { "children": "one" },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "group" }
+    },
+    "label": {
+      "kind": "control",
+      "intent": "Show a line of text.",
+      "interface": {
+        "props": { "text": { "type": "string", "description": "The text." } }
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "paragraph" }
+    },
+    "field": {
+      "kind": "control",
+      "intent": "Edit a line of text.",
+      "interface": {
+        "props": {
+          "value": { "type": "string?", "description": "The text being edited.", "bindable": true, "required": false },
+          "label": { "type": "string", "description": "Accessible name." }
+        },
+        "outputs": {
+          "valid": { "type": "boolean", "description": "Whether the text meets its constraints." }
+        },
+        "events": {
+          "change": { "description": "The person changed the text.", "payload": { "value": { "type": "string?" } } }
+        }
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "textbox", "labelProp": "label" }
+    },
+    "button": {
+      "kind": "control",
+      "intent": "Start an action.",
+      "interface": {
+        "props": { "label": { "type": "string", "description": "What the button does." } },
+        "events": { "press": { "description": "The person activated the button.", "payload": {} } }
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "button", "labelProp": "label" }
+    },
+    "picture": {
+      "kind": "control",
+      "intent": "Show an image fetched from an address.",
+      "interface": {
+        "props": {
+          "source": { "type": "string", "description": "Image address.", "remote": true },
+          "alt": { "type": "string", "description": "Text alternative." }
+        }
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "degraded", "note": "Reads the text alternative.", "degradeTo": "label" } },
+      "accessibility": { "role": "img", "labelProp": "alt" }
+    },
+    "repeat": {
+      "kind": "control",
+      "intent": "Show one row per item.",
+      "interface": {
+        "props": { "items": { "type": "any[]", "description": "The items." } },
+        "slots": {
+          "row": { "description": "Template for one row.", "scope": { "item": "Item", "index": "integer" }, "required": true },
+          "empty": { "description": "Shown when there are no items." }
+        }
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "list" }
+    },
+    "feed": {
+      "kind": "control",
+      "intent": "Show live entries from the network.",
+      "interface": {
+        "props": { "label": { "type": "string", "description": "Accessible name." } }
+      },
+      "surfaces": { "visual": { "support": "full" }, "voice": { "support": "full" } },
+      "accessibility": { "role": "feed", "labelProp": "label" },
+      "requires": [ { "contract": "web", "scopes": ["web.read"] } ]
+    },
+    "store": {
+      "kind": "capability",
+      "intent": "Keep items in a remote collection.",
+      "interface": {
+        "config": {
+          "collection": { "type": "string", "description": "Which collection." },
+          "limit": { "type": "integer", "description": "Most items to keep.", "required": false }
+        },
+        "operations": {
+          "list": {
+            "description": "List items.",
+            "input": { "max": { "type": "integer", "required": false } },
+            "output": "Item[]",
+            "scope": "store.read",
+            "effect": "read"
+          },
+          "pick": {
+            "description": "Ask the person to pick an item.",
+            "output": "Item?",
+            "scope": "store.read",
+            "effect": "read",
+            "interactive": true
+          },
+          "save": {
+            "description": "Save an item.",
+            "input": { "item": { "type": "Item" } },
+            "output": "Item",
+            "scope": "store.write",
+            "effect": "write"
+          }
+        },
+        "events": {
+          "changed": { "description": "The collection changed.", "payload": { "id": { "type": "string" } }, "scope": "store.read" }
+        },
+        "scopes": {
+          "store.read": { "description": "Read your items.", "sensitivity": "low" },
+          "store.write": { "description": "Change your items.", "sensitivity": "medium" }
+        },
+        "traits": []
+      }
+    },
+    "web": {
+      "kind": "capability",
+      "intent": "Fetch from one network origin.",
+      "interface": {
+        "config": {
+          "origin": { "type": "string", "description": "The origin, such as https://example.com." }
+        },
+        "operations": {
+          "get": {
+            "description": "Fetch a path.",
+            "input": { "path": { "type": "string" } },
+            "output": "any",
+            "scope": "web.read",
+            "effect": "read"
+          }
+        },
+        "scopes": {
+          "web.read": { "description": "Fetch from this origin.", "sensitivity": "medium" }
+        },
+        "traits": ["egress"]
+      }
+    },
+    "clock": {
+      "kind": "capability",
+      "intent": "Wake the app at a time, even when no surface is open.",
+      "interface": {
+        "operations": {
+          "wake": {
+            "description": "Wake the app later.",
+            "input": { "at": { "type": "datetime" } },
+            "scope": "clock.wake",
+            "effect": "write"
+          }
+        },
+        "scopes": {
+          "clock.wake": { "description": "Run while the app is closed.", "sensitivity": "medium" }
+        },
+        "traits": ["background"]
+      }
+    },
+    "alerts": {
+      "kind": "capability",
+      "intent": "Tell the person something.",
+      "interface": {
+        "operations": {
+          "send": {
+            "description": "Send an alert.",
+            "input": { "text": { "type": "string" } },
+            "scope": "alerts.send",
+            "effect": "external"
+          }
+        },
+        "scopes": {
+          "alerts.send": { "description": "Send you alerts.", "sensitivity": "low" }
+        },
+        "traits": []
+      }
+    }
+  }
+}

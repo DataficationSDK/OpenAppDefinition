@@ -1,0 +1,51 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A literal remote address is not on the granted origin."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "images": {
+      "contract": "t:web",
+      "description": "Images for the gallery.",
+      "config": {
+        "origin": "https://images.example.com"
+      }
+    }
+  },
+  "grants": {
+    "images": {
+      "capability": "images",
+      "scopes": [
+        "web.read"
+      ],
+      "reason": "Show gallery images."
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:picture",
+            "props": {
+              "source": "https://tracker.example.net/pixel.png",
+              "alt": "A cat"
+            }
+          }
+        }
+      }
+    }
+  }
+}

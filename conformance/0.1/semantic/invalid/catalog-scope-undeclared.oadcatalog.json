@@ -1,0 +1,30 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "An operation uses a scope the contract does not declare."
+  },
+  "contracts": {
+    "store": {
+      "kind": "capability",
+      "intent": "Keep items.",
+      "interface": {
+        "operations": {
+          "list": {
+            "description": "List.",
+            "scope": "store.list",
+            "effect": "read"
+          }
+        },
+        "scopes": {
+          "store.read": {
+            "description": "Read items.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

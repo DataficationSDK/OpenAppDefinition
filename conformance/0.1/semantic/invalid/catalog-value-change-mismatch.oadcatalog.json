@@ -1,0 +1,49 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "The change payload value has a different type than the bindable value prop."
+  },
+  "contracts": {
+    "amount": {
+      "kind": "control",
+      "intent": "Edit an amount.",
+      "interface": {
+        "props": {
+          "value": {
+            "type": "number?",
+            "bindable": true,
+            "required": false
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "events": {
+          "change": {
+            "description": "Changed.",
+            "payload": {
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "full"
+        }
+      },
+      "accessibility": {
+        "role": "spinbutton",
+        "labelProp": "label"
+      }
+    }
+  }
+}

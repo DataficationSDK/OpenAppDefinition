@@ -1,0 +1,23 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An expression calls a function that does not exist."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "label": {
+      "type": "string",
+      "derive": "titleCase('savings')"
+    }
+  }
+}

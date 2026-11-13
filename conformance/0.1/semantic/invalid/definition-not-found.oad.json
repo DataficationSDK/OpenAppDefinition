@@ -1,0 +1,23 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An included definition that no registry holds."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "missing": {
+        "id": "com.example.no-such-definition",
+        "version": "^1.0.0"
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A call names a capability alias that is not declared."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "notify": {
+      "description": "Notify.",
+      "steps": [
+        {
+          "call": "alerts.send",
+          "with": {
+            "text": "Hi"
+          }
+        }
+      ]
+    }
+  }
+}

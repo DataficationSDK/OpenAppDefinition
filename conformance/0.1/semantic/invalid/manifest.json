@@ -1,0 +1,567 @@
+[
+  {
+    "file": "name-collision.oad.json",
+    "code": "name.collision",
+    "pointer": "/parts/store"
+  },
+  {
+    "file": "duplicate-node-id.oad.json",
+    "code": "view.duplicateNodeId",
+    "pointer": "/surfaces/visual/views/home/body/children/1/id"
+  },
+  {
+    "file": "catalog-not-found.oad.json",
+    "code": "uses.catalogNotFound",
+    "pointer": "/uses/catalogs/charts"
+  },
+  {
+    "file": "catalog-version-not-found.oad.json",
+    "code": "uses.catalogNotFound",
+    "pointer": "/uses/catalogs/t"
+  },
+  {
+    "file": "definition-not-found.oad.json",
+    "code": "uses.definitionNotFound",
+    "pointer": "/uses/definitions/missing"
+  },
+  {
+    "file": "design-not-found.oad.json",
+    "code": "uses.designNotFound",
+    "pointer": "/uses/design"
+  },
+  {
+    "file": "digest-mismatch.oad.json",
+    "code": "uses.digestMismatch",
+    "pointer": "/uses/definitions/budgetApp/digest"
+  },
+  {
+    "file": "part-cycle.oad.json",
+    "code": "part.cycle",
+    "pointer": "/uses/definitions/loop"
+  },
+  {
+    "file": "part-too-deep.oad.json",
+    "code": "part.tooDeep",
+    "pointer": "/uses/definitions/chain"
+  },
+  {
+    "file": "part-invalid.oad.json",
+    "code": "part.invalid",
+    "pointer": "/uses/definitions/broken"
+  },
+  {
+    "file": "type-unresolved.oad.json",
+    "code": "type.unresolved",
+    "pointer": "/state/selected/type"
+  },
+  {
+    "file": "type-catalog-unresolved.oad.json",
+    "code": "type.unresolved",
+    "pointer": "/state/selected/type"
+  },
+  {
+    "file": "type-invalid-pattern.oad.json",
+    "code": "type.invalid",
+    "pointer": "/types/Code/pattern"
+  },
+  {
+    "file": "type-cycle.oad.json",
+    "code": "type.cycle",
+    "pointer": "/types/First/$ref"
+  },
+  {
+    "file": "initial-type-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/state/goal/initial"
+  },
+  {
+    "file": "default-type-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/save/input/amount/default"
+  },
+  {
+    "file": "prop-type-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/size"
+  },
+  {
+    "file": "expression-syntax.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/state/remaining/derive"
+  },
+  {
+    "file": "dynamic-syntax.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/actions/save/steps/0/to/label"
+  },
+  {
+    "file": "unknown-root.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/state/doubled/derive"
+  },
+  {
+    "file": "unknown-root-initial.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/state/copy/initial"
+  },
+  {
+    "file": "effect-in-derive.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/state/token/derive"
+  },
+  {
+    "file": "unknown-function.oad.json",
+    "code": "expression.unknownFunction",
+    "pointer": "/state/label/derive"
+  },
+  {
+    "file": "unknown-state-reference.oad.json",
+    "code": "reference.unknownState",
+    "pointer": "/state/remaining/derive"
+  },
+  {
+    "file": "not-sourced.oad.json",
+    "code": "reference.notSourced",
+    "pointer": "/state/loading/derive"
+  },
+  {
+    "file": "unknown-flow-reference.oad.json",
+    "code": "reference.unknownFlow",
+    "pointer": "/state/stage/derive"
+  },
+  {
+    "file": "collection-flow-reference.oad.json",
+    "code": "reference.unknownFlow",
+    "pointer": "/state/stage/derive"
+  },
+  {
+    "file": "unknown-capability-reference.oad.json",
+    "code": "reference.unknownCapability",
+    "pointer": "/state/online/derive"
+  },
+  {
+    "file": "unknown-view-input.oad.json",
+    "code": "reference.unknownViewInput",
+    "pointer": "/surfaces/visual/views/home/title"
+  },
+  {
+    "file": "unknown-input.oad.json",
+    "code": "reference.unknownInput",
+    "pointer": "/actions/save/allow"
+  },
+  {
+    "file": "state-cycle.oad.json",
+    "code": "state.cycle",
+    "pointer": "/state/a/derive"
+  },
+  {
+    "file": "source-not-read.oad.json",
+    "code": "state.sourceNotRead",
+    "pointer": "/state/saved/source/call"
+  },
+  {
+    "file": "source-interactive.oad.json",
+    "code": "state.sourceNotRead",
+    "pointer": "/state/picked/source/call"
+  },
+  {
+    "file": "write-derived.oad.json",
+    "code": "state.readonly",
+    "pointer": "/actions/bump/steps/0/set"
+  },
+  {
+    "file": "bind-derived.oad.json",
+    "code": "state.readonly",
+    "pointer": "/surfaces/visual/views/home/body/bind/value"
+  },
+  {
+    "file": "write-unknown-entry.oad.json",
+    "code": "write.invalidTarget",
+    "pointer": "/actions/save/steps/0/set"
+  },
+  {
+    "file": "write-item-outside-flow.oad.json",
+    "code": "write.invalidTarget",
+    "pointer": "/actions/save/steps/0/patch"
+  },
+  {
+    "file": "append-not-list.oad.json",
+    "code": "write.notList",
+    "pointer": "/actions/add/steps/0/append"
+  },
+  {
+    "file": "remove-nested-not-list.oad.json",
+    "code": "write.notList",
+    "pointer": "/actions/clear/steps/0/remove"
+  },
+  {
+    "file": "run-unknown-action.oad.json",
+    "code": "action.unknown",
+    "pointer": "/actions/start/steps/0/run"
+  },
+  {
+    "file": "action-cycle.oad.json",
+    "code": "action.cycle",
+    "pointer": "/actions/ping/steps/0/run"
+  },
+  {
+    "file": "action-self-cycle.oad.json",
+    "code": "action.cycle",
+    "pointer": "/actions/again/steps/0/then/0/run"
+  },
+  {
+    "file": "export-internal-action.oad.json",
+    "code": "action.internal",
+    "pointer": "/exports/actions/0"
+  },
+  {
+    "file": "tool-internal-action.oad.json",
+    "code": "action.internal",
+    "pointer": "/surfaces/agent/tools/include/0"
+  },
+  {
+    "file": "code-unknown.oad.json",
+    "code": "code.unknown",
+    "pointer": "/actions/score/steps/0/code"
+  },
+  {
+    "file": "field-unknown.oad.json",
+    "code": "field.unknown",
+    "pointer": "/actions/start/steps/0/with/amt"
+  },
+  {
+    "file": "field-missing.oad.json",
+    "code": "field.missing",
+    "pointer": "/actions/start/steps/0"
+  },
+  {
+    "file": "config-missing.oad.json",
+    "code": "field.missing",
+    "pointer": "/capabilities/store"
+  },
+  {
+    "file": "with-type-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/start/steps/0/with/amount"
+  },
+  {
+    "file": "contract-unknown.oad.json",
+    "code": "contract.unknown",
+    "pointer": "/capabilities/bank/contract"
+  },
+  {
+    "file": "contract-unknown-alias.oad.json",
+    "code": "contract.unknown",
+    "pointer": "/surfaces/visual/views/home/body/control"
+  },
+  {
+    "file": "contract-wrong-kind.oad.json",
+    "code": "contract.wrongKind",
+    "pointer": "/capabilities/layout/contract"
+  },
+  {
+    "file": "node-wrong-kind.oad.json",
+    "code": "contract.wrongKind",
+    "pointer": "/surfaces/visual/views/home/body/control"
+  },
+  {
+    "file": "operation-unknown.oad.json",
+    "code": "operation.unknown",
+    "pointer": "/actions/sync/steps/0/call"
+  },
+  {
+    "file": "call-unknown-capability.oad.json",
+    "code": "operation.unknown",
+    "pointer": "/actions/notify/steps/0/call"
+  },
+  {
+    "file": "event-unknown.oad.json",
+    "code": "event.unknown",
+    "pointer": "/rules/onDone/when/event"
+  },
+  {
+    "file": "capability-event-unknown.oad.json",
+    "code": "event.unknown",
+    "pointer": "/rules/onMoved/when/event"
+  },
+  {
+    "file": "control-event-unknown.oad.json",
+    "code": "event.unknown",
+    "pointer": "/surfaces/visual/views/home/body/on/tap"
+  },
+  {
+    "file": "action-event-unknown.oad.json",
+    "code": "event.unknown",
+    "pointer": "/rules/after/when/event"
+  },
+  {
+    "file": "grant-unknown-capability.oad.json",
+    "code": "grant.unknownTarget",
+    "pointer": "/grants/read/capability"
+  },
+  {
+    "file": "grant-unknown-code.oad.json",
+    "code": "grant.unknownTarget",
+    "pointer": "/grants/run/code"
+  },
+  {
+    "file": "grant-unknown-scope.oad.json",
+    "code": "grant.unknownScope",
+    "pointer": "/grants/read/scopes/1"
+  },
+  {
+    "file": "grant-uncovered.oad.json",
+    "code": "grant.uncovered",
+    "pointer": "/actions/load/steps/0/call"
+  },
+  {
+    "file": "grant-uncovered-source.oad.json",
+    "code": "grant.uncovered",
+    "pointer": "/state/items/source/call"
+  },
+  {
+    "file": "grant-uncovered-event.oad.json",
+    "code": "grant.uncovered",
+    "pointer": "/rules/onChange/when/event"
+  },
+  {
+    "file": "requires-uncovered.oad.json",
+    "code": "grant.requiresUncovered",
+    "pointer": "/surfaces/visual/views/home/body/control"
+  },
+  {
+    "file": "code-no-grant.oad.json",
+    "code": "code.noGrant",
+    "pointer": "/code/double"
+  },
+  {
+    "file": "egress-ungranted.oad.json",
+    "code": "egress.ungranted",
+    "pointer": "/surfaces/visual/views/home/body/props/source"
+  },
+  {
+    "file": "egress-origin-mismatch.oad.json",
+    "code": "egress.originMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/source"
+  },
+  {
+    "file": "every-no-background.oad.json",
+    "code": "trigger.noBackground",
+    "pointer": "/rules/tick/when/every"
+  },
+  {
+    "file": "zero-duration.oad.json",
+    "code": "duration.invalid",
+    "pointer": "/grants/tell/duration"
+  },
+  {
+    "file": "prop-unknown.oad.json",
+    "code": "prop.unknown",
+    "pointer": "/surfaces/visual/views/home/body/props/color"
+  },
+  {
+    "file": "prop-missing.oad.json",
+    "code": "prop.missing",
+    "pointer": "/surfaces/visual/views/home/body"
+  },
+  {
+    "file": "bind-not-bindable.oad.json",
+    "code": "bind.invalid",
+    "pointer": "/surfaces/visual/views/home/body/bind/label"
+  },
+  {
+    "file": "slot-unknown.oad.json",
+    "code": "slot.unknown",
+    "pointer": "/surfaces/visual/views/home/body/slots/footer"
+  },
+  {
+    "file": "slot-missing.oad.json",
+    "code": "slot.missing",
+    "pointer": "/surfaces/visual/views/home/body"
+  },
+  {
+    "file": "children-none.oad.json",
+    "code": "node.children",
+    "pointer": "/surfaces/visual/views/home/body/children"
+  },
+  {
+    "file": "children-one.oad.json",
+    "code": "node.children",
+    "pointer": "/surfaces/visual/views/home/body/children/1"
+  },
+  {
+    "file": "view-unknown-start.oad.json",
+    "code": "view.unknown",
+    "pointer": "/surfaces/visual/start"
+  },
+  {
+    "file": "navigate-unknown-view.oad.json",
+    "code": "view.unknown",
+    "pointer": "/surfaces/visual/views/home/body/on/press/navigate"
+  },
+  {
+    "file": "send-unknown-flow.oad.json",
+    "code": "flow.unknown",
+    "pointer": "/actions/pay/steps/0/to"
+  },
+  {
+    "file": "flow-unknown-state.oad.json",
+    "code": "flow.unknownState",
+    "pointer": "/flows/checkout/states/shopping/on/pay/to"
+  },
+  {
+    "file": "send-unknown-event.oad.json",
+    "code": "flow.unknownEvent",
+    "pointer": "/actions/pay/steps/0/send"
+  },
+  {
+    "file": "send-key-on-singleton.oad.json",
+    "code": "flow.keyMismatch",
+    "pointer": "/actions/pay/steps/0/key"
+  },
+  {
+    "file": "send-no-key-to-collection.oad.json",
+    "code": "flow.keyMismatch",
+    "pointer": "/actions/approve/steps/0"
+  },
+  {
+    "file": "flow-collection-not-list.oad.json",
+    "code": "flow.invalidCollection",
+    "pointer": "/flows/approval/over/collection"
+  },
+  {
+    "file": "flow-unreachable.oad.json",
+    "code": "flow.unreachable",
+    "pointer": "/flows/checkout/states/refunded"
+  },
+  {
+    "file": "part-unknown-definition.oad.json",
+    "code": "part.unknownDefinition",
+    "pointer": "/parts/budget/definition"
+  },
+  {
+    "file": "part-node-unknown.oad.json",
+    "code": "part.unknown",
+    "pointer": "/surfaces/visual/views/home/body/part"
+  },
+  {
+    "file": "part-action-not-exported.oad.json",
+    "code": "part.notExported",
+    "pointer": "/actions/restart/steps/0/run"
+  },
+  {
+    "file": "part-state-not-exported.oad.json",
+    "code": "part.notExported",
+    "pointer": "/state/target/derive"
+  },
+  {
+    "file": "part-view-not-exported.oad.json",
+    "code": "part.notExported",
+    "pointer": "/surfaces/visual/views/home/body/view"
+  },
+  {
+    "file": "part-input-not-exported.oad.json",
+    "code": "part.notExported",
+    "pointer": "/parts/budget/with/saved"
+  },
+  {
+    "file": "part-capability-unknown.oad.json",
+    "code": "part.capabilityUnknown",
+    "pointer": "/parts/budget/capabilities/notify"
+  },
+  {
+    "file": "part-capability-mismatch.oad.json",
+    "code": "part.capabilityMismatch",
+    "pointer": "/parts/budget/capabilities/alerts"
+  },
+  {
+    "file": "part-grant-unknown.oad.json",
+    "code": "part.grantUnknown",
+    "pointer": "/parts/budget/grants/readBank"
+  },
+  {
+    "file": "part-grant-widens.oad.json",
+    "code": "part.grantWidens",
+    "pointer": "/parts/budget/grants/sendAlerts/rate"
+  },
+  {
+    "file": "part-grant-widens-scope.oad.json",
+    "code": "part.grantWidens",
+    "pointer": "/parts/budget/grants/sendAlerts/scopes/0"
+  },
+  {
+    "file": "export-unknown.oad.json",
+    "code": "export.unknown",
+    "pointer": "/exports/state/0"
+  },
+  {
+    "file": "export-event-not-emitted.oad.json",
+    "code": "export.unknown",
+    "pointer": "/exports/events/0"
+  },
+  {
+    "file": "export-input-not-stored.oad.json",
+    "code": "export.notStored",
+    "pointer": "/exports/inputs/goal"
+  },
+  {
+    "file": "agent-unknown-tool.oad.json",
+    "code": "surface.unknownName",
+    "pointer": "/surfaces/agent/tools/describe/save"
+  },
+  {
+    "file": "agent-unknown-resource.oad.json",
+    "code": "surface.unknownName",
+    "pointer": "/surfaces/agent/resources/exclude/0"
+  },
+  {
+    "file": "voice-unknown-action.oad.json",
+    "code": "action.unknown",
+    "pointer": "/surfaces/voice/intents/save/action"
+  },
+  {
+    "file": "voice-unknown-slot.oad.json",
+    "code": "voice.unknownSlot",
+    "pointer": "/surfaces/voice/intents/add/examples/1"
+  },
+  {
+    "file": "catalog-scope-undeclared.oadcatalog.json",
+    "code": "scope.undeclared",
+    "pointer": "/contracts/store/interface/operations/list/scope"
+  },
+  {
+    "file": "catalog-label-prop-unknown.oadcatalog.json",
+    "code": "contract.unknownReference",
+    "pointer": "/contracts/badge/accessibility/labelProp"
+  },
+  {
+    "file": "catalog-degrade-unknown.oadcatalog.json",
+    "code": "contract.unknownReference",
+    "pointer": "/contracts/chart/surfaces/voice/degradeTo"
+  },
+  {
+    "file": "catalog-requires-invalid.oadcatalog.json",
+    "code": "contract.invalidRequires",
+    "pointer": "/contracts/feed/requires/0/scopes/0"
+  },
+  {
+    "file": "catalog-value-change-mismatch.oadcatalog.json",
+    "code": "contract.valueChangeMismatch",
+    "pointer": "/contracts/amount/interface/events/change/payload/value/type"
+  },
+  {
+    "file": "catalog-type-unresolved.oadcatalog.json",
+    "code": "type.unresolved",
+    "pointer": "/contracts/list/interface/props/items/type"
+  },
+  {
+    "file": "design-unknown-contract.oaddesign.json",
+    "code": "design.unknownContract",
+    "pointer": "/variants/com.example.semantic-test:slider"
+  },
+  {
+    "file": "design-unknown-variant-prop.oaddesign.json",
+    "code": "design.unknownVariantProp",
+    "pointer": "/variants/com.example.semantic-test:button/primary/emphasis"
+  }
+]

@@ -1,0 +1,44 @@
+{
+  "oadDesign": "0.1",
+  "id": "com.example.semantic-design-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Design fixture",
+    "description": "A variant names a control the catalog does not have."
+  },
+  "tokens": {
+    "color": {
+      "surface": "#336699",
+      "text": "#336699",
+      "textMuted": "#336699",
+      "outline": "#336699",
+      "accent": "#336699",
+      "onAccent": "#336699",
+      "neutral": "#336699",
+      "info": "#336699",
+      "success": "#336699",
+      "warning": "#336699",
+      "danger": "#336699",
+      "category1": "#336699",
+      "category2": "#336699",
+      "category3": "#336699",
+      "category4": "#336699",
+      "category5": "#336699",
+      "category6": "#336699",
+      "category7": "#336699",
+      "category8": "#336699"
+    },
+    "space": {
+      "small": 4,
+      "medium": 8,
+      "large": 16
+    }
+  },
+  "variants": {
+    "com.example.semantic-test:slider": {
+      "wide": {
+        "label": "x"
+      }
+    }
+  }
+}

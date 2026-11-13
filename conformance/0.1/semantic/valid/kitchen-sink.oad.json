@@ -1,0 +1,858 @@
+{
+  "oad": "0.1",
+  "id": "com.example.semantic-kitchen-sink",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Uses every part of a definition and passes every semantic check without a warning."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.semantic-part",
+        "version": "^1.0.0"
+      }
+    },
+    "design": {
+      "id": "com.example.semantic-design",
+      "version": "^1.0.0"
+    }
+  },
+  "types": {
+    "Request": {
+      "type": "object",
+      "required": [
+        "id",
+        "amount"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Choice": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "card"
+            },
+            "last4": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cash"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "roles": {
+    "manager": {
+      "description": "Approves requests."
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    },
+    "alerts": {
+      "contract": "t:alerts",
+      "description": "Tells you things."
+    },
+    "clock": {
+      "contract": "t:clock",
+      "description": "Wakes the app to send reminders."
+    },
+    "images": {
+      "contract": "t:web",
+      "description": "Gallery images and news.",
+      "config": {
+        "origin": "https://images.example.com"
+      }
+    }
+  },
+  "grants": {
+    "items": {
+      "capability": "store",
+      "scopes": [
+        "store.read",
+        "store.write"
+      ],
+      "reason": "Read and save your items.",
+      "rate": {
+        "count": 100,
+        "per": "PT1H"
+      },
+      "where": "default(input.max, 10) <= 50"
+    },
+    "tell": {
+      "capability": "alerts",
+      "scopes": [
+        "alerts.send"
+      ],
+      "reason": "Tell you about requests."
+    },
+    "wake": {
+      "capability": "clock",
+      "scopes": [
+        "clock.wake"
+      ],
+      "reason": "Remind you while the app is closed."
+    },
+    "images": {
+      "capability": "images",
+      "scopes": [
+        "web.read"
+      ],
+      "reason": "Show gallery images and news.",
+      "duration": "P90D"
+    },
+    "scoring": {
+      "code": "score",
+      "reason": "Scores requests."
+    }
+  },
+  "state": {
+    "requests": {
+      "type": "Request[]",
+      "initial": [],
+      "scope": "shared",
+      "conflict": "merge",
+      "key": "id",
+      "description": "Purchase requests."
+    },
+    "goal": {
+      "type": "number",
+      "initial": 100,
+      "description": "Target total."
+    },
+    "draft": {
+      "type": "string?",
+      "scope": "session"
+    },
+    "draftValid": {
+      "type": "boolean",
+      "initial": true
+    },
+    "payment": {
+      "type": "Choice?",
+      "initial": {
+        "kind": "card",
+        "last4": "4242"
+      }
+    },
+    "startedAt": {
+      "type": "datetime",
+      "initial": "=env.now"
+    },
+    "items": {
+      "type": "t:Item[]",
+      "source": {
+        "call": "store.list",
+        "with": {
+          "max": 20
+        },
+        "refresh": {
+          "every": "PT1H",
+          "on": [
+            "open",
+            "change",
+            "store.changed"
+          ]
+        }
+      }
+    },
+    "itemCount": {
+      "type": "integer",
+      "derive": "size(state.items)"
+    },
+    "loading": {
+      "type": "boolean",
+      "derive": "sources.items.status == 'loading'"
+    },
+    "stage": {
+      "type": "string",
+      "derive": "flows.onboarding.state"
+    },
+    "budgetLeft": {
+      "type": "number",
+      "derive": "parts.budget.state.remaining"
+    },
+    "online": {
+      "type": "boolean",
+      "derive": "capabilities.store.available"
+    },
+    "pending": {
+      "type": "Request[]",
+      "derive": "state.requests.filter(r, r.status == 'open')"
+    }
+  },
+  "code": {
+    "score": {
+      "description": "Scores a request.",
+      "runtime": "js",
+      "input": {
+        "amount": {
+          "type": "number"
+        }
+      },
+      "output": "number",
+      "source": "export default function ({ amount }) { return amount * 2; }"
+    }
+  },
+  "actions": {
+    "submit": {
+      "description": "Submit a purchase request.",
+      "input": {
+        "amount": {
+          "type": "number",
+          "description": "How much"
+        },
+        "note": {
+          "type": "string",
+          "required": false
+        }
+      },
+      "output": "string",
+      "allow": "input.amount > 0",
+      "steps": [
+        {
+          "append": "state.requests",
+          "value": {
+            "id": "=uuid()",
+            "amount": "=input.amount",
+            "note": "=default(input.note, null)"
+          }
+        },
+        {
+          "code": "score",
+          "with": {
+            "amount": "=input.amount"
+          },
+          "as": "points",
+          "onError": [
+            {
+              "fail": "score.failed",
+              "message": "=error.message"
+            }
+          ]
+        },
+        {
+          "if": "points > 100",
+          "then": [
+            {
+              "call": "alerts.send",
+              "with": {
+                "text": "=`Large request: ${points}`"
+              }
+            }
+          ],
+          "else": [
+            {
+              "emit": "smallRequest",
+              "with": {
+                "points": "=points"
+              }
+            }
+          ]
+        },
+        {
+          "return": "=state.requests[size(state.requests) - 1].id"
+        }
+      ]
+    },
+    "approve": {
+      "description": "Approve a request.",
+      "input": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "confirm": true,
+      "allow": "'manager' in user.roles",
+      "steps": [
+        {
+          "send": "approve",
+          "to": "approval",
+          "key": "=input.id"
+        }
+      ]
+    },
+    "saveItem": {
+      "description": "Save an item.",
+      "input": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "call": "store.save",
+          "with": {
+            "item": {
+              "id": "=uuid()",
+              "name": "=input.name"
+            }
+          },
+          "as": "saved"
+        },
+        {
+          "run": "notify",
+          "with": {
+            "text": "=`Saved ${saved.name}`"
+          }
+        }
+      ]
+    },
+    "notify": {
+      "description": "Send an alert.",
+      "internal": true,
+      "input": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "call": "alerts.send",
+          "with": {
+            "text": "=input.text"
+          }
+        }
+      ]
+    },
+    "clearDone": {
+      "description": "Remove finished requests and flag large ones.",
+      "steps": [
+        {
+          "remove": "state.requests",
+          "where": "item.status == 'done'"
+        },
+        {
+          "patch": "state.requests",
+          "where": "item.amount > 1000",
+          "with": {
+            "note": "Large"
+          }
+        },
+        {
+          "each": "state.pending",
+          "as": "req",
+          "do": [
+            {
+              "run": "notify",
+              "with": {
+                "text": "=`Pending ${req.id} at ${index}`"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "startTour": {
+      "description": "Start the tour.",
+      "steps": [
+        {
+          "send": "begin",
+          "to": "onboarding"
+        }
+      ]
+    },
+    "deposit": {
+      "description": "Save money in the budget part.",
+      "input": {
+        "amount": {
+          "type": "number"
+        }
+      },
+      "steps": [
+        {
+          "run": "budget.logDeposit",
+          "with": {
+            "amount": "=input.amount"
+          }
+        }
+      ]
+    },
+    "remind": {
+      "description": "Schedule a reminder for tomorrow.",
+      "steps": [
+        {
+          "call": "clock.wake",
+          "with": {
+            "at": "=addDuration(env.now, 'P1D')"
+          }
+        }
+      ]
+    }
+  },
+  "rules": {
+    "onSmall": {
+      "description": "Raise the goal for small requests.",
+      "when": {
+        "event": "smallRequest"
+      },
+      "do": [
+        {
+          "set": "state.goal",
+          "to": "=state.goal + event.points"
+        }
+      ]
+    },
+    "onChanged": {
+      "description": "Announce changed items.",
+      "when": {
+        "event": "store.changed"
+      },
+      "do": [
+        {
+          "emit": "itemsChanged",
+          "with": {
+            "id": "=event.id"
+          }
+        }
+      ]
+    },
+    "afterSubmit": {
+      "description": "Clear the draft after a submission.",
+      "when": {
+        "event": "action:submit"
+      },
+      "do": [
+        {
+          "set": "state.draft",
+          "to": null
+        }
+      ]
+    },
+    "onStage": {
+      "description": "Clear the draft when the tour ends.",
+      "when": {
+        "event": "flow:onboarding"
+      },
+      "if": "event.to == 'done'",
+      "do": [
+        {
+          "set": "state.draft",
+          "to": null
+        }
+      ]
+    },
+    "onBudget": {
+      "description": "Tell you when the budget goal is reached.",
+      "when": {
+        "event": "budget.goalReached"
+      },
+      "do": [
+        {
+          "run": "notify",
+          "with": {
+            "text": "Budget goal reached"
+          }
+        }
+      ]
+    },
+    "bigGoal": {
+      "description": "Notice a large goal.",
+      "when": {
+        "becomes": "state.goal >= 1000",
+        "initial": true
+      },
+      "do": [
+        {
+          "emit": "bigGoal"
+        }
+      ]
+    },
+    "draftChanged": {
+      "description": "Track draft edits.",
+      "when": {
+        "changes": "state.draft"
+      },
+      "do": [
+        {
+          "set": "state.draftValid",
+          "to": "=state.draft != null"
+        }
+      ]
+    },
+    "hourly": {
+      "description": "Check in every hour.",
+      "when": {
+        "every": "PT1H"
+      },
+      "do": [
+        {
+          "call": "alerts.send",
+          "with": {
+            "text": "Hourly check"
+          }
+        }
+      ]
+    },
+    "opened": {
+      "description": "Start the tour on first open.",
+      "when": {
+        "lifecycle": "open"
+      },
+      "if": "flows.onboarding.state == 'idle'",
+      "do": [
+        {
+          "run": "startTour"
+        }
+      ]
+    }
+  },
+  "flows": {
+    "onboarding": {
+      "description": "A short tour.",
+      "initial": "idle",
+      "states": {
+        "idle": {
+          "on": {
+            "begin": {
+              "to": "welcome"
+            }
+          }
+        },
+        "welcome": {
+          "enter": [
+            {
+              "set": "state.draft",
+              "to": ""
+            }
+          ],
+          "on": {
+            "next": [
+              {
+                "to": "done",
+                "if": "state.goal > 0"
+              },
+              {
+                "to": "done"
+              }
+            ]
+          },
+          "after": {
+            "PT30S": {
+              "to": "done"
+            }
+          }
+        },
+        "done": {
+          "final": true
+        }
+      }
+    },
+    "approval": {
+      "description": "Requests move from open to done.",
+      "over": {
+        "collection": "state.requests",
+        "key": "id",
+        "field": "status"
+      },
+      "initial": "open",
+      "states": {
+        "open": {
+          "on": {
+            "approve": {
+              "to": "done",
+              "allow": "'manager' in user.roles",
+              "do": [
+                {
+                  "patch": "item",
+                  "with": {
+                    "note": "=`Approved by ${user.id}`"
+                  }
+                }
+              ]
+            }
+          },
+          "after": {
+            "P3D": {
+              "to": "done",
+              "do": [
+                {
+                  "set": "item.note",
+                  "to": "Approved automatically"
+                }
+              ]
+            }
+          }
+        },
+        "done": {
+          "final": true
+        }
+      }
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "with": {
+        "goal": "=state.goal"
+      },
+      "capabilities": {
+        "alerts": "alerts"
+      },
+      "grants": {
+        "sendAlerts": {
+          "rate": {
+            "count": 5,
+            "per": "P1D"
+          },
+          "duration": "P7D",
+          "where": "size(input.text) < 200"
+        },
+        "scoring": false
+      }
+    }
+  },
+  "exports": {
+    "inputs": {
+      "goal": "state.goal"
+    },
+    "state": [
+      "goal",
+      "itemCount"
+    ],
+    "actions": [
+      "submit",
+      "approve"
+    ],
+    "events": [
+      "smallRequest"
+    ],
+    "views": [
+      "home"
+    ]
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "Submit requests for the user and approve them only when asked.",
+      "tools": {
+        "exclude": [
+          "clearDone"
+        ],
+        "describe": {
+          "submit": "Submit a purchase request in whole currency units."
+        }
+      },
+      "resources": {
+        "include": [
+          "requests",
+          "goal"
+        ]
+      },
+      "events": {
+        "include": [
+          "smallRequest",
+          "flow:onboarding"
+        ]
+      }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=`Requests: ${size(state.requests)}`",
+          "body": {
+            "control": "t:box",
+            "id": "root",
+            "props": {
+              "label": "Requests",
+              "size": "large"
+            },
+            "children": [
+              {
+                "control": "t:field",
+                "id": "note",
+                "props": {
+                  "label": "Note"
+                },
+                "bind": {
+                  "value": "state.draft",
+                  "valid": "state.draftValid"
+                },
+                "on": {
+                  "change": {
+                    "set": "state.draft",
+                    "to": "=event.value"
+                  }
+                }
+              },
+              {
+                "control": "t:button",
+                "props": {
+                  "label": "Submit",
+                  "variant": "primary",
+                  "disabled": "=state.draft == null"
+                },
+                "on": {
+                  "press": [
+                    {
+                      "run": "submit",
+                      "with": {
+                        "amount": 10,
+                        "note": "=state.draft"
+                      }
+                    },
+                    {
+                      "navigate": "detail",
+                      "with": {
+                        "id": "=state.requests[0].id"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "control": "t:repeat",
+                "props": {
+                  "items": "=state.items"
+                },
+                "slots": {
+                  "row": {
+                    "control": "t:label",
+                    "props": {
+                      "text": "=`${index}: ${item.name}`"
+                    }
+                  },
+                  "empty": {
+                    "control": "t:label",
+                    "props": {
+                      "text": "Nothing yet"
+                    }
+                  }
+                }
+              },
+              {
+                "control": "t:label",
+                "each": {
+                  "in": "state.pending",
+                  "as": "req",
+                  "key": "req.id"
+                },
+                "when": "req.amount > 0",
+                "props": {
+                  "text": "=`Pending ${req.id}`"
+                }
+              },
+              {
+                "control": "t:picture",
+                "props": {
+                  "source": "https://images.example.com/hero.png",
+                  "alt": "Hero image"
+                },
+                "fallback": {
+                  "control": "t:label",
+                  "props": {
+                    "text": "Hero image"
+                  }
+                }
+              },
+              {
+                "control": "t:feed",
+                "props": {
+                  "label": "News"
+                }
+              },
+              {
+                "control": "t:frame",
+                "children": [
+                  {
+                    "part": "budget",
+                    "view": "summary"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "detail": {
+          "title": "=`Request ${view.id}`",
+          "input": {
+            "id": {
+              "type": "string",
+              "description": "Which request to show"
+            }
+          },
+          "body": {
+            "control": "t:box",
+            "children": [
+              {
+                "control": "t:label",
+                "props": {
+                  "text": "=default(state.requests.find(r, r.id == view.id).note, 'No note')"
+                }
+              },
+              {
+                "control": "t:button",
+                "props": {
+                  "label": "Back"
+                },
+                "on": {
+                  "press": {
+                    "navigate": "back"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "voice": {
+      "greeting": "=`You have ${size(state.requests)} requests.`",
+      "intents": {
+        "submit": {
+          "action": "submit",
+          "examples": [
+            "request {amount}",
+            "ask for {amount} because {note}"
+          ],
+          "reply": "Submitted."
+        }
+      }
+    }
+  }
+}
