@@ -16,6 +16,7 @@
     "@openappdefinition/core": "0.1.0",
     "@openappdefinition/grants": "0.1.0",
     "@openappdefinition/inspect": "0.1.0",
+    "@openappdefinition/providers": "0.1.0",
     "@openappdefinition/runtime": "0.1.0",
     "@openappdefinition/sandbox": "0.1.0",
     "@openappdefinition/view": "0.1.0"
