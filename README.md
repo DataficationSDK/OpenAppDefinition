@@ -34,6 +34,12 @@ The specification also has chapters on [expressions](spec/0.1/expressions.md) an
 | [`sandbox`](packages/sandbox) | Runs code modules in an isolated engine with time, memory and stack limits. |
 | [`runtime`](packages/runtime) | Loads and runs a definition: state, actions, rules, flows, parts and one gate for every outside effect. |
 | [`inspect`](packages/inspect) | Explains a definition and a change to it in plain language, and builds the manifest agents read. |
+| [`providers`](packages/providers) | Reference providers for the core capabilities, a file store, and scripted providers that answer from a sample document. |
+| [`mcp`](packages/mcp) | Serves a running app to an agent over the Model Context Protocol: actions as tools, state as resources. |
+| [`view`](packages/view) | Resolves a running app's view into a plain tree that any painter can draw, with a session protocol for painters in another process. |
+| [`web`](packages/web) | Draws a resolved view in a browser, and provides the permission sheet, the confirmation dialog and the explanation, report and activity views. |
+| [`host`](packages/host) | The reference host for Node: one process that serves one running app to a person in a browser and to an agent at the same time, and keeps its state, grants and audit log. |
+| [`cli`](packages/cli) | The `oad` command: validate, explain, diff, patch with history and undo, run, and serve to an agent. |
 
 The packages need Node 22.18 or later and run TypeScript sources directly.
 
@@ -43,9 +49,27 @@ npm test
 npm run typecheck
 ```
 
+## Try it
+
+Run an example in a browser, with an agent endpoint on the same running app:
+
+```sh
+node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --agent --open
+```
+
+The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
+
+Other things the command does:
+
+```sh
+node packages/cli/src/bin.ts explain examples/trip-savings/trip-savings.oad.json
+node packages/cli/src/bin.ts validate examples/trip-savings/trip-savings.oad.json
+node packages/cli/src/bin.ts help
+```
+
 ## Status
 
-Working draft of version 0.1. Everything may change. The reference implementation can check, explain and run definitions as a library. It does not yet include a screen renderer, a command-line tool, providers for the core capabilities, or an adapter that serves an app to agents. [`examples/FRICTION.md`](examples/FRICTION.md) lists what the example apps found missing or awkward in 0.1.
+Working draft of version 0.1. Everything may change. The reference implementation checks, explains, edits and runs definitions, for people in a browser and for agents over the Model Context Protocol, from one running instance. There is no voice host yet, and the providers are reference ones meant for trying apps out, not for production use. [`examples/FRICTION.md`](examples/FRICTION.md) lists what the example apps found missing or awkward in 0.1.
 
 ## License
 
