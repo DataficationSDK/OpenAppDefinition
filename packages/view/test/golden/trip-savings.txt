@@ -1,0 +1,25 @@
+view home "Trip savings"
+design org.openappdefinition.design.default 0.1.0
+- generic (stack)
+  - progressbar (progress) "Saved toward your trip" 2039.52 of 5000
+  - generic (grid) 2 columns
+    - group (stat) "Saved so far" value 2039.52 currency
+    - group (stat) "Still to save" value 2960.48 currency
+    - group (stat) "Put aside each week" value 93.77 currency trend "flat" "On track"
+    - group (stat) "Days to go" value 221
+  - generic (stack) horizontal [variant toolbar]
+    - button (button) "Change goal" icon edit [on press]
+    - button (button) "Add cash" icon add [on press]
+  - group (group) "Recent deposits" "Bank deposits refresh every few hours. Cash deposits are the ones you added yourself."
+    - table (table) "Recent deposits" 16 row(s) page 1 of 2
+      columns: "Date" | "Description" | "From" | "Amount" | "Remove"
+      row: "2026-11-10" | "Payday transfer" | "Bank" | 250 | (empty)
+      row: "2026-11-06" | "Round-up savings" | "Bank" | 24.05 | (empty)
+      row: "2026-11-01" | "Payday transfer" | "Bank" | 250 | (empty)
+      row: "2026-10-28" | "Transfer from checking" | "Bank" | 60 | (empty)
+      row: "2026-10-23" | "Payday transfer" | "Bank" | 250 | (empty)
+      row: "2026-10-19" | "Round-up savings" | "Bank" | 19.88 | (empty)
+      row: "2026-10-14" | "Sold old bike" | "Bank" | 120 | (empty)
+      row: "2026-10-10" | "Payday transfer" | "Bank" | 250 | (empty)
+      row: "2026-10-05" | "Transfer from checking" | "Bank" | 75 | (empty)
+      row: "2026-10-01" | "Round-up savings" | "Bank" | 22.17 | (empty)

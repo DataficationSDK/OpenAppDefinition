@@ -1,0 +1,84 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CORE, code, find, open, state, viewDef } from './helpers.ts';
+
+const VT = { id: 'org.openappdefinition.viewtest', version: '^1.0.0' };
+const uses = { uses: { catalogs: { core: CORE, vt: VT } } };
+/** A painter that draws the core catalog and the plain test button, and nothing else. */
+const coreOnly = (catalogId: string, name: string): 'full' | 'none' => (catalogId === 'org.openappdefinition.core' || name === 'plain' ? 'full' : 'none');
+
+const body = {
+  control: 'core:stack',
+  children: [
+    { control: 'vt:fancy', id: 'fancy', props: { label: 'Fancy', glow: false }, on: { press: { set: 'state.pressed', to: 'fancy' }, spin: { set: 'state.pressed', to: 'spin' } } },
+    {
+      control: 'vt:fancy',
+      id: 'withFallback',
+      props: { label: 'Has fallback' },
+      on: { press: { set: 'state.pressed', to: 'original' } },
+      fallback: { control: 'core:button', id: 'fb', props: { label: 'Fallback button' }, on: { press: { set: 'state.pressed', to: 'fallback' } } },
+    },
+    { control: 'vt:map', id: 'map', props: { label: 'Where the sites are' } },
+  ],
+};
+
+const definition = viewDef(body, { ...uses, state: { pressed: { type: 'string?' } } });
+
+test('a control the host cannot draw degrades to the contract\'s declared replacement, which takes only the props it declares', async () => {
+  const { app, session } = await open(definition, { controls: coreOnly });
+  const t = session.current();
+  const fancy = find(t, 'fancy');
+  assert.equal(fancy.control, 'org.openappdefinition.viewtest:plain');
+  assert.deepEqual(fancy.replaced, { requested: 'org.openappdefinition.viewtest:fancy', by: 'degradeTo', note: 'the host cannot draw it; it degrades to plain' });
+  assert.deepEqual(fancy.props, { label: 'Fancy' }, 'glow is not a prop of plain');
+  assert.deepEqual(fancy.events, ['press']);
+  assert.equal(code(await session.event(fancy.key, 'press', {})), 'ok');
+  assert.equal(state(app)['pressed'], 'fancy', 'the original node\'s handler runs');
+  assert.equal(code(await session.event(fancy.key, 'spin', {})), 'action.forbidden', 'plain has no spin event');
+  assert.ok(t.diagnostics.some((x) => x.code === 'view.control' && x.message.includes('spin')));
+});
+
+test('the node\'s own fallback comes before the declared degradation, with its own handlers and a key under the node', async () => {
+  const { app, session } = await open(definition, { controls: coreOnly });
+  const fb = find(session.current(), 'fb');
+  assert.equal(fb.control, 'org.openappdefinition.core:button');
+  assert.equal(fb.replaced?.by, 'fallback');
+  assert.equal(fb.replaced?.requested, 'org.openappdefinition.viewtest:fancy');
+  assert.equal(fb.pointer, '/surfaces/visual/views/home/body/children/1/fallback');
+  assert.equal(fb.key, '/surfaces/visual/views/home/body/children/1/fallback');
+  assert.equal(code(await session.event(fb.key, 'press', {})), 'ok');
+  assert.equal(state(app)['pressed'], 'fallback');
+});
+
+test('a declared degradation the painter cannot draw either gives a placeholder', async () => {
+  const { session } = await open(definition, { controls: (c) => (c === 'org.openappdefinition.core' ? 'full' : 'none') });
+  assert.equal(find(session.current(), 'fancy').replaced?.by, 'placeholder');
+});
+
+test('with neither, a placeholder carries the accessible label and takes no events', async () => {
+  const { session } = await open(definition, { controls: coreOnly });
+  const map = find(session.current(), 'map');
+  assert.equal(map.control, null);
+  assert.equal(map.replaced?.by, 'placeholder');
+  assert.equal(map.accessibility.label, 'Where the sites are');
+  assert.equal(map.accessibility.role, 'note');
+  assert.deepEqual(map.props, {});
+  assert.equal(code(await session.event(map.key, 'press', {})), 'action.forbidden');
+});
+
+test('without a controls function the session follows the app\'s resolution report', async () => {
+  const { session } = await open(definition, {}, { controls: coreOnly });
+  const t = session.current();
+  assert.equal(find(t, 'fancy').replaced?.by, 'degradeTo');
+  assert.equal(find(t, 'fb').replaced?.by, 'fallback');
+  assert.equal(find(t, 'map').replaced?.by, 'placeholder');
+});
+
+test('a control whose visual support is degraded is drawn, and says so', async () => {
+  const { session } = await open(definition);
+  const fancy = find(session.current(), 'fancy');
+  assert.equal(fancy.control, 'org.openappdefinition.viewtest:fancy');
+  assert.equal(fancy.replaced, null);
+  assert.deepEqual(fancy.degraded, ['Drawn as a plain button where the host lacks it.']);
+  assert.equal(fancy.props['glow'], false);
+});

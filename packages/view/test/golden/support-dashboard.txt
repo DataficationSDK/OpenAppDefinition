@@ -1,0 +1,81 @@
+view home "Support tickets"
+design org.openappdefinition.design.default 0.1.0
+- generic (stack)
+  - paragraph (text) "Updated 0 minutes ago. Refreshes every hour." caption
+  - generic (grid) 3 columns [variant dashboard]
+    - group (stat) "Open tickets" value 2847
+    - group (stat) "Urgent" value 4 trend "up" "Needs attention"
+    - group (stat) "Unassigned" value 21
+    - group (stat) "Oldest open ticket" value "20 days"
+  - figure (chart) "Open tickets by priority" bar 4 record(s) series "Waiting on us", "Waiting on the customer" [on select]
+  - paragraph (text) "The chart counts the 500 most recently updated of 2847 open tickets." caption
+  - group (group) "Tickets"
+    - generic (stack) horizontal
+      - listbox (choice) "Priority" value "Any priority" options "Any priority", "Urgent", "High", "Normal", "Low" [on change]
+      - listbox (choice) "Status" value "Not solved yet" options "Not solved yet", "New", "Open", "Waiting on customer", "Solved", "Closed", "Any status" [on change]
+      - form (form) "Search tickets" valid submit "Search" [on submit]
+        - textbox (textInput) "Words in the subject" value null [bound value]
+    - table (table) "Support tickets" 60 row(s) page 1 of 57 sorted by "updatedAt" desc [on sort, page, select]
+      columns: "Subject" | "Priority" | "Status" | "Requester" | "Assignee" | "Last activity"
+      row: "Need to change account owner" | (note (badge) "Normal") | "open" | "Chloe Martin" | "Jordan" | "2026-11-12T11:57:00Z"
+      row: "Accessibility issue with date picker" | (note (badge) "Normal") | "open" | "Gus Lindqvist" | null | "2026-11-12T10:50:00Z"
+      row: "How do I export my data?" | (note (badge) "High" warning) | "new" | "Ivan Petrov" | null | "2026-11-12T10:18:00Z"
+      row: "Delivery marked delivered but not here" | (note (badge) "Normal") | "open" | "Priya Nair" | "Jordan" | "2026-11-12T10:12:00Z"
+      row: "Charged twice this month" | (note (badge) "High" warning) | "open" | "Elena Rossi" | "Riley" | "2026-11-12T07:10:00Z"
+      row: "How do I export my data?" | (note (badge) "Normal") | "open" | "Nina Novak" | "Sam" | "2026-11-12T06:00:00Z"
+      row: "Two-factor codes not arriving" | (note (badge) "Low") | "open" | "Omar Faris" | "Jordan" | "2026-11-12T05:18:00Z"
+      row: "Invoice shows wrong VAT number" | (note (badge) "Low") | "pending" | "Ivan Petrov" | "Taylor" | "2026-11-12T02:00:00Z"
+      row: "Refund not received for order" | (note (badge) "High" warning) | "open" | "Gus Lindqvist" | null | "2026-11-11T18:00:00Z"
+      row: "App crashes when uploading photos" | (note (badge) "Normal") | "open" | "Kemal Aydin" | "Riley" | "2026-11-11T14:00:00Z"
+      row: "Bulk import fails on row 214" | (note (badge) "High" warning) | "pending" | "Ana Souza" | "Taylor" | "2026-11-11T04:00:00Z"
+      row: "Feature request: dark mode on web" | (note (badge) "Normal") | "pending" | "Ivan Petrov" | "Riley" | "2026-11-11T03:00:00Z"
+      row: "Refund not received for order" | (note (badge) "High" warning) | "open" | "Kemal Aydin" | "Jordan" | "2026-11-11T03:00:00Z"
+      row: "API returns 429 too often" | (note (badge) "Low") | "open" | "Ana Souza" | "Jordan" | "2026-11-10T16:00:00Z"
+      row: "App crashes when uploading photos" | (note (badge) "High" warning) | "open" | "Hana Sato" | null | "2026-11-10T08:00:00Z"
+      row: "Invoice shows wrong VAT number" | (note (badge) "Normal") | "open" | "Hana Sato" | "Taylor" | "2026-11-10T06:00:00Z"
+      row: "Upgrade to team plan" | (note (badge) "Normal") | "pending" | "Farah Haddad" | null | "2026-11-10T03:00:00Z"
+      row: "Upgrade to team plan" | (note (badge) "Low") | "pending" | "Lucia Gomez" | "Jordan" | "2026-11-10T02:00:00Z"
+      row: "Data missing after migration" | (note (badge) "Normal") | "pending" | "Ivan Petrov" | "Sam" | "2026-11-09T13:00:00Z"
+      row: "API returns 429 too often" | (note (badge) "High" warning) | "open" | "Nina Novak" | "Taylor" | "2026-11-09T06:00:00Z"
+      row: "Calendar integration disconnected" | (note (badge) "Low") | "new" | "Ana Souza" | null | "2026-11-08T17:00:00Z"
+      row: "Calendar integration disconnected" | (note (badge) "Normal") | "pending" | "Ben Okafor" | "Sam" | "2026-11-08T10:00:00Z"
+      row: "Charged twice this month" | (note (badge) "Normal") | "new" | "Dev Patel" | null | "2026-11-08T08:00:00Z"
+      row: "Cannot cancel subscription" | (note (badge) "Low") | "pending" | "Lucia Gomez" | "Sam" | "2026-11-07T22:00:00Z"
+      row: "Calendar integration disconnected" | (note (badge) "High" warning) | "pending" | "Dev Patel" | "Sam" | "2026-11-07T18:00:00Z"
+      row: "Feature request: dark mode on web" | (note (badge) "Normal") | "open" | "Ivan Petrov" | "Riley" | "2026-11-07T03:00:00Z"
+      row: "Two-factor codes not arriving" | (note (badge) "High" warning) | "pending" | "Dev Patel" | "Sam" | "2026-11-07T01:00:00Z"
+      row: "How do I export my data?" | (note (badge) "High" warning) | "open" | "Hana Sato" | "Riley" | "2026-11-06T03:00:00Z"
+      row: "How do I export my data?" | (note (badge) "Normal") | "open" | "Ana Souza" | "Sam" | "2026-11-05T23:00:00Z"
+      row: "Data missing after migration" | (note (badge) "Low") | "pending" | "Ivan Petrov" | "Riley" | "2026-11-05T19:00:00Z"
+      row: "Discount code rejected at checkout" | (note (badge) "Normal") | "pending" | "Gus Lindqvist" | null | "2026-11-04T06:00:00Z"
+      row: "Accessibility issue with date picker" | (note (badge) "Urgent" danger) | "pending" | "Farah Haddad" | "Jordan" | "2026-11-04T00:00:00Z"
+      row: "Discount code rejected at checkout" | (note (badge) "Normal") | "open" | "Ben Okafor" | "Sam" | "2026-11-03T23:00:00Z"
+      row: "Need to change account owner" | (note (badge) "Normal") | "open" | "Chloe Martin" | "Jordan" | "2026-11-03T02:00:00Z"
+      row: "Upgrade to team plan" | (note (badge) "Low") | "open" | "Hana Sato" | "Riley" | "2026-11-03T02:00:00Z"
+      row: "Feature request: dark mode on web" | (note (badge) "Urgent" danger) | "open" | "Nina Novak" | "Sam" | "2026-11-02T19:00:00Z"
+      row: "Feature request: dark mode on web" | (note (badge) "High" warning) | "open" | "Ben Okafor" | "Jordan" | "2026-11-02T12:00:00Z"
+      row: "Accessibility issue with date picker" | (note (badge) "Low") | "pending" | "Kemal Aydin" | "Jordan" | "2026-11-02T00:00:00Z"
+      row: "Data missing after migration" | (note (badge) "Normal") | "open" | "Hana Sato" | "Riley" | "2026-11-02T00:00:00Z"
+      row: "Wrong item in package" | (note (badge) "Urgent" danger) | "new" | "Elena Rossi" | null | "2026-11-01T13:00:00Z"
+      row: "Upgrade to team plan" | (note (badge) "High" warning) | "open" | "Mo Rahman" | "Sam" | "2026-11-01T12:00:00Z"
+      row: "Charged twice this month" | (note (badge) "Normal") | "new" | "Ivan Petrov" | null | "2026-11-01T08:00:00Z"
+      row: "Mobile app shows blank screen" | (note (badge) "Low") | "open" | "Ben Okafor" | null | "2026-11-01T05:00:00Z"
+      row: "Data missing after migration" | (note (badge) "High" warning) | "open" | "Chloe Martin" | null | "2026-11-01T04:00:00Z"
+      row: "Need to change account owner" | (note (badge) "Normal") | "pending" | "Gus Lindqvist" | null | "2026-11-01T03:00:00Z"
+      row: "Wrong item in package" | (note (badge) "Normal") | "open" | "Priya Nair" | "Riley" | "2026-10-31T18:00:00Z"
+      row: "How do I export my data?" | (note (badge) "Urgent" danger) | "open" | "Jo Kim" | null | "2026-10-31T12:00:00Z"
+      row: "Shipping address won't update" | (note (badge) "Normal") | "open" | "Lucia Gomez" | "Jordan" | "2026-10-31T05:00:00Z"
+      row: "Cannot cancel subscription" | (note (badge) "Normal") | "open" | "Omar Faris" | null | "2026-10-28T22:00:00Z"
+      row: "Mobile app shows blank screen" | (note (badge) "Normal") | "new" | "Chloe Martin" | null | "2026-10-28T18:00:00Z"
+      row: "Two-factor codes not arriving" | (note (badge) "Normal") | "new" | "Priya Nair" | null | "2026-10-28T06:00:00Z"
+      row: "Shipping address won't update" | (note (badge) "Normal") | "open" | "Lucia Gomez" | "Taylor" | "2026-10-28T02:00:00Z"
+      row: "Webhook deliveries failing" | (note (badge) "Normal") | "open" | "Dev Patel" | null | "2026-10-27T22:00:00Z"
+      row: "Charged twice this month" | (note (badge) "Normal") | "pending" | "Nina Novak" | "Jordan" | "2026-10-27T19:00:00Z"
+      row: "Webhook deliveries failing" | (note (badge) "High" warning) | "open" | "Jo Kim" | "Sam" | "2026-10-27T01:00:00Z"
+      row: "Bulk import fails on row 214" | (note (badge) "Normal") | "open" | "Lucia Gomez" | "Taylor" | "2026-10-26T22:00:00Z"
+      row: "App crashes when uploading photos" | (note (badge) "Normal") | "open" | "Priya Nair" | "Jordan" | "2026-10-26T11:00:00Z"
+      row: "Need to change account owner" | (note (badge) "Normal") | "new" | "Hana Sato" | null | "2026-10-26T02:00:00Z"
+      row: "Accessibility issue with date picker" | (note (badge) "Low") | "open" | "Kemal Aydin" | null | "2026-10-26T01:00:00Z"
+      row: "App crashes when uploading photos" | (note (badge) "Low") | "new" | "Farah Haddad" | null | "2026-10-24T11:00:00Z"
+diagnostics:
+  view.prop: the table holds 60 rows, more than its page size of 50; all of them are shown at /surfaces/visual/views/home/body/children/5/children/3

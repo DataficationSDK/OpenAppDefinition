@@ -1,0 +1,26 @@
+view home "Plan a trip"
+design org.openappdefinition.design.default 0.1.0
+- generic (stack)
+  - group (group) "Where are you going?" "Start with a destination and dates. Costs you add become your savings goal."
+    - button (button) "Plan the trip" high emphasis [variant primary] [on press]
+  - generic (stack) horizontal [variant toolbar]
+    - button (button) "Add a cost" icon add [on press]
+    - button (button) "Add cash savings" icon add [on press]
+  - group (group) "Costs"
+    - generic (grid) 2 columns
+      - group (stat) "Total cost" value 0 currency
+      - group (stat) "Not booked yet" value 0 currency
+    - table (table) "Trip costs" 0 row(s) empty "No costs yet. Add flights, a place to stay and anything else the trip needs."
+      columns: "Cost" | "Category" | "Amount" | "Booked" | "Remove"
+  - group (group) "Before you go"
+    - list (list) "Tasks before departure" 5 item(s)
+      item "flights":
+        - switch (toggle) "Book flights" off [on change]
+      item "lodging":
+        - switch (toggle) "Book somewhere to stay" off [on change]
+      item "documents":
+        - switch (toggle) "Check passports and visas" off [on change]
+      item "insurance":
+        - switch (toggle) "Arrange travel insurance" off [on change]
+      item "packing":
+        - switch (toggle) "Pack" off [on change]

@@ -1,0 +1,433 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { code, find, findAll, open, state, viewDef } from './helpers.ts';
+import { TABLE_AUTO_PAGE_SIZE } from '../src/index.ts';
+import type { Json, ViewNode } from '../src/index.ts';
+
+const display = (n: ViewNode): Record<string, Json> => n.display as Record<string, Json>;
+
+test('text input: change writes the bound state, then the handler sees the new value', async () => {
+  const d = viewDef(
+    { control: 'core:textInput', id: 'name', props: { label: 'Name' }, bind: { value: 'state.name' }, on: { change: { set: 'state.echo', to: '=event.value' } } },
+    { state: { name: { type: 'string?' }, echo: { type: 'string?' } } },
+  );
+  const { app, session } = await open(d);
+  const n = find(session.current(), 'name');
+  assert.equal(code(await session.event(n.key, 'change', { value: 'Ada' })), 'ok');
+  assert.equal(state(app)['name'], 'Ada');
+  assert.equal(state(app)['echo'], 'Ada');
+  // A person's change reported as an input runs the same handler.
+  assert.equal(code(await session.input(n.key, 'value', 'Grace')), 'ok');
+  assert.equal(state(app)['echo'], 'Grace');
+});
+
+test('input problems: required, maxLength, kind, min, max, date format and the author error', async () => {
+  const d = viewDef({
+    control: 'core:stack',
+    children: [
+      { control: 'core:textInput', id: 'req', props: { label: 'Required', required: true } },
+      { control: 'core:textInput', id: 'long', props: { label: 'Long', maxLength: 3, value: 'abcdef' } },
+      { control: 'core:textInput', id: 'mail', props: { label: 'Mail', kind: 'email', value: 'not an address' } },
+      { control: 'core:textInput', id: 'err', props: { label: 'Err', value: 'x', error: 'Taken already.' } },
+      { control: 'core:numberInput', id: 'num', props: { label: 'Num', min: 1, max: 5, value: 9 } },
+      { control: 'core:dateInput', id: 'date', props: { label: 'Date', value: '2026-02-30' } },
+      { control: 'core:dateInput', id: 'early', props: { label: 'Early', value: '2026-01-01', min: '2026-03-01' } },
+      { control: 'core:choice', id: 'pick', props: { label: 'Pick', required: true, options: [{ value: 'a', label: 'A' }] } },
+      { control: 'core:fileInput', id: 'file', props: { label: 'File', accept: ['image'], value: [{ id: 'f', name: 'a.pdf', mediaType: 'application/pdf' }] } },
+    ],
+  });
+  const { session } = await open(d);
+  const t = session.current();
+  const codes = (id: string) => find(t, id).problems.map((p) => p.code);
+  assert.deepEqual(codes('req'), ['required']);
+  assert.deepEqual(codes('long'), ['maxLength']);
+  assert.deepEqual(codes('mail'), ['kind']);
+  assert.deepEqual(find(t, 'err').problems, [{ code: 'error', message: 'Taken already.' }]);
+  assert.deepEqual(codes('num'), ['max']);
+  assert.deepEqual(codes('date'), ['format']);
+  assert.deepEqual(codes('early'), ['min']);
+  assert.deepEqual(codes('pick'), ['required']);
+  assert.deepEqual(codes('file'), ['accept']);
+});
+
+test('choice, multi choice and slider refuse values a person could not have picked', async () => {
+  const d = viewDef({
+    control: 'core:stack',
+    children: [
+      { control: 'core:choice', id: 'c', props: { label: 'C', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] } },
+      { control: 'core:multiChoice', id: 'm', props: { label: 'M', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] } },
+      { control: 'core:slider', id: 's', props: { label: 'S', min: 0, max: 10 } },
+    ],
+  });
+  const { session } = await open(d);
+  const k = (id: string) => find(session.current(), id).key;
+  assert.equal(code(await session.event(k('c'), 'change', { value: 'z' })), 'action.invalidInput');
+  assert.equal(code(await session.input(k('c'), 'value', 'z')), 'action.invalidInput');
+  assert.equal(code(await session.event(k('c'), 'change', { value: 'b' })), 'ok');
+  assert.equal(find(session.current(), 'c').props['value'], 'b');
+  assert.equal(code(await session.event(k('m'), 'change', { value: ['a', 'a'] })), 'action.invalidInput');
+  assert.equal(code(await session.event(k('m'), 'change', { value: ['a', 'b'] })), 'ok');
+  assert.deepEqual(find(session.current(), 'm').props['value'], ['a', 'b']);
+  assert.equal(code(await session.input(k('s'), 'value', 11)), 'action.invalidInput');
+  assert.equal(code(await session.input(k('s'), 'value', 7)), 'ok');
+  assert.equal(find(session.current(), 's').props['value'], 7);
+});
+
+test('file input: a painter may remove files, but adds only files the host says it issued', async () => {
+  const held = { id: 'f1', name: 'a.jpg', mediaType: 'image/jpeg' };
+  const fresh = { id: 'f2', name: 'b.jpg', mediaType: 'image/jpeg' };
+  const d = viewDef({ control: 'core:fileInput', id: 'f', props: { label: 'Photos', multiple: true, value: [held] } });
+  const strict = await open(d);
+  const key = find(strict.session.current(), 'f').key;
+  assert.equal(code(await strict.session.event(key, 'change', { value: [held, fresh] })), 'action.invalidInput');
+  assert.equal(code(await strict.session.event(key, 'change', { value: [] })), 'ok');
+  const issued = new Set(['f2']);
+  const host = await open(d, { acceptFiles: (files) => files.every((f) => issued.has(f.id)) });
+  const key2 = find(host.session.current(), 'f').key;
+  assert.equal(code(await host.session.event(key2, 'change', { value: [held, fresh] })), 'ok');
+  assert.equal((find(host.session.current(), 'f').props['value'] as unknown[]).length, 2);
+  assert.equal(code(await host.session.event(key2, 'change', { value: [{ ...fresh, id: 'forged' }] })), 'action.invalidInput');
+});
+
+test('tabs: only the selected panel is resolved, every panel has a caption, and change moves between them', async () => {
+  const d = viewDef(
+    {
+      control: 'core:tabs',
+      id: 'tabs',
+      props: { label: 'Sections' },
+      on: { change: { set: 'state.last', to: '=event.value' } },
+      children: [
+        { control: 'core:group', props: { title: 'First' }, children: [{ control: 'core:text', id: 'one', props: { value: '1' } }] },
+        { control: 'core:group', props: { title: 'Second' }, children: [{ control: 'core:text', id: 'two', props: { value: '2' } }] },
+        { control: 'core:group', when: 'false', props: { title: 'Never' } },
+      ],
+    },
+    { state: { last: { type: 'integer?' } } },
+  );
+  const { app, session } = await open(d);
+  const tabs = find(session.current(), 'tabs');
+  assert.deepEqual(display(tabs), { selected: 0, tabs: [{ index: 0, label: 'First' }, { index: 1, label: 'Second' }] });
+  assert.equal(tabs.children.length, 1);
+  assert.ok(find(session.current(), 'one'));
+  assert.equal(code(await session.event(tabs.key, 'change', { value: 2 })), 'action.invalidInput', 'a panel left out by when does not count');
+  assert.equal(code(await session.event(tabs.key, 'change', { value: 1 })), 'ok');
+  assert.equal(state(app)['last'], 1);
+  assert.ok(find(session.current(), 'two'));
+  assert.throws(() => find(session.current(), 'one'));
+});
+
+test('dialog: closed dialogs resolve no contents; dismiss writes open false and runs the handler; only the app opens one', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:dialog', id: 'dlg', props: { title: 'Sure?' }, bind: { open: 'state.open' }, on: { dismiss: { set: 'state.dismissed', to: true } }, children: [{ control: 'core:text', id: 'inside', props: { value: 'Body' } }] },
+        { control: 'core:dialog', id: 'stuck', props: { title: 'Must choose', open: true, dismissible: false }, children: [] },
+      ],
+    },
+    { state: { open: { type: 'boolean', initial: false }, dismissed: { type: 'boolean', initial: false } } },
+  );
+  const { app, session } = await open(d);
+  assert.equal(find(session.current(), 'dlg').children.length, 0);
+  assert.equal(code(await session.event(find(session.current(), 'dlg').key, 'dismiss', {})), 'action.forbidden', 'a closed dialog cannot be dismissed');
+  assert.equal(code(await session.input(find(session.current(), 'dlg').key, 'open', true)), 'action.invalidInput');
+  assert.equal(state(app)['open'], false);
+  // Open it the way the app would: through state.
+  const ok = await app.write('/surfaces/visual/views/home/body/children/0/bind/open', true, { principal: { id: 'alice', kind: 'person', roles: [], onBehalfOf: null }, surface: 'visual' });
+  assert.equal(ok.ok, true);
+  await session.settled();
+  assert.ok(find(session.current(), 'inside'));
+  assert.equal(code(await session.input(find(session.current(), 'dlg').key, 'open', false)), 'ok', 'closing by input is a dismiss');
+  assert.equal(state(app)['open'], false);
+  assert.equal(state(app)['dismissed'], true);
+  assert.equal(code(await session.event(find(session.current(), 'stuck').key, 'dismiss', {})), 'action.forbidden');
+});
+
+test('alert: dismiss is refused unless the alert is dismissible', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:alert', id: 'a', props: { title: 'Fixed' } },
+        { control: 'core:alert', id: 'b', when: 'state.problem != null', props: { title: 'Problem', dismissible: true }, on: { dismiss: { set: 'state.problem', to: null } } },
+      ],
+    },
+    { state: { problem: { type: 'string?', initial: 'x' } } },
+  );
+  const { app, session } = await open(d);
+  assert.equal(code(await session.event(find(session.current(), 'a').key, 'dismiss', {})), 'action.forbidden');
+  assert.equal(code(await session.event(find(session.current(), 'b').key, 'dismiss', {})), 'ok');
+  assert.equal(state(app)['problem'], null);
+  assert.throws(() => find(session.current(), 'b'));
+});
+
+test('form: valid is computed from the inputs inside, written once per change, and submit runs only when valid', async () => {
+  const d = viewDef(
+    {
+      control: 'core:form',
+      id: 'form',
+      props: { label: 'Goal', submitLabel: 'Save' },
+      bind: { valid: 'state.valid' },
+      on: { submit: { set: 'state.saved', to: '=state.amount' } },
+      children: [
+        { control: 'core:numberInput', id: 'amount', props: { label: 'Amount', min: 1, required: true }, bind: { value: 'state.amount' } },
+        { control: 'core:textInput', id: 'hidden', props: { label: 'Ignored', required: true, hidden: true } },
+        { control: 'core:form', id: 'inner', props: { label: 'Inner' }, children: [{ control: 'core:textInput', id: 'innerReq', props: { label: 'Inner name', required: true } }] },
+      ],
+    },
+    { state: { amount: { type: 'number?' }, valid: { type: 'boolean', initial: true }, saved: { type: 'number?' } } },
+  );
+  const { app, host, session } = await open(d);
+  const form = () => find(session.current(), 'form');
+  assert.equal(display(form())['valid'], false, 'the missing amount makes it invalid; the hidden input and the nested form do not count');
+  assert.deepEqual(display(form())['invalid'], [find(session.current(), 'amount').key]);
+  assert.equal(state(app)['valid'], false, 'the output is written through its binding');
+  assert.equal(code(await session.event(form().key, 'submit', {})), 'action.invalidInput');
+  assert.equal(display(form())['attempted'], true);
+  assert.equal(state(app)['saved'], null);
+  assert.equal(code(await session.event(find(session.current(), 'amount').key, 'change', { value: 0 })), 'ok');
+  assert.deepEqual(find(session.current(), 'amount').problems.map((p) => p.code), ['min']);
+  assert.equal(code(await session.event(find(session.current(), 'amount').key, 'change', { value: 3 })), 'ok');
+  await session.settled();
+  assert.equal(display(form())['valid'], true);
+  assert.equal(state(app)['valid'], true);
+  assert.equal(code(await session.event(form().key, 'submit', {})), 'ok');
+  assert.equal(state(app)['saved'], 3);
+  assert.equal(code(await session.event(form().key, 'cancel', {})), 'action.forbidden', 'no cancel action without cancelLabel');
+  // No update loop: settling again writes nothing more.
+  const writes = () => host.audit.query({ kind: 'state' }).filter((r) => (r.data as Record<string, unknown>)['bind'] === '/surfaces/visual/views/home/body/bind/valid').length;
+  const before = writes();
+  await session.settled();
+  await session.settled();
+  assert.equal(writes(), before);
+  assert.equal(before, 4, 'two writes of the output (false, then true), each recorded when it starts and when it ends');
+});
+
+test('link: a view link navigates, an unsafe address is dropped, and only http, https, mailto and tel reach the tree', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:link', id: 'go', props: { label: 'Details', view: 'details', input: { id: 'r1' } } },
+        { control: 'core:link', id: 'js', props: { label: 'Script', url: 'javascript:alert(1)' } },
+        { control: 'core:link', id: 'sp', props: { label: 'Spaced', url: ' https://example.com' } },
+        { control: 'core:link', id: 'web', props: { label: 'Web', url: 'https://example.com/a?b=c' } },
+        { control: 'core:link', id: 'mail', props: { label: 'Mail', url: 'mailto:someone@example.com' } },
+        { control: 'core:link', id: 'nowhere', props: { label: 'Nowhere', view: 'missing' } },
+      ],
+    },
+    {},
+    { details: { title: '=`Request ${view.id}`', input: { id: { type: 'string', description: 'Which request.' } }, body: { control: 'core:text', props: { value: '=view.id' } } } },
+  );
+  const { session } = await open(d);
+  const t = session.current();
+  assert.ok(!('url' in find(t, 'js').props));
+  assert.ok(!('url' in find(t, 'sp').props));
+  assert.equal(find(t, 'web').props['url'], 'https://example.com/a?b=c');
+  assert.equal(find(t, 'mail').props['url'], 'mailto:someone@example.com');
+  assert.ok(!('view' in find(t, 'nowhere').props));
+  assert.ok(!JSON.stringify(t).includes('javascript:'));
+  assert.equal(t.diagnostics.filter((x) => x.code === 'view.link').length, 3);
+  assert.deepEqual(find(t, 'go').events, ['activate']);
+  assert.equal(code(await session.event(find(t, 'js').key, 'activate', {})), 'action.forbidden');
+  assert.equal(code(await session.event(find(t, 'web').key, 'activate', {})), 'ok');
+  assert.equal(session.current().view, 'home', 'an outside address is left to the painter');
+  assert.equal(code(await session.event(find(t, 'go').key, 'activate', {})), 'ok');
+  assert.equal(session.current().view, 'details');
+  assert.equal(session.current().title, 'Request r1');
+  assert.equal(session.current().canGoBack, true);
+});
+
+test('list: one item instance per element, keyed by itemKey, and select derives the item from the position', async () => {
+  const d = viewDef(
+    {
+      control: 'core:list',
+      id: 'list',
+      props: { label: 'Tasks', items: '=state.tasks', itemKey: 'id' },
+      on: { select: { set: 'state.picked', to: '=[event.item.id, event.index]' } },
+      slots: { item: { control: 'core:toggle', props: { label: '=item.label', value: '=item.done' }, on: { change: { set: 'state.toggled', to: '=[item.id, index, event.value]' } } } },
+    },
+    {
+      state: {
+        tasks: { type: 'any[]', initial: [{ id: 't1', label: 'One', done: false, private: 'kept back' }, { id: 't2', label: 'Two', done: true }] },
+        picked: { type: 'any' },
+        toggled: { type: 'any' },
+      },
+    },
+  );
+  const { app, session } = await open(d);
+  const list = find(session.current(), 'list');
+  assert.deepEqual(list.slots['item']!.map((i) => i.id), ['"t1"', '"t2"']);
+  assert.ok(!('items' in list.props), 'the raw items stay with the presenter');
+  assert.ok(!JSON.stringify(session.current()).includes('kept back'));
+  const second = list.slots['item']![1]!.nodes[0]!;
+  assert.equal(second.key, '/surfaces/visual/views/home/body/slots/item["t2"]');
+  assert.equal(code(await session.event(second.key, 'change', { value: false })), 'ok');
+  assert.deepEqual(state(app)['toggled'], ['t2', 1, false], 'a slot handler runs with the slot variables the presenter recorded');
+  assert.equal(code(await session.event(list.key, 'select', { index: 0 })), 'ok');
+  assert.deepEqual(state(app)['picked'], ['t1', 0]);
+  assert.equal(code(await session.event(list.key, 'select', { index: 0, item: { id: 'forged' } })), 'ok', 'an item sent by a painter is ignored');
+  assert.deepEqual(state(app)['picked'], ['t1', 0]);
+  assert.equal(code(await session.event(list.key, 'select', { index: 9 })), 'action.invalidInput');
+  assert.equal(code(await session.event(list.key, 'select', {})), 'action.invalidInput');
+});
+
+const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `r${i}`, name: `Name ${String.fromCharCode(97 + ((i * 7) % 26))}`, amount: (i * 37) % 100, status: i % 2 === 0 ? 'open' : 'done' }));
+
+test('table: a complete table sorts and pages itself; cell instances exist only for custom columns of shown rows', async () => {
+  const d = viewDef(
+    {
+      control: 'core:table',
+      id: 'tbl',
+      props: {
+        label: 'Rows',
+        items: '=state.rows',
+        pageSize: 5,
+        columns: [
+          { field: 'name', label: 'Name', sortable: true },
+          { field: 'amount', label: 'Amount', format: 'number', sortable: true },
+          { field: 'status', label: 'Status', format: 'custom' },
+        ],
+      },
+      on: { sort: { set: 'state.sorted', to: '=event.field' }, page: { set: 'state.page', to: '=event.page' } },
+      slots: { cell: { control: 'core:badge', props: { label: '=`${value}:${item.id}:${column.field}:${index}`' } } },
+    },
+    { state: { rows: { type: 'any[]', initial: rows(12) }, sorted: { type: 'string?' }, page: { type: 'integer?' } } },
+  );
+  const { app, session } = await open(d);
+  let tbl = find(session.current(), 'tbl');
+  assert.equal(display(tbl)['pageCount'], 3);
+  assert.equal((display(tbl)['rows'] as unknown[]).length, 5);
+  assert.equal(tbl.slots['cell']!.length, 5, 'one cell instance per shown row for the one custom column');
+  assert.equal(tbl.slots['cell']![0]!.nodes[0]!.accessibility.label, 'open:r0:status:0');
+  assert.equal(code(await session.event(tbl.key, 'sort', { field: 'status', direction: 'asc' })), 'action.invalidInput', 'the column is not sortable');
+  assert.equal(code(await session.event(tbl.key, 'sort', { field: 'amount', direction: 'desc' })), 'ok');
+  assert.equal(state(app)['sorted'], 'amount');
+  tbl = find(session.current(), 'tbl');
+  const amounts = (display(tbl)['rows'] as { cells: { value: Json }[] }[]).map((r) => r.cells[1]!.value);
+  assert.deepEqual(amounts, [...amounts].sort((a, b) => (b as number) - (a as number)));
+  assert.equal(amounts[0], Math.max(...rows(12).map((r) => r.amount)));
+  assert.equal(code(await session.event(tbl.key, 'page', { page: 4 })), 'action.invalidInput');
+  assert.equal(code(await session.event(tbl.key, 'page', { page: 3 })), 'ok');
+  assert.equal(state(app)['page'], 3);
+  tbl = find(session.current(), 'tbl');
+  assert.equal(display(tbl)['page'], 3);
+  assert.equal((display(tbl)['rows'] as unknown[]).length, 2);
+  assert.equal(tbl.props['page'], 3);
+  assert.deepEqual(tbl.writable, { sort: 'local', page: 'local', selected: 'local' });
+});
+
+test('table: selection toggles by row key, single and multiple', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:table', id: 'one', props: { label: 'One', items: '=state.rows', columns: [{ field: 'name', label: 'Name' }] }, bind: { selected: 'state.picked' }, on: { select: { set: 'state.last', to: '=event.selected' } } },
+        { control: 'core:table', id: 'many', props: { label: 'Many', items: '=state.rows', selection: 'multiple', columns: [{ field: 'name', label: 'Name' }] } },
+      ],
+    },
+    { state: { rows: { type: 'any[]', initial: rows(3) }, picked: { type: 'any[]', initial: [] }, last: { type: 'any' } } },
+  );
+  const { app, session } = await open(d);
+  const k = (id: string) => find(session.current(), id).key;
+  assert.equal(code(await session.event(k('one'), 'select', { index: 1 })), 'ok');
+  assert.deepEqual(state(app)['picked'], ['r1']);
+  assert.deepEqual(state(app)['last'], ['r1']);
+  assert.equal(code(await session.event(k('one'), 'select', { index: 2 })), 'ok');
+  assert.deepEqual(state(app)['picked'], ['r2']);
+  assert.equal(code(await session.event(k('one'), 'select', { index: 2 })), 'ok');
+  assert.deepEqual(state(app)['picked'], [], 'picking the selected row again unpicks it');
+  await session.event(k('many'), 'select', { index: 0 });
+  await session.event(k('many'), 'select', { index: 2 });
+  assert.deepEqual(find(session.current(), 'many').props['selected'], ['r0', 'r2']);
+  const selectedRows = (display(find(session.current(), 'many'))['rows'] as { selected: boolean }[]).map((r) => r.selected);
+  assert.deepEqual(selectedRows, [true, false, true]);
+  assert.equal(code(await session.input(k('one'), 'selected', ['r0', 'r1'])), 'action.invalidInput', 'a single-selection table takes one key');
+  assert.equal(code(await session.input(k('many'), 'selected', ['nope'])), 'action.invalidInput', 'keys must name rows');
+  assert.equal(code(await session.input(k('many'), 'selected', [])), 'ok');
+});
+
+test('table: a partial table keeps the order it is given and pages by its total; a large complete table pages itself', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:table', id: 'partial', props: { label: 'Partial', items: '=state.rows', complete: false, pageSize: 4, total: 10, sort: { field: 'amount', direction: 'asc' }, columns: [{ field: 'amount', label: 'Amount', sortable: true }] } },
+        { control: 'core:table', id: 'big', props: { label: 'Big', items: '=state.big', columns: [{ field: 'name', label: 'Name' }] } },
+      ],
+    },
+    { state: { rows: { type: 'any[]', initial: rows(4) }, big: { type: 'any[]', initial: rows(150) } } },
+  );
+  const { session } = await open(d);
+  const partial = find(session.current(), 'partial');
+  const order = (display(partial)['rows'] as { id: string }[]).map((r) => r.id);
+  assert.deepEqual(order, ['"r0"', '"r1"', '"r2"', '"r3"'], 'the app decides the order of a partial table');
+  assert.equal(display(partial)['pageCount'], 3);
+  assert.equal(code(await session.event(partial.key, 'page', { page: 3 })), 'ok');
+  assert.equal(code(await session.event(partial.key, 'page', { page: 4 })), 'action.invalidInput');
+  const big = find(session.current(), 'big');
+  assert.equal(display(big)['pageSize'], TABLE_AUTO_PAGE_SIZE);
+  assert.equal((display(big)['rows'] as unknown[]).length, TABLE_AUTO_PAGE_SIZE);
+});
+
+test('chart: select derives the record from its position and checks the series; a missing series color falls back to a category color', async () => {
+  const d = viewDef(
+    {
+      control: 'core:chart',
+      id: 'c',
+      props: { kind: 'bar', label: 'By priority', items: '=state.rows', category: 'k', series: [{ field: 'v', label: 'Value', color: 'brandPurple' }, { field: 'w', label: 'Other', color: 'category2' }] },
+      on: { select: { set: 'state.picked', to: '=[event.item.k, event.series]' } },
+    },
+    { state: { rows: { type: 'any[]', initial: [{ k: 'a', v: 1, w: 2 }, { k: 'b', v: 3, w: 4 }] }, picked: { type: 'any' } } },
+  );
+  const { app, session } = await open(d);
+  const c = find(session.current(), 'c');
+  assert.deepEqual((c.props['series'] as { color: string }[]).map((s) => s.color), ['category1', 'category2']);
+  assert.ok(c.degraded.some((x) => x.includes('brandPurple')));
+  assert.equal(code(await session.event(c.key, 'select', { index: 1, series: 'w' })), 'ok');
+  assert.deepEqual(state(app)['picked'], ['b', 'w']);
+  assert.equal(code(await session.event(c.key, 'select', { index: 1, series: 'k' })), 'action.invalidInput');
+  assert.equal(code(await session.event(c.key, 'select', { index: 5, series: 'v' })), 'action.invalidInput');
+});
+
+test('canvas: pointer targets must be named shapes and keys must be listed', async () => {
+  const d = viewDef(
+    {
+      control: 'core:canvas',
+      id: 'cv',
+      props: { label: 'Board', keys: ['a', 'Enter'], scene: [{ kind: 'rect', id: 'tile1', x: 0, y: 0, width: 0.5, height: 0.5, fill: 'accent' }, { kind: 'circle', x: 0.5, y: 0.5, r: 0.1, fill: 'nonsense' }] },
+      on: { pointer: { set: 'state.hit', to: '=event.target' }, key: { set: 'state.key', to: '=event.key' } },
+    },
+    { state: { hit: { type: 'string?' }, key: { type: 'string?' } } },
+  );
+  const { app, session } = await open(d);
+  const cv = find(session.current(), 'cv');
+  assert.equal((cv.props['scene'] as { fill: string }[])[1]!.fill, 'accent', 'an unknown color token falls back');
+  assert.equal(code(await session.event(cv.key, 'pointer', { phase: 'down', x: 0.1, y: 0.1, target: 'tile1' })), 'ok');
+  assert.equal(state(app)['hit'], 'tile1');
+  assert.equal(code(await session.event(cv.key, 'pointer', { phase: 'down', x: 0.1, y: 0.1, target: 'ghost' })), 'action.invalidInput');
+  assert.equal(code(await session.event(cv.key, 'pointer', { phase: 'down', x: 0.1, y: 0.1, target: null })), 'ok');
+  assert.equal(code(await session.event(cv.key, 'key', { key: 'a', phase: 'down', repeat: false })), 'ok');
+  assert.equal(state(app)['key'], 'a');
+  assert.equal(code(await session.event(cv.key, 'key', { key: 'q', phase: 'down', repeat: false })), 'action.invalidInput');
+  assert.equal(code(await session.event(cv.key, 'key', { key: 'Tab', phase: 'down', repeat: false })), 'action.invalidInput');
+});
+
+test('a host can register a model for another catalog\'s control; without one its slots stay empty with a diagnostic', async () => {
+  const d = viewDef(
+    { control: 'vt:gallery', id: 'g', props: { label: 'Pictures', items: '=state.items' }, slots: { tile: { control: 'core:text', props: { value: '=`${index}:${item}`' } } } },
+    { uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.1.0' }, vt: { id: 'org.openappdefinition.viewtest', version: '^1.0.0' } } }, state: { items: { type: 'string[]', initial: ['x', 'y'] } } },
+  );
+  const bare = await open(d);
+  assert.deepEqual(find(bare.session.current(), 'g').slots, {});
+  assert.ok(bare.session.current().diagnostics.some((x) => x.code === 'view.slot'));
+  const withModel = await open(d, {
+    models: {
+      'org.openappdefinition.viewtest:gallery': {
+        prepare: (ctx) => ({ slots: (ctx.node.props['items'] as string[]).map((item, index) => ({ slot: 'tile', id: String(index), locals: { item, index } })) }),
+      },
+    },
+  });
+  const tiles = findAll(withModel.session.current(), (n) => n.control === 'org.openappdefinition.core:text');
+  assert.deepEqual(tiles.map((t) => t.props['value']), ['0:x', '1:y']);
+});

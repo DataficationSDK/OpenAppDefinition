@@ -1,0 +1,19 @@
+{
+  "oadDesign": "0.1",
+  "id": "com.example.brand",
+  "version": "1.0.0",
+  "meta": { "name": "Example brand", "description": "A small house style for tests." },
+  "tokens": {
+    "color": {
+      "surface": "#fafafa", "text": "#111111", "textMuted": "#555555", "outline": "#777777",
+      "accent": "#aa0000", "onAccent": "#ffffff",
+      "neutral": "#555555", "info": "#0044aa", "success": "#006600", "warning": "#885500", "danger": "#aa0000",
+      "category1": "#111111", "category2": "#222222", "category3": "#333333", "category4": "#444444",
+      "category5": "#555555", "category6": "#666666", "category7": "#777777", "category8": "#888888",
+      "broken": "red; background: url(https://evil.example/x)"
+    },
+    "space": { "small": 2, "medium": 6, "large": 12 }
+  },
+  "modes": { "dark": { "color": { "surface": "#000000", "text": "#eeeeee" } } },
+  "variants": { "org.openappdefinition.core:button": { "primary": { "emphasis": "low", "nonsense": 1 } } }
+}

@@ -1,0 +1,62 @@
+{
+  "oadCatalog": "0.1",
+  "id": "org.openappdefinition.viewtest",
+  "version": "1.0.0",
+  "meta": { "name": "View test controls", "description": "Controls used only by the view presenter's tests." },
+  "contracts": {
+    "fancy": {
+      "kind": "control",
+      "intent": "A button with extra decoration.",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "What pressing it does." },
+          "glow": { "type": "boolean", "description": "Whether it glows.", "default": true }
+        },
+        "events": {
+          "press": { "description": "The person pressed it.", "payload": {} },
+          "spin": { "description": "The person spun it.", "payload": { "turns": { "type": "integer", "description": "How many turns." } } }
+        }
+      },
+      "surfaces": {
+        "visual": { "support": "degraded", "note": "Drawn as a plain button where the host lacks it.", "degradeTo": "plain" },
+        "voice": { "support": "none", "note": "Not spoken." }
+      },
+      "accessibility": { "role": "button", "labelProp": "label" }
+    },
+    "plain": {
+      "kind": "control",
+      "intent": "A plain button.",
+      "interface": {
+        "props": { "label": { "type": "string", "description": "What pressing it does." } },
+        "events": { "press": { "description": "The person pressed it.", "payload": {} } }
+      },
+      "surfaces": { "visual": { "support": "full", "note": "Drawn as a button." }, "voice": { "support": "full", "note": "Spoken." } },
+      "accessibility": { "role": "button", "labelProp": "label" }
+    },
+    "gallery": {
+      "kind": "control",
+      "intent": "Show tiles for a list of items.",
+      "interface": {
+        "props": {
+          "items": { "type": "any[]", "description": "The items." },
+          "label": { "type": "string", "description": "Name of the gallery." }
+        },
+        "slots": { "tile": { "description": "One tile per item.", "scope": { "item": "any", "index": "integer" }, "required": true } }
+      },
+      "surfaces": { "visual": { "support": "full", "note": "Tiles in a grid." }, "voice": { "support": "degraded", "note": "Read as a list." } },
+      "accessibility": { "role": "list", "labelProp": "label" }
+    },
+    "map": {
+      "kind": "control",
+      "intent": "Show places on a map.",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "What the map shows." },
+          "markers": { "type": "any[]", "description": "Markers, each with an icon address.", "remote": true, "required": false }
+        }
+      },
+      "surfaces": { "visual": { "support": "full", "note": "Drawn with tiles." }, "voice": { "support": "none", "note": "Not spoken." } },
+      "accessibility": { "role": "img", "labelProp": "label" }
+    }
+  }
+}

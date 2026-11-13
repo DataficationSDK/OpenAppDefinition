@@ -1,0 +1,11 @@
+view home "Site inspections"
+design org.openappdefinition.design.default 0.1.0
+- generic (stack)
+  - note (badge) "Online" success
+  - status (alert) "Add your details first" info "Your name and company are printed on every report."
+  - button (button) "Add your details" low emphasis icon user [variant quiet] [on press]
+  - group (group) "In progress on this device"
+    - list (list) "Inspections in progress" 0 item(s) empty "Nothing in progress."
+  - group (group) "Sent reports"
+    - table (table) "Reports you have sent from any device" 0 row(s) empty "No reports sent yet."
+      columns: "Site" | "Inspected" | "Problems found" | "Report"
