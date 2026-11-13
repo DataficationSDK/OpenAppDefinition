@@ -1,0 +1,20 @@
+[
+  {"name": "two paths", "expr": "state.goal - state.saved", "references": [["state", "goal"], ["state", "saved"]], "functions": [], "identifiers": ["state"]},
+  {"name": "macro variable excluded", "expr": "sum(state.deposits.map(d, d.amount))", "references": [["state", "deposits"]], "functions": ["sum", "map"], "identifiers": ["state"]},
+  {"name": "dynamic index stops the path", "expr": "state.items[input.i].name", "references": [["state", "items"], ["input", "i"]], "functions": [], "identifiers": ["state", "input"]},
+  {"name": "string literal index continues the path", "expr": "state.m['k'].z", "references": [["state", "m", "k", "z"]], "functions": [], "identifiers": ["state"]},
+  {"name": "number index stops the path", "expr": "state.xs[0].name", "references": [["state", "xs"]], "functions": [], "identifiers": ["state"]},
+  {"name": "whole root by dynamic index", "expr": "state[input.key]", "references": [["state"], ["input", "key"]], "functions": [], "identifiers": ["state", "input"]},
+  {"name": "has and default", "expr": "has(state.a.b) && default(user.name, 'x') != ''", "references": [["state", "a", "b"], ["user", "name"]], "functions": ["has", "default"], "identifiers": ["state", "user"]},
+  {"name": "scope read inside macro body", "expr": "[1, 2].map(x, x + state.k)", "references": [["state", "k"]], "functions": ["map"], "identifiers": ["state"]},
+  {"name": "nested macro variables", "expr": "xs.map(x, [x].map(y, y + z))", "references": [["xs"], ["z"]], "functions": ["map"], "identifiers": ["xs", "z"]},
+  {"name": "duplicates removed, prefixes kept", "expr": "state.a + state.a.b + state.a", "references": [["state", "a"], ["state", "a", "b"]], "functions": [], "identifiers": ["state"]},
+  {"name": "template", "expr": "`${user.name}: ${state.n}`", "references": [["user", "name"], ["state", "n"]], "functions": [], "identifiers": ["user", "state"]},
+  {"name": "map literal values", "expr": "{'k': state.v}", "references": [["state", "v"]], "functions": [], "identifiers": ["state"]},
+  {"name": "method call", "expr": "state.list.size()", "references": [["state", "list"]], "functions": ["size"], "identifiers": ["state"]},
+  {"name": "parentheses are transparent", "expr": "(state.a).b", "references": [["state", "a", "b"]], "functions": [], "identifiers": ["state"]},
+  {"name": "literal data has no references", "expr": "{'a': {'b': 1}}.a.b", "references": [], "functions": [], "identifiers": []},
+  {"name": "macro variable shadowing a root", "expr": "state.xs.map(state, state.v)", "references": [["state", "xs"]], "functions": ["map"], "identifiers": ["state"]},
+  {"name": "variable used outside its macro is free", "expr": "[1].map(x, x) + [x]", "references": [["x"]], "functions": ["map"], "identifiers": ["x"]},
+  {"name": "functions deduplicated in first-use order", "expr": "lower(upper(lower(s)))", "references": [["s"]], "functions": ["lower", "upper"], "identifiers": ["s"]}
+]

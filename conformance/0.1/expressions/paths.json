@@ -1,0 +1,17 @@
+[
+  {"name": "simple path", "path": "state.form.amount", "expect": ["state", "form", "amount"]},
+  {"name": "single name", "path": "item", "expect": ["item"]},
+  {"name": "dollar names", "path": "state.$meta.deposits", "expect": ["state", "$meta", "deposits"]},
+  {"name": "reserved word after the first name", "path": "state.in", "expect": ["state", "in"]},
+  {"name": "underscores and digits", "path": "state.a_1.b2", "expect": ["state", "a_1", "b2"]},
+  {"name": "empty path", "path": "", "syntaxError": true},
+  {"name": "trailing dot", "path": "state.", "syntaxError": true},
+  {"name": "leading dot", "path": ".state", "syntaxError": true},
+  {"name": "double dot", "path": "state..a", "syntaxError": true},
+  {"name": "index", "path": "state.list[0]", "syntaxError": true},
+  {"name": "whitespace", "path": "state. a", "syntaxError": true},
+  {"name": "name starting with digit", "path": "state.1a", "syntaxError": true},
+  {"name": "reserved word first", "path": "true.x", "syntaxError": true},
+  {"name": "operator", "path": "state.a-b", "syntaxError": true},
+  {"name": "expression marker", "path": "=state.a", "syntaxError": true}
+]
