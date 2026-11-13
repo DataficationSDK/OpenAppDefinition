@@ -258,6 +258,10 @@ Delegation is **attenuation only**. A principal MAY delegate a grant it holds to
 
 To **use an app**, a principal needs access to its actions. A person who installs an app holds access to all of them. That person MAY delegate access to an agent for a subset of actions, optionally time-limited. When an agent builds an app for another agent, the grants the new app requests MUST be approved by a principal that itself holds them and is allowed to delegate them, so approval always traces back to a person or organization policy.
 
+**Approval.** A grant request is approved by a person who holds full access to the app instance, or by an agent acting under authority such a person delegated to it for that contract. An agent never approves a request to run code. A request that receives no decision is declined. `onBehalfOf` records for whom a principal acts and lends it nothing: an agent has exactly the access delegated to it. A capability or code grant belongs to the app instance it was issued to and cannot be delegated to another holder.
+
+**Agents and surfaces.** An agent uses an app only through its agent surface (section 12.1). A host MUST NOT let an agent run a visual handler or write a binding, whatever access the agent holds.
+
 ### 6.2 Roles
 
 ```json
@@ -363,6 +367,8 @@ A step is an object with exactly one **kind key** from the table below, plus tha
 
 - **Scope.** Expressions in an action's steps see `state`, `sources`, `input`, `env`, `user`, `flows`, `parts`, `capabilities` and local names bound by `as` (section 3.4). The steps of a rule, a flow or a visual handler see `event` in place of `input`. An action run from such steps receives only what the `run` step's `with` passes.
 - **Transaction.** State writes made by an action are applied atomically when the outermost action completes. Steps see their own pending writes. If the action fails, its writes are discarded. Outside effects (capability calls) that already happened are not undone; they are recorded in the audit log.
+- **Only the definition runs.** A host MUST execute only steps, bindings and expressions that are part of the loaded definition. A surface names a handler or a binding by its location in the definition and supplies data for its scope; it never supplies steps.
+- **Events.** An app event raised by `emit`, an `action:<name>` completion and a `flow:<name>` transition are delivered only if the transaction that raised them commits.
 - **Termination.** There are no unbounded loops. `each` iterates a finite list. `run` MUST NOT recurse: the static call graph of actions MUST be acyclic, which is a load-time check.
 - **Effectful functions.** `random()` and `uuid()` are available only in step expressions, never in `derive`, guards or view bindings. Time comes from `env.now`, which is fixed for the duration of an action.
 
@@ -389,7 +395,7 @@ A step is an object with exactly one **kind key** from the table below, plus tha
 | `{ "every": duration }` | Repeatedly at an ISO 8601 interval while the app is active. |
 | `{ "lifecycle": "install" \| "open" \| "close" }` | At that point in the app's life. |
 
-`if` is an optional *expression* guard. `do` is an array of steps, run as an anonymous internal action with the same semantics as section 8.2. Rules run as the app principal, on behalf of the user whose state they act on.
+`if` is an optional *expression* guard. `do` is an array of steps, run as an anonymous internal action with the same semantics as section 8.2. Rules run as the app principal, on behalf of the user whose state they act on: inside a rule `user.kind` is `app` and `user.roles` is empty. When several sessions share an app instance, a rule fires only in the session whose write or event triggered it; the other sessions receive the resulting state.
 
 - A rule with an `every` trigger runs only while a surface is active, unless the app holds a grant on a capability whose contract declares the `background` trait. Unattended execution is an outside effect and is permissioned like one.
 - Hosts MUST bound rule cascades (a rule's writes triggering further rules). The limit is 16 levels; exceeding it fails the originating action with `rule.cascade`.
@@ -430,7 +436,7 @@ A flow is a finite state machine. Use one when a process has named stages and on
 - With `over`, there is one instance **per element** of a stored list. `collection` is a *path* to that list, `key` names the element's identity field and `field` names the element field that holds the current flow state; all three are required. Elements appended without that field start in `initial`. In transitions, `item` is the element, and steps may write to it (`{ "patch": "item", "with": {...} }`).
 - `states.<s>.on.<event>` is a transition or an ordered array of transitions; the first whose `if` is true (or absent) is taken. A transition has `to` (required), `if` (*expression*), `allow` (*expression* guard; failing it is `flow.forbidden`, while a false `if` just moves on to the next candidate), and `do` (steps).
 - `enter` and `exit` are optional step arrays on a state. Order on a transition: source `exit`, transition `do`, state change, target `enter`. All run in one transaction.
-- `after` maps an ISO 8601 duration to a transition taken if the instance stays in the state that long. Like `every`, timers that must fire while no surface is active need a `background` grant.
+- `after` maps an ISO 8601 duration to a transition taken if the instance stays in the state that long. Like `every`, timers that must fire while no surface is active need a `background` grant. The transition is taken once per flow instance, however many sessions have the app open.
 - An event sent to an instance whose current state has no transition for it fails with `flow.noTransition`.
 - `final: true` marks a state with no outgoing transitions.
 - Every transition raises the app event `flow:<name>` with `{ "from", "to", "event", "key" }`.
@@ -456,7 +462,9 @@ Code is the last resort, for logic that expressions, steps, rules and flows cann
 - `runtime` is `js` (an ECMAScript module whose default export is the function) or `wasm` (reserved in 0.1).
 - `source` holds the module text inline. `module` MAY be used instead: `{ "uri", "digest" }`.
 - Hosts MUST run code in an isolated sandbox, MUST enforce `limits` (defaults: 100 ms, 32 MB), and MUST require a grant naming the module (section 6). Hosts MAY decline to support code at all; a definition that uses code on such a host fails resolution for the steps that need it (section 14).
-- Input and output are validated against their declared types and copied by value across the sandbox boundary.
+- Input and output are validated against their declared types and copied by value across the sandbox boundary as plain JSON data. A result that holds anything else (a function, `undefined`, a class instance, a non-finite number, a cycle) fails with `code.failed`.
+- `limits` cover everything the module does: evaluating it, the call, any promise it returns and copying the result. A returned promise is awaited; one that cannot settle fails with `code.failed`. A host MAY cap the limits a module asks for.
+- A module has no time zone: dates behave as UTC.
 
 ## 12. Surfaces
 
@@ -601,7 +609,7 @@ Before running a definition, a host **resolves** it and produces a **resolution 
 ## 15. Inspection, explanation and audit
 
 - **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, each action, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits. The rendering is derived from structure plus `description` and `reason` text. It is deterministic, so two people looking at the same definition see the same explanation.
-- **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome), every code run, every rule firing and flow transition (with a reference to the record that caused it), and every grant issue, delegation, denial and revocation. `sensitive` values are redacted. The record MUST be readable by the app's user, and by agents that hold access to it.
+- **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome), every code run, every rule firing and flow transition (with a reference to the record that caused it), and every grant issue, delegation, denial and revocation. `sensitive` values are redacted, and so is any recorded input, output or error message computed from one. The record MUST be readable by the app's user, and by agents that hold access to it.
 - **Why.** From any audit record, a user MUST be able to walk the cause chain back to the principal action or trigger that started it.
 
 ## 16. Versioning, identity and history
