@@ -480,7 +480,7 @@ A surface exists only if its key is present. `"agent": {}` is a complete agent s
 - **Tools.** Every non-`internal` action is a tool: its name, `description`, `input` and `output` are the tool's schema. `tools.include` or `tools.exclude` narrows the set. `describe` overrides a description for agent readers.
 - **Resources.** Every state entry that is not `sensitive` is a readable resource with its type and description. `resources.include` or `resources.exclude` narrows the set, and `include` is the only way to expose a `sensitive` entry.
 - **Events.** App events listed are observable by agents (as notifications or subscriptions, depending on the adapter).
-- **Discovery.** A host MUST be able to produce, for any loaded app, a machine-readable **manifest**: the app's `id`, `version`, `meta`, instructions, tools with input and output schemas, resources with types, events, and the grants the app holds. This is how agents discover what an app can do. Adapters map the manifest onto concrete protocols (for example MCP tools and resources).
+- **Discovery.** A host MUST be able to produce, for any loaded app, a machine-readable **manifest**: the app's `id`, `version`, `meta`, instructions, tools with input and output schemas, resources with types, events, and the grants the app holds. This is how agents discover what an app can do. Adapters map the manifest onto concrete protocols (for example MCP tools and resources). An app that declares no `agent` surface exposes no tools, resources or events to agents; its manifest still carries its identity, `meta` and grants.
 - An agent invoking a tool is subject to the action's `allow` and `confirm`, and to the agent's own access to that action (section 6.1).
 
 ### 12.2 Visual surface
