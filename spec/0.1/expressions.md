@@ -23,7 +23,8 @@ Every value is one of six kinds:
 
 - **Numbers.** No expression ever produces NaN or an infinity. An operation whose mathematical result is not finite fails with subcode `range`. Negative zero is never produced: wherever a result would be negative zero, it is zero. Where this chapter says *integer*, it means a number with no fractional part.
 - **Strings.** Lengths, indexes and positions within strings count Unicode code points, not bytes or UTF-16 code units. Strings are compared by code point. Strings are never normalized: `'é'` and `'é'` are different strings.
-- **Maps.** Keys are strings. A map's keys have an order, observable through `keys`, `values`, `entries`, `string` and results: keys that are canonical array indices (the decimal form, without leading zeros, of an integer from 0 to 4294967294) come first in ascending numeric order, followed by every other key in insertion order. Insertion order is source order for map literals, first appearance for `groupBy`, and the order of members in the JSON the host received or built for maps in the scope. Key order never affects equality.
+- **String length limit.** A string built by `+`, a template, `join`, `replace`, `padStart`, `padEnd`, `upper`, `lower`, or `string()` of a list or map MUST NOT exceed 1,048,576 code points. An operation that would build a longer string fails with subcode `budget`. Where the length of the result can be computed from the operands (`+`, templates, `join`, `padStart`, `padEnd`, and an upper bound for `replace`), an implementation MUST detect this before building the string. Every other operation returns either a string of small fixed length (such as a formatted number or date) or one no longer than one of its string operands. Strings in the scope are not limited.
+- **Maps.** Keys are strings, and maps are unordered. Every operation that exposes an order of a map's keys (`keys`, `values`, `entries`, conversion of a map to a string by `string()` or a template, and any other place where an order of iteration is observable) MUST use ascending code point order of the keys. For example `keys({'b': 1, '10': 2, '9': 3})` is `['10', '9', 'b']`. The order of members in a map an evaluation returns to its host is not significant.
 - **Dates and times** are strings in ISO 8601 form (section 9). There is no separate date kind.
 
 A host supplies data to an expression through the scope (section 4). Scope data MUST be made of the six kinds above. Where a host language has an undefined or absent marker distinct from `null`, a map member holding it MUST be treated as absent. Any other value outside the data model (for example a host object or a function) MUST fail with subcode `type` when it is used as an operand.
@@ -33,7 +34,7 @@ A host supplies data to an expression through the scope (section 4). Scope data 
 Expression source is a sequence of Unicode code points.
 
 - **Whitespace** is space, tab, line feed and carriage return. It separates tokens and is otherwise ignored. There are no comments.
-- **Identifiers** match `[A-Za-z_$][A-Za-z0-9_]*`. The reserved words `true`, `false`, `null` and `in` are not identifiers, except directly after a `.`, where any identifier-shaped word is a member name (so `state.in` reads the key `in`).
+- **Identifiers** match `[A-Za-z_][A-Za-z0-9_]*`. The reserved words `true`, `false`, `null` and `in` are not identifiers, except directly after a `.`, where any identifier-shaped word is a member name (so `state.in` reads the key `in`).
 - **Numbers** match `(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. A number literal MUST NOT be immediately followed by an identifier character. A literal whose value rounds to a non-finite double is a syntax error. Leading zeros, a leading or trailing `.`, hexadecimal forms and suffixes are syntax errors. A negative number is the unary `-` operator applied to a literal.
 - **Strings** are enclosed in `'` or `"`. A string MUST NOT contain a raw line feed or carriage return. The escapes are:
 
@@ -93,7 +94,7 @@ Further rules that are part of the syntax:
 To keep hostile definitions from exhausting a host:
 
 - Source longer than 10000 code points is a syntax error.
-- An expression whose nesting depth exceeds 100 is a syntax error. The nesting depth is the height of the syntax tree: a literal, an identifier, an empty list or map, and a template with no interpolations have height 1; every other construct has height one more than its tallest operand, and a parenthesized expression has height one more than its contents. The operands are: the target of a member access; the target and index of an index; the arguments of a call; the receiver and arguments of a method call; the receiver and body of a list macro; the argument of `has`; both arguments of `default`; the elements of a list; the values of a map; the interpolations of a template; and the operands of unary, binary and conditional operators. For example `((1))` has depth 3, and a sum of 101 terms has depth 101.
+- An expression whose nesting depth exceeds 100 is a syntax error. The nesting depth is the height of the syntax tree: a literal, an identifier, an empty list or map, and a template with no interpolations have height 1; every other construct has height one more than its tallest operand, and a parenthesized expression has height one more than its contents. The operands are: the target of a member access; the target and index of an index; the arguments of a call; the receiver and arguments of a method call; the receiver and body of a list macro; the argument of `has`; both arguments of `default`; the elements of a list; the values of a map; the interpolations of a template; and the operands of unary, binary and conditional operators. For example `((1))` has depth 3. Chains of binary operators are not flattened: each operator is one level, so `1 + 1 + ... + 1` with 101 terms has depth 101 and is rejected.
 
 Implementations MUST reject exactly the expressions these rules reject, so that a definition that parses on one host parses on every host.
 
@@ -102,8 +103,8 @@ Implementations MUST reject exactly the expressions these rules reject, so that 
 An expression is evaluated against a **scope**: a map from root identifier to value, supplied by the host.
 
 - An identifier that is not bound by an enclosing list macro resolves to the scope member of that name. If the scope has no such member, evaluation fails with subcode `unknownIdentifier`. Only the scope's own members count; names inherited from an implementation's object model never resolve.
-- These root names are reserved for hosts and have the meanings given in `core.md`: `state`, `input`, `env`, `user`, `event`, `flows`, `parts`, `capabilities`, `view`, `item`, `index`, `error`. A host supplies only the roots that apply where the expression is evaluated.
-- A list macro variable is bound only inside the macro body. It shadows any scope member or outer macro variable of the same name.
+- These root names are reserved for hosts and have the meanings given in `core.md`: `state`, `input`, `env`, `user`, `event`, `flows`, `parts`, `capabilities`, `sources`, `view`, `item`, `index`, `error`. A host supplies only the roots that apply where the expression is evaluated.
+- A list macro variable is bound only inside the macro body. Inside the body it shadows any outer name, including reserved roots such as `item` and outer macro variables: `state.items.map(item, item.price)` is valid, and `item` there is the element.
 
 ## 5. Evaluation
 
@@ -112,11 +113,12 @@ Evaluation is deterministic and has no side effects. The only exceptions are `ra
 - **Order.** Operands and arguments are evaluated left to right, and all of them are evaluated before the operator or function applies, except where this chapter says otherwise: `&&`, `||`, `? :`, `default`, `has` and the list macros.
 - **Errors.** An evaluation either produces a value or fails with an error whose `code` is `expression.error` and whose `subcode` is one of those in section 11. The first error raised ends the evaluation unless a construct defined here catches it: only `has` and `default` do, and only for `missing` (section 7). What a host does with a failed expression is defined in `core.md` section 17.
 - **Results** are values in the data model. Evaluation MUST NOT modify any value in the scope. Lists and maps an expression constructs are new values; values read from the scope may be returned as they are.
+- **Resources.** If an evaluation exhausts a resource of the implementation that this chapter does not otherwise meter (for example stack depth while comparing deeply nested scope data), it MUST fail with subcode `budget` rather than with any other kind of failure.
 
 ### 5.1 Member access and indexing
 
 - `x.name` on a map yields the value of key `name`. If the map has no such key, it fails with `missing`. If `x` is `null`, it fails with `missing`. On any other kind, it fails with `type`.
-- `x[k]` on a map requires a string `k` (else `type`) and behaves like `x.k`. On a list it requires a number `k` (else `type`) that is an integer (else `range`); an index below zero or not less than the list's size fails with `missing`. On `null` it fails with `missing`. Strings cannot be indexed: use `substring`. On any other kind it fails with `type`.
+- `x[k]` on a map requires a string `k` (else `type`) and behaves like `x.k`. On a list it requires a number `k` (else `type`) that is an integer (else `range`). An index out of range (below zero, or not less than the list's size) fails with `missing`, not `range`, so `has` and `default` treat an absent element like an absent key. On `null` it fails with `missing`. Strings cannot be indexed: use `substring`. On any other kind it fails with `type`.
 - Only a map's own keys are members. In particular `constructor`, `toString` and `__proto__` are ordinary keys: absent unless the data contains them.
 
 ### 5.2 Logical and conditional operators
@@ -130,7 +132,7 @@ There is no truthiness: `null`, `0`, `''` and empty collections are never treate
 
 ### 5.3 Equality
 
-`a == b` is deep structural equality and never fails. Values of different kinds are unequal. Numbers are equal when numerically equal (`1 == 1.0`, `0 == -0`). Strings are equal when they have the same code points. Lists are equal when they have the same size and pairwise equal elements. Maps are equal when they have the same set of keys and equal values for each key, regardless of key order. `a != b` is `!(a == b)`.
+`a == b` is deep structural equality and never fails. Values of different kinds are unequal. Numbers are equal when numerically equal (`1 == 1.0`, `0 == -0`). Strings are equal when they have the same code points. Lists are equal when they have the same size and pairwise equal elements. Maps are equal when they have the same set of keys and equal values for each key. `a != b` is `!(a == b)`.
 
 ### 5.4 Ordering
 
@@ -154,7 +156,7 @@ A template evaluates to its literal text with each interpolation replaced by its
 - `null`, `true` and `false` become `null`, `true` and `false`.
 - A number becomes the string produced by ECMAScript `Number::toString` in radix 10 (ECMA-262): the shortest decimal that round-trips, without exponent for magnitudes from 1e-6 up to but excluding 1e21 (`100`, `1.5`, `0.000001`), with exponent otherwise (`1e+21`, `1e-7`). Zero, including negative zero, is `0`.
 - A string is itself.
-- A list or map becomes compact JSON text (RFC 8259) with no whitespace, members in the map's key order, numbers as above, and strings escaped as follows: `"` and `\` are escaped with a backslash; U+0008, U+0009, U+000A, U+000C and U+000D become `\b`, `\t`, `\n`, `\f`, `\r`; other code points below U+0020 become `\u00XX` with lowercase hexadecimal digits; everything else, including non-ASCII characters, is written as is.
+- A list or map becomes compact JSON text (RFC 8259) with no whitespace, map members in ascending code point order of keys, numbers as above, and strings escaped as follows: `"` and `\` are escaped with a backslash; U+0008, U+0009, U+000A, U+000C and U+000D become `\b`, `\t`, `\n`, `\f`, `\r`; other code points below U+0020 become `\u00XX` with lowercase hexadecimal digits; everything else, including non-ASCII characters, is written as is.
 
 ## 6. Dynamic values
 
@@ -165,7 +167,7 @@ A **dynamic value** (`core.md` section 3.2) is a JSON value in which strings may
 - Any other string, and every number, boolean and null, is a literal.
 - Arrays and objects are walked recursively. Object keys are never expressions.
 
-A host MUST parse every expression in a dynamic value when it loads the definition, and MUST report a syntax error together with the JSON Pointer (RFC 6901) of the offending string, relative to the dynamic value. Evaluation produces a new value of the same shape, evaluating expressions in document order; each expression is evaluated with its own budget. An evaluation error is reported with the JSON Pointer of the expression that failed.
+A host MUST parse every expression in a dynamic value when it loads the definition, and MUST report a syntax error together with the JSON Pointer (RFC 6901) of the offending string, relative to the dynamic value. Evaluation produces a new value of the same shape. Expressions are evaluated depth first, array elements in index order and object members in ascending code point order of their keys, so every host reports the same first error; each expression is evaluated with its own budget. An evaluation error is reported with the JSON Pointer of the expression that failed.
 
 ## 7. Macros
 
@@ -198,7 +200,7 @@ A list macro has the form `list.m(v, body)`. `list` MUST evaluate to a list (els
 | `l.find(x, p)` | The first element for which `p` is `true`, or `null`. Stops at the first match. |
 | `l.count(x, p)` | The number of elements for which `p` is `true`. |
 | `l.sortBy(x, k)` | New list sorted ascending by key `k`, stable. |
-| `l.groupBy(x, k)` | Map from each key `k` to the list of elements with that key, in element order. Map keys are in first-appearance order (subject to section 1). |
+| `l.groupBy(x, k)` | Map from each key `k` to the list of elements with that key, in element order. |
 | `l.sumBy(x, e)` | Sum of `e` over the elements, added left to right. `0` for an empty list. |
 | `l.minBy(x, k)` | The element with the smallest key, the first one on ties, or `null` for an empty list. |
 | `l.maxBy(x, k)` | The element with the largest key, the first one on ties, or `null` for an empty list. |
@@ -219,9 +221,9 @@ Every function can be called globally, `f(a, b)`, or as a method on its first ar
 | `avg(list)` or `avg(n, ...)` | Arithmetic mean, or `null` for an empty list. |
 | `min(list)` or `min(v, ...)` | Smallest value, or `null` for an empty list. Values MUST be all numbers or all strings. |
 | `max(list)` or `max(v, ...)` | Largest value, or `null` for an empty list. Same rule as `min`. |
-| `keys(map)` | List of keys, in key order. |
-| `values(map)` | List of values, in key order. |
-| `entries(map)` | List of `{ "key": k, "value": v }` maps, in key order. |
+| `keys(map)` | List of keys, in ascending code point order. |
+| `values(map)` | List of values, in ascending code point order of their keys. |
+| `entries(map)` | List of `{ "key": k, "value": v }` maps, in ascending code point order of keys. |
 | `reverse(x)` | New list in reverse order, or a string with its code points reversed. |
 | `slice(x, start, end?)` | New list (or string) of the elements from `start` up to but excluding `end` (default: the size). Negative indexes count from the end. Indexes are then clamped to the range 0 to size; if `end` is not greater than `start`, the result is empty. |
 | `first(list)` | First element, or `null` when empty. |
@@ -259,7 +261,7 @@ In the variadic forms, a call with exactly one argument that is a list uses that
 | `substring(s, start, end?)` | Code points of `s` selected as in `slice`. |
 | `padStart(s, length, pad?)`, `padEnd(s, length, pad?)` | `s` extended to `length` code points by repeating `pad` (default `' '`), truncating the last repetition. Unchanged if `s` is already at least `length` long or `pad` is empty. |
 
-There are no regular expressions.
+`join`, `replace`, `padStart`, `padEnd`, `upper` and `lower` are subject to the string length limit (section 1). There are no regular expressions.
 
 ### 8.4 Dates and times
 
@@ -300,15 +302,21 @@ A string argument that is not in the form a function requires fails with `range`
 
 ## 10. Cost budget
 
-Every evaluation has a budget of cost units. The default, and the budget hosts MUST use for expressions in a definition, is 100000. Each expression in a dynamic value has its own budget. When the total cost of an evaluation exceeds its budget, the evaluation fails with subcode `budget`. Costs are:
+Every evaluation has a budget of cost units. For expressions in a definition the budget is fixed at 100000: hosts MUST NOT use a different budget, so that an expression that evaluates on one host evaluates on every host. Each expression in a dynamic value has its own budget. When the total cost of an evaluation exceeds its budget, the evaluation fails with subcode `budget`.
 
-1. Each time a syntax node is evaluated: 1. This includes literals and identifiers, every node of a macro body each time the body is evaluated, and every member or index node in the argument of `has`. Parentheses are not nodes.
-2. Each element a list macro visits: 1, in addition to the cost of evaluating its body. `all`, `exists` and `find` count only the elements they visit before stopping.
-3. Each function call: the number of elements of every list argument plus the number of keys of every map argument (the receiver of a method call is an argument), charged after the arguments are evaluated.
-4. In addition: `range(n)` costs `n`; `padStart` and `padEnd` cost the target length when they pad; `split` costs the number of parts; `flatten` costs the size of its result.
-5. `in` with a list costs the size of the list. `+` on two lists costs the size of the result. Converting a list or map to a string in a template costs its number of elements or keys.
+The **deep size** of a value is 0 for a scalar, and for a list or map its number of elements or keys plus the deep sizes of its members. Costs are:
 
-For example, `1 + 2` costs 3, `size([1, 2])` costs 6, and `[1, 2, 3].map(x, x)` costs 11. Because every expression has finite size, every macro visits a finite list, and every list is paid for when it is built, every evaluation terminates.
+1. **Nodes.** Each time a syntax node is evaluated: 1. This includes literals and identifiers, every node of a macro body each time the body is evaluated, and every member or index node in the argument of `has`. Parentheses are not nodes.
+2. **Macro iteration.** Each element a list macro visits: 1, in addition to the cost of evaluating its body. `all`, `exists` and `find` count only the elements they visit before stopping.
+3. **Function arguments.** Each function call: the number of elements of every list argument plus the number of keys of every map argument (the receiver of a method call is an argument), charged after the arguments are evaluated.
+4. **Built collections.** `range(n)` costs `n`; `split` costs the number of parts; `flatten` costs the size of its result; `+` on two lists costs the size of the result. Each is charged before the result is built.
+5. **Built strings.** `+` on two strings, a template, `join`, `replace`, `padStart`, `padEnd`, `upper`, `lower`, and `string()` of a list or map each cost 1 per 1,024 code points of the string they return, rounded down. A string shorter than 1,024 code points costs 0. Converting a list or map inside a template also costs its number of elements or keys.
+6. **Equality.** Each comparison of two values for equality costs the smaller of their deep sizes. This applies to `==` and `!=`, to every element compared by `in` on a list, `contains` on a list and `indexOf` on a list, which also cost the size of the list (by rule 3, or for `in` directly), and to nothing else. Comparing with a scalar therefore costs 0.
+7. **Distinct values.** `distinct` costs the deep size of each element, and `distinctBy` the deep size of each key, in addition to rules 2 and 3. These functions compare elements by a canonical form whose construction is proportional to that deep size, rather than pairwise, so their charge does not depend on the other elements.
+
+For example: `1 + 2` costs 3; `size([1, 2])` costs 6 (four nodes plus two elements); `[1, 2, 3].map(x, x)` costs 11 (five nodes for the call and the list, and two per element); `'a' in ['a', 'b']` costs 7 (five nodes, two for the list, and 0 for comparing two scalars); `[[1, 2]] == [[1, 2]]` costs 12 (nine nodes plus the deep size 3); `padStart('', 2048)` costs 5 (three nodes plus 2 for 2,048 code points).
+
+Every expression has finite size, every macro visits a finite list, every list is paid for when it is built, and no string can exceed the length limit, so every evaluation terminates and the memory it can use is bounded.
 
 ## 11. Errors
 
@@ -319,7 +327,7 @@ A syntax error has `code` `expression.syntax` and a position in the source. An e
 | `missing` | A map has no such key, a member or index is applied to `null`, or a list index is out of range. |
 | `type` | An operand or argument has the wrong kind, a condition or predicate is not a boolean, or a value is outside the data model. |
 | `divideByZero` | The right operand of `/` or `%` is zero. |
-| `budget` | The evaluation exceeded its cost budget. |
+| `budget` | The evaluation exceeded its cost budget, would have built a string longer than the length limit (section 1), or exhausted a resource of the implementation (section 5). |
 | `unknownFunction` | A call names no function. |
 | `unknownIdentifier` | A root identifier is not in the scope. |
 | `arity` | A function was called with the wrong number of arguments. |
@@ -377,7 +385,8 @@ The syntax is a subset of CEL with template strings added. The semantics follow 
 - **Added macros and functions.** `default`, `find`, `count`, `sortBy`, `groupBy`, `sumBy`, `minBy`, `maxBy` and `distinctBy` are not CEL macros, and most functions in section 8 are not in CEL's standard library. CEL's `exists_one` and three-argument `map` are not provided.
 - **Not supported:** bytes, `uint`, `timestamp` and `duration` types (dates and durations are ISO 8601 strings); protocol buffer messages; regular expressions (`matches`); type values (`type()` returns a string); optional values and `.?`; raw, triple-quoted and byte string literals; octal and hexadecimal escapes; hexadecimal and unsigned number literals; number literals starting with `.`; comments.
 - **Reserved words.** Only `true`, `false`, `null` and `in` are reserved. CEL's other reserved words (`if`, `package`, `return` and so on) are ordinary identifiers, because they can be names in a definition.
-- **Identifiers** may start with `$`, so that hosts can expose names such as `state.$meta`.
+- **Membership** with `in` on lists and maps is as in CEL and is not a difference.
+- **Limits.** Strings built by an evaluation are limited to 1,048,576 code points (section 1).
 - **Cost budget.** Every evaluation is bounded by the cost model of section 10.
 
 ## 16. Conformance
@@ -386,7 +395,7 @@ A conforming implementation MUST produce, for every vector in `conformance/0.1/e
 
 | Shape | Meaning |
 | --- | --- |
-| `{ "expr", "scope"?, "budget"?, "effects"?, "expect" }` | Evaluating `expr` against `scope` (default `{}`) yields `expect`, compared with section 5.3 and, for lists and map keys, in order. |
+| `{ "expr", "scope"?, "budget"?, "effects"?, "expect" }` | Evaluating `expr` against `scope` (default `{}`) yields `expect`, compared with section 5.3: lists in order, maps structurally. |
 | `{ "expr", ..., "error": subcode }` | Evaluation fails with `expression.error` and that subcode. |
 | `{ "expr", ..., "syntaxError": true }` | Parsing fails with `expression.syntax`. |
 | `{ "value", "scope"?, ... }` | As above, for a dynamic value (section 6). An optional `pointer` is the JSON Pointer the error must carry. |

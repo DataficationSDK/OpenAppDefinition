@@ -22,5 +22,6 @@
   {"name": "syntax error pointer in array", "value": {"list": ["ok", "=(", "x"]}, "syntaxError": true, "pointer": "/list/1"},
   {"name": "syntax error pointer with tilde", "value": {"a~b": "=]"}, "syntaxError": true, "pointer": "/a~0b"},
   {"name": "evaluation error pointer", "value": {"x": ["ok", "=state.nope"]}, "scope": {"state": {"n": 5, "name": "Ann"}, "input": {"amount": 20}}, "error": "missing", "pointer": "/x/1"},
-  {"name": "evaluation error at the root", "value": "=1 / 0", "error": "divideByZero", "pointer": ""}
+  {"name": "evaluation error at the root", "value": "=1 / 0", "error": "divideByZero", "pointer": ""},
+  {"name": "members are evaluated in code point order of keys", "value": {"b": "=1 / 0", "a": "=nope", "10": "=1"}, "error": "unknownIdentifier", "pointer": "/a"}
 ]

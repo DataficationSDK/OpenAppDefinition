@@ -14,7 +14,7 @@ const PUNCT2 = ['==', '!=', '<=', '>=', '&&', '||'];
 const PUNCT1 = '<>!?:+-*/%.,()[]{}';
 
 export function isIdentStart(c: string | undefined): boolean {
-  return c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$');
+  return c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_');
 }
 
 export function isIdentPart(c: string | undefined): boolean {
@@ -157,7 +157,7 @@ export class Lexer {
       while (isDigit(s[j])) j++;
       i = j;
     }
-    if (isIdentPart(s[i]) || s[i] === '$') {
+    if (isIdentPart(s[i])) {
       throw new ExprSyntaxError('invalid number literal', start);
     }
     const text = s.slice(start, i);

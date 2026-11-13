@@ -1,18 +1,28 @@
 import type { BinaryExpr, Expr, MacroExpr } from './ast.ts';
 import { ExprEvalError } from './errors.ts';
 import type { EvalSubcode } from './errors.ts';
-import { BUILTINS, checkComparable, compareComparable, extraCost, finite } from './functions.ts';
+import {
+  BUILTINS,
+  boundedText,
+  chargedEqual,
+  checkComparable,
+  checkUnits,
+  compareComparable,
+  extraCost,
+  finishString,
+  finite,
+} from './functions.ts';
 import type { CallContext, Effects } from './functions.ts';
 import { parse } from './parser.ts';
 import {
+  MAX_STRING_UNITS,
   canonicalKey,
   compareStrings,
-  deepEqual,
+  deepSize,
   defineEntry,
   describeKind,
   getOwn,
   isMap,
-  toText,
 } from './values.ts';
 import type { MapValue } from './values.ts';
 
@@ -49,6 +59,11 @@ class Evaluator {
     this.remaining = budget;
     this.scope = scope;
     this.effects = options?.effects;
+  }
+
+  /** Units left, used to cap the work of metering itself. */
+  left(): number {
+    return Math.max(0, this.remaining);
   }
 
   charge(units: number, pos: number): void {
@@ -109,13 +124,18 @@ class Evaluator {
         return out;
       }
       case 'template': {
-        let s = node.strings[0] ?? '';
+        const parts: string[] = [node.strings[0] ?? ''];
+        let units = parts[0]?.length ?? 0;
         for (let i = 0; i < node.values.length; i++) {
           const valueNode = node.values[i] as Expr;
           const v = this.eval(valueNode, env);
-          s += this.text(v, valueNode.pos) + (node.strings[i + 1] ?? '');
+          const t = this.text(v, valueNode.pos, MAX_STRING_UNITS - units);
+          const tail = node.strings[i + 1] ?? '';
+          units += t.length + tail.length;
+          checkUnits(units, node.pos);
+          parts.push(t, tail);
         }
-        return s;
+        return finishString(parts.join(''), node.pos, (n) => this.charge(n, node.pos));
       }
       default: {
         const unknownNode: { kind?: unknown; pos?: unknown } = node;
@@ -124,9 +144,9 @@ class Evaluator {
     }
   }
 
-  private text(v: unknown, pos: number): string {
+  private text(v: unknown, pos: number, maxUnits: number): string {
     this.charge(extraCost([v]), pos);
-    const t = toText(v);
+    const t = boundedText(v, Math.max(0, maxUnits), pos);
     if (t === undefined) fail('type', `cannot convert ${describeKind(v)} to a string`, pos);
     return t;
   }
@@ -200,9 +220,9 @@ class Evaluator {
     const r = this.eval(node.right, env);
     switch (op) {
       case '==':
-        return deepEqual(l, r);
+        return this.equal(l, r, pos);
       case '!=':
-        return !deepEqual(l, r);
+        return !this.equal(l, r, pos);
       case '<':
       case '<=':
       case '>':
@@ -219,7 +239,7 @@ class Evaluator {
       case 'in':
         if (Array.isArray(r)) {
           this.charge(r.length, pos);
-          for (const x of r) if (deepEqual(x, l)) return true;
+          for (const x of r) if (this.equal(x, l, pos)) return true;
           return false;
         }
         if (isMap(r)) {
@@ -229,7 +249,10 @@ class Evaluator {
         return fail('type', `'in' needs a list or map on the right, got ${describeKind(r)}`, pos);
       case '+':
         if (typeof l === 'number' && typeof r === 'number') return finite(l + r, pos, "'+'");
-        if (typeof l === 'string' && typeof r === 'string') return l + r;
+        if (typeof l === 'string' && typeof r === 'string') {
+          checkUnits(l.length + r.length, pos);
+          return finishString(l + r, pos, (n) => this.charge(n, pos));
+        }
         if (Array.isArray(l) && Array.isArray(r)) {
           this.charge(l.length + r.length, pos);
           return l.concat(r);
@@ -252,6 +275,10 @@ class Evaluator {
     }
   }
 
+  private equal(a: unknown, b: unknown, pos: number): boolean {
+    return chargedEqual(a, b, (n) => this.charge(n, pos), this.left());
+  }
+
   private call(name: string, argNodes: Expr[], target: Expr | null, pos: number, env: Binding | null): unknown {
     const fn = BUILTINS.get(name);
     if (!fn) return fail('unknownFunction', `unknown function '${name}'`, pos);
@@ -269,6 +296,7 @@ class Evaluator {
       pos,
       effects: this.effects,
       charge: (units: number) => this.charge(units, pos),
+      remaining: () => this.left(),
     };
     return fn.impl(args, ctx);
   }
@@ -346,9 +374,12 @@ class Evaluator {
       }
       case 'distinctBy': {
         const seen = new Set<string>();
+        const strings = new Map<string, number>();
         const out: unknown[] = [];
         for (const x of list) {
-          const k = canonicalKey(run(x));
+          const key = run(x);
+          this.charge(deepSize(key, this.left()), pos);
+          const k = canonicalKey(key, strings);
           if (!seen.has(k)) {
             seen.add(k);
             out.push(x);
@@ -384,6 +415,23 @@ function parseCached(source: string): Expr {
 export function evaluate(expr: Expr | string, scope: Record<string, unknown>, options?: EvalOptions): unknown {
   const tree = typeof expr === 'string' ? parseCached(expr) : expr;
   if (scope === null || typeof scope !== 'object') throw new TypeError('scope must be an object');
-  return new Evaluator(scope, options).eval(tree, null);
+  const evaluator = new Evaluator(scope, options);
+  try {
+    return evaluator.eval(tree, null);
+  } catch (e) {
+    throw asEvalError(e);
+  }
+}
+
+/**
+ * Turns a host resource failure (stack exhaustion on deeply nested data, or
+ * an allocation the host refuses) into a `budget` error, so that nothing but
+ * `ExprEvalError` escapes evaluation. Other errors pass through unchanged.
+ */
+export function asEvalError(e: unknown): unknown {
+  if (e instanceof RangeError) {
+    return new ExprEvalError('budget', `evaluation exceeded a resource limit of this implementation (${e.message})`, 0);
+  }
+  return e;
 }
 

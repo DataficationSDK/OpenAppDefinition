@@ -21,11 +21,17 @@ import {
   codePoints,
   compareStrings,
   deepEqual,
+  deepSize,
   describeKind,
+  equalityCost,
   isMap,
   kindOf,
   mapKeys,
+  MAX_STRING_LENGTH,
+  MAX_STRING_UNITS,
   num,
+  ownKeys,
+  StringTooLong,
   toText,
 } from './values.ts';
 import type { MapValue } from './values.ts';
@@ -40,6 +46,8 @@ export interface CallContext {
   name: string;
   pos: number;
   charge(units: number): void;
+  /** Cost units left; used to cap metering work. */
+  remaining(): number;
   effects: Effects | undefined;
 }
 
@@ -53,6 +61,47 @@ export interface Builtin {
 
 function fail(c: CallContext, subcode: EvalSubcode, message: string): never {
   throw new ExprEvalError(subcode, `${c.name}(): ${message}`, c.pos);
+}
+
+function stringLimitError(pos: number): ExprEvalError {
+  return new ExprEvalError('budget', `string would be longer than ${MAX_STRING_LENGTH} characters`, pos);
+}
+
+/**
+ * Fails before allocation when a string about to be built from pieces
+ * totalling `units` UTF-16 code units is certainly over the length limit.
+ */
+export function checkUnits(units: number, pos: number): void {
+  if (units > MAX_STRING_UNITS) throw stringLimitError(pos);
+}
+
+/**
+ * Applies the length limit exactly to a built string and charges one unit
+ * per 1,024 code points of it. Strings under 1,024 UTF-16 units cost nothing
+ * and are not counted.
+ */
+export function finishString(s: string, pos: number, charge: (units: number) => void): string {
+  if (s.length < 1024) return s;
+  const cps = codePointLength(s);
+  if (cps > MAX_STRING_LENGTH) throw stringLimitError(pos);
+  charge(Math.floor(cps / 1024));
+  return s;
+}
+
+/** Converts a value with `string()` rules under the length limit. */
+export function boundedText(v: unknown, maxUnits: number, pos: number): string | undefined {
+  try {
+    return toText(v, maxUnits);
+  } catch (e) {
+    if (e instanceof StringTooLong) throw stringLimitError(pos);
+    throw e;
+  }
+}
+
+/** Deep equality, charging the smaller of the two operands' deep sizes first. */
+export function chargedEqual(a: unknown, b: unknown, charge: (units: number) => void, remaining: number): boolean {
+  charge(equalityCost(a, b, remaining));
+  return deepEqual(a, b);
 }
 
 /** Checks that a computed number is finite and normalizes negative zero. */
@@ -197,12 +246,18 @@ function pad(c: CallContext, args: unknown[], atStart: boolean): string {
   const fill = args.length > 2 ? argString(c, args[2], 'pad') : ' ';
   const cur = codePointLength(s);
   if (len <= cur || fill === '') return s;
-  c.charge(len);
+  if (len > MAX_STRING_LENGTH) throw stringLimitError(c.pos);
   const fillCps = codePoints(fill);
   const need = len - cur;
-  let out = '';
-  for (let i = 0; i < need; i++) out += fillCps[i % fillCps.length];
-  return atStart ? out + s : s + out;
+  const out = fill.repeat(Math.floor(need / fillCps.length)) + fillCps.slice(0, need % fillCps.length).join('');
+  return finishString(atStart ? out + s : s + out, c.pos, c.charge);
+}
+
+/** Non-overlapping occurrences of a non-empty `sub` in `s`, scanning left to right. */
+function occurrences(s: string, sub: string): number {
+  let n = 0;
+  for (let i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + sub.length)) n++;
+  return n;
 }
 
 // Date helpers
@@ -250,7 +305,7 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
       const v = a[0];
       if (typeof v === 'string') return codePointLength(v);
       if (Array.isArray(v)) return v.length;
-      if (isMap(v)) return mapKeys(v).length;
+      if (isMap(v)) return ownKeys(v).length;
       return fail(c, 'type', `expected a string, list or map, got ${describeKind(v)}`);
     }),
   ],
@@ -309,9 +364,10 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
   [
     'string',
     def(1, 1, (a, c) => {
-      const t = toText(a[0]);
-      if (t === undefined) fail(c, 'type', `cannot convert ${describeKind(a[0])} to a string`);
-      return t;
+      const v = a[0];
+      const t = boundedText(v, MAX_STRING_UNITS, c.pos);
+      if (t === undefined) fail(c, 'type', `cannot convert ${describeKind(v)} to a string`);
+      return typeof v === 'string' ? t : finishString(t, c.pos, c.charge);
     }),
   ],
   [
@@ -389,12 +445,15 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
   [
     'flatten',
     def(1, 1, (a, c) => {
+      const items = argList(c, a[0]);
+      let total = 0;
+      for (const item of items) total += Array.isArray(item) ? item.length : 1;
+      c.charge(total);
       const out: unknown[] = [];
-      for (const item of argList(c, a[0])) {
-        if (Array.isArray(item)) out.push(...item);
+      for (const item of items) {
+        if (Array.isArray(item)) for (const x of item) out.push(x);
         else out.push(item);
       }
-      c.charge(out.length);
       return out;
     }),
   ],
@@ -402,9 +461,11 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     'distinct',
     def(1, 1, (a, c) => {
       const seen = new Set<string>();
+      const strings = new Map<string, number>();
       const out: unknown[] = [];
       for (const item of argList(c, a[0])) {
-        const k = canonicalKey(item);
+        c.charge(deepSize(item, c.remaining()));
+        const k = canonicalKey(item, strings);
         if (!seen.has(k)) {
           seen.add(k);
           out.push(item);
@@ -430,14 +491,14 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     'contains',
     def(2, 2, (a, c) => {
       const v = a[0];
-      if (Array.isArray(v)) return v.some((x) => deepEqual(x, a[1]));
+      if (Array.isArray(v)) return v.some((x) => chargedEqual(x, a[1], c.charge, c.remaining()));
       return argString(c, v, 'argument').includes(argString(c, a[1], 'substring'));
     }),
   ],
   ['startsWith', def(2, 2, (a, c) => argString(c, a[0]).startsWith(argString(c, a[1], 'prefix')))],
   ['endsWith', def(2, 2, (a, c) => argString(c, a[0]).endsWith(argString(c, a[1], 'suffix')))],
-  ['lower', def(1, 1, (a, c) => argString(c, a[0]).toLowerCase())],
-  ['upper', def(1, 1, (a, c) => argString(c, a[0]).toUpperCase())],
+  ['lower', def(1, 1, (a, c) => finishString(argString(c, a[0]).toLowerCase(), c.pos, c.charge))],
+  ['upper', def(1, 1, (a, c) => finishString(argString(c, a[0]).toUpperCase(), c.pos, c.charge))],
   [
     'trim',
     def(1, 1, (a, c) => {
@@ -454,9 +515,9 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     def(2, 2, (a, c) => {
       const s = argString(c, a[0]);
       const sep = argString(c, a[1], 'separator');
-      const out = sep === '' ? codePoints(s) : s.split(sep);
-      c.charge(out.length);
-      return out;
+      // Charge for the parts before building them.
+      c.charge(sep === '' ? codePointLength(s) : occurrences(s, sep) + 1);
+      return sep === '' ? codePoints(s) : s.split(sep);
     }),
   ],
   [
@@ -464,7 +525,10 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     def(1, 2, (a, c) => {
       const l = argList(c, a[0]);
       const sep = a.length > 1 ? argString(c, a[1], 'separator') : '';
-      return l.map((x) => argString(c, x, 'element')).join(sep);
+      let units = sep.length * Math.max(0, l.length - 1);
+      for (const x of l) units += argString(c, x, 'element').length;
+      checkUnits(units, c.pos);
+      return finishString(l.join(sep), c.pos, c.charge);
     }),
   ],
   [
@@ -474,7 +538,8 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
       const from = argString(c, a[1], 'search');
       const to = argString(c, a[2], 'replacement');
       if (from === '') fail(c, 'range', 'search string must not be empty');
-      return s.split(from).join(to);
+      checkUnits(s.length + occurrences(s, from) * (to.length - from.length), c.pos);
+      return finishString(s.split(from).join(to), c.pos, c.charge);
     }),
   ],
   [
@@ -490,7 +555,7 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     'indexOf',
     def(2, 2, (a, c) => {
       const v = a[0];
-      if (Array.isArray(v)) return v.findIndex((x) => deepEqual(x, a[1]));
+      if (Array.isArray(v)) return v.findIndex((x) => chargedEqual(x, a[1], c.charge, c.remaining()));
       const s = argString(c, v);
       const sub = argString(c, a[1], 'substring');
       const unit = s.indexOf(sub);
@@ -621,7 +686,7 @@ export function extraCost(args: unknown[]): number {
   let n = 0;
   for (const a of args) {
     if (Array.isArray(a)) n += a.length;
-    else if (isMap(a)) n += mapKeys(a).length;
+    else if (isMap(a)) n += ownKeys(a).length;
   }
   return n;
 }

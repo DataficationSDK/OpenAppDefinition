@@ -24,6 +24,7 @@ export type {
   UnaryOp,
 } from './ast.ts';
 export { ExprEvalError, ExprSyntaxError, EVAL_SUBCODES } from './errors.ts';
+export { MAX_STRING_LENGTH } from './values.ts';
 export type { EvalSubcode } from './errors.ts';
 export { parse, MAX_DEPTH, MAX_SOURCE_LENGTH, RESERVED_WORDS } from './parser.ts';
 export { evaluate, DEFAULT_BUDGET } from './evaluate.ts';
@@ -48,6 +49,7 @@ export const RESERVED_ROOTS: readonly string[] = [
   'item',
   'index',
   'error',
+  'sources',
 ];
 
 /** Names of the builtin functions (callable as `f(x)` or `x.f()`). */

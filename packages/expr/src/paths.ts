@@ -7,7 +7,7 @@ import { RESERVED_WORDS } from './parser.ts';
 import { defineEntry, describeKind, getOwn, isMap } from './values.ts';
 import type { MapValue } from './values.ts';
 
-const SEGMENT = /^[A-Za-z_$][A-Za-z0-9_]*$/;
+const SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Splits a path into its names. Throws `ExprSyntaxError` if it is malformed. */
 export function parsePath(source: string): string[] {

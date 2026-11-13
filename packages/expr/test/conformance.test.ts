@@ -97,10 +97,8 @@ function run(v: Vector): void {
     return;
   }
   assert.ok('expect' in v, 'vector has no expectation');
-  const actual = exec();
-  assert.deepEqual(actual, v.expect);
-  // Map key order is observable, so it must match too.
-  assert.equal(JSON.stringify(actual), JSON.stringify(v.expect), 'key order');
+  // Lists compare in order; maps compare structurally, since maps are unordered.
+  assert.deepEqual(exec(), v.expect);
 }
 
 let total = 0;

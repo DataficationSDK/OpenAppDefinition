@@ -61,7 +61,8 @@
   {"name": "single ampersand", "expr": "true & false", "syntaxError": true},
   {"name": "reserved word in as expression", "expr": "in", "syntaxError": true},
   {"name": "character outside the grammar", "expr": "1 # 2", "syntaxError": true},
-  {"name": "identifier starting with dollar", "expr": "$x", "scope": {"$x": 1}, "expect": 1},
+  {"name": "identifier cannot start with dollar", "expr": "$x", "scope": {"$x": 1}, "syntaxError": true},
+  {"name": "identifier cannot contain dollar", "expr": "a$b", "scope": {"a": 1}, "syntaxError": true},
   {"name": "identifier with underscore and digits", "expr": "_a1", "scope": {"_a1": 2}, "expect": 2},
   {"name": "trailing tokens", "expr": "1 2", "syntaxError": true}
 ]

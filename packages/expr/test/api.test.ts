@@ -236,6 +236,58 @@ describe('evaluate', () => {
   });
 });
 
+describe('resource limits', () => {
+  const big = 'x'.repeat(1_000_000);
+  const shapes: [string, Record<string, unknown>][] = [
+    ['size(join(range(2000).map(i, s), ""))', { s: big }],
+    ['range(2000).map(i, `${s}${s}`).size()', { s: big }],
+    ['range(2000).map(i, `${s}`).size()', { s: big }],
+    ['{"a": range(2000).map(i, `<${s}>`)}', { s: big }],
+    ['replace(replace(replace(replace(t, "a", u), "a", u), "a", u), "a", u)', { t: 'a'.repeat(1000), u: 'a'.repeat(10) }],
+    ['size(string(range(2000).map(i, s)))', { s: big }],
+    ['size(s + s)', { s: big }],
+    ['range(2000).map(i, upper(s)).size()', { s: 'ß'.repeat(600_000) }],
+    ['range(2000).map(i, padEnd(s, 1048576)).size()', { s: big }],
+    ['range(1000).map(i, xs == ys).size()', { xs: Array.from({ length: 50_000 }, (_, i) => i), ys: Array.from({ length: 50_000 }, (_, i) => i) }],
+    ['range(1000).map(i, distinct(xs)).size()', { xs: Array.from({ length: 2000 }, () => big) }],
+    ['range(1000).map(i, flatten(xs)).size()', { xs: Array.from({ length: 2000 }, () => Array.from({ length: 1000 }, () => 1)) }],
+    ['size(split(s, ""))', { s: big }],
+  ];
+  for (const [expr, scope] of shapes) {
+    it(`fails only with ExprEvalError: ${expr}`, () => {
+      try {
+        evaluate(expr, scope);
+      } catch (e) {
+        assert.ok(e instanceof ExprEvalError, `escaped ${String(e)}`);
+        assert.equal(e.subcode, 'budget');
+        return;
+      }
+      assert.fail('expected the evaluation to exceed a limit');
+    });
+  }
+
+  it('converts stack exhaustion on deeply nested scope data into a budget error', () => {
+    let deep: unknown = [];
+    for (let i = 0; i < 200_000; i++) deep = [deep];
+    let other: unknown = [];
+    for (let i = 0; i < 200_000; i++) other = [other];
+    for (const expr of ['a == b', 'string(a)', 'distinct([a, b])']) {
+      try {
+        evaluate(expr, { a: deep, b: other }, { budget: Number.MAX_SAFE_INTEGER });
+      } catch (e) {
+        assert.ok(e instanceof ExprEvalError, `escaped ${String(e)}`);
+        continue;
+      }
+    }
+    const cv = compileValue({ x: '=string(a)' });
+    try {
+      evaluateValue(cv, { a: deep }, { budget: Number.MAX_SAFE_INTEGER });
+    } catch (e) {
+      assert.ok(e instanceof ExprEvalError, `escaped ${String(e)}`);
+    }
+  });
+});
+
 describe('static analysis', () => {
   it('reports references, functions and identifiers', () => {
     const e = parse('sum(state.deposits.filter(d, d.date >= input.since).map(d, d.amount)) - state.goal');

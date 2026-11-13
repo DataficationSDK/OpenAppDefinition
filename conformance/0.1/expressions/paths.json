@@ -1,7 +1,8 @@
 [
   {"name": "simple path", "path": "state.form.amount", "expect": ["state", "form", "amount"]},
   {"name": "single name", "path": "item", "expect": ["item"]},
-  {"name": "dollar names", "path": "state.$meta.deposits", "expect": ["state", "$meta", "deposits"]},
+  {"name": "dollar names are not allowed", "path": "state.$meta.deposits", "syntaxError": true},
+  {"name": "sources root", "path": "sources.deposits.status", "expect": ["sources", "deposits", "status"]},
   {"name": "reserved word after the first name", "path": "state.in", "expect": ["state", "in"]},
   {"name": "underscores and digits", "path": "state.a_1.b2", "expect": ["state", "a_1", "b2"]},
   {"name": "empty path", "path": "", "syntaxError": true},

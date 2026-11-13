@@ -9,6 +9,7 @@
   {"name": "boolean interpolation", "expr": "`${1 < 2}`", "expect": "true"},
   {"name": "list interpolates as JSON", "expr": "`${state.tags}`", "scope": {"state": {"saved": 1200, "goal": 5000, "name": "Ann", "tags": ["a", "b"], "nul": null}}, "expect": "[\"a\",\"b\"]"},
   {"name": "map interpolates as JSON", "expr": "`${ {'a': 1} }`", "expect": "{\"a\":1}"},
+  {"name": "map interpolation sorts keys", "expr": "`${ {'b': 1, 'a': 2} }`", "expect": "{\"a\":2,\"b\":1}"},
   {"name": "map literal directly after the opening brace", "expr": "`${{'a': 1}.a}`", "expect": "1"},
   {"name": "decimal interpolation", "expr": "`${0.1 + 0.2}`", "expect": "0.30000000000000004"},
   {"name": "nested template", "expr": "`x${`y${1}`}`", "expect": "xy1"},
