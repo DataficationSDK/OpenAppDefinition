@@ -249,6 +249,8 @@ Enforcement rules:
 2. A host MUST refuse to run a code module without an issued grant naming it.
 3. The definition's requests are an upper bound. A host MUST NOT issue the app more than it requested.
 4. Issued grants are scoped, time-limited and revocable. Revocation takes effect before the next operation.
+5. A grant answers one request as it was put to the approver. A host that keeps grants between runs MUST treat a kept grant as covering a request only while what the approver would be asked now is what they were asked then: the request itself, the capability it names (its contract, its `config` and the origin it reaches) and, for a code request, the module's text. When any of these has changed the host MUST withdraw the kept grant and ask again, and SHOULD tell the approver that the request replaces one they answered before. A kept grant for a request the definition no longer makes MUST be withdrawn. Narrowing chosen by the approver is not a change: a grant issued narrower than its request stays in force while the request is unchanged.
+6. A request is answered by someone who can see it. A host MAY hold the review until a person is present. When nobody is present to answer (an agent served on its own, a run without a screen), a request that was not answered earlier is declined; a host MUST NOT approve it on the person's behalf.
 
 ### 6.1 Principals and delegation
 

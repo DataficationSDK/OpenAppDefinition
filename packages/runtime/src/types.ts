@@ -75,6 +75,8 @@ export interface ApprovalRequest {
   duration?: string;
   required: boolean;
   provider?: { id: string; pricing?: unknown };
+  /** An earlier grant for this request was withdrawn because what the app asks for changed. */
+  changed?: true;
 }
 
 /**

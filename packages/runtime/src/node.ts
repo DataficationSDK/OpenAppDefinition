@@ -23,6 +23,12 @@ export interface Binding {
   owned: boolean;
   /** The configured origin, for contracts with the `egress` trait. */
   origin?: string;
+  /**
+   * The capability declaration whose connection this binding uses: its part
+   * path, its alias and its config exactly as that definition writes it. A
+   * part's capability mapped to its parent's carries the parent's.
+   */
+  declared?: { part: string[]; alias: string; config: unknown };
   traits: string[];
   note?: string;
 }

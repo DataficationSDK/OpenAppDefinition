@@ -317,7 +317,7 @@ export class Kernel implements Runtime {
       for (const b of node.bindings.values()) {
         if (!b.available || !b.traits.includes('background')) continue;
         try {
-          if (this.grants.list({ kind: 'capability', app: this.app, capability: b.alias, part: node.path, valid: true }).length > 0) return true;
+          if (this.grants.list({ kind: 'capability', app: this.app, capability: b.alias, part: node.path, valid: true }).some((g) => g.contract === b.contractId)) return true;
         } catch {
           // A failing store counts as no grant.
         }

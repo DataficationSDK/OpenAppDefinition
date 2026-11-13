@@ -16,6 +16,9 @@ export const QUALIFIED_CONTRACT_RE = new RegExp(`^[a-z0-9-]+(?:\\.[a-z0-9-]+)+:$
 /** `scheme://host[:port]`, lowercase, with no user information, path, query or fragment. */
 export const ORIGIN_RE = /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?$/;
 
+/** An opaque basis a host attaches to a capability or code grant: 1 to 128 characters of a safe set. */
+export const BASIS_RE = /^[A-Za-z0-9:_=+/.-]{1,128}$/;
+
 /** Longest id, name or text accepted from callers. */
 export const MAX_ID_LENGTH = 256;
 export const MAX_TEXT_LENGTH = 4096;
@@ -53,6 +56,10 @@ export function isId(v: unknown): v is string {
 
 export function isName(v: unknown): v is string {
   return typeof v === 'string' && NAME_RE.test(v);
+}
+
+export function isBasis(v: unknown): v is string {
+  return typeof v === 'string' && BASIS_RE.test(v);
 }
 
 export function isScope(v: unknown): v is string {

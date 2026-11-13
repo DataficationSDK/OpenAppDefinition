@@ -81,6 +81,12 @@ export interface IssuedGrant {
   request?: string;
   /** Part path when the request came from an included definition. */
   part?: string[];
+  /**
+   * What the request was when it was approved, as an opaque string the host
+   * chose (capability, code). The store never interprets it; a derived grant
+   * carries its parent's unchanged.
+   */
+  basis?: string;
   /** Alias of the capability in the app (capability). */
   capability?: string;
   /** `catalogId:contractName` (capability, authority). */

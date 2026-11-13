@@ -31,6 +31,7 @@ import {
   QUALIFIED_CONTRACT_RE,
   cloneJson,
   compareCodePoints,
+  isBasis,
   deepFreeze,
   isAppRef,
   isId,
@@ -74,6 +75,12 @@ export interface IssueContext {
   contract?: string;
   /** The capability's configured origin, when its contract has the egress trait. */
   origin?: string;
+  /**
+   * An opaque string the host uses to recognise the request as it was put
+   * to the approver, so it can tell later whether the request has changed.
+   * 1 to 128 characters of letters, digits and `:_=+/.-`. Never interpreted.
+   */
+  basis?: string;
   /** The approving principal. */
   issuer: Principal;
   /** Id of an authority grant the issuer holds. Required when the issuer is an agent. */
@@ -121,6 +128,8 @@ export interface OperationCheck {
   input?: unknown;
   env?: unknown;
   part?: string[];
+  /** When given, only grants for exactly this `catalogId:contractName` are candidates. */
+  contract?: string;
   cause?: string;
 }
 
@@ -134,6 +143,8 @@ export interface EventCheck {
   payload?: unknown;
   env?: unknown;
   part?: string[];
+  /** When given, only grants for exactly this `catalogId:contractName` are candidates. */
+  contract?: string;
 }
 
 export interface EgressCheck {
@@ -216,8 +227,8 @@ interface Now {
 const MAX_BEHALF_DEPTH = 16;
 
 const KIND_KEYS: Record<GrantKind, readonly string[]> = {
-  capability: ['app', 'request', 'part', 'capability', 'contract', 'origin', 'scopes'],
-  code: ['app', 'request', 'part', 'code'],
+  capability: ['app', 'request', 'part', 'basis', 'capability', 'contract', 'origin', 'scopes'],
+  code: ['app', 'request', 'part', 'basis', 'code'],
   access: ['app', 'actions', 'resources'],
   authority: ['contract', 'scopes'],
 };
@@ -334,6 +345,11 @@ function readGrant(v: unknown): IssuedGrant {
       if (p === undefined) fail(r, 'part must not be empty');
       g.part = p;
     }
+    const basis = own(v, 'basis');
+    if (basis !== undefined) {
+      if (!isBasis(basis)) fail(r, 'basis must be 1 to 128 characters of letters, digits and :_=+/.-');
+      g.basis = basis;
+    }
     if (!sameRef(g.holder, appPrincipal(g.app as AppRef))) fail(r, `grant ${id} must be held by its app instance`);
     if (g.where.length > 0 && kind === 'code') fail(r, 'a code grant has no conditions');
   }
@@ -369,7 +385,7 @@ function readGrant(v: unknown): IssuedGrant {
 }
 
 const FIELD_ORDER: readonly (keyof IssuedGrant)[] = [
-  'id', 'kind', 'app', 'request', 'part', 'capability', 'contract', 'origin', 'scopes', 'code', 'actions', 'resources',
+  'id', 'kind', 'app', 'request', 'part', 'basis', 'capability', 'contract', 'origin', 'scopes', 'code', 'actions', 'resources',
   'where', 'rate', 'holder', 'issuer', 'parent', 'issuedAt', 'expiresAt', 'revokedAt',
 ];
 
@@ -404,6 +420,7 @@ function checkDerivation(parent: IssuedGrant, child: IssuedGrant, reason: GrantE
   if (viaAuthority) return;
   if (!sameApp(child.app, parent.app)) fail(reason, `grant ${child.id} changes the app`);
   if (child.request !== parent.request) fail(reason, `grant ${child.id} changes the request`);
+  if (child.basis !== parent.basis) fail(reason, `grant ${child.id} changes the basis`);
   if (!samePath(child.part, parent.part) || (child.part === undefined) !== (parent.part === undefined)) fail(reason, `grant ${child.id} changes the part`);
   if (child.capability !== parent.capability) fail(reason, `grant ${child.id} changes the capability`);
   if (child.origin !== parent.origin) fail(reason, `grant ${child.id} changes the origin`);
@@ -671,11 +688,13 @@ export class GrantStore {
 
   private issueInner(request: GrantRequest, decision: unknown, rawContext: IssueContext): IssuedGrant | null {
     const context = readOnce(rawContext, 'issue context');
-    onlyKeys(context, ['app', 'request', 'part', 'contract', 'origin', 'issuer', 'authority', 'cause'], 'issue context');
+    onlyKeys(context, ['app', 'request', 'part', 'basis', 'contract', 'origin', 'issuer', 'authority', 'cause'], 'issue context');
     const app = readAppRef(own(context, 'app'), 'app');
     const requestName = own(context, 'request');
     if (!isName(requestName)) fail('invalid', 'the request name must be a name');
     const part = readPartPath(own(context, 'part'), 'part');
+    const basis = own(context, 'basis');
+    if (basis !== undefined && !isBasis(basis)) fail('invalid', 'basis must be 1 to 128 characters of letters, digits and :_=+/.-');
     const issuer = readPrincipalRef(own(context, 'issuer'), 'issuer');
     const cause = own(context, 'cause');
     if (cause !== undefined && !isId(cause)) fail('invalid', 'cause must be an id');
@@ -763,6 +782,7 @@ export class GrantStore {
       issuedAt: now.iso,
     };
     if (part !== undefined) g.part = part;
+    if (basis !== undefined) g.basis = basis as string;
     if (req.capability !== undefined) {
       g.capability = req.capability;
       g.contract = contract as string;
@@ -898,8 +918,8 @@ export class GrantStore {
 
   /**
    * Derives a narrower grant from one `by` holds, for `to`. The result keeps
-   * the parent's app, request, part, capability, contract, origin and code
-   * module; its scopes, actions and resources are subsets; its conditions
+   * the parent's app, request, part, basis, capability, contract, origin and
+   * code module; its scopes, actions and resources are subsets; its conditions
    * are the parent's plus any added; its rate is no looser (the parent's
    * when not given); and it expires no later. Any attempt to widen throws.
    * Capability and code grants are held by their app instance and can only
@@ -936,6 +956,7 @@ export class GrantStore {
     if (parent.app !== undefined) child.app = { ...parent.app };
     if (parent.request !== undefined) child.request = parent.request;
     if (parent.part !== undefined) child.part = [...parent.part];
+    if (parent.basis !== undefined) child.basis = parent.basis;
     if (parent.capability !== undefined) child.capability = parent.capability;
     if (parent.contract !== undefined) child.contract = parent.contract;
     if (parent.origin !== undefined) child.origin = parent.origin;
@@ -1057,7 +1078,8 @@ export class GrantStore {
   /**
    * Authorizes one capability operation for an app. Candidates are
    * capability grants held by the app instance for exactly this app, alias
-   * and part path that include the scope. They are tried in order of
+   * and part path (and contract, when the check names one) that include the
+   * scope. They are tried in order of
    * earliest expiry (grants without expiry last), then earliest issue, then
    * id; the first that passes every check is used. Every grant in its chain
    * must be valid and include the scope, every condition in the chain must
@@ -1067,12 +1089,13 @@ export class GrantStore {
    */
   authorizeOperation(check: OperationCheck): AuthorizationResult {
     return this.guard(check, 'operation', (now, c) => {
-      onlyKeys(c, ['app', 'capability', 'scope', 'input', 'env', 'part', 'cause'], 'operation check');
+      onlyKeys(c, ['app', 'capability', 'scope', 'input', 'env', 'part', 'contract', 'cause'], 'operation check');
       const app = readAppRef(own(c, 'app'), 'app');
       const capability = own(c, 'capability');
       const scope = own(c, 'scope');
       if (!isName(capability) || !isScope(scope)) fail('invalid', 'operation check needs a capability alias and a scope');
       const part = readPartPath(own(c, 'part'), 'part');
+      const contract = readCheckContract(own(c, 'contract'));
       const holder = appPrincipal(app);
       const candidates = [...this.grants.values()].filter(
         (g) =>
@@ -1080,6 +1103,7 @@ export class GrantStore {
           sameApp(g.app, app) &&
           sameRef(g.holder, holder) &&
           g.capability === capability &&
+          (contract === undefined || g.contract === contract) &&
           samePath(g.part, part) &&
           (g.scopes ?? []).includes(scope),
       );
@@ -1107,12 +1131,13 @@ export class GrantStore {
     try {
       const c = readOnce(check, 'event check');
       const now = this.clock();
-      onlyKeys(c, ['app', 'capability', 'scope', 'payload', 'env', 'part'], 'event check');
+      onlyKeys(c, ['app', 'capability', 'scope', 'payload', 'env', 'part', 'contract'], 'event check');
       const app = readAppRef(own(c, 'app'), 'app');
       const capability = own(c, 'capability');
       const scope = own(c, 'scope');
       if (!isName(capability) || !isScope(scope)) fail('invalid', 'event check needs a capability alias and a scope');
       const part = readPartPath(own(c, 'part'), 'part');
+      const contract = readCheckContract(own(c, 'contract'));
       const holder = appPrincipal(app);
       const candidates = [...this.grants.values()].filter(
         (g) =>
@@ -1120,6 +1145,7 @@ export class GrantStore {
           sameApp(g.app, app) &&
           sameRef(g.holder, holder) &&
           g.capability === capability &&
+          (contract === undefined || g.contract === contract) &&
           samePath(g.part, part) &&
           (g.scopes ?? []).includes(scope),
       );
@@ -1297,7 +1323,7 @@ export class GrantStore {
     if (!result.allowed) {
       try {
         const data: Record<string, unknown> = { check: what };
-        for (const key of ['capability', 'scope', 'origin', 'path', 'module', 'part', 'action', 'resource']) {
+        for (const key of ['capability', 'contract', 'scope', 'origin', 'path', 'module', 'part', 'action', 'resource']) {
           const v = own(c, key);
           if (typeof v === 'string' || (Array.isArray(v) && v.every((x) => typeof x === 'string'))) data[key] = v;
         }
@@ -1566,6 +1592,13 @@ export class GrantStore {
     this.children = children;
     this.usage = usage;
   }
+}
+
+/** The optional `contract` of an operation or event check. */
+function readCheckContract(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !QUALIFIED_CONTRACT_RE.test(v)) fail('invalid', 'contract must be catalogId:contractName');
+  return v;
 }
 
 /** The `cause` option, read without throwing; used only to describe a refusal. */

@@ -117,6 +117,7 @@ export class Gate {
       input,
       env: opts.env,
       part: node.path,
+      contract: b.contractId,
       ...(opts.cause === '' ? {} : { cause: opts.cause }),
     });
     if (!auth.allowed) return fail(auth.code, auth.reason, { input: recordedInput });
@@ -196,13 +197,13 @@ export class Gate {
       return undefined;
     }
     const subscription = `${node.path.join('.')}|${alias}.${eventName}`;
-    const auth = this.host.grants.authorizeEvent({ app: this.host.app, capability: alias, scope: ev.scope, payload, env, part: node.path });
+    const auth = this.host.grants.authorizeEvent({ app: this.host.app, capability: alias, scope: ev.scope, payload, env, part: node.path, contract: b.contractId });
     if (!auth.allowed) {
       // Only to choose whether to record: a refusal with no covering grant at all is worth one record;
       // a condition that is not true for this payload is ordinary filtering.
       const covered = this.host.grants
         .list({ kind: 'capability', app: this.host.app, capability: alias, part: node.path, valid: true })
-        .some((g) => (g.scopes ?? []).includes(ev.scope));
+        .some((g) => g.contract === b.contractId && (g.scopes ?? []).includes(ev.scope));
       if (!covered && !this.uncoveredRecorded.has(subscription)) {
         this.uncoveredRecorded.add(subscription);
         this.host.auditor.record({ kind: 'operation', principal, data, error: { code: auth.code, message: `${alias}.${eventName} events are not delivered: ${auth.reason}` } });

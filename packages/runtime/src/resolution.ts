@@ -2,11 +2,13 @@
  * Loading (core section 14): check the definition, build the tree of app
  * nodes, bind providers, report on catalogs, controls, capabilities, parts,
  * surfaces, grants and code, collect grant requests (parts' requests after
- * their parent's attenuation), ask the approver, issue grants, and start
+ * their parent's attenuation), withdraw stored grants that answered an
+ * earlier form of a request or a request no longer made, ask the approver
+ * about the rest, issue grants, and start
  * the kernel. Anything required that cannot be satisfied fails the load
  * with `resolution.failed` and leaves nothing running.
  */
-import { capabilityContract, catalogTypeContext, check, controlContract, joinPointer, originOf, satisfies } from '@openappdefinition/core';
+import { capabilityContract, catalogTypeContext, check, controlContract, digestSync, joinPointer, originOf, satisfies } from '@openappdefinition/core';
 import type { CapabilityGrant, CodeModule, Definition, Diagnostic, Grant, Linked, Part, ScopeDeclaration } from '@openappdefinition/core';
 import { GrantError, attenuateRequest } from '@openappdefinition/grants';
 import type { AppRef, AuditLog, Decision, GrantRequest, GrantStore, IssuedGrant, Principal } from '@openappdefinition/grants';
@@ -147,12 +149,14 @@ async function bindNode(h: HostServices, app: AppRef, node: AppNode, items: Repo
         if (pb.provider !== undefined) b.provider = pb.provider;
         if (pb.instance !== undefined) b.instance = pb.instance;
         if (pb.origin !== undefined) b.origin = pb.origin;
+        if (pb.declared !== undefined) b.declared = pb.declared;
       }
       node.bindings.set(alias, b);
       items.push({ kind: 'capability', name, status: b.available ? 'satisfied' : 'missing', note: `uses the parent's capability ${mapped}`, detail: { contract: contractId, provider: b.provider?.id ?? null } });
       if (!b.available && required) ok = false;
       continue;
     }
+    b.declared = { part: [...node.path], alias, config: use.config === undefined ? null : use.config };
     const range = own(own(def.uses?.catalogs, match?.alias ?? ''), 'version');
     const candidates = (h.config.providers ?? []).filter(
       (p) => isObject(p) && p.contract === contractId && typeof p.version === 'string' && (typeof range !== 'string' || satisfies(p.version, range)),
@@ -241,11 +245,65 @@ interface Pending {
   key: string;
   request: GrantRequest;
   narrowedByParent: boolean;
+  /** What the request is now; stored on the grant so a later load can tell whether it changed. */
+  basis: string;
+  /** Id of an earlier grant for this request that is withdrawn because the request changed. */
+  replaced?: string;
   contract?: string;
   origin?: string;
 }
 
-function collectRequests(h: HostServices, app: AppRef, node: AppNode, items: ReportItem[], out: Pending[], approval: ApprovalRequest[]): void {
+/** What collecting the grant requests of the app tree yields. */
+interface Collected {
+  /** Requests to put to the approver, in order, with their approval entries. */
+  pending: Pending[];
+  approval: ApprovalRequest[];
+  /** Valid grants that answered an earlier form of a request still asked for. They are withdrawn before asking. */
+  stale: { key: string; grant: IssuedGrant }[];
+  /** Part path and name of every request the definitions still make and their including apps still allow. */
+  asked: Set<string>;
+}
+
+/** Version of the description a grant basis is computed from. */
+const BASIS_FORMAT = 1;
+
+function requestKey(part: readonly string[], name: string): string {
+  return JSON.stringify([part, name]);
+}
+
+/** JSON `null` for a missing value, so that a description never holds `undefined`. */
+function orNull<T>(v: T | undefined): T | null {
+  return v === undefined ? null : v;
+}
+
+/** The request terms that are material to consent, after any adjustment by an including app. */
+function requestTerms(request: GrantRequest): Record<string, unknown> {
+  return {
+    capability: orNull(request.capability),
+    code: orNull(request.code),
+    scopes: request.scopes === undefined ? null : [...request.scopes],
+    reason: request.reason,
+    where: orNull(request.where),
+    rate: request.rate === undefined ? null : { count: request.rate.count, per: request.rate.per },
+    duration: orNull(request.duration),
+    required: request.required !== false,
+  };
+}
+
+/** Capability and code grants held by the app instance itself, valid now. */
+function heldByInstance(h: HostServices, app: AppRef): IssuedGrant[] {
+  return h.grants
+    .list({ app, holder: app.instance, valid: true })
+    .filter((g) => (g.kind === 'capability' || g.kind === 'code') && g.holder.kind === 'app' && g.holder.id === app.instance);
+}
+
+function collectRequests(h: HostServices, app: AppRef, node: AppNode, items: ReportItem[], out: Collected): void {
+  let held: IssuedGrant[] = [];
+  try {
+    held = heldByInstance(h, app).filter((g) => samePart(g.part, node.path));
+  } catch {
+    held = [];
+  }
   for (const [name, raw] of entries(node.model.definition.grants)) {
     const req = raw as Grant;
     const key = itemName(node, name);
@@ -265,22 +323,17 @@ function collectRequests(h: HostServices, app: AppRef, node: AppNode, items: Rep
       items.push({ kind: 'grant', name: key, pointer, status: 'missing', note: `the including app's adjustment is not valid: ${messageOf(e)}`, detail: { required } });
       continue;
     }
+    out.asked.add(requestKey(node.path, name));
     const kind = 'capability' in req ? 'capability' : 'code';
-    let existing: IssuedGrant[] = [];
-    try {
-      existing = h.grants.list({ kind, app, part: node.path, valid: true }).filter((g) => g.request === name);
-    } catch {
-      existing = [];
-    }
-    if (existing.length > 0) {
-      items.push({ kind: 'grant', name: key, pointer, status: 'satisfied', note: 'already granted to this app instance', detail: { grant: existing[0]!.id } });
-      continue;
-    }
-    const p: Pending = { node, name, key, request, narrowedByParent: att !== undefined };
     const base = { name, part: [...node.path], reason: request.reason, required } as ApprovalRequest;
     if (request.where !== undefined) base.where = request.where;
     if (request.rate !== undefined) base.rate = { ...request.rate };
     if (request.duration !== undefined) base.duration = request.duration;
+    // Everything the person is shown or that decides what the grant reaches. A stored grant
+    // answers this request only while this description is unchanged.
+    const described: Record<string, unknown> = { format: BASIS_FORMAT, kind, name, part: [...node.path], request: requestTerms(request) };
+    let contract: string | undefined;
+    let origin: string | undefined;
     if (kind === 'capability') {
       const alias = (req as CapabilityGrant).capability;
       const b = node.bindings.get(alias);
@@ -295,8 +348,17 @@ function collectRequests(h: HostServices, app: AppRef, node: AppNode, items: Rep
       base.target = { capability: alias, contract: b.contractId, scopes };
       const pricing = b.provider?.pricing ?? b.contract.distribution?.pricing;
       if (b.provider !== undefined) base.provider = { id: b.provider.id, ...(pricing === undefined ? {} : { pricing }) };
-      p.contract = b.contractId;
-      if (b.origin !== undefined) p.origin = b.origin;
+      contract = b.contractId;
+      if (b.origin !== undefined) origin = b.origin;
+      described['capability'] = {
+        alias,
+        contract: b.contractId,
+        catalog: { id: orNull(b.catalog?.id), version: orNull(b.catalog?.version) },
+        declared: b.declared === undefined ? null : { part: [...b.declared.part], alias: b.declared.alias, config: b.declared.config },
+        origin: orNull(b.origin),
+        provider: b.provider === undefined ? null : { id: b.provider.id, pricing: orNull(pricing) },
+        scopes,
+      };
     } else {
       const code = String(own(req, 'code'));
       const issue = node.codeIssues.get(code);
@@ -305,11 +367,47 @@ function collectRequests(h: HostServices, app: AppRef, node: AppNode, items: Rep
         continue;
       }
       base.target = { code };
+      const mod = own(node.model.definition.code, code);
+      described['code'] = {
+        module: code,
+        runtime: orNull(own(mod, 'runtime')),
+        source: orNull(own(mod, 'source')),
+        external: orNull(own(mod, 'module')),
+        limits: orNull(own(mod, 'limits')),
+      };
     }
-    out.push(p);
-    approval.push(base);
+    let basis: string;
+    try {
+      basis = digestSync(described);
+    } catch (e) {
+      items.push({ kind: 'grant', name: key, pointer, status: 'missing', note: `not asked: the request could not be described: ${messageOf(e)}`, detail: { required } });
+      continue;
+    }
+    const mine = held.filter((g) => g.request === name);
+    const current = mine.filter((g) => g.basis === basis);
+    const outdated = mine.filter((g) => g.basis !== basis);
+    for (const g of outdated) out.stale.push({ key, grant: g });
+    if (current.length > 0) {
+      items.push({ kind: 'grant', name: key, pointer, status: 'satisfied', note: 'already granted to this app instance', detail: { grant: current[0]!.id } });
+      continue;
+    }
+    const p: Pending = { node, name, key, request, narrowedByParent: att !== undefined, basis };
+    if (contract !== undefined) p.contract = contract;
+    if (origin !== undefined) p.origin = origin;
+    if (outdated.length > 0) {
+      p.replaced = outdated[0]!.id;
+      base.changed = true;
+    }
+    out.pending.push(p);
+    out.approval.push(base);
   }
-  for (const child of node.children.values()) collectRequests(h, app, child, items, out, approval);
+  for (const child of node.children.values()) collectRequests(h, app, child, items, out);
+}
+
+/** Whether a grant's part path (absent for the root) is this node's. */
+function samePart(part: readonly string[] | undefined, path: readonly string[]): boolean {
+  const p = part ?? [];
+  return p.length === path.length && p.every((s, i) => s === path[i]);
 }
 
 function narrows(decision: Decision): boolean {
@@ -404,9 +502,35 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
   }
 
   // Grant requests.
-  const pending: Pending[] = [];
-  const approval: ApprovalRequest[] = [];
-  collectRequests(h, app, root, items, pending, approval);
+  const collected: Collected = { pending: [], approval: [], stale: [], asked: new Set() };
+  collectRequests(h, app, root, items, collected);
+  const { pending, approval } = collected;
+
+  // A stored grant answers a request only as it was put to the person. Before asking, withdraw
+  // the grants that answered an earlier form of a request, and those for requests no longer
+  // made at all. A replaced grant stays withdrawn whatever the person now decides.
+  const withdraw: { key: string; grant: IssuedGrant }[] = [...collected.stale];
+  try {
+    for (const g of heldByInstance(h, app)) {
+      if (!collected.asked.has(requestKey(g.part ?? [], g.request ?? ''))) withdraw.push({ key: [...(g.part ?? []), g.request ?? ''].join('.'), grant: g });
+    }
+  } catch {
+    // Listing fails only with the store's clock, and authorization refuses everything while it does.
+  }
+  for (const { key, grant } of withdraw) {
+    let why = 'it is still valid';
+    try {
+      if (h.grants.validity(grant.id).valid) h.grants.revoke(grant.id, principal, loadRecord === '' ? {} : { cause: loadRecord });
+    } catch (e) {
+      why = messageOf(e);
+    }
+    // The revocation can take effect even when recording it fails; what counts is whether the grant still holds.
+    if (h.grants.validity(grant.id).valid) {
+      items.push({ kind: 'grant', name: key, status: 'missing', note: `an earlier grant for it could not be withdrawn: ${why}`, detail: { grant: grant.id } });
+      disposeConnected();
+      return failure(items, `an earlier grant for ${key} no longer matches what the app asks for and could not be withdrawn`, checked.diagnostics);
+    }
+  }
   let decisions: Record<string, Decision> = {};
   let approverNote: string | undefined;
   if (approval.length > 0) {
@@ -436,6 +560,7 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
           app,
           request: p.name,
           ...(p.node.path.length > 0 ? { part: [...p.node.path] } : {}),
+          basis: p.basis,
           ...(p.contract === undefined ? {} : { contract: p.contract }),
           ...(p.origin === undefined ? {} : { origin: p.origin }),
           issuer: principal,
@@ -451,9 +576,11 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     if (grant !== null) {
       issued.push(grant);
       const narrowed = narrows(decision as Decision) || p.narrowedByParent;
-      items.push({ kind: 'grant', name: p.key, pointer, status: narrowed ? 'degraded' : 'satisfied', ...(narrowed ? { note: 'issued narrower than requested' } : {}), detail: { grant: grant.id, required } });
+      const replaced = p.replaced === undefined ? {} : { replaced: p.replaced };
+      items.push({ kind: 'grant', name: p.key, pointer, status: narrowed ? 'degraded' : 'satisfied', ...(narrowed ? { note: 'issued narrower than requested' } : {}), detail: { grant: grant.id, required, ...replaced } });
     } else {
-      items.push({ kind: 'grant', name: p.key, pointer, status: 'missing', note: note ?? 'declined', detail: { required } });
+      const replaced = p.replaced === undefined ? {} : { replaced: p.replaced };
+      items.push({ kind: 'grant', name: p.key, pointer, status: 'missing', note: note ?? 'declined', detail: { required, ...replaced } });
       if (required && declinedRequired === undefined) declinedRequired = p.key;
     }
   }
