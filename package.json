@@ -1,0 +1,17 @@
+{
+  "name": "open-app-definition",
+  "private": true,
+  "type": "module",
+  "description": "Open App Definition (OAD): a portable standard for AI-assembled apps, with a reference implementation.",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.18" },
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
