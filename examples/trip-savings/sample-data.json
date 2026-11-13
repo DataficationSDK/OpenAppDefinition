@@ -1,0 +1,185 @@
+{
+  "bank": {
+    "listTransactions": [
+      {
+        "id": "txn-8827",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-11-10",
+        "amount": 250,
+        "currency": "USD",
+        "description": "Payday transfer",
+        "category": "transfer",
+        "pending": true
+      },
+      {
+        "id": "txn-8826",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-11-06",
+        "amount": 24.05,
+        "currency": "USD",
+        "description": "Round-up savings",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8825",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-11-01",
+        "amount": 250,
+        "currency": "USD",
+        "description": "Payday transfer",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8824",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-28",
+        "amount": 60,
+        "currency": "USD",
+        "description": "Transfer from checking",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8823",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-23",
+        "amount": 250,
+        "currency": "USD",
+        "description": "Payday transfer",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8822",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-19",
+        "amount": 19.88,
+        "currency": "USD",
+        "description": "Round-up savings",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8821",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-14",
+        "amount": 120,
+        "currency": "USD",
+        "description": "Sold old bike",
+        "category": "income",
+        "pending": false
+      },
+      {
+        "id": "txn-8820",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-10",
+        "amount": 250,
+        "currency": "USD",
+        "description": "Payday transfer",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8819",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-05",
+        "amount": 75,
+        "currency": "USD",
+        "description": "Transfer from checking",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8818",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-10-01",
+        "amount": 22.17,
+        "currency": "USD",
+        "description": "Round-up savings",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8817",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-09-26",
+        "amount": 250,
+        "currency": "USD",
+        "description": "Payday transfer",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8816",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-09-22",
+        "amount": 200,
+        "currency": "USD",
+        "description": "Gift from Grandma",
+        "category": "income",
+        "pending": false
+      },
+      {
+        "id": "txn-8815",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-09-17",
+        "amount": 100,
+        "currency": "USD",
+        "description": "Transfer from checking",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8814",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-09-13",
+        "amount": 18.42,
+        "currency": "USD",
+        "description": "Round-up savings",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8813",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-09-08",
+        "amount": 250,
+        "currency": "USD",
+        "description": "Payday transfer",
+        "category": "transfer",
+        "pending": false
+      },
+      {
+        "id": "txn-8812",
+        "accountId": "acct-sav-01",
+        "accountKind": "savings",
+        "date": "2026-09-04",
+        "amount": 150,
+        "currency": "USD",
+        "description": "Transfer from checking",
+        "category": "transfer",
+        "pending": false
+      }
+    ]
+  },
+  "notify": {
+    "send": "ntf-3f2a91c0"
+  }
+}

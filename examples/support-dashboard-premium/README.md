@@ -1,0 +1,22 @@
+# Support Dashboard with premium charts
+
+> "Use the premium charts from that new catalog in my dashboard."
+
+## What it does
+
+The support dashboard from `../support-dashboard/`, unchanged except for the priority chart, which is now drawn by `breakdownChart` from a commercial catalog (`../catalogs/com.example.premium-charts.oadcatalog.json`). The vendor chart adds a target reference line, value labels and an export button that saves the chart or its data to a file the user picks. On a host that cannot provide the vendor control, the node's `fallback` draws the same data with the core chart and the dashboard works as before.
+
+## What it exercises
+
+- **A second catalog** under the alias `charts`, with a control contract that accepts every core chart prop with the same meaning, plus its own.
+- **`fallback`** on the chart node: the core chart with the same props and the same `select` handler.
+- **Vendor contract metadata** in the catalog: `distribution` (a commercial license, `paid` pricing with terms, provenance), `conformance` (a partial pass of a conformance suite), `implementations` (a web module with a digest) and `requires` (the chart needs `files.save` from the core `files` capability for its export button).
+- **Covering `requires`:** the definition declares `core:files` as an optional capability and requests `files.save` as an optional grant, so declining it costs only the export button.
+- **`meta.derivedFrom`** names the plain dashboard and pins its digest (checked by the tests).
+- **A signature sidecar.** `com.example.premium-charts.oadcatalog.sig.json` holds an Ed25519 signature over the catalog's digest. The public key is pinned in `../catalogs/keys.json` under its `keyId`, and the tests verify both the digest and the signature.
+
+## Notes
+
+- The vendor, its URLs and its module are fictional. The implementation `digest` is a placeholder in the right format, not the digest of a real file, so a host that tries to fetch the module will fail and use the fallback. That exercises the fallback path, but do not read the digest as meaningful.
+- Re-signing after any change to the catalog requires the private key, which is not part of the repository; change the catalog, and the signature test will fail until it is re-signed.
+- `sample-data.json` is the same as the plain dashboard's: the vendor chart calls no operation the app can see.

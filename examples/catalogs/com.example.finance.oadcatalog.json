@@ -1,0 +1,124 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/catalog.schema.json",
+  "oadCatalog": "0.1",
+  "id": "com.example.finance",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Example Finance",
+    "description": "Read-only access to a person's bank accounts: which accounts they have, the transactions on them and their balances. Providers connect to banks through whatever aggregator the host trusts; the contract never names one.",
+    "publisher": "Example Finance Working Group",
+    "license": "Apache-2.0",
+    "homepage": "https://finance.example.com/oad"
+  },
+  "types": {
+    "AccountKind": {
+      "title": "Account kind",
+      "description": "The broad purpose of an account, as the bank classifies it.",
+      "type": "string",
+      "enum": ["checking", "savings", "credit", "loan", "investment"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "One account the person holds. The number is never exposed, only a masked form for recognition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Provider-issued identifier, stable for this account." },
+        "name": { "type": "string", "description": "The account's name as the person or bank calls it, such as Holiday saver." },
+        "kind": { "$ref": "#/types/AccountKind", "description": "What sort of account it is." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code of the account's currency." },
+        "mask": { "type": "string", "maxLength": 8, "description": "The last few digits of the account number, for recognition only." }
+      },
+      "required": ["id", "name", "kind", "currency"],
+      "additionalProperties": false
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "One movement of money on an account. Money in is positive, money out is negative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Provider-issued identifier, stable across reads." },
+        "accountId": { "type": "string", "description": "The account it was posted to." },
+        "accountKind": { "$ref": "#/types/AccountKind", "description": "The kind of that account, repeated so callers need not look it up." },
+        "date": { "type": "string", "format": "date", "description": "The calendar date the bank booked it." },
+        "amount": { "type": "number", "description": "Signed amount in the account currency: positive for money in, negative for money out." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code of the amount." },
+        "description": { "type": "string", "description": "The bank's description, such as a payee or transfer note." },
+        "category": { "type": "string", "description": "A broad category the provider assigned, such as transfer or groceries, when it has one." },
+        "pending": { "type": "boolean", "description": "Whether the bank has not finished booking it yet." }
+      },
+      "required": ["id", "accountId", "accountKind", "date", "amount", "currency", "description", "pending"],
+      "additionalProperties": false
+    }
+  },
+  "contracts": {
+    "accounts": {
+      "kind": "capability",
+      "intent": "Read a person's bank accounts, the transactions on them and their balances, without moving money. Use it to track savings, budgets and spending.",
+      "since": "1.0.0",
+      "interface": {
+        "operations": {
+          "listAccounts": {
+            "description": "List the accounts the person has connected, without balances.",
+            "input": {},
+            "output": "Account[]",
+            "scope": "accounts.read",
+            "effect": "read"
+          },
+          "listTransactions": {
+            "description": "List transactions, newest first, filtered by kind of account, direction and date range.",
+            "input": {
+              "accountKind": {
+                "type": { "type": "string", "enum": ["checking", "savings", "credit", "loan", "investment", "any"] },
+                "description": "Only transactions on accounts of this kind. any includes every account.",
+                "default": "any"
+              },
+              "direction": {
+                "type": { "type": "string", "enum": ["in", "out", "any"] },
+                "description": "in for money arriving, out for money leaving, any for both.",
+                "default": "any"
+              },
+              "since": { "type": "date", "description": "Earliest booking date to include.", "required": false },
+              "until": { "type": "date", "description": "Latest booking date to include.", "required": false },
+              "limit": {
+                "type": { "type": "integer", "minimum": 1, "maximum": 1000 },
+                "description": "Most transactions to return.",
+                "default": 200
+              }
+            },
+            "output": "Transaction[]",
+            "scope": "transactions.read",
+            "effect": "read"
+          },
+          "getBalance": {
+            "description": "Get the current balance of one account, in its currency.",
+            "input": {
+              "accountId": { "type": "string", "description": "Id of the account." }
+            },
+            "output": "number",
+            "scope": "balance.read",
+            "effect": "read"
+          }
+        },
+        "events": {
+          "transactionPosted": {
+            "description": "A new transaction was booked on one of the connected accounts. The payload repeats the account kind and direction under the names listTransactions takes as filters, so a grant narrowed by them narrows this event the same way.",
+            "payload": {
+              "transaction": { "type": "Transaction", "description": "The new transaction." },
+              "accountKind": { "type": "AccountKind", "description": "The kind of account it was booked on." },
+              "direction": { "type": { "type": "string", "enum": ["in", "out"] }, "description": "in for money arriving, out for money leaving." }
+            },
+            "scope": "transactions.read"
+          }
+        },
+        "scopes": {
+          "accounts.read": { "description": "See the names and kinds of your connected accounts.", "sensitivity": "medium" },
+          "transactions.read": { "description": "See transactions on your connected accounts: amounts, dates and descriptions.", "sensitivity": "high" },
+          "balance.read": { "description": "See how much money is in your accounts.", "sensitivity": "high" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    }
+  }
+}

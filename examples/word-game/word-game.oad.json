@@ -1,0 +1,580 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
+  "oad": "0.1",
+  "id": "com.example.word-game",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Word Builder",
+    "description": "A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.",
+    "license": "Apache-2.0",
+    "tags": ["game", "kids", "words", "travel"],
+    "icon": "star"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.1.0" }
+  },
+  "types": {
+    "Tile": {
+      "title": "Letter tile",
+      "description": "One letter on the board.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The tile's shape name on the canvas, such as tile3." },
+        "ch": { "type": "string", "minLength": 1, "maxLength": 1, "description": "The letter, in lower case." },
+        "pos": { "type": "integer", "minimum": 0, "description": "Where the tile sits in the row, from the left." },
+        "used": { "type": "boolean", "description": "Whether the tile is part of the word being built." }
+      },
+      "required": ["id", "ch", "pos", "used"],
+      "additionalProperties": false
+    }
+  },
+  "grants": {
+    "wordList": {
+      "code": "findWords",
+      "reason": "Runs a small built-in word list to find every word hidden in each round's letters, so the game can check your guesses and show the words you missed. It has no access to anything else.",
+      "rate": { "count": 120, "per": "PT1H" }
+    }
+  },
+  "code": {
+    "findWords": {
+      "description": "Finds every word in the game's built-in list of about 1,400 everyday words that can be made from the given letters, longest first.",
+      "runtime": "js",
+      "input": {
+        "letters": { "type": "string", "description": "The letters of this round, such as planet." }
+      },
+      "output": "string[]",
+      "source": "const WORDS = 'able ace acre act actor add after age aged agent ago aid aim air alarm alert alien alike all alone along also alter and angel anger angle angry animal ankle ant anti any apart ape apple apron apt arc arch are area arena argue arise ark arm armor army arrow art ascend ash aside ask ate atlas aunt bad bag bake baker bald ball ban band bang bank banter bar bare bark barn base basin basket bat bath bay beach bead beak beam bean bear beard beast beat bed bee beg begin being bell belt bench bend berry best bet bid big bike bin bird bit bite black blade blame blank blast blaze blend blind blink block bloom blue boa board boast boat body bog bold bolt bone boo book boot bore born boss both bottle bow bowl box boy brain brand brave bread break brick bride brief bring broad brown brush bud bug build bulb bump bun burn burnt bus bush busy but buy cab cabin cage cake calm came camel camp can candle candy cane canoe cap car card care cargo carol carrot carry cart case cast castle cat cater cave cedar cell chain chair chalk charm chart chase cheap check cheer chess chest chief child chill chin chip choir cider city clap claw clay clean clear climb clip cloak clock close cloth cloud club clue coal coast coat cod code cog coin cold colt comb come con cone cook cool cop cope coral cord core corn cost cot count cover cow crab cradle crane crate crawl crew crop crow crowd crown crust cry cub cube cup cut cute dad dam dance danger dare dark dart date dawn day deal dealt dear deer delta den desk dew dial dice did dig dim din dine diner dingo dip dirt dirty dish dive dock does dog doll dome don done donor door dose dot dough dove down dozen drag dragon drain drama draw dream dress drink drive drop drum dry duck due dug dune dust each eagle ear early earn earth east easy eat edge egg eight elbow elf elk elm else end enter entry equal era eve even event ever ewe extra eye fable face fact fade faint fair fairy faith fall false fame fan far farm fast fat fear feast fed fee feed feel fence fern ferry few field fig film fin final find fine fir fire fish fit five fix flag flame flash flat fleet flew flip float flock flood floor flop flour flow fluid flute fly foal foam focus foe fog fold folk food foot for force forge fork form fort forty found four fox frame fresh frog from front frost fruit fuel full fun fur gain gale game gap garden garnet gas gate gave gear gel gem get giant gift girl give glad glade glass globe glove glow glue gnu goal goat gold golf gone good goose got grab grace grain gram grand granite grape grass gray great green greet grew grin grind grip ground group grove grow guard guest guide guitar gum gun gust gut guy habit hair half hall ham hand hang happy hard hare harm harp harsh has haste hat hate have hawk hay head heal heap hear heart heat heavy hedge held hello helm help hen her herd here hero hid hide high hike hill him hint hip his hit hive hog hold hole home honey hood hook hoop hop hope horn horse hose host hot hotel hour house how hub hue hug huge hum human humor hunt hunter hut ice icy idea ideal ill image inch ink inlet inn input insect ion iron island isle item its ivory ivy jail jam jar jaw jet jog jolly joy jug juice jump june jungle just keen keep keg kept key kick kid kin kind king kit kite knee knelt knit knot know lab label lace lad ladder lady lag laid lake lamb lament lamp lance land lane lap large laser last late later laugh lava law lay layer lead leaf lean learn led left leg lemon lend lens less let level lid lie light linen liner lion lip list listen lit live llama load loaf lock lodge loft log logo long look loop lose lost lot loud love low luck lump lunar lunch mad made magic magnet mail main major make male man mane many map maple marble march mare mark mask mast master mat match mate math may meal meat medal melt men mental menu met metal meter mid mild milk mind mine minor mint miss mist mitten mix model mole mom monkey mood moon mop moral more moss most moth motor mount mouse mouth move movie much mud mug mule music nail name nap navy near neat neck need nerve nest net never new news next nib nice night nine noble nod noise none nor north nose not note novel now nun nurse nut oak oar oat ocean odd oil old olive one onset open oral orange orb orbit order ore organ otter our out outer oven over owe owl own owner pace pack page paid pail pain paint pair pal pale palm pan pane panel paper par parent park parrot part party past pasta pat path patio paw pay pea peace peak pear pearl pedal peg pen pencil penny pest pet petal piano pick pie pig pile pilot pin pine pink pint pinto pipe pirate pit pitch place plain plan plane planet plant plate play plaza plot plum pod poem point polar pole pond pony pool poor pop porch port portal pose post pot pound pour power press price pride print prism prize pro proud prune pub pug pun pup puppy put quiet quilt rabbit race racket radar radio raft rag rage rail rain rainy rake ram ramp ran ranch rang range ranger rap rapid rare rat rate raven raw ray reach react read ready real red rein relay rent reply rest rib rice rich rid ride rider ridge rig right rim ring rip ripe rise rival river road roam roar roast rob robe robin rock rocket rocky rod rode rodent rodeo role roll roman roof room roost root rope rose rot rough round route row royal rub ruby rug rule rumor run rung rust sad saddle safe sag sail saint salad sale salmon salon salt same sand sang sank sap sat saw say scale scarf scene scent score scout sea seal seat sector see seed seen self sell send set sew shape share shark she sheep shelf shell shine ship shirt shoe shop shore short shot shout show shy sight silent silly sing sink sip sir sit site six size skate ski sky slate sled sleep slid slide slim slip slope slot slow smile snack snail snake snap snow soap sob sock sod soft soil solar sold sole some son song soon sort sound soup sour south sow soy spa space spare spark spear spice spider spin spine spoon sport spot spy stage stain stair stake stamp stand star start state stay steam steel stem step stir stone stool stop storm story stove strap straw strong sty sub sugar suit sum sun sung sunny super sure swan swim swing tab table tablet tag tail take tale talk tall tame tan tank tap tape tar task taste tea teach team tear tell ten tend tent term than that the then they thin tide tie tiger tile time tin tinsel tiny tip tire toad toast toe token told ton tone too took tool top topic torch tore torn tot total touch tour tow tower town toy trace track trade trail train trap travel treat tree trend trial tribe trick trim trip truck try tub tube tug tulip tuna tune tuner tunnel turn turtle twin twist two type uncle under unit unite upon urban urn use used valid valley value van vapor vase vast vat very vet video vine visit voice vote wade wag wage wagon wait wake walk wall wand want war warm was waste watch water wave wax way weak wear web wed well went west wet whale what wheat wheel when who why wide wife wig wild will win wind wine wing winter wire wise wish wit woe wolf won wonder wood wool word wore work world worm worth wow wrap yacht yak yam yap yard yarn year yell yes yet you young zero zip zone zoo'.split(' ');\nexport default function ({ letters }) {\n  const pool = new Map();\n  for (const c of letters.toLowerCase()) pool.set(c, (pool.get(c) ?? 0) + 1);\n  const fits = (word) => {\n    const need = new Map();\n    for (const c of word) {\n      need.set(c, (need.get(c) ?? 0) + 1);\n      if (need.get(c) > (pool.get(c) ?? 0)) return false;\n    }\n    return true;\n  };\n  return WORDS.filter((word) => word.length >= 3 && word.length <= letters.length && fits(word))\n    .sort((a, b) => b.length - a.length || (a < b ? -1 : 1));\n}\n",
+      "limits": { "timeMs": 50, "memoryMb": 8 }
+    }
+  },
+  "state": {
+    "bigWords": {
+      "type": "string[]",
+      "initial": ["planet", "garden", "pirate", "castle", "dragon", "orange", "travel", "spider", "parrot", "basket", "carrot", "island", "winter", "candle", "magnet", "listen", "parent", "ranger", "ladder", "marble"],
+      "description": "The hidden words a round can be dealt from."
+    },
+    "baseWord": { "type": "string?", "description": "This round's hidden word, which uses every letter." },
+    "tiles": { "type": "Tile[]", "initial": [], "description": "The letters on the board." },
+    "picked": { "type": "string[]", "initial": [], "description": "The tiles picked so far for the word being built, in order." },
+    "possible": { "type": "string[]", "initial": [], "description": "Every word the round's letters can make, longest first." },
+    "found": { "type": "string[]", "initial": [], "description": "Words found this round." },
+    "score": { "type": "integer", "initial": 0, "description": "Points this round." },
+    "timeLeft": { "type": "integer", "initial": 0, "description": "Seconds left in the round." },
+    "roundSeconds": { "type": "integer", "initial": 90, "scope": "device", "description": "How long a round lasts on this device." },
+    "bestScore": { "type": "integer", "initial": 0, "scope": "device", "description": "The best score on this device." },
+    "lastMessage": { "type": "string", "initial": "Say start, or tap the board, to play.", "description": "What the game last said about a guess." },
+    "lastTone": { "type": "string", "initial": "textMuted", "description": "The color token for the last message: success, danger, warning or textMuted." },
+    "typed": { "type": "string?", "scope": "session", "description": "A word being typed instead of tapped." },
+    "currentWord": {
+      "type": "string",
+      "derive": "join(state.picked.map(id, state.tiles.find(t, t.id == id).ch))",
+      "description": "The word built from the picked tiles."
+    },
+    "missed": {
+      "type": "string[]",
+      "derive": "state.possible.filter(w, !(w in state.found))",
+      "description": "Words the letters could make that have not been found yet."
+    },
+    "letters": {
+      "type": "string",
+      "derive": "join(state.tiles.sortBy(t, t.pos).map(t, upper(t.ch)), ' ')",
+      "description": "The letters on the board, left to right, for reading aloud."
+    },
+    "tileStart": {
+      "type": "number",
+      "derive": "(1 - (size(state.tiles) * 0.125 - 0.025)) / 2",
+      "description": "Where the row of tiles starts, so it is centered."
+    },
+    "scene": {
+      "type": "core:Shape[]",
+      "derive": "[{'kind': 'rect', 'x': 0.05, 'y': 0.06, 'width': 0.9, 'height': 0.035, 'fill': 'outline'}, {'kind': 'rect', 'x': 0.05, 'y': 0.06, 'width': state.roundSeconds > 0 ? 0.9 * max(state.timeLeft, 0) / state.roundSeconds : 0, 'height': 0.035, 'fill': state.timeLeft <= 10 ? 'warning' : 'accent'}, {'kind': 'text', 'x': 0.05, 'y': 0.15, 'text': `Score ${state.score}`, 'size': 0.04, 'align': 'start'}, {'kind': 'text', 'x': 0.95, 'y': 0.15, 'text': `${size(state.found)} of ${size(state.possible)} words`, 'size': 0.035, 'align': 'end', 'fill': 'textMuted'}, {'kind': 'text', 'x': 0.5, 'y': 0.33, 'text': state.currentWord == '' ? 'Tap the letters' : upper(state.currentWord), 'size': 0.08, 'fill': state.currentWord == '' ? 'textMuted' : 'text'}, {'kind': 'text', 'x': 0.5, 'y': 0.46, 'text': state.lastMessage, 'size': 0.035, 'fill': state.lastTone}] + flatten(state.tiles.map(t, [{'kind': 'rect', 'id': t.id, 'x': state.tileStart + t.pos * 0.125, 'y': 0.55, 'width': 0.1, 'height': 0.16, 'fill': t.used ? 'neutral' : 'accent', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': state.tileStart + t.pos * 0.125 + 0.05, 'y': 0.63, 'text': upper(t.ch), 'size': 0.06, 'fill': t.used ? 'textMuted' : 'onAccent'}])) + [{'kind': 'rect', 'id': 'clear', 'x': 0.08, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'surface', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': 0.2, 'y': 0.865, 'text': 'Clear', 'size': 0.04}, {'kind': 'rect', 'id': 'shuffle', 'x': 0.38, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'surface', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': 0.5, 'y': 0.865, 'text': 'Shuffle', 'size': 0.04}, {'kind': 'rect', 'id': 'enter', 'x': 0.68, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'success'}, {'kind': 'text', 'x': 0.8, 'y': 0.865, 'text': 'Enter', 'size': 0.04, 'fill': 'onAccent'}] + (flows.game.state == 'playing' ? [] : [{'kind': 'rect', 'id': 'overlay', 'x': 0, 'y': 0, 'width': 1, 'height': 1, 'fill': 'surface', 'opacity': 0.94}, {'kind': 'text', 'x': 0.5, 'y': 0.38, 'text': flows.game.state == 'ready' ? 'Word Builder' : (flows.game.state == 'paused' ? 'Paused' : `Time is up! ${state.score} points`), 'size': 0.08}, {'kind': 'text', 'x': 0.5, 'y': 0.56, 'text': flows.game.state == 'paused' ? 'Tap to keep playing' : (flows.game.state == 'ready' ? 'Tap to start' : `You found ${size(state.found)} of ${size(state.possible)} words. Tap to play again.`), 'size': 0.045, 'fill': 'accent'}])",
+      "description": "Everything drawn on the board, worked out from the game state."
+    },
+    "boardSummary": {
+      "type": "string",
+      "derive": "flows.game.state == 'playing' ? `Letters ${state.letters}. Word so far: ${state.currentWord == '' ? 'none' : upper(state.currentWord)}. Score ${state.score}, ${state.timeLeft} seconds left.` : (flows.game.state == 'paused' ? 'Paused.' : (flows.game.state == 'ready' ? 'Ready to start.' : `Round over with ${state.score} points.`))",
+      "description": "A short description of the board for people who cannot see it."
+    }
+  },
+  "flows": {
+    "game": {
+      "description": "The phases of the game: waiting to start, playing against the clock, paused, and the end of a round.",
+      "initial": "ready",
+      "states": {
+        "ready": {
+          "description": "Waiting for the first round to start.",
+          "on": { "start": { "to": "playing", "do": [ { "run": "dealRound" } ] } }
+        },
+        "playing": {
+          "description": "The clock is running.",
+          "on": {
+            "pause": { "to": "paused" },
+            "timeUp": { "to": "roundOver" },
+            "giveUp": { "to": "roundOver" }
+          }
+        },
+        "paused": {
+          "description": "The clock is stopped until play resumes.",
+          "on": {
+            "resume": { "to": "playing" },
+            "giveUp": { "to": "roundOver" }
+          }
+        },
+        "roundOver": {
+          "description": "The round is over; the words that were missed are shown.",
+          "enter": [
+            { "set": "state.picked", "to": [] },
+            { "patch": "state.tiles", "where": "item.used", "with": { "used": false } },
+            { "if": "state.score > state.bestScore", "then": [ { "set": "state.bestScore", "to": "=state.score" } ] },
+            { "set": "state.lastMessage", "to": "=`You found ${size(state.found)} of ${size(state.possible)} words. The hidden word was ${upper(default(state.baseWord, ''))}.`" },
+            { "set": "state.lastTone", "to": "textMuted" },
+            { "emit": "roundEnded", "with": { "score": "=state.score", "found": "=size(state.found)", "possible": "=size(state.possible)", "best": "=state.bestScore" } }
+          ],
+          "on": {
+            "playAgain": { "to": "playing", "do": [ { "run": "dealRound" } ] }
+          }
+        }
+      }
+    }
+  },
+  "actions": {
+    "startGame": {
+      "description": "Start a new round with fresh letters.",
+      "output": "string",
+      "allow": "flows.game.state in ['ready', 'roundOver']",
+      "steps": [
+        {
+          "if": "flows.game.state == 'ready'",
+          "then": [ { "send": "start", "to": "game" } ],
+          "else": [ { "send": "playAgain", "to": "game" } ]
+        },
+        { "return": "=state.letters" }
+      ]
+    },
+    "pauseGame": {
+      "description": "Stop the clock for a moment.",
+      "allow": "flows.game.state == 'playing'",
+      "steps": [ { "send": "pause", "to": "game" } ]
+    },
+    "resumeGame": {
+      "description": "Start the clock again after a pause.",
+      "allow": "flows.game.state == 'paused'",
+      "steps": [ { "send": "resume", "to": "game" } ]
+    },
+    "endRound": {
+      "description": "Finish the round now and see the words that were missed.",
+      "allow": "flows.game.state in ['playing', 'paused']",
+      "steps": [ { "send": "giveUp", "to": "game" } ]
+    },
+    "guessWord": {
+      "description": "Try a word made from the letters on the board. Returns what the game says about it.",
+      "input": {
+        "word": { "type": "string", "description": "The word to try." }
+      },
+      "output": "string",
+      "allow": "flows.game.state == 'playing'",
+      "steps": [
+        { "set": "state.typed", "to": null },
+        {
+          "if": "split(lower(trim(input.word)), '').all(c, split(lower(trim(input.word)), '').count(x, x == c) <= state.tiles.count(t, t.ch == c))",
+          "then": [ { "run": "scoreWord", "with": { "word": "=lower(trim(input.word))" } } ],
+          "else": [
+            { "set": "state.lastMessage", "to": "=`${upper(trim(input.word))} cannot be made from these letters.`" },
+            { "set": "state.lastTone", "to": "danger" }
+          ]
+        },
+        { "return": "=state.lastMessage" }
+      ]
+    },
+    "giveHint": {
+      "description": "Get a clue to a word not found yet. Costs one point.",
+      "output": "string",
+      "allow": "flows.game.state == 'playing'",
+      "steps": [
+        {
+          "if": "size(state.missed) == 0",
+          "then": [ { "set": "state.lastMessage", "to": "You have found every word!" } ],
+          "else": [
+            { "set": "state.lastMessage", "to": "=`Try a ${size(state.missed[0])} letter word that starts with ${upper(substring(state.missed[0], 0, 1))}.`" },
+            { "set": "state.score", "to": "=max(state.score - 1, 0)" }
+          ]
+        },
+        { "set": "state.lastTone", "to": "textMuted" },
+        { "return": "=state.lastMessage" }
+      ]
+    },
+    "shuffleTiles": {
+      "description": "Mix up the letters on the board, which can help spot new words.",
+      "output": "string",
+      "allow": "flows.game.state == 'playing'",
+      "steps": [
+        {
+          "each": "state.tiles.map(t, {'id': t.id, 'r': random()}).sortBy(x, x.r)",
+          "as": "shuffled",
+          "do": [ { "patch": "state.tiles", "where": "item.id == shuffled.id", "with": { "pos": "=index" } } ]
+        },
+        { "return": "=state.letters" }
+      ]
+    },
+    "readLetters": {
+      "description": "Say the letters on the board again.",
+      "output": "string",
+      "steps": [ { "return": "=size(state.tiles) == 0 ? 'There are no letters yet.' : state.letters" } ]
+    },
+    "checkProgress": {
+      "description": "Say the score, the words found and the time left.",
+      "output": "string",
+      "steps": [ { "return": "=`${state.score} points, ${size(state.found)} words found, ${state.timeLeft} seconds left.`" } ]
+    },
+    "setRoundLength": {
+      "description": "Change how many seconds a round lasts, between 30 and 180.",
+      "input": {
+        "seconds": { "type": "integer", "description": "Seconds per round." }
+      },
+      "allow": "input.seconds >= 30 && input.seconds <= 180 && flows.game.state != 'playing'",
+      "steps": [ { "set": "state.roundSeconds", "to": "=input.seconds" } ]
+    },
+    "tapBoard": {
+      "description": "Handle a tap on the game board: a letter, one of the buttons drawn on it, or the start and pause screen.",
+      "internal": true,
+      "input": {
+        "target": { "type": "string?", "description": "The name of the shape that was tapped, if any." },
+        "phase": { "type": "string", "description": "down, move, up or cancel." }
+      },
+      "steps": [
+        {
+          "if": "input.phase == 'down' && input.target != null",
+          "then": [
+            {
+              "if": "input.target == 'overlay'",
+              "then": [
+                {
+                  "if": "flows.game.state == 'paused'",
+                  "then": [ { "run": "resumeGame" } ],
+                  "else": [ { "run": "startGame" } ]
+                }
+              ],
+              "else": [
+                {
+                  "if": "flows.game.state == 'playing'",
+                  "then": [
+                    {
+                      "if": "startsWith(input.target, 'tile')",
+                      "then": [ { "run": "pickTile", "with": { "id": "=input.target" } } ]
+                    },
+                    { "if": "input.target == 'enter'", "then": [ { "run": "submitWord" } ] },
+                    { "if": "input.target == 'clear'", "then": [ { "run": "clearWord" } ] },
+                    { "if": "input.target == 'shuffle'", "then": [ { "run": "shuffleTiles" } ] }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "pressKey": {
+      "description": "Handle a key pressed on the game board: a letter picks a matching tile, Backspace removes the last letter, Enter tries the word and Space shuffles.",
+      "internal": true,
+      "input": {
+        "key": { "type": "string", "description": "The key, as a W3C UI Events key value." },
+        "phase": { "type": "string", "description": "down or up." }
+      },
+      "steps": [
+        {
+          "if": "input.phase == 'down' && flows.game.state == 'playing'",
+          "then": [
+            { "if": "input.key == 'Enter'", "then": [ { "run": "submitWord" } ] },
+            { "if": "input.key == 'Backspace'", "then": [ { "run": "removeLastLetter" } ] },
+            { "if": "input.key == 'Space'", "then": [ { "run": "shuffleTiles" } ] },
+            {
+              "if": "size(input.key) == 1 && state.tiles.exists(t, !t.used && t.ch == lower(input.key))",
+              "then": [ { "run": "pickTile", "with": { "id": "=state.tiles.filter(t, !t.used && t.ch == lower(input.key)).sortBy(t, t.pos)[0].id" } } ]
+            }
+          ]
+        }
+      ]
+    },
+    "pickTile": {
+      "description": "Add a letter tile to the word being built.",
+      "internal": true,
+      "input": {
+        "id": { "type": "string", "description": "Which tile." }
+      },
+      "steps": [
+        {
+          "if": "state.tiles.exists(t, t.id == input.id && !t.used)",
+          "then": [
+            { "patch": "state.tiles", "where": "item.id == input.id", "with": { "used": true } },
+            { "append": "state.picked", "value": "=input.id" }
+          ]
+        }
+      ]
+    },
+    "removeLastLetter": {
+      "description": "Take the last letter off the word being built.",
+      "internal": true,
+      "steps": [
+        {
+          "if": "size(state.picked) > 0",
+          "then": [
+            { "patch": "state.tiles", "where": "item.id == last(state.picked)", "with": { "used": false } },
+            { "set": "state.picked", "to": "=slice(state.picked, 0, -1)" }
+          ]
+        }
+      ]
+    },
+    "clearWord": {
+      "description": "Put every picked letter back.",
+      "internal": true,
+      "steps": [
+        { "patch": "state.tiles", "where": "item.used", "with": { "used": false } },
+        { "set": "state.picked", "to": [] }
+      ]
+    },
+    "submitWord": {
+      "description": "Try the word built from the picked tiles, then put the tiles back.",
+      "internal": true,
+      "steps": [
+        { "run": "scoreWord", "with": { "word": "=state.currentWord" } },
+        { "run": "clearWord" }
+      ]
+    },
+    "scoreWord": {
+      "description": "Check a word against this round's words and score it: 1 point for three letters, 2 for four, 4 for five, 7 for six, 10 for seven, and 5 more for the hidden word.",
+      "internal": true,
+      "input": {
+        "word": { "type": "string", "description": "The word, in lower case." }
+      },
+      "output": "integer",
+      "steps": [
+        {
+          "if": "size(input.word) < 3",
+          "then": [
+            { "set": "state.lastMessage", "to": "Words need at least three letters." },
+            { "set": "state.lastTone", "to": "warning" },
+            { "return": 0 }
+          ]
+        },
+        {
+          "if": "input.word in state.found",
+          "then": [
+            { "set": "state.lastMessage", "to": "=`You already found ${upper(input.word)}.`" },
+            { "set": "state.lastTone", "to": "warning" },
+            { "return": 0 }
+          ]
+        },
+        {
+          "if": "!(input.word in state.possible)",
+          "then": [
+            { "set": "state.lastMessage", "to": "=`${upper(input.word)} is not in my word list. Try another!`" },
+            { "set": "state.lastTone", "to": "danger" },
+            { "return": 0 }
+          ]
+        },
+        { "append": "state.found", "value": "=input.word" },
+        { "set": "state.score", "to": "=state.score + [0, 0, 0, 1, 2, 4, 7, 10][min(size(input.word), 7)] + (input.word == state.baseWord ? 5 : 0)" },
+        {
+          "set": "state.lastMessage",
+          "to": "=input.word == state.baseWord ? `${upper(input.word)}! You found the hidden word!` : `${upper(input.word)}! Plus ${[0, 0, 0, 1, 2, 4, 7, 10][min(size(input.word), 7)]}.`"
+        },
+        { "set": "state.lastTone", "to": "success" },
+        { "emit": "wordFound", "with": { "word": "=input.word", "score": "=state.score", "hidden": "=input.word == state.baseWord" } },
+        { "return": "=[0, 0, 0, 1, 2, 4, 7, 10][min(size(input.word), 7)]" }
+      ]
+    },
+    "dealRound": {
+      "description": "Pick a new hidden word at random, deal its letters in a random order, find every word they make, and start the clock.",
+      "internal": true,
+      "steps": [
+        { "set": "state.baseWord", "to": "=state.bigWords.filter(w, w != default(state.baseWord, ''))[int(random() * size(state.bigWords.filter(w, w != default(state.baseWord, ''))))]" },
+        { "set": "state.tiles", "to": [] },
+        {
+          "each": "split(state.baseWord, '').map(c, {'c': c, 'r': random()}).sortBy(x, x.r)",
+          "as": "letter",
+          "do": [ { "append": "state.tiles", "value": { "id": "=`tile${index}`", "ch": "=letter.c", "pos": "=index", "used": false } } ]
+        },
+        { "run": "wordsIn", "with": { "letters": "=state.baseWord" }, "as": "words" },
+        { "set": "state.possible", "to": "=words" },
+        { "set": "state.picked", "to": [] },
+        { "set": "state.found", "to": [] },
+        { "set": "state.score", "to": 0 },
+        { "set": "state.timeLeft", "to": "=state.roundSeconds" },
+        { "set": "state.lastMessage", "to": "=`Find words in these ${size(state.tiles)} letters. One word uses them all.`" },
+        { "set": "state.lastTone", "to": "textMuted" }
+      ]
+    },
+    "wordsIn": {
+      "description": "List the words some letters can make, or just the hidden word if the word list cannot be run.",
+      "internal": true,
+      "input": {
+        "letters": { "type": "string", "description": "The letters." }
+      },
+      "output": "string[]",
+      "steps": [
+        { "code": "findWords", "with": { "letters": "=input.letters" }, "as": "words", "onError": [ { "return": "=[input.letters]" } ] },
+        { "return": "=words" }
+      ]
+    }
+  },
+  "rules": {
+    "tick": {
+      "description": "Every second while a round is being played, take a second off the clock, and end the round when it runs out.",
+      "when": { "every": "PT1S" },
+      "if": "flows.game.state == 'playing'",
+      "do": [
+        {
+          "if": "state.timeLeft <= 1",
+          "then": [ { "set": "state.timeLeft", "to": 0 }, { "send": "timeUp", "to": "game" } ],
+          "else": [ { "set": "state.timeLeft", "to": "=state.timeLeft - 1" } ]
+        }
+      ]
+    },
+    "tenSecondWarning": {
+      "description": "When ten seconds are left, say so.",
+      "when": { "becomes": "flows.game.state == 'playing' && state.timeLeft == 10" },
+      "do": [
+        { "set": "state.lastMessage", "to": "Ten seconds left!" },
+        { "set": "state.lastTone", "to": "warning" }
+      ]
+    }
+  },
+  "surfaces": {
+    "voice": {
+      "greeting": "=flows.game.state == 'playing' ? `Your letters are ${state.letters}. ${state.timeLeft} seconds left.` : (flows.game.state == 'paused' ? 'The game is paused. Say keep going to continue.' : 'Welcome to Word Builder. Say start to play.')",
+      "intents": {
+        "start": {
+          "action": "startGame",
+          "examples": ["start", "let's play", "new game", "play again", "next round"],
+          "reply": "=`Your letters are ${state.letters}. Find as many words as you can. Go!`"
+        },
+        "guess": {
+          "action": "guessWord",
+          "examples": ["{word}", "try {word}", "is {word} a word", "I found {word}", "how about {word}"],
+          "reply": "=state.lastMessage"
+        },
+        "hint": {
+          "action": "giveHint",
+          "examples": ["give me a hint", "I'm stuck", "help me"],
+          "reply": "=state.lastMessage"
+        },
+        "letters": {
+          "action": "readLetters",
+          "examples": ["what are my letters", "say the letters again", "repeat the letters"],
+          "reply": "=size(state.tiles) == 0 ? 'Say start to get some letters.' : `Your letters are ${state.letters}.`"
+        },
+        "shuffle": {
+          "action": "shuffleTiles",
+          "examples": ["shuffle", "mix them up", "shake the letters"],
+          "reply": "=`Now they are ${state.letters}.`"
+        },
+        "progress": {
+          "action": "checkProgress",
+          "examples": ["what's my score", "how much time is left", "how am I doing"],
+          "reply": "=`${state.score} points, ${size(state.found)} words found, ${state.timeLeft} seconds left.`"
+        },
+        "pause": {
+          "action": "pauseGame",
+          "examples": ["pause", "wait", "hold on"],
+          "reply": "Paused. Say keep going when you are ready."
+        },
+        "resume": {
+          "action": "resumeGame",
+          "examples": ["keep going", "resume", "I'm back"],
+          "reply": "=`Go! Your letters are ${state.letters}.`"
+        },
+        "stop": {
+          "action": "endRound",
+          "examples": ["stop", "I give up", "end the round"],
+          "reply": "=state.lastMessage"
+        }
+      }
+    },
+    "visual": {
+      "start": "play",
+      "views": {
+        "play": {
+          "title": "Word Builder",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "medium" },
+            "children": [
+              {
+                "control": "core:canvas",
+                "id": "board",
+                "props": {
+                  "scene": "=state.scene",
+                  "label": "Word Builder board",
+                  "summary": "=state.boardSummary",
+                  "aspect": 1.6,
+                  "keys": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "Backspace", "Enter", "Space"]
+                },
+                "on": {
+                  "pointer": { "run": "tapBoard", "with": { "target": "=event.target", "phase": "=event.phase" } },
+                  "key": { "run": "pressKey", "with": { "key": "=event.key", "phase": "=event.phase" } }
+                }
+              },
+              {
+                "control": "core:form",
+                "when": "flows.game.state == 'playing'",
+                "props": { "label": "Type a word", "submitLabel": "Try it" },
+                "on": { "submit": { "run": "guessWord", "with": { "word": "=default(state.typed, '')" } } },
+                "children": [
+                  { "control": "core:textInput", "props": { "label": "Type a word instead of tapping", "maxLength": 12 }, "bind": { "value": "state.typed" } }
+                ]
+              },
+              {
+                "control": "core:stack",
+                "props": { "variant": "toolbar" },
+                "children": [
+                  { "control": "core:button", "when": "flows.game.state in ['ready', 'roundOver']", "props": { "label": "=flows.game.state == 'ready' ? 'Start' : 'Play again'", "variant": "primary", "icon": "play" }, "on": { "press": { "run": "startGame" } } },
+                  { "control": "core:button", "when": "flows.game.state == 'playing'", "props": { "label": "Pause", "icon": "pause" }, "on": { "press": { "run": "pauseGame" } } },
+                  { "control": "core:button", "when": "flows.game.state == 'paused'", "props": { "label": "Keep going", "variant": "primary", "icon": "play" }, "on": { "press": { "run": "resumeGame" } } },
+                  { "control": "core:button", "when": "flows.game.state == 'playing'", "props": { "label": "Hint", "icon": "help" }, "on": { "press": { "run": "giveHint" } } },
+                  { "control": "core:button", "when": "flows.game.state in ['playing', 'paused']", "props": { "label": "End round", "variant": "quiet", "icon": "stop" }, "on": { "press": { "run": "endRound" } } }
+                ]
+              },
+              {
+                "control": "core:grid",
+                "props": { "columns": 3 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Score", "value": "=state.score" } },
+                  { "control": "core:stat", "props": { "label": "Words found", "value": "=size(state.found)" } },
+                  { "control": "core:stat", "props": { "label": "Best on this device", "value": "=state.bestScore" } }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Words found" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "label": "Words found this round", "items": "=reverse(state.found).map(w, {'id': w, 'word': upper(w)})", "empty": "No words yet." },
+                    "slots": { "item": { "control": "core:text", "props": { "value": "=item.word" } } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "when": "flows.game.state == 'roundOver' && size(state.missed) > 0",
+                "props": { "title": "Words you missed" },
+                "children": [
+                  { "control": "core:text", "props": { "value": "=join(state.missed.map(w, upper(w)), ', ')" } }
+                ]
+              },
+              {
+                "control": "core:slider",
+                "when": "flows.game.state in ['ready', 'roundOver']",
+                "props": { "label": "Seconds per round", "min": 30, "max": 180, "step": 15 },
+                "bind": { "value": "state.roundSeconds" }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,829 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
+  "oad": "0.1",
+  "id": "com.example.site-inspection",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Site Inspection",
+    "description": "A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.",
+    "license": "Apache-2.0",
+    "tags": ["inspection", "safety", "offline", "field work"],
+    "icon": "check"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.1.0" }
+  },
+  "types": {
+    "ChecklistItem": {
+      "title": "Checklist item",
+      "description": "One thing to check on every inspection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "section": { "type": "string", "description": "The heading it is listed under." },
+        "prompt": { "type": "string", "description": "What to check, as a statement that is true when all is well." },
+        "photoOnFail": { "type": "boolean", "description": "Whether a failed answer needs a photo." }
+      },
+      "required": ["id", "section", "prompt", "photoOnFail"],
+      "additionalProperties": false
+    },
+    "Inspection": {
+      "title": "Inspection",
+      "description": "One visit to one site.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "siteName": { "type": "string" },
+        "siteAddress": { "type": "string" },
+        "location": { "oneOf": [ { "$ref": "core:GeoPoint" }, { "type": "null" } ] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "finishedAt": { "type": ["string", "null"], "format": "date-time" },
+        "documents": { "type": "array", "items": { "$ref": "core:FileRef" } },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "queued", "submitted"],
+          "description": "draft while it is being filled in, queued once finished and waiting to be sent, submitted once the report is filed."
+        },
+        "reportId": { "type": ["string", "null"], "description": "The filed report's id." },
+        "attempts": { "type": "integer", "minimum": 0, "description": "How many times sending has been tried." },
+        "lastError": { "type": ["string", "null"], "description": "Why the last attempt to send failed." }
+      },
+      "required": ["id", "siteName", "siteAddress", "location", "startedAt", "finishedAt", "documents", "status", "reportId", "attempts", "lastError"],
+      "additionalProperties": false
+    },
+    "Answer": {
+      "title": "Answer",
+      "description": "The answer to one checklist item on one inspection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "inspectionId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "prompt": { "type": "string", "description": "The item's wording when the inspection started, kept in case the checklist changes." },
+        "result": { "type": ["string", "null"], "enum": ["pass", "fail", "na", null] },
+        "note": { "type": "string" },
+        "photos": { "type": "array", "items": { "$ref": "core:FileRef" } }
+      },
+      "required": ["id", "inspectionId", "itemId", "prompt", "result", "note", "photos"],
+      "additionalProperties": false
+    },
+    "SentReport": {
+      "title": "Sent report",
+      "description": "A record of a filed inspection report, kept on every device you use.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The inspection's id." },
+        "reportId": { "type": "string" },
+        "siteName": { "type": "string" },
+        "finishedAt": { "type": "string", "format": "date-time" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "failures": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["id", "reportId", "siteName", "finishedAt", "submittedAt", "failures"],
+      "additionalProperties": false
+    },
+    "Profile": {
+      "title": "Inspector",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "company": { "type": "string" },
+        "license": { "type": "string", "description": "Inspector license or card number, if any." }
+      },
+      "required": ["name", "company", "license"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "reports": {
+      "contract": "core:records",
+      "description": "Where finished inspection reports are filed.",
+      "config": { "collection": "site-inspections" }
+    },
+    "location": {
+      "contract": "core:location",
+      "description": "Records where an inspection took place. Optional: without it you type the address.",
+      "required": false
+    },
+    "camera": {
+      "contract": "core:media",
+      "description": "Takes photos of problems from inside the checklist. Optional: without it you attach photos from the device.",
+      "required": false
+    },
+    "scheduler": {
+      "contract": "core:scheduler",
+      "description": "Sends waiting reports when the connection comes back, even if the app is closed.",
+      "required": false
+    }
+  },
+  "grants": {
+    "fileReports": {
+      "capability": "reports",
+      "scopes": ["records.write"],
+      "reason": "File each finished inspection, with its answers, photos and documents, as a new report. The app cannot read, change or delete existing reports.",
+      "rate": { "count": 60, "per": "P1D" }
+    },
+    "siteLocation": {
+      "capability": "location",
+      "scopes": ["location.current"],
+      "reason": "Record exactly where each inspection took place, once when it starts and again only if you ask.",
+      "rate": { "count": 40, "per": "P1D" },
+      "required": false
+    },
+    "problemPhotos": {
+      "capability": "camera",
+      "scopes": ["media.camera"],
+      "reason": "Let you photograph problems from inside the checklist. A photo is only taken when you press the shutter.",
+      "required": false
+    },
+    "sendInBackground": {
+      "capability": "scheduler",
+      "scopes": ["scheduler.background"],
+      "reason": "Check every 15 minutes for a connection and send finished inspections that are waiting, even when the app is closed.",
+      "required": false
+    }
+  },
+  "state": {
+    "checklist": {
+      "type": "ChecklistItem[]",
+      "initial": [
+        { "id": "exits", "section": "Access and exits", "prompt": "Emergency exits and routes are clear and signed.", "photoOnFail": true },
+        { "id": "access", "section": "Access and exits", "prompt": "Site access is controlled and visitors are signed in.", "photoOnFail": false },
+        { "id": "extinguishers", "section": "Fire safety", "prompt": "Fire extinguishers are in place, charged and in date.", "photoOnFail": true },
+        { "id": "hotWork", "section": "Fire safety", "prompt": "Hot work has a permit and a fire watch.", "photoOnFail": false },
+        { "id": "ppe", "section": "People", "prompt": "Everyone on site is wearing the required protective equipment.", "photoOnFail": true },
+        { "id": "firstAid", "section": "People", "prompt": "A stocked first aid kit and a trained first aider are on site.", "photoOnFail": false },
+        { "id": "scaffold", "section": "Work at height", "prompt": "Scaffolding is tagged as inspected within the last 7 days.", "photoOnFail": true },
+        { "id": "edges", "section": "Work at height", "prompt": "Open edges and holes have guard rails or covers.", "photoOnFail": true },
+        { "id": "electrical", "section": "Equipment", "prompt": "Electrical panels are closed and cables are protected from damage.", "photoOnFail": true },
+        { "id": "housekeeping", "section": "Equipment", "prompt": "Walkways are free of debris and materials are stacked safely.", "photoOnFail": true }
+      ],
+      "conflict": "reject",
+      "description": "The items checked on every inspection. Follows you across devices; an edit based on an out-of-date checklist is refused instead of overwriting a newer one."
+    },
+    "profile": {
+      "type": "Profile?",
+      "conflict": "lastWrite",
+      "description": "Who you are, as printed on each report. Follows you across devices; the latest change wins."
+    },
+    "sent": {
+      "type": "SentReport[]",
+      "initial": [],
+      "conflict": "merge",
+      "key": "id",
+      "description": "Reports you have filed from any of your devices. Lists from different devices are merged."
+    },
+    "inspections": {
+      "type": "Inspection[]",
+      "initial": [],
+      "scope": "device",
+      "description": "Inspections on this device: in progress, waiting to be sent, or sent. Kept on the device because their photos are."
+    },
+    "answers": {
+      "type": "Answer[]",
+      "initial": [],
+      "scope": "device",
+      "description": "The answers, notes and photos of the inspections on this device."
+    },
+    "currentId": {
+      "type": "string?",
+      "scope": "device",
+      "description": "The inspection open on this device."
+    },
+    "draftSite": { "type": "string?", "scope": "session", "description": "Site name being typed." },
+    "draftAddress": { "type": "string?", "scope": "session", "description": "Site address being typed." },
+    "draftName": { "type": "string?", "scope": "session", "description": "Your name being typed." },
+    "draftCompany": { "type": "string?", "scope": "session", "description": "Your company being typed." },
+    "draftLicense": { "type": "string?", "scope": "session", "description": "Your license number being typed." },
+    "problem": { "type": "string?", "scope": "session", "description": "The last thing that went wrong, shown until dismissed." },
+    "current": {
+      "type": "Inspection?",
+      "derive": "state.currentId == null ? null : state.inspections.find(i, i.id == state.currentId)",
+      "description": "The inspection open on this device."
+    },
+    "currentAnswers": {
+      "type": "Answer[]",
+      "derive": "state.answers.filter(a, a.inspectionId == state.currentId)",
+      "description": "The answers of the open inspection."
+    },
+    "answerByItem": {
+      "type": "any",
+      "derive": "state.currentAnswers.groupBy(a, a.itemId)",
+      "description": "The open inspection's answers, looked up by checklist item."
+    },
+    "sections": {
+      "type": "string[]",
+      "derive": "distinct(state.checklist.map(c, c.section))",
+      "description": "The checklist's sections, in order."
+    },
+    "unanswered": {
+      "type": "integer",
+      "derive": "state.currentAnswers.count(a, a.result == null)",
+      "description": "Items of the open inspection not answered yet."
+    },
+    "missingPhotos": {
+      "type": "string[]",
+      "derive": "state.currentAnswers.filter(a, a.result == 'fail' && size(a.photos) == 0 && state.checklist.exists(c, c.id == a.itemId && c.photoOnFail)).map(a, a.prompt)",
+      "description": "Failed items of the open inspection that still need a photo."
+    },
+    "drafts": {
+      "type": "Inspection[]",
+      "derive": "state.inspections.filter(i, i.status == 'draft')",
+      "description": "Inspections in progress on this device."
+    },
+    "queued": {
+      "type": "Inspection[]",
+      "derive": "state.inspections.filter(i, i.status == 'queued')",
+      "description": "Finished inspections waiting to be sent from this device."
+    }
+  },
+  "actions": {
+    "saveProfile": {
+      "description": "Set the inspector name, company and license number printed on reports.",
+      "input": {
+        "name": { "type": "string", "description": "Your full name." },
+        "company": { "type": "string", "description": "Who you inspect for." },
+        "license": { "type": "string", "description": "Your inspector license or card number, if any.", "default": "" }
+      },
+      "allow": "size(trim(input.name)) > 0 && size(trim(input.company)) > 0",
+      "steps": [
+        { "set": "state.profile", "to": { "name": "=trim(input.name)", "company": "=trim(input.company)", "license": "=trim(input.license)" } }
+      ]
+    },
+    "startInspection": {
+      "description": "Start a new inspection of a site and record where you are, when the device can tell.",
+      "input": {
+        "siteName": { "type": "string", "description": "The site's name, such as Riverside block C." },
+        "siteAddress": { "type": "string", "description": "The site's address. Needed when the device cannot record a location.", "default": "" }
+      },
+      "output": "string",
+      "allow": "size(trim(input.siteName)) > 0 && state.profile != null",
+      "steps": [
+        {
+          "append": "state.inspections",
+          "value": {
+            "id": "=uuid()",
+            "siteName": "=trim(input.siteName)",
+            "siteAddress": "=trim(input.siteAddress)",
+            "location": null,
+            "startedAt": "=env.now",
+            "finishedAt": null,
+            "documents": [],
+            "status": "draft",
+            "reportId": null,
+            "attempts": 0,
+            "lastError": null
+          }
+        },
+        { "set": "state.currentId", "to": "=last(state.inspections).id" },
+        {
+          "each": "state.checklist",
+          "as": "check",
+          "do": [ { "append": "state.answers", "value": { "id": "=uuid()", "inspectionId": "=state.currentId", "itemId": "=check.id", "prompt": "=check.prompt", "result": null, "note": "", "photos": [] } } ]
+        },
+        {
+          "if": "capabilities.location.available",
+          "then": [ { "run": "recordLocation", "onError": [ { "set": "state.problem", "to": "=`The location could not be recorded: ${error.message}`" } ] } ]
+        },
+        { "set": "state.draftSite", "to": null },
+        { "set": "state.draftAddress", "to": null },
+        { "return": "=state.currentId" }
+      ]
+    },
+    "recordLocation": {
+      "description": "Record where the open inspection is taking place.",
+      "allow": "state.current != null && state.current.status == 'draft'",
+      "steps": [
+        { "call": "location.current", "with": { "precision": "precise", "maxAge": "PT2M" }, "as": "here" },
+        { "patch": "state.inspections", "where": "item.id == state.currentId", "with": { "location": "=here" } }
+      ]
+    },
+    "resumeInspection": {
+      "description": "Open an inspection in progress on this device.",
+      "input": {
+        "id": { "type": "string", "description": "Which inspection." }
+      },
+      "allow": "state.drafts.exists(i, i.id == input.id)",
+      "steps": [ { "set": "state.currentId", "to": "=input.id" } ]
+    },
+    "answerItem": {
+      "description": "Answer a checklist item on the open inspection: pass, fail, or not applicable.",
+      "input": {
+        "itemId": { "type": "string", "description": "Which checklist item." },
+        "result": { "type": { "type": "string", "enum": ["pass", "fail", "na"] }, "description": "pass, fail or na." }
+      },
+      "allow": "state.current != null && state.current.status == 'draft' && state.currentAnswers.exists(a, a.itemId == input.itemId)",
+      "steps": [
+        { "patch": "state.answers", "where": "item.inspectionId == state.currentId && item.itemId == input.itemId", "with": { "result": "=input.result" } }
+      ]
+    },
+    "noteItem": {
+      "description": "Write a note against a checklist item on the open inspection.",
+      "input": {
+        "itemId": { "type": "string", "description": "Which checklist item." },
+        "note": { "type": "string", "description": "The note." }
+      },
+      "allow": "state.current != null && state.current.status == 'draft' && state.currentAnswers.exists(a, a.itemId == input.itemId)",
+      "steps": [
+        { "patch": "state.answers", "where": "item.inspectionId == state.currentId && item.itemId == input.itemId", "with": { "note": "=input.note" } }
+      ]
+    },
+    "takePhoto": {
+      "description": "Take a photo with the camera and attach it to a checklist item on the open inspection.",
+      "input": {
+        "itemId": { "type": "string", "description": "Which checklist item." }
+      },
+      "allow": "capabilities.camera.available && state.current != null && state.current.status == 'draft' && state.currentAnswers.exists(a, a.itemId == input.itemId)",
+      "steps": [
+        { "call": "camera.capturePhoto", "with": { "facing": "back" }, "as": "photo" },
+        {
+          "if": "photo != null",
+          "then": [
+            {
+              "patch": "state.answers",
+              "where": "item.inspectionId == state.currentId && item.itemId == input.itemId",
+              "with": { "photos": "=state.currentAnswers.find(a, a.itemId == input.itemId).photos + [photo]" }
+            }
+          ]
+        }
+      ]
+    },
+    "setItemPhotos": {
+      "description": "Set the photos attached to a checklist item on the open inspection, for example photos chosen from the device.",
+      "input": {
+        "itemId": { "type": "string", "description": "Which checklist item." },
+        "photos": { "type": "core:FileRef[]", "description": "All the photos for the item." }
+      },
+      "allow": "state.current != null && state.current.status == 'draft' && state.currentAnswers.exists(a, a.itemId == input.itemId)",
+      "steps": [
+        { "patch": "state.answers", "where": "item.inspectionId == state.currentId && item.itemId == input.itemId", "with": { "photos": "=input.photos" } }
+      ]
+    },
+    "setDocuments": {
+      "description": "Set the documents attached to the open inspection, such as permits or drawings.",
+      "input": {
+        "files": { "type": "core:FileRef[]", "description": "All the documents." }
+      },
+      "allow": "state.current != null && state.current.status == 'draft'",
+      "steps": [
+        { "patch": "state.inspections", "where": "item.id == state.currentId", "with": { "documents": "=input.files" } }
+      ]
+    },
+    "finishInspection": {
+      "description": "Finish the open inspection once every item is answered and every failed item that needs one has a photo. It is sent at once when there is a connection, and otherwise waits on this device.",
+      "output": "string",
+      "allow": "state.current != null && state.current.status == 'draft' && state.unanswered == 0 && size(state.missingPhotos) == 0 && (state.current.location != null || state.current.siteAddress != '')",
+      "steps": [
+        { "patch": "state.inspections", "where": "item.id == state.currentId", "with": { "status": "queued", "finishedAt": "=env.now" } },
+        { "emit": "inspectionFinished", "with": { "id": "=state.currentId", "siteName": "=state.current.siteName", "failures": "=state.currentAnswers.count(a, a.result == 'fail')" } },
+        { "set": "state.currentId", "to": null },
+        { "if": "env.online", "then": [ { "run": "sendWaiting" } ] },
+        { "return": "=env.online ? 'Sent.' : 'Saved on this device. It will be sent when there is a connection.'" }
+      ]
+    },
+    "sendWaiting": {
+      "description": "Send every finished inspection that is waiting on this device. Ones that fail stay waiting and are tried again later. Returns how many are still waiting.",
+      "output": "integer",
+      "allow": "env.online",
+      "steps": [
+        {
+          "each": "state.queued",
+          "as": "waiting",
+          "do": [
+            {
+              "run": "fileReport",
+              "with": { "id": "=waiting.id" },
+              "onError": [
+                { "patch": "state.inspections", "where": "item.id == waiting.id", "with": { "attempts": "=waiting.attempts + 1", "lastError": "=error.message" } }
+              ]
+            }
+          ]
+        },
+        { "return": "=size(state.queued)" }
+      ]
+    },
+    "fileReport": {
+      "description": "File one finished inspection as a report and record that it was sent.",
+      "internal": true,
+      "input": {
+        "id": { "type": "string", "description": "Which inspection." }
+      },
+      "steps": [
+        {
+          "call": "reports.create",
+          "with": {
+            "fields": {
+              "inspectionId": "=input.id",
+              "siteName": "=state.inspections.find(i, i.id == input.id).siteName",
+              "siteAddress": "=state.inspections.find(i, i.id == input.id).siteAddress",
+              "location": "=state.inspections.find(i, i.id == input.id).location",
+              "startedAt": "=state.inspections.find(i, i.id == input.id).startedAt",
+              "finishedAt": "=state.inspections.find(i, i.id == input.id).finishedAt",
+              "inspector": "=state.profile",
+              "documents": "=state.inspections.find(i, i.id == input.id).documents",
+              "answers": "=state.answers.filter(a, a.inspectionId == input.id).map(a, {'item': a.itemId, 'prompt': a.prompt, 'result': a.result, 'note': a.note, 'photos': a.photos})",
+              "failures": "=state.answers.count(a, a.inspectionId == input.id && a.result == 'fail')"
+            }
+          },
+          "as": "report"
+        },
+        { "patch": "state.inspections", "where": "item.id == input.id", "with": { "status": "submitted", "reportId": "=report.id", "lastError": null } },
+        {
+          "append": "state.sent",
+          "value": {
+            "id": "=input.id",
+            "reportId": "=report.id",
+            "siteName": "=state.inspections.find(i, i.id == input.id).siteName",
+            "finishedAt": "=state.inspections.find(i, i.id == input.id).finishedAt",
+            "submittedAt": "=env.now",
+            "failures": "=state.answers.count(a, a.inspectionId == input.id && a.result == 'fail')"
+          }
+        },
+        { "emit": "reportFiled", "with": { "id": "=input.id", "reportId": "=report.id" } }
+      ]
+    },
+    "discardInspection": {
+      "description": "Delete an inspection that has not been sent, with its answers and photo links, from this device.",
+      "input": {
+        "id": { "type": "string", "description": "Which inspection." }
+      },
+      "confirm": true,
+      "allow": "state.inspections.exists(i, i.id == input.id && i.status != 'submitted')",
+      "steps": [
+        { "remove": "state.answers", "where": "item.inspectionId == input.id" },
+        { "remove": "state.inspections", "where": "item.id == input.id" },
+        { "if": "state.currentId == input.id", "then": [ { "set": "state.currentId", "to": null } ] }
+      ]
+    },
+    "addChecklistItem": {
+      "description": "Add an item to the checklist used by future inspections.",
+      "input": {
+        "section": { "type": "string", "description": "The heading to list it under." },
+        "prompt": { "type": "string", "description": "What to check, as a statement that is true when all is well." },
+        "photoOnFail": { "type": "boolean", "description": "Whether a failed answer needs a photo.", "default": true }
+      },
+      "allow": "size(trim(input.section)) > 0 && size(trim(input.prompt)) > 0",
+      "steps": [
+        { "append": "state.checklist", "value": { "id": "=uuid()", "section": "=trim(input.section)", "prompt": "=trim(input.prompt)", "photoOnFail": "=input.photoOnFail" } }
+      ]
+    },
+    "removeChecklistItem": {
+      "description": "Remove an item from the checklist used by future inspections. Inspections already started keep it.",
+      "input": {
+        "id": { "type": "string", "description": "Which item." }
+      },
+      "allow": "state.checklist.exists(c, c.id == input.id) && size(state.checklist) > 1",
+      "steps": [ { "remove": "state.checklist", "where": "item.id == input.id" } ]
+    }
+  },
+  "rules": {
+    "sendWhenOnline": {
+      "description": "As soon as the device is back online, send finished inspections that are waiting.",
+      "when": { "becomes": "env.online" },
+      "if": "size(state.queued) > 0",
+      "do": [ { "run": "sendWaiting", "onError": [] } ]
+    },
+    "retryWaiting": {
+      "description": "Every 15 minutes, if inspections are still waiting and there is a connection, try sending them again. With the background permission this also happens while the app is closed.",
+      "when": { "every": "PT15M" },
+      "if": "env.online && size(state.queued) > 0",
+      "do": [ { "run": "sendWaiting", "onError": [] } ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Site inspections",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:badge",
+                "props": {
+                  "label": "=env.online ? 'Online' : 'No connection: finished inspections will be sent later'",
+                  "tone": "=env.online ? 'success' : 'warning'"
+                }
+              },
+              {
+                "control": "core:alert",
+                "when": "state.problem != null",
+                "props": { "title": "Something went wrong", "message": "=default(state.problem, '')", "tone": "warning", "dismissible": true },
+                "on": { "dismiss": { "set": "state.problem", "to": null } }
+              },
+              {
+                "control": "core:alert",
+                "when": "state.profile == null",
+                "props": { "title": "Add your details first", "message": "Your name and company are printed on every report.", "tone": "info" }
+              },
+              {
+                "control": "core:button",
+                "props": { "label": "=state.profile == null ? 'Add your details' : `Inspector: ${state.profile.name}, ${state.profile.company}`", "variant": "quiet", "icon": "user" },
+                "on": {
+                  "press": [
+                    { "set": "state.draftName", "to": "=default(state.profile.name, null)" },
+                    { "set": "state.draftCompany", "to": "=default(state.profile.company, null)" },
+                    { "set": "state.draftLicense", "to": "=default(state.profile.license, null)" },
+                    { "navigate": "profile" }
+                  ]
+                }
+              },
+              {
+                "control": "core:group",
+                "when": "state.profile != null",
+                "props": { "title": "Start an inspection", "variant": "card" },
+                "children": [
+                  {
+                    "control": "core:form",
+                    "props": { "label": "New inspection", "submitLabel": "Start" },
+                    "on": {
+                      "submit": [
+                        { "set": "state.problem", "to": null },
+                        {
+                          "run": "startInspection",
+                          "with": { "siteName": "=default(state.draftSite, '')", "siteAddress": "=default(state.draftAddress, '')" },
+                          "onError": [ { "set": "state.problem", "to": "=error.message" } ]
+                        },
+                        { "if": "state.currentId != null", "then": [ { "navigate": "inspect" } ] }
+                      ]
+                    },
+                    "children": [
+                      { "control": "core:textInput", "props": { "label": "Site name", "required": true, "maxLength": 120 }, "bind": { "value": "state.draftSite" } },
+                      {
+                        "control": "core:textInput",
+                        "props": {
+                          "label": "Site address",
+                          "hint": "=capabilities.location.available ? 'Optional: the location is recorded when you start.' : 'This device cannot record a location, so please enter the address.'",
+                          "required": "=!capabilities.location.available"
+                        },
+                        "bind": { "value": "state.draftAddress" }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "In progress on this device" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "label": "Inspections in progress", "items": "=state.drafts", "empty": "Nothing in progress." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "variant": "row" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=`${item.siteName}, started ${toDate(item.startedAt)}`" } },
+                          {
+                            "control": "core:button",
+                            "props": { "label": "=`Continue ${item.siteName}`", "icon": "forward" },
+                            "on": { "press": [ { "run": "resumeInspection", "with": { "id": "=item.id" } }, { "navigate": "inspect" } ] }
+                          },
+                          {
+                            "control": "core:button",
+                            "props": { "label": "=`Discard ${item.siteName}`", "variant": "quiet", "icon": "delete", "destructive": true },
+                            "on": { "press": { "run": "discardInspection", "with": { "id": "=item.id" } } }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "when": "size(state.queued) > 0",
+                "props": { "title": "Waiting to send", "description": "=env.online ? 'These will be sent shortly.' : 'These will be sent when the device is back online.'" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "label": "Inspections waiting to send", "items": "=state.queued" },
+                    "slots": {
+                      "item": {
+                        "control": "core:text",
+                        "props": { "value": "=item.lastError == null ? `${item.siteName}, finished ${toDate(item.finishedAt)}` : `${item.siteName}: not sent after ${item.attempts} tries (${item.lastError})`" }
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Send now", "icon": "upload", "disabled": "=!env.online" },
+                    "on": { "press": { "run": "sendWaiting", "onError": [ { "set": "state.problem", "to": "=error.message" } ] } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Sent reports" },
+                "children": [
+                  {
+                    "control": "core:table",
+                    "props": {
+                      "label": "Reports you have sent from any device",
+                      "items": "=reverse(state.sent.sortBy(s, s.submittedAt))",
+                      "columns": [
+                        { "field": "siteName", "label": "Site", "sortable": true },
+                        { "field": "finishedAt", "label": "Inspected", "format": "datetime", "sortable": true },
+                        { "field": "failures", "label": "Problems found", "format": "number", "sortable": true },
+                        { "field": "reportId", "label": "Report" }
+                      ],
+                      "pageSize": 20,
+                      "empty": "No reports sent yet."
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "profile": {
+          "title": "Your details",
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Inspector details", "submitLabel": "Save", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                {
+                  "run": "saveProfile",
+                  "with": { "name": "=default(state.draftName, '')", "company": "=default(state.draftCompany, '')", "license": "=default(state.draftLicense, '')" },
+                  "onError": [ { "set": "state.problem", "to": "=error.message" } ]
+                },
+                { "navigate": "back" }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "Your name", "required": true }, "bind": { "value": "state.draftName" } },
+              { "control": "core:textInput", "props": { "label": "Company", "required": true }, "bind": { "value": "state.draftCompany" } },
+              { "control": "core:textInput", "props": { "label": "License or card number", "hint": "Optional" }, "bind": { "value": "state.draftLicense" } }
+            ]
+          }
+        },
+        "inspect": {
+          "title": "=state.current == null ? 'Inspection' : state.current.siteName",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:alert",
+                "when": "state.current == null",
+                "props": { "title": "No inspection is open", "message": "Go back and start or continue one.", "tone": "info" }
+              },
+              {
+                "control": "core:stack",
+                "when": "state.current != null",
+                "props": { "gap": "large" },
+                "children": [
+                  {
+                    "control": "core:badge",
+                    "when": "!env.online",
+                    "props": { "label": "No connection. Everything is saved on this device.", "tone": "warning" }
+                  },
+                  {
+                    "control": "core:group",
+                    "props": { "title": "Where", "variant": "plain" },
+                    "children": [
+                      {
+                        "control": "core:text",
+                        "when": "state.current.location != null",
+                        "props": { "value": "=`Recorded at ${round(state.current.location.latitude, 5)}, ${round(state.current.location.longitude, 5)}${has(state.current.location.accuracy) ? `, within ${round(state.current.location.accuracy)} m` : ''}.`" }
+                      },
+                      {
+                        "control": "core:text",
+                        "when": "state.current.siteAddress != ''",
+                        "props": { "value": "=state.current.siteAddress" }
+                      },
+                      {
+                        "control": "core:button",
+                        "when": "state.current.location == null && capabilities.location.available",
+                        "props": { "label": "Record location", "icon": "location" },
+                        "on": { "press": { "run": "recordLocation", "onError": [ { "set": "state.problem", "to": "=`The location could not be recorded: ${error.message}`" } ] } }
+                      },
+                      {
+                        "control": "core:text",
+                        "when": "!capabilities.location.available",
+                        "props": { "value": "This device cannot record a location, so the report uses the address.", "style": "caption" }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:progress",
+                    "props": { "label": "Items answered", "value": "=size(state.currentAnswers) - state.unanswered", "max": "=size(state.currentAnswers)" }
+                  },
+                  {
+                    "control": "core:group",
+                    "each": { "in": "state.sections", "as": "section", "key": "section" },
+                    "props": { "title": "=section" },
+                    "children": [
+                      {
+                        "control": "core:stack",
+                        "each": { "in": "state.checklist.filter(c, c.section == section && has(state.answerByItem[c.id]))", "as": "check", "key": "check.id" },
+                        "props": { "gap": "small" },
+                        "children": [
+                          {
+                            "control": "core:choice",
+                            "props": {
+                              "label": "=check.prompt",
+                              "value": "=state.answerByItem[check.id][0].result",
+                              "options": [
+                                { "value": "pass", "label": "Yes" },
+                                { "value": "fail", "label": "No, problem found" },
+                                { "value": "na", "label": "Does not apply" }
+                              ]
+                            },
+                            "on": { "change": { "run": "answerItem", "with": { "itemId": "=check.id", "result": "=event.value" } } }
+                          },
+                          {
+                            "control": "core:textInput",
+                            "when": "state.answerByItem[check.id][0].result != null",
+                            "props": {
+                              "label": "=`Note on: ${check.prompt}`",
+                              "hint": "What you saw and what needs doing.",
+                              "multiline": true,
+                              "value": "=state.answerByItem[check.id][0].note"
+                            },
+                            "on": { "change": { "run": "noteItem", "with": { "itemId": "=check.id", "note": "=default(event.value, '')" } } }
+                          },
+                          {
+                            "control": "core:image",
+                            "each": { "in": "state.answerByItem[check.id][0].photos.filter(p, has(p.uri))", "as": "photo", "key": "photo.id" },
+                            "props": { "source": "=photo.uri", "alt": "=`Photo for: ${check.prompt}`", "variant": "thumbnail" }
+                          },
+                          {
+                            "control": "core:text",
+                            "when": "state.answerByItem[check.id][0].result == 'fail' && check.photoOnFail && size(state.answerByItem[check.id][0].photos) == 0",
+                            "props": { "value": "A photo is needed for this problem.", "style": "emphasis" }
+                          },
+                          {
+                            "control": "core:button",
+                            "when": "capabilities.camera.available && state.answerByItem[check.id][0].result == 'fail'",
+                            "props": { "label": "=`Take a photo for: ${check.prompt}`", "icon": "camera" },
+                            "on": { "press": { "run": "takePhoto", "with": { "itemId": "=check.id" }, "onError": [ { "set": "state.problem", "to": "=error.message" } ] } }
+                          },
+                          {
+                            "control": "core:fileInput",
+                            "when": "!capabilities.camera.available && state.answerByItem[check.id][0].result == 'fail'",
+                            "props": {
+                              "label": "=`Attach photos for: ${check.prompt}`",
+                              "accept": ["image"],
+                              "multiple": true,
+                              "capture": "camera",
+                              "value": "=state.answerByItem[check.id][0].photos"
+                            },
+                            "on": { "change": { "run": "setItemPhotos", "with": { "itemId": "=check.id", "photos": "=event.value" } } }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": { "title": "Documents", "description": "Permits, drawings or anything else that belongs with the report." },
+                    "children": [
+                      {
+                        "control": "core:fileInput",
+                        "props": { "label": "Attach documents", "accept": ["document", "image", "spreadsheet"], "multiple": true, "value": "=state.current.documents" },
+                        "on": { "change": { "run": "setDocuments", "with": { "files": "=event.value" } } }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "when": "state.unanswered > 0 || size(state.missingPhotos) > 0",
+                    "props": {
+                      "style": "caption",
+                      "value": "=state.unanswered > 0 ? `${state.unanswered} items still need an answer.` : `Add a photo for: ${join(state.missingPhotos, '; ')}`"
+                    }
+                  },
+                  {
+                    "control": "core:button",
+                    "props": {
+                      "label": "=env.online ? 'Finish and send' : 'Finish and send later'",
+                      "variant": "primary",
+                      "icon": "check",
+                      "disabled": "=state.unanswered > 0 || size(state.missingPhotos) > 0"
+                    },
+                    "on": {
+                      "press": [
+                        { "run": "finishInspection", "onError": [ { "set": "state.problem", "to": "=error.message" } ] },
+                        { "if": "state.currentId == null", "then": [ { "navigate": "home" } ] }
+                      ]
+                    }
+                  }
+                ]
+              },
+              { "control": "core:button", "props": { "label": "Back to inspections", "variant": "quiet", "icon": "back" }, "on": { "press": { "navigate": "home" } } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

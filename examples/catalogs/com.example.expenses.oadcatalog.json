@@ -1,0 +1,152 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/catalog.schema.json",
+  "oadCatalog": "0.1",
+  "id": "com.example.expenses",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Example Expenses",
+    "description": "Access to an organization's expense system: its spending policy, the claims a person has filed, and filing new claims for reimbursement.",
+    "publisher": "Example Finance Working Group",
+    "license": "Apache-2.0"
+  },
+  "types": {
+    "Category": {
+      "title": "Expense category",
+      "description": "The kind of spending, as expense policies group it.",
+      "type": "string",
+      "enum": ["travel", "lodging", "meals", "groundTransport", "supplies", "software", "other"]
+    },
+    "PolicyLimit": {
+      "title": "Policy limit",
+      "description": "The spending limits for one category. Absent limits mean the policy sets none.",
+      "type": "object",
+      "properties": {
+        "category": { "$ref": "#/types/Category", "description": "The category the limits apply to." },
+        "perItem": { "type": "number", "minimum": 0, "description": "Most that one expense may be, in the policy currency." },
+        "perDay": { "type": "number", "minimum": 0, "description": "Most that all expenses in this category on one day may add up to, in the policy currency." },
+        "receiptOver": { "type": "number", "minimum": 0, "description": "Expenses above this amount need a receipt." }
+      },
+      "required": ["category"],
+      "additionalProperties": false
+    },
+    "Policy": {
+      "title": "Expense policy",
+      "description": "The organization's current spending rules.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string", "description": "Identifier of this revision of the policy, recorded with each claim." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code that every limit is expressed in." },
+        "limits": { "type": "array", "items": { "$ref": "#/types/PolicyLimit" }, "description": "Limits by category." },
+        "submitBy": { "type": "integer", "minimum": 1, "maximum": 28, "description": "Day of the month by which the previous month's expenses must be filed." }
+      },
+      "required": ["version", "currency", "limits", "submitBy"],
+      "additionalProperties": false
+    },
+    "ReceiptFile": {
+      "title": "Receipt file",
+      "description": "A handle to a receipt image or document, as the host issued it. It has the same fields as a file reference from the core catalog, because catalog types cannot refer to another catalog's types.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Host-issued identifier of the file." },
+        "name": { "type": "string", "description": "File name." },
+        "mediaType": { "type": "string", "description": "IANA media type." },
+        "size": { "type": "integer", "minimum": 0, "description": "Size in bytes, when known." },
+        "uri": { "type": "string", "description": "Host-issued address of the file." }
+      },
+      "required": ["id", "name", "mediaType"],
+      "additionalProperties": false
+    },
+    "ClaimLine": {
+      "title": "Claim line",
+      "description": "One expense on a claim.",
+      "type": "object",
+      "properties": {
+        "reference": { "type": "string", "description": "The filer's own identifier for the expense, echoed back so the two records can be matched." },
+        "merchant": { "type": "string", "description": "Who was paid." },
+        "date": { "type": "string", "format": "date", "description": "When the money was spent." },
+        "amount": { "type": "number", "minimum": 0, "description": "Amount spent, in currency." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code of the amount." },
+        "category": { "$ref": "#/types/Category", "description": "What kind of spending it was." },
+        "justification": { "type": "string", "description": "Why an expense outside policy should still be paid." },
+        "receipt": { "$ref": "#/types/ReceiptFile", "description": "The receipt." }
+      },
+      "required": ["reference", "merchant", "date", "amount", "currency", "category"],
+      "additionalProperties": false
+    },
+    "Claim": {
+      "title": "Claim",
+      "description": "A request for reimbursement and where it stands.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The expense system's identifier for the claim." },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "approved", "rejected", "paid"],
+          "description": "submitted while it waits for review, approved once accepted, rejected if refused, paid once reimbursed."
+        },
+        "submittedAt": { "type": "string", "format": "date-time", "description": "When it was filed." },
+        "total": { "type": "number", "minimum": 0, "description": "Sum of the lines, in the policy currency." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code of the total." },
+        "references": { "type": "array", "items": { "type": "string" }, "description": "The filer's references of the lines on the claim." },
+        "note": { "type": "string", "description": "A reviewer's note, such as the reason for a rejection." }
+      },
+      "required": ["id", "status", "submittedAt", "total", "currency", "references"],
+      "additionalProperties": false
+    }
+  },
+  "contracts": {
+    "claims": {
+      "kind": "capability",
+      "intent": "File expense claims with an organization's expense system, read its spending policy, and follow claims until they are paid.",
+      "since": "1.0.0",
+      "interface": {
+        "operations": {
+          "getPolicy": {
+            "description": "Get the organization's current expense policy.",
+            "input": {},
+            "output": "Policy",
+            "scope": "policy.read",
+            "effect": "read"
+          },
+          "listClaims": {
+            "description": "List the person's own claims, newest first.",
+            "input": {
+              "since": { "type": "date", "description": "Only claims filed on or after this date.", "required": false }
+            },
+            "output": "Claim[]",
+            "scope": "claims.read",
+            "effect": "read"
+          },
+          "submitClaim": {
+            "description": "File a claim for reimbursement. The organization starts reviewing it at once, so it cannot be recalled through this contract.",
+            "input": {
+              "purpose": { "type": "string", "description": "What the spending was for, such as a customer visit." },
+              "lines": { "type": "ClaimLine[]", "description": "The expenses to claim. At least one." },
+              "policyVersion": { "type": "string", "description": "The policy revision the filer checked the lines against." }
+            },
+            "output": "Claim",
+            "scope": "claims.submit",
+            "effect": "external"
+          }
+        },
+        "events": {
+          "claimUpdated": {
+            "description": "One of the person's claims changed status.",
+            "payload": {
+              "claim": { "type": "Claim", "description": "The claim as it now is." }
+            },
+            "scope": "claims.read"
+          }
+        },
+        "scopes": {
+          "policy.read": { "description": "Read your organization's expense policy.", "sensitivity": "low" },
+          "claims.read": { "description": "See the expense claims you have filed and where they stand.", "sensitivity": "medium" },
+          "claims.submit": { "description": "File expense claims for reimbursement in your name.", "sensitivity": "high" }
+        },
+        "traits": []
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    }
+  }
+}

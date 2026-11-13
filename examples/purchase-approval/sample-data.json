@@ -1,0 +1,46 @@
+{
+  "people": {
+    "manager": {
+      "id": "u-0412",
+      "kind": "person",
+      "name": "Marisol Vega",
+      "roles": [
+        "manager"
+      ],
+      "onBehalfOf": null
+    },
+    "members": [
+      {
+        "id": "u-0177",
+        "kind": "person",
+        "name": "Dmitri Holt",
+        "roles": [
+          "finance"
+        ],
+        "onBehalfOf": null
+      },
+      {
+        "id": "u-0219",
+        "kind": "person",
+        "name": "Aisha Bello",
+        "roles": [
+          "finance",
+          "manager"
+        ],
+        "onBehalfOf": null
+      },
+      {
+        "id": "u-0350",
+        "kind": "person",
+        "name": "Kenji Watanabe",
+        "roles": [
+          "finance"
+        ],
+        "onBehalfOf": null
+      }
+    ]
+  },
+  "notify": {
+    "sendTo": "ntf-51d0aa3e"
+  }
+}

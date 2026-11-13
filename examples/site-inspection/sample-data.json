@@ -1,0 +1,27 @@
+{
+  "reports": {
+    "create": {
+      "id": "INSP-2026-00418",
+      "inspectionId": "5d0c1f9e-3b7a-4f61-9d0e-2a4b8c7e1f30",
+      "siteName": "Riverside block C",
+      "failures": 2,
+      "createdAt": "2026-11-12T10:42:19Z"
+    }
+  },
+  "location": {
+    "current": {
+      "latitude": 51.50721,
+      "longitude": -0.12759,
+      "accuracy": 6.5
+    }
+  },
+  "camera": {
+    "capturePhoto": {
+      "id": "file-7f3a9c",
+      "name": "IMG_2048.jpg",
+      "mediaType": "image/jpeg",
+      "size": 2483117,
+      "uri": "host-file://photos/IMG_2048.jpg"
+    }
+  }
+}

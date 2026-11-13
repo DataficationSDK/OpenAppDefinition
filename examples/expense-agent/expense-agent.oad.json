@@ -1,0 +1,451 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
+  "oad": "0.1",
+  "id": "com.example.expense-agent",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Expense filing",
+    "description": "Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.",
+    "license": "Apache-2.0",
+    "tags": ["expenses", "finance", "agent"],
+    "icon": "file"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "expenses": { "id": "com.example.expenses", "version": "^1.0.0" }
+    }
+  },
+  "types": {
+    "Receipt": {
+      "title": "Receipt",
+      "description": "What an agent read from one receipt.",
+      "type": "object",
+      "properties": {
+        "reference": { "type": "string", "minLength": 1, "maxLength": 80, "description": "A stable name for this receipt, such as the receipt number or file name. Filing the same reference twice is refused." },
+        "merchant": { "type": "string", "minLength": 1, "description": "Who was paid, as printed on the receipt." },
+        "date": { "type": "string", "format": "date", "description": "The date on the receipt." },
+        "amount": { "type": "number", "minimum": 0, "description": "The total paid, including tax and tip." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code of the amount, such as USD." },
+        "category": { "$ref": "expenses:Category", "description": "What kind of spending it was." },
+        "purpose": { "type": "string", "description": "What it was for, in a few words, such as Dinner with the Acme team." },
+        "receipt": { "$ref": "core:FileRef", "description": "The receipt image or document, when the agent holds a file handle for it." }
+      },
+      "required": ["reference", "merchant", "date", "amount", "currency", "category"],
+      "additionalProperties": false
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "One filed receipt, where it stands, and the record of who filed it and against which policy.",
+      "type": "object",
+      "properties": {
+        "reference": { "type": "string" },
+        "merchant": { "type": "string" },
+        "date": { "type": "string", "format": "date" },
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "category": { "$ref": "expenses:Category" },
+        "purpose": { "type": "string" },
+        "receipt": { "oneOf": [ { "$ref": "core:FileRef" }, { "type": "null" } ] },
+        "status": {
+          "type": "string",
+          "enum": ["filed", "flagged", "ready", "submitted", "paid", "rejected", "withdrawn"],
+          "description": "Where the expense stands. Moved only by the review flow."
+        },
+        "problems": { "type": "array", "items": { "type": "string" }, "description": "Why the last policy check flagged it. Empty when it passed." },
+        "justification": { "type": "string", "description": "Why an expense outside policy should still be paid. Empty until one is given." },
+        "filedAt": { "type": "string", "format": "date-time" },
+        "filedBy": { "type": "string", "description": "Id of the principal that filed it: the person, or the agent." },
+        "onBehalfOf": { "type": ["string", "null"], "description": "Id of the person an agent filed it for, or null when a person filed it directly." },
+        "filedVia": { "type": ["string", "null"], "description": "The surface it was filed through." },
+        "policyVersion": { "type": ["string", "null"], "description": "The policy revision it was last checked against." },
+        "checkedAt": { "type": ["string", "null"], "format": "date-time" },
+        "claimId": { "type": ["string", "null"], "description": "The claim it was submitted on." },
+        "submittedAt": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": ["reference", "merchant", "date", "amount", "currency", "category", "purpose", "receipt", "status", "problems", "justification", "filedAt", "filedBy", "onBehalfOf", "filedVia", "policyVersion", "checkedAt", "claimId", "submittedAt"],
+      "additionalProperties": false
+    },
+    "Finding": {
+      "title": "Policy finding",
+      "description": "The result of checking one open expense against the policy.",
+      "type": "object",
+      "properties": {
+        "reference": { "type": "string" },
+        "problems": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["reference", "problems"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "claims": {
+      "contract": "expenses:claims",
+      "description": "Your organization's expense system: its spending policy, filing claims, and following them until they are paid."
+    },
+    "notify": {
+      "contract": "core:notify",
+      "description": "Reminds you before the monthly filing deadline and tells you when a claim is paid or refused.",
+      "required": false
+    },
+    "scheduler": {
+      "contract": "core:scheduler",
+      "description": "Lets the app check on your claims and the filing deadline while no agent is using it.",
+      "required": false
+    }
+  },
+  "grants": {
+    "readPolicy": {
+      "capability": "claims",
+      "scopes": ["policy.read"],
+      "reason": "Read the expense policy so each receipt can be checked against it before anything is filed."
+    },
+    "followClaims": {
+      "capability": "claims",
+      "scopes": ["claims.read"],
+      "reason": "See whether the claims you filed were approved, refused or paid.",
+      "rate": { "count": 12, "per": "P1D" }
+    },
+    "fileClaims": {
+      "capability": "claims",
+      "scopes": ["claims.submit"],
+      "reason": "File expense claims in your name. Every claim needs your confirmation first.",
+      "rate": { "count": 5, "per": "P1D" },
+      "duration": "P90D"
+    },
+    "reminders": {
+      "capability": "notify",
+      "scopes": ["notify.self"],
+      "reason": "Remind you before the filing deadline and tell you when a claim is paid or refused.",
+      "rate": { "count": 3, "per": "P1D" },
+      "required": false
+    },
+    "unattended": {
+      "capability": "scheduler",
+      "scopes": ["scheduler.background"],
+      "reason": "Check on your claims every six hours and look at the filing deadline once a day, even when no agent has the app open.",
+      "duration": "P90D",
+      "required": false
+    }
+  },
+  "state": {
+    "expenses": {
+      "type": "Expense[]",
+      "initial": [],
+      "conflict": "merge",
+      "key": "reference",
+      "description": "Every receipt filed with this app, open or settled, with who filed it and against which policy."
+    },
+    "knownClaims": {
+      "type": "expenses:Claim[]",
+      "initial": [],
+      "description": "The claims you filed, as the expense system last reported them."
+    },
+    "claimsCheckedAt": {
+      "type": "datetime?",
+      "description": "When the expense system was last asked about your claims."
+    },
+    "lastDeadlineReminder": {
+      "type": "date?",
+      "description": "When you were last reminded about the filing deadline, so it happens once per month."
+    },
+    "policy": {
+      "type": "expenses:Policy",
+      "description": "Your organization's current expense policy.",
+      "source": {
+        "call": "claims.getPolicy",
+        "refresh": { "every": "P1D", "on": ["open"] }
+      }
+    },
+    "limits": {
+      "type": "any",
+      "derive": "default(state.policy.limits, []).groupBy(l, l.category)",
+      "description": "The policy's limits grouped by category, for looking them up."
+    },
+    "openExpenses": {
+      "type": "Expense[]",
+      "derive": "state.expenses.filter(e, e.status in ['filed', 'flagged', 'ready'])",
+      "description": "Expenses not yet submitted on a claim."
+    },
+    "findings": {
+      "type": "Finding[]",
+      "derive": "state.openExpenses.map(e, {'reference': e.reference, 'problems': (state.policy == null ? ['The expense policy could not be loaded, so this has not been checked yet.'] : []) + (state.policy != null && e.currency != state.policy.currency ? [`Paid in ${e.currency} but the policy is in ${state.policy.currency}; finance will convert it and check the limits.`] : []) + (state.policy != null && e.currency == state.policy.currency && default(state.limits[e.category][0].perItem, null) != null && e.amount > state.limits[e.category][0].perItem ? [`Over the per-item limit of ${state.limits[e.category][0].perItem} ${e.currency} for ${e.category}.`] : []) + (state.policy != null && e.currency == state.policy.currency && default(state.limits[e.category][0].perDay, null) != null && state.openExpenses.filter(o, o.category == e.category && o.date == e.date && o.currency == e.currency).sumBy(o, o.amount) > state.limits[e.category][0].perDay ? [`Together with other ${e.category} on ${e.date}, over the daily limit of ${state.limits[e.category][0].perDay} ${e.currency}.`] : []) + (e.receipt == null && e.amount > default(state.limits[e.category][0].receiptOver, 1000000000) ? ['A receipt is required at this amount.'] : []) + (state.expenses.exists(o, o.reference != e.reference && o.merchant == e.merchant && o.date == e.date && o.amount == e.amount && o.currency == e.currency && o.status != 'withdrawn') ? ['Looks like the same receipt as another expense: same merchant, date and amount.'] : [])})",
+      "description": "The result of checking each open expense against the policy: an empty list of problems means it is within policy."
+    },
+    "flagged": {
+      "type": "Expense[]",
+      "derive": "state.openExpenses.filter(e, e.status == 'flagged')",
+      "description": "Open expenses outside policy that need a justification or should be withdrawn."
+    },
+    "ready": {
+      "type": "Expense[]",
+      "derive": "state.openExpenses.filter(e, e.status == 'ready')",
+      "description": "Open expenses that are within policy, or justified, and can go on a claim."
+    },
+    "readyTotal": {
+      "type": "number",
+      "derive": "state.ready.filter(e, e.currency == default(state.policy.currency, e.currency)).sumBy(e, e.amount)",
+      "description": "The total of the ready expenses that are in the policy currency."
+    },
+    "nextDeadline": {
+      "type": "date?",
+      "derive": "state.policy == null ? null : (datePart(env.today, 'day') <= state.policy.submitBy ? addDays(startOf(env.today, 'month'), state.policy.submitBy - 1) : addDays(addMonths(startOf(env.today, 'month'), 1), state.policy.submitBy - 1))",
+      "description": "The next day by which expenses must be filed."
+    }
+  },
+  "flows": {
+    "review": {
+      "description": "Each expense is filed, checked against the policy, flagged if it is outside it, and once it is within policy or justified it is ready to go on a claim, which is then paid or refused.",
+      "over": { "collection": "state.expenses", "key": "reference", "field": "status" },
+      "initial": "filed",
+      "states": {
+        "filed": {
+          "description": "Just filed and not yet checked.",
+          "on": {
+            "check": [
+              {
+                "to": "flagged",
+                "if": "size(default(state.findings.find(f, f.reference == item.reference).problems, [])) > 0",
+                "do": [ { "patch": "item", "with": { "problems": "=state.findings.find(f, f.reference == item.reference).problems", "policyVersion": "=default(state.policy.version, null)", "checkedAt": "=env.now" } } ]
+              },
+              { "to": "ready", "do": [ { "patch": "item", "with": { "problems": [], "policyVersion": "=default(state.policy.version, null)", "checkedAt": "=env.now" } } ] }
+            ]
+          }
+        },
+        "flagged": {
+          "description": "Outside policy. Waits for a justification, a correction of the policy, or withdrawal.",
+          "on": {
+            "justify": { "to": "ready", "allow": "size(trim(default(event.justification, ''))) >= 10", "do": [ { "patch": "item", "with": { "justification": "=trim(event.justification)" } } ] },
+            "check": [
+              { "to": "flagged", "if": "size(default(state.findings.find(f, f.reference == item.reference).problems, [])) > 0", "do": [ { "patch": "item", "with": { "problems": "=state.findings.find(f, f.reference == item.reference).problems", "policyVersion": "=default(state.policy.version, null)", "checkedAt": "=env.now" } } ] },
+              { "to": "ready", "do": [ { "patch": "item", "with": { "problems": [], "policyVersion": "=default(state.policy.version, null)", "checkedAt": "=env.now" } } ] }
+            ],
+            "withdraw": { "to": "withdrawn" }
+          }
+        },
+        "ready": {
+          "description": "Within policy, or justified, and waiting to go on the next claim.",
+          "on": {
+            "submit": { "to": "submitted", "do": [ { "patch": "item", "with": { "claimId": "=event.claimId", "submittedAt": "=env.now" } } ] },
+            "check": [
+              { "to": "flagged", "if": "item.justification == '' && size(default(state.findings.find(f, f.reference == item.reference).problems, [])) > 0", "do": [ { "patch": "item", "with": { "problems": "=state.findings.find(f, f.reference == item.reference).problems", "policyVersion": "=default(state.policy.version, null)", "checkedAt": "=env.now" } } ] },
+              { "to": "ready", "do": [ { "patch": "item", "with": { "policyVersion": "=default(state.policy.version, null)", "checkedAt": "=env.now" } } ] }
+            ],
+            "withdraw": { "to": "withdrawn" }
+          }
+        },
+        "submitted": {
+          "description": "On a claim that the organization is reviewing.",
+          "on": {
+            "pay": { "to": "paid" },
+            "refuse": { "to": "rejected", "do": [ { "patch": "item", "with": { "problems": "=[default(event.note, 'The claim was refused.')]" } } ] }
+          }
+        },
+        "paid": { "description": "Reimbursed.", "final": true },
+        "rejected": { "description": "The organization refused the claim it was on.", "final": true },
+        "withdrawn": { "description": "Taken back before it was claimed.", "final": true }
+      }
+    }
+  },
+  "actions": {
+    "fileExpenses": {
+      "description": "File one or more receipts as expenses and check each against the expense policy. Returns every filed expense with its status: ready when it is within policy, flagged with the problems found when it is not.",
+      "input": {
+        "receipts": { "type": "Receipt[]", "description": "The receipts to file, as read from the receipt images." }
+      },
+      "output": "Expense[]",
+      "allow": "size(input.receipts) > 0 && size(input.receipts) <= 50 && size(distinct(input.receipts.map(r, r.reference))) == size(input.receipts) && input.receipts.all(r, !state.expenses.exists(e, e.reference == r.reference))",
+      "steps": [
+        {
+          "each": "input.receipts",
+          "as": "receipt",
+          "do": [
+            {
+              "append": "state.expenses",
+              "value": {
+                "reference": "=receipt.reference",
+                "merchant": "=receipt.merchant",
+                "date": "=receipt.date",
+                "amount": "=receipt.amount",
+                "currency": "=receipt.currency",
+                "category": "=receipt.category",
+                "purpose": "=default(receipt.purpose, '')",
+                "receipt": "=default(receipt.receipt, null)",
+                "status": "filed",
+                "problems": [],
+                "justification": "",
+                "filedAt": "=env.now",
+                "filedBy": "=user.id",
+                "onBehalfOf": "=default(user.onBehalfOf.id, null)",
+                "filedVia": "=env.surface",
+                "policyVersion": null,
+                "checkedAt": null,
+                "claimId": null,
+                "submittedAt": null
+              }
+            },
+            { "send": "check", "to": "review", "key": "=receipt.reference" }
+          ]
+        },
+        {
+          "each": "state.expenses.filter(e, e.reference in input.receipts.map(r, r.reference))",
+          "as": "filed",
+          "do": [
+            { "emit": "expenseFiled", "with": { "reference": "=filed.reference", "status": "=filed.status", "problems": "=filed.problems" } }
+          ]
+        },
+        { "return": "=state.expenses.filter(e, e.reference in input.receipts.map(r, r.reference))" }
+      ]
+    },
+    "justifyExpense": {
+      "description": "Explain why a flagged expense should still be paid, which makes it ready to claim. Ask the user for the reason; do not invent one.",
+      "input": {
+        "reference": { "type": "string", "description": "The reference of the flagged expense." },
+        "justification": { "type": "string", "description": "The user's reason, in their words, at least ten characters." }
+      },
+      "output": "Expense",
+      "allow": "state.flagged.exists(e, e.reference == input.reference)",
+      "steps": [
+        { "send": "justify", "to": "review", "key": "=input.reference", "with": { "justification": "=input.justification" } },
+        { "return": "=state.expenses.find(e, e.reference == input.reference)" }
+      ]
+    },
+    "withdrawExpense": {
+      "description": "Take back an expense that has not been claimed yet, for example a duplicate or a personal purchase.",
+      "input": {
+        "reference": { "type": "string", "description": "The reference of the expense to withdraw." }
+      },
+      "allow": "state.openExpenses.exists(e, e.reference == input.reference)",
+      "steps": [
+        { "send": "withdraw", "to": "review", "key": "=input.reference" }
+      ]
+    },
+    "recheckPolicy": {
+      "description": "Check every open expense against the current policy again, for example after the policy changed.",
+      "steps": [
+        { "each": "state.openExpenses", "as": "open", "do": [ { "send": "check", "to": "review", "key": "=open.reference" } ] }
+      ]
+    },
+    "submitClaim": {
+      "description": "File one claim for reimbursement covering every ready expense. This sends the expenses to your organization, which cannot be undone, so the user must confirm it.",
+      "input": {
+        "purpose": { "type": "string", "description": "What the spending was for overall, such as Customer visits in March." }
+      },
+      "output": "expenses:Claim",
+      "confirm": true,
+      "allow": "size(state.ready) > 0 && state.policy != null && size(trim(input.purpose)) > 0",
+      "steps": [
+        {
+          "call": "claims.submitClaim",
+          "with": {
+            "purpose": "=input.purpose",
+            "policyVersion": "=state.policy.version",
+            "lines": "=state.ready.map(e, e.receipt == null ? {'reference': e.reference, 'merchant': e.merchant, 'date': e.date, 'amount': e.amount, 'currency': e.currency, 'category': e.category, 'justification': e.justification} : {'reference': e.reference, 'merchant': e.merchant, 'date': e.date, 'amount': e.amount, 'currency': e.currency, 'category': e.category, 'justification': e.justification, 'receipt': e.receipt})"
+          },
+          "as": "claim"
+        },
+        { "each": "state.ready", "as": "line", "do": [ { "send": "submit", "to": "review", "key": "=line.reference", "with": { "claimId": "=claim.id" } } ] },
+        { "append": "state.knownClaims", "value": "=claim" },
+        { "emit": "claimSubmitted", "with": { "claimId": "=claim.id", "total": "=claim.total", "currency": "=claim.currency", "lines": "=size(claim.references)" } },
+        { "return": "=claim" }
+      ]
+    },
+    "refreshClaims": {
+      "description": "Ask the expense system where your claims stand and update the expenses on them.",
+      "steps": [
+        { "call": "claims.listClaims", "with": { "since": "=addDays(env.today, -180)" }, "as": "latest" },
+        { "set": "state.knownClaims", "to": "=latest" },
+        { "set": "state.claimsCheckedAt", "to": "=env.now" },
+        { "each": "latest", "as": "claim", "do": [ { "run": "settleClaim", "with": { "claim": "=claim" } } ] }
+      ]
+    },
+    "settleClaim": {
+      "description": "Mark the expenses on a claim as paid or refused when the expense system says so, and tell the user.",
+      "internal": true,
+      "input": {
+        "claim": { "type": "expenses:Claim", "description": "The claim as the expense system reports it." }
+      },
+      "steps": [
+        {
+          "if": "input.claim.status in ['paid', 'rejected'] && state.expenses.exists(e, e.claimId == input.claim.id && e.status == 'submitted')",
+          "then": [
+            {
+              "each": "state.expenses.filter(e, e.claimId == input.claim.id && e.status == 'submitted')",
+              "as": "line",
+              "do": [
+                {
+                  "if": "input.claim.status == 'paid'",
+                  "then": [ { "send": "pay", "to": "review", "key": "=line.reference" } ],
+                  "else": [ { "send": "refuse", "to": "review", "key": "=line.reference", "with": { "note": "=default(input.claim.note, null)" } } ]
+                }
+              ]
+            },
+            { "emit": "claimSettled", "with": { "claimId": "=input.claim.id", "status": "=input.claim.status", "note": "=default(input.claim.note, null)" } },
+            {
+              "call": "notify.send",
+              "with": {
+                "title": "=input.claim.status == 'paid' ? 'Expense claim paid' : 'Expense claim refused'",
+                "body": "=input.claim.status == 'paid' ? `Your claim for ${input.claim.total} ${input.claim.currency} was paid.` : `Your claim for ${input.claim.total} ${input.claim.currency} was refused. ${default(input.claim.note, '')}`"
+              },
+              "onError": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "rules": {
+    "recheckWhenPolicyChanges": {
+      "description": "When the organization publishes a new revision of the expense policy, check every open expense against it again.",
+      "when": { "changes": "state.policy" },
+      "if": "state.policy != null && state.openExpenses.exists(e, e.policyVersion != state.policy.version)",
+      "do": [ { "run": "recheckPolicy" } ]
+    },
+    "followClaimUpdates": {
+      "description": "When the expense system reports that a claim changed, update the expenses on it.",
+      "when": { "event": "claims.claimUpdated" },
+      "do": [ { "run": "settleClaim", "with": { "claim": "=event.claim" } } ]
+    },
+    "pollClaims": {
+      "description": "Every six hours, while any claim is still being reviewed, ask the expense system where it stands. Runs unattended.",
+      "when": { "every": "PT6H" },
+      "if": "state.expenses.exists(e, e.status == 'submitted')",
+      "do": [ { "run": "refreshClaims", "onError": [] } ]
+    },
+    "deadlineReminder": {
+      "description": "Once a day, if the filing deadline is three days away or less and expenses are still open, remind the user once for that deadline. Runs unattended.",
+      "when": { "every": "P1D" },
+      "if": "state.nextDeadline != null && daysBetween(env.today, state.nextDeadline) <= 3 && daysBetween(env.today, state.nextDeadline) >= 0 && size(state.openExpenses) > 0 && (state.lastDeadlineReminder == null || daysBetween(state.lastDeadlineReminder, env.today) > 7)",
+      "do": [
+        { "set": "state.lastDeadlineReminder", "to": "=env.today" },
+        { "emit": "deadlineApproaching", "with": { "deadline": "=state.nextDeadline", "ready": "=size(state.ready)", "flagged": "=size(state.flagged)" } },
+        {
+          "call": "notify.send",
+          "with": {
+            "title": "Expenses due soon",
+            "body": "=`${size(state.ready)} ready and ${size(state.flagged)} flagged expenses must be filed by ${state.nextDeadline}.`",
+            "urgency": "normal"
+          },
+          "onError": []
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.",
+      "tools": {
+        "include": ["fileExpenses", "justifyExpense", "withdrawExpense", "recheckPolicy", "submitClaim", "refreshClaims"],
+        "describe": {
+          "fileExpenses": "File receipts you have read. Each needs reference, merchant, date, amount, currency and category; purpose and the receipt file are optional. Returns each expense with status ready or flagged and the policy problems found."
+        }
+      },
+      "resources": {
+        "include": ["policy", "openExpenses", "findings", "flagged", "ready", "readyTotal", "nextDeadline", "knownClaims", "expenses"]
+      },
+      "events": {
+        "include": ["expenseFiled", "claimSubmitted", "claimSettled", "deadlineApproaching", "flow:review"]
+      }
+    }
+  }
+}

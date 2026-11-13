@@ -1,0 +1,909 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/definition.schema.json",
+  "oad": "0.1",
+  "id": "com.example.purchase-approval",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Purchase Approvals",
+    "description": "Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.",
+    "license": "Apache-2.0",
+    "tags": ["approvals", "purchasing", "team"],
+    "icon": "check"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.1.0" }
+  },
+  "types": {
+    "Decision": {
+      "title": "Decision",
+      "description": "One step in a request's history: who did what, when, and why.",
+      "type": "object",
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "by": { "type": "string", "description": "Id of the person, or of the app for automatic steps." },
+        "byName": { "type": "string" },
+        "action": { "type": "string", "enum": ["submitted", "approved", "sentBack", "rejected", "escalated", "withdrawn", "noticeFailed"] },
+        "note": { "type": "string" }
+      },
+      "required": ["at", "by", "byName", "action", "note"],
+      "additionalProperties": false
+    },
+    "Request": {
+      "title": "Purchase request",
+      "description": "Something someone wants to buy, and where the request stands.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "vendor": { "type": "string" },
+        "category": { "type": "string", "enum": ["equipment", "software", "services", "travel", "supplies", "other"] },
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "neededBy": { "type": ["string", "null"], "format": "date" },
+        "requesterId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "managerId": { "type": ["string", "null"] },
+        "managerName": { "type": ["string", "null"] },
+        "escalatedTo": { "type": ["string", "null"] },
+        "escalatedToName": { "type": ["string", "null"] },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "managerReview", "escalated", "financeReview", "approved", "rejected", "withdrawn"],
+          "description": "Where the request is in the approval flow. Changed only by the flow."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "submittedAt": { "type": ["string", "null"], "format": "date-time" },
+        "decidedAt": { "type": ["string", "null"], "format": "date-time" },
+        "history": { "type": "array", "items": { "$ref": "#/types/Decision" } }
+      },
+      "required": ["id", "title", "description", "vendor", "category", "amount", "currency", "neededBy", "requesterId", "requesterName", "managerId", "managerName", "escalatedTo", "escalatedToName", "status", "createdAt", "submittedAt", "decidedAt", "history"],
+      "additionalProperties": false
+    },
+    "Settings": {
+      "title": "Approval settings",
+      "type": "object",
+      "properties": {
+        "threshold": { "type": "number", "minimum": 0, "description": "Requests above this amount need manager and finance approval." },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "The currency the limit and requests are in." }
+      },
+      "required": ["threshold", "currency"],
+      "additionalProperties": false
+    }
+  },
+  "roles": {
+    "finance": { "description": "Gives the final approval on requests over the limit, and sets the approval limit." }
+  },
+  "capabilities": {
+    "people": {
+      "contract": "core:directory",
+      "description": "Your organization's directory: who your manager is, who their manager is, and who is in finance."
+    },
+    "notify": {
+      "contract": "core:notify",
+      "description": "Tells approvers when a request is waiting for them, and requesters when it is decided."
+    },
+    "scheduler": {
+      "contract": "core:scheduler",
+      "description": "Lets the three-day escalation happen even when nobody has the app open."
+    }
+  },
+  "grants": {
+    "lookUpPeople": {
+      "capability": "people",
+      "scopes": ["directory.read"],
+      "reason": "Find the requester's manager, that manager's manager for escalations, and the members of finance. The app does not search the directory by name.",
+      "where": "!has(input.text)",
+      "rate": { "count": 500, "per": "P1D" }
+    },
+    "notifyApprovers": {
+      "capability": "notify",
+      "scopes": ["notify.others"],
+      "reason": "Tell the manager or finance that a request is waiting for them, and tell the requester when it is decided.",
+      "rate": { "count": 200, "per": "P1D" }
+    },
+    "escalateUnattended": {
+      "capability": "scheduler",
+      "scopes": ["scheduler.background"],
+      "reason": "Escalate a request that has waited three days for its manager, even when nobody has the app open."
+    }
+  },
+  "state": {
+    "requests": {
+      "type": "Request[]",
+      "initial": [],
+      "scope": "shared",
+      "conflict": "merge",
+      "key": "id",
+      "description": "Every purchase request in this team, with its history. Everyone using this app instance sees the same list."
+    },
+    "settings": {
+      "type": "Settings",
+      "initial": { "threshold": 500, "currency": "USD" },
+      "scope": "shared",
+      "conflict": "reject",
+      "description": "The approval limit and its currency. A change based on an out-of-date value is refused rather than silently overwriting someone else's."
+    },
+    "draftTitle": { "type": "string?", "scope": "session", "description": "Title being typed in the request form." },
+    "draftDescription": { "type": "string?", "scope": "session", "description": "Description being typed in the request form." },
+    "draftVendor": { "type": "string?", "scope": "session", "description": "Vendor being typed in the request form." },
+    "draftCategory": { "type": "string?", "scope": "session", "description": "Category being picked in the request form." },
+    "draftAmount": { "type": "number?", "scope": "session", "description": "Amount being entered in the request form." },
+    "draftNeededBy": { "type": "date?", "scope": "session", "description": "Date being picked in the request form." },
+    "draftLimit": { "type": "number?", "scope": "session", "description": "New approval limit being entered by finance." },
+    "decisionNote": { "type": "string?", "scope": "session", "description": "Note being typed to go with a decision." },
+    "formError": { "type": "string?", "scope": "session", "description": "The problem with the last thing you tried to do." },
+    "openRequests": {
+      "type": "Request[]",
+      "derive": "state.requests.filter(r, r.status in ['managerReview', 'escalated', 'financeReview'])",
+      "description": "Requests waiting for a decision."
+    },
+    "approvedThisMonth": {
+      "type": "number",
+      "derive": "state.requests.filter(r, r.status == 'approved' && r.decidedAt != null && r.decidedAt >= startOf(env.now, 'month')).sumBy(r, r.amount)",
+      "description": "Total approved since the start of the month."
+    },
+    "overdue": {
+      "type": "Request[]",
+      "derive": "state.openRequests.filter(r, r.submittedAt != null && daysBetween(r.submittedAt, env.now) > 5)",
+      "description": "Requests that have waited more than five days since they were submitted."
+    }
+  },
+  "flows": {
+    "approval": {
+      "description": "A request starts as a draft. When submitted, one at or under the approval limit is approved at once; one over it goes to the requester's manager, then to finance. The manager can approve, send it back for changes or reject it; after three days without an answer it is escalated to the manager's own manager. Finance gives the final approval.",
+      "over": { "collection": "state.requests", "key": "id", "field": "status" },
+      "initial": "draft",
+      "states": {
+        "draft": {
+          "description": "Being written or corrected by the requester. Nobody else is asked yet.",
+          "on": {
+            "submit": [
+              {
+                "to": "managerReview",
+                "if": "item.amount > state.settings.threshold && default(event.managerId, null) != null",
+                "allow": "user.id == item.requesterId",
+                "do": [
+                  { "patch": "item", "with": { "managerId": "=event.managerId", "managerName": "=event.managerName", "submittedAt": "=env.now", "decidedAt": null } },
+                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "submitted", "note": "=`Over the limit of ${state.settings.threshold} ${state.settings.currency}, so it goes to ${event.managerName}, then finance.`" } }
+                ]
+              },
+              {
+                "to": "financeReview",
+                "if": "item.amount > state.settings.threshold",
+                "allow": "user.id == item.requesterId",
+                "do": [
+                  { "patch": "item", "with": { "submittedAt": "=env.now", "decidedAt": null } },
+                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "submitted", "note": "No manager is on file for the requester, so it goes straight to finance." } }
+                ]
+              },
+              {
+                "to": "approved",
+                "allow": "user.id == item.requesterId",
+                "do": [
+                  { "patch": "item", "with": { "submittedAt": "=env.now", "decidedAt": "=env.now" } },
+                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "approved", "note": "=`At or under the limit of ${state.settings.threshold} ${state.settings.currency}, so it is approved without review.`" } }
+                ]
+              }
+            ],
+            "withdraw": {
+              "to": "withdrawn",
+              "allow": "user.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+            }
+          }
+        },
+        "managerReview": {
+          "description": "Waiting for the requester's manager.",
+          "enter": [
+            {
+              "call": "notify.sendTo",
+              "with": {
+                "to": "=item.managerId",
+                "title": "=`Purchase request from ${item.requesterName}`",
+                "body": "=`${item.title}: ${item.amount} ${item.currency} from ${item.vendor}. It is waiting for your approval.`",
+                "view": "home"
+              },
+              "onError": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "noticeFailed", "note": "=`Could not notify ${item.managerName}: ${error.message}`" } } ]
+            }
+          ],
+          "on": {
+            "approve": {
+              "to": "financeReview",
+              "allow": "user.id == item.managerId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "approved", "note": "=default(event.note, '')" } } ]
+            },
+            "sendBack": {
+              "to": "draft",
+              "allow": "user.id == item.managerId && size(trim(default(event.note, ''))) > 0",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "sentBack", "note": "=trim(event.note)" } } ]
+            },
+            "reject": {
+              "to": "rejected",
+              "allow": "user.id == item.managerId && size(trim(default(event.note, ''))) > 0",
+              "do": [
+                { "patch": "item", "with": { "decidedAt": "=env.now" } },
+                { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "rejected", "note": "=trim(event.note)" } }
+              ]
+            },
+            "withdraw": {
+              "to": "withdrawn",
+              "allow": "user.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+            }
+          },
+          "after": {
+            "P3D": { "to": "escalated" }
+          }
+        },
+        "escalated": {
+          "description": "The manager has not answered for three days, so their own manager can decide too.",
+          "enter": [
+            { "run": "findManagerOf", "with": { "personId": "=item.managerId" }, "as": "skipLevel" },
+            {
+              "if": "skipLevel != null",
+              "then": [
+                { "patch": "item", "with": { "escalatedTo": "=skipLevel.id", "escalatedToName": "=skipLevel.name" } },
+                { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "escalated", "note": "=`No answer from ${item.managerName} for three days, so ${skipLevel.name} can decide too.`" } },
+                {
+                  "call": "notify.sendTo",
+                  "with": {
+                    "to": "=skipLevel.id",
+                    "title": "=`Escalated purchase request from ${item.requesterName}`",
+                    "body": "=`${item.title}: ${item.amount} ${item.currency}. ${item.managerName} has not answered for three days.`",
+                    "view": "home",
+                    "urgency": "high"
+                  },
+                  "onError": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "noticeFailed", "note": "=`Could not notify ${skipLevel.name}: ${error.message}`" } } ]
+                }
+              ],
+              "else": [
+                { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "escalated", "note": "=`No answer from ${item.managerName} for three days, and nobody above them is on file. Reminding them again.`" } }
+              ]
+            },
+            {
+              "call": "notify.sendTo",
+              "with": {
+                "to": "=item.managerId",
+                "title": "Reminder: a purchase request is waiting for you",
+                "body": "=`${item.title} from ${item.requesterName} has waited three days.`",
+                "view": "home"
+              },
+              "onError": []
+            }
+          ],
+          "on": {
+            "approve": {
+              "to": "financeReview",
+              "allow": "user.id == item.managerId || user.id == item.escalatedTo",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "approved", "note": "=default(event.note, '')" } } ]
+            },
+            "sendBack": {
+              "to": "draft",
+              "allow": "(user.id == item.managerId || user.id == item.escalatedTo) && size(trim(default(event.note, ''))) > 0",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "sentBack", "note": "=trim(event.note)" } } ]
+            },
+            "reject": {
+              "to": "rejected",
+              "allow": "(user.id == item.managerId || user.id == item.escalatedTo) && size(trim(default(event.note, ''))) > 0",
+              "do": [
+                { "patch": "item", "with": { "decidedAt": "=env.now" } },
+                { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "rejected", "note": "=trim(event.note)" } }
+              ]
+            },
+            "withdraw": {
+              "to": "withdrawn",
+              "allow": "user.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+            }
+          }
+        },
+        "financeReview": {
+          "description": "Approved by the manager, or over the limit with no manager on file, and waiting for finance's final approval.",
+          "enter": [
+            { "run": "findFinanceTeam", "as": "financeTeam" },
+            {
+              "each": "financeTeam.filter(p, p.id != item.requesterId)",
+              "as": "member",
+              "do": [
+                {
+                  "call": "notify.sendTo",
+                  "with": {
+                    "to": "=member.id",
+                    "title": "Purchase request ready for finance",
+                    "body": "=`${item.title}: ${item.amount} ${item.currency} for ${item.requesterName}.`",
+                    "view": "home"
+                  },
+                  "onError": []
+                }
+              ]
+            }
+          ],
+          "on": {
+            "approve": {
+              "to": "approved",
+              "allow": "'finance' in user.roles && user.id != item.requesterId",
+              "do": [
+                { "patch": "item", "with": { "decidedAt": "=env.now" } },
+                { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "approved", "note": "=default(event.note, '')" } }
+              ]
+            },
+            "sendBack": {
+              "to": "draft",
+              "allow": "'finance' in user.roles && user.id != item.requesterId && size(trim(default(event.note, ''))) > 0",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "sentBack", "note": "=trim(event.note)" } } ]
+            },
+            "reject": {
+              "to": "rejected",
+              "allow": "'finance' in user.roles && user.id != item.requesterId && size(trim(default(event.note, ''))) > 0",
+              "do": [
+                { "patch": "item", "with": { "decidedAt": "=env.now" } },
+                { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "rejected", "note": "=trim(event.note)" } }
+              ]
+            },
+            "withdraw": {
+              "to": "withdrawn",
+              "allow": "user.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+            }
+          }
+        },
+        "approved": {
+          "description": "Approved. The requester may go ahead and buy.",
+          "final": true,
+          "enter": [
+            {
+              "if": "user.id != item.requesterId",
+              "then": [
+                {
+                  "call": "notify.sendTo",
+                  "with": { "to": "=item.requesterId", "title": "Purchase approved", "body": "=`${item.title} was approved. You can go ahead and buy it.`", "view": "home" },
+                  "onError": []
+                }
+              ]
+            }
+          ]
+        },
+        "rejected": {
+          "description": "Refused. The history says why.",
+          "final": true,
+          "enter": [
+            {
+              "call": "notify.sendTo",
+              "with": { "to": "=item.requesterId", "title": "Purchase request declined", "body": "=`${item.title} was declined: ${last(item.history).note}`", "view": "home" },
+              "onError": []
+            }
+          ]
+        },
+        "withdrawn": { "description": "Taken back by the requester.", "final": true }
+      }
+    }
+  },
+  "actions": {
+    "requestPurchase": {
+      "description": "Ask to buy something. The request is submitted at once unless submitNow is false, in which case it is kept as a draft. Returns the request.",
+      "input": {
+        "title": { "type": "string", "description": "What you want to buy, in a few words." },
+        "amount": { "type": "number", "description": "The total price, in the approval currency." },
+        "vendor": { "type": "string", "description": "Who you want to buy it from." },
+        "category": { "type": { "type": "string", "enum": ["equipment", "software", "services", "travel", "supplies", "other"] }, "description": "What kind of purchase it is." },
+        "description": { "type": "string", "description": "Why it is needed.", "default": "" },
+        "neededBy": { "type": "date?", "description": "When it is needed, if it matters.", "required": false },
+        "submitNow": { "type": "boolean", "description": "Submit for approval straight away.", "default": true }
+      },
+      "output": "Request",
+      "allow": "size(trim(input.title)) > 0 && input.amount > 0 && size(trim(input.vendor)) > 0",
+      "steps": [
+        {
+          "append": "state.requests",
+          "value": {
+            "id": "=uuid()",
+            "title": "=trim(input.title)",
+            "description": "=trim(input.description)",
+            "vendor": "=trim(input.vendor)",
+            "category": "=input.category",
+            "amount": "=input.amount",
+            "currency": "=state.settings.currency",
+            "neededBy": "=default(input.neededBy, null)",
+            "requesterId": "=user.id",
+            "requesterName": "=user.name",
+            "managerId": null,
+            "managerName": null,
+            "escalatedTo": null,
+            "escalatedToName": null,
+            "status": "draft",
+            "createdAt": "=env.now",
+            "submittedAt": null,
+            "decidedAt": null,
+            "history": []
+          }
+        },
+        {
+          "if": "input.submitNow",
+          "then": [ { "run": "submitRequest", "with": { "id": "=last(state.requests).id" } } ]
+        },
+        { "set": "state.formError", "to": null },
+        { "return": "=last(state.requests)" }
+      ]
+    },
+    "submitRequest": {
+      "description": "Submit a draft request of yours for approval, for example after correcting one that was sent back.",
+      "input": {
+        "id": { "type": "string", "description": "Which request." }
+      },
+      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.id && r.status == 'draft')",
+      "steps": [
+        { "run": "findManagerOf", "with": { "personId": "=user.id" }, "as": "manager" },
+        {
+          "send": "submit",
+          "to": "approval",
+          "key": "=input.id",
+          "with": { "managerId": "=manager == null ? null : manager.id", "managerName": "=manager == null ? null : manager.name" }
+        }
+      ]
+    },
+    "editDraft": {
+      "description": "Change a draft request of yours before submitting it again. Leave out what should stay the same.",
+      "input": {
+        "id": { "type": "string", "description": "Which request." },
+        "title": { "type": "string", "description": "New title.", "required": false },
+        "amount": { "type": "number", "description": "New total price.", "required": false },
+        "vendor": { "type": "string", "description": "New vendor.", "required": false },
+        "description": { "type": "string", "description": "New reason.", "required": false }
+      },
+      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.id && r.status == 'draft') && default(input.amount, 1) > 0 && size(trim(default(input.title, 'unchanged'))) > 0 && size(trim(default(input.vendor, 'unchanged'))) > 0",
+      "steps": [
+        {
+          "patch": "state.requests",
+          "where": "item.id == input.id",
+          "with": {
+            "title": "=default(input.title, state.requests.find(r, r.id == input.id).title)",
+            "amount": "=default(input.amount, state.requests.find(r, r.id == input.id).amount)",
+            "vendor": "=default(input.vendor, state.requests.find(r, r.id == input.id).vendor)",
+            "description": "=default(input.description, state.requests.find(r, r.id == input.id).description)"
+          }
+        }
+      ]
+    },
+    "approveRequest": {
+      "description": "Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance.",
+      "input": {
+        "id": { "type": "string", "description": "Which request." },
+        "note": { "type": "string", "description": "Optional comment for the record.", "default": "" }
+      },
+      "output": "string",
+      "confirm": true,
+      "allow": "state.requests.exists(r, r.id == input.id)",
+      "steps": [
+        { "send": "approve", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } },
+        { "set": "state.decisionNote", "to": null },
+        { "return": "=state.requests.find(r, r.id == input.id).status" }
+      ]
+    },
+    "sendBackRequest": {
+      "description": "Send a request waiting for you back to the requester to change, saying what needs to change.",
+      "input": {
+        "id": { "type": "string", "description": "Which request." },
+        "note": { "type": "string", "description": "What needs to change." }
+      },
+      "allow": "state.requests.exists(r, r.id == input.id)",
+      "steps": [
+        { "send": "sendBack", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } },
+        { "set": "state.decisionNote", "to": null }
+      ]
+    },
+    "rejectRequest": {
+      "description": "Decline a request waiting for you, saying why. This ends the request.",
+      "input": {
+        "id": { "type": "string", "description": "Which request." },
+        "note": { "type": "string", "description": "Why it is declined." }
+      },
+      "confirm": true,
+      "allow": "state.requests.exists(r, r.id == input.id)",
+      "steps": [
+        { "send": "reject", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } },
+        { "set": "state.decisionNote", "to": null }
+      ]
+    },
+    "withdrawRequest": {
+      "description": "Take back a request of yours that has not been decided yet.",
+      "input": {
+        "id": { "type": "string", "description": "Which request." },
+        "note": { "type": "string", "description": "Optional reason.", "default": "" }
+      },
+      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.id)",
+      "steps": [
+        { "send": "withdraw", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } }
+      ]
+    },
+    "setApprovalLimit": {
+      "description": "Change the amount above which requests need manager and finance approval. Finance only.",
+      "input": {
+        "threshold": { "type": "number", "description": "The new limit, in the approval currency." }
+      },
+      "allow": "'finance' in user.roles && input.threshold >= 0",
+      "steps": [
+        { "patch": "state.settings", "with": { "threshold": "=input.threshold" } },
+        { "set": "state.draftLimit", "to": null }
+      ]
+    },
+    "myQueue": {
+      "description": "List the requests waiting for a decision from you right now.",
+      "output": "Request[]",
+      "steps": [
+        { "return": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))" }
+      ]
+    },
+    "findManagerOf": {
+      "description": "Look up a person's manager in the directory, or nothing if they have none or the directory cannot answer.",
+      "internal": true,
+      "input": {
+        "personId": { "type": "string", "description": "Whose manager." }
+      },
+      "output": "core:Principal?",
+      "steps": [
+        { "call": "people.manager", "with": { "of": "=input.personId" }, "as": "found", "onError": [ { "return": null } ] },
+        { "return": "=found" }
+      ]
+    },
+    "findFinanceTeam": {
+      "description": "Look up who is in finance, or nobody if the directory cannot answer.",
+      "internal": true,
+      "output": "core:Principal[]",
+      "steps": [
+        { "call": "people.members", "with": { "role": "finance" }, "as": "team", "onError": [ { "return": [] } ] },
+        { "return": "=team" }
+      ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. approveRequest and rejectRequest need the user's confirmation, and sending back or rejecting needs a note in the user's words.",
+      "tools": {
+        "include": ["requestPurchase", "submitRequest", "editDraft", "approveRequest", "sendBackRequest", "rejectRequest", "withdrawRequest", "setApprovalLimit", "myQueue"]
+      },
+      "resources": { "include": ["requests", "settings", "openRequests", "overdue", "approvedThisMonth"] },
+      "events": { "include": ["flow:approval"] }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Purchase approvals",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:stack",
+                "props": { "variant": "row" },
+                "children": [
+                  { "control": "core:text", "props": { "value": "=`Requests over ${state.settings.threshold} ${state.settings.currency} need your manager's approval, then finance's.`", "style": "caption" } },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "New request", "variant": "primary", "icon": "add" },
+                    "on": { "press": { "navigate": "newRequest" } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "id": "waitingForYou",
+                "when": "state.openRequests.exists(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))",
+                "props": { "title": "Waiting for you", "variant": "card" },
+                "children": [
+                  {
+                    "control": "core:table",
+                    "props": {
+                      "label": "Requests waiting for your decision",
+                      "items": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))",
+                      "columns": [
+                        { "field": "title", "label": "Request" },
+                        { "field": "requesterName", "label": "From" },
+                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
+                        { "field": "submittedAt", "label": "Submitted", "format": "datetime", "sortable": true }
+                      ],
+                      "empty": "Nothing is waiting for you."
+                    },
+                    "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Your requests" },
+                "children": [
+                  {
+                    "control": "core:table",
+                    "props": {
+                      "label": "Your purchase requests",
+                      "items": "=reverse(state.requests.filter(r, r.requesterId == user.id).sortBy(r, r.createdAt))",
+                      "columns": [
+                        { "field": "title", "label": "Request" },
+                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
+                        { "field": "status", "label": "Status", "format": "custom" },
+                        { "field": "createdAt", "label": "Created", "format": "datetime", "sortable": true }
+                      ],
+                      "pageSize": 20,
+                      "empty": "You have not asked to buy anything yet. Use New request to start."
+                    },
+                    "slots": {
+                      "cell": {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=value == 'draft' ? 'Draft' : (value == 'managerReview' ? 'With your manager' : (value == 'escalated' ? 'Escalated' : (value == 'financeReview' ? 'With finance' : (value == 'approved' ? 'Approved' : (value == 'rejected' ? 'Declined' : 'Withdrawn')))))",
+                          "tone": "=value == 'approved' ? 'success' : (value == 'rejected' ? 'danger' : (value == 'draft' ? 'neutral' : (value == 'escalated' ? 'warning' : 'info')))"
+                        }
+                      }
+                    },
+                    "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "id": "finance",
+                "when": "'finance' in user.roles",
+                "props": { "title": "Finance overview" },
+                "children": [
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 3 },
+                    "children": [
+                      { "control": "core:stat", "props": { "label": "Approved this month", "value": "=state.approvedThisMonth", "format": "currency", "currency": "=state.settings.currency" } },
+                      { "control": "core:stat", "props": { "label": "Waiting for a decision", "value": "=size(state.openRequests)" } },
+                      { "control": "core:stat", "props": { "label": "Waiting over five days", "value": "=size(state.overdue)" } }
+                    ]
+                  },
+                  {
+                    "control": "core:table",
+                    "props": {
+                      "label": "All requests waiting for a decision",
+                      "items": "=state.openRequests",
+                      "columns": [
+                        { "field": "title", "label": "Request" },
+                        { "field": "requesterName", "label": "From" },
+                        { "field": "managerName", "label": "Manager" },
+                        { "field": "status", "label": "Stage" },
+                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
+                        { "field": "submittedAt", "label": "Submitted", "format": "datetime", "sortable": true }
+                      ],
+                      "empty": "No requests are waiting."
+                    },
+                    "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
+                  },
+                  {
+                    "control": "core:form",
+                    "props": { "label": "Approval limit", "submitLabel": "Change limit" },
+                    "on": {
+                      "submit": { "run": "setApprovalLimit", "with": { "threshold": "=state.draftLimit" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] }
+                    },
+                    "children": [
+                      { "control": "core:numberInput", "props": { "label": "=`Approval limit (now ${state.settings.threshold})`", "format": "currency", "currency": "=state.settings.currency", "min": 0, "required": true }, "bind": { "value": "state.draftLimit" } }
+                    ]
+                  }
+                ]
+              },
+              { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That did not work", "message": "=default(state.formError, '')", "tone": "danger", "dismissible": true }, "on": { "dismiss": { "set": "state.formError", "to": null } } }
+            ]
+          }
+        },
+        "newRequest": {
+          "title": "New purchase request",
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Purchase request", "submitLabel": "Submit for approval", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                {
+                  "run": "requestPurchase",
+                  "with": {
+                    "title": "=default(state.draftTitle, '')",
+                    "amount": "=state.draftAmount",
+                    "vendor": "=default(state.draftVendor, '')",
+                    "category": "=default(state.draftCategory, 'other')",
+                    "description": "=default(state.draftDescription, '')",
+                    "neededBy": "=state.draftNeededBy"
+                  },
+                  "onError": [ { "set": "state.formError", "to": "=error.message" } ]
+                },
+                {
+                  "if": "state.formError == null",
+                  "then": [
+                    { "set": "state.draftTitle", "to": null },
+                    { "set": "state.draftAmount", "to": null },
+                    { "set": "state.draftVendor", "to": null },
+                    { "set": "state.draftDescription", "to": null },
+                    { "set": "state.draftNeededBy", "to": null },
+                    { "navigate": "back" }
+                  ]
+                }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "What do you want to buy?", "required": true, "maxLength": 120 }, "bind": { "value": "state.draftTitle" } },
+              { "control": "core:numberInput", "props": { "label": "=`Total price (${state.settings.currency})`", "format": "currency", "currency": "=state.settings.currency", "min": 0.01, "required": true }, "bind": { "value": "state.draftAmount" } },
+              { "control": "core:textInput", "props": { "label": "Vendor", "required": true }, "bind": { "value": "state.draftVendor" } },
+              {
+                "control": "core:choice",
+                "props": {
+                  "label": "Category",
+                  "required": true,
+                  "options": [
+                    { "value": "equipment", "label": "Equipment" },
+                    { "value": "software", "label": "Software" },
+                    { "value": "services", "label": "Services" },
+                    { "value": "travel", "label": "Travel" },
+                    { "value": "supplies", "label": "Supplies" },
+                    { "value": "other", "label": "Other" }
+                  ]
+                },
+                "bind": { "value": "state.draftCategory" }
+              },
+              { "control": "core:textInput", "props": { "label": "Why is it needed?", "multiline": true }, "bind": { "value": "state.draftDescription" } },
+              { "control": "core:dateInput", "props": { "label": "Needed by", "hint": "Optional", "min": "=env.today" }, "bind": { "value": "state.draftNeededBy" } },
+              {
+                "control": "core:text",
+                "when": "default(state.draftAmount, 0) > state.settings.threshold",
+                "props": { "value": "This is over the approval limit, so it will go to your manager and then finance.", "style": "caption" }
+              },
+              { "control": "core:alert", "when": "state.formError != null", "props": { "title": "The request could not be sent", "message": "=default(state.formError, '')", "tone": "danger" } }
+            ]
+          }
+        },
+        "request": {
+          "title": "Purchase request",
+          "input": {
+            "id": { "type": "string", "description": "Which request to show." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:alert",
+                "when": "!state.requests.exists(r, r.id == view.id)",
+                "props": { "title": "Request not found", "message": "It may have been removed. Go back to the list.", "tone": "info" }
+              },
+              {
+                "control": "core:stack",
+                "each": { "in": "state.requests.filter(r, r.id == view.id)", "as": "request", "key": "request.id" },
+                "props": { "gap": "large" },
+                "children": [
+                  { "control": "core:heading", "props": { "value": "=request.title", "level": 1 } },
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 3 },
+                    "children": [
+                      { "control": "core:stat", "props": { "label": "Amount", "value": "=request.amount", "format": "currency", "currency": "=request.currency" } },
+                      { "control": "core:stat", "props": { "label": "Vendor", "value": "=request.vendor" } },
+                      { "control": "core:stat", "props": { "label": "Requested by", "value": "=request.requesterName" } }
+                    ]
+                  },
+                  { "control": "core:text", "when": "request.description != ''", "props": { "value": "=request.description" } },
+                  { "control": "core:text", "when": "request.neededBy != null", "props": { "value": "=`Needed by ${request.neededBy}.`", "style": "caption" } },
+                  {
+                    "control": "core:group",
+                    "props": { "title": "History" },
+                    "children": [
+                      {
+                        "control": "core:list",
+                        "props": { "label": "Request history", "items": "=request.history", "itemKey": "at", "empty": "Not submitted yet." },
+                        "slots": {
+                          "item": {
+                            "control": "core:text",
+                            "props": { "value": "=`${item.at}: ${item.byName} ${item.action == 'sentBack' ? 'sent it back' : (item.action == 'noticeFailed' ? 'could not send a notification' : item.action)}${item.note == '' ? '' : '. ' + item.note}`" }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "when": "(request.status == 'managerReview' && request.managerId == user.id) || (request.status == 'escalated' && (request.managerId == user.id || request.escalatedTo == user.id)) || (request.status == 'financeReview' && 'finance' in user.roles && request.requesterId != user.id)",
+                    "props": { "title": "Your decision", "variant": "card" },
+                    "children": [
+                      { "control": "core:textInput", "props": { "label": "Note", "hint": "Required when you send it back or decline it.", "multiline": true }, "bind": { "value": "state.decisionNote" } },
+                      {
+                        "control": "core:stack",
+                        "props": { "variant": "toolbar" },
+                        "children": [
+                          {
+                            "control": "core:button",
+                            "props": { "label": "Approve", "variant": "primary", "icon": "check" },
+                            "on": { "press": { "run": "approveRequest", "with": { "id": "=request.id", "note": "=default(state.decisionNote, '')" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] } }
+                          },
+                          {
+                            "control": "core:button",
+                            "props": { "label": "Send back for changes", "icon": "back" },
+                            "on": { "press": { "run": "sendBackRequest", "with": { "id": "=request.id", "note": "=default(state.decisionNote, '')" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] } }
+                          },
+                          {
+                            "control": "core:button",
+                            "props": { "label": "Decline", "variant": "danger" },
+                            "on": { "press": { "run": "rejectRequest", "with": { "id": "=request.id", "note": "=default(state.decisionNote, '')" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] } }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:stack",
+                    "when": "request.requesterId == user.id && request.status in ['draft', 'managerReview', 'escalated', 'financeReview']",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "when": "request.status == 'draft'",
+                        "props": { "label": "Submit for approval", "variant": "primary" },
+                        "on": { "press": { "run": "submitRequest", "with": { "id": "=request.id" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] } }
+                      },
+                      {
+                        "control": "core:button",
+                        "when": "request.status == 'draft'",
+                        "props": { "label": "Change details", "icon": "edit" },
+                        "on": {
+                          "press": [
+                            { "set": "state.draftTitle", "to": "=request.title" },
+                            { "set": "state.draftAmount", "to": "=request.amount" },
+                            { "set": "state.draftVendor", "to": "=request.vendor" },
+                            { "set": "state.draftDescription", "to": "=request.description" },
+                            { "navigate": "editRequest", "with": { "id": "=request.id" } }
+                          ]
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": { "label": "Withdraw request", "variant": "quiet", "destructive": true },
+                        "on": { "press": { "run": "withdrawRequest", "with": { "id": "=request.id" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] } }
+                      }
+                    ]
+                  },
+                  { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That did not work", "message": "=default(state.formError, '')", "tone": "danger", "dismissible": true }, "on": { "dismiss": { "set": "state.formError", "to": null } } }
+                ]
+              },
+              { "control": "core:button", "props": { "label": "Back", "variant": "quiet", "icon": "back" }, "on": { "press": { "navigate": "back" } } }
+            ]
+          }
+        },
+        "editRequest": {
+          "title": "Change your request",
+          "input": {
+            "id": { "type": "string", "description": "Which request to change." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Change request", "submitLabel": "Save changes", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                {
+                  "run": "editDraft",
+                  "with": {
+                    "id": "=view.id",
+                    "title": "=default(state.draftTitle, '')",
+                    "amount": "=state.draftAmount",
+                    "vendor": "=default(state.draftVendor, '')",
+                    "description": "=default(state.draftDescription, '')"
+                  },
+                  "onError": [ { "set": "state.formError", "to": "=error.message" } ]
+                },
+                { "if": "state.formError == null", "then": [ { "navigate": "back" } ] }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "What do you want to buy?", "required": true, "maxLength": 120 }, "bind": { "value": "state.draftTitle" } },
+              { "control": "core:numberInput", "props": { "label": "Total price", "format": "currency", "currency": "=state.settings.currency", "min": 0.01, "required": true }, "bind": { "value": "state.draftAmount" } },
+              { "control": "core:textInput", "props": { "label": "Vendor", "required": true }, "bind": { "value": "state.draftVendor" } },
+              { "control": "core:textInput", "props": { "label": "Why is it needed?", "multiline": true }, "bind": { "value": "state.draftDescription" } },
+              { "control": "core:alert", "when": "state.formError != null", "props": { "title": "The changes could not be saved", "message": "=default(state.formError, '')", "tone": "danger" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
