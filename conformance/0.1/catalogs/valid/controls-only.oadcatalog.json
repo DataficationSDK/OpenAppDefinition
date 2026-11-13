@@ -1,0 +1,107 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.basic-controls",
+  "version": "0.1.0",
+  "meta": {
+    "name": "Basic controls",
+    "description": "A catalog that holds only control contracts."
+  },
+  "contracts": {
+    "progress": {
+      "kind": "control",
+      "intent": "Show progress toward a numeric target.",
+      "since": "0.1.0",
+      "interface": {
+        "props": {
+          "value": { "type": "number", "description": "Current amount.", "bindable": false },
+          "max": { "type": "number", "description": "Target amount.", "default": 100 },
+          "label": { "type": "string", "description": "Accessible name and visible caption." }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "degraded", "note": "Spoken as a percentage." }
+      },
+      "accessibility": { "role": "progressbar", "labelProp": "label" }
+    },
+    "button": {
+      "kind": "control",
+      "intent": "Let the user trigger one action.",
+      "interface": {
+        "props": {
+          "label": { "type": "string", "description": "Visible and accessible label." },
+          "emphasis": { "type": { "type": "string", "enum": ["low", "medium", "high"] }, "required": false }
+        },
+        "events": {
+          "press": { "description": "The user activated the control.", "payload": {} }
+        }
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "degraded", "note": "Offered as a spoken choice." }
+      },
+      "accessibility": {
+        "role": "button",
+        "labelProp": "label",
+        "keyboard": [ { "key": "Enter", "does": "Activates the button." }, { "key": "Space", "does": "Activates the button." } ]
+      }
+    },
+    "textInput": {
+      "kind": "control",
+      "intent": "Let the user enter a line of text.",
+      "interface": {
+        "props": {
+          "value": { "type": "string?", "description": "The text.", "bindable": true },
+          "label": { "type": "string" },
+          "placeholder": { "type": "string", "default": "" }
+        },
+        "events": {
+          "submit": { "description": "The user submitted the text.", "payload": { "value": { "type": "string" } } }
+        }
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "full", "note": "Dictation." }
+      },
+      "accessibility": { "role": "textbox", "labelProp": "label" }
+    },
+    "list": {
+      "kind": "control",
+      "intent": "Show a collection of items, one template per item.",
+      "interface": {
+        "props": {
+          "label": { "type": "string" }
+        },
+        "slots": {
+          "item": { "description": "Template for one row.", "scope": { "item": "any", "index": "integer" } },
+          "empty": { "description": "Shown when there are no items." }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "degraded", "note": "Reads the first few items.", "degradeTo": "progress" }
+      },
+      "accessibility": { "role": "list", "labelProp": "label" }
+    },
+    "stack": {
+      "kind": "control",
+      "intent": "Lay out children in a row or column.",
+      "interface": {
+        "props": {
+          "direction": { "type": { "type": "string", "enum": ["horizontal", "vertical"] }, "default": "vertical" },
+          "gap": { "type": "string", "default": "medium" },
+          "label": { "type": "string", "required": false }
+        },
+        "children": "many"
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "none" }
+      },
+      "accessibility": { "role": "group", "labelProp": "label" },
+      "deprecated": { "version": "0.1.0", "replacement": "list" }
+    }
+  }
+}

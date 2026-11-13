@@ -1,0 +1,27 @@
+{
+  "oad": "0.1",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  },
+  "uses": {
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.budget",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "grants": {
+        "readSavings": {
+          "reason": "Wider"
+        }
+      }
+    }
+  }
+}

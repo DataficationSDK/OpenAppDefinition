@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openappdefinition.org/schema/0.1/signature.schema.json",
+  "title": "OAD 0.1 signature sidecar",
+  "description": "A signature sidecar (<name>.sig.json) beside a definition, catalog or design system: detached signatures over the document's digest.",
+  "type": "object",
+  "required": ["digest", "signatures"],
+  "properties": {
+    "digest": {
+      "description": "Digest of the signed document's canonical JSON form.",
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "signatures": {
+      "description": "Detached signatures over the digest.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/signature" },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "signature": {
+      "title": "signature",
+      "description": "One detached signature.",
+      "type": "object",
+      "required": ["keyId", "algorithm", "value", "signedAt", "signer"],
+      "properties": {
+        "keyId": {
+          "description": "Identifier of the signing key.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "algorithm": {
+          "description": "Signature algorithm. ed25519 in 0.1.",
+          "const": "ed25519"
+        },
+        "value": {
+          "description": "The 64-byte Ed25519 signature, encoded as unpadded base64url.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        },
+        "signedAt": {
+          "description": "When the signature was made, as a UTC timestamp.",
+          "$ref": "common.schema.json#/$defs/datetime"
+        },
+        "signer": {
+          "description": "Reverse-DNS identity of the signer. Should match or be a parent of the document id.",
+          "$ref": "common.schema.json#/$defs/reverseDnsId"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

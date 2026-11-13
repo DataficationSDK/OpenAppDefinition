@@ -1,0 +1,74 @@
+{
+  "oad": "0.1",
+  "id": "com.example.typed",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Typed records",
+    "description": "Named types that reference each other with $ref, and every form of type reference."
+  },
+  "types": {
+    "Money": {
+      "title": "Money",
+      "description": "An amount in a currency.",
+      "type": "object",
+      "required": ["amount", "currency"],
+      "properties": {
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "minLength": 3, "maxLength": 3, "default": "USD" }
+      },
+      "additionalProperties": false
+    },
+    "Tag": { "type": "string", "enum": ["urgent", "later", "someday"] },
+    "Invoice": {
+      "type": "object",
+      "required": ["id", "total"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "kind": { "const": "invoice" },
+        "total": { "$ref": "#/types/Money" },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "price": { "$ref": "#/types/Money" },
+              "tags": { "type": "array", "items": { "$ref": "#/types/Tag" } }
+            }
+          }
+        },
+        "note": { "type": ["string", "null"], "maxLength": 500 },
+        "meta": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    }
+  },
+  "state": {
+    "invoices": { "type": "Invoice[]", "initial": [] },
+    "selected": { "type": "Invoice?" },
+    "recent": { "type": "Invoice[]?" },
+    "count": { "type": "integer", "derive": "size(state.invoices)" },
+    "lastOpened": { "type": "date?" },
+    "openFor": { "type": "duration", "initial": "PT0S" },
+    "flags": { "type": "boolean[]", "initial": [] },
+    "anything": { "type": "any" },
+    "inline": {
+      "type": { "type": "object", "properties": { "x": { "type": "number" }, "y": { "type": "number" } }, "required": ["x", "y"] },
+      "initial": { "x": 0, "y": 0 }
+    }
+  },
+  "actions": {
+    "addInvoice": {
+      "description": "Add an invoice.",
+      "input": {
+        "invoice": { "type": "Invoice" },
+        "tags": { "type": "Tag[]", "required": false },
+        "point": { "type": { "type": "array", "items": { "type": "number" } }, "default": [] }
+      },
+      "output": { "$ref": "#/types/Invoice" },
+      "steps": [
+        { "append": "state.invoices", "value": "=input.invoice" },
+        { "return": "=input.invoice" }
+      ]
+    }
+  }
+}

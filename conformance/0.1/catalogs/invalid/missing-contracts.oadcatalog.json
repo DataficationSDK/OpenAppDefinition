@@ -1,0 +1,9 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.invalid-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid catalog",
+    "description": "Violates exactly one schema rule."
+  }
+}

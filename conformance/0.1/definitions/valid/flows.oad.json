@@ -1,0 +1,92 @@
+{
+  "oad": "0.1",
+  "id": "com.example.flows",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Purchase approval",
+    "description": "A singleton onboarding flow and a collection flow over purchase requests, with after, enter and exit."
+  },
+  "types": {
+    "Request": {
+      "type": "object",
+      "required": ["id", "amount"],
+      "properties": {
+        "id": { "type": "string" },
+        "amount": { "type": "number" },
+        "status": { "type": "string" },
+        "rejectedBy": { "type": "string" },
+        "reminders": { "type": "integer" }
+      }
+    }
+  },
+  "roles": {
+    "manager": { "description": "Approves requests from their reports." },
+    "finance": { "description": "Approves requests after manager review." },
+    "director": { "description": "Handles escalated requests." }
+  },
+  "state": {
+    "requests": { "type": "Request[]", "initial": [], "scope": "shared", "conflict": "merge", "key": "id" },
+    "tourSeen": { "type": "boolean", "initial": false },
+    "audit": { "type": "string[]", "initial": [] }
+  },
+  "actions": {
+    "submit": {
+      "description": "Submit a purchase request.",
+      "input": { "id": { "type": "string" } },
+      "steps": [ { "send": "submit", "to": "approval", "key": "=input.id" } ]
+    },
+    "startTour": {
+      "description": "Start the onboarding tour.",
+      "steps": [ { "send": "begin", "to": "onboarding" } ]
+    }
+  },
+  "flows": {
+    "onboarding": {
+      "description": "A one-time tour: welcome, then tips, then done.",
+      "initial": "idle",
+      "states": {
+        "idle": { "on": { "begin": { "to": "welcome" } } },
+        "welcome": {
+          "description": "Shows a welcome message.",
+          "enter": [ { "append": "state.audit", "value": "tour started" } ],
+          "on": { "next": { "to": "tips" }, "skip": { "to": "done" } },
+          "after": { "PT30S": { "to": "tips" } }
+        },
+        "tips": {
+          "exit": [ { "set": "state.tourSeen", "to": true } ],
+          "on": { "next": { "to": "done" } }
+        },
+        "done": { "final": true }
+      }
+    },
+    "approval": {
+      "description": "Purchase requests move from draft through manager and finance review.",
+      "over": { "collection": "state.requests", "key": "id", "field": "status" },
+      "initial": "draft",
+      "states": {
+        "draft": {
+          "on": { "submit": [ { "to": "managerReview", "if": "item.amount > 500" }, { "to": "approved" } ] }
+        },
+        "managerReview": {
+          "description": "Waiting for the requester's manager.",
+          "enter": [ { "patch": "item", "with": { "reminders": 0 } } ],
+          "on": {
+            "approve": { "to": "financeReview", "allow": "'manager' in user.roles" },
+            "reject": { "to": "rejected", "allow": "'manager' in user.roles", "do": [ { "patch": "item", "with": { "rejectedBy": "=user.id" } } ] }
+          },
+          "after": { "P3D": { "to": "escalated", "do": [ { "append": "state.audit", "value": "=`escalated ${item.id}`" } ] } }
+        },
+        "financeReview": {
+          "on": {
+            "approve": { "to": "approved", "allow": "'finance' in user.roles" },
+            "reject": { "to": "rejected", "allow": "'finance' in user.roles" }
+          },
+          "exit": [ { "append": "state.audit", "value": "=`finance done ${item.id}`" } ]
+        },
+        "escalated": { "on": { "approve": { "to": "financeReview", "allow": "'director' in user.roles" } } },
+        "approved": { "final": true },
+        "rejected": { "final": true }
+      }
+    }
+  }
+}

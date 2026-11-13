@@ -1,0 +1,9 @@
+{
+  "oad": "0.1",
+  "id": "com.example.invalid",
+  "version": "1.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  }
+}

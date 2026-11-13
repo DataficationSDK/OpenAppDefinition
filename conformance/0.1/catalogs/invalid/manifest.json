@@ -1,0 +1,137 @@
+[
+  {
+    "file": "missing-oad-catalog.oadcatalog.json",
+    "violates": "The required key oadCatalog is missing.",
+    "pointer": ""
+  },
+  {
+    "file": "wrong-spec-version.oadcatalog.json",
+    "violates": "oadCatalog must be \"0.1\" for this schema.",
+    "pointer": "/oadCatalog"
+  },
+  {
+    "file": "missing-contracts.oadcatalog.json",
+    "violates": "contracts is required.",
+    "pointer": ""
+  },
+  {
+    "file": "meta-unknown-field.oadcatalog.json",
+    "violates": "Catalog meta has name, description, publisher and license only.",
+    "pointer": "/meta/homepage"
+  },
+  {
+    "file": "type-name-lowercase.oadcatalog.json",
+    "violates": "Type names must match ^[A-Z][a-zA-Z0-9]*$.",
+    "pointer": "/types/thing"
+  },
+  {
+    "file": "contract-name-uppercase.oadcatalog.json",
+    "violates": "Contract names must match ^[a-z][a-zA-Z0-9]*$.",
+    "pointer": "/contracts/Label"
+  },
+  {
+    "file": "contract-unknown-kind.oadcatalog.json",
+    "violates": "kind is control or capability.",
+    "pointer": "/contracts/label/kind"
+  },
+  {
+    "file": "contract-missing-intent.oadcatalog.json",
+    "violates": "Contracts require intent.",
+    "pointer": "/contracts/label"
+  },
+  {
+    "file": "contract-since-not-semver.oadcatalog.json",
+    "violates": "since is a catalog version.",
+    "pointer": "/contracts/label/since"
+  },
+  {
+    "file": "control-missing-accessibility.oadcatalog.json",
+    "violates": "Control contracts require accessibility.",
+    "pointer": "/contracts/label"
+  },
+  {
+    "file": "control-missing-voice-support.oadcatalog.json",
+    "violates": "Control surfaces declare support for both visual and voice.",
+    "pointer": "/contracts/label/surfaces"
+  },
+  {
+    "file": "degraded-support-without-note.oadcatalog.json",
+    "violates": "Degraded support requires a note.",
+    "pointer": "/contracts/label/surfaces/voice"
+  },
+  {
+    "file": "unknown-support-level.oadcatalog.json",
+    "violates": "support is full, degraded or none.",
+    "pointer": "/contracts/label/surfaces/visual/support"
+  },
+  {
+    "file": "children-unknown-value.oadcatalog.json",
+    "violates": "children is none, one or many.",
+    "pointer": "/contracts/label/interface/children"
+  },
+  {
+    "file": "prop-unknown-field.oadcatalog.json",
+    "violates": "Props accept type, description, required, default and bindable only.",
+    "pointer": "/contracts/label/interface/props/label/bindble"
+  },
+  {
+    "file": "control-interface-with-operations.oadcatalog.json",
+    "violates": "Control interfaces have no operations.",
+    "pointer": "/contracts/label/interface/operations"
+  },
+  {
+    "file": "capability-with-accessibility.oadcatalog.json",
+    "violates": "accessibility applies only to controls.",
+    "pointer": "/contracts/reader/accessibility"
+  },
+  {
+    "file": "operation-missing-effect.oadcatalog.json",
+    "violates": "Operations require effect.",
+    "pointer": "/contracts/reader/interface/operations/read"
+  },
+  {
+    "file": "operation-unknown-effect.oadcatalog.json",
+    "violates": "effect is read, write or external.",
+    "pointer": "/contracts/reader/interface/operations/read/effect"
+  },
+  {
+    "file": "scope-unknown-sensitivity.oadcatalog.json",
+    "violates": "sensitivity is low, medium or high.",
+    "pointer": "/contracts/reader/interface/scopes/things.read/sensitivity"
+  },
+  {
+    "file": "unknown-trait.oadcatalog.json",
+    "violates": "traits defined in 0.1 are background, offline and multiUser.",
+    "pointer": "/contracts/reader/interface/traits/0"
+  },
+  {
+    "file": "capability-event-missing-scope.oadcatalog.json",
+    "violates": "Capability events require scope.",
+    "pointer": "/contracts/reader/interface/events/changed"
+  },
+  {
+    "file": "implementation-missing-digest.oadcatalog.json",
+    "violates": "Implementations require adapter, module and digest.",
+    "pointer": "/contracts/reader/implementations/0"
+  },
+  {
+    "file": "paid-pricing-without-terms.oadcatalog.json",
+    "violates": "Paid and metered pricing require terms.",
+    "pointer": "/contracts/reader/distribution/pricing"
+  },
+  {
+    "file": "distribution-missing-license.oadcatalog.json",
+    "violates": "distribution requires license.",
+    "pointer": "/contracts/reader/distribution"
+  },
+  {
+    "file": "conformance-unknown-result.oadcatalog.json",
+    "violates": "result is pass or partial.",
+    "pointer": "/contracts/reader/conformance/0/result"
+  },
+  {
+    "file": "requires-empty-scopes.oadcatalog.json",
+    "violates": "A requirement lists at least one scope.",
+    "pointer": "/contracts/reader/requires/0/scopes"
+  }
+]

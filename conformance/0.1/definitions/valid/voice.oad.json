@@ -1,0 +1,43 @@
+{
+  "oad": "0.1",
+  "id": "com.example.voice-savings",
+  "version": "0.3.0",
+  "meta": {
+    "name": "Voice savings",
+    "description": "A voice surface with a greeting and intents mapped onto actions."
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 5000 },
+    "saved": { "type": "number", "initial": 0 },
+    "remaining": { "type": "number", "derive": "state.goal - state.saved" }
+  },
+  "actions": {
+    "logDeposit": {
+      "description": "Record money put into savings.",
+      "input": { "amount": { "type": "number", "description": "Amount saved" } },
+      "allow": "input.amount > 0",
+      "steps": [ { "set": "state.saved", "to": "=state.saved + input.amount" } ]
+    },
+    "setGoal": {
+      "description": "Change the savings target.",
+      "input": { "amount": { "type": "number" } },
+      "steps": [ { "set": "state.goal", "to": "=input.amount" } ]
+    }
+  },
+  "surfaces": {
+    "voice": {
+      "greeting": "=`You have saved ${state.saved} of ${state.goal}.`",
+      "intents": {
+        "logDeposit": {
+          "action": "logDeposit",
+          "examples": ["I saved {amount} dollars", "add {amount} to savings"],
+          "reply": "=`Added. ${state.remaining} to go.`"
+        },
+        "changeGoal": {
+          "action": "setGoal",
+          "examples": ["set my goal to {amount}"]
+        }
+      }
+    }
+  }
+}

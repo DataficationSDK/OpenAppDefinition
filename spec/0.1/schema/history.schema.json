@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openappdefinition.org/schema/0.1/history.schema.json",
+  "title": "OAD 0.1 history sidecar",
+  "description": "A history sidecar (*.oad.history.json): the ordered entries that record how a definition changed. Each entry carries an RFC 6902 JSON Patch from the previous version, so applying inverse patches undoes edits one at a time.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/entry" },
+  "$defs": {
+    "entry": {
+      "title": "history entry",
+      "description": "One recorded change to a definition.",
+      "type": "object",
+      "required": ["version", "at", "by", "intent", "patch", "digest"],
+      "properties": {
+        "version": {
+          "description": "The definition version this entry produced.",
+          "$ref": "common.schema.json#/$defs/semver"
+        },
+        "at": {
+          "description": "When the change was made, as a UTC timestamp.",
+          "$ref": "common.schema.json#/$defs/datetime"
+        },
+        "by": {
+          "description": "Who made the change.",
+          "$ref": "#/$defs/author"
+        },
+        "intent": {
+          "description": "The request that led to the change, in the requester's words.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "patch": {
+          "description": "RFC 6902 JSON Patch from the previous version.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/patchOperation" }
+        },
+        "digest": {
+          "description": "Digest of the definition after the change.",
+          "$ref": "common.schema.json#/$defs/digest"
+        }
+      },
+      "additionalProperties": false
+    },
+    "author": {
+      "title": "change author",
+      "description": "The principal that made a change.",
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {
+          "description": "person or agent.",
+          "enum": ["person", "agent"]
+        },
+        "id": {
+          "description": "Identifier of the person or agent.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      },
+      "additionalProperties": false
+    },
+    "jsonPointer": {
+      "title": "JSON Pointer",
+      "description": "An RFC 6901 JSON Pointer.",
+      "type": "string",
+      "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+    },
+    "patchOperation": {
+      "title": "patch operation",
+      "description": "One RFC 6902 operation. op selects the shape.",
+      "type": "object",
+      "oneOf": [
+        { "$ref": "#/$defs/addOperation" },
+        { "$ref": "#/$defs/removeOperation" },
+        { "$ref": "#/$defs/replaceOperation" },
+        { "$ref": "#/$defs/moveOperation" },
+        { "$ref": "#/$defs/copyOperation" },
+        { "$ref": "#/$defs/testOperation" }
+      ]
+    },
+    "addOperation": {
+      "title": "add operation",
+      "description": "Add a value at a location.",
+      "type": "object",
+      "required": ["op", "path", "value"],
+      "properties": {
+        "op": { "description": "add.", "const": "add" },
+        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" },
+        "value": { "description": "The value to add." }
+      },
+      "additionalProperties": false
+    },
+    "removeOperation": {
+      "title": "remove operation",
+      "description": "Remove the value at a location.",
+      "type": "object",
+      "required": ["op", "path"],
+      "properties": {
+        "op": { "description": "remove.", "const": "remove" },
+        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" }
+      },
+      "additionalProperties": false
+    },
+    "replaceOperation": {
+      "title": "replace operation",
+      "description": "Replace the value at a location.",
+      "type": "object",
+      "required": ["op", "path", "value"],
+      "properties": {
+        "op": { "description": "replace.", "const": "replace" },
+        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" },
+        "value": { "description": "The replacement value." }
+      },
+      "additionalProperties": false
+    },
+    "moveOperation": {
+      "title": "move operation",
+      "description": "Move a value from one location to another.",
+      "type": "object",
+      "required": ["op", "from", "path"],
+      "properties": {
+        "op": { "description": "move.", "const": "move" },
+        "from": { "description": "Source location.", "$ref": "#/$defs/jsonPointer" },
+        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" }
+      },
+      "additionalProperties": false
+    },
+    "copyOperation": {
+      "title": "copy operation",
+      "description": "Copy a value from one location to another.",
+      "type": "object",
+      "required": ["op", "from", "path"],
+      "properties": {
+        "op": { "description": "copy.", "const": "copy" },
+        "from": { "description": "Source location.", "$ref": "#/$defs/jsonPointer" },
+        "path": { "description": "Target location.", "$ref": "#/$defs/jsonPointer" }
+      },
+      "additionalProperties": false
+    },
+    "testOperation": {
+      "title": "test operation",
+      "description": "Test that the value at a location equals a value.",
+      "type": "object",
+      "required": ["op", "path", "value"],
+      "properties": {
+        "op": { "description": "test.", "const": "test" },
+        "path": { "description": "Location to test.", "$ref": "#/$defs/jsonPointer" },
+        "value": { "description": "The expected value." }
+      },
+      "additionalProperties": false
+    }
+  }
+}

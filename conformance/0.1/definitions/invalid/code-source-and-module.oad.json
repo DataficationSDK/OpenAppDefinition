@@ -1,0 +1,20 @@
+{
+  "oad": "0.1",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid fixture",
+    "description": "Violates exactly one schema rule."
+  },
+  "code": {
+    "m": {
+      "description": "A module.",
+      "runtime": "js",
+      "source": "export default () => 1;",
+      "module": {
+        "uri": "https://example.com/m.js",
+        "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+      }
+    }
+  }
+}

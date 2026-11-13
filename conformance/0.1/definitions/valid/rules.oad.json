@@ -1,0 +1,105 @@
+{
+  "oad": "0.1",
+  "id": "com.example.rules",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Savings rules",
+    "description": "Exercises every rule trigger: becomes, changes, each form of event, every and lifecycle."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.1.0" },
+      "finance": { "id": "com.example.finance", "version": "^1.0.0" }
+    }
+  },
+  "capabilities": {
+    "bank": { "contract": "finance:accounts", "description": "Notices new deposits." },
+    "notify": { "contract": "core:notifications", "description": "Sends you reminders and congratulations." }
+  },
+  "grants": {
+    "watchDeposits": { "capability": "bank", "scopes": ["transactions.read"], "reason": "Notice new deposits." },
+    "sendNotifications": { "capability": "notify", "scopes": ["notifications.send"], "reason": "Remind and congratulate you.", "rate": { "count": 10, "per": "P1D" } }
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 1000 },
+    "saved": { "type": "number", "initial": 0 },
+    "openedCount": { "type": "integer", "initial": 0 },
+    "log": { "type": "string[]", "initial": [] },
+    "status": { "type": "string", "initial": "saving" }
+  },
+  "flows": {
+    "plan": {
+      "description": "A savings plan moves from saving to done.",
+      "initial": "saving",
+      "states": {
+        "saving": { "on": { "finish": { "to": "done" } } },
+        "done": { "final": true }
+      }
+    }
+  },
+  "actions": {
+    "deposit": {
+      "description": "Record a deposit.",
+      "input": { "amount": { "type": "number" } },
+      "allow": "input.amount > 0",
+      "steps": [ { "set": "state.saved", "to": "=state.saved + input.amount" } ]
+    }
+  },
+  "rules": {
+    "celebrateGoal": {
+      "description": "When savings reach the goal, send a congratulation.",
+      "when": { "becomes": "state.saved >= state.goal", "initial": true },
+      "if": "state.goal > 0",
+      "do": [
+        { "call": "notify.send", "with": { "title": "Goal reached", "body": "=`You saved ${state.saved}`" } },
+        { "emit": "goalReached", "with": { "saved": "=state.saved" } }
+      ]
+    },
+    "logGoalChange": {
+      "description": "Record every change to the goal.",
+      "when": { "changes": "state.goal" },
+      "do": [ { "append": "state.log", "value": "=`Goal ${event.previous} -> ${event.current}`" } ]
+    },
+    "onGoalReached": {
+      "description": "When the app raises goalReached, finish the plan.",
+      "when": { "event": "goalReached" },
+      "do": [ { "send": "finish", "to": "plan" } ]
+    },
+    "onBankDeposit": {
+      "description": "When the bank posts a transaction, log it.",
+      "when": { "event": "bank.transactionPosted" },
+      "do": [ { "append": "state.log", "value": "=`Bank: ${event.transaction.amount}`" } ]
+    },
+    "afterDeposit": {
+      "description": "After every deposit action completes, log it.",
+      "when": { "event": "action:deposit" },
+      "do": [ { "append": "state.log", "value": "Deposit recorded" } ]
+    },
+    "onPlanMove": {
+      "description": "Mirror the plan's stage into state.",
+      "when": { "event": "flow:plan" },
+      "do": [ { "set": "state.status", "to": "=event.to" } ]
+    },
+    "weeklyReminder": {
+      "description": "Remind you to save once a week.",
+      "when": { "every": "P1W" },
+      "if": "state.saved < state.goal",
+      "do": [ { "call": "notify.send", "with": { "title": "Keep going", "body": "A small deposit this week keeps you on track." } } ]
+    },
+    "welcome": {
+      "description": "Say hello on install.",
+      "when": { "lifecycle": "install" },
+      "do": [ { "append": "state.log", "value": "Installed" } ]
+    },
+    "countOpens": {
+      "description": "Count how often the app is opened.",
+      "when": { "lifecycle": "open" },
+      "do": [ { "set": "state.openedCount", "to": "=state.openedCount + 1" } ]
+    },
+    "farewell": {
+      "description": "Note when the app closes.",
+      "when": { "lifecycle": "close" },
+      "do": [ { "append": "state.log", "value": "Closed" } ]
+    }
+  }
+}

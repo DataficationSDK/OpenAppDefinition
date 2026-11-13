@@ -1,0 +1,109 @@
+{
+  "oadCatalog": "0.1",
+  "id": "com.example.maps",
+  "version": "2.0.0",
+  "meta": {
+    "name": "Maps",
+    "description": "A control and the capability it depends on, with implementations, distribution and conformance records."
+  },
+  "types": {
+    "Place": {
+      "type": "object",
+      "required": ["lat", "lng"],
+      "properties": {
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lng": { "type": "number", "minimum": -180, "maximum": 180 },
+        "name": { "type": "string" }
+      }
+    }
+  },
+  "contracts": {
+    "map": {
+      "kind": "control",
+      "intent": "Show places on an interactive map.",
+      "since": "1.0.0",
+      "interface": {
+        "props": {
+          "places": { "type": "Place[]", "description": "Places to mark." },
+          "selected": { "type": "Place?", "bindable": true },
+          "label": { "type": "string" }
+        },
+        "events": {
+          "select": { "description": "The user chose a place.", "payload": { "place": { "type": "Place" } } }
+        },
+        "slots": {
+          "marker": { "description": "Template for one marker.", "scope": { "place": "Place" } }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "none", "note": "Maps have no spoken form.", "degradeTo": "placeList" }
+      },
+      "accessibility": {
+        "role": "application",
+        "labelProp": "label",
+        "keyboard": [ { "key": "Arrow keys", "does": "Pan the map." } ]
+      },
+      "implementations": [
+        { "adapter": "web", "module": "https://cdn.example.com/maps/map-web-2.0.0.js", "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU" },
+        { "adapter": "native-ios", "module": "pkg:swift/example/maps@2.0.0", "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU" }
+      ],
+      "requires": [ { "contract": "geo", "scopes": ["location.approximate"] } ],
+      "distribution": {
+        "license": "MIT",
+        "pricing": { "model": "metered", "terms": "https://example.com/maps/pricing" },
+        "provenance": { "source": "https://git.example.com/maps", "build": "https://ci.example.com/maps/builds/812" }
+      },
+      "conformance": [
+        { "suite": "oad-controls", "version": "0.1.0", "result": "pass", "report": "https://ci.example.com/maps/conformance/812" }
+      ]
+    },
+    "placeList": {
+      "kind": "control",
+      "intent": "Read out or list places as text.",
+      "interface": {
+        "props": { "places": { "type": "Place[]" }, "label": { "type": "string" } }
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "full" }
+      },
+      "accessibility": { "role": "list", "labelProp": "label" },
+      "implementations": [],
+      "distribution": { "license": "MIT", "pricing": { "model": "free" } },
+      "conformance": [
+        { "suite": "oad-controls", "version": "0.1.0", "result": "partial", "report": "https://ci.example.com/maps/conformance/812-list" }
+      ]
+    },
+    "geo": {
+      "kind": "capability",
+      "intent": "Know roughly where the device is.",
+      "interface": {
+        "operations": {
+          "current": {
+            "description": "Read the device's approximate location.",
+            "output": "Place",
+            "scope": "location.approximate",
+            "effect": "read"
+          }
+        },
+        "events": {
+          "moved": { "description": "The device moved noticeably.", "payload": { "place": { "type": "Place" } }, "scope": "location.approximate" }
+        },
+        "scopes": {
+          "location.approximate": { "description": "Know your approximate location.", "sensitivity": "medium" }
+        },
+        "traits": []
+      },
+      "implementations": [
+        { "adapter": "mcp", "module": "https://cdn.example.com/maps/geo-mcp.js", "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU" }
+      ],
+      "requires": [ { "contract": "org.openappdefinition.core:network", "scopes": ["network.fetch"] } ],
+      "distribution": {
+        "license": "Apache-2.0",
+        "pricing": { "model": "paid", "terms": "https://example.com/geo/terms" }
+      }
+    }
+  }
+}

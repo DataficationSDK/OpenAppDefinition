@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { locate } from '../src/index.ts';
+import type { Located } from '../src/index.ts';
+
+const fixtures = new URL('../../../conformance/0.1/', import.meta.url);
+
+function fixture(path: string): unknown {
+  return JSON.parse(readFileSync(new URL(path, fixtures), 'utf8'));
+}
+
+function byPointer(found: Located[]): Map<string, Located> {
+  return new Map(found.map((item) => [item.pointer, item]));
+}
+
+test('locate finds expressions, paths and dynamic values in action steps', () => {
+  const found = byPointer(locate('definition', fixture('definitions/valid/steps.oad.json')));
+  const expect = (pointer: string, kind: Located['kind'], value?: unknown): void => {
+    const item = found.get(pointer);
+    assert.ok(item, `nothing located at ${pointer}`);
+    assert.equal(item.kind, kind, `kind at ${pointer}`);
+    if (value !== undefined) assert.deepEqual(item.value, value);
+  };
+  expect('/state/items/initial', 'dynamic', []);
+  expect('/actions/addItem/steps/0/append', 'path', 'state.items');
+  expect('/actions/addItem/steps/0/value', 'dynamic');
+  expect('/actions/addItem/steps/1/set', 'path', 'state.lastError');
+  expect('/actions/addItem/steps/1/to', 'dynamic', null);
+  expect('/actions/addItem/steps/4/return', 'dynamic');
+  expect('/actions/clearDone/steps/0/where', 'expression', 'item.done');
+  expect('/actions/markAllDone/steps/0/where', 'expression', '!item.done');
+  expect('/actions/markAllDone/steps/1/patch', 'path', 'state.settings');
+  expect('/actions/recalculate/steps/1/each', 'expression', 'state.items');
+  expect('/actions/recalculate/steps/1/do/0/with', 'dynamic');
+  expect('/actions/recalculate/steps/1/do/0/onError/0/to', 'dynamic', '=error.message');
+  expect('/actions/checkOut/allow', 'expression', 'size(state.items) > 0');
+  expect('/actions/checkOut/steps/0/if', 'expression', 'state.total <= 0');
+  expect('/actions/checkOut/steps/0/then/0/message', 'dynamic');
+  expect('/actions/checkOut/steps/0/else/0/with', 'dynamic');
+  expect('/actions/checkOut/steps/0/else/1/onError/0/to', 'dynamic', '==notification failed');
+  // Dynamic values are reported whole, not walked into.
+  assert.equal(found.has('/actions/addItem/steps/0/value/id'), false);
+  // Names, descriptions and code source are not expressions.
+  assert.equal(found.has('/actions/addItem/description'), false);
+  assert.equal(found.has('/code/roundPrice/source'), false);
+  assert.equal(found.has('/actions/addItem/steps/2/run'), false);
+});
+
+test('locate finds expressions across state, rules and flows', () => {
+  const state = byPointer(locate('definition', fixture('definitions/valid/state-kinds.oad.json')));
+  assert.equal(state.get('/state/saved/derive')?.kind, 'expression');
+  assert.equal(state.get('/state/deposits/source/with')?.kind, 'dynamic');
+  assert.equal(state.get('/capabilities/bank/config')?.kind, 'dynamic');
+  assert.equal(state.get('/state/startedAt/initial')?.value, '=env.now');
+
+  const rules = byPointer(locate('definition', fixture('definitions/valid/rules.oad.json')));
+  assert.equal(rules.get('/rules/celebrateGoal/when/becomes')?.kind, 'expression');
+  assert.equal(rules.get('/rules/celebrateGoal/if')?.kind, 'expression');
+  assert.equal(rules.get('/rules/logGoalChange/when/changes')?.kind, 'path');
+  assert.equal(rules.has('/rules/weeklyReminder/when/every'), false);
+
+  const flows = byPointer(locate('definition', fixture('definitions/valid/flows.oad.json')));
+  assert.equal(flows.get('/flows/approval/over/collection')?.kind, 'path');
+  assert.equal(flows.get('/flows/approval/states/draft/on/submit/0/if')?.kind, 'expression');
+  assert.equal(flows.get('/flows/approval/states/managerReview/on/approve/allow')?.kind, 'expression');
+  assert.equal(flows.get('/flows/approval/states/managerReview/after/P3D/do/0/value')?.kind, 'dynamic');
+  assert.equal(flows.get('/flows/onboarding/states/tips/exit/0/set')?.kind, 'path');
+});
+
+test('locate walks visual nodes, handlers, slots, fallbacks and parts', () => {
+  const visual = byPointer(locate('definition', fixture('definitions/valid/visual.oad.json')));
+  const body = '/surfaces/visual/views/home/body';
+  assert.equal(visual.get('/surfaces/visual/views/home/title')?.kind, 'dynamic');
+  assert.equal(visual.get(`${body}/props/direction`)?.kind, 'dynamic');
+  assert.equal(visual.get(`${body}/children/0/fallback/props/value`)?.value, '=state.saved');
+  assert.equal(visual.get(`${body}/children/1/bind/value`)?.kind, 'path');
+  assert.equal(visual.get(`${body}/children/2/on/press/with`)?.kind, 'dynamic');
+  assert.equal(visual.get(`${body}/children/4/when`)?.kind, 'expression');
+  assert.equal(visual.get(`${body}/children/4/slots/item/children/1/on/press/0/with`)?.kind, 'dynamic');
+  assert.equal(visual.get(`${body}/children/5/each/in`)?.kind, 'expression');
+  assert.equal(visual.get(`${body}/children/5/each/key`)?.value, 'big.id');
+  const deposit = '/surfaces/visual/views/deposit/body/children/1/on/press/0';
+  assert.equal(visual.get(`${deposit}/if`)?.kind, 'expression');
+  assert.equal(visual.get(`${deposit}/then/0/with`)?.kind, 'dynamic');
+
+  const parts = byPointer(locate('definition', fixture('definitions/valid/parts.oad.json')));
+  assert.equal(parts.get('/parts/budget/with/goal')?.value, '=state.tripCost');
+  assert.equal(parts.get('/parts/budget/grants/readSavings/where')?.kind, 'expression');
+  assert.equal(parts.get('/exports/inputs/cost')?.kind, 'path');
+  assert.equal(parts.has('/parts/budget/grants/sendReminders'), false);
+});
+
+test('locate reports nothing for documents without expressions', () => {
+  assert.deepEqual(locate('catalog', fixture('catalogs/valid/mixed.oadcatalog.json')), []);
+  assert.deepEqual(locate('definition', fixture('definitions/valid/minimal.oad.json')), []);
+});

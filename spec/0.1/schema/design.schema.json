@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openappdefinition.org/schema/0.1/design.schema.json",
+  "title": "OAD 0.1 design system",
+  "description": "A design system (*.oaddesign.json): a separately versioned document that supplies tokens, variants, custom control catalogs and agent conventions. Definitions refer to tokens and variants by name only.",
+  "type": "object",
+  "required": ["oadDesign", "id", "version", "meta"],
+  "properties": {
+    "oadDesign": {
+      "description": "Spec version the design system targets, MAJOR.MINOR. This schema validates version 0.1.",
+      "$ref": "common.schema.json#/$defs/specVersion",
+      "const": "0.1"
+    },
+    "id": {
+      "description": "Globally unique identifier in reverse-DNS form.",
+      "$ref": "common.schema.json#/$defs/reverseDnsId"
+    },
+    "version": {
+      "description": "Semantic version of the design system.",
+      "$ref": "common.schema.json#/$defs/semver"
+    },
+    "meta": {
+      "description": "Descriptive information about the design system.",
+      "$ref": "#/$defs/meta"
+    },
+    "tokens": {
+      "description": "Named values grouped by token group. Renderers map token names onto their own styling.",
+      "$ref": "#/$defs/tokens"
+    },
+    "variants": {
+      "description": "Maps a fully qualified control (catalogId:contractName) to named prop presets. A node selects one with the common variant prop.",
+      "type": "object",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/qualifiedContractRef" },
+      "additionalProperties": { "$ref": "#/$defs/variantSet" }
+    },
+    "catalogs": {
+      "description": "Catalogs of custom controls that belong to the design system.",
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/versionedReference" }
+    },
+    "agent": {
+      "description": "Conventions for agent surfaces generated under this design system.",
+      "$ref": "#/$defs/agentConventions"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "meta": {
+      "title": "design meta",
+      "description": "Descriptive information about the design system.",
+      "type": "object",
+      "required": ["name", "description"],
+      "properties": {
+        "name": {
+          "description": "Human-readable name of the design system.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "description": {
+          "description": "Plain-language description of the design system.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      },
+      "additionalProperties": false
+    },
+    "tokens": {
+      "title": "tokens",
+      "description": "Token groups. The group names in 0.1 are color, space, type, radius and motion.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Named colors.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/colorValue" }
+        },
+        "space": {
+          "description": "Named spacing sizes.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/size" }
+        },
+        "type": {
+          "description": "Named type styles.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/typeStyle" }
+        },
+        "radius": {
+          "description": "Named corner radii.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/size" }
+        },
+        "motion": {
+          "description": "Named motion durations.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/motionValue" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "colorValue": {
+      "title": "color",
+      "description": "A color as a hexadecimal RGB or RGBA value, such as #0b57d0.",
+      "type": "string",
+      "pattern": "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+    },
+    "size": {
+      "title": "size",
+      "description": "A non-negative size.",
+      "type": "number",
+      "minimum": 0
+    },
+    "motionValue": {
+      "title": "motion duration",
+      "description": "A duration in milliseconds, written with an ms suffix, such as 120ms.",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+)?ms$"
+    },
+    "typeStyle": {
+      "title": "type style",
+      "description": "A type style: font family, size and weight.",
+      "type": "object",
+      "required": ["family", "size", "weight"],
+      "properties": {
+        "family": {
+          "description": "Font family name.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "size": {
+          "description": "Font size.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "weight": {
+          "description": "Font weight, from 1 to 1000.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "additionalProperties": false
+    },
+    "variantSet": {
+      "title": "variant set",
+      "description": "Named prop presets for one control.",
+      "type": "object",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/variantPreset" }
+    },
+    "variantPreset": {
+      "title": "variant preset",
+      "description": "Prop name to literal value. Presets may set only props the contract declares.",
+      "type": "object",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/name" }
+    },
+    "agentConventions": {
+      "title": "agent conventions",
+      "description": "Naming and error-message conventions for agent surfaces.",
+      "type": "object",
+      "properties": {
+        "toolNaming": {
+          "description": "Naming convention for tools, such as camelCase.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "errorStyle": {
+          "description": "How error messages should be written for agents.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

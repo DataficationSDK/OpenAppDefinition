@@ -1,0 +1,108 @@
+import { readFileSync } from 'node:fs';
+
+export type DocumentKind = 'definition' | 'catalog' | 'design' | 'history' | 'signature';
+
+export const documentKinds: readonly DocumentKind[] = ['definition', 'catalog', 'design', 'history', 'signature'];
+
+/** A JSON Schema object as loaded from disk. */
+export type SchemaNode = { [key: string]: unknown };
+
+const schemaDir = new URL('../../../spec/0.1/schema/', import.meta.url);
+
+function load(file: string): SchemaNode {
+  return JSON.parse(readFileSync(new URL(file, schemaDir), 'utf8')) as SchemaNode;
+}
+
+/** The OAD 0.1 JSON Schemas, read from spec/0.1/schema, which stays the single source. */
+export const schemas: Record<DocumentKind | 'common', object> = {
+  common: load('common.schema.json'),
+  definition: load('definition.schema.json'),
+  catalog: load('catalog.schema.json'),
+  design: load('design.schema.json'),
+  history: load('history.schema.json'),
+  signature: load('signature.schema.json'),
+};
+
+export function schemaId(kind: DocumentKind | 'common'): string {
+  return (schemas[kind] as SchemaNode)['$id'] as string;
+}
+
+/** Where a schema node lives: the $id of its document and its JSON Pointer inside it. */
+export interface NodeLocation {
+  base: string;
+  pointer: string;
+}
+
+const locations = new WeakMap<object, NodeLocation>();
+const documents = new Map<string, SchemaNode>();
+
+export function escapePointerToken(token: string): string {
+  return token.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+export function unescapePointerToken(token: string): string {
+  return token.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+function index(node: unknown, base: string, pointer: string): void {
+  if (node === null || typeof node !== 'object') return;
+  locations.set(node, { base, pointer });
+  if (Array.isArray(node)) {
+    node.forEach((child, i) => index(child, base, `${pointer}/${i}`));
+  } else {
+    for (const [key, child] of Object.entries(node)) index(child, base, `${pointer}/${escapePointerToken(key)}`);
+  }
+}
+
+for (const schema of Object.values(schemas)) {
+  const id = (schema as SchemaNode)['$id'] as string;
+  documents.set(id, schema as SchemaNode);
+  index(schema, id, '');
+}
+
+export function locationOf(node: object): NodeLocation | undefined {
+  return locations.get(node);
+}
+
+/** Read the value at a JSON Pointer, or undefined when it does not exist. */
+export function valueAt(root: unknown, pointer: string): unknown {
+  if (pointer === '') return root;
+  let current: unknown = root;
+  for (const raw of pointer.slice(1).split('/')) {
+    const token = unescapePointerToken(raw);
+    if (Array.isArray(current)) {
+      current = current[Number(token)];
+    } else if (current !== null && typeof current === 'object' && Object.hasOwn(current, token)) {
+      current = (current as Record<string, unknown>)[token];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+/** Resolve a $ref against a base URI to the schema node it names. */
+export function resolveRef(ref: string, base: string): { node: unknown; base: string; pointer: string } {
+  const url = new URL(ref, base);
+  const fragment = decodeURIComponent(url.hash.slice(1));
+  url.hash = '';
+  const docId = url.href;
+  const doc = documents.get(docId);
+  if (doc === undefined) throw new Error(`Unknown schema document ${docId}`);
+  return { node: valueAt(doc, fragment), base: docId, pointer: fragment };
+}
+
+/** Follow a chain of plain $ref nodes to the schema that does the work. */
+export function dereference(node: unknown, base: string): { node: unknown; base: string } {
+  let current = node;
+  let currentBase = base;
+  for (let hops = 0; hops < 32; hops++) {
+    if (current === null || typeof current !== 'object' || Array.isArray(current)) break;
+    const ref = (current as SchemaNode)['$ref'];
+    if (typeof ref !== 'string') break;
+    const next = resolveRef(ref, currentBase);
+    current = next.node;
+    currentBase = next.base;
+  }
+  return { node: current, base: currentBase };
+}
