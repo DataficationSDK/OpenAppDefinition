@@ -511,3 +511,77 @@ test('without describeApp the sheet shows the meta the runtime passes, as the ap
   await pending;
   root.dispose();
 });
+
+test('a changed request shows a badge and a notice, and needs the person’s own choice whatever its sensitivity', async () => {
+  const { root, approver } = setup();
+  const requests = [
+    capRequest({ name: 'notes', scopes: [{ name: 'records.read', sensitivity: 'low' }], changed: true } as never),
+    capRequest({ name: 'plain', scopes: [{ name: 'notify.self', sensitivity: 'low' }] }),
+  ];
+  let settled = false;
+  const pending = approver.decide(requests, { app, principal: alice }).then((r) => {
+    settled = true;
+    return r;
+  });
+  const s = sheet(root);
+  const card = s.card('notes');
+  assert.match(card.textContent ?? '', /Changed since you allowed it/);
+  assert.match(card.querySelector('[data-changed]')?.textContent ?? '', /You allowed an earlier form of this request\. The app now asks for something different, so your earlier answer no longer applies\./);
+  assert.equal(s.card('plain').querySelector('[data-changed]'), null);
+  assert.doesNotMatch(s.card('plain').textContent ?? '', /Changed since/);
+  assert.equal(s.radio('notes', 'allow').checked, false);
+  assert.equal(s.radio('notes', 'deny').checked, false);
+  assert.equal(s.radio('plain', 'allow').checked, true);
+  assert.match(s.dialog.textContent ?? '', /1 needs your own choice because it has changed since you allowed it\./);
+  assert.match(card.textContent ?? '', /Your choice \(required\)/);
+  // Approving does not accept the sheet until the changed request has its own choice.
+  s.button('confirm').click();
+  await ticks();
+  assert.equal(settled, false);
+  assert.ok(card.hasAttribute('data-attention'));
+  assert.equal((root.shadow as ShadowRoot).activeElement, s.radio('notes', 'allow'));
+  choose(d.window, s.radio('notes', 'allow'));
+  s.button('confirm').click();
+  assert.deepEqual(await pending, { notes: {}, plain: {} });
+  root.dispose();
+});
+
+test('only the literal true marks a request as changed', async () => {
+  for (const value of ['true', 1, {}, false, null]) {
+    const { root, approver } = setup();
+    const pending = approver.decide([capRequest({ name: 'x', scopes: [{ name: 'notify.self', sensitivity: 'low' }], changed: value } as never)], { app, principal: alice });
+    const s = sheet(root);
+    assert.equal(s.card('x').querySelector('[data-changed]'), null, String(value));
+    assert.doesNotMatch(s.dialog.textContent ?? '', /Changed since you allowed it|your own choice because/, String(value));
+    assert.equal(s.radio('x', 'allow').checked, true, String(value));
+    s.button('allow-nothing').click();
+    await pending;
+    root.dispose();
+  }
+});
+
+test('the summary gives a true reason for every mix of changed, sensitive and paid requests, in one sentence', async () => {
+  const high = (name: string, extra: Record<string, unknown> = {}) => capRequest({ name, scopes: [{ name: 'transactions.read', sensitivity: 'high' }], ...extra } as never);
+  const low = (name: string, extra: Record<string, unknown> = {}) => capRequest({ name, scopes: [{ name: 'notify.self', sensitivity: 'low' }], ...extra } as never);
+  const paid = (name: string) => capRequest({ name, scopes: [{ name: 'notify.self', sensitivity: 'low' }], provider: { id: 'p', pricing: { model: 'paid' } } } as never);
+  const cases: [ReturnType<typeof capRequest>[], string][] = [
+    [[high('a')], '1 needs your own choice because it is highly sensitive or may cost money.'],
+    [[high('a'), paid('b')], '2 need your own choice because they are highly sensitive or may cost money.'],
+    [[low('a', { changed: true })], '1 needs your own choice because it has changed since you allowed it.'],
+    [[low('a', { changed: true }), low('b', { changed: true })], '2 need your own choice because they have changed since you allowed them.'],
+    [[high('a', { changed: true })], '1 needs your own choice because it is highly sensitive or may cost money, and has changed since you allowed it.'],
+    [[high('a'), low('b', { changed: true })], '2 need your own choice because they are highly sensitive, may cost money or have changed since you allowed them.'],
+    [[paid('a'), low('b', { changed: true }), low('c')], '2 need your own choice because they are highly sensitive, may cost money or have changed since you allowed them.'],
+  ];
+  for (const [requests, sentence] of cases) {
+    const { root, approver } = setup();
+    const pending = approver.decide(requests, { app, principal: alice });
+    const s = sheet(root);
+    const summary = Array.from(s.dialog.querySelectorAll('p.oad-strong')).map((p) => p.textContent ?? '').find((t) => t.includes('your own choice')) ?? '';
+    assert.ok(summary.includes(sentence), `${sentence} in ${summary}`);
+    assert.equal(sentence.split('. ').length, 1, 'one sentence');
+    s.button('allow-nothing').click();
+    await pending;
+    root.dispose();
+  }
+});

@@ -283,3 +283,9 @@ test('the worker entry module runs the real sandbox: results, errors and limits'
   await runner.validate({ runtime: 'js', source: 'export default () => 1' });
   runner.dispose();
 });
+
+test('the worker entry module is exported as @openappdefinition/web/worker and gives serve', async () => {
+  const mod = (await import('@openappdefinition/web/worker')) as { serve?: unknown };
+  assert.equal(typeof mod.serve, 'function');
+  assert.equal(mod.serve, serve);
+});

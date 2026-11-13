@@ -139,3 +139,82 @@ test('who is asking comes from the prompt first, and from the option when the pr
   assert.equal(await malformed, false);
   root.dispose();
 });
+
+/** A signal whose listeners can be counted. */
+function countedSignal(): { controller: AbortController; signal: AbortSignal; listeners(): number } {
+  const controller = new AbortController();
+  const signal = controller.signal;
+  let count = 0;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((type: string, l: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) => {
+    if (type === 'abort') count++;
+    add(type, l, o);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((type: string, l: EventListenerOrEventListenerObject, o?: boolean | EventListenerOptions) => {
+    if (type === 'abort') count = Math.max(0, count - 1);
+    remove(type, l, o);
+  }) as typeof signal.removeEventListener;
+  return { controller, signal, listeners: () => count };
+}
+
+test('a signal that aborts while the dialog is open closes it, answers false and returns focus', async () => {
+  const before = d.document.createElement('button');
+  d.container.appendChild(before);
+  before.focus();
+  const root = createHostRoot(d.container);
+  const s = countedSignal();
+  const pending = createConfirm(root, { principal: alice, activationDelayMs: 0, signal: s.signal })(prompt);
+  assert.equal(root.layer.querySelectorAll('dialog').length, 1);
+  assert.equal(s.listeners(), 1);
+  const approve = button(root, 'approve');
+  s.controller.abort();
+  assert.equal(await pending, false);
+  assert.equal(root.layer.querySelectorAll('dialog').length, 0);
+  assert.equal(root.app.hasAttribute('inert'), false);
+  assert.equal(d.document.activeElement, before);
+  // An approving click that arrives after the abort changes nothing.
+  approve.click();
+  await ticks();
+  assert.equal(await pending, false);
+  assert.equal(s.listeners(), 0);
+  before.remove();
+  root.dispose();
+});
+
+test('a signal already aborted answers false and opens nothing', async () => {
+  const root = createHostRoot(d.container);
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal(await createConfirm(root, { principal: alice, signal: controller.signal })(prompt), false);
+  assert.equal(root.layer.querySelectorAll('dialog').length, 0);
+  assert.equal(root.app.hasAttribute('inert'), false);
+  root.dispose();
+});
+
+test('a waiting dialog withdrawn by its signal never opens; an answered one leaves no listener on the signal', async () => {
+  const root = createHostRoot(d.container);
+  const first = createConfirm(root, { activationDelayMs: 0 })(prompt);
+  const s = countedSignal();
+  const second = createConfirm(root, { activationDelayMs: 0, signal: s.signal })(prompt);
+  s.controller.abort();
+  assert.equal(await second, false);
+  button(root, 'approve').click();
+  assert.equal(await first, true);
+  assert.equal(root.layer.querySelectorAll('dialog').length, 0);
+  for (const answer of ['approve', 'decline'] as const) {
+    const t = countedSignal();
+    const p = createConfirm(root, { activationDelayMs: 0, signal: t.signal })(prompt);
+    assert.equal(t.listeners(), 1);
+    button(root, answer).click();
+    assert.equal(await p, answer === 'approve');
+    assert.equal(t.listeners(), 0, answer);
+    t.controller.abort();
+  }
+  const esc = countedSignal();
+  const p = createConfirm(root, { signal: esc.signal })(prompt);
+  key(d.window, root.layer.querySelector('dialog') as HTMLElement, 'Escape');
+  assert.equal(await p, false);
+  assert.equal(esc.listeners(), 0);
+  root.dispose();
+});

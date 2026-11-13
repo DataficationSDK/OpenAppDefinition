@@ -32,6 +32,12 @@ export interface ConfirmOptions {
   appName?: string;
   /** How long after the dialog appears the approving button ignores activation. Default 500 ms. */
   activationDelayMs?: number;
+  /**
+   * Lets the host withdraw the question: when it aborts, an open or queued
+   * dialog closes and the answer is `false`. One already aborted answers
+   * `false` without showing anything.
+   */
+  signal?: AbortSignal;
 }
 
 export type ConfirmFunction = (prompt: ConfirmPrompt) => Promise<boolean>;
@@ -75,6 +81,9 @@ export function valueNode(e: Elements, value: unknown, depth = 0): Node {
 export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): ConfirmFunction {
   return async (prompt) => {
     if (root.disposed) return false;
+    const signal = options.signal;
+    const usable = signal !== undefined && signal !== null && typeof signal.addEventListener === 'function';
+    if (usable && signal.aborted) return false;
     const e = elements(root.document);
     const { h } = e;
     const delay = options.activationDelayMs ?? ACTIVATION_DELAY_MS;
@@ -88,6 +97,7 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
           const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'decline' }, on: { click: () => control.done(false) } }, 'Do not run');
           // A click that arrives right after the dialog appeared was aimed at something else.
           const onApprove = (): void => {
+            if (usable && signal.aborted) return;
             if (control.shownFor() >= delay) control.done(true);
           };
           const approve = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'approve' }, on: { click: onApprove } }, 'Run this action');
@@ -119,7 +129,18 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
           return { content, labelledBy: titleId, describedBy: descId, initialFocus: cancel };
         },
       });
-      return (await handle.result) === true;
+      // Withdrawn by the host: the dialog closes as any dismissal does, returning focus, and the answer is no.
+      const onAbort = (): void => handle.dismiss();
+      if (usable) {
+        if (signal.aborted) handle.dismiss();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        const answer = await handle.result;
+        return answer === true && !(usable && signal.aborted);
+      } finally {
+        if (usable) signal.removeEventListener('abort', onAbort);
+      }
     } catch {
       return false;
     }

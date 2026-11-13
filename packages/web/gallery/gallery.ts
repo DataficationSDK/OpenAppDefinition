@@ -214,6 +214,46 @@ const hostileSection: Section = {
   },
 };
 
+const changedSection: Section = {
+  id: 'sheet-changed',
+  title: 'Permission sheet: requests that changed',
+  note: 'Two requests whose earlier grants were withdrawn because what the app asks for changed: they need a fresh choice whatever their sensitivity.',
+  render(root) {
+    placeholder(root, 'The app\u2019s own view appears here once it opens.');
+    const approver = createApprover(root);
+    void approver.decide(
+      [
+        {
+          name: 'readNotes',
+          part: [],
+          target: {
+            capability: 'notes',
+            contract: 'org.openappdefinition.core:records',
+            scopes: [
+              { name: 'records.read', description: 'Read records in the collection.', sensitivity: 'medium' },
+              { name: 'records.write', description: 'Add and change records in the collection.', sensitivity: 'medium' },
+            ],
+          },
+          reason: 'Keeps your trip notes. It now also needs to change them.',
+          duration: 'P1Y',
+          required: true,
+          changed: true,
+          provider: { id: 'org.openappdefinition.providers.records' },
+        },
+        {
+          name: 'remind',
+          part: [],
+          target: { capability: 'notify', contract: 'org.openappdefinition.core:notify', scopes: [{ name: 'notify.self', description: 'Send you notifications.', sensitivity: 'low' }] },
+          reason: 'Reminds you before you leave.',
+          required: false,
+          provider: { id: 'org.openappdefinition.providers.notify' },
+        },
+      ],
+      { app: { id: 'com.example.trip-notes', instance: 'demo' }, principal: alice, meta: { name: 'Trip notes', description: 'Notes for a trip, with reminders.' } },
+    );
+  },
+};
+
 const confirmSection: Section = {
   id: 'confirm',
   title: 'Confirmation dialog',
@@ -325,6 +365,7 @@ const codeSection: Section = {
 const SECTIONS: Section[] = [
   ...EXAMPLES.map(sheetSection),
   hostileSection,
+  changedSection,
   confirmSection,
   explanationSection,
   reportSection,

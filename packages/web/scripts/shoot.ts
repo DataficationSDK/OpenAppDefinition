@@ -141,13 +141,13 @@ const READY = "document.body && document.body.dataset.ready === 'yes'";
 const SHADOW = `(() => { const roots = [...document.querySelectorAll('.oad-host')].map((h) => h.shadowRoot).filter(Boolean); return roots; })()`;
 
 function shots(): Shot[] {
-  const views = ['sheet-trip-planner', 'sheet-word-game', 'sheet-support-dashboard-premium', 'sheet-expense-agent', 'sheet-hostile', 'confirm', 'explanation', 'report', 'audit', 'code'];
+  const views = ['sheet-trip-planner', 'sheet-word-game', 'sheet-support-dashboard-premium', 'sheet-expense-agent', 'sheet-hostile', 'sheet-changed', 'confirm', 'explanation', 'report', 'audit', 'code'];
   const full = new Set(['explanation', 'report', 'audit', 'code']);
   const out: Shot[] = [];
   for (const mode of ['light', 'dark'] as const) {
     for (const v of views) out.push({ name: `${v}-${mode}`, query: `?view=${v}&mode=${mode}`, width: 1280, height: 900, mode, full: full.has(v) });
   }
-  for (const v of ['sheet-trip-planner', 'sheet-hostile', 'confirm', 'explanation', 'report', 'audit', 'code']) {
+  for (const v of ['sheet-trip-planner', 'sheet-hostile', 'sheet-changed', 'confirm', 'explanation', 'report', 'audit', 'code']) {
     out.push({ name: `${v}-narrow-light`, query: `?view=${v}&mode=light`, width: 320, height: 720, mode: 'light', full: full.has(v) });
   }
   out.push({ name: 'sheet-trip-planner-narrow-dark', query: '?view=sheet-trip-planner&mode=dark', width: 320, height: 720, mode: 'dark' });
@@ -530,6 +530,24 @@ async function main(): Promise<number> {
         if (state.unsafe > 0) failures.push(`${shot.name}: ${state.unsafe} unsafe elements or attributes in the host interface`);
         if (state.links.some((l) => !/^https?:/.test(l))) failures.push(`${shot.name}: a link with an unsafe address: ${state.links.join(' ')}`);
         if (state.focus === null || /^BUTTON:(Allow|Run this)/.test(state.focus)) failures.push(`${shot.name}: initial focus is ${state.focus}`);
+      }
+      if (view === 'sheet-changed') {
+        // The changed request is marked, says why, and starts with no choice made; the unchanged one starts allowed.
+        const changed = (await evaluate(`(() => {
+          const s = ${SHADOW}[0];
+          const card = (k) => [...s.querySelectorAll('[data-request]')].find((c) => c.getAttribute('data-request') === k);
+          const a = card('readNotes'); const b = card('remind');
+          return {
+            badge: !!a && a.textContent.includes('Changed since you allowed it'),
+            notice: !!(a && a.querySelector('[data-changed]')),
+            open: !!a && ![...a.querySelectorAll('input[type=radio]')].some((r) => r.checked),
+            other: !!b && !b.querySelector('[data-changed]') && !!b.querySelector('input[type=radio][value=allow]:checked'),
+            summary: [...s.querySelectorAll('dialog p.oad-strong')].map((p) => p.textContent).join(' '),
+          };
+        })()`)) as { badge: boolean; notice: boolean; open: boolean; other: boolean; summary: string };
+        log.push(`${shot.name}: changed request ${JSON.stringify(changed)}`);
+        if (!changed.badge || !changed.notice || !changed.open || !changed.other) failures.push(`${shot.name}: the changed request is not shown as changed and open`);
+        if (!changed.summary.includes('1 needs your own choice because it has changed since you allowed it.')) failures.push(`${shot.name}: the summary does not give the change as the reason`);
       }
       if (view === 'confirm' && shot.width > 500) {
         const before = (await evaluate(`${SHADOW}[0].activeElement.textContent`)) as string;

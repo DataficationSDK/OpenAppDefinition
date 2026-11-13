@@ -14,9 +14,10 @@
  * - Nothing is approved without a person pressing the approving button.
  *   Closing the sheet, Escape, disposing the approver or the root, a
  *   malformed request, and any error decline.
- * - A request of high sensitivity, or one served by a provider that may
- *   charge, starts with no choice made and needs its own explicit choice
- *   before the approving button accepts the sheet.
+ * - A request of high sensitivity, one served by a provider that may
+ *   charge, or one that replaces an earlier answer because what the app
+ *   asks for changed, starts with no choice made and needs its own
+ *   explicit choice before the approving button accepts the sheet.
  * - A decision only ever narrows: it may leave scopes out and shorten the
  *   duration, and is checked against the request with the grants package's
  *   comparisons before it is returned. One that fails the check is a decline.
@@ -120,7 +121,9 @@ interface Entry {
   /** Paid, metered or unrecognised pricing. */
   charges: boolean;
   required: boolean;
-  /** Needs its own explicit choice: high sensitivity or a provider that may charge. */
+  /** An earlier grant for this request was withdrawn because what the app asks for changed. */
+  changed: boolean;
+  /** Needs its own explicit choice: high sensitivity, a provider that may charge, or a changed request. */
   explicit: boolean;
   allow: boolean | null;
   chosenScopes: Set<string>;
@@ -183,7 +186,9 @@ function entriesOf(requests: readonly unknown[], principal: Principal | undefine
     const sensitivity = kind === 'code' ? 'medium' : maxSensitivity(scopes.map((s) => s.sensitivity));
     const pricing = pricingWords(r.provider?.pricing);
     const charges = pricing !== undefined && pricing.model !== 'free';
-    const explicit = sensitivity === 'high' || charges;
+    // Only the literal true counts: anything else in the field is ignored.
+    const changed = (r as { changed?: unknown }).changed === true;
+    const explicit = sensitivity === 'high' || charges || changed;
     const entry: Entry = {
       key,
       request: r,
@@ -192,6 +197,7 @@ function entriesOf(requests: readonly unknown[], principal: Principal | undefine
       sensitivity,
       charges,
       required: r.required,
+      changed,
       explicit,
       allow: explicit ? null : true,
       chosenScopes: new Set(scopes.map((s) => s.name)),
@@ -213,6 +219,26 @@ function metaOf(meta: unknown): AppDescription | undefined {
   if (typeof m.name === 'string') out.name = m.name;
   if (typeof m.description === 'string') out.description = m.description;
   return out.name === undefined && out.description === undefined ? undefined : out;
+}
+
+/**
+ * The sentence saying how many requests need the person's own choice and
+ * why. Each reason is named only when some request has it, and several
+ * reasons are joined with "or", so the sentence is true for every request
+ * it counts.
+ */
+function explicitReason(list: readonly Entry[]): string {
+  const n = list.length;
+  const risky = list.some((x) => x.sensitivity === 'high' || x.charges);
+  const changed = list.some((x) => x.changed);
+  const one = n === 1;
+  const head = one ? '1 needs your own choice because it' : `${n} need your own choice because they`;
+  if (risky && changed) {
+    if (one) return `${head} is highly sensitive or may cost money, and has changed since you allowed it.`;
+    return `${head} are highly sensitive, may cost money or have changed since you allowed them.`;
+  }
+  if (changed) return one ? `${head} has changed since you allowed it.` : `${head} have changed since you allowed them.`;
+  return `${head} ${one ? 'is' : 'are'} highly sensitive or may cost money.`;
 }
 
 function setKey(out: Record<string, Decision>, key: string, value: Decision): void {
@@ -390,10 +416,11 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
   if (ctx.description?.description !== undefined) claims.append(claimBlock(e, 'The app describes itself as', ctx.description.description, 600));
 
   const required = entries.filter((x) => x.required).length;
-  const explicit = entries.filter((x) => x.explicit && x.locked === undefined).length;
+  const explicitEntries = entries.filter((x) => x.explicit && x.locked === undefined);
+  const explicit = explicitEntries.length;
   const summary: string[] = [`${entries.length === 1 ? '1 request' : `${entries.length} requests`}.`];
   if (required > 0) summary.push(`${required === entries.length ? (required === 1 ? 'It is' : 'All are') : `${required} ${required === 1 ? 'is' : 'are'}`} needed for the app to open.`);
-  if (explicit > 0) summary.push(`${explicit === 1 ? '1 needs' : `${explicit} need`} your own choice because ${explicit === 1 ? 'it is' : 'they are'} highly sensitive or may cost money.`);
+  if (explicit > 0) summary.push(explicitReason(explicitEntries));
   if (ctx.unshown > 0) summary.push(`${ctx.unshown === 1 ? '1 more request is' : `${ctx.unshown} more requests are`} malformed and will not be allowed.`);
 
   const list = h('ul', { class: 'oad-requests', attrs: { 'aria-label': 'Requested permissions' } });
@@ -444,6 +471,15 @@ function requestCard(
   else badges.append(badge(e, 'Runs code', 'info'));
   const pricing = pricingWords(r.provider?.pricing);
   if (pricing !== undefined && pricing.model !== 'free') badges.append(badge(e, pricing.model === 'paid' ? 'Paid' : pricing.model === 'metered' ? 'Metered' : 'May cost money', 'warning', '$'));
+  if (entry.changed) badges.append(badge(e, 'Changed since you allowed it', 'warning', '!'));
+  const changedNote = entry.changed
+    ? h(
+        'p',
+        { class: 'oad-notice oad-notice--warning oad-small', attrs: { 'data-changed': true } },
+        h('span', { class: 'oad-notice-mark', attrs: { 'aria-hidden': 'true' } }, '!'),
+        h('span', null, 'You allowed an earlier form of this request. The app now asks for something different, so your earlier answer no longer applies.'),
+      )
+    : null;
 
   const what = h('dl', { class: 'oad-facts' });
   let scopeNote: HTMLElement | undefined;
@@ -589,6 +625,7 @@ function requestCard(
     'article',
     { class: 'oad-request', attrs: { 'aria-labelledby': titleId, 'data-request': entry.key } },
     h('div', { class: 'oad-request-head' }, h('h3', { class: 'oad-h3', attrs: { id: titleId } }, heading), badges),
+    changedNote,
     what,
     reason,
     limits,
