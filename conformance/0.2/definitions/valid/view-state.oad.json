@@ -1,0 +1,112 @@
+{
+  "oad": "0.2",
+  "id": "com.example.survey",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Survey",
+    "description": "A view with its own state, bindings to view state and to one element of a list, handlers that bind local names and ask for a source to be read again, a repeated node that names its position, and a fallback that is a complete node."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
+      "finance": { "id": "com.example.finance", "version": "^1.0.0" }
+    }
+  },
+  "types": {
+    "Answer": {
+      "type": "object",
+      "required": ["id", "question", "note"],
+      "properties": {
+        "id": { "type": "string" },
+        "question": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    }
+  },
+  "capabilities": {
+    "bank": { "contract": "finance:accounts", "description": "Your bank account, read for the balance shown beside the survey." }
+  },
+  "grants": {
+    "readBalance": { "capability": "bank", "scopes": ["balance.read"], "operations": ["getBalance"], "reason": "Show your balance." }
+  },
+  "state": {
+    "answers": {
+      "type": "Answer[]",
+      "initial": [
+        { "id": "q1", "question": "What went well?", "note": "" },
+        { "id": "q2", "question": "What should change?", "note": "" }
+      ],
+      "description": "Your answers"
+    },
+    "titles": { "type": "string[]", "initial": [], "scope": "shared", "description": "Titles of submitted surveys" },
+    "balance": { "type": "number", "sensitive": true, "source": { "call": "bank.getBalance" }, "description": "Current balance" }
+  },
+  "actions": {
+    "submit": {
+      "description": "Submit the survey under a title.",
+      "input": { "title": { "type": "string", "description": "Title of the survey" } },
+      "steps": [ { "append": "state.titles", "value": "=input.title" } ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Survey",
+          "state": {
+            "draftTitle": { "type": "string", "initial": "", "description": "The title being typed" },
+            "saves": { "type": "integer", "initial": 0 },
+            "lastAnswer": { "type": "string?" }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:textInput", "props": { "label": "Title" }, "bind": { "value": "view.draftTitle" } },
+              {
+                "control": "core:stack",
+                "each": { "in": "state.answers", "as": "answer", "indexAs": "position", "key": "answer.id" },
+                "children": [
+                  { "control": "core:textInput", "props": { "label": "=`${position + 1}. ${answer.question}`" }, "bind": { "value": "state.answers[id=answer.id].note" } },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Clear" },
+                    "on": {
+                      "press": [
+                        { "set": "state.answers[id=answer.id].note", "to": "" },
+                        { "set": "view.lastAnswer", "to": "=answer.id" }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:button",
+                "props": { "label": "Submit" },
+                "on": {
+                  "press": [
+                    { "let": "title", "to": "=view.draftTitle" },
+                    { "set": "view.saves", "to": "=view.saves + 1" },
+                    { "run": "submit", "with": { "title": "=title" } },
+                    { "refresh": "state.balance" },
+                    { "navigate": "done", "with": { "title": "=title" } }
+                  ]
+                }
+              },
+              {
+                "control": "core:stat",
+                "props": { "label": "Balance", "value": "=default(state.balance, 0)" },
+                "fallback": { "control": "core:text", "props": { "value": "=`Balance: ${default(state.balance, 0)}`" } }
+              }
+            ]
+          }
+        },
+        "done": {
+          "title": "Thank you",
+          "input": { "title": { "type": "string" } },
+          "body": { "control": "core:text", "props": { "value": "=`Submitted ${view.title}`" } }
+        }
+      }
+    }
+  }
+}

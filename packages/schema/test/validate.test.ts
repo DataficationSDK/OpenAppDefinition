@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { schemas, validateDocument } from '../src/index.ts';
+import { Worker } from 'node:worker_threads';
+import { schemas, specVersion, validateDocument, versionMarkers } from '../src/index.ts';
+import type { DocumentKind } from '../src/index.ts';
 
 const schemaDir = new URL('../../../spec/0.2/schema/', import.meta.url);
 const digest = 'sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU';
@@ -87,6 +89,95 @@ test('x-oad-kind annotates exactly the expression, path and dynamic value defini
     'common/$defs/path': 'path',
     'common/$defs/dynamicValue': 'dynamic',
   });
+});
+
+// Where the definition schema puts an expression, a path or a dynamic value.
+// Tools find these through the x-oad-kind annotations, so a position added or
+// removed here changes what they see.
+test('the definition schema marks every expression, path and dynamic value position', () => {
+  const marked = new Set(['expression', 'path', 'statePath', 'writeTarget', 'bindTarget', 'dynamicValue']);
+  const elsewhere: string[] = [];
+  for (const kind of ['catalog', 'design', 'history', 'signature'] as const) {
+    walkSchema(schemas[kind], kind, (node, path) => {
+      if (typeof node['$ref'] === 'string' && /#\/\$defs\/(?:expression|path|statePath|writeTarget|bindTarget|dynamicValue)$/.test(node['$ref'])) elsewhere.push(path);
+    });
+  }
+  assert.deepEqual(elsewhere, [], 'only definitions hold expressions');
+  const found: string[] = [];
+  walkSchema(schemas.definition, '', (node, path) => {
+    const ref = node['$ref'];
+    if (typeof ref !== 'string') return;
+    const match = /^common\.schema\.json#\/\$defs\/(\w+)$/.exec(ref);
+    if (match === null || !marked.has(match[1]!)) return;
+    found.push(`${path.replace(/^\/\$defs\//, '').replace(/\/properties\//g, '/')} ${match[1]}`);
+  });
+  assert.deepEqual(found, [
+    'capability/config dynamicValue',
+    'capabilityGrant/where expression',
+    'storedState/initial dynamicValue',
+    'derivedState/derive expression',
+    'stateSource/with dynamicValue',
+    'stateSource/when expression',
+    'action/allow expression',
+    'requirement/that expression',
+    'requirement/message dynamicValue',
+    'confirmMessage/message dynamicValue',
+    'setStep/set writeTarget',
+    'setStep/to dynamicValue',
+    'appendStep/append writeTarget',
+    'appendStep/value dynamicValue',
+    'removeStep/remove writeTarget',
+    'removeStep/where expression',
+    'patchStep/patch writeTarget',
+    'patchStep/where expression',
+    'patchStep/with dynamicValue',
+    'letStep/to dynamicValue',
+    'refreshStep/refresh statePath',
+    'callStep/with dynamicValue',
+    'callStep/once dynamicValue',
+    'callStep/orElse dynamicValue',
+    'runStep/with dynamicValue',
+    'runStep/orElse dynamicValue',
+    'codeStep/with dynamicValue',
+    'codeStep/orElse dynamicValue',
+    'sendStep/key dynamicValue',
+    'sendStep/with dynamicValue',
+    'emitStep/with dynamicValue',
+    'ifStep/if expression',
+    'eachStep/each expression',
+    'returnStep/return dynamicValue',
+    'failStep/message dynamicValue',
+    'handlerCallStep/with dynamicValue',
+    'handlerCallStep/once dynamicValue',
+    'handlerCallStep/orElse dynamicValue',
+    'handlerRunStep/with dynamicValue',
+    'handlerRunStep/orElse dynamicValue',
+    'handlerCodeStep/with dynamicValue',
+    'handlerCodeStep/orElse dynamicValue',
+    'handlerIfStep/if expression',
+    'handlerEachStep/each expression',
+    'navigateStep/with dynamicValue',
+    'rule/if expression',
+    'becomesTrigger/becomes expression',
+    'changesTrigger/changes statePath',
+    'flowOver/collection statePath',
+    'transition/if expression',
+    'transition/allow expression',
+    'part/with/additionalProperties dynamicValue',
+    'grantAttenuation/where expression',
+    'exports/inputs/additionalProperties statePath',
+    'view/title dynamicValue',
+    'viewStateEntry/initial dynamicValue',
+    'controlNode/props/additionalProperties dynamicValue',
+    'controlNode/bind/additionalProperties bindTarget',
+    'controlNode/when expression',
+    'nodeEach/in expression',
+    'nodeEach/key expression',
+    'partNode/when expression',
+    'voiceSurface/greeting dynamicValue',
+    'voiceSurface/announce/additionalProperties dynamicValue',
+    'voiceIntent/reply dynamicValue',
+  ]);
 });
 
 test('a step that fails reports against the branch its key selects', () => {
@@ -338,16 +429,343 @@ test('names reject the reserved words, and local names also reject expression ro
   assert.deepEqual(validateDocument('definition', operation).issues.map((i) => i.pointer), ['/actions/go/steps/0/call']);
 });
 
-test('paths follow the path grammar and write targets start at state or item', () => {
+test('paths follow the path grammar, and only write and binding targets take selectors', () => {
   const set = (target: string): boolean =>
     validateDocument('definition', minimal({ actions: { go: { description: 'Go.', steps: [{ set: target, to: 1 }] } } })).valid;
-  for (const ok of ['state.x', 'state.form.amount', 'state.x.in', 'state.x._y', 'item', 'item.status']) assert.equal(set(ok), true, ok);
-  for (const bad of ['state.$meta', 'state', 'state.null', 'goal', 'sources.x', 'items.x', 'state..x', 'state.x[0]', '$state.x']) {
-    assert.equal(set(bad), false, bad);
+  for (const ok of [
+    'state.x', 'state.form.amount', 'state.x.in', 'state.x._y', 'item', 'item.status', 'view.draft', 'view.draft.title',
+    'state.answers[id=item.id].note', 'state.a[ id = input.id ]', 'state.lines[id=input.ids[0]]', "state.tags[name='a]b']",
+    'state.inspections[id=input.inspectionId].checks[key=input.check].result', 'item[id=input.id]',
+  ]) assert.equal(set(ok), true, ok);
+  // After the first [ the schema checks nothing: the selector grammar is left to
+  // validation, which reports expression.syntax, so the pattern stays linear.
+  for (const left of ['state.x[0]', 'state.x[]', 'state.x[=1]', 'state.x[id]', 'state.x[id=1', 'state.x[id=1]garbage']) {
+    assert.equal(set(left), true, left);
   }
-  const bind = minimal({
-    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
-    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:textInput', bind: { value: 'item.name' } } } } } },
+  for (const bad of [
+    'state.$meta', 'state', 'state.null', 'goal', 'sources.x', 'items.x', 'state..x', '$state.x',
+    'view', 'view.null', 'state.x [id=1]', 'null[id=1]', 'sources[id=1]', 'state.x.', `state.${'a'.repeat(10000)}`,
+  ]) assert.equal(set(bad), false, bad);
+
+  const bind = (target: string): string[] =>
+    validateDocument('definition', minimal({
+      uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+      surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:textInput', bind: { value: target } } } } } },
+    })).issues.map((i) => i.pointer);
+  for (const ok of ['state.name', 'view.draft', 'state.answers[id=a.id].note']) assert.deepEqual(bind(ok), [], ok);
+  for (const bad of ['item.name', 'sources.name', '=state.name']) assert.deepEqual(bind(bad), ['/surfaces/visual/views/home/body/bind/value'], bad);
+
+  // Selectors are allowed only in write and binding targets.
+  const elsewhere = minimal({
+    state: { list: { type: 'any', initial: [] } },
+    rules: { watch: { description: 'Watch.', when: { changes: 'state.list[id=1]' }, do: [] } },
+    flows: { f: { description: 'F.', over: { collection: 'state.list[id=1].x', key: 'id', field: 's' }, initial: 'a', states: { a: { final: true } } } },
+    exports: { inputs: { x: 'state.list[id=1]' } },
+    actions: { go: { description: 'Go.', steps: [{ refresh: 'state.list[id=1]' }] } },
   });
-  assert.deepEqual(validateDocument('definition', bind).issues.map((i) => i.pointer), ['/surfaces/visual/views/home/body/bind/value']);
+  assert.deepEqual(validateDocument('definition', elsewhere).issues.map((i) => i.pointer), [
+    '/actions/go/steps/0/refresh',
+    '/exports/inputs/x',
+    '/flows/f/over/collection',
+    '/rules/watch/when/changes',
+  ]);
+});
+
+test('history entries may record who approved the change', () => {
+  const approved = structuredClone(history);
+  (approved.entries[1] as Record<string, unknown>)['approvedBy'] = { kind: 'person', id: 'user:42' };
+  assert.deepEqual(validateDocument('history', approved), { valid: true, issues: [] });
+  const pointers = (approvedBy: unknown): string[] => {
+    const doc = structuredClone(history);
+    (doc.entries[1] as Record<string, unknown>)['approvedBy'] = approvedBy;
+    return validateDocument('history', doc).issues.map((i) => i.pointer);
+  };
+  assert.deepEqual(pointers({ kind: 'agent', id: 'agent:builder' }), ['/entries/1/approvedBy/kind'], 'only a person approves');
+  assert.deepEqual(pointers({ kind: 'person' }), ['/entries/1/approvedBy']);
+  assert.deepEqual(pointers({ kind: 'person', id: 'user:42', at: '2026-03-02T08:30:15Z' }), ['/entries/1/approvedBy/at']);
+});
+
+test('every document kind accepts exactly its 0.2 version marker, and says which version it reads', () => {
+  assert.equal(specVersion, '0.2');
+  const documents: Record<DocumentKind, Record<string, unknown>> = {
+    definition: minimal(),
+    catalog: { oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' }, contracts: {} },
+    design: design(),
+    history,
+    signature,
+  };
+  for (const [kind, doc] of Object.entries(documents) as [DocumentKind, Record<string, unknown>][]) {
+    const marker = versionMarkers[kind];
+    assert.equal(doc[marker], specVersion, `${kind} uses ${marker}`);
+    assert.deepEqual(validateDocument(kind, doc), { valid: true, issues: [] }, kind);
+    for (const other of ['0.1', '0.3', '1.0']) {
+      const { issues } = validateDocument(kind, { ...doc, [marker]: other });
+      assert.equal(issues.length, 1, `${kind} ${other}`);
+      assert.equal(issues[0]!.pointer, `/${marker}`);
+      assert.match(issues[0]!.message, /reads OAD 0\.2 documents only/);
+      assert.match(issues[0]!.message, new RegExp(`"${other.replace('.', '\\.')}"`));
+    }
+  }
+  // A document of another version is not checked further: only its marker is reported.
+  const older = minimal({ oad: '0.1', actions: { go: { description: 'Go.', confirm: 'yes', steps: [{ let: 'x' }] } } });
+  assert.deepEqual(validateDocument('definition', older).issues.map((i) => i.pointer), ['/oad']);
+  const unmarked = { oad: 2, id: 'X', version: '1', meta: {} };
+  assert.deepEqual([...new Set(validateDocument('definition', unmarked).issues.map((i) => i.pointer))], ['/oad']);
+});
+
+test('the published core catalog and default design system validate', () => {
+  const coreDir = new URL('../../../catalogs/core/', import.meta.url);
+  const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, coreDir), 'utf8'));
+  assert.deepEqual(validateDocument('catalog', read('core.oadcatalog.json')), { valid: true, issues: [] });
+  assert.deepEqual(validateDocument('design', read('default.oaddesign.json')), { valid: true, issues: [] });
+});
+
+test('actions take require entries and confirm as a boolean or an object with a message', () => {
+  const action = (extra: Record<string, unknown>): string[] =>
+    validateDocument('definition', minimal({ actions: { go: { description: 'Go.', steps: [], ...extra } } })).issues.map((i) => `${i.pointer} ${i.keyword}`);
+  assert.deepEqual(action({ confirm: true }), []);
+  assert.deepEqual(action({ confirm: false }), []);
+  assert.deepEqual(action({ confirm: { message: '=`Delete ${input.name}?`' } }), []);
+  assert.deepEqual(action({ require: [] }), []);
+  assert.deepEqual(action({ require: [{ that: 'input.n > 0', message: '=`Got ${input.n}`' }] }), []);
+  assert.deepEqual(action({ confirm: 'yes' }), ['/actions/go/confirm type']);
+  assert.deepEqual(action({ confirm: { message: 'Sure?', note: 'x' } }), ['/actions/go/confirm/note additionalProperties']);
+  assert.deepEqual(action({ require: [{ that: 'true', message: 'x', code: 'a.b' }] }), ['/actions/go/require/0/code additionalProperties']);
+  assert.deepEqual(action({ require: [{ message: 'x' }] }), ['/actions/go/require/0 required']);
+});
+
+test('steps: let, refresh, once, orElse and indexAs are accepted only where they belong', () => {
+  const steps = (...list: unknown[]): string[] =>
+    validateDocument('definition', minimal({ actions: { go: { description: 'Go.', steps: list } } })).issues.map((i) => i.pointer);
+  assert.deepEqual(steps(
+    { let: 'total', to: 3 },
+    { refresh: 'state.page' },
+    { call: 'bank.pay', once: '=`pay:${input.id}`', with: {}, as: 'receipt', orElse: null, onError: [] },
+    { run: 'other', as: 'out', orElse: '=error.code' },
+    { code: 'score', as: 'points', orElse: 0 },
+    { each: 'state.list', as: 'row', indexAs: 'i', do: [{ let: 'label', to: '=`${i}: ${row}`' }] },
+  ), []);
+  assert.deepEqual(steps({ run: 'other', once: 'k' }), ['/actions/go/steps/0/once']);
+  assert.deepEqual(steps({ code: 'score', once: 'k' }), ['/actions/go/steps/0/once']);
+  assert.deepEqual(steps({ emit: 'done', orElse: 1 }), ['/actions/go/steps/0/orElse']);
+  assert.deepEqual(steps({ let: 'x', to: 1, as: 'y' }), ['/actions/go/steps/0/as']);
+  for (const root of ['grants', 'output', 'input', 'view']) {
+    assert.deepEqual(steps({ let: root, to: 1 }), ['/actions/go/steps/0/let'], root);
+    assert.deepEqual(steps({ each: 'state.list', indexAs: root, do: [] }), ['/actions/go/steps/0/indexAs'], root);
+  }
+});
+
+test('handler steps accept let and refresh, and keep every step kind for validation to judge', () => {
+  const handler = (...list: unknown[]): string[] =>
+    validateDocument('definition', minimal({
+      uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+      surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:button', on: { press: list } } } } } },
+    })).issues.map((i) => i.pointer);
+  assert.deepEqual(handler({ let: 'n', to: '=view.count' }, { set: 'view.count', to: '=n + 1' }, { refresh: 'state.page' }, { navigate: 'back' }), []);
+  // A call in a handler is reported by validation (view.handlerStep), so the schema still accepts its shape.
+  assert.deepEqual(handler({ call: 'notify.send', once: 'k', orElse: null, onError: [{ navigate: 'back' }] }), []);
+  assert.deepEqual(handler({ if: 'true', then: [{ refresh: 'state.page', to: 'x' }] }), ['/surfaces/visual/views/home/body/on/press/0/then/0/to']);
+});
+
+test('views take state entries, and node each takes indexAs', () => {
+  const view = (extra: Record<string, unknown>, body: Record<string, unknown> = { control: 'core:text', props: { value: 'Hi' } }): string[] =>
+    validateDocument('definition', minimal({
+      uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+      surfaces: { visual: { start: 'home', views: { home: { ...extra, body } } } },
+    })).issues.map((i) => i.pointer);
+  assert.deepEqual(view({ state: { draft: { type: 'string?', initial: '=state.name', description: 'Draft.' }, count: { type: 'integer' } } }), []);
+  assert.deepEqual(view({ state: { draft: { type: 'string', sensitive: true } } }), ['/surfaces/visual/views/home/state/draft/sensitive']);
+  assert.deepEqual(view({ state: { Draft: { type: 'string' } } }), ['/surfaces/visual/views/home/state/Draft']);
+  assert.deepEqual(view({}, { control: 'core:text', each: { in: 'state.list', as: 'row', indexAs: 'i', key: 'row.id' }, props: { value: '=row.name' } }), []);
+  assert.deepEqual(view({}, { part: 'budget', view: 'summary', each: { in: 'state.list' } }), ['/surfaces/visual/views/home/body/each']);
+});
+
+test('state: internal on every kind, and source when and pages', () => {
+  const state = (entry: Record<string, unknown>): string[] =>
+    validateDocument('definition', minimal({ state: { x: entry } })).issues.map((i) => `${i.pointer} ${i.keyword}`);
+  assert.deepEqual(state({ type: 'number', initial: 0, internal: true }), []);
+  assert.deepEqual(state({ type: 'number', derive: 'state.y + 1', internal: true, sensitive: false }), []);
+  assert.deepEqual(state({ type: 'any', internal: false, source: { call: 'records.list', when: 'state.ready', pages: 50, refresh: { every: 'PT1H' } } }), []);
+  assert.deepEqual(state({ type: 'any', source: { call: 'records.list', pages: 1 } }), []);
+  assert.deepEqual(state({ type: 'any', source: { call: 'records.list', pages: 0 } }), ['/state/x/source/pages minimum']);
+  assert.deepEqual(state({ type: 'any', source: { call: 'records.list', pages: 51 } }), ['/state/x/source/pages maximum']);
+  assert.deepEqual(state({ type: 'any', source: { call: 'records.list', when: true } }), ['/state/x/source/when type']);
+});
+
+test('grants and part grants take operations lists', () => {
+  const doc = (grant: Record<string, unknown>, part: Record<string, unknown> = {}): string[] =>
+    validateDocument('definition', minimal({
+      uses: { definitions: { budgetApp: { id: 'com.example.budget', version: '^1.0.0' } } },
+      grants: { g: { capability: 'bank', scopes: ['transactions.read'], reason: 'Read.', ...grant } },
+      parts: { budget: { definition: 'budgetApp', grants: { readSavings: part } } },
+    })).issues.map((i) => i.pointer);
+  assert.deepEqual(doc({ operations: ['listTransactions', 'transactionPosted'] }, { operations: ['listTransactions'] }), []);
+  assert.deepEqual(doc({ operations: ['list', 'list'] }), ['/grants/g/operations']);
+  assert.deepEqual(doc({ operations: ['bank.list'] }), ['/grants/g/operations/0']);
+  assert.deepEqual(doc({}, { operations: [] }), ['/parts/budget/grants/readSavings/operations']);
+});
+
+test('rules: every takes foreground, and becomes takes initial', () => {
+  const rule = (when: Record<string, unknown>): string[] =>
+    validateDocument('definition', minimal({ rules: { r: { description: 'R.', when, do: [] } } })).issues.map((i) => i.pointer);
+  assert.deepEqual(rule({ every: 'PT1M', foreground: true }), []);
+  assert.deepEqual(rule({ every: 'PT1M', foreground: false }), []);
+  assert.deepEqual(rule({ becomes: 'env.online', initial: true }), []);
+  assert.deepEqual(rule({ lifecycle: 'open', foreground: true }), ['/rules/r/when/foreground']);
+  assert.deepEqual(rule({ every: 'PT1M', initial: true }), ['/rules/r/when/initial']);
+});
+
+test('agent surfaces may name what a part exports in include lists only', () => {
+  const agent = (surface: Record<string, unknown>): string[] =>
+    validateDocument('definition', minimal({ surfaces: { agent: surface } })).issues.map((i) => i.pointer);
+  assert.deepEqual(agent({
+    tools: { include: ['save', 'budget.logDeposit'], describe: { save: 'Save it.' } },
+    resources: { include: ['goal', 'budget.remaining'] },
+    events: { include: ['saved', 'flow:approval', 'budget.goalReached'] },
+  }), []);
+  assert.deepEqual(agent({ tools: { exclude: ['budget.logDeposit'] } }), ['/surfaces/agent/tools/exclude/0']);
+  assert.deepEqual(agent({ tools: { describe: { 'budget.logDeposit': 'x' } } }), ['/surfaces/agent/tools/describe/budget.logDeposit']);
+  assert.deepEqual(agent({ events: { include: ['action:save'] } }), ['/surfaces/agent/events/include/0']);
+  assert.deepEqual(agent({ resources: { include: ['a.b.c'] } }), ['/surfaces/agent/resources/include/0']);
+});
+
+test('voice surfaces: greeting, intents without an action, reply and announce', () => {
+  const voice = (surface: Record<string, unknown>): string[] =>
+    validateDocument('definition', minimal({ surfaces: { voice: surface } })).issues.map((i) => i.pointer);
+  assert.deepEqual(voice({
+    greeting: '=`Hello ${user.name}`',
+    intents: { status: { examples: ['how am I doing'], reply: '=`${state.left} to go.`' }, save: { action: 'save', examples: ['save {amount}'] } },
+    announce: { saved: 'Saved.', 'flow:approval': '=`Now ${event.to}.`' },
+  }), []);
+  assert.deepEqual(voice({ intents: { status: { reply: 'Hi.' } } }), ['/surfaces/voice/intents/status']);
+  assert.deepEqual(voice({ intents: { status: { examples: [] } } }), ['/surfaces/voice/intents/status/examples']);
+  assert.deepEqual(voice({ announce: { 'budget.goalReached': 'x' } }), ['/surfaces/voice/announce/budget.goalReached']);
+});
+
+test('catalogs: uses, alias references, the personal trait and paging', () => {
+  const catalog = (extra: Record<string, unknown>, contract: Record<string, unknown>): string[] =>
+    validateDocument('catalog', {
+      oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' }, ...extra, contracts: { c: contract },
+    }).issues.map((i) => i.pointer);
+  const uses = { uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } } };
+  const capability = (iface: Record<string, unknown>, rest: Record<string, unknown> = {}): Record<string, unknown> => ({
+    kind: 'capability', intent: 'Do things.', interface: { scopes: { 'things.read': { description: 'Read.', sensitivity: 'low' } }, ...iface }, ...rest,
+  });
+  assert.deepEqual(catalog({ ...uses, types: { Doc: { type: 'object', properties: { file: { $ref: 'core:FileRef' } } } } }, capability({
+    operations: {
+      list: {
+        description: 'List.', input: { cursor: { type: 'string?', required: false }, files: { type: 'core:FileRef[]', required: false } },
+        output: 'Doc', scope: 'things.read', effect: 'read', paging: { cursor: 'cursor', next: 'next', items: 'items' },
+      },
+    },
+    traits: ['personal', 'offline'],
+  }, { requires: [{ contract: 'core:files', scopes: ['files.read'] }, { contract: 'other', scopes: ['x.read'] }] })), []);
+  assert.deepEqual(catalog({ uses: { catalogs: {}, design: null } }, capability({})), ['/uses/design']);
+  assert.deepEqual(catalog({}, capability({ traits: ['shared'] })), ['/contracts/c/interface/traits/0']);
+  assert.deepEqual(catalog({}, capability({
+    operations: { list: { description: 'List.', scope: 'things.read', effect: 'read', paging: { cursor: 'cursor', next: 'next', items: 'items', size: 'n' } } },
+  })), ['/contracts/c/interface/operations/list/paging/size']);
+  assert.deepEqual(catalog({}, capability({}, { requires: [{ contract: 'core:files:x', scopes: ['files.read'] }] })), ['/contracts/c/requires/0/contract']);
+});
+
+// Strings built from a pattern's own alphabet: long runs of one construct,
+// ended by a character that makes the match fail at the very end. A pattern
+// that backtracks exponentially takes seconds on these; a linear one, a few
+// milliseconds at most.
+function adversarialInputs(pattern: string): string[] {
+  const pieces = new Set<string>(['a', 'A', '0', '9', '_', '-', '.', ':', '/', '~', '[', ']', '=', ' ', '+', '|', 'x', 'P', 'T', 'Z', '#']);
+  for (const literal of pattern.match(/[A-Za-z]{2,}/g) ?? []) pieces.add(literal);
+  const constructs = ['[x=a]', '[x=a]]', '.a', 'a.', '1.', '1-', '-a', '/a', '~0', ' 1.2.3', ' || 1', ' - 1', '1Y', 'a:', 'a]', '[a', 'aa', '00', 'a-a.', 'true.', 'in.'];
+  const out: string[] = [];
+  for (const prefix of ['', 'state.a', 'state.', 'P', 'PT', 'a', '1.2.3-', '1.2.3+', '#', '/', 'sha256-', '1', 'flow:', 'core:']) {
+    for (const unit of [...pieces, ...constructs]) {
+      for (const end of ['!', ' ', '\n', '\u0000', ']', '[', '.', '=']) out.push(prefix + unit.repeat(Math.ceil(3000 / unit.length)) + end);
+    }
+  }
+  return out;
+}
+
+// Each pattern runs in a worker, so one that backtracks without end is stopped
+// after its time bound and reported, instead of hanging the test run.
+const patternBoundMs = 750;
+
+function runPatterns(patterns: { path: string; pattern: string }[]): Promise<{ slow: string[]; ran: number }> {
+  const source = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const adversarialInputs = eval('(' + workerData.inputs + ')');
+    workerData.patterns.forEach(({ pattern }, index) => {
+      parentPort.postMessage({ index, started: true });
+      const regex = new RegExp(pattern, 'u');
+      const begun = performance.now();
+      for (const input of adversarialInputs(pattern)) regex.test(input);
+      parentPort.postMessage({ index, took: performance.now() - begun });
+    });
+    parentPort.postMessage({ finished: true });
+  `;
+  return new Promise((resolve, reject) => {
+    const slow: string[] = [];
+    let ran = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const worker = new Worker(source, { eval: true, workerData: { patterns, inputs: adversarialInputs.toString() } });
+    const stop = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      void worker.terminate();
+      resolve({ slow, ran });
+    };
+    worker.on('message', (message: { index?: number; started?: boolean; took?: number; finished?: boolean }) => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (message.finished === true) return stop();
+      const { path } = patterns[message.index!]!;
+      if (message.started === true) {
+        timer = setTimeout(() => {
+          slow.push(`${path}: still running after ${patternBoundMs} ms`);
+          stop();
+        }, patternBoundMs);
+        return;
+      }
+      ran++;
+      if (message.took! > patternBoundMs) slow.push(`${path}: ${Math.round(message.took!)} ms`);
+    });
+    worker.on('error', reject);
+  });
+}
+
+test('no pattern in the schemas takes long on adversarial input', async () => {
+  const patterns: { path: string; pattern: string }[] = [];
+  for (const [kind, schema] of Object.entries(schemas)) {
+    walkSchema(schema, kind, (node, path) => {
+      // In typeSchema, pattern is a declared property, so only string values are patterns.
+      if (typeof node['pattern'] === 'string') patterns.push({ path, pattern: node['pattern'] });
+    });
+  }
+  assert.ok(patterns.length >= 30, `only ${patterns.length} patterns found`);
+  const { slow, ran } = await runPatterns(patterns);
+  assert.deepEqual(slow, []);
+  assert.equal(ran, patterns.length);
+});
+
+test('the adversarial pattern check stops and reports a pattern that backtracks exponentially', async () => {
+  const exponential = '^a(?:\\.b|\\[x=[\\s\\S]+?\\])*$';
+  const { slow } = await runPatterns([{ path: 'sample', pattern: exponential }]);
+  assert.deepEqual(slow, [`sample: still running after ${patternBoundMs} ms`]);
+});
+
+test('a long write target with repeated selectors that fails at its end is answered at once', () => {
+  const target = `state.a${'[x=a]'.repeat(40)}!`;
+  const doc = minimal({ actions: { go: { description: 'Go.', steps: [{ set: target, to: 1 }, { set: `$${target}`, to: 1 }] } } });
+  const started = performance.now();
+  const { issues } = validateDocument('definition', doc);
+  const took = performance.now() - started;
+  assert.ok(took < 200, `took ${Math.round(took)} ms`);
+  // The first is left to validation, which parses selectors; the second has a bad first name.
+  assert.deepEqual(issues.map((i) => i.pointer), ['/actions/go/steps/1/set']);
+});
+
+test('a fail code has the form area.problem', () => {
+  const fail = (code: string): string[] =>
+    validateDocument('definition', minimal({ actions: { go: { description: 'Go.', steps: [{ fail: code, message: 'x' }] } } })).issues.map((i) => i.pointer);
+  for (const ok of ['goal.invalid', 'report.lines.tooMany', 'a.inner']) assert.deepEqual(fail(ok), [], ok);
+  for (const bad of ['oops', 'goal.', '.invalid', 'goal..invalid', 'Goal.invalid', 'true.x', 'goal.null']) {
+    assert.deepEqual(fail(bad), ['/actions/go/steps/0/fail'], bad);
+  }
 });

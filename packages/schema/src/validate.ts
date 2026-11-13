@@ -6,7 +6,9 @@ import {
   locationOf,
   schemaId,
   schemas,
+  specVersion,
   valueAt,
+  versionMarkers,
 } from './schemas.ts';
 import type { DocumentKind, SchemaNode } from './schemas.ts';
 
@@ -17,6 +19,9 @@ export interface SchemaIssue {
 }
 
 export const OAD_KIND_KEYWORD = 'x-oad-kind';
+
+/** The title the schemas give the version marker of each document kind (oad, oadCatalog, ...). */
+const VERSION_MARKER_TITLE = 'version marker';
 
 const ajv = new Ajv2020({ strict: true, allErrors: true, verbose: true });
 ajv.addKeyword({
@@ -198,6 +203,10 @@ function friendly(error: ErrorObject, prefix: string): SchemaIssue | undefined {
     case 'required':
       return at(base, `must have required property '${String(params['missingProperty'])}'`);
     case 'const':
+      if (parent['title'] === VERSION_MARKER_TITLE) {
+        const allowed = String(params['allowedValue']);
+        return at(base, `must be ${JSON.stringify(allowed)}: this implementation reads OAD ${allowed} documents only, and this document is marked ${JSON.stringify(error.data)}`);
+      }
       return at(base, `must be ${JSON.stringify(params['allowedValue'])}`);
     case 'enum':
       return at(base, `must be one of: ${(params['allowedValues'] as unknown[]).map((v) => JSON.stringify(v)).join(', ')}`);
@@ -277,9 +286,17 @@ function collect(validate: ValidateFunction, data: unknown, prefix: string): Sch
 }
 
 function dedupe(issues: SchemaIssue[]): SchemaIssue[] {
+  // A string such as a write target is checked by the general pattern it
+  // references and by its own narrower one. Ajv reports the referenced
+  // pattern first; the last pattern issue at a pointer is the specific one.
+  const lastPattern = new Map<string, number>();
+  issues.forEach((issue, i) => {
+    if (issue.keyword === 'pattern') lastPattern.set(issue.pointer, i);
+  });
   const seen = new Set<string>();
   const out: SchemaIssue[] = [];
-  for (const issue of issues) {
+  for (const [i, issue] of issues.entries()) {
+    if (issue.keyword === 'pattern' && lastPattern.get(issue.pointer) !== i) continue;
     const key = `${issue.pointer}\u0000${issue.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -288,8 +305,17 @@ function dedupe(issues: SchemaIssue[]): SchemaIssue[] {
   return out.sort((a, b) => (a.pointer < b.pointer ? -1 : a.pointer > b.pointer ? 1 : 0));
 }
 
-/** Validate a document of the given kind against its OAD 0.2 schema. */
+/**
+ * Validate a document of the given kind against its OAD 0.2 schema. A
+ * document whose version marker is present but is not 0.2 is in a format
+ * this implementation does not read, so only the marker is reported.
+ */
 export function validateDocument(kind: DocumentKind, doc: unknown): { valid: boolean; issues: SchemaIssue[] } {
-  const issues = dedupe(collect(validatorAt(schemaId(kind), ''), doc, ''));
+  let issues = dedupe(collect(validatorAt(schemaId(kind), ''), doc, ''));
+  const marker = versionMarkers[kind];
+  if (isPlainObject(doc) && Object.hasOwn(doc, marker) && doc[marker] !== specVersion) {
+    const pointer = `/${escapePointerToken(marker)}`;
+    issues = issues.filter((issue) => issue.pointer === pointer);
+  }
   return { valid: issues.length === 0, issues };
 }

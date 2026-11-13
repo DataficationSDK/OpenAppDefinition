@@ -11,6 +11,7 @@
       "$ref": "common.schema.json#/$defs/uriReference"
     },
     "oadHistory": {
+      "title": "version marker",
       "description": "Spec version the sidecar targets, MAJOR.MINOR. This schema validates version 0.2.",
       "$ref": "common.schema.json#/$defs/specVersion",
       "const": "0.2"
@@ -66,6 +67,10 @@
           "description": "Who made the change.",
           "$ref": "#/$defs/author"
         },
+        "approvedBy": {
+          "description": "Optional. The person who agreed to the change. A tool that applies a change which widens what the app may do should record it.",
+          "$ref": "#/$defs/approver"
+        },
         "intent": {
           "description": "The request that led to the change, in the requester's words.",
           "$ref": "common.schema.json#/$defs/text"
@@ -94,6 +99,23 @@
         },
         "id": {
           "description": "Identifier of the person or agent.",
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      },
+      "additionalProperties": false
+    },
+    "approver": {
+      "title": "change approver",
+      "description": "The person who agreed to a change.",
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {
+          "description": "person.",
+          "const": "person"
+        },
+        "id": {
+          "description": "Identifier of the person.",
           "$ref": "common.schema.json#/$defs/text"
         }
       },

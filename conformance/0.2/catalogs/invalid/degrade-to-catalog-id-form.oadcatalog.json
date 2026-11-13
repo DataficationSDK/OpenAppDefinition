@@ -23,22 +23,13 @@
           "support": "full"
         },
         "voice": {
-          "support": "none"
+          "support": "none",
+          "degradeTo": "org.openappdefinition.core:text"
         }
       },
       "accessibility": {
         "role": "status",
         "labelProp": "label"
-      }
-    }
-  },
-  "types": {
-    "Thing": {
-      "type": "object",
-      "properties": {
-        "owner": {
-          "$ref": "finance:Person"
-        }
       }
     }
   }

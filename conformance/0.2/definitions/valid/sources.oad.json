@@ -1,0 +1,73 @@
+{
+  "oad": "0.2",
+  "id": "com.example.ticket-board",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Ticket board",
+    "description": "Sourced state read only while a condition holds, paged and refreshed on a schedule and on events, with internal entries of every kind."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "capabilities": {
+    "tickets": {
+      "contract": "core:records",
+      "description": "The support tickets your team works on.",
+      "config": { "collection": "tickets" }
+    }
+  },
+  "grants": {
+    "readTickets": {
+      "capability": "tickets",
+      "scopes": ["records.read"],
+      "operations": ["list", "count", "changed"],
+      "reason": "List and count your team's open tickets, and hear when they change."
+    }
+  },
+  "state": {
+    "teamId": { "type": "string?", "initial": null, "description": "The team whose tickets are shown" },
+    "lastViewed": { "type": "datetime?", "internal": true, "description": "When the board was last opened" },
+    "hasTeam": { "type": "boolean", "internal": true, "derive": "state.teamId != null", "description": "Whether a team is chosen" },
+    "openTickets": {
+      "type": "core:RecordPage",
+      "sensitive": false,
+      "description": "The team's open tickets",
+      "source": {
+        "call": "tickets.list",
+        "with": { "filter": [ { "field": "team", "op": "eq", "value": "=state.teamId" } ], "limit": 500 },
+        "when": "state.teamId != null",
+        "pages": 10,
+        "refresh": { "every": "PT1H", "on": ["open", "change", "tickets.changed"] }
+      }
+    },
+    "ticketCount": {
+      "type": "core:RecordCount",
+      "sensitive": false,
+      "internal": true,
+      "description": "How many tickets the team has",
+      "source": {
+        "call": "tickets.count",
+        "with": { "filter": [ { "field": "team", "op": "eq", "value": "=state.teamId" } ] },
+        "when": "state.hasTeam",
+        "refresh": { "every": "PT15M" }
+      }
+    }
+  },
+  "actions": {
+    "chooseTeam": {
+      "description": "Show the tickets of a team.",
+      "input": { "teamId": { "type": "string", "description": "The team to show" } },
+      "steps": [
+        { "set": "state.teamId", "to": "=input.teamId" },
+        { "set": "state.lastViewed", "to": "=env.now" }
+      ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "resources": { "exclude": ["lastViewed"] }
+    }
+  }
+}

@@ -56,6 +56,11 @@ function minimalCatalog(contract: Record<string, unknown>): Record<string, unkno
   };
 }
 
+function isStateEntry(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.hasOwn(value, 'type') && ['initial', 'derive', 'source'].some((k) => Object.hasOwn(value, k));
+}
+
 function isFieldMap(value: Record<string, unknown>): boolean {
   const entries = Object.values(value);
   return entries.length > 0 && entries.every((v) => v !== null && typeof v === 'object' && Object.hasOwn(v, 'type'));
@@ -83,6 +88,9 @@ export function wrap(text: string): { kind: DocumentKind; doc: unknown; anchor: 
   const keys = Object.keys(value);
   if (keys.every((k) => definitionKeys.has(k))) {
     return { kind: 'definition', doc: { ...minimalDefinition(), ...value }, anchor: '' };
+  }
+  if (keys.length === 1 && isStateEntry(value[keys[0]!])) {
+    return { kind: 'definition', doc: { ...minimalDefinition(), state: value }, anchor: '/state' };
   }
   if (keys.length === 1 && keys[0] === 'voice') {
     return { kind: 'definition', doc: { ...minimalDefinition(), surfaces: value }, anchor: '/surfaces' };
@@ -156,29 +164,57 @@ test('the revised examples are present and exercise the new constructs', () => {
   assert.equal(fieldMap.kind, 'definition');
   assert.deepEqual(Object.keys((fieldMap.doc as { actions: { example: { input: object } } }).actions.example.input), ['amount', 'memo', 'kind']);
 
-  const roles = wrap(find('core.md', 'Approves purchase requests').text);
+  const roles = wrap(find('core.md', 'Decides requests that waited too long').text);
   assert.deepEqual(validateDocument(roles.kind, roles.doc), { valid: true, issues: [] });
   assert.equal(validateDocument(roles.kind, { ...(roles.doc as object), roles: { manager: {} } }).valid, false, 'roles require a description');
 
   const grants = wrap(find('core.md', '"readTickets"').text);
   assert.deepEqual(validateDocument(grants.kind, grants.doc), { valid: true, issues: [] });
+  const narrowed = (grants.doc as { grants: Record<string, Record<string, unknown>> }).grants;
+  assert.deepEqual(narrowed['lookUpManagers']!['operations'], ['manager'], 'a grant request narrowed to operations');
+
+  const actions = wrap(find('core.md', '"startOver"').text);
+  assert.deepEqual(validateDocument(actions.kind, actions.doc), { valid: true, issues: [] });
+  const declared = (actions.doc as { actions: Record<string, Record<string, unknown>> }).actions;
+  assert.ok(Array.isArray(declared['setGoal']!['require']), 'an action with require entries');
+  assert.ok(typeof declared['startOver']!['confirm'] === 'object', 'an action whose confirm carries a message');
+
+  const source = wrap(find('core.md', '"openTickets"').text);
+  assert.equal(source.anchor, '/state');
+  assert.deepEqual(validateDocument(source.kind, source.doc), { valid: true, issues: [] });
+  const sourced = (source.doc as { state: { openTickets: { source: Record<string, unknown> } } }).state.openTickets.source;
+  assert.equal(typeof sourced['when'], 'string');
+  assert.equal(sourced['pages'], 10);
+
+  const rules = wrap(find('core.md', '"celebrateGoal"').text);
+  assert.deepEqual(validateDocument(rules.kind, rules.doc), { valid: true, issues: [] });
+
+  const voice = wrap(find('core.md', '"announce"').text);
+  assert.deepEqual(validateDocument(voice.kind, voice.doc), { valid: true, issues: [] });
+  const intents = (voice.doc as { surfaces: { voice: { intents: Record<string, Record<string, unknown>> } } }).surfaces.voice.intents;
+  assert.ok(Object.values(intents).some((intent) => !('action' in intent)), 'an intent that only replies');
 
   const visual = wrap(find('core.md', 'core:badge').text);
   assert.deepEqual(validateDocument(visual.kind, visual.doc), { valid: true, issues: [] });
-  const children = (visual.doc as { surfaces: { visual: { views: { home: { body: { children: Record<string, unknown>[] } } } } } })
-    .surfaces.visual.views.home.body.children;
+  const home = (visual.doc as { surfaces: { visual: { views: { home: { state: object; body: { children: Record<string, unknown>[] } } } } } })
+    .surfaces.visual.views.home;
+  assert.ok(home.state, 'the view declares view state');
+  const children = home.body.children;
+  assert.ok(children.some((c) => (c['bind'] as Record<string, string> | undefined)?.['value'] === 'view.draftGoal'), 'a binding to view state');
   assert.ok(children.some((c) => c['control'] === 'core:list' && !('each' in c)), 'the list is fed by a prop, not by each');
   assert.ok(children.some((c) => c['control'] === 'core:badge' && 'each' in c), 'the badge repeats with each');
 
   const outputs = wrap(find('contracts.md', '"outputs"').text);
   assert.deepEqual(validateDocument(outputs.kind, outputs.doc), { valid: true, issues: [] });
 
-  // The design example is a known defect only because of the required colors; with them filled in it validates, modes included.
+  const usesCatalogs = wrap(find('contracts.md', '"ClaimLine"').text);
+  assert.equal(usesCatalogs.kind, 'catalog');
+  assert.deepEqual(validateDocument(usesCatalogs.kind, usesCatalogs.doc), { valid: true, issues: [] });
+  assert.ok((usesCatalogs.doc as { uses: object }).uses, 'a catalog that uses another catalog');
+
+  // The design example defines every required color and space token, and modes.
   const design = wrap(find('contracts.md', '"modes"').text).doc as { tokens: { color: Record<string, string> }; modes: object };
   assert.ok(design.modes);
-  const required = ['surface', 'text', 'textMuted', 'outline', 'accent', 'onAccent', 'neutral', 'info', 'success', 'warning', 'danger'];
-  for (let i = 1; i <= 8; i++) required.push(`category${i}`);
-  for (const name of required) design.tokens.color[name] ??= '#808080';
   assert.deepEqual(validateDocument('design', design), { valid: true, issues: [] });
 });
 

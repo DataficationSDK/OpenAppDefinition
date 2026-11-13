@@ -1,0 +1,95 @@
+{
+  "oad": "0.2",
+  "id": "com.example.reports",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Expense reports",
+    "description": "Steps that bind local names with let, take effect once per key, supply fallback values with orElse, ask for a source to be read again and name positions with indexAs."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
+      "finance": { "id": "com.example.finance", "version": "^1.0.0" }
+    }
+  },
+  "types": {
+    "Report": {
+      "type": "object",
+      "required": ["id", "total", "lines"],
+      "properties": {
+        "id": { "type": "string" },
+        "total": { "type": "number" },
+        "lines": { "type": "array", "items": { "type": "number" } }
+      }
+    }
+  },
+  "capabilities": {
+    "bank": { "contract": "finance:accounts", "description": "Your bank account, read for the current balance." },
+    "notify": { "contract": "core:notify", "description": "Tells you when a report is filed." }
+  },
+  "grants": {
+    "readBalance": { "capability": "bank", "scopes": ["balance.read"], "reason": "Show the balance a report is paid from." },
+    "sendNotifications": { "capability": "notify", "scopes": ["notify.self"], "reason": "Tell you when a report is filed." },
+    "scoring": { "code": "riskScore", "reason": "Scores each report line for review." }
+  },
+  "state": {
+    "balance": { "type": "number", "sensitive": true, "source": { "call": "bank.getBalance" }, "description": "Current balance" },
+    "reports": { "type": "Report[]", "initial": [] },
+    "lastScore": { "type": "number", "initial": 0 },
+    "lastNote": { "type": "string", "initial": "" }
+  },
+  "code": {
+    "riskScore": {
+      "description": "Scores one report line from 0 to 10.",
+      "runtime": "js",
+      "input": { "amount": { "type": "number" } },
+      "output": "number",
+      "source": "export default function ({ amount }) { return Math.min(10, Math.floor(amount / 100)); }"
+    }
+  },
+  "actions": {
+    "lineTotal": {
+      "description": "Add up report lines.",
+      "internal": true,
+      "input": { "lines": { "type": "number[]" } },
+      "output": "number",
+      "steps": [ { "return": "=sum(input.lines)" } ]
+    },
+    "fileReport": {
+      "description": "File an expense report and tell the person once.",
+      "input": { "lines": { "type": "number[]", "description": "Amounts of the report lines" } },
+      "steps": [
+        { "let": "reportId", "to": "=uuid()" },
+        { "run": "lineTotal", "with": { "lines": "=input.lines" }, "as": "total", "orElse": 0 },
+        { "append": "state.reports", "value": { "id": "=reportId", "total": "=total", "lines": "=input.lines" } },
+        {
+          "each": "input.lines",
+          "as": "line",
+          "indexAs": "position",
+          "do": [
+            {
+              "code": "riskScore",
+              "with": { "amount": "=line" },
+              "as": "score",
+              "onError": [ { "set": "state.lastNote", "to": "=error.message" } ],
+              "orElse": "=position"
+            },
+            { "set": "state.lastScore", "to": "=score" }
+          ]
+        },
+        {
+          "call": "notify.send",
+          "once": "=`report:${reportId}`",
+          "with": { "title": "Report filed", "body": "=`Total ${total}`" },
+          "as": "receipt",
+          "orElse": null
+        },
+        { "refresh": "state.balance" },
+        {
+          "if": "size(input.lines) > 100",
+          "then": [ { "fail": "report.lines.tooMany", "message": "A report has at most 100 lines." } ]
+        }
+      ]
+    }
+  }
+}

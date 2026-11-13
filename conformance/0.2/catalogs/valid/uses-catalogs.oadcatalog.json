@@ -1,0 +1,89 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.expenses",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Expenses",
+    "description": "A catalog that uses the core catalog: a control that degrades to a core control, a contract that requires a core capability, and a paged, personal capability whose file input is the core FileRef."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Claim": {
+      "type": "object",
+      "required": ["id", "amount", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "amount": { "type": "number" },
+        "lines": { "type": "array", "items": { "type": "number" }, "minItems": 1, "maxItems": 100 },
+        "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "receipt": { "$ref": "core:FileRef" }
+      }
+    },
+    "ClaimPage": {
+      "type": "object",
+      "required": ["claims", "next"],
+      "properties": {
+        "claims": { "type": "array", "items": { "$ref": "#/types/Claim" } },
+        "next": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "contracts": {
+    "claims": {
+      "kind": "capability",
+      "intent": "Read and file a person's expense claims.",
+      "interface": {
+        "operations": {
+          "list": {
+            "description": "List claims, newest first, one page at a time.",
+            "input": {
+              "cursor": { "type": "string?", "description": "The next value of the previous page.", "required": false },
+              "limit": { "type": "integer", "description": "Most claims per page.", "default": 50 }
+            },
+            "output": "ClaimPage",
+            "scope": "claims.read",
+            "effect": "read",
+            "paging": { "cursor": "cursor", "next": "next", "items": "claims" }
+          },
+          "attach": {
+            "description": "Attach a receipt to a claim.",
+            "input": {
+              "claim": { "type": "string", "description": "Id of the claim." },
+              "receipt": { "type": "core:FileRef", "description": "The receipt file." }
+            },
+            "output": "Claim",
+            "scope": "claims.write",
+            "effect": "write"
+          }
+        },
+        "scopes": {
+          "claims.read": { "description": "Read your expense claims.", "sensitivity": "medium" },
+          "claims.write": { "description": "Change your expense claims.", "sensitivity": "medium" }
+        },
+        "traits": ["personal"]
+      },
+      "requires": [ { "contract": "core:files", "scopes": ["files.read"] } ]
+    },
+    "claimSummary": {
+      "kind": "control",
+      "intent": "Show the total of a claim with its receipt.",
+      "interface": {
+        "props": {
+          "claim": { "type": "Claim", "description": "The claim to show." },
+          "label": { "type": "string", "description": "Accessible name and visible caption." }
+        },
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full" },
+        "voice": { "support": "none", "degradeTo": "core:text" }
+      },
+      "accessibility": { "role": "group", "labelProp": "label" }
+    }
+  }
+}

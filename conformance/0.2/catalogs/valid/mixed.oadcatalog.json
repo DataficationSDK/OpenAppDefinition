@@ -6,6 +6,11 @@
     "name": "Maps",
     "description": "A control and the capability it depends on, with implementations, distribution and conformance records."
   },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
   "types": {
     "Place": {
       "type": "object",
@@ -99,7 +104,7 @@
       "implementations": [
         { "adapter": "mcp", "module": "https://cdn.example.com/maps/geo-mcp.js", "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU" }
       ],
-      "requires": [ { "contract": "org.openappdefinition.core:network", "scopes": ["network.fetch"] } ],
+      "requires": [ { "contract": "core:http", "scopes": ["http.read"] } ],
       "distribution": {
         "license": "Apache-2.0",
         "pricing": { "model": "paid", "terms": "https://example.com/geo/terms" }

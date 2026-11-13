@@ -71,7 +71,7 @@
   },
   {
     "file": "prop-unknown-field.oadcatalog.json",
-    "violates": "Props accept type, description, required, default and bindable only.",
+    "violates": "Props accept type, description, required, default, bindable and remote only.",
     "pointer": "/contracts/label/interface/props/label/bindble"
   },
   {
@@ -101,7 +101,7 @@
   },
   {
     "file": "unknown-trait.oadcatalog.json",
-    "violates": "traits defined in 0.2 are background, offline and multiUser.",
+    "violates": "The traits defined in 0.2 are background, offline, multiUser, egress and personal.",
     "pointer": "/contracts/reader/interface/traits/0"
   },
   {
@@ -138,16 +138,6 @@
     "file": "contract-name-reserved-word.oadcatalog.json",
     "violates": "Contract names must not be reserved words.",
     "pointer": "/contracts/null"
-  },
-  {
-    "file": "catalog-type-alias-reference.oadcatalog.json",
-    "violates": "Inside a catalog, type references name only local types.",
-    "pointer": "/contracts/reader/interface/operations/read/output"
-  },
-  {
-    "file": "catalog-type-schema-alias-ref.oadcatalog.json",
-    "violates": "Inside a catalog, $ref is #/types/Name only.",
-    "pointer": "/types/Thing/properties/owner/$ref"
   },
   {
     "file": "type-format-unsupported.oadcatalog.json",
@@ -223,5 +213,45 @@
     "file": "provenance-missing-source.oadcatalog.json",
     "violates": "provenance requires source.",
     "pointer": "/contracts/reader/distribution/provenance"
+  },
+  {
+    "file": "uses-definitions.oadcatalog.json",
+    "violates": "A catalog's uses names catalogs only.",
+    "pointer": "/uses/definitions"
+  },
+  {
+    "file": "uses-catalog-bad-range.oadcatalog.json",
+    "violates": "A used catalog's version is a semver range.",
+    "pointer": "/uses/catalogs/core/version"
+  },
+  {
+    "file": "requires-catalog-id-form.oadcatalog.json",
+    "violates": "A requires entry names another catalog's contract as alias:contractName; the catalogId:contractName form is not accepted.",
+    "pointer": "/contracts/reader/requires/0/contract"
+  },
+  {
+    "file": "degrade-to-catalog-id-form.oadcatalog.json",
+    "violates": "degradeTo names a contract as contractName or alias:contractName.",
+    "pointer": "/contracts/label/surfaces/voice/degradeTo"
+  },
+  {
+    "file": "paging-missing-items.oadcatalog.json",
+    "violates": "paging names cursor, next and items.",
+    "pointer": "/contracts/reader/interface/operations/read/paging"
+  },
+  {
+    "file": "paging-on-event.oadcatalog.json",
+    "violates": "paging belongs to operations, not to events.",
+    "pointer": "/contracts/reader/interface/events/changed/paging"
+  },
+  {
+    "file": "type-min-items-negative.oadcatalog.json",
+    "violates": "minItems is a non-negative integer.",
+    "pointer": "/types/Tags/minItems"
+  },
+  {
+    "file": "type-alias-reference-malformed.oadcatalog.json",
+    "violates": "A type reference to another catalog is alias:TypeName with a lowercase alias.",
+    "pointer": "/contracts/reader/interface/operations/read/output"
   }
 ]

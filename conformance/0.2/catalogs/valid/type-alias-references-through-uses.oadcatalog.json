@@ -1,0 +1,50 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.receipts",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Receipts",
+    "description": "Type references of the form alias:TypeName, in shorthand and in $ref, to a catalog this catalog declares in uses."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Receipt": {
+      "type": "object",
+      "required": ["amount", "file"],
+      "properties": {
+        "amount": { "type": "number" },
+        "file": { "$ref": "core:FileRef" }
+      }
+    }
+  },
+  "contracts": {
+    "receipts": {
+      "kind": "capability",
+      "intent": "Keep scanned receipts.",
+      "interface": {
+        "operations": {
+          "latestScan": {
+            "description": "The most recently scanned receipt file.",
+            "output": "core:FileRef?",
+            "scope": "receipts.read",
+            "effect": "read"
+          },
+          "file": {
+            "description": "File a receipt.",
+            "input": { "receipt": { "type": "Receipt" }, "copies": { "type": "core:FileRef[]", "required": false } },
+            "scope": "receipts.write",
+            "effect": "write"
+          }
+        },
+        "scopes": {
+          "receipts.read": { "description": "Read your receipts.", "sensitivity": "medium" },
+          "receipts.write": { "description": "File receipts for you.", "sensitivity": "medium" }
+        }
+      }
+    }
+  }
+}

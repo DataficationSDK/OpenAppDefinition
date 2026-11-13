@@ -1,0 +1,40 @@
+{
+  "oad": "0.2",
+  "id": "com.example.requirements",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Savings goal",
+    "description": "Actions that state what must hold before they run, and ask for confirmation with and without a message."
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 5000, "description": "Savings target" },
+    "saved": { "type": "number", "initial": 0, "description": "Saved so far" },
+    "startDate": { "type": "date", "initial": "=env.today", "description": "Day saving started" }
+  },
+  "actions": {
+    "setGoal": {
+      "description": "Change the savings target.",
+      "input": { "amount": { "type": "number", "description": "New target amount" } },
+      "require": [
+        { "that": "input.amount > 0", "message": "The goal must be more than zero." },
+        { "that": "input.amount >= state.saved", "message": "=`The goal cannot be below the ${state.saved} already saved.`" }
+      ],
+      "confirm": false,
+      "steps": [ { "set": "state.goal", "to": "=input.amount" } ]
+    },
+    "startOver": {
+      "description": "Start saving again from today.",
+      "confirm": { "message": "=`This sets aside the ${state.saved} saved so far.`" },
+      "steps": [
+        { "set": "state.saved", "to": 0 },
+        { "set": "state.startDate", "to": "=env.today" }
+      ]
+    },
+    "clearGoal": {
+      "description": "Remove the savings target.",
+      "require": [],
+      "confirm": true,
+      "steps": [ { "set": "state.goal", "to": 0 } ]
+    }
+  }
+}

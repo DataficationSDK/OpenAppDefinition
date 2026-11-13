@@ -11,6 +11,7 @@
       "$ref": "common.schema.json#/$defs/uriReference"
     },
     "oad": {
+      "title": "version marker",
       "description": "Spec version the document targets, MAJOR.MINOR. This schema validates version 0.2.",
       "$ref": "common.schema.json#/$defs/specVersion",
       "const": "0.2"
@@ -254,7 +255,7 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "config": {
-          "description": "Dynamic value matching the contract's config field map. Evaluated once at load, with only env in scope.",
+          "description": "Dynamic value matching the contract's config field map, with only env in scope. Evaluated once, when the capability is bound for the instance. A required field may be left out for the host to supply.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
         "required": {
@@ -313,12 +314,16 @@
           "minItems": 1,
           "uniqueItems": true
         },
+        "operations": {
+          "description": "Optional non-empty list of names of operations and events of the capability. The issued grant then covers only those, within its scopes.",
+          "$ref": "#/$defs/operationNameList"
+        },
         "reason": {
           "description": "Plain-language justification shown to the approver. Required.",
           "$ref": "common.schema.json#/$defs/text"
         },
         "where": {
-          "description": "Expression over input (the operation input) and env. A call is permitted only if it evaluates to true.",
+          "description": "Expression over input (the operation input, after the contract's defaults are applied) and env. A call is permitted only if it evaluates to true.",
           "$ref": "common.schema.json#/$defs/expression"
         },
         "rate": {
@@ -335,6 +340,14 @@
         }
       },
       "additionalProperties": false
+    },
+    "operationNameList": {
+      "title": "operation list",
+      "description": "A non-empty list of distinct operation and event names of a capability.",
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/name" },
+      "minItems": 1,
+      "uniqueItems": true
     },
     "codeGrant": {
       "title": "code grant request",
@@ -376,7 +389,7 @@
     },
     "storedState": {
       "title": "stored state",
-      "description": "A stored value, written by steps and by two-way bindings. Starts as initial, or null when initial is absent.",
+      "description": "A stored value, written by steps and by two-way bindings; a shared entry only by actions. Starts as initial, or null when initial is absent.",
       "type": "object",
       "required": ["type"],
       "properties": {
@@ -389,23 +402,27 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "initial": {
-          "description": "Dynamic value evaluated once, with env in scope, giving the starting value. Seed data; should be small.",
+          "description": "Dynamic value with env in scope, evaluated once when the instance is created and stored, giving the starting value. Seed data; should be small.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
         "scope": {
-          "description": "Where the value lives: session (gone when the app closes), device, user (default; follows the user across devices) or shared (one value for all users of this app instance).",
+          "description": "Where the value lives: session (one value per session), device (one value per person on each device), user (the default; one value per person, following them across devices) or shared (one value for the whole instance).",
           "enum": ["session", "device", "user", "shared"]
         },
         "sensitive": {
-          "description": "Default false. When true, the host redacts the value in audit records and does not expose it on an agent surface unless explicitly listed there.",
+          "description": "Default false. When true, the value is kept out of view: redacted in audit records and not exposed on an agent surface unless resources.include names it.",
+          "type": "boolean"
+        },
+        "internal": {
+          "description": "Default false. When true, the entry is never an agent resource and never an export.",
           "type": "boolean"
         },
         "conflict": {
-          "description": "For user and shared scope, how concurrent or offline writes resolve: lastWrite (default), merge (lists merge by element key, objects by field) or reject (a stale write fails with state.conflict).",
+          "description": "For user and shared scope, how concurrent or offline writes resolve: lastWrite (the default), merge (top-level merge; list elements are matched by key) or reject (a stale write fails with state.conflict).",
           "enum": ["lastWrite", "merge", "reject"]
         },
         "key": {
-          "description": "Names the element key field for list merges. Only meaningful with conflict merge.",
+          "description": "The field that identifies list elements when a list value is merged. Only with conflict merge.",
           "$ref": "common.schema.json#/$defs/name"
         }
       },
@@ -454,7 +471,11 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "sensitive": {
-          "description": "Default false. When true, the host redacts the value in audit records and does not expose it on an agent surface unless explicitly listed there.",
+          "description": "Whether the value is kept out of view. Without it, the entry is sensitive when it reads a sensitive entry; false states that the computed value may be shown.",
+          "type": "boolean"
+        },
+        "internal": {
+          "description": "Default false. When true, the entry is never an agent resource and never an export.",
           "type": "boolean"
         }
       },
@@ -479,7 +500,11 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "sensitive": {
-          "description": "Default false. When true, the host redacts the value in audit records and does not expose it on an agent surface unless explicitly listed there.",
+          "description": "Default false. When true, the value is kept out of view: redacted in audit records and not exposed on an agent surface unless resources.include names it.",
+          "type": "boolean"
+        },
+        "internal": {
+          "description": "Default false. When true, the entry is never an agent resource and never an export.",
           "type": "boolean"
         }
       },
@@ -505,8 +530,18 @@
           "description": "Dynamic value passed as the operation input.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
+        "when": {
+          "description": "Expression. The entry is read only while it is true; otherwise its status is idle and its value is kept.",
+          "$ref": "common.schema.json#/$defs/expression"
+        },
+        "pages": {
+          "description": "How many pages to read and join, from 1 to 50 (default 1). Above 1 the operation must declare paging.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
         "refresh": {
-          "description": "When the value is re-read.",
+          "description": "When the value is read again.",
           "$ref": "#/$defs/refresh"
         }
       },
@@ -514,15 +549,15 @@
     },
     "refresh": {
       "title": "refresh",
-      "description": "When a sourced value is re-read. Without refresh, the value is read on open and on change.",
+      "description": "When a sourced value is read again. on defaults to open and change whenever it is absent, also when every is given.",
       "type": "object",
       "properties": {
         "every": {
-          "description": "Re-read interval, as an ISO 8601 duration.",
+          "description": "Interval between reads, as an ISO 8601 duration.",
           "$ref": "common.schema.json#/$defs/isoDuration"
         },
         "on": {
-          "description": "Occasions that trigger a re-read: open, change (when a with dependency changes), or a capability event alias.event.",
+          "description": "Occasions that cause a read: open, change (when the value of with or when changes), or a capability event alias.event. Defaults to open and change.",
           "type": "array",
           "items": {
             "title": "refresh occasion",
@@ -549,16 +584,21 @@
           "$ref": "common.schema.json#/$defs/fieldMap"
         },
         "output": {
-          "description": "Type reference of the value produced by return.",
+          "description": "Type reference of the value produced by return. An action that ends without return produces null.",
           "$ref": "common.schema.json#/$defs/typeRef"
         },
         "allow": {
-          "description": "Expression guard over input, state and user. If present and not true, the invocation fails with action.forbidden.",
+          "description": "Expression guard: who may run the action. It sees input and the base roots. If present and not true, the invocation fails with action.forbidden.",
           "$ref": "common.schema.json#/$defs/expression"
         },
+        "require": {
+          "description": "What must hold for the action to be done now, checked in order after allow. The first entry whose that is not true fails the invocation with action.refused and that entry's message.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/requirement" }
+        },
         "confirm": {
-          "description": "Default false. When true, the host obtains confirmation from a person before running it when the caller is an agent.",
-          "type": "boolean"
+          "description": "true, false (the default) or { message }. Whether a person must confirm before the action runs.",
+          "$ref": "#/$defs/confirm"
         },
         "internal": {
           "description": "Default false. When true, the action is callable only from steps inside this definition.",
@@ -571,6 +611,44 @@
       },
       "additionalProperties": false
     },
+    "requirement": {
+      "title": "requirement",
+      "description": "A condition the action needs, with the message given when it does not hold.",
+      "type": "object",
+      "required": ["that", "message"],
+      "properties": {
+        "that": {
+          "description": "Expression that must be true. It sees what allow sees.",
+          "$ref": "common.schema.json#/$defs/expression"
+        },
+        "message": {
+          "description": "Dynamic value of the message carried by action.refused when that is not true, written to be shown to whoever asked. It sees what allow sees.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        }
+      },
+      "additionalProperties": false
+    },
+    "confirm": {
+      "title": "confirmation",
+      "description": "true or false, or an object with a message shown to the person asked to confirm.",
+      "oneOf": [
+        { "$ref": "common.schema.json#/$defs/booleanFlag" },
+        { "$ref": "#/$defs/confirmMessage" }
+      ]
+    },
+    "confirmMessage": {
+      "title": "confirmation with a message",
+      "description": "Confirmation is asked, and the message is shown beside the action, its input and who is asking, marked as the app's own words.",
+      "type": "object",
+      "required": ["message"],
+      "properties": {
+        "message": {
+          "description": "Dynamic value of the message, evaluated before asking with the roots allow sees.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        }
+      },
+      "additionalProperties": false
+    },
     "actionRef": {
       "title": "action reference",
       "description": "An action in this definition, or partName.actionName for an exported action of a part.",
@@ -579,9 +657,9 @@
     },
     "errorCode": {
       "title": "error code",
-      "description": "A stable error code: one or more names joined by dots, such as goal.invalid.",
+      "description": "A stable error code of the form area.problem: two or more names joined by dots, such as goal.invalid.",
       "type": "string",
-      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)*$"
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)+$"
     },
     "steps": {
       "title": "steps",
@@ -591,16 +669,18 @@
     },
     "step": {
       "title": "step",
-      "description": "One step of an action, rule or flow. The key that names the step kind (set, append, remove, patch, call, run, code, send, emit, if, each, return, fail) selects its shape.",
+      "description": "One step of an action, rule or flow. The key that names the step kind (set, append, remove, patch, let, call, run, code, refresh, send, emit, if, each, return, fail) selects its shape.",
       "type": "object",
       "oneOf": [
         { "$ref": "#/$defs/setStep" },
         { "$ref": "#/$defs/appendStep" },
         { "$ref": "#/$defs/removeStep" },
         { "$ref": "#/$defs/patchStep" },
+        { "$ref": "#/$defs/letStep" },
         { "$ref": "#/$defs/callStep" },
         { "$ref": "#/$defs/runStep" },
         { "$ref": "#/$defs/codeStep" },
+        { "$ref": "#/$defs/refreshStep" },
         { "$ref": "#/$defs/sendStep" },
         { "$ref": "#/$defs/emitStep" },
         { "$ref": "#/$defs/ifStep" },
@@ -611,7 +691,7 @@
     },
     "setStep": {
       "title": "set step",
-      "description": "Write a stored state value or a field inside one.",
+      "description": "Write a stored or view state value, or a field inside one.",
       "type": "object",
       "required": ["set", "to"],
       "properties": {
@@ -628,7 +708,7 @@
     },
     "appendStep": {
       "title": "append step",
-      "description": "Add an element to a list.",
+      "description": "Add an element to the end of a list.",
       "type": "object",
       "required": ["append", "value"],
       "properties": {
@@ -654,7 +734,7 @@
           "$ref": "common.schema.json#/$defs/writeTarget"
         },
         "where": {
-          "description": "Expression with item and index in scope; matching elements are removed.",
+          "description": "Expression with item and index (the element under test) in scope; matching elements are removed.",
           "$ref": "common.schema.json#/$defs/expression"
         }
       },
@@ -671,12 +751,42 @@
           "$ref": "common.schema.json#/$defs/writeTarget"
         },
         "where": {
-          "description": "Expression with item and index in scope selecting the elements to patch.",
+          "description": "Expression with item and index (the element under test) in scope selecting the elements to patch.",
           "$ref": "common.schema.json#/$defs/expression"
         },
         "with": {
-          "description": "Dynamic value of the object to merge.",
+          "description": "Dynamic value of the object to merge. With where, item and index are the element being patched.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
+        }
+      },
+      "additionalProperties": false
+    },
+    "letStep": {
+      "title": "let step",
+      "description": "Bind a local name to a value for the steps that follow.",
+      "type": "object",
+      "required": ["let", "to"],
+      "properties": {
+        "let": {
+          "description": "The local name to bind.",
+          "$ref": "common.schema.json#/$defs/localName"
+        },
+        "to": {
+          "description": "Dynamic value bound to the name.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        }
+      },
+      "additionalProperties": false
+    },
+    "refreshStep": {
+      "title": "refresh step",
+      "description": "Ask for a sourced entry to be read again, without waiting for the result.",
+      "type": "object",
+      "required": ["refresh"],
+      "properties": {
+        "refresh": {
+          "description": "state followed by the name of a sourced entry.",
+          "$ref": "common.schema.json#/$defs/statePath"
         }
       },
       "additionalProperties": false
@@ -695,6 +805,10 @@
           "description": "Dynamic value passed as the operation input.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
+        "once": {
+          "description": "Dynamic value giving a string of 1 to 200 code points that names the effect, so the call takes effect at most once per key. Only on write and external operations.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
         "as": {
           "description": "Local name the output is bound to for later steps.",
           "$ref": "common.schema.json#/$defs/localName"
@@ -702,6 +816,10 @@
         "onError": {
           "description": "Steps run if the call fails, with error ({ code, message }) in scope.",
           "$ref": "#/$defs/steps"
+        },
+        "orElse": {
+          "description": "Dynamic value bound to as when the call fails, evaluated after any onError steps with error in scope. A step with orElse or onError handles its own failure and the steps after it run.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },
       "additionalProperties": false
@@ -727,6 +845,10 @@
         "onError": {
           "description": "Steps run if the action fails, with error ({ code, message }) in scope.",
           "$ref": "#/$defs/steps"
+        },
+        "orElse": {
+          "description": "Dynamic value bound to as when the action fails, evaluated after any onError steps with error in scope. A step with orElse or onError handles its own failure and the steps after it run.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },
       "additionalProperties": false
@@ -752,6 +874,10 @@
         "onError": {
           "description": "Steps run if the module fails, with error ({ code, message }) in scope.",
           "$ref": "#/$defs/steps"
+        },
+        "orElse": {
+          "description": "Dynamic value bound to as when the module fails, evaluated after any onError steps with error in scope. A step with orElse or onError handles its own failure and the steps after it run.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },
       "additionalProperties": false
@@ -830,7 +956,11 @@
           "$ref": "common.schema.json#/$defs/expression"
         },
         "as": {
-          "description": "Local name of the current element. Defaults to item; index is also in scope.",
+          "description": "Local name of the current element. Without it the element is item.",
+          "$ref": "common.schema.json#/$defs/localName"
+        },
+        "indexAs": {
+          "description": "Local name of the current position. Without it the position is index.",
           "$ref": "common.schema.json#/$defs/localName"
         },
         "do": {
@@ -872,7 +1002,7 @@
     },
     "handler": {
       "title": "event handler",
-      "description": "A visual event handler: a step or an array of steps. Handler steps may also navigate.",
+      "description": "A visual event handler: a step or an array of steps. Handler steps may also navigate. A handler may hold only set, append, remove, patch, let, if, each, navigate, refresh and run steps; validation reports any other step kind (view.handlerStep).",
       "oneOf": [
         { "$ref": "#/$defs/handlerStep" },
         { "$ref": "#/$defs/handlerSteps" }
@@ -886,16 +1016,18 @@
     },
     "handlerStep": {
       "title": "handler step",
-      "description": "One step inside a visual event handler: any step kind, plus navigate. Nested steps are handler steps too.",
+      "description": "One step inside a visual event handler: any step kind, plus navigate. Nested steps are handler steps too. Which kinds a handler may hold is checked by validation (view.handlerStep).",
       "type": "object",
       "oneOf": [
         { "$ref": "#/$defs/setStep" },
         { "$ref": "#/$defs/appendStep" },
         { "$ref": "#/$defs/removeStep" },
         { "$ref": "#/$defs/patchStep" },
+        { "$ref": "#/$defs/letStep" },
         { "$ref": "#/$defs/handlerCallStep" },
         { "$ref": "#/$defs/handlerRunStep" },
         { "$ref": "#/$defs/handlerCodeStep" },
+        { "$ref": "#/$defs/refreshStep" },
         { "$ref": "#/$defs/sendStep" },
         { "$ref": "#/$defs/emitStep" },
         { "$ref": "#/$defs/handlerIfStep" },
@@ -919,6 +1051,10 @@
           "description": "Dynamic value passed as the operation input.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
+        "once": {
+          "description": "Dynamic value giving a string of 1 to 200 code points that names the effect, so the call takes effect at most once per key. Only on write and external operations.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
         "as": {
           "description": "Local name the output is bound to for later steps.",
           "$ref": "common.schema.json#/$defs/localName"
@@ -926,6 +1062,10 @@
         "onError": {
           "description": "Steps run if the call fails, with error ({ code, message }) in scope.",
           "$ref": "#/$defs/handlerSteps"
+        },
+        "orElse": {
+          "description": "Dynamic value bound to as when the call fails, evaluated after any onError steps with error in scope. A step with orElse or onError handles its own failure and the steps after it run.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },
       "additionalProperties": false
@@ -951,6 +1091,10 @@
         "onError": {
           "description": "Steps run if the action fails, with error ({ code, message }) in scope.",
           "$ref": "#/$defs/handlerSteps"
+        },
+        "orElse": {
+          "description": "Dynamic value bound to as when the action fails, evaluated after any onError steps with error in scope. A step with orElse or onError handles its own failure and the steps after it run.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },
       "additionalProperties": false
@@ -976,6 +1120,10 @@
         "onError": {
           "description": "Steps run if the module fails, with error ({ code, message }) in scope.",
           "$ref": "#/$defs/handlerSteps"
+        },
+        "orElse": {
+          "description": "Dynamic value bound to as when the module fails, evaluated after any onError steps with error in scope. A step with orElse or onError handles its own failure and the steps after it run.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },
       "additionalProperties": false
@@ -1012,7 +1160,11 @@
           "$ref": "common.schema.json#/$defs/expression"
         },
         "as": {
-          "description": "Local name of the current element. Defaults to item; index is also in scope.",
+          "description": "Local name of the current element. Without it the element is item.",
+          "$ref": "common.schema.json#/$defs/localName"
+        },
+        "indexAs": {
+          "description": "Local name of the current position. Without it the position is index.",
           "$ref": "common.schema.json#/$defs/localName"
         },
         "do": {
@@ -1029,7 +1181,7 @@
       "required": ["navigate"],
       "properties": {
         "navigate": {
-          "description": "The view name, or back to return to the previous view.",
+          "description": "The view name, or back to close the current view.",
           "$ref": "common.schema.json#/$defs/name"
         },
         "with": {
@@ -1097,7 +1249,7 @@
           "$ref": "common.schema.json#/$defs/expression"
         },
         "initial": {
-          "description": "When true, also fires at load if the expression is already true.",
+          "description": "When true, also fires when a session opens while the expression is true, in that session.",
           "type": "boolean"
         }
       },
@@ -1133,13 +1285,17 @@
     },
     "everyTrigger": {
       "title": "every trigger",
-      "description": "Fires repeatedly at an interval while the app is active.",
+      "description": "Fires repeatedly at an interval while the app is active, first one interval after the trigger starts running.",
       "type": "object",
       "required": ["every"],
       "properties": {
         "every": {
           "description": "The interval, as an ISO 8601 duration.",
           "$ref": "common.schema.json#/$defs/isoDuration"
+        },
+        "foreground": {
+          "description": "When true, states that the rule is meant to run only while a person has a surface of the app open, so no background grant is expected.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -1151,7 +1307,7 @@
       "required": ["lifecycle"],
       "properties": {
         "lifecycle": {
-          "description": "install, open or close.",
+          "description": "install (the first load of an instance), open (a session's first surface opens) or close (its last surface closes).",
           "enum": ["install", "open", "close"]
         }
       },
@@ -1381,7 +1537,7 @@
           "$ref": "common.schema.json#/$defs/uriReference"
         },
         "digest": {
-          "description": "Digest of the module content.",
+          "description": "Digest of the module's bytes.",
           "$ref": "common.schema.json#/$defs/digest"
         }
       },
@@ -1452,7 +1608,7 @@
     },
     "grantAttenuation": {
       "title": "grant attenuation",
-      "description": "A narrowing of a part's grant request: tighter where, lower rate, shorter duration, fewer scopes.",
+      "description": "A narrowing of a part's grant request: an additional where, a lower rate, a shorter duration, fewer scopes or a shorter operations list.",
       "type": "object",
       "properties": {
         "where": {
@@ -1473,6 +1629,10 @@
           "items": { "$ref": "common.schema.json#/$defs/scopeName" },
           "minItems": 1,
           "uniqueItems": true
+        },
+        "operations": {
+          "description": "A subset of the operations and events the request covers.",
+          "$ref": "#/$defs/operationNameList"
         }
       },
       "additionalProperties": false
@@ -1528,11 +1688,24 @@
           "$ref": "#/$defs/visualSurface"
         },
         "voice": {
-          "description": "Projects actions into intents. Experimental in 0.2.",
+          "description": "Projects actions into intents. Less proven than the agent and visual surfaces; its shape may change.",
           "$ref": "#/$defs/voiceSurface"
         }
       },
       "additionalProperties": false
+    },
+    "exposedName": {
+      "title": "name or part.name",
+      "description": "A name in this definition, or part.name for an action, state entry or event that a part exports.",
+      "type": "string",
+      "pattern": "^(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*)?$"
+    },
+    "exposedNameList": {
+      "title": "include list",
+      "description": "A list of distinct names, each a name in this definition or part.name for something a part exports.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/exposedName" },
+      "uniqueItems": true
     },
     "includeOrExclude": {
       "title": "include or exclude",
@@ -1540,8 +1713,8 @@
       "type": "object",
       "properties": {
         "include": {
-          "description": "Only these names are included.",
-          "$ref": "#/$defs/nameList"
+          "description": "Only these names are included. A name may be part.name for something a part exports.",
+          "$ref": "#/$defs/exposedNameList"
         },
         "exclude": {
           "description": "These names are excluded.",
@@ -1569,8 +1742,8 @@
           "type": "object",
           "properties": {
             "include": {
-              "description": "Only these actions are tools.",
-              "$ref": "#/$defs/nameList"
+              "description": "Only these actions are tools. A name may be part.action for an action a part exports.",
+              "$ref": "#/$defs/exposedNameList"
             },
             "exclude": {
               "description": "These actions are not tools.",
@@ -1591,7 +1764,7 @@
           }
         },
         "resources": {
-          "description": "Narrows which state entries are readable resources. include is the only way to expose a sensitive entry.",
+          "description": "Narrows which state entries are readable resources. include is the only way to expose a sensitive entry, and never names an internal entry.",
           "$ref": "#/$defs/includeOrExclude"
         },
         "events": {
@@ -1599,12 +1772,12 @@
           "type": "object",
           "properties": {
             "include": {
-              "description": "The app events agents may observe: names raised by emit, or flow:<name>.",
+              "description": "The app events agents may observe: names raised by emit, flow:<name>, or part.name for an event a part exports.",
               "type": "array",
               "items": {
-                "title": "app event name",
+                "title": "agent event name",
                 "type": "string",
-                "pattern": "^(?:flow:)?(?!(?:true|false|null|in)$)[a-z][a-zA-Z0-9]*$"
+                "pattern": "^(?:flow:(?!(?:true|false|null|in)$)[a-z][a-zA-Z0-9]*|(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*(?:\\.(?!(?:true|false|null|in)$)[a-z][a-zA-Z0-9]*)?)$"
               },
               "uniqueItems": true
             }
@@ -1648,12 +1821,39 @@
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
         "input": {
-          "description": "Field map of values passed on navigation, visible as view.<name>.",
+          "description": "Field map of values passed on navigation, read as view.<name>.",
           "$ref": "common.schema.json#/$defs/fieldMap"
+        },
+        "state": {
+          "description": "View state: values that belong to one visit of the view, read and written as view.<name>. Names must differ from the view's input fields.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/viewStateEntry" }
         },
         "body": {
           "description": "The root node of the view.",
           "$ref": "#/$defs/node"
+        }
+      },
+      "additionalProperties": false
+    },
+    "viewStateEntry": {
+      "title": "view state entry",
+      "description": "A value that belongs to one visit of a view. Evaluated when the view opens and gone when the view leaves the navigation stack. Never seen by actions and never a resource.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "description": "Type reference. Required.",
+          "$ref": "common.schema.json#/$defs/typeRef"
+        },
+        "initial": {
+          "description": "Dynamic value evaluated when the view opens, with the view's inputs, state, user and env in scope. Without it the entry starts as null.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
+        "description": {
+          "description": "Plain-language description.",
+          "$ref": "common.schema.json#/$defs/text"
         }
       },
       "additionalProperties": false
@@ -1688,10 +1888,10 @@
           "additionalProperties": { "$ref": "common.schema.json#/$defs/dynamicValue" }
         },
         "bind": {
-          "description": "Bindable prop name or output name to a stored state path. Two-way for a bindable prop; write-only for an output.",
+          "description": "Bindable prop name or output name to a path into a stored state entry that is not shared, or into a view state entry. The path may select a list element. Two-way for a bindable prop; write-only for an output.",
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
-          "additionalProperties": { "$ref": "common.schema.json#/$defs/statePath" }
+          "additionalProperties": { "$ref": "common.schema.json#/$defs/bindTarget" }
         },
         "on": {
           "description": "Control event name to a step or array of steps. event holds the payload.",
@@ -1719,7 +1919,7 @@
           "$ref": "#/$defs/nodeEach"
         },
         "fallback": {
-          "description": "A node used instead if the host cannot provide the control.",
+          "description": "A complete node drawn instead if the host cannot provide the control. It takes nothing from the node it replaces except its place; the outer when and each apply to whichever is drawn.",
           "$ref": "#/$defs/node"
         }
       },
@@ -1727,7 +1927,7 @@
     },
     "nodeEach": {
       "title": "node repetition",
-      "description": "Repeats the node itself once per element. as defaults to item; index is in scope; key is optional.",
+      "description": "Repeats the node itself once per element. as defaults to item and indexAs to index; key is optional.",
       "type": "object",
       "required": ["in"],
       "properties": {
@@ -1737,6 +1937,10 @@
         },
         "as": {
           "description": "Local name of the current element. Defaults to item.",
+          "$ref": "common.schema.json#/$defs/localName"
+        },
+        "indexAs": {
+          "description": "Local name of the current position. Defaults to index.",
           "$ref": "common.schema.json#/$defs/localName"
         },
         "key": {
@@ -1773,11 +1977,11 @@
     },
     "voiceSurface": {
       "title": "voice surface",
-      "description": "A voice surface. Experimental in 0.2; its shape may change.",
+      "description": "A voice surface. Less proven than the agent and visual surfaces; its shape may change.",
       "type": "object",
       "properties": {
         "greeting": {
-          "description": "Dynamic value spoken when the surface opens.",
+          "description": "Dynamic value spoken when a voice session starts.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
         "intents": {
@@ -1785,28 +1989,38 @@
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
           "additionalProperties": { "$ref": "#/$defs/voiceIntent" }
+        },
+        "announce": {
+          "description": "App event name (an emit name or flow:<name>) to a dynamic value spoken when that event is raised while a voice session is active, with event in scope.",
+          "type": "object",
+          "propertyNames": {
+            "title": "app event name",
+            "type": "string",
+            "pattern": "^(?:flow:)?(?!(?:true|false|null|in)$)[a-z][a-zA-Z0-9]*$"
+          },
+          "additionalProperties": { "$ref": "common.schema.json#/$defs/dynamicValue" }
         }
       },
       "additionalProperties": false
     },
     "voiceIntent": {
       "title": "voice intent",
-      "description": "Maps example utterances with {slot} placeholders onto an action's input.",
+      "description": "Phrases a person might say, the action they invoke, and what is said back. Without action the intent only replies.",
       "type": "object",
-      "required": ["action", "examples"],
+      "required": ["examples"],
       "properties": {
-        "action": {
-          "description": "The action the intent invokes.",
-          "$ref": "common.schema.json#/$defs/name"
-        },
         "examples": {
-          "description": "Example utterances; {slot} placeholders name action input fields.",
+          "description": "Phrases a person might say, at least one; {slot} placeholders each name an input field of the action. An intent without action has no slots.",
           "type": "array",
           "items": { "$ref": "common.schema.json#/$defs/text" },
           "minItems": 1
         },
+        "action": {
+          "description": "Optional. The action the intent invokes.",
+          "$ref": "common.schema.json#/$defs/name"
+        },
         "reply": {
-          "description": "Dynamic value spoken after the action completes.",
+          "description": "Dynamic value spoken after the action succeeds, with state as it is after the action, input, output, env and user in scope. Without action, input is {} and output is null.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },

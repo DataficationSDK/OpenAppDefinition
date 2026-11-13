@@ -11,6 +11,7 @@
       "$ref": "common.schema.json#/$defs/uriReference"
     },
     "oadCatalog": {
+      "title": "version marker",
       "description": "Spec version the catalog targets, MAJOR.MINOR. This schema validates version 0.2.",
       "$ref": "common.schema.json#/$defs/specVersion",
       "const": "0.2"
@@ -27,9 +28,13 @@
       "description": "Descriptive information about the catalog.",
       "$ref": "#/$defs/meta"
     },
+    "uses": {
+      "description": "Other catalogs this catalog uses, so that its types can refer to theirs as alias:TypeName and its requires and degradeTo entries can name their contracts as alias:contractName.",
+      "$ref": "#/$defs/uses"
+    },
     "types": {
       "description": "Optional shared type definitions, referenced from contracts by name and from definitions as alias:TypeName.",
-      "$ref": "common.schema.json#/$defs/localTypes"
+      "$ref": "common.schema.json#/$defs/types"
     },
     "contracts": {
       "description": "Contracts keyed by contract name.",
@@ -40,6 +45,20 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "uses": {
+      "title": "catalog uses",
+      "description": "References to other catalogs. The graph of catalogs using catalogs must be acyclic.",
+      "type": "object",
+      "properties": {
+        "catalogs": {
+          "description": "Maps a local alias to a catalog id and semver range, as a definition's uses.catalogs does.",
+          "type": "object",
+          "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
+          "additionalProperties": { "$ref": "common.schema.json#/$defs/versionedReference" }
+        }
+      },
+      "additionalProperties": false
+    },
     "meta": {
       "title": "catalog meta",
       "description": "Descriptive information about the catalog.",
@@ -116,7 +135,7 @@
           "$ref": "common.schema.json#/$defs/uriReference"
         },
         "digest": {
-          "description": "Digest of the module content.",
+          "description": "Digest of the module's bytes.",
           "$ref": "common.schema.json#/$defs/digest"
         }
       },
@@ -129,10 +148,8 @@
       "required": ["contract", "scopes"],
       "properties": {
         "contract": {
-          "description": "The capability contract: a contract name in this catalog, or catalogId:contractName for a contract in another catalog.",
-          "title": "required contract",
-          "type": "string",
-          "pattern": "^(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+:)?(?!(?:true|false|null|in)(?![a-zA-Z0-9]))[a-z][a-zA-Z0-9]*$"
+          "description": "The capability contract: a contract name in this catalog, or alias:contractName for a contract in a catalog this catalog uses.",
+          "$ref": "common.schema.json#/$defs/catalogContractRef"
         },
         "scopes": {
           "description": "Scopes of that contract the part needs.",
@@ -292,8 +309,8 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "degradeTo": {
-          "description": "Another contract in the same catalog to use instead.",
-          "$ref": "common.schema.json#/$defs/name"
+          "description": "Another control contract to use instead: a contract name in the same catalog, or alias:contractName for a contract in a catalog this catalog uses.",
+          "$ref": "common.schema.json#/$defs/catalogContractRef"
         }
       },
       "additionalProperties": false
@@ -313,8 +330,8 @@
           "$ref": "common.schema.json#/$defs/text"
         },
         "degradeTo": {
-          "description": "Another contract in the same catalog to use instead.",
-          "$ref": "common.schema.json#/$defs/name"
+          "description": "Another control contract to use instead: a contract name in the same catalog, or alias:contractName for a contract in a catalog this catalog uses.",
+          "$ref": "common.schema.json#/$defs/catalogContractRef"
         }
       },
       "additionalProperties": false
@@ -500,7 +517,7 @@
       "properties": {
         "type": {
           "description": "Type reference of the prop. Required.",
-          "$ref": "common.schema.json#/$defs/localTypeRef"
+          "$ref": "common.schema.json#/$defs/typeRef"
         },
         "description": {
           "description": "Plain-language description of the prop.",
@@ -546,7 +563,7 @@
         },
         "payload": {
           "description": "Field map of the event payload.",
-          "$ref": "common.schema.json#/$defs/localFieldMap"
+          "$ref": "common.schema.json#/$defs/fieldMap"
         }
       },
       "additionalProperties": false
@@ -565,7 +582,7 @@
           "description": "Variables the slot's template can read, as name to type reference.",
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
-          "additionalProperties": { "$ref": "common.schema.json#/$defs/localTypeRef" }
+          "additionalProperties": { "$ref": "common.schema.json#/$defs/typeRef" }
         },
         "required": {
           "description": "Default false. When true, a node using the control must fill the slot.",
@@ -580,14 +597,14 @@
       "type": "object",
       "properties": {
         "props": {
-          "description": "Field map of props, with the extra per-field key bindable. variant, hidden and disabled are accepted by every control without declaring them.",
+          "description": "Field map of props, with the extra per-field keys bindable and remote. variant, hidden and disabled are accepted by every control without declaring them.",
           "type": "object",
           "propertyNames": { "$ref": "common.schema.json#/$defs/name" },
           "additionalProperties": { "$ref": "#/$defs/propField" }
         },
         "outputs": {
           "description": "Field map of values the control produces and the app can only read, such as a form's validity. A node receives one by naming it in bind.",
-          "$ref": "common.schema.json#/$defs/localFieldMap"
+          "$ref": "common.schema.json#/$defs/fieldMap"
         },
         "events": {
           "description": "Event name to a description and a payload field map.",
@@ -620,11 +637,11 @@
         },
         "input": {
           "description": "Optional field map of the operation input.",
-          "$ref": "common.schema.json#/$defs/localFieldMap"
+          "$ref": "common.schema.json#/$defs/fieldMap"
         },
         "output": {
           "description": "Optional type reference of the operation output.",
-          "$ref": "common.schema.json#/$defs/localTypeRef"
+          "$ref": "common.schema.json#/$defs/typeRef"
         },
         "scope": {
           "description": "The scope a grant must include to call the operation.",
@@ -635,8 +652,33 @@
           "enum": ["read", "write", "external"]
         },
         "interactive": {
-          "description": "Default false. When true, the operation asks the person for something, such as picking a file; it needs an active surface and cannot be a state source.",
+          "description": "Default false. When true, the operation asks the acting principal's person for something, such as picking a file, on an active surface of theirs; it cannot be a state source.",
           "type": "boolean"
+        },
+        "paging": {
+          "description": "Declares that the operation returns its results in pages, and which input and output fields carry the paging.",
+          "$ref": "#/$defs/paging"
+        }
+      },
+      "additionalProperties": false
+    },
+    "paging": {
+      "title": "paging",
+      "description": "How an operation pages: cursor names an optional string input field that asks for the page after a given one, next an output field holding the cursor of the following page or null when there is none, and items the output field holding the page's list.",
+      "type": "object",
+      "required": ["cursor", "next", "items"],
+      "properties": {
+        "cursor": {
+          "description": "The input field that takes the cursor of the page to read.",
+          "$ref": "common.schema.json#/$defs/name"
+        },
+        "next": {
+          "description": "The output field that holds the cursor of the next page, or null when there is none.",
+          "$ref": "common.schema.json#/$defs/name"
+        },
+        "items": {
+          "description": "The output field that holds the page's list.",
+          "$ref": "common.schema.json#/$defs/name"
         }
       },
       "additionalProperties": false
@@ -653,7 +695,7 @@
         },
         "payload": {
           "description": "Field map of the event payload.",
-          "$ref": "common.schema.json#/$defs/localFieldMap"
+          "$ref": "common.schema.json#/$defs/fieldMap"
         },
         "scope": {
           "description": "The scope a grant must include to receive the event.",
@@ -685,8 +727,8 @@
       "type": "object",
       "properties": {
         "config": {
-          "description": "Field map of configuration a definition supplies.",
-          "$ref": "common.schema.json#/$defs/localFieldMap"
+          "description": "Field map of configuration a definition supplies. A required field may be left out of a definition for the host to supply when it binds the capability.",
+          "$ref": "common.schema.json#/$defs/fieldMap"
         },
         "operations": {
           "description": "Operations keyed by operation name.",
@@ -707,9 +749,9 @@
           "additionalProperties": { "$ref": "#/$defs/scope" }
         },
         "traits": {
-          "description": "Cross-cutting properties, from a closed set: background (permits unattended execution), offline (works without a network), multiUser (can supply identity and roles for more than one principal) and egress (config names one network origin in a field called origin, and a grant permits fetching remote content from it).",
+          "description": "Cross-cutting properties, from a closed set: background (permits unattended execution), offline (works without a network), multiUser (can supply identity and roles for more than one principal), egress (config names one network origin in a field called origin, and a grant permits fetching remote content from it) and personal (acts for one person, whose grants each person answers for themselves).",
           "type": "array",
-          "items": { "enum": ["background", "offline", "multiUser", "egress"] },
+          "items": { "enum": ["background", "offline", "multiUser", "egress", "personal"] },
           "uniqueItems": true
         }
       },

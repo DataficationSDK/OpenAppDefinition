@@ -1,0 +1,64 @@
+{
+  "oad": "0.2",
+  "id": "com.example.inspections",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Inspections",
+    "description": "Writes through paths that select list elements by a field, and list types with item counts, unique items and a pattern."
+  },
+  "types": {
+    "Check": {
+      "type": "object",
+      "required": ["key", "result", "notes"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "result": { "type": ["string", "null"] },
+        "notes": { "type": "array", "items": { "type": "string" }, "maxItems": 20 }
+      }
+    },
+    "Inspection": {
+      "type": "object",
+      "required": ["id", "checks"],
+      "properties": {
+        "id": { "type": "string" },
+        "checks": { "type": "array", "items": { "$ref": "#/types/Check" }, "minItems": 1, "maxItems": 50, "uniqueItems": true }
+      }
+    }
+  },
+  "state": {
+    "inspections": { "type": "Inspection[]", "initial": [], "scope": "shared", "description": "Every inspection" }
+  },
+  "actions": {
+    "recordResult": {
+      "description": "Record the result of one check.",
+      "input": {
+        "inspectionId": { "type": "string" },
+        "check": { "type": "string" },
+        "result": { "type": "string" }
+      },
+      "steps": [ { "set": "state.inspections[id=input.inspectionId].checks[key=input.check].result", "to": "=input.result" } ]
+    },
+    "addNote": {
+      "description": "Add a note to one check.",
+      "input": {
+        "inspectionId": { "type": "string" },
+        "check": { "type": "string" },
+        "note": { "type": "string" }
+      },
+      "steps": [ { "append": "state.inspections[id=input.inspectionId].checks[key=input.check].notes", "value": "=input.note" } ]
+    },
+    "dropCheck": {
+      "description": "Remove one check from an inspection.",
+      "input": {
+        "inspectionId": { "type": "string" },
+        "check": { "type": "string" }
+      },
+      "steps": [ { "remove": "state.inspections[ id = input.inspectionId ].checks", "where": "item.key == input.check" } ]
+    },
+    "resetResults": {
+      "description": "Clear every recorded result of an inspection.",
+      "input": { "inspectionId": { "type": "string" } },
+      "steps": [ { "patch": "state.inspections[id=input.inspectionId].checks", "where": "item.result != null", "with": { "result": null } } ]
+    }
+  }
+}

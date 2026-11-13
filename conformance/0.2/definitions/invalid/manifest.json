@@ -91,7 +91,7 @@
   },
   {
     "file": "type-schema-ref-outside-types.oad.json",
-    "violates": "$ref in a type schema must have the form #/types/Name.",
+    "violates": "$ref in a type schema has the form #/types/Name or alias:TypeName.",
     "pointer": "/types/Order/properties/total/$ref"
   },
   {
@@ -603,5 +603,220 @@
     "file": "node-each-as-root-name.oad.json",
     "violates": "The as of a node each is a local name, so index is not allowed.",
     "pointer": "/surfaces/visual/views/home/body/each/as"
+  },
+  {
+    "file": "require-entry-missing-message.oad.json",
+    "violates": "A require entry has both that and message.",
+    "pointer": "/actions/go/require/0"
+  },
+  {
+    "file": "require-that-with-leading-equals.oad.json",
+    "violates": "A require entry's that is always an expression and is written without a leading =.",
+    "pointer": "/actions/go/require/0/that"
+  },
+  {
+    "file": "require-not-a-list.oad.json",
+    "violates": "require is an array of entries.",
+    "pointer": "/actions/go/require"
+  },
+  {
+    "file": "confirm-not-boolean-or-object.oad.json",
+    "violates": "confirm is true, false or an object with a message.",
+    "pointer": "/actions/go/confirm"
+  },
+  {
+    "file": "confirm-object-without-message.oad.json",
+    "violates": "A confirm object carries a message.",
+    "pointer": "/actions/go/confirm"
+  },
+  {
+    "file": "confirm-object-unknown-field.oad.json",
+    "violates": "A confirm object has a message only.",
+    "pointer": "/actions/go/confirm/title"
+  },
+  {
+    "file": "let-step-missing-to.oad.json",
+    "violates": "A let step requires to.",
+    "pointer": "/actions/go/steps/0"
+  },
+  {
+    "file": "let-step-root-name.oad.json",
+    "violates": "A let step binds a local name, so the expression root grants is not allowed.",
+    "pointer": "/actions/go/steps/0/let"
+  },
+  {
+    "file": "call-as-output-root-name.oad.json",
+    "violates": "A local name may not be output, an expression root.",
+    "pointer": "/actions/go/steps/0/as"
+  },
+  {
+    "file": "once-on-run-step.oad.json",
+    "violates": "once is allowed only on a call step.",
+    "pointer": "/actions/go/steps/0/once"
+  },
+  {
+    "file": "or-else-on-set-step.oad.json",
+    "violates": "orElse is allowed only on call, run and code steps.",
+    "pointer": "/actions/go/steps/0/orElse"
+  },
+  {
+    "file": "or-else-on-send-step.oad.json",
+    "violates": "orElse is allowed only on call, run and code steps.",
+    "pointer": "/actions/go/steps/0/orElse"
+  },
+  {
+    "file": "refresh-step-with-selector.oad.json",
+    "violates": "The path of a refresh step is a state path without selectors.",
+    "pointer": "/actions/go/steps/0/refresh"
+  },
+  {
+    "file": "refresh-step-not-state.oad.json",
+    "violates": "The path of a refresh step starts at state.",
+    "pointer": "/actions/go/steps/0/refresh"
+  },
+  {
+    "file": "refresh-step-with-input.oad.json",
+    "violates": "A refresh step has only its path.",
+    "pointer": "/actions/go/steps/0/with"
+  },
+  {
+    "file": "each-step-index-as-root-name.oad.json",
+    "violates": "The indexAs of an each step is a local name, so index is not allowed.",
+    "pointer": "/actions/go/steps/0/indexAs"
+  },
+  {
+    "file": "index-as-on-call-step.oad.json",
+    "violates": "indexAs belongs to each steps and a node's each.",
+    "pointer": "/actions/go/steps/0/indexAs"
+  },
+  {
+    "file": "node-each-index-as-root-name.oad.json",
+    "violates": "The indexAs of a node each is a local name, so item is not allowed.",
+    "pointer": "/surfaces/visual/views/home/body/each/indexAs"
+  },
+  {
+    "file": "selector-in-changes-trigger.oad.json",
+    "violates": "The path of a changes trigger has no selectors.",
+    "pointer": "/rules/watch/when/changes"
+  },
+  {
+    "file": "selector-in-flow-collection.oad.json",
+    "violates": "A flow's collection path has no selectors.",
+    "pointer": "/flows/review/over/collection"
+  },
+  {
+    "file": "bind-target-not-state-or-view.oad.json",
+    "violates": "A binding targets state or view state.",
+    "pointer": "/surfaces/visual/views/home/body/bind/value"
+  },
+  {
+    "file": "source-pages-above-fifty.oad.json",
+    "violates": "source.pages is an integer from 1 to 50.",
+    "pointer": "/state/tickets/source/pages"
+  },
+  {
+    "file": "source-pages-not-integer.oad.json",
+    "violates": "source.pages is an integer.",
+    "pointer": "/state/tickets/source/pages"
+  },
+  {
+    "file": "source-when-with-leading-equals.oad.json",
+    "violates": "source.when is always an expression and is written without a leading =.",
+    "pointer": "/state/tickets/source/when"
+  },
+  {
+    "file": "source-refresh-when.oad.json",
+    "violates": "when belongs to the source, not to its refresh.",
+    "pointer": "/state/tickets/source/refresh/when"
+  },
+  {
+    "file": "state-internal-not-boolean.oad.json",
+    "violates": "internal is a boolean.",
+    "pointer": "/state/n/internal"
+  },
+  {
+    "file": "view-state-missing-type.oad.json",
+    "violates": "A view state entry requires type.",
+    "pointer": "/surfaces/visual/views/home/state/draft"
+  },
+  {
+    "file": "view-state-with-scope.oad.json",
+    "violates": "A view state entry has type, initial and description only.",
+    "pointer": "/surfaces/visual/views/home/state/draft/scope"
+  },
+  {
+    "file": "view-state-reserved-name.oad.json",
+    "violates": "View state entries are named by names, so null is not allowed.",
+    "pointer": "/surfaces/visual/views/home/state/null"
+  },
+  {
+    "file": "grant-operations-empty.oad.json",
+    "violates": "A grant request's operations, when present, is a non-empty list.",
+    "pointer": "/grants/readThings/operations"
+  },
+  {
+    "file": "code-grant-with-operations.oad.json",
+    "violates": "A code grant request may set only reason, rate, duration and required.",
+    "pointer": "/grants/scoring/operations"
+  },
+  {
+    "file": "part-grant-operations-not-list.oad.json",
+    "violates": "A part grant adjustment's operations is a list of names.",
+    "pointer": "/parts/budget/grants/readSavings/operations"
+  },
+  {
+    "file": "every-foreground-not-boolean.oad.json",
+    "violates": "foreground is a boolean.",
+    "pointer": "/rules/tick/when/foreground"
+  },
+  {
+    "file": "foreground-on-becomes-trigger.oad.json",
+    "violates": "foreground belongs to every triggers.",
+    "pointer": "/rules/watch/when/foreground"
+  },
+  {
+    "file": "voice-announce-key-not-event.oad.json",
+    "violates": "announce keys are app event names or flow:<name>.",
+    "pointer": "/surfaces/voice/announce/action:save"
+  },
+  {
+    "file": "voice-announce-on-intent.oad.json",
+    "violates": "announce belongs to the voice surface, not to an intent.",
+    "pointer": "/surfaces/voice/intents/save/announce"
+  },
+  {
+    "file": "voice-intent-action-not-name.oad.json",
+    "violates": "An intent's action names an action.",
+    "pointer": "/surfaces/voice/intents/save/action"
+  },
+  {
+    "file": "agent-include-too-deep.oad.json",
+    "violates": "An agent include list names a name or part.name.",
+    "pointer": "/surfaces/agent/tools/include/0"
+  },
+  {
+    "file": "agent-exclude-part-name.oad.json",
+    "violates": "Exclude lists name this definition's own entries, never part.name.",
+    "pointer": "/surfaces/agent/resources/exclude/0"
+  },
+  {
+    "file": "agent-event-flow-of-part.oad.json",
+    "violates": "An agent event is an emitted name, flow:<name> or part.name.",
+    "pointer": "/surfaces/agent/events/include/0"
+  },
+  {
+    "file": "type-unique-items-not-boolean.oad.json",
+    "violates": "uniqueItems is a boolean.",
+    "pointer": "/types/Tags/uniqueItems"
+  },
+  {
+    "file": "type-max-items-not-integer.oad.json",
+    "violates": "maxItems is a non-negative integer.",
+    "pointer": "/types/Tags/maxItems"
+  },
+  {
+    "file": "fail-step-code-without-dot.oad.json",
+    "violates": "A fail code has the form area.problem, with at least one dot.",
+    "pointer": "/actions/go/steps/0/fail"
   }
 ]

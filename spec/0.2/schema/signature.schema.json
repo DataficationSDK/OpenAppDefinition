@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://openappdefinition.org/schema/0.2/signature.schema.json",
   "title": "OAD 0.2 signature sidecar",
-  "description": "A signature sidecar (<name>.sig.json) beside a definition, catalog or design system: detached signatures over the document's digest.",
+  "description": "A signature sidecar beside a definition, catalog or design system, named after the document's file name with its final .json replaced by .sig.json (com.example.brand.oaddesign.json is signed by com.example.brand.oaddesign.sig.json): detached signatures over the document's digest.",
   "type": "object",
   "required": ["oadSignature", "digest", "signatures"],
   "properties": {
@@ -11,6 +11,7 @@
       "$ref": "common.schema.json#/$defs/uriReference"
     },
     "oadSignature": {
+      "title": "version marker",
       "description": "Spec version the sidecar targets, MAJOR.MINOR. This schema validates version 0.2.",
       "$ref": "common.schema.json#/$defs/specVersion",
       "const": "0.2"

@@ -1,0 +1,59 @@
+{
+  "oad": "0.2",
+  "id": "com.example.trip-fund",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip fund",
+    "description": "Grant requests narrowed to operations, a part's requests narrowed by the parent, and an agent surface that names what the part exports."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
+      "finance": { "id": "com.example.finance", "version": "^1.0.0" }
+    },
+    "definitions": {
+      "budgetApp": { "id": "com.example.budget", "version": "^1.2.0" }
+    }
+  },
+  "capabilities": {
+    "bank": { "contract": "finance:accounts", "description": "Your bank, shared with the budget part." }
+  },
+  "grants": {
+    "readBalance": {
+      "capability": "bank",
+      "scopes": ["balance.read"],
+      "operations": ["getBalance"],
+      "reason": "Show the balance the trip is paid from."
+    }
+  },
+  "state": {
+    "balance": { "type": "number", "sensitive": true, "source": { "call": "bank.getBalance" }, "description": "Current balance" }
+  },
+  "actions": {
+    "topUp": {
+      "description": "Put money toward the trip.",
+      "input": { "amount": { "type": "number", "description": "Amount saved" } },
+      "steps": [
+        { "run": "budget.logDeposit", "with": { "amount": "=input.amount" } },
+        { "emit": "toppedUp", "with": { "amount": "=input.amount" } }
+      ]
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "capabilities": { "bank": "bank" },
+      "grants": {
+        "readSavings": { "operations": ["listTransactions"] },
+        "sendReminders": { "operations": ["send"], "rate": { "count": 1, "per": "P1D" } }
+      }
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "tools": { "include": ["topUp", "budget.logDeposit"] },
+      "resources": { "include": ["balance", "budget.remaining"] },
+      "events": { "include": ["toppedUp", "budget.goalReached"] }
+    }
+  }
+}

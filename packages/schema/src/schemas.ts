@@ -9,6 +9,18 @@ export type DocumentKind = 'definition' | 'catalog' | 'design' | 'history' | 'si
 
 export const documentKinds: readonly DocumentKind[] = ['definition', 'catalog', 'design', 'history', 'signature'];
 
+/** The specification version these schemas describe, and the only one this package reads. */
+export const specVersion = '0.2';
+
+/** The top-level key that holds the version marker of each document kind. */
+export const versionMarkers: Readonly<Record<DocumentKind, string>> = {
+  definition: 'oad',
+  catalog: 'oadCatalog',
+  design: 'oadDesign',
+  history: 'oadHistory',
+  signature: 'oadSignature',
+};
+
 /** A JSON Schema object as loaded from disk. */
 export type SchemaNode = { [key: string]: unknown };
 

@@ -1,0 +1,71 @@
+{
+  "oad": "0.2",
+  "id": "com.example.voice-replies",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Spoken savings",
+    "description": "A voice surface with a greeting, an intent that runs an action and replies with its output, an intent that only replies, and announcements of app events."
+  },
+  "state": {
+    "goal": { "type": "number", "initial": 5000, "description": "Savings target" },
+    "saved": { "type": "number", "initial": 0, "description": "Saved so far" },
+    "remaining": { "type": "number", "derive": "state.goal - state.saved", "description": "Left to save" }
+  },
+  "actions": {
+    "logDeposit": {
+      "description": "Record money put into savings.",
+      "input": { "amount": { "type": "number", "description": "Amount saved" } },
+      "output": "number",
+      "require": [ { "that": "input.amount > 0", "message": "Say an amount above zero." } ],
+      "steps": [
+        { "set": "state.saved", "to": "=state.saved + input.amount" },
+        { "return": "=state.saved" }
+      ]
+    },
+    "finishPlan": {
+      "description": "Mark the savings plan as finished.",
+      "steps": [ { "send": "finish", "to": "plan" } ]
+    }
+  },
+  "rules": {
+    "goalReached": {
+      "description": "When savings reach the goal, raise goalReached.",
+      "when": { "becomes": "state.goal > 0 && state.saved >= state.goal" },
+      "do": [ { "emit": "goalReached", "with": { "saved": "=state.saved" } } ]
+    }
+  },
+  "flows": {
+    "plan": {
+      "description": "The savings plan runs until it is finished.",
+      "initial": "saving",
+      "states": {
+        "saving": { "on": { "finish": { "to": "finished" } } },
+        "finished": { "final": true }
+      }
+    }
+  },
+  "surfaces": {
+    "voice": {
+      "greeting": "=`You have saved ${state.saved} of ${state.goal}.`",
+      "intents": {
+        "logDeposit": {
+          "action": "logDeposit",
+          "examples": ["I saved {amount} dollars", "add {amount} to savings"],
+          "reply": "=`Added ${input.amount}. ${output} saved in all.`"
+        },
+        "howFar": {
+          "examples": ["how much is left", "how am I doing"],
+          "reply": "=`${state.remaining} to go.`"
+        },
+        "finish": {
+          "action": "finishPlan",
+          "examples": ["I am done saving"]
+        }
+      },
+      "announce": {
+        "goalReached": "Goal reached. Well done.",
+        "flow:plan": "=`The plan is now ${event.to}.`"
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "oad": "0.2",
+  "id": "com.example.connection-watch",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Connection watch",
+    "description": "An every trigger meant to run only while a surface is open, and a becomes trigger that also fires when a session opens while it already holds."
+  },
+  "state": {
+    "ticks": { "type": "integer", "initial": 0, "scope": "session", "description": "Minutes the app has been open" },
+    "lastOnline": { "type": "datetime?", "scope": "device", "description": "When the device was last seen online" }
+  },
+  "rules": {
+    "countMinutes": {
+      "description": "Count the minutes while the app is open.",
+      "when": { "every": "PT1M", "foreground": true },
+      "do": [ { "set": "state.ticks", "to": "=state.ticks + 1" } ]
+    },
+    "noteOnline": {
+      "description": "Note when the device is online, also when it already is as a session opens.",
+      "when": { "becomes": "env.online", "initial": true },
+      "do": [ { "set": "state.lastOnline", "to": "=env.now" } ]
+    }
+  }
+}

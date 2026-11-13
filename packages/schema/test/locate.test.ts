@@ -103,6 +103,72 @@ test('locate walks visual nodes, handlers, slots, fallbacks and parts', () => {
   assert.equal(typed.has('/types/Statement/properties/settlement/oneOf/0/$ref'), false);
 });
 
+test('locate finds the expressions, paths and dynamic values of requirements, confirmation and the newer steps', () => {
+  const actions = byPointer(locate('definition', fixture('definitions/valid/actions-require-confirm.oad.json')));
+  assert.equal(actions.get('/actions/setGoal/require/0/that')?.kind, 'expression');
+  assert.equal(actions.get('/actions/setGoal/require/0/that')?.value, 'input.amount > 0');
+  assert.equal(actions.get('/actions/setGoal/require/1/message')?.kind, 'dynamic');
+  assert.equal(actions.get('/actions/startOver/confirm/message')?.kind, 'dynamic');
+  assert.equal(actions.has('/actions/setGoal/confirm'), false);
+  assert.equal(actions.has('/actions/clearGoal/confirm'), false);
+
+  const steps = byPointer(locate('definition', fixture('definitions/valid/step-failure-handling.oad.json')));
+  const report = '/actions/fileReport/steps';
+  assert.equal(steps.get(`${report}/0/to`)?.value, '=uuid()');
+  assert.equal(steps.get(`${report}/0/to`)?.kind, 'dynamic');
+  assert.equal(steps.has(`${report}/0/let`), false);
+  assert.equal(steps.get(`${report}/1/orElse`)?.kind, 'dynamic');
+  assert.equal(steps.get(`${report}/3/each`)?.kind, 'expression');
+  assert.equal(steps.has(`${report}/3/indexAs`), false);
+  assert.equal(steps.get(`${report}/3/do/0/orElse`)?.value, '=position');
+  assert.equal(steps.get(`${report}/4/once`)?.kind, 'dynamic');
+  assert.equal(steps.get(`${report}/4/orElse`)?.value, null);
+  assert.equal(steps.get(`${report}/5/refresh`)?.kind, 'path');
+  assert.equal(steps.get(`${report}/5/refresh`)?.value, 'state.balance');
+
+  const sources = byPointer(locate('definition', fixture('definitions/valid/sources.oad.json')));
+  assert.equal(sources.get('/state/openTickets/source/when')?.kind, 'expression');
+  assert.equal(sources.get('/state/openTickets/source/with')?.kind, 'dynamic');
+  assert.equal(sources.has('/state/openTickets/source/pages'), false);
+
+  const paths = byPointer(locate('definition', fixture('definitions/valid/selector-paths.oad.json')));
+  assert.deepEqual(paths.get('/actions/recordResult/steps/0/set'), {
+    pointer: '/actions/recordResult/steps/0/set',
+    kind: 'path',
+    value: 'state.inspections[id=input.inspectionId].checks[key=input.check].result',
+  });
+  assert.equal(paths.get('/actions/dropCheck/steps/0/remove')?.kind, 'path');
+  assert.equal(paths.get('/actions/resetResults/steps/0/where')?.kind, 'expression');
+});
+
+test('locate walks view state, bindings with selectors, handler steps and the voice surface', () => {
+  const view = byPointer(locate('definition', fixture('definitions/valid/view-state.oad.json')));
+  const home = '/surfaces/visual/views/home';
+  assert.equal(view.get(`${home}/state/draftTitle/initial`)?.kind, 'dynamic');
+  assert.equal(view.has(`${home}/state/lastAnswer`), false);
+  assert.equal(view.get(`${home}/body/children/0/bind/value`)?.value, 'view.draftTitle');
+  assert.equal(view.get(`${home}/body/children/0/bind/value`)?.kind, 'path');
+  const row = `${home}/body/children/1`;
+  assert.equal(view.get(`${row}/each/in`)?.kind, 'expression');
+  assert.equal(view.has(`${row}/each/indexAs`), false);
+  assert.equal(view.get(`${row}/children/0/bind/value`)?.value, 'state.answers[id=answer.id].note');
+  assert.equal(view.get(`${row}/children/1/on/press/0/set`)?.kind, 'path');
+  assert.equal(view.get(`${row}/children/1/on/press/1/set`)?.value, 'view.lastAnswer');
+  const submit = `${home}/body/children/2/on/press`;
+  assert.equal(view.get(`${submit}/0/to`)?.value, '=view.draftTitle');
+  assert.equal(view.get(`${submit}/3/refresh`)?.kind, 'path');
+  assert.equal(view.get(`${submit}/4/with`)?.kind, 'dynamic');
+  assert.equal(view.get(`${home}/body/children/3/fallback/props/value`)?.kind, 'dynamic');
+
+  const voice = byPointer(locate('definition', fixture('definitions/valid/voice-replies.oad.json')));
+  assert.equal(voice.get('/surfaces/voice/greeting')?.kind, 'dynamic');
+  assert.equal(voice.get('/surfaces/voice/intents/howFar/reply')?.kind, 'dynamic');
+  assert.equal(voice.get('/surfaces/voice/announce/goalReached')?.value, 'Goal reached. Well done.');
+  assert.equal(voice.get('/surfaces/voice/announce/flow:plan')?.kind, 'dynamic');
+  assert.equal(voice.has('/surfaces/voice/intents/howFar/examples/0'), false);
+  assert.equal(voice.get('/actions/logDeposit/require/0/that')?.kind, 'expression');
+});
+
 test('locate reports nothing for documents without expressions', () => {
   assert.deepEqual(locate('catalog', fixture('catalogs/valid/mixed.oadcatalog.json')), []);
   assert.deepEqual(locate('definition', fixture('definitions/valid/minimal.oad.json')), []);

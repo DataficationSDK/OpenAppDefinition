@@ -14,7 +14,7 @@
         "operations": {
           "read": {
             "description": "Read it.",
-            "output": "finance:Transaction",
+            "output": "string",
             "scope": "things.read",
             "effect": "read"
           }
@@ -25,7 +25,15 @@
             "sensitivity": "low"
           }
         }
-      }
+      },
+      "requires": [
+        {
+          "contract": "org.openappdefinition.core:http",
+          "scopes": [
+            "http.read"
+          ]
+        }
+      ]
     }
   }
 }
