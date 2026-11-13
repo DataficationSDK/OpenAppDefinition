@@ -18,6 +18,8 @@ export interface TimerSpec {
   /** Fire once at a datetime. */
   at?: string;
   gated: boolean;
+  /** For a gated timer, when it counts as active instead of the app's activity. */
+  active?: () => boolean;
   fire(): void;
 }
 
@@ -68,7 +70,7 @@ export class Timers {
   resync(): void {
     const active = this.isActive();
     for (const e of this.entries.values()) {
-      if (e.spec.gated && !active) {
+      if (e.spec.gated && !this.activeFor(e, active)) {
         if (e.scheduled) {
           this.clock.clearTimer(e.handle);
           e.scheduled = false;
@@ -79,9 +81,20 @@ export class Timers {
     }
   }
 
+  private activeFor(e: Entry, appActive?: boolean): boolean {
+    if (e.spec.active !== undefined) {
+      try {
+        return e.spec.active() === true;
+      } catch {
+        return false;
+      }
+    }
+    return appActive ?? this.isActive();
+  }
+
   private schedule(e: Entry): void {
     if (this.disposed) return;
-    if (e.spec.gated && !this.isActive()) return;
+    if (e.spec.gated && !this.activeFor(e)) return;
     const now = this.clock.now();
     let delay: number;
     if (e.spec.every !== undefined) {
@@ -98,7 +111,7 @@ export class Timers {
   private fired(e: Entry): void {
     e.scheduled = false;
     if (this.disposed || this.entries.get(e.spec.id) !== e) return;
-    if (e.spec.gated && !this.isActive()) return;
+    if (e.spec.gated && !this.activeFor(e)) return;
     if (e.spec.every === undefined) this.entries.delete(e.spec.id);
     else this.schedule(e);
     try {

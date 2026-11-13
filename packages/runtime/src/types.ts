@@ -35,7 +35,25 @@ export interface CapabilityProvider {
   version: string;
   /** Pricing shown to approvers, as a contract's `distribution.pricing`. */
   pricing?: { model: 'free' | 'paid' | 'metered'; terms?: string };
-  connect(config: unknown, ctx: { app: AppRef; alias: string }): ProviderInstance | Promise<ProviderInstance>;
+  /**
+   * Connects the provider for one capability of one app. `alias` is the
+   * capability's alias in the definition that declares it and `part` the
+   * path of part names from the root to that definition (`[]` for the root
+   * app), so a provider serving several parts can tell them apart.
+   */
+  connect(config: unknown, ctx: ConnectContext): ProviderInstance | Promise<ProviderInstance>;
+}
+
+/** What a provider learns when it is connected for a capability. */
+export interface ConnectContext {
+  app: AppRef;
+  alias: string;
+  /**
+   * Part names from the root app to the definition that declares the
+   * capability; `[]` for the root. This runtime always sets it; it is
+   * optional so that code connecting a provider directly need not.
+   */
+  part?: string[];
 }
 
 export interface ApprovalScope {
@@ -66,7 +84,26 @@ export interface ApprovalRequest {
  * with no decision counts as declined.
  */
 export interface Approver {
-  decide(requests: ApprovalRequest[], ctx: { app: AppRef; principal: Principal }): Promise<Record<string, Decision>>;
+  decide(requests: ApprovalRequest[], ctx: ApprovalContext): Promise<Record<string, Decision>>;
+}
+
+/** Who is loading which app, passed to an approver with the requests. */
+export interface ApprovalContext {
+  app: AppRef;
+  principal: Principal;
+  /**
+   * What the root definition calls itself, from its `meta`. This runtime
+   * always sets it; it is optional so that code calling an approver
+   * directly need not.
+   */
+  meta?: { name: string; description: string };
+}
+
+/** The app whose view is loading a value, passed to `HostConfig.isHostReference`. */
+export interface HostReferenceContext {
+  app: AppRef;
+  /** Part path of the definition whose view holds the value; `[]` for the root. */
+  part: string[];
 }
 
 /** Runs sandboxed code modules. Structurally compatible with the sandbox package's runner. */
@@ -112,12 +149,21 @@ export interface HostConfig {
   /** Most steps one outermost unit may execute. Default 100000. */
   maxSteps?: number;
   /**
+   * Longest wait for an answer to a confirmation asked while other work runs
+   * (an action marked `confirm` reached through a `run` step), and for one
+   * asked before an invocation starts, in ms. A missing answer counts as a
+   * refusal. Default 120000.
+   */
+  confirmTimeoutMs?: number;
+  /**
    * Whether a value of a `remote` prop that is not an http or https URL is a
    * reference this host issued (a file reference's `uri`, a bundled asset
-   * name). Loading such a value is not egress. Default: nothing is, so every
-   * such value is refused.
+   * name) to the app named in `ctx`. A reference is good only for the app
+   * instance it was issued to, so a host should answer for that instance.
+   * Loading such a value is not egress. Implementations that take only the
+   * value keep working. Default: nothing is, so every such value is refused.
    */
-  isHostReference?: (value: string) => boolean;
+  isHostReference?: (value: string, ctx: HostReferenceContext) => boolean;
 }
 
 export interface LoadOptions {
@@ -149,10 +195,23 @@ export type LoadResult =
 
 export type ActionResult = { ok: true; output?: unknown; record: string } | { ok: false; error: AppError; record: string };
 
+/**
+ * What a `confirm` callback is shown. `input` is the action's input as an
+ * audit record would hold it: fields that flow into sensitive state, or the
+ * whole input when the work asking has read sensitive values, are
+ * `[redacted]`. `principal` is who is invoking.
+ */
+export interface ConfirmPrompt {
+  action: string;
+  description: string;
+  input: unknown;
+  principal: Principal;
+}
+
 export interface InvokeContext {
   principal: Principal;
   surface: Surface | null;
-  confirm?: (prompt: { action: string; description: string; input: unknown }) => Promise<boolean>;
+  confirm?: (prompt: ConfirmPrompt) => Promise<boolean>;
 }
 
 export interface EvalScope {
@@ -160,7 +219,12 @@ export interface EvalScope {
   view?: Record<string, unknown>;
   event?: unknown;
   principal?: Principal;
+  /** The surface evaluating, seen as `env.surface`. Default `null`. */
+  surface?: Surface | null;
 }
+
+/** The result of `App.tryEvaluate`. */
+export type EvalResult = { ok: true; value: unknown } | { ok: false; error: AppError };
 
 /** Data a renderer supplies when it runs a handler: never steps. */
 export interface DispatchContext extends InvokeContext {
@@ -196,7 +260,10 @@ export interface App {
   onEvent(listener: (event: { name: string; payload: unknown }) => void): () => void;
   invoke(action: string, input: unknown, ctx: InvokeContext): Promise<ActionResult>;
   read(resource: string, ctx: { principal: Principal }): { ok: true; value: unknown } | { ok: false; error: AppError };
+  /** Evaluates a dynamic value against committed state. A failure yields `null` and a diagnostic. */
   evaluate(value: unknown, scope?: EvalScope): unknown;
+  /** As `evaluate`, telling a failure apart from a value that is `null`. */
+  tryEvaluate(value: unknown, scope?: EvalScope): EvalResult;
   test(expression: string, scope?: EvalScope): boolean;
   /**
    * Runs a visual handler of this app's definition, named by the JSON Pointer

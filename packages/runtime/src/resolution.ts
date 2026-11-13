@@ -6,7 +6,7 @@
  * the kernel. Anything required that cannot be satisfied fails the load
  * with `resolution.failed` and leaves nothing running.
  */
-import { capabilityContract, catalogTypeContext, check, controlContract, originOf, satisfies } from '@openappdefinition/core';
+import { capabilityContract, catalogTypeContext, check, controlContract, joinPointer, originOf, satisfies } from '@openappdefinition/core';
 import type { CapabilityGrant, CodeModule, Definition, Diagnostic, Grant, Linked, Part, ScopeDeclaration } from '@openappdefinition/core';
 import { GrantError, attenuateRequest } from '@openappdefinition/grants';
 import type { AppRef, AuditLog, Decision, GrantRequest, GrantStore, IssuedGrant, Principal } from '@openappdefinition/grants';
@@ -21,7 +21,7 @@ import type { Binding } from './node.ts';
 import type { RandomSource } from './random.ts';
 import { evalValue } from './scope.ts';
 import type { StateStorage } from './storage.ts';
-import type { ApprovalRequest, CapabilityProvider, HostConfig, LoadOptions, LoadResult, ReportItem, Surface } from './types.ts';
+import type { ApprovalRequest, CapabilityProvider, HostConfig, LoadOptions, LoadResult, ReportItem, ResolutionReport, Surface } from './types.ts';
 import { entries, isObject, messageOf, own } from './util.ts';
 import { AppImpl } from './app.ts';
 import { normalizePrincipal } from './principal.ts';
@@ -62,38 +62,58 @@ function itemName(node: AppNode, name: string): string {
   return [...node.path, name].join('.');
 }
 
-/** Walks the visual views of the root and reports every control node. */
+/** The fully qualified name (`catalogId:contract`) of a control reference, when it resolves. */
+function qualified(linked: Linked, ref: unknown): string | undefined {
+  if (typeof ref !== 'string') return undefined;
+  const match = controlContract(linked, ref);
+  return match === undefined ? undefined : `${match.catalog.id}:${match.name}`;
+}
+
+/**
+ * Walks the visual views of one definition and reports every control node,
+ * with pointers into that definition. Each item's `detail.use` says what a
+ * renderer draws for the node (core.md section 14): `control` (as requested,
+ * possibly with reduced fidelity), `fallback` (the node's fallback),
+ * `degradeTo` (the contract's declared replacement) or `placeholder`.
+ * `detail.contract` is the fully qualified name of the contract drawn, when
+ * one is.
+ */
 function reportControls(node: AppNode, config: HostConfig, items: ReportItem[]): void {
   const visual = node.model.definition.surfaces?.visual;
   if (!isObject(visual)) return;
   const can = config.controls;
+  const linked = node.model.linked;
   const walk = (n: unknown, pointer: string, depth: number): void => {
     if (!isObject(n) || depth > 200) return;
     if (typeof n['control'] === 'string') {
       const ref = n['control'];
-      const match = controlContract(node.model.linked, ref);
+      const match = controlContract(linked, ref);
       const catalogId = match?.catalog.id ?? '';
+      const own_ = match === undefined ? undefined : `${catalogId}:${match.name}`;
       const answer = can === undefined ? 'full' : safeAnswer(() => can(catalogId, match?.name ?? ''));
       const support = match?.contract.surfaces?.visual;
+      const withContract = (use: string, contract: string | undefined, extra: Record<string, unknown> = {}): Record<string, unknown> =>
+        contract === undefined ? { ...extra, use } : { ...extra, use, contract };
       let item: ReportItem;
       if (answer === 'full' && support?.support !== 'degraded' && support?.support !== 'none') {
-        item = { kind: 'control', name: ref, pointer, status: 'satisfied' };
+        item = { kind: 'control', name: ref, pointer, status: 'satisfied', detail: withContract('control', own_) };
       } else if (answer === 'full' || answer === 'degraded') {
-        item = { kind: 'control', name: ref, pointer, status: 'degraded', note: support?.note ?? 'the host draws it with reduced fidelity' };
+        item = { kind: 'control', name: ref, pointer, status: 'degraded', note: support?.note ?? 'the host draws it with reduced fidelity', detail: withContract('control', own_) };
       } else if (isObject(n['fallback'])) {
-        item = { kind: 'control', name: ref, pointer, status: 'degraded', note: 'the host cannot draw it; its fallback node is shown instead' };
+        item = { kind: 'control', name: ref, pointer, status: 'degraded', note: 'the host cannot draw it; its fallback node is shown instead', detail: withContract('fallback', qualified(linked, n['fallback']['control'])) };
       } else if (support?.degradeTo !== undefined && (can === undefined || safeAnswer(() => can(catalogId, support.degradeTo!)) !== 'none')) {
-        item = { kind: 'control', name: ref, pointer, status: 'degraded', note: `the host cannot draw it; it degrades to ${support.degradeTo}`, detail: { degradeTo: support.degradeTo } };
+        const to = support.degradeTo;
+        item = { kind: 'control', name: ref, pointer, status: 'degraded', note: `the host cannot draw it; it degrades to ${to}`, detail: withContract('degradeTo', catalogId === '' ? undefined : `${catalogId}:${to}`, { degradeTo: to }) };
       } else {
-        item = { kind: 'control', name: ref, pointer, status: 'missing', note: 'the host cannot draw it; a placeholder showing its accessible label is shown instead' };
+        item = { kind: 'control', name: ref, pointer, status: 'missing', note: 'the host cannot draw it; a placeholder showing its accessible label is shown instead', detail: { use: 'placeholder' } };
       }
       items.push(item);
       if (Array.isArray(n['children'])) n['children'].forEach((c, i) => walk(c, `${pointer}/children/${i}`, depth + 1));
-      for (const [slot, t] of entries(n['slots'])) walk(t, `${pointer}/slots/${slot}`, depth + 1);
+      for (const [slot, t] of entries(n['slots'])) walk(t, joinPointer(`${pointer}/slots`, slot), depth + 1);
       walk(n['fallback'], `${pointer}/fallback`, depth + 1);
     }
   };
-  for (const [view, v] of entries(visual.views)) walk(own(v, 'body'), `/surfaces/visual/views/${view}/body`, 0);
+  for (const [view, v] of entries(visual.views)) walk(own(v, 'body'), joinPointer('/surfaces/visual/views', view, 'body'), 0);
 }
 
 function safeAnswer(f: () => unknown): 'full' | 'degraded' | 'none' {
@@ -157,7 +177,7 @@ async function bindNode(h: HostServices, app: AppRef, node: AppNode, items: Repo
         const cfg = validateFields(catalogTypeContext(match.catalog), match.contract.interface.config, cfgValue);
         if (!cfg.ok) throw new Error(`its config does not match the contract: ${cfg.message}`);
         const provider = chosen;
-        const instance = await withTimeout(h.clock, h.config.callTimeoutMs ?? 30_000, Promise.resolve().then(() => provider.connect(cfg.value, { app, alias })), () => new Error('the provider did not connect in time'));
+        const instance = await withTimeout(h.clock, h.config.callTimeoutMs ?? 30_000, Promise.resolve().then(() => provider.connect(cfg.value, { app: { ...app }, alias, part: [...node.path] })), () => new Error('the provider did not connect in time'));
         if (!isObject(instance) || typeof (instance as { call?: unknown }).call !== 'function') throw new Error('the provider returned no usable instance');
         b.provider = provider;
         b.instance = instance;
@@ -332,7 +352,19 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     if (def.surfaces?.[s] === undefined) continue;
     items.push({ kind: 'surface', name: s, pointer: `/surfaces/${s}`, status: served.includes(s) ? 'satisfied' : 'missing', ...(served.includes(s) ? {} : { note: 'this host does not serve it; the kernel is unaffected' }) });
   }
-  if (served.includes('visual')) reportControls(root, h.config, items);
+  // Each app reports the controls of its own views, with pointers into its own definition.
+  const controlsAt = items.length;
+  const partControls = new Map<AppNode, ReportItem[]>();
+  if (served.includes('visual')) {
+    reportControls(root, h.config, items);
+    for (const n of root.all()) {
+      if (n === root) continue;
+      const list: ReportItem[] = [];
+      reportControls(n, h.config, list);
+      partControls.set(n, list);
+    }
+  }
+  const rootControls = items.length - controlsAt;
 
   const connected: Binding[] = [];
   const disposeConnected = (): void => {
@@ -355,7 +387,8 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
   // Access: the loading principal gets full access unless the instance already belongs to someone else.
   let hasAccess = false;
   try {
-    hasAccess = h.grants.list({ kind: 'access', app, holder: principal.id, valid: true }).some((g) => g.holder.kind === principal.kind);
+    const held = h.grants.effectiveAccess(app, principal);
+    hasAccess = held.actions === '*' || held.actions.length > 0 || held.resources === '*' || held.resources.length > 0;
     if (!hasAccess && principal.kind === 'person') {
       const g = h.grants.grantAccess(app, principal, { actions: '*', resources: '*' }, principal, loadRecord === '' ? {} : { cause: loadRecord });
       items.push({ kind: 'grant', name: 'access', status: 'satisfied', note: 'full access to this app instance', detail: { grant: g.id } });
@@ -380,7 +413,8 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     if (h.config.approver === undefined) approverNote = 'no approver is configured';
     else {
       try {
-        const d = await h.config.approver.decide(approval, { app, principal });
+        const meta = { name: String(def.meta?.name ?? ''), description: String(def.meta?.description ?? '') };
+        const d = await h.config.approver.decide(approval, { app: { ...app }, principal, meta });
         decisions = isObject(d) ? (d as Record<string, Decision>) : {};
       } catch (e) {
         approverNote = `the approver failed: ${messageOf(e)}`;
@@ -451,12 +485,17 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     timeoutMs: h.config.callTimeoutMs ?? 30_000,
     minIntervalMs: h.config.minIntervalMs ?? 16,
     maxSteps: h.config.maxSteps ?? 100_000,
+    confirmTimeoutMs: h.config.confirmTimeoutMs ?? 120_000,
     isHostReference: h.config.isHostReference ?? (() => false),
   });
   kernel.loadRecord = loadRecord;
   for (const m of problems) kernel.diag(undefined, m);
   for (const d of checked.diagnostics) kernel.diag(undefined, `${d.code}: ${d.message}`, d.code, d.pointer);
-  const report = { ok: true, items };
+  const report: ResolutionReport = { ok: true, items };
+  const reports = new Map<AppNode, ResolutionReport>([[root, report]]);
+  for (const [n, list] of partControls) {
+    reports.set(n, { ok: true, items: [...items.slice(0, controlsAt), ...list, ...items.slice(controlsAt + rootControls)] });
+  }
   try {
     await kernel.initState();
   } catch (e) {
@@ -466,7 +505,7 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
   kernel.subscribeStorage();
   kernel.subscribeProviders();
   kernel.startTimers();
-  const appObj = new AppImpl(kernel, root, report, served);
+  const appObj = new AppImpl(kernel, root, (n) => reports.get(n) ?? report, served);
   if (await kernel.firstInstall()) {
     const rec = auditor.record({ kind: 'lifecycle', principal, cause: loadRecord, data: { event: 'install' } });
     void kernel.fireLifecycle('install', rec);

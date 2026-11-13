@@ -27,9 +27,27 @@ export type Dep = string;
 
 export const GROUP_ROOTS = ['sources', 'flows', 'parts', 'capabilities', 'env', 'user'] as const;
 
+/** Most strings each cache of a `Compiler` keeps; the oldest is forgotten first. */
+export const COMPILE_CACHE_STRINGS = 10_000;
+
+function remember<V>(map: Map<string, V>, key: string, value: V): void {
+  if (map.size >= COMPILE_CACHE_STRINGS) {
+    const oldest = map.keys().next();
+    if (oldest.done !== true) map.delete(oldest.value);
+  }
+  map.set(key, value);
+}
+
+/**
+ * Parsed expressions and compiled dynamic values. Values that are objects
+ * are cached by identity and held weakly, so a caller that evaluates fresh
+ * objects (a renderer building props) does not keep them alive. Strings are
+ * cached by text in bounded maps. Other values are cheap and not cached.
+ */
 export class Compiler {
   private readonly exprs = new Map<string, Expr | Error>();
-  private readonly values = new Map<unknown, CompiledValue | Error>();
+  private readonly strings = new Map<string, CompiledValue | Error>();
+  private readonly objects = new WeakMap<object, CompiledValue | Error>();
 
   /** A parsed always-expression. Throws the syntax error (which `check` already ruled out). */
   expr(source: string): Expr {
@@ -40,7 +58,7 @@ export class Compiler {
       } catch (e) {
         hit = e instanceof Error ? e : new Error(String(e));
       }
-      this.exprs.set(source, hit);
+      remember(this.exprs, source, hit);
     }
     if (hit instanceof Error) throw hit;
     return hit;
@@ -48,17 +66,24 @@ export class Compiler {
 
   /** A compiled dynamic value, cached by identity for objects and by text for strings. */
   value(v: unknown): CompiledValue {
-    let hit = this.values.get(v);
+    const obj = typeof v === 'object' && v !== null ? v : undefined;
+    let hit = obj !== undefined ? this.objects.get(obj) : typeof v === 'string' ? this.strings.get(v) : undefined;
     if (hit === undefined) {
       try {
         hit = compileValue(v);
       } catch (e) {
         hit = e instanceof Error ? e : new Error(String(e));
       }
-      this.values.set(v, hit);
+      if (obj !== undefined) this.objects.set(obj, hit);
+      else if (typeof v === 'string') remember(this.strings, v, hit);
     }
     if (hit instanceof Error) throw hit;
     return hit;
+  }
+
+  /** How many strings are cached, for tests. */
+  get cachedStrings(): number {
+    return this.exprs.size + this.strings.size;
   }
 }
 

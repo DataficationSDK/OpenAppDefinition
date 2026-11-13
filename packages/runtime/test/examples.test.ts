@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryRegistry, capabilityContract, check, controlContract } from '@openappdefinition/core';
-import type { Definition } from '@openappdefinition/core';
-import { FakeProvider, alice, approveAll, assertNoSensitiveInAudit, makeHost, readJson, repo } from './helpers.ts';
+import type { Definition, Linked } from '@openappdefinition/core';
+import { FakeProvider, alice, approveAll, assertNoSensitiveInAudit, def, loadOk, makeHost, readJson, repo, state, testRegistry } from './helpers.ts';
 import type { CodeRunner, Surface } from '../src/index.ts';
 
 /** The sandbox's runner when it can be created here, reached through the structural interface. */
@@ -47,6 +47,39 @@ function registry(): MemoryRegistry {
   return reg;
 }
 
+/**
+ * One scripted provider per capability alias (and per part capability),
+ * answering with that alias's sample output, and bound to its alias
+ * explicitly so two aliases on one contract stay apart.
+ */
+export function scriptedProviders(root: Linked, sample: Record<string, Record<string, unknown>>): { providers: FakeProvider[]; bindings: Record<string, string> } {
+  const providers: FakeProvider[] = [];
+  const bindings: Record<string, string> = {};
+  const visit = (linked: Linked, prefix: string): void => {
+    for (const alias of Object.keys(linked.definition.capabilities ?? {})) {
+      const m = capabilityContract(linked, alias);
+      if (m === undefined) continue;
+      const id = `${m.catalog.id}:${m.name}`;
+      const key = `${prefix}${alias}`;
+      // A part's capability answers from a dotted sample key when there is one, else from its alias.
+      const samples = sample[key] ?? sample[alias];
+      const handlers: Record<string, () => unknown> = {};
+      for (const op of Object.keys(m.contract.interface.operations ?? {})) {
+        const data = samples?.[op];
+        handlers[op] = () => {
+          if (data === undefined) throw new Error(`no sample output for ${key}.${op}`);
+          return structuredClone(data);
+        };
+      }
+      providers.push(new FakeProvider(`example.${key}`, id, handlers, m.catalog.version));
+      bindings[key] = `example.${key}`;
+    }
+    for (const [part, child] of Object.entries(linked.parts)) visit(child, `${prefix}${part}.`);
+  };
+  visit(root, '');
+  return { providers, bindings };
+}
+
 export interface ExampleOutcome {
   name: string;
   loaded: boolean;
@@ -64,32 +97,9 @@ export async function runExample(name: string): Promise<ExampleOutcome> {
   if (!checked.ok || checked.linked === undefined) {
     return { name, loaded: false, error: 'does not pass check', problems: checked.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.pointer}`) };
   }
-  // One scripted provider per capability (and per part capability), answering with the sample output.
-  const providers: FakeProvider[] = [];
-  const seen = new Set<string>();
-  const visit = (linked: typeof checked.linked, prefix: string): void => {
-    for (const alias of Object.keys(linked.definition.capabilities ?? {})) {
-      const m = capabilityContract(linked, alias);
-      if (m === undefined) continue;
-      const id = `${m.catalog.id}:${m.name}`;
-      const handlers: Record<string, () => unknown> = {};
-      for (const op of Object.keys(m.contract.interface.operations ?? {})) {
-        const data = sample[alias]?.[op];
-        handlers[op] = () => {
-          if (data === undefined) throw new Error(`no sample output for ${alias}.${op}`);
-          return structuredClone(data);
-        };
-      }
-      const key = `${prefix}${alias}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      providers.push(new FakeProvider(`example.${key}`, id, handlers, m.catalog.version));
-    }
-    for (const [part, child] of Object.entries(linked.parts)) visit(child, `${prefix}${part}.`);
-  };
-  visit(checked.linked, '');
+  const { providers, bindings } = scriptedProviders(checked.linked, sample);
   const codeRunner = await realRunner();
-  const { host } = makeHost({ registry: reg, providers, approver: approveAll, ...(codeRunner === undefined ? {} : { codeRunner }) });
+  const { host } = makeHost({ registry: reg, providers, bindings, approver: approveAll, ...(codeRunner === undefined ? {} : { codeRunner }) });
   const r = await host.load(definition, { principal: alice });
   if (!r.ok) {
     return { name, loaded: false, error: r.error.message, problems: r.report.items.filter((i) => i.status === 'missing').map((i) => `${i.kind} ${i.name}: ${i.note ?? ''}`) };
@@ -195,4 +205,31 @@ test('example apps load with scripted providers from their sample data', async (
     assert.equal(typeof out.loaded, 'boolean');
     assert.ok(!out.problems.some((p) => p.startsWith('SENSITIVE')), `${name}: ${out.problems.join('; ')}`);
   }
+});
+
+test('the scripted providers answer each alias from its own samples, even when two aliases share a contract', async () => {
+  const reg = testRegistry();
+  const d = def({
+    capabilities: { left: { contract: 't:lookup', description: 'Left values.' }, right: { contract: 't:lookup', description: 'Right values.' } },
+    grants: {
+      readLeft: { capability: 'left', scopes: ['lookup.read'], reason: 'Read left.' },
+      readRight: { capability: 'right', scopes: ['lookup.read'], reason: 'Read right.' },
+    },
+    state: { got: { type: 'any', initial: null } },
+    actions: {
+      both: {
+        description: 'Read both.',
+        steps: [{ call: 'left.get', with: { key: 'k' }, as: 'l' }, { call: 'right.get', with: { key: 'k' }, as: 'r' }, { set: 'state.got', to: '=[l, r]' }],
+      },
+    },
+  });
+  const checked = check(d, reg);
+  assert.ok(checked.ok && checked.linked !== undefined);
+  const { providers, bindings } = scriptedProviders(checked.linked, { left: { get: 'from left' }, right: { get: 'from right' } });
+  assert.equal(providers.length, 2);
+  const { host } = makeHost({ registry: reg, providers, bindings });
+  const app = await loadOk(host, d);
+  const r = await app.invoke('both', {}, { principal: alice, surface: null });
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.deepEqual(state(app)['got'], ['from left', 'from right']);
 });

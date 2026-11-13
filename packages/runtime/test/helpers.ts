@@ -9,6 +9,7 @@ import type {
   ApprovalRequest,
   Approver,
   CapabilityProvider,
+  ConnectContext,
   Decision,
   HostConfig,
   Principal,
@@ -75,6 +76,8 @@ export class FakeProvider implements CapabilityProvider {
   readonly calls: { op: string; input: Record<string, unknown>; principal: Principal; signal: AbortSignal }[] = [];
   readonly listeners = new Map<string, Set<(p: unknown) => void>>();
   connects: unknown[] = [];
+  /** The context of each connection, in order. */
+  contexts: ConnectContext[] = [];
   disposed = 0;
 
   constructor(id: string, contract: string, handlers: Record<string, Handler> = {}, version = '1.2.0') {
@@ -84,8 +87,9 @@ export class FakeProvider implements CapabilityProvider {
     this.handlers = handlers;
   }
 
-  connect(config: unknown): ProviderInstance {
+  connect(config: unknown, ctx?: ConnectContext): ProviderInstance {
     this.connects.push(config);
+    if (ctx !== undefined) this.contexts.push(ctx);
     return {
       call: async (op, input, ctx) => {
         this.calls.push({ op, input: input as Record<string, unknown>, principal: ctx.principal, signal: ctx.signal });

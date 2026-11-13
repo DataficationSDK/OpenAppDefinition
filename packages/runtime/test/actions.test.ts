@@ -191,7 +191,10 @@ test('if, each with and without as, emit and locals', async () => {
   const r = await app.invoke('go', { xs: [1, 2] }, ctx);
   assert.deepEqual(r.ok && r.output, 4);
   assert.deepEqual(state(app)['out'], ['odd', [1, 2], 10, 20, 4]);
-  assert.deepEqual(events, [{ name: 'done', payload: { count: 4 } }]);
+  assert.deepEqual(events, [
+    { name: 'done', payload: { count: 4 } },
+    { name: 'action:go', payload: { input: { xs: [1, 2] }, output: 4 } },
+  ]);
 });
 
 test('random, uuid and env.now come from the injected sources and env.now is fixed for an action', async () => {
@@ -250,7 +253,7 @@ test('confirm: agents need an approving callback; a refusal stops the action', a
   const prompts: unknown[] = [];
   const ok = await app.invoke('pay', {}, { principal: agent, surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
   assert.ok(ok.ok);
-  assert.deepEqual(prompts, [{ action: 'pay', description: 'Pay.', input: {} }]);
+  assert.deepEqual(prompts, [{ action: 'pay', description: 'Pay.', input: {}, principal: agent }]);
 });
 
 test('access: a principal needs an access grant; an agent only what was delegated to it', async () => {
@@ -268,15 +271,16 @@ test('access: a principal needs an access grant; an agent only what was delegate
   );
   assert.equal(err(await app.invoke('inc', {}, { principal: bob, surface: null })), 'grant.denied');
   const agent = agentFor(alice);
-  assert.equal(err(await app.invoke('inc', {}, { principal: agent, surface: 'agent' })), 'grant.denied');
+  // An agent's refusals do not say whether a name exists, so missing access reads like any other.
+  assert.equal(err(await app.invoke('inc', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
   const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
   const delegated = host.grants.delegate(access.id, agent, { actions: ['inc'], resources: ['n'] }, alice);
   assert.ok((await app.invoke('inc', {}, { principal: agent, surface: 'agent' })).ok);
   assert.equal(err(await app.invoke('reset', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
-  assert.equal(err(await app.invoke('reset', {}, { principal: agent, surface: null })), 'grant.denied');
+  assert.equal(err(await app.invoke('reset', {}, { principal: agent, surface: null })), 'action.forbidden', 'an agent is held to the agent surface whatever surface it names');
   assert.deepEqual(app.read('n', { principal: agent }), { ok: true, value: 1 });
   host.grants.revoke(delegated.id, alice);
-  assert.equal(err(await app.invoke('inc', {}, { principal: agent, surface: 'agent' })), 'grant.denied');
+  assert.equal(err(await app.invoke('inc', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
   assert.equal(app.read('n', { principal: agent }).ok, false);
 });
 

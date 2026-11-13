@@ -54,7 +54,11 @@ test('exported actions run in the parent\'s transaction; exported events trigger
   assert.equal(state(app)['left'], 200);
   await app.invoke('deposit', { amount: 200 }, ctx);
   assert.deepEqual(state(app)['news'], ['funded with 300']);
-  assert.deepEqual(events, [{ name: 'budget.goalReached', payload: { logged: 300 } }]);
+  assert.deepEqual(events, [
+    { name: 'action:deposit', payload: { input: { amount: 100 }, output: 200 } },
+    { name: 'action:deposit', payload: { input: { amount: 200 }, output: 0 } },
+    { name: 'budget.goalReached', payload: { logged: 300 } },
+  ]);
 });
 
 test('a part exercises only what its attenuated grant allows', async () => {

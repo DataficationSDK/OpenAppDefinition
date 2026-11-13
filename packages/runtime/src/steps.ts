@@ -10,6 +10,8 @@ import type { Action } from '@openappdefinition/core';
 import type { AppRef, GrantStore, Principal } from '@openappdefinition/grants';
 import type { Auditor } from './audit.ts';
 import { REDACTED, redactFields } from './audit.ts';
+import type { Clock } from './clock.ts';
+import { withTimeout } from './clock.ts';
 import { RuntimeError, toAppError } from './errors.ts';
 import type { AppError } from './errors.ts';
 import { typeProblem, validateFields } from './fields.ts';
@@ -20,8 +22,9 @@ import type { RandomSource } from './random.ts';
 import { buildScope, evalExpr, evalGuard, evalValue } from './scope.ts';
 import { Layer } from './state.ts';
 import type { View } from './state.ts';
-import type { Surface } from './types.ts';
-import { define, getAt, isObject, messageOf, own, toJson } from './util.ts';
+import { normalizePrincipal } from './principal.ts';
+import type { ConfirmPrompt, Surface } from './types.ts';
+import { deepFreeze, define, getAt, isObject, messageOf, own, toJson } from './util.ts';
 import { definitionTypeContext } from '@openappdefinition/core';
 
 /** What the executor needs from the session it runs in. */
@@ -32,20 +35,24 @@ export interface Runtime {
   readonly auditor: Auditor;
   readonly random: RandomSource;
   readonly maxSteps: number;
+  readonly clock: Clock;
+  /** Longest wait for a confirmation, in ms; a missing answer is a refusal. */
+  readonly confirmTimeoutMs: number;
   capabilities(node: AppNode): Record<string, unknown>;
   diag(node: AppNode, message: string, code?: string): void;
-  /** Whether a dynamic value reads a sensitive state entry of the node. */
   /** Whether a dynamic value (or, with `expression`, an expression) reads sensitive state of the node, directly or through derived state. */
   taints(node: AppNode, value: unknown, expression?: boolean): boolean;
   /** Whether the principal holds some valid access to the app (used for parts and handlers). */
   holdsAccess(principal: Principal, full: boolean): boolean;
+  /** Whether the principal's valid access covers an action or a resource, without using it. */
+  accessCovers(principal: Principal, what: 'action' | 'resource', name: string): boolean;
 }
 
 /** A person or agent who started the outermost unit, for confirmation. */
 export interface Caller {
   principal: Principal;
   surface: Surface | null;
-  confirm?: (prompt: { action: string; description: string; input: unknown }) => Promise<boolean>;
+  confirm?: (prompt: ConfirmPrompt) => Promise<boolean>;
 }
 
 /** Shared by every frame of one outermost unit. */
@@ -423,6 +430,22 @@ export interface RunOptions {
   deferResult?: boolean;
   /** Receives the id of the invocation record as soon as it is written. */
   onRecord?: (id: string) => void;
+  /**
+   * The invocation was already admitted (`admitAction`) before it was
+   * queued: its record is written, access was used, the input is validated
+   * and any confirmation was given. Access is checked again, without using
+   * it, in case it ended while the invocation waited.
+   */
+  admitted?: Admitted;
+}
+
+/** An invocation that passed the checks made before it runs. */
+export interface Admitted {
+  action: Action;
+  /** The input after validation and defaults. */
+  input: Record<string, unknown>;
+  /** The invocation record. */
+  record: string;
 }
 
 export interface RunResult {
@@ -438,8 +461,14 @@ function recordedInput(node: AppNode, name: string, input: unknown): unknown {
   return fields === undefined ? input : redactFields(input, fields);
 }
 
-/** Runs an action in its own savepoint. Throws `RuntimeError`; on failure nothing it wrote remains. */
-export async function runAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: RunOptions): Promise<RunResult> {
+/**
+ * Writes the invocation record and makes the checks an invocation passes
+ * before it runs: the action exists, and for a caller from outside the
+ * definition it is not `internal` (unless from a visual handler) and the
+ * caller's access covers it, which uses the access. Then validates the
+ * input. Throws `RuntimeError`.
+ */
+export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: Pick<RunOptions, 'principal' | 'surface' | 'cause' | 'taint' | 'external' | 'fromHandler' | 'caller' | 'onRecord'>): Admitted {
   const action = own(node.model.definition.actions, name) as Action | undefined;
   const invoke = rt.auditor.record({
     kind: 'action',
@@ -449,6 +478,95 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     data: { action: name, part: node.path, phase: 'invoke', input: !isObject(action) || o.taint.on ? REDACTED : recordedInput(node, name, rawInput) },
   });
   o.onRecord?.(invoke);
+  if (!isObject(action)) throw new RuntimeError('action.forbidden', `${node.label} has no action ${name}`);
+  if (o.external) {
+    if (action.internal === true && o.fromHandler !== true) throw new RuntimeError('action.forbidden', `${name} is internal to the app`);
+    const caller = o.caller;
+    if (caller === null) throw new RuntimeError('action.forbidden', 'no caller');
+    if (node.path.length === 0) {
+      const auth = rt.grants.authorizeAction({ app: rt.app, principal: caller.principal, action: name, ...(invoke === '' ? {} : { cause: invoke }) });
+      if (!auth.allowed) throw new RuntimeError(auth.code, auth.reason);
+    } else if (!rt.holdsAccess(caller.principal, true)) {
+      throw new RuntimeError('grant.denied', `using ${node.label} directly needs full access to the app`);
+    }
+  }
+  let input: Record<string, unknown>;
+  try {
+    const checked = validateFields(definitionTypeContext(node.model.linked), action.input, toJson(rawInput ?? {}));
+    if (!checked.ok) throw new RuntimeError('action.invalidInput', `${name}: ${checked.message}`);
+    input = checked.value;
+  } catch (e) {
+    if (e instanceof RuntimeError) throw e;
+    throw new RuntimeError('action.invalidInput', `${name}: the input is not data (${messageOf(e)})`);
+  }
+  return { action, input, record: invoke };
+}
+
+/** The key under which a confirmation is remembered for the rest of the work. */
+export function confirmKey(node: AppNode, name: string): string {
+  return `${node.path.join('.')}/${name}`;
+}
+
+/**
+ * Asks the caller to confirm an action and waits at most
+ * `rt.confirmTimeoutMs`. The callback belongs to the host, which shows the
+ * person the input; the runtime records no prompt. Throws
+ * `action.forbidden` unless the answer is exactly `true`.
+ */
+export async function askConfirmation(rt: Runtime, caller: Caller, node: AppNode, name: string, action: Action, input: unknown): Promise<void> {
+  const ask = caller.confirm;
+  if (typeof ask !== 'function') throw new RuntimeError('action.forbidden', `${name} needs confirmation from a person, and the caller cannot ask for it`);
+  let shown: unknown;
+  try {
+    shown = toJson(input);
+  } catch {
+    shown = null;
+  }
+  const who = normalizePrincipal(caller.principal);
+  if (who === undefined) throw new RuntimeError('action.forbidden', `${name} needs confirmation, and the caller cannot be named`);
+  const prompt: ConfirmPrompt = deepFreeze({ action: name, description: String(action.description ?? ''), input: shown, principal: who });
+  let yes = false;
+  try {
+    const answer = Promise.resolve().then(() => ask(prompt));
+    yes = (await withTimeout(rt.clock, rt.confirmTimeoutMs, answer, () => new Error('no answer in time'))) === true;
+  } catch {
+    yes = false;
+  }
+  if (!yes) throw new RuntimeError('action.forbidden', `${name} was not confirmed`);
+}
+
+/**
+ * Whether an admitted action's `allow` holds now, against the given view.
+ * Used before asking for a confirmation, so a person is not asked about a
+ * call that cannot run; the guard is evaluated again when the action runs.
+ * Problems are not reported here, since the run reports them.
+ */
+export function allowHolds(rt: Runtime, node: AppNode, admitted: Admitted, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'user' | 'caller' | 'surface' | 'unit' | 'taint'>): boolean {
+  const allow = admitted.action.allow;
+  if (typeof allow !== 'string') return true;
+  const frame: Frame = {
+    rt,
+    node,
+    view: o.view,
+    env: o.env,
+    principal: o.principal,
+    user: o.user,
+    caller: o.caller,
+    surface: o.surface,
+    roots: { input: admitted.input },
+    locals: {},
+    cause: admitted.record,
+    unit: o.unit,
+    taint: o.taint,
+    handler: false,
+  };
+  if (rt.taints(node, allow, true)) o.taint.on = true;
+  return evalGuard(node, allow, scopeOf(frame), () => {});
+}
+
+/** Runs an action in its own savepoint. Throws `RuntimeError`; on failure nothing it wrote remains. */
+export async function runAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: RunOptions): Promise<RunResult> {
+  let invoke = o.admitted?.record ?? '';
   const finish = (error?: AppError, output?: unknown): void => {
     if (o.deferResult === true) return;
     const data: Record<string, unknown> = { action: name, part: node.path, phase: 'result' };
@@ -457,27 +575,25 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
   };
   let pushed = false;
   try {
-    if (!isObject(action)) throw new RuntimeError('action.forbidden', `${node.label} has no action ${name}`);
-    if (o.external) {
-      if (action.internal === true && o.fromHandler !== true) throw new RuntimeError('action.forbidden', `${name} is internal to the app`);
+    let admitted = o.admitted;
+    if (admitted === undefined) {
+      admitted = admitAction(rt, node, name, rawInput, {
+        ...o,
+        onRecord: (id) => {
+          invoke = id;
+          o.onRecord?.(id);
+        },
+      });
+    } else {
+      o.onRecord?.(invoke);
+      // Access may have ended while the invocation waited for its turn.
       const caller = o.caller;
-      if (caller === null) throw new RuntimeError('action.forbidden', 'no caller');
-      if (node.path.length === 0) {
-        const auth = rt.grants.authorizeAction({ app: rt.app, principal: caller.principal, action: name, ...(invoke === '' ? {} : { cause: invoke }) });
-        if (!auth.allowed) throw new RuntimeError(auth.code, auth.reason);
-      } else if (!rt.holdsAccess(caller.principal, true)) {
-        throw new RuntimeError('grant.denied', `using ${node.label} directly needs full access to the app`);
+      if (o.external && caller !== null) {
+        const still = node.path.length === 0 ? rt.accessCovers(caller.principal, 'action', name) : rt.holdsAccess(caller.principal, true);
+        if (!still) throw new RuntimeError('grant.denied', `the caller's access to ${name} ended before it ran`);
       }
     }
-    let input: Record<string, unknown>;
-    try {
-      const checked = validateFields(definitionTypeContext(node.model.linked), action.input, toJson(rawInput ?? {}));
-      if (!checked.ok) throw new RuntimeError('action.invalidInput', `${name}: ${checked.message}`);
-      input = checked.value;
-    } catch (e) {
-      if (e instanceof RuntimeError) throw e;
-      throw new RuntimeError('action.invalidInput', `${name}: the input is not data (${messageOf(e)})`);
-    }
+    const { action, input } = admitted;
     const frame: Frame = {
       rt,
       node,
@@ -496,17 +612,11 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     };
     if (typeof action.allow === 'string' && !guard(frame, action.allow)) throw new RuntimeError('action.forbidden', `${name} is not allowed: ${action.allow}`);
     if (action.confirm === true && o.caller !== null) {
-      const key = `${node.path.join('.')}/${name}`;
+      // Reached inside other work: asked here, where the input is known. An approval given before
+      // the invocation was queued is remembered under the same key.
+      const key = confirmKey(node, name);
       if (!o.unit.confirmed.has(key)) {
-        const ask = o.caller.confirm;
-        if (ask === undefined) throw new RuntimeError('action.forbidden', `${name} needs confirmation from a person, and the caller cannot ask for it`);
-        let yes = false;
-        try {
-          yes = (await ask({ action: name, description: String(action.description ?? ''), input })) === true;
-        } catch {
-          yes = false;
-        }
-        if (!yes) throw new RuntimeError('action.forbidden', `${name} was not confirmed`);
+        await askConfirmation(rt, o.caller, node, name, action, input);
         o.unit.confirmed.add(key);
       }
     }

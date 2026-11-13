@@ -12,12 +12,15 @@ import type { AppRef, GrantStore, Principal } from '@openappdefinition/grants';
 import type { Auditor } from './audit.ts';
 import { REDACTED } from './audit.ts';
 import type { Clock } from './clock.ts';
+import { withTimeout } from './clock.ts';
 import { RuntimeError } from './errors.ts';
 import { WITHHELD } from './steps.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import type { AppNode, Binding } from './node.ts';
-import type { CodeRunner, Surface } from './types.ts';
+import type { CodeRunner, HostReferenceContext, Surface } from './types.ts';
 import { define, isObject, messageOf, own, toJson } from './util.ts';
+
+export { withTimeout };
 
 export interface GateHost {
   readonly app: AppRef;
@@ -41,32 +44,6 @@ export interface CallOptions {
   redactOutput?: boolean;
   /** For a sourced entry, its name. */
   source?: string;
-}
-
-/** Races a promise against a clock timer. */
-export function withTimeout<T>(clock: Clock, ms: number, work: Promise<T>, onTimeout: () => Error): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let done = false;
-    const handle = clock.setTimer(() => {
-      if (done) return;
-      done = true;
-      reject(onTimeout());
-    }, ms);
-    work.then(
-      (v) => {
-        if (done) return;
-        done = true;
-        clock.clearTimer(handle);
-        resolve(v);
-      },
-      (e) => {
-        if (done) return;
-        done = true;
-        clock.clearTimer(handle);
-        reject(e);
-      },
-    );
-  });
 }
 
 function catalogCtx(b: Binding): ReturnType<typeof catalogTypeContext> | undefined {
@@ -294,10 +271,17 @@ export class Gate {
    * Core section 6.3: may the host load this value of a `remote` prop? An
    * absolute http or https URL is a remote address and needs a grant on an
    * egress capability whose origin matches. Any other value must be a
-   * reference the host itself issued (`isHostReference`); loading that is
+   * reference the host itself issued to this app (`isHostReference`, told
+   * the app and the part path whose view loads the value); loading that is
    * not egress. Everything else is refused with `egress.denied`.
    */
-  egress(node: AppNode, url: string, env: Record<string, unknown>, principal: Principal | null, isHostReference: (value: string) => boolean): { allowed: boolean; code?: string; record: string } {
+  egress(
+    node: AppNode,
+    url: string,
+    env: Record<string, unknown>,
+    principal: Principal | null,
+    isHostReference: (value: string, ctx: HostReferenceContext) => boolean,
+  ): { allowed: boolean; code?: string; record: string } {
     const data: Record<string, unknown> = { url: typeof url === 'string' ? url.slice(0, 2048) : null, part: node.path };
     const refuse = (message: string): { allowed: false; code: string; record: string } => {
       const record = this.host.auditor.record({ kind: 'egress', principal, data, error: { code: 'egress.denied', message } });
@@ -308,7 +292,7 @@ export class Gate {
     if (origin === undefined) {
       let issued = false;
       try {
-        issued = isHostReference(url) === true;
+        issued = isHostReference(url, { app: { id: this.host.app.id, instance: this.host.app.instance }, part: [...node.path] }) === true;
       } catch {
         issued = false;
       }

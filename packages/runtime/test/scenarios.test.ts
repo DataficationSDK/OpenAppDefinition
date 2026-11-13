@@ -68,7 +68,7 @@ test('savings tracker: sourced and derived state, an edge-triggered rule, a rend
   assert.equal(app.read('deposits', { principal: agent }).ok, false, 'sensitive state is not a resource');
   assert.equal(app.read('goal', { principal: agent }).ok, false, 'not delegated');
   const tool = await app.invoke('setGoal', { amount: 1 }, { principal: agent, surface: 'agent' });
-  assert.equal(tool.ok ? null : tool.error.code, 'grant.denied');
+  assert.equal(tool.ok ? null : tool.error.code, 'action.forbidden', 'a tool the agent\'s access does not cover is refused like any unknown name');
   assert.ok(!JSON.stringify(host.audit.snapshot()).includes('t1'), 'sensitive source output is never recorded');
   assertNoSensitiveInAudit(host, app);
   await app.dispose();
@@ -233,7 +233,7 @@ test('expense records: an operation denied, then rate limited, then revoked mid-
   assert.equal(codeOf(await app.invoke('file', { title: 'Snack', amount: 2 }, ctx)), 'grant.denied');
   assert.equal(codeOf(await app.invoke('count', {}, ctx)), 'ok', 'other grants are unaffected');
   host.grants.revoke(access.id, alice);
-  assert.equal(codeOf(await app.invoke('count', {}, ctx)), 'grant.denied', 'revoking the person\'s access revokes the agent\'s');
+  assert.equal(codeOf(await app.invoke('count', {}, ctx)), 'action.forbidden', 'revoking the person\'s access revokes the agent\'s, refused as any name the agent cannot use');
   assert.deepEqual(state(app)['filed'], ['r1', 'r2', 'r3', 'r4']);
   assert.equal(sheet.count('create'), 4);
   const kinds = host.audit.query({ app: app.ref }).map((r) => r.kind);

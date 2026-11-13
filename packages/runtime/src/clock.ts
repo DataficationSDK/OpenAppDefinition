@@ -110,3 +110,29 @@ export class ManualClock implements Clock {
     this.advance(ms - this.ms);
   }
 }
+
+/** Races a promise against a clock timer. */
+export function withTimeout<T>(clock: Clock, ms: number, work: Promise<T>, onTimeout: () => Error): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false;
+    const handle = clock.setTimer(() => {
+      if (done) return;
+      done = true;
+      reject(onTimeout());
+    }, ms);
+    work.then(
+      (v) => {
+        if (done) return;
+        done = true;
+        clock.clearTimer(handle);
+        resolve(v);
+      },
+      (e) => {
+        if (done) return;
+        done = true;
+        clock.clearTimer(handle);
+        reject(e);
+      },
+    );
+  });
+}

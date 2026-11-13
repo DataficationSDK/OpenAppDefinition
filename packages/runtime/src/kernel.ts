@@ -40,7 +40,7 @@ import type { Runtime, UnitState, Frame, Caller } from './steps.ts';
 import type { StateStorage, StorageKey, StoredRecord } from './storage.ts';
 import { addDuration, dateIn } from './time.ts';
 import { Timers } from './timers.ts';
-import type { CodeRunner, EnvConfig, Surface } from './types.ts';
+import type { CodeRunner, EnvConfig, HostReferenceContext, Surface } from './types.ts';
 import { deepEqual, deepFreeze, define, getAt, hasOwn, isObject, messageOf, own } from './util.ts';
 import { SerialQueue } from './queue.ts';
 
@@ -63,7 +63,8 @@ export interface KernelOptions {
   timeoutMs: number;
   minIntervalMs: number;
   maxSteps: number;
-  isHostReference: (value: string) => boolean;
+  confirmTimeoutMs: number;
+  isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
 }
 
 export type UnitOutcome = { ok: true; output?: unknown } | { ok: false; error: AppError };
@@ -125,11 +126,12 @@ export class Kernel implements Runtime {
   readonly codeRunner: CodeRunner | undefined;
   readonly timeoutMs: number;
   readonly maxSteps: number;
+  readonly confirmTimeoutMs: number;
   readonly gate: Gate;
   readonly queue = new SerialQueue();
   readonly timers: Timers;
   readonly open = new Set<Surface>();
-  readonly isHostReference: (value: string) => boolean;
+  readonly isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
   env: Record<string, unknown>;
   private readonly envConfig: EnvConfig;
   private readonly device: string;
@@ -162,6 +164,7 @@ export class Kernel implements Runtime {
     this.codeRunner = o.codeRunner;
     this.timeoutMs = o.timeoutMs;
     this.maxSteps = o.maxSteps;
+    this.confirmTimeoutMs = o.confirmTimeoutMs;
     this.envConfig = o.env;
     this.device = o.device;
     this.isHostReference = o.isHostReference;
@@ -198,7 +201,7 @@ export class Kernel implements Runtime {
     return this.diags.map((d) => ({ ...d }));
   }
 
-  private readonly taintCache = new Map<AppNode, { exprs: Map<string, boolean>; values: Map<unknown, boolean> }>();
+  private readonly taintCache = new Map<AppNode, { exprs: Map<string, boolean>; strings: Map<string, boolean>; objects: WeakMap<object, boolean> }>();
 
   /**
    * Whether a dynamic value (or an expression) may read a sensitive value of
@@ -212,31 +215,55 @@ export class Kernel implements Runtime {
     if (closure.size === 0 && !partsSensitive) return false;
     let cache = this.taintCache.get(node);
     if (cache === undefined) {
-      cache = { exprs: new Map(), values: new Map() };
+      cache = { exprs: new Map(), strings: new Map(), objects: new WeakMap() };
       this.taintCache.set(node, cache);
     }
-    const map = expression ? cache.exprs : cache.values;
-    const key = expression ? String(value) : value;
-    const hit = map.get(key);
+    // Objects are remembered weakly so values a caller builds on the fly are not kept alive.
+    const obj = !expression && typeof value === 'object' ? (value as object) : undefined;
+    const map = expression ? cache.exprs : cache.strings;
+    const key = String(value);
+    const hit = obj !== undefined ? cache.objects.get(obj) : map.get(key);
     if (hit !== undefined) return hit;
     const deps = expression ? exprDeps(String(value), node.model.compiler) : valueDeps(value, node.model.compiler);
     const result =
       (deps.has('state.*') && closure.size > 0) ||
       [...deps].some((d) => d.startsWith('state.') && closure.has(d.slice(6))) ||
       (deps.has('parts') && partsSensitive);
-    if (map.size > 10_000) map.clear();
-    map.set(key, result);
+    if (obj !== undefined) cache.objects.set(obj, result);
+    else {
+      if (map.size > 10_000) map.clear();
+      map.set(key, result);
+    }
     return result;
   }
 
-  holdsAccess(principal: Principal, full: boolean): boolean {
+  /**
+   * What the principal's valid access grants cover, by the grant store's one
+   * definition (validity, chains and the `onBehalfOf` rule included). Rates
+   * are not consulted.
+   */
+  access(principal: Principal): { actions: string[] | '*'; resources: string[] | '*' } {
     try {
-      return this.grants
-        .list({ kind: 'access', app: this.app, holder: principal.id, valid: true })
-        .some((g) => g.holder.kind === principal.kind && (!full || (g.actions === '*' && g.resources === '*')));
+      const a = this.grants.effectiveAccess(this.app, principal);
+      const list = (v: unknown): string[] | '*' => (v === '*' ? '*' : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+      return { actions: list(own(a, 'actions')), resources: list(own(a, 'resources')) };
     } catch {
-      return false;
+      return { actions: [], resources: [] };
     }
+  }
+
+  /** Whether the principal holds some valid access to the app, or with `full` access to every action and resource. */
+  holdsAccess(principal: Principal, full: boolean): boolean {
+    const a = this.access(principal);
+    if (full) return a.actions === '*' && a.resources === '*';
+    return a.actions === '*' || a.actions.length > 0 || a.resources === '*' || a.resources.length > 0;
+  }
+
+  /** Whether the principal's valid access covers an action or a resource. */
+  accessCovers(principal: Principal, what: 'action' | 'resource', name: string): boolean {
+    const a = this.access(principal);
+    const list = what === 'action' ? a.actions : a.resources;
+    return list === '*' || list.includes(name);
   }
 
   makeEnv(surface: Surface | null = null): Record<string, unknown> {
@@ -793,18 +820,11 @@ export class Kernel implements Runtime {
 
   private notify(c: Cascade): void {
     for (const changes of c.commits) {
-      for (const [node, keys] of changes) {
-        for (const l of [...(this.changeListeners.get(node) ?? [])]) {
-          try {
-            l({ changed: [...keys] });
-          } catch {
-            // A listener that throws does not affect the app.
-          }
-        }
-      }
+      for (const [node, keys] of changes) this.tell(node, keys);
     }
+    // Every app event (emit, action:<name>, flow:<name>, and a part's exported events for its parent) is
+    // told to listeners as rules saw it, only once the work that raised it is flushed.
     for (const ev of c.events) {
-      if (ev.name.startsWith('action:')) continue;
       const n = ev.node as AppNode;
       this.deliver(n, ev.name, ev.payload);
       if (n.parent !== undefined && n.model.exportedEvents.has(ev.name)) this.deliver(n.parent, `${n.name}.${ev.name}`, ev.payload);
@@ -962,19 +982,62 @@ export class Kernel implements Runtime {
         [...n.model.entries.values()].some((e) => e.deps.has('env')) ||
         n.model.rules.some((r) => r.becomes !== undefined && exprDeps(r.becomes, n.model.compiler).has('env')),
     );
-    if (readsEnv) this.timers.add({
-      id: 'env',
-      every: 'PT1M',
-      gated: true,
-      fire: () => {
-        void this.queue.run(() => this.envTick());
-      },
-    });
+    if (readsEnv) {
+      this.timers.add({
+        id: 'env',
+        every: 'PT1M',
+        gated: true,
+        fire: () => {
+          void this.queue.run(() => this.envTick());
+        },
+      });
+    } else {
+      // Views may read env.now, so while a surface is open it moves on each minute even when nothing
+      // else reads env; nothing is recomputed and no rule runs.
+      this.timers.add({
+        id: 'env',
+        every: 'PT1M',
+        gated: true,
+        active: () => this.open.size > 0,
+        fire: () => {
+          void this.queue.run(async () => this.viewEnvTick());
+        },
+      });
+    }
     this.syncFlowTimers();
+  }
+
+  /** Moves `env` on for open views and tells every node's subscribers. */
+  private viewEnvTick(): void {
+    if (this.disposed || this.open.size === 0) return;
+    const before = this.env;
+    this.env = this.makeEnv();
+    const changed = this.envChanges(before, this.env);
+    if (changed.length === 0) return;
+    for (const node of this.nodes) this.tell(node, changed);
+  }
+
+  /** `env.now`, and `env.today` when the date moved, between two environments. */
+  private envChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+    const out: string[] = [];
+    if (before['now'] !== after['now']) out.push('env.now');
+    if (before['today'] !== after['today']) out.push('env.today');
+    return out;
+  }
+
+  private tell(node: AppNode, keys: string[]): void {
+    for (const l of [...(this.changeListeners.get(node) ?? [])]) {
+      try {
+        l({ changed: [...keys] });
+      } catch {
+        // A listener that throws does not affect the app.
+      }
+    }
   }
 
   /** Recomputes everything that reads `env`, then fires what that changes. */
   private async envTick(): Promise<UnitOutcome> {
+    const previous = this.env;
     return this.cascade(async (c) => {
       const before = new Map<AppNode, Readonly<Record<string, unknown>>>();
       for (const n of this.nodes) before.set(n, n.committed.values);
@@ -987,6 +1050,9 @@ export class Kernel implements Runtime {
       this.snapshotGen++;
       const record = this.auditor.record({ kind: 'lifecycle', principal: this.appPrincipal, data: { event: 'env', now: c.env['now'] } });
       this.commit(c, new Layer(), 0, record, { before });
+      // Open views may show env itself; they hear it with the flush of this tick.
+      const moved = this.open.size > 0 ? this.envChanges(previous, c.env) : [];
+      if (moved.length > 0) c.commits.push(new Map(this.nodes.map((n) => [n, moved])));
       return { ok: true };
     });
   }
