@@ -5,6 +5,7 @@
  */
 import { operation, stepKind } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
+import { parse, parsePath } from '@openappdefinition/expr';
 import { phraseExpression } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
 import type { Line, Text } from './model.ts';
@@ -13,7 +14,64 @@ import { asArray, asString, entriesOf, isObject, own } from './util.ts';
 
 export interface StepContext extends ExpressionContext {
   linked: Linked;
+  /**
+   * Names of the state entries whose values are withheld. Default: the
+   * entries the linked definition marks `sensitive`.
+   */
+  sensitive?: ReadonlySet<string>;
+  /** In the steps of a collection flow, the state entry `item` belongs to. */
+  itemEntry?: string;
 }
+
+/** The entries a definition marks sensitive. */
+export function sensitiveEntries(linked: Linked): Set<string> {
+  return new Set(entriesOf(own(linked.definition, 'state')).filter(([, e]) => own(e, 'sensitive') === true).map(([name]) => name));
+}
+
+/** The state entry a write target such as `state.pin` or `state.card.number` names, if it is one. */
+export function targetEntry(path: unknown): string | undefined {
+  if (typeof path !== 'string') return undefined;
+  try {
+    const segs = parsePath(path);
+    return segs[0] === 'state' && typeof segs[1] === 'string' ? segs[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether an expression's syntax tree holds a literal value (anything but `null`), or a template with literal text. */
+function treeHasLiteral(node: unknown, depth = 0): boolean {
+  if (depth > 200) return true;
+  if (Array.isArray(node)) return node.some((n) => treeHasLiteral(n, depth + 1));
+  if (!isObject(node)) return false;
+  if (node['kind'] === 'literal') return node['value'] !== null;
+  if (node['kind'] === 'template' && Array.isArray(node['strings']) && node['strings'].some((x) => x !== '')) return true;
+  return Object.values(node).some((v) => treeHasLiteral(v, depth + 1));
+}
+
+/**
+ * Whether a dynamic value holds a value written out in the definition: a
+ * literal, or an expression with a literal in it. Anything that cannot be
+ * parsed counts as holding one.
+ */
+export function hasLiteral(value: unknown, depth = 0): boolean {
+  if (depth > 40) return true;
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    if (!value.startsWith('=') || value.startsWith('==')) return true;
+    try {
+      return treeHasLiteral(parse(value.slice(1)));
+    } catch {
+      return true;
+    }
+  }
+  if (Array.isArray(value)) return value.some((v) => hasLiteral(v, depth + 1));
+  if (isObject(value)) return Object.values(value).some((v) => hasLiteral(v, depth + 1));
+  return true;
+}
+
+/** The words that stand in for a value of a sensitive entry. */
+export const WITHHELD_VALUE = 'a value that is not shown because the entry is sensitive';
 
 /** A dynamic value in words, with one line per field when it is a record or list. */
 export interface ValueWords {
@@ -99,9 +157,17 @@ export function itemNoun(collection: unknown): string {
 
 class StepWriter {
   private readonly linked: Linked;
+  private readonly sensitive: ReadonlySet<string>;
 
-  constructor(linked: Linked) {
+  constructor(linked: Linked, sensitive?: ReadonlySet<string>) {
     this.linked = linked;
+    this.sensitive = sensitive ?? sensitiveEntries(linked);
+  }
+
+  /** Whether a write to this target must not show what is written: it goes into a sensitive entry. */
+  private hidden(path: unknown, ctx: StepContext): boolean {
+    const entry = targetEntry(path) ?? (typeof path === 'string' && /^item(\.|$)/.test(path) ? ctx.itemEntry : undefined);
+    return entry !== undefined && this.sensitive.has(entry);
   }
 
   steps(steps: unknown, pointer: string, ctx: StepContext, depth: number): Line[] {
@@ -145,21 +211,34 @@ class StepWriter {
       case 'set': {
         const target = pathWords(step['set'], ctx);
         if (step['to'] === null) return [line(cat('clear ', target), p, 'step')];
+        if (this.hidden(step['set'], ctx) && hasLiteral(step['to'])) return [line(cat('set ', target, ` to ${WITHHELD_VALUE}`), p, 'step')];
         const w = withValue(cat('set ', target), step['to'], ctx, `${p}/to`, 'to');
         return [line(w.text, p, 'step', w.children)];
       }
       case 'append': {
         const target = pathWords(step['append'], ctx);
+        if (this.hidden(step['append'], ctx) && hasLiteral(step['value'])) return [line(cat(`add ${WITHHELD_VALUE} to `, target), p, 'step')];
         const v = describeValue(step['value'], ctx, `${p}/value`);
         if (v.fields !== undefined) return [line(cat('add an entry to ', target, ' with:'), p, 'step', v.fields)];
         return [line(cat('add ', v.text, ' to ', target), p, 'step')];
       }
       case 'remove':
+        if (this.hidden(step['remove'], ctx) && typeof step['where'] === 'string' && hasLiteral(`=${step['where']}`)) {
+          return [line(cat('remove from ', pathWords(step['remove'], ctx), ' every entry that meets a condition that is not shown because the entry is sensitive'), p, 'step')];
+        }
         return [line(cat('remove from ', pathWords(step['remove'], ctx), ' every entry where ', expr(step['where'], { item: { its: true }, condition: true })), p, 'step')];
       case 'patch': {
         const target = pathWords(step['patch'], ctx);
         const where = step['where'];
-        const head = where === undefined ? cat('change ', target) : cat('in ', target, ', change every entry where ', expr(where, { item: { its: true }, condition: true }));
+        const hide = this.hidden(step['patch'], ctx);
+        const hideWhere = hide && typeof where === 'string' && hasLiteral(`=${where}`);
+        const head =
+          where === undefined
+            ? cat('change ', target)
+            : hideWhere
+              ? cat('in ', target, ', change every entry that meets a condition that is not shown because the entry is sensitive')
+              : cat('in ', target, ', change every entry where ', expr(where, { item: { its: true }, condition: true }));
+        if (hide && hasLiteral(step['with'])) return [line(cat(head, ` by merging in ${WITHHELD_VALUE}`), p, 'step')];
         const v = describeValue(step['with'], ctx, `${p}/with`);
         if (v.fields !== undefined) return [line(cat(head, ', setting:'), p, 'step', v.fields)];
         return [line(cat(head, ' by merging in ', v.text), p, 'step')];
@@ -236,12 +315,12 @@ class StepWriter {
 
 /** Steps in words, one line per step, with nested lines for branches, loops and error handling. */
 export function describeSteps(steps: unknown, pointer: string, ctx: StepContext): Line[] {
-  return new StepWriter(ctx.linked).steps(steps, pointer, ctx, 0);
+  return new StepWriter(ctx.linked, ctx.sensitive).steps(steps, pointer, ctx, 0);
 }
 
 /** A visual event handler (one step or several) in words. */
 export function describeHandler(handler: unknown, pointer: string, ctx: StepContext): Line[] {
-  return new StepWriter(ctx.linked).handler(handler, pointer, ctx, 0);
+  return new StepWriter(ctx.linked, ctx.sensitive).handler(handler, pointer, ctx, 0);
 }
 
 export function stepCount(steps: unknown): number {

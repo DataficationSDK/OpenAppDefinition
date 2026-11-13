@@ -10,7 +10,7 @@ import { parse, references } from '@openappdefinition/expr';
 import { phraseExpression } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
 import type { Entry, Explanation, Line, Section, SectionId, Text } from './model.ts';
-import { describeHandler, describeSteps, describeValue, itemNoun, pathWords } from './steps.ts';
+import { describeHandler, describeSteps, describeValue, itemNoun, pathWords, sensitiveEntries, targetEntry } from './steps.ts';
 import type { StepContext } from './steps.ts';
 import { agentEvents, agentResources, agentSurface, agentTools, capabilitiesWithTrait, egressOrigins, grantsOn } from './surface.ts';
 import type { EgressOrigin } from './surface.ts';
@@ -25,6 +25,12 @@ import type { Obj } from './util.ts';
 export interface ExplainOptions {
   /** Include each action's, rule's and flow's steps in words. Default true. */
   steps?: boolean;
+  /**
+   * More state entries whose values are not shown, beside those marked
+   * `sensitive`. The change summary passes the entries that are sensitive
+   * in either version.
+   */
+  withhold?: Iterable<string>;
 }
 
 const SECTION_TITLES: Record<SectionId, string> = {
@@ -138,9 +144,13 @@ class Explainer {
   private readonly calls: CallSite[] = [];
   private readonly views = new Map<string, ViewFacts>();
   private readonly codeRuns = new Map<string, Text[]>();
+  private readonly sensitive: Set<string>;
+  private readonly writesSensitiveMemo = new Map<string, boolean>();
 
   constructor(linked: Linked, options: ExplainOptions) {
     this.linked = linked;
+    this.sensitive = sensitiveEntries(linked);
+    for (const name of options.withhold ?? []) if (typeof name === 'string') this.sensitive.add(name);
     this.def = (isObject(linked.definition) ? linked.definition : {}) as unknown as Obj;
     this.withSteps = options.steps !== false;
     this.tools = agentTools(linked);
@@ -251,7 +261,7 @@ class Explainer {
   }
 
   private stepCtx(extra: Partial<StepContext> = {}): StepContext {
-    return { linked: this.linked, ...extra };
+    return { linked: this.linked, sensitive: this.sensitive, ...extra };
   }
 
   run(): Explanation {
@@ -457,7 +467,10 @@ class Explainer {
     } else {
       const initial = own(entry, 'initial');
       if (initial === undefined) lines.push(line([t('Stored. It starts empty.')], p, 'kind'));
-      else {
+      else if (this.sensitive.has(name)) {
+        // An explanation is shown and passed around, so it never carries a value of a sensitive entry.
+        lines.push(line([t('Stored. It starts with a value that is not shown because the entry is sensitive.')], `${p}/initial`, 'kind'));
+      } else {
         const v = describeValue(initial, ctx, `${p}/initial`);
         if (v.fields !== undefined) lines.push(line(cat('Stored. It starts as ', v.text, ' with:'), `${p}/initial`, 'kind', v.fields));
         else lines.push(line(cat('Stored. It starts as ', v.text, '.'), `${p}/initial`, 'kind'));
@@ -540,7 +553,10 @@ class Explainer {
     const input = own(action, 'input');
     const fields = entriesOf(input);
     if (fields.length === 0) lines.push(line([t('It needs no input.')], p, 'input'));
-    else lines.push(line([t('It needs:')], `${p}/input`, 'input', fields.map(([f, field]) => this.fieldLine(f, field, ptr('actions', name, 'input', f)))));
+    else {
+      const hide = this.writesSensitive(name);
+      lines.push(line([t('It needs:')], `${p}/input`, 'input', fields.map(([f, field]) => this.fieldLine(f, field, ptr('actions', name, 'input', f), hide))));
+    }
     const output = own(action, 'output');
     if (output !== undefined) lines.push(line(cat('It gives back ', typeWords(output), '.'), `${p}/output`, 'output'));
     const internal = own(action, 'internal') === true;
@@ -565,10 +581,40 @@ class Explainer {
     return { pointer: p, kind: 'action', name, title: [nm(name)], ...this.optDesc(own(action, 'description'), `${p}/description`), lines };
   }
 
-  private fieldLine(name: string, field: unknown, pointer: string): Line {
+  /**
+   * Whether an action writes a sensitive entry, in its own steps or in an
+   * action of this definition it runs. Its input defaults may then be values
+   * of that entry, so they are not shown.
+   */
+  private writesSensitive(action: string, seen: Set<string> = new Set()): boolean {
+    const known = this.writesSensitiveMemo.get(action);
+    if (known !== undefined) return known;
+    if (seen.has(action) || seen.size > 200) return true;
+    seen.add(action);
+    const visit = (steps: unknown, depth: number): boolean => {
+      if (!Array.isArray(steps) || depth > 40) return depth > 40;
+      for (const step of steps) {
+        if (!isObject(step)) continue;
+        for (const key of ['set', 'append', 'remove', 'patch']) {
+          const entry = Object.hasOwn(step, key) ? targetEntry(step[key]) : undefined;
+          if (entry !== undefined && this.sensitive.has(entry)) return true;
+        }
+        const run = asString(own(step, 'run'));
+        if (run !== undefined && !run.includes('.') && this.writesSensitive(run, seen)) return true;
+        for (const key of ['then', 'else', 'do', 'onError']) if (visit(own(step, key), depth + 1)) return true;
+      }
+      return false;
+    };
+    const result = this.sensitive.size > 0 && visit(own(own(own(this.def, 'actions'), action), 'steps'), 0);
+    this.writesSensitiveMemo.set(action, result);
+    return result;
+  }
+
+  private fieldLine(name: string, field: unknown, pointer: string, hideDefault = false): Line {
     const parts: Text = cat(nm(name), ': ', typeWords(own(field, 'type')));
     const extra: Text[] = [];
-    if (Object.hasOwn(field as Obj, 'default')) extra.push(cat('if left out, ', describeValue(own(field, 'default'), {}, `${pointer}/default`).text));
+    if (Object.hasOwn(field as Obj, 'default') && hideDefault) extra.push([t('if left out, a value that is not shown because it may be stored in a sensitive entry')]);
+    else if (Object.hasOwn(field as Obj, 'default')) extra.push(cat('if left out, ', describeValue(own(field, 'default'), {}, `${pointer}/default`).text));
     else if (!isRequiredField(field)) extra.push([t('optional')]);
     const description = asString(own(field, 'description'));
     return line(cat(parts, extra.length > 0 ? cat(' (', joinList(extra), ')') : [], description !== undefined ? cat('. Described as: ', author(description, `${pointer}/description`)) : [], '.'), pointer, 'field');
@@ -659,7 +705,8 @@ class Explainer {
       lines.push(line(cat('Each entry of ', pathWords(over['collection'], { linked: this.linked }), ' goes through this process separately. Its stage is kept in its ', nm(asString(over['field']) ?? ''), ' field, and it is told apart by its ', nm(asString(over['key']) ?? ''), '.'), `${p}/over`, 'kind'));
     } else lines.push(line([t('There is one of this process for the whole app.')], p, 'kind'));
     lines.push(line(cat('It starts at the stage ', nm(asString(own(flow, 'initial')) ?? ''), '.'), `${p}/initial`, 'initial'));
-    const ctx: StepContext = this.stepCtx({ event: 'payload', ...(noun !== undefined ? { item: { noun } } : {}) });
+    const itemEntry = collection ? targetEntry(over['collection']) : undefined;
+    const ctx: StepContext = this.stepCtx({ event: 'payload', ...(noun !== undefined ? { item: { noun } } : {}), ...(itemEntry !== undefined ? { itemEntry } : {}) });
     const stages: Line[] = [];
     for (const [stage, st] of entriesOf(own(flow, 'states'))) {
       const sp = ptr('flows', name, 'states', stage);

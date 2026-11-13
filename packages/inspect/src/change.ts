@@ -16,7 +16,7 @@ import type { ManifestRequest } from './manifest.ts';
 import type { Change, ChangeExplanation, ChangeKind, Entry, Explanation, Line, SectionId, Text } from './model.ts';
 import { callSites, sourceSites } from './outside.ts';
 import type { CallSite, SensitiveRead } from './outside.ts';
-import { describeHandler, describeSteps } from './steps.ts';
+import { describeHandler, describeSteps, sensitiveEntries } from './steps.ts';
 import { agentEvents, agentResources, agentTools, egressOrigins } from './surface.ts';
 import { MAX_NAME_TEXT, author, cat, count, durationWords, isNameShaped, joinList, line, lit, nm, num, rateWords, t, words } from './text.ts';
 import { asString, entriesOf, isObject, keysOf, own, strings } from './util.ts';
@@ -118,6 +118,7 @@ class ChangeWriter {
   private readonly after: Linked;
   private readonly b: Obj;
   private readonly a: Obj;
+  private readonly withheld: Set<string>;
   private readonly beforeEntries: Map<string, Entry>;
   private readonly afterEntries: Map<string, Entry>;
   private readonly out: (Change & { order: number })[] = [];
@@ -128,8 +129,10 @@ class ChangeWriter {
     this.after = after;
     this.b = (isObject(before.definition) ? before.definition : {}) as unknown as Obj;
     this.a = (isObject(after.definition) ? after.definition : {}) as unknown as Obj;
-    this.beforeEntries = entryIndex(explain(before));
-    this.afterEntries = entryIndex(explain(after));
+    // A value sensitive in either version is withheld from both, so a summary never shows it on the side where it was not marked.
+    this.withheld = new Set([...sensitiveEntries(before), ...sensitiveEntries(after)]);
+    this.beforeEntries = entryIndex(explain(before, { withhold: this.withheld }));
+    this.afterEntries = entryIndex(explain(after, { withhold: this.withheld }));
   }
 
   private add(kind: ChangeKind, section: SectionId, pointer: string, rank: number, text: Text, details: Line[] = [], permission = false, widens = false, outside = false): void {
@@ -458,8 +461,8 @@ class ChangeWriter {
   private callDetails(linked: Linked, site: CallSite, label: string): Line {
     const action = site.action;
     const ctx = action !== undefined
-      ? { linked, input: 'action' as const, inputFields: own(own(own(linked.definition, 'actions'), action), 'input') as never }
-      : { linked, event: 'payload' as const };
+      ? { linked, sensitive: this.withheld, input: 'action' as const, inputFields: own(own(own(linked.definition, 'actions'), action), 'input') as never }
+      : { linked, sensitive: this.withheld, event: 'payload' as const };
     return line([t(label)], undefined, label === 'Now:' ? 'after' : 'before', describeHandler(site.step, site.pointer, ctx));
   }
 
@@ -596,8 +599,8 @@ class ChangeWriter {
       out.push(line(cat('It now calls ', dot > 0 ? cat(nm(c.slice(0, dot)), ' to ', nm(c.slice(dot + 1))) : [lit(c)], '.'), pointer, 'calls'));
     }
     out.push(line([t('Its steps changed.')], pointer, 'steps', [
-      line([t('Before:')], undefined, 'before', describeSteps(before, pointer, { linked: this.before, ...bctx })),
-      line([t('Now:')], pointer, 'after', describeSteps(after, pointer, { linked: this.after, ...actx })),
+      line([t('Before:')], undefined, 'before', describeSteps(before, pointer, { linked: this.before, sensitive: this.withheld, ...bctx })),
+      line([t('Now:')], pointer, 'after', describeSteps(after, pointer, { linked: this.after, sensitive: this.withheld, ...actx })),
     ]));
     return out;
   }
