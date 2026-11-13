@@ -72,7 +72,7 @@ test('a reload resumes the session and shows a request that is still waiting', a
 });
 
 test('confirmation: yes runs the action, no and silence do not, and each request is answered once', async (t) => {
-  const { running } = await start(t, { timeouts: { confirmMs: 400 } });
+  const { running } = await start(t, { timeouts: { confirmMs: 600 } });
   const page = await approvedPage(running);
   t.after(() => page.close());
   const s = page.session!;

@@ -42,13 +42,14 @@ export interface ServedAgent {
 }
 
 /** An approver for a host with no person present: approves everything, or nothing. */
-function unattended(approveAll: boolean, asked: string[]): Approver {
+function unattended(approveAll: boolean, asked: string[], changed: string[]): Approver {
   return {
     async decide(requests: ApprovalRequest[]) {
       const out: Record<string, Decision> = {};
       for (const r of Array.isArray(requests) ? requests : []) {
         const key = requestKey(r);
         asked.push(key);
+        if (r.changed === true) changed.push(key);
         out[key] = approveAll ? {} : false;
       }
       return out;
@@ -69,17 +70,20 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   if (approveAll) log('warning: every permission the app asks for is approved without review; use this for testing only');
   const data: AppData = await openAppData(source.dataDir, source.linked.definition.id, { log });
   const asked: string[] = [];
+  const changed: string[] = [];
   let assembled: Assembled | undefined;
   let app: App | undefined;
   try {
-    assembled = assembleHost(source, data, { approver: unattended(approveAll, asked) });
+    assembled = assembleHost(source, data, { approver: unattended(approveAll, asked, changed) });
     const result = await loadInstance(assembled, source, data);
     if (!result.ok) {
       const missing = missingRequired(result).filter((k) => asked.includes(k));
       if (missing.length > 0) {
+        const replaced = missing.filter((k) => changed.includes(k));
+        const why = replaced.length === 0 ? '' : ` What the app asks for in ${replaced.join(', ')} has changed since it was approved, so the earlier approval no longer counts.`;
         throw new HostError(
           'host.approval',
-          `The app needs permissions that have not been approved yet: ${missing.join(', ')}. Approve them first, in a browser with runApp or in a terminal with approveInTerminal, using the same data directory (${source.dataDir}).`,
+          `The app needs permissions that have not been approved yet: ${missing.join(', ')}. Approve them first, in a browser with runApp or in a terminal with approveInTerminal, using the same data directory (${source.dataDir}).${why}`,
         );
       }
       throw loadFailure(result);

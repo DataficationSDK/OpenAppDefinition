@@ -2,9 +2,11 @@
  * `approveInTerminal`: reviewing an app's permissions without a browser.
  * Each grant request is printed in plain language, with what the host knows
  * kept apart from what the app says about itself, and the person decides on
- * each one. A request of high sensitivity, or one served by a provider that
- * may charge, needs the word `allow` typed for it; any other request needs
- * `yes` or `y`. Anything else is a no, and the end of input declines every
+ * each one. A request of high sensitivity, one served by a provider that
+ * may charge, or one that replaces a permission given before because what
+ * the app asks for has changed, needs the word `allow` typed for it; any
+ * other request needs
+ * `yes`, `y` or `allow`. Anything else is a no, and the end of input declines every
  * request not yet decided. Text from the definition or a catalog is cleaned
  * of control characters and escape sequences before it is printed.
  */
@@ -111,7 +113,13 @@ export function describeRequest(r: ApprovalRequest, index: number, count: number
   out.push(`  Without it: ${r.required ? 'the app cannot open.' : 'the app still works; the parts that need it are unavailable.'}`);
   if (r.provider !== undefined) out.push(`  Served by: [${t(r.provider.id, 160)}]${pricing === undefined ? '' : `. ${pricing.text}`}`);
   if (r.part.length > 0) out.push(`  Asked by: the included app [${t(r.part.join(' > '), 200)}], on its own behalf.`);
-  if (deliberate) out.push(`  This permission ${pricing !== undefined && pricing.model !== 'free' ? 'may cost money' : 'is of high sensitivity'}, so it needs its own typed answer.`);
+  if (r.changed === true) {
+    // The person approved an earlier form of this request; what is asked now has to be their own fresh choice.
+    deliberate = true;
+    out.push('  This replaces a permission you gave before: what the app asks for has changed.');
+  } else if (deliberate) {
+    out.push(`  This permission ${pricing !== undefined && pricing.model !== 'free' ? 'may cost money' : 'is of high sensitivity'}, so it needs its own typed answer.`);
+  }
   return { text: out.join('\n'), deliberate };
 }
 
@@ -147,7 +155,8 @@ function terminalApprover(read: Lines, write: (text: string) => void, approveAll
             write('\nNo more input, so this and every remaining permission are declined.\n');
           } else {
             const a = answer.trim().toLowerCase();
-            yes = deliberate ? a === 'allow' : a === 'yes' || a === 'y';
+            // The word asked for deliberate requests is a clear yes everywhere.
+            yes = deliberate ? a === 'allow' : a === 'yes' || a === 'y' || a === 'allow';
             write(yes ? 'Allowed.\n' : 'Declined.\n');
           }
         }

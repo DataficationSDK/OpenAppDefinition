@@ -174,6 +174,7 @@ function onStatus(msg: StatusMessage): void {
 
 const shown = new Set<string>();
 const approvers = new Map<string, WebApprover>();
+const confirmations = new Map<string, AbortController>();
 
 async function onRequest(msg: Record<string, unknown>): Promise<void> {
   const id = msg['id'];
@@ -188,8 +189,12 @@ async function onRequest(msg: Record<string, unknown>): Promise<void> {
     answer = await approver.decide(msg['requests'] as never, { app: msg['app'] as never, principal: msg['principal'] as never, meta });
     approvers.delete(id);
   } else if (msg['kind'] === 'confirm') {
-    const confirm = createConfirm(root, { principal: msg['principal'] as never, ...(appInfo === undefined ? {} : { appName: appInfo.name }) });
+    // The host withdraws a request that timed out or was cancelled; the dialog then closes as a refusal.
+    const controller = new AbortController();
+    confirmations.set(id, controller);
+    const confirm = createConfirm(root, { principal: msg['principal'] as never, signal: controller.signal, ...(appInfo === undefined ? {} : { appName: appInfo.name }) });
     answer = await confirm(msg['prompt'] as never);
+    confirmations.delete(id);
   } else return;
   if (!shown.has(id)) return;
   shown.delete(id);
@@ -199,9 +204,11 @@ async function onRequest(msg: Record<string, unknown>): Promise<void> {
 function onWithdrawn(id: unknown): void {
   if (typeof id !== 'string') return;
   shown.delete(id);
-  // An open permission sheet declines when its approver is disposed; a confirmation's answer is simply no longer read.
+  // An open permission sheet declines when its approver is disposed, and a confirmation closes when its signal aborts.
   approvers.get(id)?.dispose();
   approvers.delete(id);
+  confirmations.get(id)?.abort();
+  confirmations.delete(id);
 }
 
 function onHost(text: string): void {

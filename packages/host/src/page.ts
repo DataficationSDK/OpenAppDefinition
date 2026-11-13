@@ -108,6 +108,7 @@ export const PAGE_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
 <title>App on this computer</title>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>

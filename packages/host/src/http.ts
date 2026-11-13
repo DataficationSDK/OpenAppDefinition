@@ -145,9 +145,19 @@ export interface RequestChecks {
   (req: IncomingMessage): boolean;
 }
 
+/** How many times a header appears in the request as it was sent. */
+function countHeader(req: IncomingMessage, name: string): number {
+  let n = 0;
+  const raw = req.rawHeaders;
+  for (let i = 0; i < raw.length; i += 2) if (raw[i]!.toLowerCase() === name) n++;
+  return n;
+}
+
 /** The header checks every request passes before it is routed. */
 export function headerChecks(host: () => string, origin: () => string): RequestChecks {
   return (req) => {
+    // Node keeps only the first of repeated headers such as Host; a request that repeats one is refused rather than read one way here and another way elsewhere.
+    if (countHeader(req, 'host') !== 1 || countHeader(req, 'origin') > 1 || countHeader(req, 'sec-fetch-site') > 1) return false;
     if (req.headers.host !== host()) return false;
     const o = req.headers.origin;
     if (o !== undefined && o !== origin()) return false;

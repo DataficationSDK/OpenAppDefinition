@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { runApp } from '../src/index.ts';
 import type { RunOptions, RunningApp } from '../src/index.ts';
@@ -146,6 +147,9 @@ test('the page and its script carry a strict policy and no CORS headers', async 
   assert.equal(page.headers['x-content-type-options'], 'nosniff');
   assert.equal(page.headers['cache-control'], 'no-store');
   assert.doesNotMatch(page.body, /<script>|<script [^>]*>[^<]/, 'no inline script');
+  // An empty icon in the page itself, so the browser does not ask the server for one; the policy allows data: images.
+  assert.match(page.body, /<link rel="icon" href="data:,">/);
+  assert.match(csp, /img-src [^;]*\bdata:/);
   noCors(page);
   const script = await raw(port, { path: `/${token}/app.js` });
   assert.equal(script.status, 200);
@@ -217,4 +221,36 @@ test('the view protocol ignores what it does not define and cannot be used to na
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(countText(page.tree()), 'Count 0');
   assert.equal(page.open('confirm').length, 0);
+});
+
+/** Sends request text as it is, over a plain socket, and returns the whole response. */
+function rawSocket(port: number, text: string): Promise<string> {
+  return new Promise((resolveText, reject) => {
+    const chunks: Buffer[] = [];
+    const socket = connect({ host: '127.0.0.1', port }, () => socket.write(text));
+    socket.on('data', (c: Buffer) => chunks.push(c));
+    socket.on('end', () => resolveText(Buffer.concat(chunks).toString('utf8')));
+    socket.on('error', reject);
+    socket.setTimeout(5000, () => socket.destroy(new Error('no answer')));
+  });
+}
+
+/** A response without its Date line, for comparing two answers. */
+function withoutDate(response: string): string {
+  return response.replace(/\r\nDate: [^\r]*/i, '');
+}
+
+test('a request that repeats the Host header gets the same 404 as every other refusal', async (t) => {
+  const { port, token, page } = await started(t);
+  const good = `127.0.0.1:${port}`;
+  const send = (headers: string): Promise<string> => rawSocket(port, `GET /${token}/ HTTP/1.1\r\n${headers}Connection: close\r\n\r\n`);
+  const allowed = await send(`Host: ${good}\r\n`);
+  assert.match(allowed, /^HTTP\/1\.1 200 /);
+  const reference = await rawSocket(port, `GET / HTTP/1.1\r\nHost: ${good}\r\nConnection: close\r\n\r\n`);
+  assert.match(reference, /^HTTP\/1\.1 404 /);
+  for (const headers of [`Host: ${good}\r\nHost: evil.example\r\n`, `Host: evil.example\r\nHost: ${good}\r\n`, `Host: ${good}\r\nhost: ${good}\r\n`, `Host: ${good}\r\nOrigin: http://${good}\r\nOrigin: http://evil.example\r\n`]) {
+    const r = await send(headers);
+    assert.equal(withoutDate(r), withoutDate(reference), JSON.stringify(headers));
+  }
+  assert.equal(countText(page.tree()), 'Count 0');
 });

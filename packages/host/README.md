@@ -35,7 +35,7 @@ const served = await serveAgentStdio({ definition: 'app.oad.json', log: (line) =
 await served.closed;
 ```
 
-There is no person at a screen. Grant requests are answered from what the data directory already holds, approved earlier with `runApp` or `approveInTerminal`. A required request with no stored grant fails the start with a `HostError` (`host.approval`) that names it and says to approve it first; an optional one leaves what needs it unavailable. `approveAll: true` approves every request as asked and logs a warning that this is for testing. Confirmation is refused by default; `confirm: 'elicit'` asks the person at the MCP client instead, which trusts that client to ask a person. Only protocol messages are written to `stdout` (or the `stdout` option): diagnostics go to `log`, and the code worker's own output streams are dropped.
+There is no person at a screen. Grant requests are answered from what the data directory already holds, approved earlier with `runApp` or `approveInTerminal`. A required request with no stored grant, including one whose earlier grant was withdrawn because the definition changed, fails the start with a `HostError` (`host.approval`) that names it, says when it changed, and says to approve it first; an optional one leaves what needs it unavailable. `approveAll: true` approves every request as asked and logs a warning that this is for testing. Confirmation is refused by default; `confirm: 'elicit'` asks the person at the MCP client instead, which trusts that client to ask a person. Only protocol messages are written to `stdout` (or the `stdout` option): diagnostics go to `log`, and the code worker's own output streams are dropped.
 
 ### `approveInTerminal`: reviewing permissions without a browser
 
@@ -46,7 +46,7 @@ const result = await approveInTerminal({ definition: 'app.oad.json' });
 // { ok, granted: ['readSavings'], declined: ['notices'], missing: [] }
 ```
 
-Each request is printed in plain language with the web package's wording helpers: what it gives access to (each scope's description and sensitivity from its catalog), the capability and the catalog it comes from, the app's reason quoted and labelled as the app's own words, the limits (the `where` condition in words, the rate, the duration), whether the app opens without it, the provider and its pricing, and which included part asked. The person answers each one. `yes` or `y` allows a request; a request of high (or unknown) sensitivity, or one whose provider may charge, needs the word `allow` typed for it. Anything else is a no, and the end of input declines every request not yet decided. Text from the definition or a catalog has escape sequences removed whole and every other control character turned into a space, and characters that change direction or are invisible removed, so an app cannot move the cursor, recolour or clear the screen, or print a line that looks like a prompt. The result is kept in the data directory. Narrowing a request (fewer scopes, a shorter duration) is offered by the browser's permission sheet, not here.
+Each request is printed in plain language with the web package's wording helpers: what it gives access to (each scope's description and sensitivity from its catalog), the capability and the catalog it comes from, the app's reason quoted and labelled as the app's own words, the limits (the `where` condition in words, the rate, the duration), whether the app opens without it, the provider and its pricing, and which included part asked. The person answers each one. `yes`, `y` or `allow` allows a request; a request of high (or unknown) sensitivity, one whose provider may charge, or one that replaces a permission given before (printed as "This replaces a permission you gave before: what the app asks for has changed.") needs the word `allow` typed for it. Anything else is a no, and the end of input declines every request not yet decided. Text from the definition or a catalog has escape sequences removed whole and every other control character turned into a space, and characters that change direction or are invisible removed, so an app cannot move the cursor, recolour or clear the screen, or print a line that looks like a prompt. The result is kept in the data directory. Narrowing a request (fewer scopes, a shorter duration) is offered by the browser's permission sheet, not here.
 
 ### The app source
 
@@ -78,6 +78,7 @@ For other hosts: `loadSource` and `buildRegistry` (reading an app from disk), `o
 ```
 
 - **One instance per app id.** Its id is created once and kept. Grants approved in one run are found again in the next, because the runtime reuses valid grants it holds for the instance, so a person is asked only for what is new. A request that was declined is asked again next time.
+- **A changed definition is asked again.** A stored grant answers a request only while what would be asked is unchanged: the request's terms, the capability's contract, configuration, origin and provider, or a code module's text and limits. When any of these changes, the runtime withdraws the earlier grant and asks again, so a permission given for one web service, say, never carries over to another. The page's permission sheet and the terminal both say that such a request replaces one given before, and an agent served alone is refused until it is approved again.
 - **Private.** Directories are created readable by their owner only, and group or other permissions found on them are removed (with a log line). A data directory that belongs to another user is refused, since whoever owns it could read or replace what is stored there. Files are created readable and writable by the owner only.
 - **Atomic.** Every write goes to a temporary file in the same folder, which is flushed and renamed over the old file. Changes are written a short time after they happen (250 ms) and when the app closes. The snapshots are written before the index that names their sequence, so a crash at any point leaves files that open: the index never asks for a newer snapshot than the one on disk. Temporary files a crash left behind are removed on the next start.
 - **Sealed.** The grant and audit snapshots and the index are sealed with `sealSnapshot` (an HMAC-SHA-256 over the exact text) using the key in `seal.key`, and each carries a sequence number. Opening checks the seal and refuses a snapshot older than the sequence the index records, so an older snapshot put back in place (one taken before a revocation, for example) is refused.
@@ -90,7 +91,7 @@ For other hosts: `loadSource` and `buildRegistry` (reading an app from disk), `o
 
 The server listens on `127.0.0.1` only. Any web page the person visits can send requests to that address, and a hostile name can be pointed at it (DNS rebinding), so every request passes these checks before it is routed:
 
-- **Host and origin.** The `Host` header must be exactly `127.0.0.1:<port>`. An `Origin` header, when present, must be exactly `http://127.0.0.1:<port>`. A `Sec-Fetch-Site` of `cross-site` or `same-site` (another port on the same machine is the same site) is refused.
+- **Host and origin.** The `Host` header must appear once and be exactly `127.0.0.1:<port>`; a request that repeats it, or repeats `Origin` or `Sec-Fetch-Site`, is refused. An `Origin` header, when present, must be exactly `http://127.0.0.1:<port>`. A `Sec-Fetch-Site` of `cross-site` or `same-site` (another port on the same machine is the same site) is refused.
 - **Access token.** A random token of 256 bits is created at start. Page paths begin with it (`/<token>/`), and it is compared in constant time (both sides are hashed first). It is never read from a cookie, a header or a query.
 - **One answer for every refusal.** No token, a wrong token, a wrong `Host`, a foreign `Origin` and every unknown path get the same 404 response, which also closes the connection.
 - **JSON only.** Requests that change anything are POST with `Content-Type: application/json` (optionally with a UTF-8 charset) and a size cap; other content types get 415, so a cross-site form cannot produce one. No CORS headers are ever sent, so a cross-site script cannot send a JSON request either.
@@ -105,7 +106,7 @@ media-src 'self' blob: data: <origins>; connect-src 'self'; font-src 'self'; wor
 frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 ```
 
-There is no inline script and no `eval`: the script is one bundle from the page's own origin, built with esbuild when the first server starts in the process, and checked for code compiled from strings. `style-src 'self'` covers the page's own stylesheet; the web package applies its styles as constructable stylesheets and custom properties, which `style-src` does not restrict. `img-src` and `media-src` permit the page's origin (stored files), `blob:` and `data:` (images the painter makes), and the origins named statically by the app's capabilities with the `egress` trait; whether such an address may load at all is still decided by the runtime's egress check against the app's grants.
+There is no inline script and no `eval`: the script is one bundle from the page's own origin, built with esbuild when the first server starts in the process, and checked for code compiled from strings. `style-src 'self'` covers the page's own stylesheet; the web package applies its styles as constructable stylesheets and custom properties, which `style-src` does not restrict. `img-src` and `media-src` permit the page's origin (stored files), `blob:` and `data:` (images the painter makes, and the page's empty icon, `<link rel="icon" href="data:,">`, which keeps the browser from asking the server for one), and the origins named statically by the app's capabilities with the `egress` trait; whether such an address may load at all is still decided by the runtime's egress check against the app's grants.
 
 ### Paths
 
@@ -124,7 +125,7 @@ There is no inline script and no `eval`: the script is one bundle from the page'
 
 ### Requests to the person
 
-Permission approval (the runtime's `Approver.decide`) and confirmation (the runtime's `confirm` callback for the person, and the MCP adapter's `ask` policy for the agent) are put to the page as requests. Each has a random id, is answered at most once (a second answer gets 409), and counts as a refusal when no answer arrives in time. An answer is checked for shape before it reaches the runtime, which checks it again: only `true` confirms, and a permission decision that is not `false` or a narrowing of its request (checked with the web package's `isNarrowing`) becomes a decline. A confirmation is refused at once when no page is connected. Requests still waiting are shown again to a page that connects, so a reload loses nothing; the page's view session starts again over the new stream and continues where the session was.
+Permission approval (the runtime's `Approver.decide`) and confirmation (the runtime's `confirm` callback for the person, and the MCP adapter's `ask` policy for the agent) are put to the page as requests. Each has a random id, is answered at most once (a second answer gets 409), and counts as a refusal when no answer arrives in time. An answer is checked for shape before it reaches the runtime, which checks it again: only `true` confirms, and a permission decision that is not `false` or a narrowing of its request (checked with the web package's `isNarrowing`) becomes a decline. A confirmation is refused at once when no page is connected. When a request ends without the page's answer (it timed out, or the agent's call was cancelled), the host tells the page, and the permission sheet or confirmation dialog for it closes as a refusal. Requests still waiting are shown again to a page that connects, so a reload loses nothing; the page's view session starts again over the new stream and continues where the session was.
 
 The page shows requests with the web package's permission sheet and confirmation dialog, in the host root's dialog layer above the app region. The host bar beside the app region shows the app's name as the app's own claim, switches between light and dark, and opens the explanation, the resolution report and the audit log in host dialogs.
 
@@ -151,7 +152,7 @@ The agent principal is `{ kind: 'agent', id, name, roles: [], onBehalfOf: the pe
 
 ## The code runner
 
-Code modules run in the sandbox inside a Node worker thread, through the web package's worker-backed runner and a small adapter from `node:worker_threads` to the worker interface it expects; the worker entry answers with the web package's own `serve`. The main thread stays free while a module runs, a module that does not answer within its limit plus a grace period costs a fresh worker, and the worker's heap is capped.
+Code modules run in the sandbox inside a Node worker thread, through the web package's worker-backed runner and a small adapter from `node:worker_threads` to the worker interface it expects; the worker entry answers with the web package's own `serve` (from `@openappdefinition/web/worker`). The main thread stays free while a module runs, a module that does not answer within its limit plus a grace period costs a fresh worker, and the worker's heap is capped.
 
 ## Decisions where the specification is silent
 
@@ -159,7 +160,7 @@ Code modules run in the sandbox inside a Node worker thread, through the web pac
 - **Declined requests are asked again** on the next start; approved ones are reused while they are valid.
 - **The agent holds no roles** of its own and acts for the person who runs the host.
 - **Confirmation without a person.** `serveAgentStdio` refuses calls that need confirmation unless asked to elicit them from the MCP client.
-- **A high sensitivity or paid request needs `allow` typed** in the terminal, and an unknown sensitivity counts as high.
+- **A high sensitivity, paid or changed request needs `allow` typed** in the terminal, and an unknown sensitivity counts as high.
 - **The definition's folder is searched only at its top level**, so running a definition kept in a large folder does not read everything under it; `registry` directories and the `catalogs` folder are searched recursively.
 - **Relative `source` hints are followed.** A `uses.definitions` entry whose `source` is a relative reference to a `.oad.json` file is read from beside the definition (at most 32 files). Hints with a scheme are not fetched.
 - **One process per instance.** A second process on the same data directory is refused rather than sharing it; serve the browser and an agent together with `runApp`.
@@ -169,7 +170,6 @@ Code modules run in the sandbox inside a Node worker thread, through the web pac
 
 - The access token is in the page address, so it is in the browser's history and visible to anything that can read the address bar or the command that opened the browser. Anyone who has it controls the app as the person. Do not give the page address to an agent.
 - Sealing does not protect against someone with full control of the data directory (see above).
-- Withdrawing a request (an agent's call cancelled, a timeout) closes the permission sheet, but an open confirmation dialog stays until the person answers it; its answer is then ignored.
 - The page uses the host root in `auto` mode until the person picks light or dark; a change of the system colour scheme afterwards changes the host's own dialogs but not the app's view.
 - Provider files and records live in memory and are lost on restart.
 - The view session protocol sends the whole tree after every change.

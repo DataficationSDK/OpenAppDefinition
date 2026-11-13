@@ -184,14 +184,15 @@ export class HeadlessPage {
               if (event === 'connection') resolveConnected();
             }
           });
-          res.on('end', () => {
+          // A stream that ends on its own fails whatever is waiting on it, so a test reports it and does not wait forever.
+          const over = (): void => {
             this.ended = true;
+            reject(new Error('the event stream ended before it named its connection'));
+            void this.session?.dispose();
             this.notify();
-          });
-          res.on('error', () => {
-            this.ended = true;
-            this.notify();
-          });
+          };
+          res.on('end', over);
+          res.on('error', over);
         },
       );
       req.on('error', reject);
@@ -259,7 +260,13 @@ export class HeadlessPage {
     const connection = this.connection!;
     const transport: ViewTransport = {
       send: (text) => {
-        void this.post(`view/${connection}`, text);
+        // A request that cannot be delivered ends the session, which answers everything still waiting.
+        this.post(`view/${connection}`, text).then(
+          (r) => {
+            if (r.status !== 204) void this.session?.dispose();
+          },
+          () => void this.session?.dispose(),
+        );
       },
       listen: (handler) => {
         this.handler = handler;

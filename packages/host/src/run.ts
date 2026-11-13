@@ -111,6 +111,12 @@ const MAX_STREAM_BUFFER = 32 * 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
 const MAX_AUDIT_SHOWN = 500;
 const MAX_PROMPT_TEXT = 64 * 1024;
+/**
+ * How much later than the host's own limit the runtime gives up on a confirmation. The host's
+ * request ends a confirmation and tells the page so; the runtime's limit is only a backstop, set
+ * later so the two never end the same request in either order.
+ */
+const CONFIRM_BACKSTOP_MS = 5_000;
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/webm', 'video/mp4', 'video/webm']);
 
 function positiveInt(v: unknown, fallback: number, what: string): number {
@@ -253,7 +259,7 @@ class AppServer {
       log: this.log,
     });
     const approver: Approver = { decide: (requests, ctx) => this.approve(requests, ctx) };
-    this.assembled = assembleHost(this.source, this.data, { approver, confirmTimeoutMs: this.confirmMs, controls: painterControls() });
+    this.assembled = assembleHost(this.source, this.data, { approver, confirmTimeoutMs: this.confirmMs + CONFIRM_BACKSTOP_MS, controls: painterControls() });
     this.data.audit.onAppend((record) => {
       // Access may have changed: tell the agent adapters once the grant store has finished.
       if (typeof record.kind === 'string' && record.kind.startsWith('grant.')) setImmediate(() => this.refreshAgents());

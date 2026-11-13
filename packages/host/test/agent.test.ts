@@ -11,7 +11,7 @@ async function started(t: Parameters<typeof tempDir>[0], options: Partial<RunOpt
   const dir = tempDir(t);
   const path = writeApp(dir, counterDefinition());
   const { lines, log } = logger();
-  const running = await runApp({ definition: path, data: join(dir, 'data'), agent: true, log, timeouts: { approvalMs: 200 }, ...options });
+  const running = await runApp({ definition: path, data: join(dir, 'data'), agent: true, log, timeouts: { approvalMs: page ? 10_000 : 200 }, ...options });
   t.after(() => running.close());
   if (!page) {
     await running.ready;
