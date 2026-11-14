@@ -10,6 +10,11 @@
     "license": "LicenseRef-Example-Premium-Charts",
     "homepage": "https://charts.example.com/oad"
   },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
   "types": {
     "NumberFormat": {
       "title": "Number format",
@@ -118,7 +123,7 @@
         }
       ],
       "requires": [
-        { "contract": "org.openappdefinition.core:files", "scopes": ["files.save"] }
+        { "contract": "core:files", "scopes": ["files.save"] }
       ],
       "distribution": {
         "license": "LicenseRef-Example-Premium-Charts",

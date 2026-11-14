@@ -1,7 +1,7 @@
 {
   "charts.example.com/2026-signing-1": {
     "crv": "Ed25519",
-    "x": "1-xoWS29k4UGhDXlVPr6x1qV8FwOLzkaebqHUwRuK7M",
+    "x": "_JsOnpgH_a3Gw9nzPmBYnu9RurnBjj822fUrfQNRBXg",
     "kty": "OKP"
   }
 }
