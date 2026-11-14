@@ -13,16 +13,34 @@ import {
   weekday,
 } from './dates.ts';
 import type { Duration, Temporal } from './dates.ts';
-import { ExprEvalError } from './errors.ts';
+import type { Expr } from './ast.ts';
+import { ExprEvalError, ExprSyntaxError } from './errors.ts';
 import type { EvalSubcode } from './errors.ts';
 import {
+  PLURAL_CATEGORIES,
+  formatDateText,
+  formatNumberText,
+  localeFor,
+  pluralCategory,
+  relativeTimeText,
+} from './format.ts';
+import type { DateStyle, NumberStyle } from './format.ts';
+import { compilePattern } from './pattern.ts';
+import type { Pattern } from './pattern.ts';
+import { instantOf, isKnownZone, wallTime } from './zones.ts';
+import {
   canonicalKey,
+  advanceCodePoints,
   codePointLength,
+  codePointOffset,
+  reverseString,
   codePoints,
   compareStrings,
   deepEqual,
   deepSize,
+  defineEntry,
   describeKind,
+  getOwn,
   equalityCost,
   isMap,
   kindOf,
@@ -34,11 +52,62 @@ import {
   StringTooLong,
   toText,
 } from './values.ts';
-import type { MapValue } from './values.ts';
+import type { BlockCounter, MapValue } from './values.ts';
 
 export interface Effects {
   random(): number;
   uuid(): string;
+}
+
+/** What `can(action, input?)` asks. `input` is `{}` when the call gives none. */
+export interface CanRequest {
+  action: string;
+  input: MapValue;
+}
+
+/** What `canSend(flow, event, key?)` asks. `key` is present exactly when the call gives one. */
+export interface CanSendRequest {
+  flow: string;
+  event: string;
+  key?: unknown;
+}
+
+/**
+ * What a `can` or `canSend` provider is given to answer one call. Guards are
+ * evaluated through it so that their cost is charged to the calling
+ * evaluation's budget, as "Cost budget" in expressions.md requires.
+ */
+export interface QuestionContext {
+  /** The scope of the calling expression, for building the scope of each guard. */
+  readonly scope: Readonly<Record<string, unknown>>;
+  /**
+   * Evaluates a guard condition in `scope` and returns true exactly when it
+   * evaluates to `true`. A guard that fails with any error other than
+   * `budget` gives false. When the calling evaluation's budget runs out, this
+   * throws an `ExprEvalError` with subcode `budget`; the provider must let it
+   * propagate (the call fails with `budget` even if it does not).
+   */
+  test(guard: Expr | string, scope: Record<string, unknown>): boolean;
+  /**
+   * Evaluates an expression in `scope`, charging the calling evaluation's
+   * budget, and returns its value or throws its `ExprEvalError`. Inside it,
+   * `random`, `uuid`, `can` and `canSend` fail with `effect`.
+   */
+  evaluate(expr: Expr | string, scope: Record<string, unknown>): unknown;
+  /** Charges cost units for other work the provider does on the caller's behalf. */
+  charge(units: number): void;
+  /** Cost units left in the calling evaluation's budget. */
+  remaining(): number;
+}
+
+/**
+ * Answers `can()` and `canSend()` from the loaded definition and the app's
+ * current state. Each method returns a boolean; anything else fails the call
+ * with subcode `effect`.
+ */
+export interface Questions {
+  can(request: CanRequest, context: QuestionContext): boolean;
+  canSend(request: CanSendRequest, context: QuestionContext): boolean;
 }
 
 export interface CallContext {
@@ -49,6 +118,12 @@ export interface CallContext {
   /** Cost units left; used to cap metering work. */
   remaining(): number;
   effects: Effects | undefined;
+  /** Reads `env.<field>` from the scope as the expression `env.<field>` would, failing the same way. */
+  env(field: string): unknown;
+  /** The blocks of a string (code points divided by 1,024, rounded down), counted once per evaluation. */
+  blocks(s: string): number;
+  /** The number of code points of a string, counted once per evaluation. */
+  length(s: string): number;
 }
 
 export type Impl = (args: unknown[], c: CallContext) => unknown;
@@ -99,8 +174,8 @@ export function boundedText(v: unknown, maxUnits: number, pos: number): string |
 }
 
 /** Deep equality, charging the smaller of the two operands' deep sizes first. */
-export function chargedEqual(a: unknown, b: unknown, charge: (units: number) => void, remaining: number): boolean {
-  charge(equalityCost(a, b, remaining));
+export function chargedEqual(a: unknown, b: unknown, charge: (units: number) => void, remaining: number, blocks?: BlockCounter): boolean {
+  charge(equalityCost(a, b, remaining, blocks));
   return deepEqual(a, b);
 }
 
@@ -177,8 +252,11 @@ export function compareComparable(a: unknown, b: unknown): number {
 }
 
 function extreme(c: CallContext, args: unknown[], sign: 1 | -1): unknown {
-  const values = args.length === 1 && Array.isArray(args[0]) ? (args[0] as unknown[]) : args;
+  const fromList = args.length === 1 && Array.isArray(args[0]);
+  const values = fromList ? (args[0] as unknown[]) : args;
   if (values.length === 0) return null;
+  // Given a list, each element costs its deep size.
+  if (fromList) for (const v of values) c.charge(deepSize(v, c.remaining(), c.blocks));
   checkComparable(values, c.pos, `${c.name}() arguments`);
   let best = values[0];
   for (let i = 1; i < values.length; i++) {
@@ -191,6 +269,24 @@ function extreme(c: CallContext, args: unknown[], sign: 1 | -1): unknown {
 function clampIndex(i: number, len: number): number {
   if (i < 0) return Math.max(0, len + i);
   return Math.min(i, len);
+}
+
+/**
+ * The code points of `s` from `start` up to but excluding `end`, as `slice`
+ * selects them, without building the code points of the whole string. The
+ * length of the string is needed only for a negative index.
+ */
+function sliceString(c: CallContext, s: string, start: number, end: number | undefined): string {
+  if (start >= 0 && (end === undefined || end >= 0)) {
+    if (end !== undefined && end <= start) return '';
+    const a = advanceCodePoints(s, 0, start);
+    return end === undefined ? s.slice(a) : s.slice(a, advanceCodePoints(s, a, end - start));
+  }
+  const len = c.length(s);
+  const from = clampIndex(start, len);
+  const to = end === undefined ? len : clampIndex(end, len);
+  if (to <= from) return '';
+  return s.slice(codePointOffset(s, from, len), codePointOffset(s, to, len));
 }
 
 // Number parsing for number() and int()
@@ -244,20 +340,33 @@ function pad(c: CallContext, args: unknown[], atStart: boolean): string {
   const s = argString(c, args[0], 'string');
   const len = argInteger(c, args[1], 'length');
   const fill = args.length > 2 ? argString(c, args[2], 'pad') : ' ';
-  const cur = codePointLength(s);
-  if (len <= cur || fill === '') return s;
+  if (fill === '' || len <= s.length / 2) return s;
+  const cur = c.length(s);
+  if (len <= cur) return s;
   if (len > MAX_STRING_LENGTH) throw stringLimitError(c.pos);
-  const fillCps = codePoints(fill);
+  const fillLength = c.length(fill);
   const need = len - cur;
-  const out = fill.repeat(Math.floor(need / fillCps.length)) + fillCps.slice(0, need % fillCps.length).join('');
+  const out = fill.repeat(Math.floor(need / fillLength)) + fill.slice(0, advanceCodePoints(fill, 0, need % fillLength));
   return finishString(atStart ? out + s : s + out, c.pos, c.charge);
+}
+
+const searches = new Map<string, RegExp>();
+
+/** A global regular expression that matches exactly the text `from`, for replacing every occurrence. */
+function literalSearch(from: string): RegExp {
+  let re = searches.get(from);
+  if (!re) {
+    re = new RegExp(from.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&'), 'g');
+    if (searches.size >= 32) searches.clear();
+    searches.set(from, re);
+  }
+  re.lastIndex = 0;
+  return re;
 }
 
 /** Non-overlapping occurrences of a non-empty `sub` in `s`, scanning left to right. */
 function occurrences(s: string, sub: string): number {
-  let n = 0;
-  for (let i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + sub.length)) n++;
-  return n;
+  return (s.length - s.replaceAll(sub, '').length) / sub.length;
 }
 
 // Date helpers
@@ -290,6 +399,146 @@ const START_UNITS = new Set(['day', 'week', 'month', 'year']);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// Patterns
+
+/** Compiles a pattern computed at run time; a pattern outside the dialect fails with `range`. */
+function argPattern(c: CallContext, v: unknown): Pattern {
+  const source = argString(c, v, 'pattern');
+  try {
+    return compilePattern(source);
+  } catch (e) {
+    if (e instanceof ExprSyntaxError) return fail(c, 'range', e.message);
+    throw e;
+  }
+}
+
+// Time zones and times of day
+
+const TIME_OF_DAY = /^(\d{2}):(\d{2})$/;
+
+function argZone(c: CallContext, args: unknown[], index: number): string {
+  const fromEnv = args.length <= index;
+  const v = fromEnv ? c.env('timezone') : args[index];
+  if (typeof v !== 'string') {
+    return fail(c, 'type', `${fromEnv ? 'env.timezone' : 'the time zone'} must be a string, got ${describeKind(v)}`);
+  }
+  if (!isKnownZone(v)) {
+    return fail(c, 'range', `${JSON.stringify(v.length > 64 ? `${v.slice(0, 64)}...` : v)} is not a time zone this host knows${fromEnv ? ' (from env.timezone)' : ''}`);
+  }
+  return v;
+}
+
+function zoned(c: CallContext, ms: number | undefined): number {
+  if (ms === undefined || !Number.isFinite(ms)) return fail(c, 'range', 'the time zone could not be applied');
+  return ms;
+}
+
+// Formatting for people
+
+function envString(c: CallContext, field: string): string {
+  const v = c.env(field);
+  if (typeof v !== 'string') fail(c, 'type', `env.${field} must be a string, got ${describeKind(v)}`);
+  return v;
+}
+
+const NUMBER_STYLES = new Set(['decimal', 'percent', 'currency', 'compact']);
+const NUMBER_OPTIONS = new Set(['style', 'currency', 'digits']);
+const DATE_STYLES = new Set(['short', 'medium', 'long', 'time']);
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+
+function formatNumberImpl(a: unknown[], c: CallContext): string {
+  const n = argNumber(c, a[0], 'number');
+  let style: NumberStyle = 'decimal';
+  let currency: string | undefined;
+  let digits: number | undefined;
+  if (a.length > 1) {
+    const options = argMap(c, a[1], 'options');
+    for (const key of mapKeys(options)) {
+      if (!NUMBER_OPTIONS.has(key)) fail(c, 'range', `unknown option ${JSON.stringify(key)}; the options are style, currency and digits`);
+      const v = options[key];
+      if (v === null) continue;
+      if (key === 'style') {
+        if (typeof v !== 'string') fail(c, 'type', `style must be a string, got ${describeKind(v)}`);
+        if (!NUMBER_STYLES.has(v)) fail(c, 'range', `unknown style ${JSON.stringify(v)}; use decimal, percent, currency or compact`);
+        style = v as NumberStyle;
+      } else if (key === 'currency') {
+        if (typeof v !== 'string') fail(c, 'type', `currency must be a string, got ${describeKind(v)}`);
+        if (!CURRENCY_CODE.test(v)) fail(c, 'range', `currency must be an ISO 4217 code of three letters A to Z, got ${JSON.stringify(v)}`);
+        currency = v;
+      } else {
+        if (typeof v !== 'number') fail(c, 'type', `digits must be a number, got ${describeKind(v)}`);
+        if (!Number.isInteger(v) || v < 0 || v > 6) fail(c, 'range', `digits must be an integer from 0 to 6, got ${v}`);
+        digits = v;
+      }
+    }
+  }
+  const locale = localeFor(envString(c, 'locale'));
+  let code: string | null = null;
+  if (style === 'currency') {
+    if (currency !== undefined) code = currency;
+    else {
+      const v = c.env('currency');
+      if (v !== null) {
+        if (typeof v !== 'string') fail(c, 'type', `env.currency must be a string or null, got ${describeKind(v)}`);
+        if (!CURRENCY_CODE.test(v)) fail(c, 'range', `env.currency must be an ISO 4217 code of three letters A to Z`);
+        code = v;
+      }
+    }
+  }
+  return formatNumberText(n, { locale, style, digits, currency: code });
+}
+
+function formatDateImpl(a: unknown[], c: CallContext): string {
+  const t = argTemporal(c, a[0]);
+  let style: DateStyle = 'medium';
+  if (a.length > 1) {
+    const s = argString(c, a[1], 'style');
+    if (!DATE_STYLES.has(s)) fail(c, 'range', `unknown style ${JSON.stringify(s)}; use short, medium, long or time`);
+    style = s as DateStyle;
+  }
+  if (style === 'time' && t.kind === 'date') fail(c, 'range', 'the time style needs a datetime, not a calendar date');
+  const locale = localeFor(envString(c, 'locale'));
+  if (t.kind === 'date') return formatDateText(locale, style, t.days * MS_PER_DAY, undefined);
+  const zone = argZone(c, [], 0);
+  return formatDateText(locale, style, t.ms, zone);
+}
+
+function envTemporal(c: CallContext, field: string): Temporal {
+  const s = envString(c, field);
+  const t = parseTemporal(s);
+  if (!t) fail(c, 'range', `env.${field} is not an ISO 8601 date or datetime`);
+  return t;
+}
+
+function relativeTimeImpl(a: unknown[], c: CallContext): string {
+  const t = argTemporal(c, a[0]);
+  let seconds: number;
+  if (t.kind === 'datetime') {
+    const now = envTemporal(c, 'now');
+    seconds = (t.ms - temporalMs(now)) / 1000;
+  } else {
+    const today = envTemporal(c, 'today');
+    seconds = (t.days - temporalDays(today)) * 86400;
+  }
+  const locale = localeFor(envString(c, 'locale'));
+  return relativeTimeText(locale, seconds, t.kind === 'date');
+}
+
+function pluralImpl(a: unknown[], c: CallContext): string {
+  const n = argNumber(c, a[0], 'number');
+  const forms = argMap(c, a[1], 'forms');
+  for (const key of mapKeys(forms)) {
+    if (!PLURAL_CATEGORIES.includes(key)) fail(c, 'range', `unknown form ${JSON.stringify(key)}; the forms are zero, one, two, few, many and other`);
+    const v = forms[key];
+    if (typeof v !== 'string') fail(c, 'type', `form ${key} must be a string, got ${describeKind(v)}`);
+  }
+  const other = getOwn(forms, 'other');
+  if (typeof other !== 'string') fail(c, 'range', 'forms must have an other member');
+  const locale = localeFor(envString(c, 'locale'));
+  const chosen = getOwn(forms, pluralCategory(locale, n));
+  return typeof chosen === 'string' ? chosen : other;
+}
+
 function def(min: number, max: number, impl: Impl): Builtin {
   return { min, max, impl };
 }
@@ -303,7 +552,7 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     'size',
     def(1, 1, (a, c) => {
       const v = a[0];
-      if (typeof v === 'string') return codePointLength(v);
+      if (typeof v === 'string') return c.length(v);
       if (Array.isArray(v)) return v.length;
       if (isMap(v)) return ownKeys(v).length;
       return fail(c, 'type', `expected a string, list or map, got ${describeKind(v)}`);
@@ -406,13 +655,33 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
       return mapKeys(m).map((k) => ({ key: k, value: m[k] }));
     }),
   ],
+  [
+    'merge',
+    def(2, 2, (a, c) => {
+      const x = argMap(c, a[0], 'first argument');
+      const y = argMap(c, a[1], 'second argument');
+      const out: MapValue = {};
+      for (const k of ownKeys(x)) defineEntry(out, k, x[k]);
+      for (const k of ownKeys(y)) defineEntry(out, k, y[k]);
+      return out;
+    }),
+  ],
+  [
+    'compact',
+    def(1, 1, (a, c) => {
+      const m = argMap(c, a[0]);
+      const out: MapValue = {};
+      for (const k of ownKeys(m)) if (m[k] !== null) defineEntry(out, k, m[k]);
+      return out;
+    }),
+  ],
 
   // Lists
   [
     'reverse',
     def(1, 1, (a, c) => {
       const v = a[0];
-      if (typeof v === 'string') return codePoints(v).reverse().join('');
+      if (typeof v === 'string') return reverseString(v);
       return argList(c, v, 'argument').slice().reverse();
     }),
   ],
@@ -420,12 +689,13 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     'slice',
     def(2, 3, (a, c) => {
       const v = a[0];
-      const isStr = typeof v === 'string';
-      const items = isStr ? codePoints(v) : argList(c, v, 'argument');
-      const start = clampIndex(argInteger(c, a[1], 'start'), items.length);
-      const end = a.length > 2 ? clampIndex(argInteger(c, a[2], 'end'), items.length) : items.length;
-      const out = end > start ? items.slice(start, end) : [];
-      return isStr ? out.join('') : out;
+      const items = typeof v === 'string' ? undefined : argList(c, v, 'argument');
+      const startArg = argInteger(c, a[1], 'start');
+      const endArg = a.length > 2 ? argInteger(c, a[2], 'end') : undefined;
+      if (items === undefined) return sliceString(c, v as string, startArg, endArg);
+      const start = clampIndex(startArg, items.length);
+      const end = endArg === undefined ? items.length : clampIndex(endArg, items.length);
+      return end > start ? items.slice(start, end) : [];
     }),
   ],
   [
@@ -464,7 +734,7 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
       const strings = new Map<string, number>();
       const out: unknown[] = [];
       for (const item of argList(c, a[0])) {
-        c.charge(deepSize(item, c.remaining()));
+        c.charge(deepSize(item, c.remaining(), c.blocks));
         const k = canonicalKey(item, strings);
         if (!seen.has(k)) {
           seen.add(k);
@@ -472,6 +742,14 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
         }
       }
       return out;
+    }),
+  ],
+  [
+    'enumerate',
+    def(1, 1, (a, c) => {
+      const items = argList(c, a[0]);
+      c.charge(items.length);
+      return items.map((value, index) => ({ index, value }));
     }),
   ],
   [
@@ -491,7 +769,7 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     'contains',
     def(2, 2, (a, c) => {
       const v = a[0];
-      if (Array.isArray(v)) return v.some((x) => chargedEqual(x, a[1], c.charge, c.remaining()));
+      if (Array.isArray(v)) return v.some((x) => chargedEqual(x, a[1], c.charge, c.remaining(), c.blocks));
       return argString(c, v, 'argument').includes(argString(c, a[1], 'substring'));
     }),
   ],
@@ -502,12 +780,13 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
   [
     'trim',
     def(1, 1, (a, c) => {
-      const cps = codePoints(argString(c, a[0]));
+      const s = argString(c, a[0]);
+      // Every White_Space code point is below U+D800, so code units can be tested one by one.
       let i = 0;
-      let j = cps.length;
-      while (i < j && isWhiteSpace((cps[i] as string).codePointAt(0) as number)) i++;
-      while (j > i && isWhiteSpace((cps[j - 1] as string).codePointAt(0) as number)) j--;
-      return cps.slice(i, j).join('');
+      let j = s.length;
+      while (i < j && isWhiteSpace(s.charCodeAt(i))) i++;
+      while (j > i && isWhiteSpace(s.charCodeAt(j - 1))) j--;
+      return i === 0 && j === s.length ? s : s.slice(i, j);
     }),
   ],
   [
@@ -516,7 +795,7 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
       const s = argString(c, a[0]);
       const sep = argString(c, a[1], 'separator');
       // Charge for the parts before building them.
-      c.charge(sep === '' ? codePointLength(s) : occurrences(s, sep) + 1);
+      c.charge(sep === '' ? c.length(s) : occurrences(s, sep) + 1);
       return sep === '' ? codePoints(s) : s.split(sep);
     }),
   ],
@@ -538,28 +817,44 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
       const from = argString(c, a[1], 'search');
       const to = argString(c, a[2], 'replacement');
       if (from === '') fail(c, 'range', 'search string must not be empty');
-      checkUnits(s.length + occurrences(s, from) * (to.length - from.length), c.pos);
-      return finishString(s.split(from).join(to), c.pos, c.charge);
+      // An upper bound of the result's length, counted exactly only when the bound is too high.
+      const grow = to.length - from.length;
+      if (grow > 0 && s.length + Math.floor(s.length / from.length) * grow > MAX_STRING_UNITS) {
+        checkUnits(s.length + occurrences(s, from) * grow, c.pos);
+      } else {
+        checkUnits(s.length, c.pos);
+      }
+      // `$` in a replacement string is special; `$$` stands for one `$`.
+      return finishString(s.replace(literalSearch(from), to.replaceAll('$', '$$$$')), c.pos, c.charge);
     }),
   ],
   [
     'substring',
     def(2, 3, (a, c) => {
-      const cps = codePoints(argString(c, a[0]));
-      const start = clampIndex(argInteger(c, a[1], 'start'), cps.length);
-      const end = a.length > 2 ? clampIndex(argInteger(c, a[2], 'end'), cps.length) : cps.length;
-      return end > start ? cps.slice(start, end).join('') : '';
+      const s = argString(c, a[0]);
+      const start = argInteger(c, a[1], 'start');
+      const end = a.length > 2 ? argInteger(c, a[2], 'end') : undefined;
+      return sliceString(c, s, start, end);
     }),
   ],
   [
     'indexOf',
     def(2, 2, (a, c) => {
       const v = a[0];
-      if (Array.isArray(v)) return v.findIndex((x) => chargedEqual(x, a[1], c.charge, c.remaining()));
+      if (Array.isArray(v)) return v.findIndex((x) => chargedEqual(x, a[1], c.charge, c.remaining(), c.blocks));
       const s = argString(c, v);
       const sub = argString(c, a[1], 'substring');
       const unit = s.indexOf(sub);
       return unit < 0 ? -1 : codePointLength(s.slice(0, unit));
+    }),
+  ],
+  [
+    'matches',
+    def(2, 2, (a, c) => {
+      const s = argString(c, a[0]);
+      const p = argPattern(c, a[1]);
+      c.charge(Math.floor((Math.max(1, p.weight) * c.length(s)) / 256));
+      return p.test(s);
     }),
   ],
   ['padStart', def(2, 3, (a, c) => pad(c, a, true))],
@@ -652,6 +947,48 @@ export const BUILTINS: ReadonlyMap<string, Builtin> = new Map<string, Builtin>([
     }),
   ],
   ['toDate', def(1, 1, (a, c) => dateResult(c, temporalDays(argTemporal(c, a[0]))))],
+  [
+    'atTime',
+    def(2, 3, (a, c) => {
+      const s = argString(c, a[0], 'date');
+      const t = parseTemporal(s);
+      if (!t) fail(c, 'range', `${JSON.stringify(s)} is not an ISO 8601 calendar date`);
+      if (t.kind !== 'date') fail(c, 'range', `${JSON.stringify(s)} is a datetime; atTime() needs a calendar date`);
+      const time = argString(c, a[1], 'time');
+      const m = TIME_OF_DAY.exec(time);
+      const hours = m ? Number(m[1]) : NaN;
+      const minutes = m ? Number(m[2]) : NaN;
+      if (!(hours <= 23 && minutes <= 59)) fail(c, 'range', `${JSON.stringify(time)} is not a time of day in the form HH:MM`);
+      const zone = argZone(c, a, 2);
+      const local = t.days * MS_PER_DAY + (hours * 60 + minutes) * 60_000;
+      return dateTimeResult(c, zoned(c, instantOf(zone, local)));
+    }),
+  ],
+  [
+    'dateIn',
+    def(1, 2, (a, c) => {
+      const t = argTemporal(c, a[0]);
+      // A calendar date is returned unchanged: env.timezone is then not read,
+      // but a zone given as an argument is checked all the same.
+      if (t.kind === 'date') {
+        if (a.length > 1) argZone(c, a, 1);
+        return formatDate(t.days);
+      }
+      const zone = argZone(c, a, 1);
+      const local = zoned(c, wallTime(zone, t.ms));
+      return dateResult(c, Math.floor(local / MS_PER_DAY));
+    }),
+  ],
+
+  // Formatting for people
+  ['formatNumber', def(1, 2, formatNumberImpl)],
+  ['formatDate', def(1, 2, formatDateImpl)],
+  ['relativeTime', def(1, 1, relativeTimeImpl)],
+  ['plural', def(2, 2, pluralImpl)],
+
+  // Questions about the app: evaluated by the evaluator through the host's provider.
+  ['can', def(1, 2, (_a, c) => fail(c, 'effect', 'can() is only called globally'))],
+  ['canSend', def(2, 3, (_a, c) => fail(c, 'effect', 'canSend() is only called globally'))],
   [
     'seconds',
     def(1, 1, (a, c) => {

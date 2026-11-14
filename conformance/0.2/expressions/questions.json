@@ -1,0 +1,17 @@
+[
+  {"name": "can without a provider fails with effect", "expr": "can('approve')", "error": "effect"},
+  {"name": "can with input without a provider fails with effect", "expr": "can('approve', {id: 1})", "error": "effect"},
+  {"name": "canSend without a provider fails with effect", "expr": "canSend('order', 'ship')", "error": "effect"},
+  {"name": "canSend with a key without a provider fails with effect", "expr": "canSend('order', 'ship', 'o1')", "error": "effect"},
+  {"name": "a part action name is a string literal", "expr": "can('billing.refund', {})", "error": "effect"},
+  {"name": "can needs a string literal action name", "expr": "can(x)", "syntaxError": true},
+  {"name": "can action name cannot be a template", "expr": "can(`approve`)", "syntaxError": true},
+  {"name": "can with no arguments", "expr": "can()", "syntaxError": true},
+  {"name": "can with three arguments", "expr": "can('a', {}, 1)", "syntaxError": true},
+  {"name": "canSend needs a string literal flow name", "expr": "canSend(f, 'ship')", "syntaxError": true},
+  {"name": "canSend needs a string literal event name", "expr": "canSend('order', e)", "syntaxError": true},
+  {"name": "canSend with one argument", "expr": "canSend('order')", "syntaxError": true},
+  {"name": "canSend with four arguments", "expr": "canSend('order', 'ship', 1, 2)", "syntaxError": true},
+  {"name": "can is only called globally", "expr": "'approve'.can()", "syntaxError": true},
+  {"name": "canSend is only called globally", "expr": "'order'.canSend('ship')", "syntaxError": true}
+]

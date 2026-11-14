@@ -3,6 +3,7 @@ import { MACRO_NAMES } from './ast.ts';
 import { ExprSyntaxError } from './errors.ts';
 import { Lexer, decodeEscape } from './lexer.ts';
 import type { Token } from './lexer.ts';
+import { compilePattern } from './pattern.ts';
 
 /** Longest accepted source, in Unicode code points. */
 export const MAX_SOURCE_LENGTH = 10000;
@@ -12,6 +13,40 @@ export const MAX_DEPTH = 100;
 export const RESERVED_WORDS: ReadonlySet<string> = new Set(['true', 'false', 'null', 'in']);
 
 const RELATIONAL = new Set(['==', '!=', '<', '<=', '>', '>=']);
+
+/** Names that are only global calls and are given their own syntax. */
+export const GLOBAL_MACRO_NAMES: readonly string[] = ['has', 'default', 'let'];
+
+/** Names that are only global calls; written as a method call, each is a syntax error. */
+const GLOBAL_ONLY: ReadonlySet<string> = new Set([...GLOBAL_MACRO_NAMES, 'can', 'canSend']);
+
+function isStringLiteral(e: Expr | undefined): boolean {
+  return e !== undefined && e.kind === 'literal' && typeof e.value === 'string';
+}
+
+/** A string literal pattern argument of `matches` must be in the pattern dialect. */
+function checkLiteralPattern(arg: Expr | undefined): void {
+  if (!arg || arg.kind !== 'literal' || typeof arg.value !== 'string') return;
+  try {
+    compilePattern(arg.value);
+  } catch (e) {
+    if (e instanceof ExprSyntaxError) throw new ExprSyntaxError(`matches(): ${e.message}`, arg.pos);
+    throw e;
+  }
+}
+
+/** `can(a)`, `can(a, i)`, `canSend(f, e)` and `canSend(f, e, k)` with literal names. */
+function checkQuestion(name: string, args: Expr[], pos: number): void {
+  if (name === 'can') {
+    if (args.length < 1 || args.length > 2 || !isStringLiteral(args[0])) {
+      throw new ExprSyntaxError("can() takes an action name as a string literal and an optional input, such as can('approve', {id: x})", pos);
+    }
+    return;
+  }
+  if (args.length < 2 || args.length > 3 || !isStringLiteral(args[0]) || !isStringLiteral(args[1])) {
+    throw new ExprSyntaxError("canSend() takes a flow name and an event name as string literals and an optional key, such as canSend('order', 'ship')", pos);
+  }
+}
 
 function codePointLength(s: string): number {
   let n = 0;
@@ -33,8 +68,9 @@ class Parser {
   private depth = 0;
   private readonly heights = new WeakMap<object, number>();
 
-  constructor(src: string) {
+  constructor(src: string, start = 0) {
     this.lx = new Lexer(src);
+    this.lx.pos = start;
     this.tok = this.lx.next();
   }
 
@@ -42,6 +78,13 @@ class Parser {
     const e = this.parseExpression();
     if (this.tok.type !== 'eof') this.unexpected();
     return e;
+  }
+
+  /** Parses one expression that must be followed by `]`; returns the offset of that `]`. */
+  parseUntilBracket(): number {
+    this.parseExpression();
+    if (!this.isPunct(']')) this.unexpected("']'");
+    return this.tok.pos;
   }
 
   // Helpers
@@ -213,6 +256,10 @@ class Parser {
           if (MACRO_NAMES.has(name)) {
             e = this.makeMacro(pos, name as MacroName, e, args);
           } else {
+            if (GLOBAL_ONLY.has(name)) {
+              throw new ExprSyntaxError(`${name}() is only called globally, as ${name}(...), not as a method`, pos);
+            }
+            if (name === 'matches') checkLiteralPattern(args[0]);
             e = this.make({ kind: 'method', pos, target: e, name, args }, [e, ...args]);
           }
         } else {
@@ -313,6 +360,18 @@ class Parser {
       }
       return this.make({ kind: 'default', pos: t.pos, value, fallback }, [value, fallback]);
     }
+    if (name === 'let') {
+      const variable = args[0];
+      const value = args[1];
+      const body = args[2];
+      if (args.length !== 3 || variable === undefined || value === undefined || body === undefined) {
+        throw new ExprSyntaxError('let() takes a name, a value and an expression, such as let(x, a + b, x * x)', t.pos);
+      }
+      if (variable.kind !== 'ident') throw new ExprSyntaxError('the first argument of let() must be a name', variable.pos);
+      return this.make({ kind: 'let', pos: t.pos, name: variable.name, value, body }, [value, body]);
+    }
+    if (name === 'can' || name === 'canSend') checkQuestion(name, args, t.pos);
+    if (name === 'matches') checkLiteralPattern(args[1]);
     return this.make({ kind: 'call', pos: t.pos, name, args }, args);
   }
 
@@ -393,6 +452,17 @@ class Parser {
     }
     return this.make({ kind: 'template', pos, strings, values }, values);
   }
+}
+
+/**
+ * Finds the end of the expression that starts at `start` in `src` and is
+ * closed by a `]`, as in a path selector. Returns the offset of that `]`.
+ * A `]` inside a string or template literal, or one that closes a `[` inside
+ * the expression, does not end it. Throws `ExprSyntaxError` if no such
+ * expression is there.
+ */
+export function scanBracketedExpression(src: string, start: number): number {
+  return new Parser(src, start).parseUntilBracket();
 }
 
 /** Parses expression source text (without a leading `=`). */

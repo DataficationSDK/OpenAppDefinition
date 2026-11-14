@@ -2,10 +2,11 @@
  * Runs the language-neutral vectors in conformance/0.2/expressions/.
  *
  * Vector shapes (each file is a JSON array):
- *   { name, expr, scope?, budget?, effects?, expect | error | syntaxError }
+ *   { name, expr, scope?, budget?, effects?, expect | expectPattern | error | syntaxError }
  *   { name, value, scope?, expect | error | syntaxError, pointer? }   dynamic values
- *   { name, path, expect | syntaxError }                              paths
+ *   { name, path, expect | syntaxError }                              paths; a selector is { field, expr }
  *   { name, expr, references, functions, identifiers }                static analysis
+ *   { name, expr, types, typeErrors, resultType? }                    static types
  */
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -13,7 +14,11 @@ import { describe, it } from 'node:test';
 import {
   ExprEvalError,
   ExprSyntaxError,
+  checkExpression,
+  compilePattern,
   compileValue,
+  createTypeContext,
+  describeType,
   evaluate,
   evaluateValue,
   freeIdentifiers,
@@ -21,8 +26,9 @@ import {
   parse,
   parsePath,
   references,
+  sameType,
 } from '../src/index.ts';
-import type { EvalOptions } from '../src/index.ts';
+import type { EvalOptions, StaticType } from '../src/index.ts';
 
 interface Vector {
   name: string;
@@ -39,6 +45,10 @@ interface Vector {
   references?: string[][];
   functions?: string[];
   identifiers?: string[];
+  expectPattern?: string;
+  types?: Record<string, unknown>;
+  typeErrors?: string[];
+  resultType?: unknown;
 }
 
 const dir = new URL('../../../conformance/0.2/expressions/', import.meta.url);
@@ -67,9 +77,25 @@ function run(v: Vector): void {
     return;
   }
 
+  if (v.types !== undefined) {
+    const ctx = createTypeContext();
+    const scopeTypes = new Map<string, StaticType>();
+    for (const [name, ref] of Object.entries(v.types)) scopeTypes.set(name, ctx.fromRef(ref));
+    const result = checkExpression(parse(v.expr as string), scopeTypes);
+    const codes = result.problems.map((p) => p.code).sort();
+    assert.deepEqual(codes, [...(v.typeErrors ?? [])].sort(), result.problems.map((p) => p.message).join('; '));
+    if (v.resultType !== undefined) {
+      const want = ctx.fromRef(v.resultType);
+      assert.ok(sameType(result.type, want), `type is ${describeType(result.type, 4)}, expected ${describeType(want, 4)}`);
+    }
+    return;
+  }
+
   if (v.path !== undefined) {
-    if (v.syntaxError) assert.throws(() => parsePath(v.path as string), ExprSyntaxError);
-    else assert.deepEqual(parsePath(v.path), v.expect);
+    const parsed = (): unknown =>
+      parsePath(v.path as string, { selectors: true }).map((s) => (typeof s === 'string' ? s : { field: s.field, expr: s.expr }));
+    if (v.syntaxError) assert.throws(parsed, ExprSyntaxError);
+    else assert.deepEqual(parsed(), v.expect);
     return;
   }
 
@@ -94,6 +120,12 @@ function run(v: Vector): void {
       if (v.pointer !== undefined) assert.equal(err.pointer, v.pointer);
       return true;
     });
+    return;
+  }
+  if (v.expectPattern !== undefined) {
+    const out = exec();
+    assert.equal(typeof out, 'string', `expected a string, got ${JSON.stringify(out)}`);
+    assert.ok(compilePattern(v.expectPattern).test(out as string), `${JSON.stringify(out)} does not match ${v.expectPattern}`);
     return;
   }
   assert.ok('expect' in v, 'vector has no expectation');

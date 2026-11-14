@@ -32,6 +32,7 @@ export type MacroName =
   | 'count'
   | 'sortBy'
   | 'groupBy'
+  | 'indexBy'
   | 'sumBy'
   | 'minBy'
   | 'maxBy'
@@ -46,6 +47,7 @@ export const MACRO_NAMES: ReadonlySet<string> = new Set<MacroName>([
   'count',
   'sortBy',
   'groupBy',
+  'indexBy',
   'sumBy',
   'minBy',
   'maxBy',
@@ -120,6 +122,15 @@ export interface DefaultExpr {
   fallback: Expr;
 }
 
+/** `let(name, value, body)`. `name` is bound to the value of `value` only inside `body`. */
+export interface LetExpr {
+  kind: 'let';
+  pos: number;
+  name: string;
+  value: Expr;
+  body: Expr;
+}
+
 export interface UnaryExpr {
   kind: 'unary';
   pos: number;
@@ -178,6 +189,7 @@ export type Expr =
   | MacroExpr
   | HasExpr
   | DefaultExpr
+  | LetExpr
   | UnaryExpr
   | BinaryExpr
   | ConditionalExpr

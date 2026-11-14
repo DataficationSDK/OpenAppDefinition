@@ -4,7 +4,9 @@ import {
   ExprEvalError,
   ExprSyntaxError,
   FUNCTION_NAMES,
+  GLOBAL_MACRO_NAMES,
   LIST_MACRO_NAMES,
+  RESERVED_ROOTS,
   compileValue,
   evaluate,
   evaluateValue,
@@ -83,6 +85,28 @@ describe('parse', () => {
     assert.equal(err.name, 'ExprSyntaxError');
   });
 
+  it('parses every example of the chapter', () => {
+    const examples = [
+      'state.goal - state.saved',
+      'sum(state.deposits.map(d, d.amount))',
+      "state.deposits.filter(d, d.date >= startOf(toDate(env.now), 'month')).sumBy(d, d.amount)",
+      "'manager' in user.roles",
+      "has(state.profile.email) && state.profile.email.endsWith('@example.com')",
+      "default(state.form.note, '')",
+      '`You saved ${round(state.saved / state.goal * 100)}% of ${state.goal}`',
+      'state.tasks.groupBy(t, t.status)',
+      "daysBetween(toDate(env.now), state.trip.departs) <= 7 ? 'soon' : 'later'",
+      "`Put aside ${formatNumber(state.weekly, {style: 'currency'})} a week`",
+      '`Updated ${relativeTime(sources.tickets.updatedAt)}`',
+      'let(byItem, state.answers.indexBy(a, a.itemId), state.items.filter(i, !(i.id in byItem)))',
+      'merge(item, {done: true, doneAt: env.now})',
+      "matches(trim(input.word), '^[a-z]+$')",
+      "atTime(addDays(state.deadline, -3), '09:00')",
+      "can('approveRequest', {id: item.id})",
+    ];
+    for (const e of examples) assert.doesNotThrow(() => parse(e), e);
+  });
+
   it('rejects hostile inputs with a syntax error rather than exhausting the stack', () => {
     const inputs = [
       '1+'.repeat(6000) + '1',
@@ -95,6 +119,8 @@ describe('parse', () => {
       '`${'.repeat(3000) + '1' + '}`'.repeat(3000),
       'f(' .repeat(3000) + ')'.repeat(3000),
       'true ? 1 : '.repeat(800) + '0',
+      'let(a, 1, '.repeat(2000) + 'a' + ')'.repeat(2000),
+      'let(a, '.repeat(3000) + '1' + ', a)'.repeat(3000),
       '"' + 'x'.repeat(200000) + '"',
     ];
     for (const src of inputs) {
@@ -136,6 +162,11 @@ describe('evaluate', () => {
       'state.people.distinctBy(p, p.team)',
       'state.people.minBy(p, p.name)',
       '{"a": state.m}',
+      'merge(state.m, {c: 3})',
+      'compact(state.m)',
+      'enumerate(state.xs)',
+      'state.people.indexBy(p, p.name)',
+      'let(m, state.m, m.a)',
     ];
     for (const e of exprs) evaluate(e, scope);
     assert.equal(JSON.stringify(scope), snapshot);
@@ -144,12 +175,21 @@ describe('evaluate', () => {
   it('returns fresh containers for constructed lists and maps', () => {
     const xs = [1, 2, 3];
     const scope = { xs };
-    for (const e of ['xs + []', 'reverse(reverse(xs))', 'xs.filter(x, true)', 'slice(xs, 0)', 'xs.sortBy(x, x)', 'distinct(xs)', 'flatten(xs)']) {
+    for (const e of ['xs + []', 'reverse(reverse(xs))', 'xs.filter(x, true)', 'slice(xs, 0)', 'xs.sortBy(x, x)', 'distinct(xs)', 'flatten(xs)', 'let(l, xs, l + [])']) {
       const out = evaluate(e, scope) as number[];
       assert.notEqual(out, xs, e);
       assert.deepEqual(out, xs, e);
       out.push(99);
       assert.deepEqual(xs, [1, 2, 3], e);
+    }
+  });
+
+  it('returns fresh maps from merge and compact', () => {
+    const m = { a: 1 };
+    for (const e of ['merge(m, {})', 'merge({}, m)', 'compact(m)']) {
+      const out = evaluate(e, { m }) as Record<string, unknown>;
+      assert.notEqual(out, m, e);
+      assert.deepEqual(out, m, e);
     }
   });
 
@@ -299,6 +339,13 @@ describe('static analysis', () => {
     assert.deepEqual(functionsUsed(e), ['sum', 'filter', 'map']);
     assert.deepEqual(freeIdentifiers(e), ['state', 'input']);
   });
+
+  it('treats let names as local to the body', () => {
+    const e = parse('let(t, state.items.filter(i, i.open), size(t) + size(other))');
+    assert.deepEqual(references(e), [['state', 'items'], ['other']]);
+    assert.deepEqual(freeIdentifiers(e), ['state', 'other']);
+    assert.deepEqual(functionsUsed(e), ['let', 'filter', 'size']);
+  });
 });
 
 describe('dynamic values', () => {
@@ -394,6 +441,15 @@ describe('paths', () => {
   });
 });
 
+describe('reserved roots', () => {
+  it('lists every root name a host may supply', () => {
+    assert.deepEqual(
+      [...RESERVED_ROOTS].sort(),
+      ['capabilities', 'env', 'error', 'event', 'flows', 'grants', 'index', 'input', 'item', 'output', 'parts', 'sources', 'state', 'user', 'view'].sort(),
+    );
+  });
+});
+
 describe('exports', () => {
   it('lists every documented function and macro', () => {
     const documented = [
@@ -401,12 +457,14 @@ describe('exports', () => {
       'keys', 'values', 'entries', 'reverse', 'slice', 'first', 'last', 'flatten', 'distinct', 'range', 'contains',
       'startsWith', 'endsWith', 'lower', 'upper', 'trim', 'split', 'join', 'replace', 'substring', 'indexOf',
       'padStart', 'padEnd', 'addDays', 'addMonths', 'addDuration', 'daysBetween', 'durationBetween', 'datePart',
-      'startOf', 'toDate', 'seconds', 'random', 'uuid',
+      'startOf', 'toDate', 'seconds', 'random', 'uuid', 'merge', 'compact', 'enumerate', 'matches', 'atTime', 'dateIn',
+      'formatNumber', 'formatDate', 'relativeTime', 'plural', 'can', 'canSend',
     ];
     assert.deepEqual([...FUNCTION_NAMES].sort(), [...documented].sort());
     assert.deepEqual(
       [...LIST_MACRO_NAMES].sort(),
-      ['all', 'count', 'distinctBy', 'exists', 'filter', 'find', 'groupBy', 'map', 'maxBy', 'minBy', 'sortBy', 'sumBy'].sort(),
+      ['all', 'count', 'distinctBy', 'exists', 'filter', 'find', 'groupBy', 'indexBy', 'map', 'maxBy', 'minBy', 'sortBy', 'sumBy'].sort(),
     );
+    assert.deepEqual([...GLOBAL_MACRO_NAMES], ['has', 'default', 'let']);
   });
 });

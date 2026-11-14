@@ -1,6 +1,30 @@
 import type { Expr } from './ast.ts';
+import type { PathSegment } from './paths.ts';
 
-/** Macro variables in scope during a walk, innermost first. */
+/**
+ * The `env` fields a function reads from the scope, given its number of
+ * arguments (the receiver of a method call counts).
+ */
+export function envFieldsRead(name: string, argCount: number): readonly string[] {
+  switch (name) {
+    case 'formatNumber':
+      return ['locale', 'currency'];
+    case 'formatDate':
+      return ['locale', 'timezone'];
+    case 'relativeTime':
+      return ['now', 'today', 'locale'];
+    case 'plural':
+      return ['locale'];
+    case 'atTime':
+      return argCount < 3 ? ['timezone'] : [];
+    case 'dateIn':
+      return argCount < 2 ? ['timezone'] : [];
+    default:
+      return [];
+  }
+}
+
+/** Macro and `let` variables in scope during a walk, innermost first. */
 interface Bound {
   name: string;
   parent: Bound | null;
@@ -60,11 +84,18 @@ function walk(node: Expr, bound: Bound | null, v: Visitor): void {
     case 'call':
       v.fn?.(node.name);
       for (const a of node.args) walk(a, bound, v);
+      for (const f of envFieldsRead(node.name, node.args.length)) v.path?.(['env', f]);
       return;
     case 'method':
       walk(node.target, bound, v);
       v.fn?.(node.name);
       for (const a of node.args) walk(a, bound, v);
+      for (const f of envFieldsRead(node.name, node.args.length + 1)) v.path?.(['env', f]);
+      return;
+    case 'let':
+      v.fn?.('let');
+      walk(node.value, bound, v);
+      walk(node.body, { name: node.name, parent: bound }, v);
       return;
     case 'macro':
       walk(node.target, bound, v);
@@ -121,8 +152,10 @@ class PathSet {
 
 /**
  * Root-anchored static paths an expression reads, in first-read order, without
- * duplicates. Macro-bound variables are excluded. A path stops before the
- * first index that is not a string literal.
+ * duplicates. Variables bound by list macros and `let` are excluded. A path
+ * stops before the first index that is not a string literal. Functions that
+ * read `env` add the fields they read, after the references of their
+ * arguments.
  */
 export function references(expr: Expr): string[][] {
   const set = new PathSet();
@@ -144,7 +177,19 @@ export function functionsUsed(expr: Expr): string[] {
   return [...out];
 }
 
-/** Distinct root identifiers an expression reads, excluding macro-bound variables. */
+/**
+ * The references of a path: the path up to its first selector, then the
+ * references of each selector expression, without duplicates.
+ */
+export function pathReferences(path: readonly PathSegment[]): string[][] {
+  const set = new PathSet();
+  const first = path.findIndex((s) => typeof s !== 'string');
+  set.add((first < 0 ? path : path.slice(0, first)) as string[]);
+  for (const s of path) if (typeof s !== 'string') walk(s.tree, null, { path: (p) => set.add(p) });
+  return set.paths;
+}
+
+/** Distinct root identifiers an expression reads, excluding variables bound by list macros and `let`. */
 export function freeIdentifiers(expr: Expr): string[] {
   const out = new Set<string>();
   walk(expr, null, { root: (n) => out.add(n) });

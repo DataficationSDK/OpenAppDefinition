@@ -1,4 +1,4 @@
-import type { BinaryExpr, Expr, MacroExpr } from './ast.ts';
+import type { BinaryExpr, CallExpr, Expr, MacroExpr } from './ast.ts';
 import { ExprEvalError } from './errors.ts';
 import type { EvalSubcode } from './errors.ts';
 import {
@@ -12,11 +12,13 @@ import {
   finishString,
   finite,
 } from './functions.ts';
-import type { CallContext, Effects } from './functions.ts';
+import type { CallContext, Effects, Questions, QuestionContext } from './functions.ts';
 import { parse } from './parser.ts';
 import {
   MAX_STRING_UNITS,
   canonicalKey,
+  BLOCK_SIZE,
+  codePointLength,
   compareStrings,
   deepSize,
   defineEntry,
@@ -28,14 +30,56 @@ import type { MapValue } from './values.ts';
 
 export const DEFAULT_BUDGET = 100_000;
 
+/** The extra cost of `matches` with a pattern that is not a string literal. */
+export const PATTERN_COMPILE_COST = 40;
+
 export interface EvalOptions {
   /** Cost units available to one evaluation. Default 100000. */
   budget?: number;
   /** Supplies `random()` and `uuid()`. Without it those functions fail with subcode `effect`. */
   effects?: Effects;
+  /**
+   * Answers `can()` and `canSend()`. Without it those functions fail with
+   * subcode `effect`. See `Questions` for how guards are charged.
+   */
+  questions?: Questions;
 }
 
-/** Macro variable bindings, innermost first. */
+/** The cost units left to one evaluation, shared with the guards it has a host evaluate. */
+class Meter {
+  remaining: number;
+  exhausted = false;
+  /** Code point counts of the long strings seen in this evaluation, so each is counted once. */
+  private readonly lengths = new Map<string, number>();
+
+  constructor(budget: number) {
+    this.remaining = budget;
+  }
+
+  /** The number of code points of `s`. */
+  length(s: string): number {
+    if (s.length < BLOCK_SIZE) return codePointLength(s);
+    let n = this.lengths.get(s);
+    if (n === undefined) {
+      n = codePointLength(s);
+      this.lengths.set(s, n);
+    }
+    return n;
+  }
+
+  /** The blocks of `s`: its code points divided by 1,024, rounded down. */
+  readonly blocks = (s: string): number => (s.length < BLOCK_SIZE ? 0 : Math.floor(this.length(s) / BLOCK_SIZE));
+
+  charge(units: number, pos: number): void {
+    this.remaining -= units;
+    if (this.remaining < 0) {
+      this.exhausted = true;
+      fail('budget', 'evaluation exceeded its cost budget', pos);
+    }
+  }
+}
+
+/** Macro and `let` bindings, innermost first. */
 interface Binding {
   name: string;
   value: unknown;
@@ -49,26 +93,25 @@ function fail(subcode: EvalSubcode, message: string, pos: number): never {
 }
 
 class Evaluator {
-  private remaining: number;
+  private readonly meter: Meter;
   private readonly scope: Record<string, unknown>;
   private readonly effects: Effects | undefined;
+  private readonly questions: Questions | undefined;
 
-  constructor(scope: Record<string, unknown>, options: EvalOptions | undefined) {
-    const budget = options?.budget ?? DEFAULT_BUDGET;
-    if (typeof budget !== 'number' || !(budget >= 0)) throw new TypeError('budget must be a non-negative number');
-    this.remaining = budget;
+  constructor(scope: Record<string, unknown>, meter: Meter, effects: Effects | undefined, questions: Questions | undefined) {
+    this.meter = meter;
     this.scope = scope;
-    this.effects = options?.effects;
+    this.effects = effects;
+    this.questions = questions;
   }
 
   /** Units left, used to cap the work of metering itself. */
   left(): number {
-    return Math.max(0, this.remaining);
+    return Math.max(0, this.meter.remaining);
   }
 
   charge(units: number, pos: number): void {
-    this.remaining -= units;
-    if (this.remaining < 0) fail('budget', 'evaluation exceeded its cost budget', pos);
+    this.meter.charge(units, pos);
   }
 
   eval(node: Expr, env: Binding | null): unknown {
@@ -83,6 +126,7 @@ class Evaluator {
       case 'index':
         return this.index(this.eval(node.target, env), this.eval(node.index, env), node.pos);
       case 'call':
+        if (node.name === 'can' || node.name === 'canSend') return this.question(node, env);
         return this.call(node.name, node.args, null, node.pos, env);
       case 'method':
         return this.call(node.name, node.args, node.target, node.pos, env);
@@ -99,6 +143,10 @@ class Evaluator {
           throw e;
         }
         return v === null ? this.eval(node.fallback, env) : v;
+      }
+      case 'let': {
+        const value = this.eval(node.value, env);
+        return this.eval(node.body, { name: node.name, value, parent: env });
       }
       case 'unary': {
         const v = this.eval(node.operand, env);
@@ -180,6 +228,7 @@ class Evaluator {
     }
     if (isMap(target)) {
       if (typeof key !== 'string') fail('type', `map key must be a string, got ${describeKind(key)}`, pos);
+      this.charge(this.meter.blocks(key), pos);
       return this.member(target, key, pos);
     }
     return fail('type', `cannot index a ${describeKind(target)}`, pos);
@@ -229,7 +278,10 @@ class Evaluator {
       case '>=': {
         let c: number;
         if (typeof l === 'number' && typeof r === 'number') c = l - r;
-        else if (typeof l === 'string' && typeof r === 'string') c = compareStrings(l, r);
+        else if (typeof l === 'string' && typeof r === 'string') {
+          this.charge(Math.min(this.meter.blocks(l), this.meter.blocks(r)), pos);
+          c = compareStrings(l, r);
+        }
         else return fail('type', `'${op}' needs two numbers or two strings, got ${describeKind(l)} and ${describeKind(r)}`, pos);
         if (op === '<') return c < 0;
         if (op === '<=') return c <= 0;
@@ -244,6 +296,7 @@ class Evaluator {
         }
         if (isMap(r)) {
           if (typeof l !== 'string') fail('type', `map keys are strings, got ${describeKind(l)}`, pos);
+          this.charge(this.meter.blocks(l), pos);
           return getOwn(r, l) !== undefined;
         }
         return fail('type', `'in' needs a list or map on the right, got ${describeKind(r)}`, pos);
@@ -276,7 +329,7 @@ class Evaluator {
   }
 
   private equal(a: unknown, b: unknown, pos: number): boolean {
-    return chargedEqual(a, b, (n) => this.charge(n, pos), this.left());
+    return chargedEqual(a, b, (n) => this.charge(n, pos), this.left(), this.meter.blocks);
   }
 
   private call(name: string, argNodes: Expr[], target: Expr | null, pos: number, env: Binding | null): unknown {
@@ -290,15 +343,111 @@ class Evaluator {
     const args: unknown[] = [];
     if (target) args.push(this.eval(target, env));
     for (const a of argNodes) args.push(this.eval(a, env));
-    this.charge(extraCost(args), pos);
+    this.charge(this.argumentCost(args), pos);
+    if (name === 'matches') {
+      // A pattern that is not a string literal is compiled when it is used.
+      const p = target ? argNodes[0] : argNodes[1];
+      if (!(p && p.kind === 'literal' && typeof p.value === 'string')) this.charge(PATTERN_COMPILE_COST, pos);
+    }
+    const meter = this.meter;
     const ctx: CallContext = {
       name,
       pos,
       effects: this.effects,
       charge: (units: number) => this.charge(units, pos),
       remaining: () => this.left(),
+      env: (field: string) => this.envField(field, pos),
+      blocks: meter.blocks,
+      length: (str: string) => meter.length(str),
     };
     return fn.impl(args, ctx);
+  }
+
+  /** Rule 3: the elements of list arguments, the keys of map arguments and the blocks of string arguments. */
+  private argumentCost(args: unknown[]): number {
+    let n = extraCost(args);
+    for (const a of args) if (typeof a === 'string' && a.length >= BLOCK_SIZE) n += this.meter.blocks(a);
+    return n;
+  }
+
+  /** Reads `env.<field>` from the scope exactly as the expression `env.<field>` would. */
+  private envField(field: string, pos: number): unknown {
+    if (!hasOwn.call(this.scope, 'env') || this.scope['env'] === undefined) {
+      return fail('unknownIdentifier', `unknown identifier 'env' (needed to read env.${field})`, pos);
+    }
+    return this.member(this.scope['env'], field, pos);
+  }
+
+  /** `can()` and `canSend()`, answered by the host's provider. */
+  private question(node: CallExpr, env: Binding | null): boolean {
+    const { name, pos } = node;
+    const count = node.args.length;
+    const [lo, hi] = name === 'can' ? [1, 2] : [2, 3];
+    if (count < lo || count > hi) fail('arity', `${name}() takes ${lo} or ${hi} arguments, got ${count}`, pos);
+    const args = node.args.map((a) => this.eval(a, env));
+    this.charge(this.argumentCost(args), pos);
+    for (let i = 0; i < (name === 'can' ? 1 : 2); i++) {
+      if (typeof args[i] !== 'string') fail('type', `${name}(): argument ${i + 1} must be a string, got ${describeKind(args[i])}`, pos);
+    }
+    let input: MapValue = {};
+    if (name === 'can' && count === 2) {
+      if (!isMap(args[1])) fail('type', `can(): the input must be a map, got ${describeKind(args[1])}`, pos);
+      input = args[1];
+    }
+    if (name === 'can') this.charge(deepSize(input, this.left(), this.meter.blocks), pos);
+    const provider = this.questions;
+    if (!provider) fail('effect', `${name}() is not available here`, pos);
+    const ctx = this.questionContext(pos);
+    let answer: unknown;
+    try {
+      answer =
+        name === 'can'
+          ? provider.can({ action: args[0] as string, input }, ctx)
+          : provider.canSend(
+              count === 3 ? { flow: args[0] as string, event: args[1] as string, key: args[2] } : { flow: args[0] as string, event: args[1] as string },
+              ctx,
+            );
+    } catch (e) {
+      if (this.meter.exhausted) fail('budget', 'evaluation exceeded its cost budget', pos);
+      throw e;
+    }
+    // A budget failure inside a guard fails the calling evaluation, whatever the provider did with it.
+    if (this.meter.exhausted) fail('budget', 'evaluation exceeded its cost budget', pos);
+    if (typeof answer !== 'boolean') fail('effect', `the host's answer to ${name}() is not a boolean`, pos);
+    return answer;
+  }
+
+  private questionContext(pos: number): QuestionContext {
+    const meter = this.meter;
+    const run = (expr: Expr | string, scope: Record<string, unknown>): unknown => {
+      if (meter.exhausted) fail('budget', 'evaluation exceeded its cost budget', pos);
+      const tree = typeof expr === 'string' ? parseCached(expr) : expr;
+      if (scope === null || typeof scope !== 'object') throw new TypeError('scope must be an object');
+      try {
+        return new Evaluator(scope, meter, undefined, undefined).eval(tree, null);
+      } catch (e) {
+        const err = asEvalError(e);
+        if (err instanceof ExprEvalError && err.subcode === 'budget') meter.exhausted = true;
+        throw err;
+      }
+    };
+    return {
+      scope: this.scope,
+      evaluate: run,
+      test: (expr, scope) => {
+        try {
+          return run(expr, scope) === true;
+        } catch (e) {
+          if (e instanceof ExprEvalError && e.subcode !== 'budget') return false;
+          throw e;
+        }
+      },
+      charge: (units: number) => {
+        if (!(units >= 0)) throw new TypeError('units must be a non-negative number');
+        this.charge(units, pos);
+      },
+      remaining: () => this.left(),
+    };
   }
 
   private macro(node: MacroExpr, env: Binding | null): unknown {
@@ -308,6 +457,12 @@ class Evaluator {
     const run = (item: unknown): unknown => {
       this.charge(1, pos);
       return this.eval(body, { name: variable, value: item, parent: env });
+    };
+    // The keys of sortBy, minBy, maxBy, groupBy and indexBy cost their deep size.
+    const key = (item: unknown): unknown => {
+      const k = run(item);
+      this.charge(deepSize(k, this.left(), this.meter.blocks), pos);
+      return k;
     };
     const predicate = (item: unknown): boolean => {
       const v = run(item);
@@ -334,16 +489,25 @@ class Evaluator {
         return n;
       }
       case 'sortBy': {
-        const keys = list.map(run);
+        const keys = list.map(key);
         checkComparable(keys, pos, 'sortBy() keys');
         const order = keys.map((_, i) => i);
         order.sort((a, b) => compareComparable(keys[a], keys[b]) || a - b);
         return order.map((i) => list[i]);
       }
+      case 'indexBy': {
+        const out: MapValue = {};
+        for (const x of list) {
+          const k = key(x);
+          if (typeof k !== 'string') fail('type', `indexBy() keys must be strings, got ${describeKind(k)}`, body.pos);
+          defineEntry(out, k, x);
+        }
+        return out;
+      }
       case 'groupBy': {
         const out: MapValue = {};
         for (const x of list) {
-          const k = run(x);
+          const k = key(x);
           if (typeof k !== 'string') fail('type', `groupBy() keys must be strings, got ${describeKind(k)}`, body.pos);
           const group = getOwn(out, k);
           if (Array.isArray(group)) group.push(x);
@@ -363,7 +527,7 @@ class Evaluator {
       case 'minBy':
       case 'maxBy': {
         if (list.length === 0) return null;
-        const keys = list.map(run);
+        const keys = list.map(key);
         checkComparable(keys, pos, `${node.name}() keys`);
         const sign = node.name === 'maxBy' ? 1 : -1;
         let best = 0;
@@ -377,9 +541,9 @@ class Evaluator {
         const strings = new Map<string, number>();
         const out: unknown[] = [];
         for (const x of list) {
-          const key = run(x);
-          this.charge(deepSize(key, this.left()), pos);
-          const k = canonicalKey(key, strings);
+          const value = run(x);
+          this.charge(deepSize(value, this.left(), this.meter.blocks), pos);
+          const k = canonicalKey(value, strings);
           if (!seen.has(k)) {
             seen.add(k);
             out.push(x);
@@ -415,7 +579,9 @@ function parseCached(source: string): Expr {
 export function evaluate(expr: Expr | string, scope: Record<string, unknown>, options?: EvalOptions): unknown {
   const tree = typeof expr === 'string' ? parseCached(expr) : expr;
   if (scope === null || typeof scope !== 'object') throw new TypeError('scope must be an object');
-  const evaluator = new Evaluator(scope, options);
+  const budget = options?.budget ?? DEFAULT_BUDGET;
+  if (typeof budget !== 'number' || !(budget >= 0)) throw new TypeError('budget must be a non-negative number');
+  const evaluator = new Evaluator(scope, new Meter(budget), options?.effects, options?.questions);
   try {
     return evaluator.eval(tree, null);
   } catch (e) {

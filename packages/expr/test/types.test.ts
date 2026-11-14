@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  ANY,
+  BOOLEAN,
+  FUNCTION_NAMES,
+  NULL,
+  NUMBER,
+  STRING,
+  TYPED_FUNCTION_NAMES,
+  checkExpression,
+  checkPath,
+  checkValue,
+  createTypeContext,
+  describeType,
+  isCompatible,
+  jsonType,
+  listOf,
+  mapOf,
+  mapOfRest,
+  parse,
+  parsePath,
+  sameType,
+  typeFromRef,
+  union,
+  unionAll,
+} from '../src/index.ts';
+import type { MapType, StaticType } from '../src/index.ts';
+
+const types: Record<string, unknown> = {
+  Transaction: {
+    type: 'object',
+    properties: { id: { type: 'string' }, amount: { type: 'number' }, date: { type: 'string', format: 'date' }, memo: { type: 'string' } },
+    additionalProperties: false,
+  },
+  Node: {
+    type: 'object',
+    properties: { name: { type: 'string' }, children: { type: 'array', items: { $ref: '#/types/Node' } }, parent: 'Node?' },
+    additionalProperties: false,
+  },
+  Loop1: 'Loop2',
+  Loop2: { $ref: 'Loop1' },
+  Alias: 'Transaction[]',
+};
+const catalog: Record<string, unknown> = {
+  'finance:Account': { type: 'object', properties: { owner: { type: 'string' } }, additionalProperties: false },
+};
+
+function resolver(calls?: string[]): (ref: string) => unknown {
+  return (ref) => {
+    calls?.push(ref);
+    if (ref.startsWith('#/types/')) return types[ref.slice(8)];
+    if (Object.prototype.hasOwnProperty.call(catalog, ref)) return catalog[ref];
+    return types[ref];
+  };
+}
+
+function codes(expr: string, scope: Record<string, StaticType>): string[] {
+  return checkExpression(parse(expr), scope).problems.map((p) => p.code);
+}
+
+describe('types from type references', () => {
+  it('resolves type names, catalog types and $ref', () => {
+    const ctx = createTypeContext(resolver());
+    const tx = ctx.fromRef('Transaction') as MapType;
+    assert.equal(tx.kind, 'map');
+    assert.equal(tx.closed, true);
+    assert.deepEqual(tx.names(), ['id', 'amount', 'date', 'memo']);
+    assert.equal(tx.member('amount'), NUMBER);
+    assert.equal(tx.member('date'), STRING);
+    assert.equal(tx.member('nope'), undefined);
+    assert.equal(ctx.fromRef({ $ref: '#/types/Transaction' }), tx, 'the same type object for the same schema');
+    assert.equal((ctx.fromRef('finance:Account') as MapType).member('owner'), STRING);
+    assert.equal(ctx.fromRef('Alias').kind, 'list');
+    assert.ok(sameType(ctx.fromRef('Alias'), listOf(tx)));
+    assert.equal(ctx.fromRef('Unknown'), ANY);
+  });
+
+  it('expands a type that refers to itself only as far as it is read', () => {
+    const calls: string[] = [];
+    const ctx = createTypeContext(resolver(calls));
+    const node = ctx.fromRef('Node') as MapType;
+    assert.deepEqual(calls, ['Node']);
+    const r = checkExpression(parse('n.children[0].children[0].parent.parent.name + 1'), { n: node });
+    assert.deepEqual(r.problems.map((p) => p.code), ['expression.typeMismatch']);
+    assert.ok(calls.length <= 3, `resolved ${calls.join(', ')}`);
+    assert.deepEqual(codes('n.children[0].parent.nmae', { n: node }), ['expression.unknownMember']);
+    assert.ok(isCompatible(node, node));
+    assert.ok(isCompatible(node, createTypeContext(resolver()).fromRef('Node')), 'compatible across contexts');
+    assert.ok(sameType(node, createTypeContext(resolver()).fromRef('Node')));
+    assert.match(describeType(node), /children: list<\{/);
+  });
+
+  it('gives any for references that loop without structure', () => {
+    assert.equal(typeFromRef('Loop1', resolver()), ANY);
+  });
+
+  it('survives a resolver that throws', () => {
+    assert.equal(typeFromRef('X', () => {
+      throw new Error('boom');
+    }), ANY);
+  });
+
+  it('builds the closed map type of a field map', () => {
+    const ctx = createTypeContext(resolver());
+    const input = ctx.fieldMap({ amount: { type: 'number' }, memo: { type: 'string', required: false }, tx: { type: 'Transaction' } });
+    assert.equal(input.closed, true);
+    assert.deepEqual(codes('input.amount + input.memo', { input }), ['expression.typeMismatch']);
+    assert.deepEqual(codes('input.tx.amont', { input }), ['expression.unknownMember']);
+    assert.deepEqual(codes('input.extra', { input }), ['expression.unknownMember']);
+  });
+});
+
+describe('JSON and dynamic values', () => {
+  it('types a JSON value', () => {
+    assert.ok(sameType(jsonType({ a: [1, 2], b: null }), mapOf({ a: listOf(NUMBER), b: NULL })));
+    assert.ok(sameType(jsonType([]), listOf(ANY)));
+    assert.ok(sameType(jsonType([1, 'x']), listOf(ANY)));
+  });
+
+  it('types a dynamic value and reports problems with their pointer', () => {
+    const scope = { state: mapOf({ goal: NUMBER }) };
+    const r = checkValue({ total: '=state.goal * 2', label: '==literal', items: ['=state.goal', 1], 'a/b': '=state.gaol' }, scope);
+    assert.ok(sameType(r.type, mapOf({ total: NUMBER, label: STRING, items: listOf(NUMBER), 'a/b': ANY })));
+    assert.deepEqual(r.problems.map((p) => [p.code, p.pointer]), [['expression.unknownMember', '/a~1b']]);
+    assert.equal(checkValue('=1 +', scope).type, ANY, 'an expression that does not parse is not typed');
+  });
+});
+
+describe('checking expressions', () => {
+  it('reports the member, the path and the position of an unknown member', () => {
+    const state = mapOf({ goal: NUMBER, deposits: listOf(mapOf({ amount: NUMBER })) });
+    const r = checkExpression(parse('state.gaol + state.deposits[0].amont'), { state });
+    assert.equal(r.problems.length, 2);
+    const [a, b] = r.problems;
+    assert.equal(a?.code, 'expression.unknownMember');
+    assert.equal(a?.member, 'gaol');
+    assert.deepEqual(a?.path, ['state']);
+    assert.equal(a?.pos, 5);
+    assert.match(a?.message ?? '', /gaol/);
+    assert.equal(b?.member, 'amont');
+    assert.equal(b?.path, undefined, 'an index that is not a string literal ends the static path');
+  });
+
+  it('names what was wrong in type mismatches', () => {
+    const r = checkExpression(parse("size(1) + 'x'"), {});
+    assert.match(r.problems[0]?.message ?? '', /size\(\)/);
+    assert.match(r.problems[1]?.message ?? '', /'\+'/);
+  });
+
+  it('accepts a scope given as a map or a function', () => {
+    const state = mapOf({ goal: NUMBER });
+    assert.deepEqual(checkExpression(parse('state.x'), new Map([['state', state]])).problems.length, 1);
+    assert.deepEqual(checkExpression(parse('state.x'), (n) => (n === 'state' ? state : undefined)).problems.length, 1);
+    assert.deepEqual(checkExpression(parse('state.x')).problems.length, 0);
+  });
+
+  it('gives every builtin function a signature', () => {
+    assert.deepEqual([...TYPED_FUNCTION_NAMES].sort(), [...FUNCTION_NAMES].sort());
+  });
+});
+
+describe('paths', () => {
+  const ctx = createTypeContext(resolver());
+  const state = mapOf({
+    deposits: listOf(ctx.fromRef('Transaction')),
+    goal: NUMBER,
+    open: mapOfRest(listOf(mapOf({ id: STRING }, ANY))),
+  });
+
+  it('types names and selectors', () => {
+    const r = checkPath(parsePath('state.deposits[id=input.id].amount', { selectors: true }), { state });
+    assert.deepEqual(r.problems, []);
+    assert.equal(r.type, NUMBER);
+  });
+
+  it('reports a selector on a value that is not a list', () => {
+    const r = checkPath(parsePath('state.goal[id=1]', { selectors: true }), { state });
+    assert.deepEqual(r.problems.map((p) => [p.code, p.segment]), [['write.notList', 2]]);
+  });
+
+  it('reports a selector field that the element type does not name', () => {
+    const r = checkPath(parsePath('state.deposits[key=1].amount', { selectors: true }), { state });
+    assert.deepEqual(r.problems.map((p) => [p.code, p.member, p.segment]), [['expression.unknownMember', 'key', 2]]);
+  });
+
+  it('reports unknown names with the path of their map', () => {
+    const r = checkPath(parsePath('state.deposits[id=1].amont', { selectors: true }), { state });
+    assert.deepEqual(r.problems.map((p) => [p.code, p.member, p.segment]), [['expression.unknownMember', 'amont', 3]]);
+    const s = checkPath(parsePath('state.gaol'), { state });
+    assert.deepEqual(s.problems.map((p) => [p.code, p.member, p.path, p.segment]), [['expression.unknownMember', 'gaol', ['state'], 1]]);
+  });
+
+  it('checks the selector expressions', () => {
+    const r = checkPath(parsePath("state.deposits[id=1 + 'a'].amount", { selectors: true }), { state });
+    assert.deepEqual(r.problems.map((p) => [p.code, p.segment, p.pos]), [['expression.typeMismatch', 2, 2]]);
+  });
+
+  it('passes through open maps and unknown roots', () => {
+    assert.deepEqual(checkPath(parsePath('state.open.anything[id=1].id', { selectors: true }), { state }).problems, []);
+    assert.equal(checkPath(parsePath('view.x.y'), { state }).type, ANY);
+  });
+});
+
+describe('compatibility and union', () => {
+  it('follows the rules for compatible types', () => {
+    assert.ok(isCompatible(NUMBER, NUMBER));
+    assert.ok(!isCompatible(NUMBER, STRING));
+    assert.ok(isCompatible(ANY, STRING));
+    assert.ok(isCompatible(NULL, STRING));
+    assert.ok(isCompatible(STRING, ANY));
+    assert.ok(!isCompatible(listOf(NUMBER), NUMBER));
+    assert.ok(!isCompatible(listOf(NUMBER), listOf(STRING)));
+    assert.ok(isCompatible(listOf(ANY), listOf(STRING)));
+    const declared = mapOf({ a: NUMBER, b: STRING });
+    assert.ok(isCompatible(mapOf({ a: NUMBER }), declared), 'members are not required');
+    assert.ok(!isCompatible(mapOf({ a: STRING }), declared));
+    assert.ok(!isCompatible(mapOf({ c: NUMBER }), declared), 'a closed declared type names every member');
+    assert.ok(isCompatible(mapOf({ c: NUMBER }), mapOfRest(NUMBER)));
+    assert.ok(!isCompatible(mapOf({ c: STRING }), mapOfRest(NUMBER)));
+    assert.ok(isCompatible(mapOfRest(STRING), declared), 'the rest of an open value type is not compared');
+    const ctx = createTypeContext(resolver());
+    assert.ok(isCompatible(typeFromRef('number'), typeFromRef('integer')));
+    assert.ok(isCompatible(STRING, typeFromRef('date')));
+    assert.ok(!isCompatible(ctx.fromRef('Transaction[]'), NUMBER));
+  });
+
+  it('takes unions', () => {
+    assert.equal(union(NUMBER, NUMBER), NUMBER);
+    assert.equal(union(NULL, BOOLEAN), BOOLEAN);
+    assert.equal(union(ANY, NUMBER), ANY);
+    assert.equal(union(NUMBER, STRING), ANY);
+    assert.equal(union(listOf(NUMBER), NUMBER), ANY);
+    assert.ok(sameType(union(listOf(NUMBER), listOf(NULL)), listOf(NUMBER)));
+    const u = union(mapOf({ a: NUMBER }), mapOfRest(STRING)) as MapType;
+    assert.equal(u.closed, false);
+    assert.equal(u.member('a'), ANY);
+    assert.equal(u.rest, STRING);
+  });
+
+  it('describes types for messages', () => {
+    assert.equal(describeType(listOf(NUMBER)), 'list<number>');
+    assert.equal(describeType(mapOf({ a: NUMBER })), '{a: number}');
+    assert.equal(describeType(mapOfRest(STRING)), 'map<string>');
+  });
+});
+
+describe('types that refer to themselves, in unions', () => {
+  const schemas: Record<string, unknown> = {
+    Node: { type: 'object', properties: { left: 'Node', right: 'Node', v: 'number' }, additionalProperties: false },
+    Twin: { type: 'object', properties: { left: 'Twin', right: 'Twin', v: 'number' }, additionalProperties: false },
+    Third: { type: 'object', properties: { left: 'Third', right: 'Third', mid: 'Third', v: 'number' }, additionalProperties: false },
+    Ping: { type: 'object', properties: { next: 'Pong', v: 'number' }, additionalProperties: false },
+    Pong: { type: 'object', properties: { next: 'Ping', v: 'number' }, additionalProperties: false },
+  };
+  // Five types whose members point at one another in a rotating pattern, so
+  // that unions of them reach many different subsets.
+  for (let i = 0; i < 5; i++) {
+    const props: Record<string, unknown> = { v: 'number' };
+    for (let j = 0; j < 5; j++) props[`m${j}`] = `R${(i + j) % 5}`;
+    schemas[`R${i}`] = { type: 'object', properties: props, additionalProperties: false };
+  }
+  const ctx = createTypeContext((ref) => schemas[ref.replace('#/types/', '')]);
+  const t = (name: string): StaticType => ctx.fromRef(name);
+
+  function timed<T>(fn: () => T): { value: T; ms: number } {
+    const start = process.hrtime.bigint();
+    const value = fn();
+    return { value, ms: Number(process.hrtime.bigint() - start) / 1e6 };
+  }
+
+  it('gives the same union object for the same parts, in any order', () => {
+    assert.equal(union(t('Node'), t('Twin')), union(t('Node'), t('Twin')));
+    assert.equal(union(t('Node'), t('Twin')), union(t('Twin'), t('Node')));
+    const u = union(t('Node'), t('Twin')) as MapType;
+    assert.equal(u.member('left'), u);
+    const a = listOf(NUMBER);
+    const b = listOf(STRING);
+    assert.equal(union(a, b), union(b, a));
+  });
+
+  it('compares a union of two types of the same shape quickly', () => {
+    const u = union(t('Node'), t('Twin'));
+    const r = timed(() => [isCompatible(u, t('Node')), isCompatible(t('Node'), u), sameType(u, union(t('Twin'), t('Node'))), isCompatible(t('Node'), t('Twin'))]);
+    assert.deepEqual(r.value, [true, true, true, true]);
+    assert.ok(r.ms < 100, `${r.ms} ms`);
+  });
+
+  it('compares unions of several types that refer to themselves and to one another', () => {
+    const r = timed(() => {
+      const u = unionAll([t('Node'), t('Twin'), t('Third')]);
+      const pp = union(t('Ping'), t('Pong'));
+      return [isCompatible(u, t('Node')), isCompatible(pp, t('Ping')), sameType(pp, union(t('Pong'), t('Ping'))), isCompatible(u, t('Third'))];
+    });
+    assert.deepEqual(r.value, [false, true, true, true]);
+    assert.ok(r.ms < 200, `${r.ms} ms`);
+  });
+
+  it('stays bounded on unions that reach many subsets of types', () => {
+    const r = timed(() => {
+      const u = unionAll([t('R0'), t('R2')]);
+      return [isCompatible(u, t('R1')), sameType(u, unionAll([t('R2'), t('R0')])), isCompatible(unionAll([t('R0'), t('R1'), t('R3')]), t('R4'))];
+    });
+    assert.deepEqual(r.value, [true, true, true]);
+    assert.ok(r.ms < 1_000, `${r.ms} ms`);
+  });
+
+  it('checks an expression that reads through a union as deep as the source allows', () => {
+    const scope = { state: ctx.fieldMap({ a: { type: 'Node' }, b: { type: 'Twin' } }), c: BOOLEAN };
+    const deep = `(c ? state.a : state.b)${'.left'.repeat(90)}.v + 1`;
+    const r = timed(() => checkExpression(parse(deep), scope));
+    assert.deepEqual(r.value.problems, []);
+    assert.equal(r.value.type, NUMBER);
+    const wrong = timed(() => checkExpression(parse(`(c ? state.a : state.b)${'.right'.repeat(90)}.w`), scope));
+    assert.deepEqual(wrong.value.problems.map((p) => p.code), ['expression.unknownMember']);
+    assert.ok(r.ms + wrong.ms < 200, `${r.ms + wrong.ms} ms`);
+    const value = timed(() => checkValue({ x: `=(c ? state.a : state.b)${'.left'.repeat(85)}`, y: ['=state.a', '=state.b'] }, scope));
+    assert.equal(value.value.problems.length, 0);
+    assert.ok(isCompatible(value.value.type, mapOf({ x: t('Node'), y: listOf(t('Twin')) })));
+    assert.ok(value.ms < 200, `${value.ms} ms`);
+    const path = timed(() => checkPath(parsePath(`state.a${'.left'.repeat(500)}.v`), scope));
+    assert.equal(path.value.type, NUMBER);
+    assert.ok(path.ms < 200, `${path.ms} ms`);
+  });
+});

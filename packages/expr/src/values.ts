@@ -106,15 +106,32 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return false;
 }
 
+/** Code points per block of a string. */
+export const BLOCK_SIZE = 1024;
+
+/** Counts the blocks of a string: its code points divided by 1,024, rounded down. */
+export type BlockCounter = (s: string) => number;
+
 /**
- * Deep size: 0 for a scalar; for a list or map, its element or key count plus
- * the deep sizes of its members. Stops counting once the total exceeds `cap`
- * and then returns `cap + 1`, so the work done is bounded by `cap`.
+ * The blocks of a string. A string of fewer than 1,024 UTF-16 code units has
+ * fewer than 1,024 code points and so no blocks, without counting.
  */
-export function deepSize(v: unknown, cap: number): number {
+export function stringBlocks(s: string): number {
+  return s.length < BLOCK_SIZE ? 0 : Math.floor(codePointLength(s) / BLOCK_SIZE);
+}
+
+/**
+ * Deep size: 0 for null, a boolean or a number; the blocks of a string; for a
+ * list or map, its element or key count plus the deep sizes of its members.
+ * Stops counting once the total exceeds `cap` and then returns `cap + 1`, so
+ * the work done is bounded by `cap`.
+ */
+export function deepSize(v: unknown, cap: number, blocks: BlockCounter = stringBlocks): number {
   let n = 0;
   const visit = (x: unknown): void => {
-    if (Array.isArray(x)) {
+    if (typeof x === 'string') {
+      if (x.length >= BLOCK_SIZE) n += blocks(x);
+    } else if (Array.isArray(x)) {
       n += x.length;
       for (const e of x) {
         if (n > cap) return;
@@ -134,10 +151,10 @@ export function deepSize(v: unknown, cap: number): number {
 }
 
 /** Cost of comparing two values for equality: the smaller of their deep sizes (capped). */
-export function equalityCost(a: unknown, b: unknown, cap: number): number {
-  const sa = deepSize(a, cap);
+export function equalityCost(a: unknown, b: unknown, cap: number, blocks: BlockCounter = stringBlocks): number {
+  const sa = deepSize(a, cap, blocks);
   if (sa === 0) return 0;
-  return Math.min(sa, deepSize(b, Math.min(sa, cap)));
+  return Math.min(sa, deepSize(b, Math.min(sa, cap), blocks));
 }
 
 /**
@@ -146,6 +163,11 @@ export function equalityCost(a: unknown, b: unknown, cap: number): number {
  */
 export function compareStrings(a: string, b: string): number {
   if (a === b) return 0;
+  // Code unit order and code point order differ only where a surrogate meets
+  // a unit from U+E000 to U+FFFF; when the shorter string has no unit at or
+  // above U+D800 the built-in comparison is already in code point order.
+  const shorter = a.length <= b.length ? a : b;
+  if (!HIGH_UNIT.test(shorter)) return a < b ? -1 : 1;
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
     const x = a.charCodeAt(i);
@@ -155,12 +177,72 @@ export function compareStrings(a: string, b: string): number {
   return a.length - b.length;
 }
 
+const HIGH_UNIT = /[\uD800-\uFFFF]/;
+
 // UTF-16 code unit order differs from code point order only when a surrogate
 // is compared with a unit in U+E000..U+FFFF; shift surrogates above that range.
 function fixup(c: number): number {
   if (c >= 0xd800 && c <= 0xdfff) return c + 0x2000;
   if (c >= 0xe000) return c - 0x800;
   return c;
+}
+
+function isHigh(c: number): boolean {
+  return (c & 0xfc00) === 0xd800;
+}
+
+function isLow(c: number): boolean {
+  return (c & 0xfc00) === 0xdc00;
+}
+
+/** The UTF-16 offset reached by moving `k` code points forward from offset `from` (at most to the end). */
+export function advanceCodePoints(s: string, from: number, k: number): number {
+  let i = from;
+  const n = s.length;
+  for (let m = 0; m < k && i < n; m++) i += isHigh(s.charCodeAt(i)) && i + 1 < n && isLow(s.charCodeAt(i + 1)) ? 2 : 1;
+  return i;
+}
+
+/** The UTF-16 offset reached by moving `k` code points back from offset `from` (at most to the start). */
+export function retreatCodePoints(s: string, from: number, k: number): number {
+  let i = from;
+  for (let m = 0; m < k && i > 0; m++) i -= i >= 2 && isLow(s.charCodeAt(i - 1)) && isHigh(s.charCodeAt(i - 2)) ? 2 : 1;
+  return i;
+}
+
+/** The UTF-16 offset of code point index `k` (0 to `length`), walking from the nearer end. */
+export function codePointOffset(s: string, k: number, length: number): number {
+  return k <= length / 2 ? advanceCodePoints(s, 0, k) : retreatCodePoints(s, s.length, length - k);
+}
+
+const utf16 = new TextDecoder('utf-16le');
+
+/** The code points of a string in reverse order, keeping each surrogate pair together. */
+export function reverseString(s: string): string {
+  const n = s.length;
+  if (n < 2) return s;
+  const buf = new Uint16Array(n);
+  let lone = false;
+  let j = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdfff) {
+      if (isLow(c) && i > 0 && isHigh(s.charCodeAt(i - 1))) {
+        buf[j++] = s.charCodeAt(i - 1);
+        buf[j++] = c;
+        i--;
+        continue;
+      }
+      lone = true;
+    }
+    buf[j++] = c;
+  }
+  // The decoder would replace a lone surrogate, so such strings are built unit by unit.
+  if (!lone) return utf16.decode(buf);
+  const parts: string[] = [];
+  const fromCodes = String.fromCharCode as (...codes: number[]) => string;
+  for (let k = 0; k < n; k += 8192) parts.push(fromCodes.apply(null, buf.subarray(k, k + 8192) as unknown as number[]));
+  return parts.join('');
 }
 
 /** Splits a string into code points. */

@@ -174,6 +174,8 @@ These are defined in `expressions.md`.
 - **`atTime(date, "HH:MM", timezone?)`** and **`dateIn(datetime, timezone?)`** convert between local and UTC time.
 - **`matches(string, pattern)`** tests a pattern. Patterns here and in a type's `pattern` use a restricted dialect that matches in linear time; a pattern outside it is `type.invalid` or `expression.syntax`. Its meaning is defined by `expressions.md` alone, so an implementation that uses another engine translates `.`, `\s`, `\S` and `\u`. This replaces the 0.1 rule that a type's `pattern` is any ECMAScript regular expression. *0.1 definitions and catalogs* whose patterns use backreferences, lookaround or other features outside the dialect must rewrite them.
 - **Typical costs** are tabulated so authors can judge what fits the budget.
+- **Long strings are paid for.** A function call costs 1 for every 1,024 code points of each string argument, comparing or ordering two strings costs the same for the shorter of them, and a pattern that is not a string literal costs a fixed 40 to compile. In 0.1 reading a long string cost nothing, so an expression within its budget could still keep a host busy for a long time. *0.1 definitions* are affected only where they work on strings of 1,024 code points or more.
+- **Macros in method form.** `x.has(...)`, `x.default(...)` and `x.let(...)` are syntax errors, as `x.can(...)` and `x.canSend(...)` are. In 0.1 the first two parsed and always failed when evaluated.
 - **`can`** and **`canSend`** (section 3 above).
 
 *0.1 definitions* that use any of these names as local names in list macros are unaffected; a macro variable may shadow anything.

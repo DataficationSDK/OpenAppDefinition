@@ -11,6 +11,7 @@ export type {
   HasExpr,
   IdentExpr,
   IndexExpr,
+  LetExpr,
   ListExpr,
   LiteralExpr,
   MacroExpr,
@@ -26,14 +27,67 @@ export type {
 export { ExprEvalError, ExprSyntaxError, EVAL_SUBCODES } from './errors.ts';
 export { MAX_STRING_LENGTH } from './values.ts';
 export type { EvalSubcode } from './errors.ts';
-export { parse, MAX_DEPTH, MAX_SOURCE_LENGTH, RESERVED_WORDS } from './parser.ts';
-export { evaluate, DEFAULT_BUDGET } from './evaluate.ts';
+export { parse, GLOBAL_MACRO_NAMES, MAX_DEPTH, MAX_SOURCE_LENGTH, RESERVED_WORDS } from './parser.ts';
+export { evaluate, DEFAULT_BUDGET, PATTERN_COMPILE_COST } from './evaluate.ts';
 export type { EvalOptions } from './evaluate.ts';
-export type { Effects } from './functions.ts';
-export { references, functionsUsed, freeIdentifiers } from './analysis.ts';
+export type { CanRequest, CanSendRequest, Effects, QuestionContext, Questions } from './functions.ts';
+export { envFieldsRead, references, functionsUsed, freeIdentifiers, pathReferences } from './analysis.ts';
 export { compileValue, evaluateValue, valueReferences, valueExpressions } from './dynamic.ts';
 export type { CompiledValue } from './dynamic.ts';
-export { parsePath, getPath, setPath } from './paths.ts';
+export {
+  MAX_PATH_LENGTH,
+  PathNoElementError,
+  evaluateSelectors,
+  formatPath,
+  getPath,
+  hasSelectors,
+  locatePath,
+  parsePath,
+  selectIndex,
+  setPath,
+  updatePath,
+} from './paths.ts';
+export type { ParsePathOptions, PathSegment, PathSelector, ResolvedSegment, ResolvedSelector } from './paths.ts';
+export { MAX_PATTERN_LENGTH, MAX_PATTERN_WEIGHT, MAX_QUANTIFIER_COUNT, compilePattern, patternError } from './pattern.ts';
+export type { Pattern } from './pattern.ts';
+export {
+  ANY,
+  BOOLEAN,
+  NULL,
+  NUMBER,
+  STRING,
+  TYPED_FUNCTION_NAMES,
+  checkExpression,
+  checkPath,
+  checkValue,
+  createTypeContext,
+  describeType,
+  functionSignature,
+  isCompatible,
+  isKnown,
+  jsonType,
+  listOf,
+  mapOf,
+  mapOfRest,
+  sameType,
+  typeFromRef,
+  union,
+  unionAll,
+} from './types.ts';
+export type {
+  KnownKind,
+  ListType,
+  MapType,
+  SimpleType,
+  StaticType,
+  TypeContext,
+  TypeProblem,
+  TypeProblemCode,
+  TypeResolver,
+  TypeResult,
+  TypeScope,
+} from './types.ts';
+export { isKnownZone } from './zones.ts';
 
 /** Root identifiers reserved for hosts. */
 export const RESERVED_ROOTS: readonly string[] = [
@@ -45,14 +99,16 @@ export const RESERVED_ROOTS: readonly string[] = [
   'flows',
   'parts',
   'capabilities',
+  'sources',
+  'grants',
   'view',
   'item',
   'index',
   'error',
-  'sources',
+  'output',
 ];
 
-/** Names of the builtin functions (callable as `f(x)` or `x.f()`). */
+/** Names of the builtin functions (callable as `f(x)` or `x.f()`; `can` and `canSend` only as `f(x)`). */
 export const FUNCTION_NAMES: readonly string[] = [...BUILTINS.keys()];
 
 /** Names of the list macros (callable as `list.name(var, expr)`). */
