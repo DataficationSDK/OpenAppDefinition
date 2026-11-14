@@ -1,0 +1,177 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-grants",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Grant requests narrowed to operations, a part request narrowed by the parent, an agent surface that names what the part exports, egress through a request that names a read, and contracts used through a degradation and through a catalog that uses another."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "x": {
+        "id": "com.example.semantic-extra",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.semantic-part",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "alerts": {
+      "contract": "t:alerts",
+      "description": "Tells you things."
+    },
+    "images": {
+      "contract": "t:web",
+      "description": "Gallery images and news.",
+      "config": {
+        "origin": "https://images.example.com"
+      }
+    },
+    "shelves": {
+      "contract": "x:shelves",
+      "description": "The shelves of the store."
+    }
+  },
+  "grants": {
+    "gallery": {
+      "capability": "images",
+      "scopes": [
+        "web.read",
+        "web.send"
+      ],
+      "operations": [
+        "get"
+      ],
+      "reason": "Show gallery images."
+    },
+    "news": {
+      "capability": "images",
+      "scopes": [
+        "web.read"
+      ],
+      "reason": "Show the news feed."
+    },
+    "shelves": {
+      "capability": "shelves",
+      "scopes": [
+        "shelves.read"
+      ],
+      "reason": "Show the shelves."
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 100
+    },
+    "shelves": {
+      "type": "any",
+      "source": {
+        "call": "shelves.list",
+        "pages": 3
+      }
+    }
+  },
+  "actions": {
+    "deposit": {
+      "description": "Save money in the budget part.",
+      "input": {
+        "amount": {
+          "type": "number"
+        }
+      },
+      "steps": [
+        {
+          "run": "budget.logDeposit",
+          "with": {
+            "amount": "=input.amount"
+          }
+        }
+      ]
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "with": {
+        "goal": "=state.goal"
+      },
+      "capabilities": {
+        "alerts": "alerts"
+      },
+      "grants": {
+        "sendAlerts": {
+          "operations": [
+            "send"
+          ],
+          "where": "size(input.text) < 100"
+        }
+      }
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "tools": {
+        "include": [
+          "deposit",
+          "budget.logDeposit"
+        ]
+      },
+      "resources": {
+        "include": [
+          "goal",
+          "budget.saved"
+        ]
+      },
+      "events": {
+        "include": [
+          "budget.goalReached"
+        ]
+      }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:box",
+            "children": [
+              {
+                "control": "t:picture",
+                "props": {
+                  "source": "https://images.example.com/hero.png",
+                  "alt": "Hero image"
+                }
+              },
+              {
+                "control": "t:ticker",
+                "props": {
+                  "label": "Headlines"
+                }
+              },
+              {
+                "control": "x:badge",
+                "props": {
+                  "label": "Today"
+                }
+              },
+              {
+                "part": "budget",
+                "view": "summary"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

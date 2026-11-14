@@ -1,0 +1,299 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-steps",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Binds local names with let, as and indexAs, supplies fallbacks with orElse, takes an effect once, asks for a source to be read again, writes through selectors, and asks in advance with can and canSend."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Line": {
+      "type": "object",
+      "required": [
+        "id",
+        "qty",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    },
+    "alerts": {
+      "contract": "t:alerts",
+      "description": "Tells you things."
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "operations": [
+        "page"
+      ],
+      "reason": "Read your items a page at a time."
+    },
+    "save": {
+      "capability": "store",
+      "scopes": [
+        "store.write"
+      ],
+      "operations": [
+        "save"
+      ],
+      "reason": "Save your items."
+    },
+    "tell": {
+      "capability": "alerts",
+      "scopes": [
+        "alerts.send"
+      ],
+      "reason": "Tell you about orders."
+    }
+  },
+  "state": {
+    "lines": {
+      "type": "Line[]",
+      "initial": [
+        {
+          "id": "a",
+          "qty": 1,
+          "status": "open"
+        }
+      ],
+      "description": "Order lines."
+    },
+    "page": {
+      "type": "t:ItemPage",
+      "source": {
+        "call": "store.page",
+        "with": {
+          "max": 50
+        },
+        "when": "size(state.lines) > 0",
+        "pages": 5
+      }
+    },
+    "last": {
+      "type": "string?",
+      "initial": null
+    },
+    "tags": {
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z]+$"
+        },
+        "minItems": 1,
+        "maxItems": 5,
+        "uniqueItems": true
+      },
+      "initial": [
+        "red",
+        "blue"
+      ]
+    }
+  },
+  "actions": {
+    "addLine": {
+      "description": "Add a line.",
+      "input": {
+        "qty": {
+          "type": "integer"
+        }
+      },
+      "require": [
+        {
+          "that": "input.qty > 0",
+          "message": "=`Ask for at least one, not ${input.qty}.`"
+        }
+      ],
+      "steps": [
+        {
+          "let": "id",
+          "to": "=uuid()"
+        },
+        {
+          "append": "state.lines",
+          "value": {
+            "id": "=id",
+            "qty": "=input.qty",
+            "status": "open"
+          }
+        },
+        {
+          "set": "state.lines[id=id].note",
+          "to": "New"
+        },
+        {
+          "call": "store.save",
+          "with": {
+            "item": {
+              "id": "=id",
+              "name": "Line"
+            }
+          },
+          "once": "=`line:${id}`",
+          "as": "saved",
+          "orElse": null
+        },
+        {
+          "set": "state.last",
+          "to": "=saved == null ? null : saved.id"
+        },
+        {
+          "refresh": "state.page"
+        }
+      ]
+    },
+    "confirmAll": {
+      "description": "Confirm every open line.",
+      "confirm": {
+        "message": "=`Confirm ${size(state.lines)} lines?`"
+      },
+      "steps": [
+        {
+          "each": "state.lines",
+          "as": "line",
+          "indexAs": "position",
+          "do": [
+            {
+              "patch": "state.lines[id=line.id]",
+              "with": {
+                "note": "=`Line ${position + 1}`"
+              }
+            },
+            {
+              "send": "confirm",
+              "to": "lines",
+              "key": "=line.id"
+            }
+          ]
+        },
+        {
+          "run": "notify",
+          "with": {
+            "text": "Confirmed"
+          },
+          "onError": [
+            {
+              "set": "state.last",
+              "to": "=error.code"
+            }
+          ]
+        }
+      ]
+    },
+    "notify": {
+      "description": "Tell the person.",
+      "internal": true,
+      "input": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "call": "alerts.send",
+          "with": {
+            "text": "=input.text"
+          }
+        }
+      ]
+    },
+    "clear": {
+      "description": "Remove lines that are done and mark empty ones.",
+      "steps": [
+        {
+          "remove": "state.lines",
+          "where": "item.status == 'done'"
+        },
+        {
+          "patch": "state.lines",
+          "where": "item.qty == 0",
+          "with": {
+            "note": "=`Empty line ${index}`"
+          }
+        }
+      ]
+    }
+  },
+  "flows": {
+    "lines": {
+      "description": "Each line is confirmed once.",
+      "over": {
+        "collection": "state.lines",
+        "key": "id",
+        "field": "status"
+      },
+      "initial": "open",
+      "states": {
+        "open": {
+          "on": {
+            "confirm": {
+              "to": "confirmed",
+              "do": [
+                {
+                  "patch": "item",
+                  "with": {
+                    "note": "=`Confirmed at ${index}`"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "confirmed": {
+          "final": true
+        }
+      }
+    }
+  },
+  "rules": {
+    "remind": {
+      "description": "Clear the last note every hour while the app is open, when a line can still be added.",
+      "when": {
+        "every": "PT1H",
+        "foreground": true
+      },
+      "if": "can('addLine', { qty: 1 }) && (state.last == null || canSend('lines', 'confirm', state.last))",
+      "do": [
+        {
+          "set": "state.last",
+          "to": null
+        }
+      ]
+    }
+  }
+}

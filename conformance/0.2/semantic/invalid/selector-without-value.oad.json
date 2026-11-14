@@ -1,0 +1,47 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A selector names a field but no value to compare it with."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Line": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "qty": {
+          "type": "integer"
+        }
+      }
+    }
+  },
+  "state": {
+    "lines": {
+      "type": "Line[]",
+      "initial": []
+    }
+  },
+  "actions": {
+    "set": {
+      "description": "Set.",
+      "steps": [
+        {
+          "set": "state.lines[id].qty",
+          "to": 1
+        }
+      ]
+    }
+  }
+}

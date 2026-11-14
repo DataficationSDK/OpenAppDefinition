@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A let step reads the name it is binding."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "go": {
+      "description": "Go.",
+      "steps": [
+        {
+          "let": "total",
+          "to": "=total + 1"
+        }
+      ]
+    }
+  }
+}

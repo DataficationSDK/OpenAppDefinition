@@ -101,3 +101,48 @@ export function jsonEqual(a: unknown, b: unknown, depth = 0): boolean {
 export function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
+
+/**
+ * A text that is equal for two JSON values exactly when they are equal as the
+ * expression language compares them: numbers by value (`1` and `1.0`, `0` and
+ * `-0`), strings by code points, lists by position, maps by members in any
+ * order. For a value that can be canonicalized it is its canonical form
+ * (RFC 8785); unlike `canonicalize`, it also accepts strings with lone
+ * surrogates. Throws a RangeError for a value nested more than `maxDepth`
+ * levels deep.
+ */
+export function equalityKey(value: unknown, maxDepth = 512): string {
+  const out: string[] = [];
+  const stack: { v: unknown; d: number; close?: string }[] = [{ v: value, d: 0 }];
+  while (stack.length > 0) {
+    const { v, d, close } = stack.pop()!;
+    if (close !== undefined) {
+      out.push(close);
+      continue;
+    }
+    if (typeof v === 'string') out.push(JSON.stringify(v));
+    else if (typeof v === 'number') out.push(Number.isFinite(v) ? String(v) : 'null');
+    else if (v === null || typeof v === 'boolean') out.push(String(v));
+    else if (Array.isArray(v) || isObject(v)) {
+      if (d >= maxDepth) throw new RangeError(`a value nested more than ${maxDepth} levels deep has no equality key`);
+      if (Array.isArray(v)) {
+        out.push('[');
+        stack.push({ v: undefined, d, close: ']' });
+        for (let i = v.length - 1; i >= 0; i--) {
+          stack.push({ v: v[i], d: d + 1 });
+          if (i > 0) stack.push({ v: undefined, d, close: ',' });
+        }
+      } else {
+        const keys = Object.keys(v).sort();
+        out.push('{');
+        stack.push({ v: undefined, d, close: '}' });
+        for (let i = keys.length - 1; i >= 0; i--) {
+          stack.push({ v: v[keys[i]!], d: d + 1 });
+          stack.push({ v: undefined, d, close: `${JSON.stringify(keys[i])}:` });
+          if (i > 0) stack.push({ v: undefined, d, close: ',' });
+        }
+      }
+    } else out.push('null');
+  }
+  return out.join('');
+}

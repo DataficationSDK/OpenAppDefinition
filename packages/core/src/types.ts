@@ -1,13 +1,16 @@
 /**
  * Type references: parsing, resolution, structural validation of JSON
- * values, and conversion to self-contained standard JSON Schema.
+ * values, the types found along a path, static types of type references,
+ * and conversion to self-contained standard JSON Schema.
  */
+import { ANY, compilePattern, createTypeContext, mapOf, patternError } from '@openappdefinition/expr';
+import type { MapType, Pattern, PathSegment, StaticType } from '@openappdefinition/expr';
 import type { Diagnostics } from './diagnostics.ts';
 import { isDate, isDateTime, isDuration, isUri } from './formats.ts';
 import type { Linked } from './link.ts';
 import type { Catalog, Definition, FieldMap, TypeRef, TypeSchema } from './model.ts';
 import { escapePointerToken, joinPointer } from './pointer.ts';
-import { asString, dict, entriesOf, isObject, jsonEqual, own, setOwn } from './util.ts';
+import { asString, dict, entriesOf, equalityKey, isObject, jsonEqual, own, setOwn } from './util.ts';
 
 export type PrimitiveName = 'string' | 'number' | 'integer' | 'boolean' | 'date' | 'datetime' | 'duration' | 'any';
 
@@ -15,33 +18,87 @@ export const PRIMITIVES: readonly PrimitiveName[] = ['string', 'number', 'intege
 
 export const ALLOWED_FORMATS: readonly string[] = ['date', 'date-time', 'duration', 'uri'];
 
-/** Where type names resolve: a definition (with its catalogs) or a catalog. */
+/**
+ * The catalogs a definition or a catalog uses, as resolved: the catalog of
+ * each alias of its `uses.catalogs` that resolved, and the aliases that did
+ * not resolve.
+ */
+export interface CatalogLink {
+  catalogs: Record<string, Catalog>;
+  /** Aliases declared in `uses.catalogs` whose catalog did not resolve. */
+  missing: readonly string[];
+}
+
+/** Where type names resolve: a definition (with its catalogs) or a catalog (with the catalogs it uses). */
 export interface TypeContext {
   kind: 'typeContext';
   /** Types visible as `Name` and `#/types/Name`. */
   types: Record<string, TypeSchema>;
-  /** Catalogs visible as `alias:TypeName`. Present only for definitions. */
+  /** Catalogs visible as `alias:TypeName`. */
   catalogs?: Record<string, Catalog>;
+  /**
+   * Aliases declared in `uses.catalogs` whose catalog did not resolve. A
+   * type reference through one of them is `any` and is not reported.
+   */
+  missingAliases?: readonly string[];
   /** The catalog id when this is a catalog context. */
   catalogId?: string;
+  /** The catalog when this is a catalog context. */
+  catalog?: Catalog;
+  /** The resolved uses of a catalog reached from this context, so its own aliases resolve. */
+  usesOf?: (catalog: Catalog) => CatalogLink | undefined;
+}
+
+const declaredCache = new WeakMap<object, readonly string[]>();
+
+/** The aliases a document declares in `uses.catalogs`, found once per document. */
+function declaredAliases(doc: unknown): readonly string[] {
+  if (!isObject(doc)) return [];
+  let list = declaredCache.get(doc);
+  if (list === undefined) {
+    const catalogs = own(own(doc, 'uses'), 'catalogs');
+    list = isObject(catalogs) ? Object.keys(catalogs) : [];
+    declaredCache.set(doc, list);
+  }
+  return list;
 }
 
 export function definitionTypeContext(source: Linked | Definition): TypeContext {
   const isLinked = isObject(source) && Object.hasOwn(source, 'definition') && Object.hasOwn(source, 'catalogs');
   const definition = isLinked ? (source as Linked).definition : (source as Definition);
   const types = own(definition, 'types');
-  return {
+  const catalogs = isLinked ? (source as Linked).catalogs : dict<Catalog>();
+  const ctx: TypeContext = {
     kind: 'typeContext',
     types: isObject(types) ? (types as Record<string, TypeSchema>) : dict<TypeSchema>(),
-    catalogs: isLinked ? (source as Linked).catalogs : dict<Catalog>(),
+    catalogs,
+    missingAliases: declaredAliases(definition).filter((a) => !Object.hasOwn(catalogs, a)),
   };
+  const links = isLinked ? (source as Linked).catalogLinks : undefined;
+  if (links !== undefined) ctx.usesOf = (c) => links.get(c);
+  return ctx;
 }
 
-export function catalogTypeContext(catalog: Catalog): TypeContext {
+/**
+ * The type context of a catalog. `link` gives the catalogs its
+ * `uses.catalogs` resolved to; without it, every alias the catalog declares
+ * counts as unresolved, so references through them are `any`. `usesOf`
+ * resolves the uses of catalogs reached from this one.
+ */
+export function catalogTypeContext(catalog: Catalog, link?: CatalogLink, usesOf?: (catalog: Catalog) => CatalogLink | undefined): TypeContext {
   const types = own(catalog, 'types');
-  const ctx: TypeContext = { kind: 'typeContext', types: isObject(types) ? (types as Record<string, TypeSchema>) : dict<TypeSchema>() };
+  const resolved = link ?? usesOf?.(catalog);
+  const catalogs = resolved !== undefined ? resolved.catalogs : dict<Catalog>();
+  const ctx: TypeContext = {
+    kind: 'typeContext',
+    types: isObject(types) ? (types as Record<string, TypeSchema>) : dict<TypeSchema>(),
+    catalogs,
+    missingAliases: resolved !== undefined ? resolved.missing : declaredAliases(catalog),
+    catalog,
+  };
   const id = asString(own(catalog, 'id'));
   if (id !== undefined) ctx.catalogId = id;
+  if (usesOf !== undefined) ctx.usesOf = usesOf;
   return ctx;
 }
 
@@ -84,14 +141,37 @@ export type ResolvedType =
 export interface Resolution {
   type?: ResolvedType;
   error?: string;
+  /**
+   * True when the reference goes through a catalog alias whose catalog did
+   * not resolve. `type` is then `any`, and the reference is not reported.
+   */
+  unavailable?: boolean;
+}
+
+const missingSets = new WeakMap<readonly string[], Set<string>>();
+
+function missingSet(list: readonly string[]): Set<string> {
+  let set = missingSets.get(list);
+  if (set === undefined) {
+    set = new Set(list);
+    missingSets.set(list, set);
+  }
+  return set;
+}
+
+/** The type context of a catalog reached from `ctx` through an alias. */
+function innerContext(ctx: TypeContext, catalog: Catalog): TypeContext {
+  return catalogTypeContext(catalog, ctx.usesOf?.(catalog), ctx.usesOf);
 }
 
 function namedType(ctx: TypeContext, name: string, alias: string | undefined): Resolution {
   if (alias !== undefined) {
-    if (ctx.catalogs === undefined) return { error: `catalog type ${alias}:${name} cannot be referenced here; use ${name}` };
     const catalog = own(ctx.catalogs, alias) as Catalog | undefined;
-    if (catalog === undefined) return { error: `unknown catalog alias ${alias}` };
-    const inner = catalogTypeContext(catalog);
+    if (catalog === undefined) {
+      if (ctx.missingAliases !== undefined && missingSet(ctx.missingAliases).has(alias)) return { type: { kind: 'any' }, unavailable: true };
+      return { error: `${alias} is not an alias in uses.catalogs, so ${alias}:${name} does not resolve` };
+    }
+    const inner = innerContext(ctx, catalog);
     const schema = own(inner.types, name);
     if (!isObject(schema)) return { error: `catalog ${alias} has no type ${name}` };
     return { type: { kind: 'schema', schema: schema as TypeSchema, context: inner, name } };
@@ -114,14 +194,14 @@ export function resolveTypeRef(source: Linked | TypeContext, ref: TypeRef): Reso
   } else {
     base = namedType(ctx, parsed.base, parsed.alias);
   }
-  if (base.type === undefined) return base;
+  if (base.type === undefined || base.unavailable === true) return base;
   let type = base.type;
   if (parsed.list) type = { kind: 'list', items: type };
   if (parsed.nullable) type = { kind: 'nullable', inner: type };
   return { type };
 }
 
-/** Resolves a schema `$ref` (`#/types/Name`, or `alias:TypeName` in a definition). */
+/** Resolves a schema `$ref` (`#/types/Name`, or `alias:TypeName` of a used catalog). */
 function resolveSchemaRef(ctx: TypeContext, ref: string): Resolution {
   const local = /^#\/types\/([A-Z][a-zA-Z0-9]*)$/.exec(ref);
   if (local !== null) return namedType(ctx, local[1]!, undefined);
@@ -146,7 +226,11 @@ export function checkTypeRef(ctx: TypeContext, ref: unknown, pointer: string, di
 }
 
 function checkSchema(ctx: TypeContext, schema: Record<string, unknown>, pointer: string, diags: Diagnostics, depth: number): void {
-  if (depth > 64) return;
+  // A checked document is at most 256 levels deep, so this is never reached for one.
+  if (depth > 256) {
+    diags.add('type.invalid', pointer, 'the type is nested too deeply to check');
+    return;
+  }
   const ref = schema['$ref'];
   if (typeof ref === 'string') {
     const r = resolveSchemaRef(ctx, ref);
@@ -157,8 +241,20 @@ function checkSchema(ctx: TypeContext, schema: Record<string, unknown>, pointer:
     diags.add('type.invalid', joinPointer(pointer, 'format'), `format ${JSON.stringify(format)} is not one of ${ALLOWED_FORMATS.join(', ')}`);
   }
   const pattern = schema['pattern'];
-  if (typeof pattern === 'string' && compilePattern(pattern) === undefined) {
-    diags.add('type.invalid', joinPointer(pointer, 'pattern'), 'pattern is not a valid regular expression');
+  if (typeof pattern === 'string') {
+    const problem = patternError(pattern);
+    if (problem !== undefined) diags.add('type.invalid', joinPointer(pointer, 'pattern'), `the pattern is outside the pattern dialect: ${problem.message}`);
+  }
+  for (const key of ['minItems', 'maxItems'] as const) {
+    const n = schema[key];
+    if (n !== undefined && !(typeof n === 'number' && Number.isInteger(n) && n >= 0)) {
+      diags.add('type.invalid', joinPointer(pointer, key), `${key} must be a non-negative integer`);
+    }
+  }
+  const minItems = schema['minItems'];
+  const maxItems = schema['maxItems'];
+  if (typeof minItems === 'number' && typeof maxItems === 'number' && Number.isInteger(minItems) && Number.isInteger(maxItems) && minItems >= 0 && minItems > maxItems) {
+    diags.add('type.invalid', joinPointer(pointer, 'minItems'), `minItems ${minItems} is greater than maxItems ${maxItems}, so no list conforms`);
   }
   for (const [name, sub] of entriesOf(schema['properties'])) {
     if (isObject(sub)) checkSchema(ctx, sub, joinPointer(pointer, 'properties', name), diags, depth + 1);
@@ -175,44 +271,49 @@ export function checkTypes(ctx: TypeContext, types: unknown, pointer: string, di
     if (isObject(schema)) checkSchema(ctx, schema, joinPointer(pointer, name), diags, 0);
   }
   // A type that is only a $ref to another such type, around a loop, has no meaning.
-  const reported = new Set<string>();
-  for (const [name] of entriesOf(types)) {
-    if (reported.has(name)) continue;
-    const seen = new Set<string>([name]);
-    let current = own(types, name);
-    for (;;) {
-      if (!isObject(current) || typeof current['$ref'] !== 'string') break;
-      const m = /^#\/types\/([A-Z][a-zA-Z0-9]*)$/.exec(current['$ref']);
-      if (m === null) break;
-      const keys = Object.keys(current).filter((k) => k !== '$ref' && k !== 'description' && k !== 'title' && k !== 'default');
-      if (keys.length > 0) break;
-      if (seen.has(m[1]!)) {
-        if (m[1] === name) {
-          diags.add('type.cycle', joinPointer(pointer, name, '$ref'), `type ${name} refers to itself through ${[...seen, name].join(' -> ')} without defining a value`);
-          for (const member of seen) reported.add(member);
-        }
-        break;
-      }
-      seen.add(m[1]!);
-      current = own(types, m[1]!);
+  // Each such type leads to at most one other, so every chain is followed once.
+  const names = Object.keys(isObject(types) ? types : {});
+  const order = new Map(names.map((n, i) => [n, i]));
+  const next = (name: string): string | undefined => {
+    const current = own(types, name);
+    if (!isObject(current) || typeof current['$ref'] !== 'string') return undefined;
+    const m = /^#\/types\/([A-Z][a-zA-Z0-9]*)$/.exec(current['$ref']);
+    if (m === null || !order.has(m[1]!)) return undefined;
+    const keys = Object.keys(current).filter((k) => k !== '$ref' && k !== 'description' && k !== 'title' && k !== 'default');
+    return keys.length > 0 ? undefined : m[1]!;
+  };
+  const state = new Map<string, 1 | 2>();
+  for (const start of names) {
+    if (state.has(start)) continue;
+    const path: string[] = [];
+    let n: string | undefined = start;
+    while (n !== undefined && !state.has(n)) {
+      state.set(n, 1);
+      path.push(n);
+      n = next(n);
     }
+    if (n !== undefined && state.get(n) === 1) {
+      const loop = path.slice(path.indexOf(n));
+      const first = loop.reduce((a, b) => (order.get(a)! <= order.get(b)! ? a : b));
+      const at = loop.indexOf(first);
+      const cycle = [...loop.slice(at), ...loop.slice(0, at), first];
+      diags.add('type.cycle', joinPointer(pointer, first, '$ref'), `type ${first} refers to itself through ${listNamesShort(cycle)} without defining a value`);
+    }
+    for (const p of path) state.set(p, 2);
   }
 }
 
-const patternCache = new Map<string, RegExp | null>();
+function listNamesShort(names: string[]): string {
+  return names.length <= 12 ? names.join(' -> ') : `${names.slice(0, 10).join(' -> ')} -> ... -> ${names[names.length - 1]}`;
+}
 
-function compilePattern(pattern: string): RegExp | undefined {
-  let re = patternCache.get(pattern);
-  if (re === undefined) {
-    try {
-      re = new RegExp(pattern, 'u');
-    } catch {
-      re = null;
-    }
-    if (patternCache.size > 1000) patternCache.clear();
-    patternCache.set(pattern, re);
+/** A compiled pattern, or undefined when the text is outside the pattern dialect. Patterns are only ever compiled by the linear-time matcher. */
+function patternOf(source: string): Pattern | undefined {
+  try {
+    return compilePattern(source);
+  } catch {
+    return undefined;
   }
-  return re ?? undefined;
 }
 
 // Value validation
@@ -221,10 +322,63 @@ export interface ValueIssue {
   /** JSON Pointer into the value. */
   pointer: string;
   message: string;
+  /**
+   * Set when the value could not be checked rather than found wrong:
+   * `cycle` for a type made only of references that lead back to themselves,
+   * `incomplete` when the check could not finish, `patterns` when the pattern
+   * budget ran out. Such a value is still reported as not conforming.
+   */
+  reason?: 'cycle' | 'incomplete' | 'patterns';
+}
+
+/**
+ * Work that value validation may spend on matching patterns, shared by every
+ * check made with the same budget, in the units of the pattern matcher's
+ * `testWithin`: work proportional to the time a match takes. Each match may
+ * use what is left. A match that would need more is cut short; that value is
+ * reported as not conforming, and so is every later pattern check made with
+ * the budget, without matching. A hostile document can therefore neither
+ * hang a check nor pass one.
+ */
+export class PatternBudget {
+  /** Work units left. */
+  remaining: number;
+  /** True once a match ran out of room; every later match is refused. */
+  exhausted = false;
+
+  constructor(units: number = PatternBudget.DEFAULT) {
+    this.remaining = units;
+  }
+
+  /**
+   * Units in a budget made without a size. Measured with `testWithin` on
+   * Node 25 (Apple silicon): from 9.5 ns per unit for the heaviest pattern
+   * the dialect allows, `(a|b|c|d){1,1000}x`, to about 23 ns per unit for
+   * simple ones, so 150 million units are at most about 3.5 seconds of
+   * matching. An ordinary document costs a few units per character matched:
+   * a megabyte of strings under patterns stays below 10 million.
+   */
+  static readonly DEFAULT = 150_000_000;
+
+  /** Matches within what is left: true or false, or null when the budget ran out (now or before). */
+  test(pattern: Pattern, input: string): boolean | null {
+    if (this.exhausted) return null;
+    const { matched, work } = pattern.testWithin(input, this.remaining);
+    this.remaining = Math.max(0, this.remaining - work);
+    if (matched === null) {
+      this.exhausted = true;
+      this.remaining = 0;
+    }
+    return matched;
+  }
+}
+
+export interface ValidateOptions {
+  /** The pattern budget to draw from. Without one, each validation has a fresh budget of the default size. */
+  patterns?: PatternBudget;
 }
 
 const MAX_VALUE_DEPTH = 256;
-const MAX_REF_DEPTH = 64;
 
 function codePointLength(s: string): number {
   let n = 0;
@@ -262,38 +416,120 @@ function checkFormat(format: string, value: string): boolean {
   }
 }
 
+/** What every part of one validation shares: the pattern budget, the work left for alternatives, and whether it ran out. */
+interface ValidationRun {
+  patterns: PatternBudget;
+  /** Values that may still be visited inside `oneOf` alternatives, which can multiply. */
+  alternatives: number;
+  /** True once the alternatives ran out, so the value was not checked completely. */
+  incomplete: boolean;
+}
+
+/** Work allowed inside `oneOf` alternatives beyond a small multiple of the size of the value: enough for every ordinary type. */
+const ALTERNATIVE_BASE = 1_000_000;
+const ALTERNATIVE_FACTOR = 16;
+
+/**
+ * Most values (counting every array, object and scalar) one validation
+ * checks. Parsed JSON is a tree and never comes near it; a value built in
+ * memory can share parts, so its size as a tree can be far larger than the
+ * memory it takes, and such a value is refused rather than checked for ever.
+ */
+export const MAX_VALUE_SIZE = 20_000_000;
+
+/** The number of values in a JSON value, counting every array and object, up to just past `limit`. */
+function valueSize(value: unknown, limit: number): number {
+  let n = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0 && n <= limit) {
+    const v = stack.pop();
+    n++;
+    if (Array.isArray(v)) for (const x of v) stack.push(x);
+    else if (isObject(v)) for (const k of Object.keys(v)) stack.push(v[k]);
+  }
+  return n;
+}
+
+function isPureRef(schema: Record<string, unknown>): boolean {
+  return Object.keys(schema).every((k) => k === '$ref' || k === 'description' || k === 'title' || k === 'default');
+}
+
+const enumKeys = new WeakMap<unknown[], Set<string> | null>();
+
+/** The equality keys of an enum's values, or null when one of them has none. */
+function enumKeySet(values: unknown[]): Set<string> | null {
+  let keys = enumKeys.get(values);
+  if (keys === undefined) {
+    try {
+      keys = new Set(values.map((v) => equalityKey(v)));
+    } catch {
+      keys = null;
+    }
+    enumKeys.set(values, keys);
+  }
+  return keys;
+}
+
+/**
+ * Checks a value against a type, in time proportional to the size of the
+ * value times the depth of the type. It never reports a value as conforming
+ * without checking all of it: where it cannot finish (a value nested deeper
+ * than 256 levels, alternatives that multiply past their allowance, patterns
+ * past their budget), it reports an issue saying so.
+ */
 class Validator {
   readonly issues: ValueIssue[] = [];
-  private budget = 100000;
+  private readonly run: ValidationRun;
+  /** True inside a `oneOf` alternative, where visits are counted. */
+  private readonly inAlternative: boolean;
 
-  issue(pointer: string, message: string): void {
-    if (this.issues.length < 100) this.issues.push({ pointer, message });
+  constructor(run: ValidationRun, inAlternative = false) {
+    this.run = run;
+    this.inAlternative = inAlternative;
   }
 
-  resolved(type: ResolvedType, value: unknown, pointer: string, depth: number, refs: number): void {
-    if (--this.budget < 0) return;
+  issue(pointer: string, message: string, reason?: ValueIssue['reason']): void {
+    if (this.issues.length >= 100) return;
+    const issue: ValueIssue = { pointer, message };
+    if (reason !== undefined) issue.reason = reason;
+    this.issues.push(issue);
+  }
+
+  /** Counts a visit inside an alternative; false when the allowance is used up and the check must stop. */
+  private visit(): boolean {
+    if (this.run.incomplete) return false;
+    if (!this.inAlternative) return true;
+    if (--this.run.alternatives < 0) {
+      this.run.incomplete = true;
+      return false;
+    }
+    return true;
+  }
+
+  resolved(type: ResolvedType, value: unknown, pointer: string, depth: number): void {
+    if (!this.visit() || this.issues.length >= 100) return;
     if (depth > MAX_VALUE_DEPTH) {
-      this.issue(pointer, 'value is nested too deeply to check');
+      this.issue(pointer, `could not be checked completely: it is nested more than ${MAX_VALUE_DEPTH} levels deep`, 'incomplete');
       return;
     }
     switch (type.kind) {
       case 'any':
         return;
       case 'nullable':
-        if (value !== null) this.resolved(type.inner, value, pointer, depth, refs);
+        if (value !== null) this.resolved(type.inner, value, pointer, depth);
         return;
       case 'list':
         if (!Array.isArray(value)) {
           this.issue(pointer, `expected an array, found ${kindName(value)}`);
           return;
         }
-        value.forEach((item, i) => this.resolved(type.items, item, `${pointer}/${i}`, depth + 1, refs));
+        for (let i = 0; i < value.length; i++) this.resolved(type.items, value[i], `${pointer}/${i}`, depth + 1);
         return;
       case 'primitive':
         this.primitive(type.name, value, pointer);
         return;
       case 'schema':
-        this.schema(type.context, type.schema, value, pointer, depth, refs);
+        this.schema(type.context, type.schema, value, pointer, depth);
         return;
     }
   }
@@ -318,35 +554,98 @@ class Validator {
     }
   }
 
-  matches(ctx: TypeContext, schema: TypeSchema, value: unknown, depth: number, refs: number): boolean {
-    const sub = new Validator();
-    sub.budget = Math.min(this.budget, 10000);
-    sub.schema(ctx, schema, value, '', depth, refs);
-    this.budget -= 1;
+  /** Tests a string against a pattern of the restricted dialect, within the pattern budget. */
+  pattern(source: string, value: string, pointer: string): void {
+    const p = patternOf(source);
+    if (p === undefined) {
+      // A pattern outside the dialect has no meaning, so no value can be shown to match it.
+      this.issue(pointer, `cannot be checked: the pattern ${source} is outside the pattern dialect`);
+      return;
+    }
+    const matched = this.run.patterns.test(p, value);
+    if (matched === null) this.issue(pointer, `could not be checked against the pattern ${source}: the validation ran out of room for patterns`, 'patterns');
+    else if (!matched) this.issue(pointer, `must match the pattern ${source}`);
+  }
+
+  /** Reports the first element equal to an earlier one, comparing as the expression language's equality does. */
+  unique(value: unknown[], pointer: string): void {
+    const seen = new Map<string, number>();
+    for (let i = 0; i < value.length; i++) {
+      let key: string;
+      try {
+        key = equalityKey(value[i]);
+      } catch {
+        this.issue(`${pointer}/${i}`, 'could not be checked completely: an item is nested too deeply to compare', 'incomplete');
+        return;
+      }
+      const earlier = seen.get(key);
+      if (earlier !== undefined) {
+        this.issue(`${pointer}/${i}`, `must be unique, but equals item ${earlier}`);
+        return;
+      }
+      seen.set(key, i);
+    }
+  }
+
+  matches(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number): boolean {
+    const sub = new Validator(this.run, true);
+    sub.schema(ctx, schema, value, pointer, depth);
     return sub.issues.length === 0;
   }
 
-  schema(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number, refs: number): void {
-    if (!isObject(schema)) return;
-    const ref = asString(own(schema, '$ref'));
-    if (ref !== undefined) {
-      if (refs > MAX_REF_DEPTH) {
-        this.issue(pointer, 'type references nest too deeply to check');
+  schema(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number): void {
+    // A chain of $ref is followed in a loop, applying each schema's own keywords, so a long chain needs no deep recursion.
+    let s: unknown = schema;
+    let c = ctx;
+    const order = new Map<object, number>();
+    const pure: boolean[] = [];
+    for (;;) {
+      if (!this.visit()) return;
+      if (!isObject(s)) return;
+      const at = order.get(s);
+      if (at !== undefined) {
+        // Back at a schema already applied to this value: when every schema of the loop is only a reference, the type never says what a value is.
+        if (pure.slice(at).every((x) => x)) this.issue(pointer, 'cannot be checked: its type consists only of references that lead back to themselves', 'cycle');
         return;
       }
-      const r = resolveSchemaRef(ctx, ref);
-      if (r.type !== undefined) this.resolved(r.type, value, pointer, depth, refs + 1);
+      order.set(s, pure.length);
+      pure.push(isPureRef(s));
+      if (!this.keywords(c, s as TypeSchema, value, pointer, depth)) return;
+      const ref = asString(own(s, '$ref'));
+      if (ref === undefined) return;
+      const r = resolveSchemaRef(c, ref);
+      const t = r.type;
+      if (t === undefined || t.kind === 'any') return;
+      if (t.kind !== 'schema') {
+        this.resolved(t, value, pointer, depth);
+        return;
+      }
+      s = t.schema;
+      c = t.context;
     }
+  }
+
+  /** Applies the keywords of one schema other than `$ref`. False when the value has the wrong kind, so nothing more applies. */
+  keywords(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number): boolean {
     const type = own(schema, 'type');
     if (type !== undefined) {
       const names = Array.isArray(type) ? type : [type];
       if (!names.some((n) => jsonTypeMatches(n, value))) {
         this.issue(pointer, `expected ${names.join(' or ')}, found ${kindName(value)}`);
-        return;
+        return false;
       }
     }
     const en = own(schema, 'enum');
-    if (Array.isArray(en) && !en.some((e) => jsonEqual(e, value))) this.issue(pointer, `must be one of ${en.map((e) => JSON.stringify(e)).join(', ')}`);
+    if (Array.isArray(en)) {
+      const keys = enumKeySet(en);
+      let found: boolean;
+      try {
+        found = keys !== null ? keys.has(equalityKey(value)) : en.some((e) => jsonEqual(e, value));
+      } catch {
+        found = false;
+      }
+      if (!found) this.issue(pointer, `must be one of ${en.slice(0, 10).map((e) => JSON.stringify(e)).join(', ')}${en.length > 10 ? ` and ${en.length - 10} more` : ''}`);
+    }
     if (Object.hasOwn(schema, 'const') && !jsonEqual(schema.const, value)) this.issue(pointer, `must be ${JSON.stringify(schema.const)}`);
 
     if (typeof value === 'string') {
@@ -360,10 +659,7 @@ class Validator {
         if (typeof max === 'number' && length > max) this.issue(pointer, `must be at most ${max} characters long`);
       }
       const pattern = asString(own(schema, 'pattern'));
-      if (pattern !== undefined) {
-        const re = compilePattern(pattern);
-        if (re !== undefined && !re.test(value)) this.issue(pointer, `must match the pattern ${pattern}`);
-      }
+      if (pattern !== undefined) this.pattern(pattern, value, pointer);
     }
     if (typeof value === 'number') {
       const min = own(schema, 'minimum');
@@ -383,56 +679,142 @@ class Validator {
       for (const key of Object.keys(value)) {
         const child = `${pointer}/${escapePointerToken(key)}`;
         const prop = own(properties, key);
-        if (isObject(prop)) this.schema(ctx, prop as TypeSchema, value[key], child, depth + 1, refs);
+        if (isObject(prop)) this.nested(ctx, prop as TypeSchema, value[key], child, depth + 1);
         else if (additional === false) this.issue(child, `property ${key} is not allowed`);
-        else if (isObject(additional)) this.schema(ctx, additional as TypeSchema, value[key], child, depth + 1, refs);
+        else if (isObject(additional)) this.nested(ctx, additional as TypeSchema, value[key], child, depth + 1);
       }
     }
     if (Array.isArray(value)) {
       const items = own(schema, 'items');
-      if (isObject(items)) value.forEach((item, i) => this.schema(ctx, items as TypeSchema, item, `${pointer}/${i}`, depth + 1, refs));
+      if (isObject(items)) for (let i = 0; i < value.length; i++) this.nested(ctx, items as TypeSchema, value[i], `${pointer}/${i}`, depth + 1);
+      const min = own(schema, 'minItems');
+      const max = own(schema, 'maxItems');
+      if (typeof min === 'number' && value.length < min) this.issue(pointer, `must have at least ${min} item${min === 1 ? '' : 's'}`);
+      if (typeof max === 'number' && value.length > max) this.issue(pointer, `must have at most ${max} item${max === 1 ? '' : 's'}`);
+      if (own(schema, 'uniqueItems') === true) this.unique(value, pointer);
     }
     const oneOf = own(schema, 'oneOf');
     if (Array.isArray(oneOf)) {
-      const count = oneOf.filter((sub) => isObject(sub) && this.matches(ctx, sub as TypeSchema, value, depth + 1, refs)).length;
+      let count = 0;
+      for (const sub of oneOf) if (isObject(sub) && this.matches(ctx, sub as TypeSchema, value, pointer, depth + 1)) count++;
+      if (this.run.incomplete) return false;
       if (count !== 1) this.issue(pointer, count === 0 ? 'matches none of the oneOf variants' : 'matches more than one oneOf variant');
     }
+    return true;
+  }
+
+  /** A value one level down. */
+  private nested(ctx: TypeContext, schema: TypeSchema, value: unknown, pointer: string, depth: number): void {
+    if (this.issues.length >= 100) return;
+    if (depth > MAX_VALUE_DEPTH) {
+      this.issue(pointer, `could not be checked completely: it is nested more than ${MAX_VALUE_DEPTH} levels deep`, 'incomplete');
+      return;
+    }
+    this.schema(ctx, schema, value, pointer, depth);
   }
 }
 
-/** Structural conformance of a JSON value to a type, in a type context. */
-export function validateValueIn(ctx: TypeContext, typeRef: TypeRef, value: unknown): ValueIssue[] {
-  const r = resolveTypeRef(ctx, typeRef);
-  if (r.type === undefined) return [{ pointer: '', message: `type cannot be checked: ${r.error ?? 'unresolved'}` }];
-  const v = new Validator();
-  v.resolved(r.type, value, '', 0, 0);
+/** Runs a validation to the end, adding an issue when it could not be completed. */
+function validate(type: ResolvedType, value: unknown, patterns: PatternBudget, partial?: (v: Validator) => void): ValueIssue[] {
+  const size = valueSize(value, MAX_VALUE_SIZE);
+  if (size > MAX_VALUE_SIZE) return [{ pointer: '', message: `could not be checked completely: it holds more than ${MAX_VALUE_SIZE} values`, reason: 'incomplete' }];
+  const run: ValidationRun = { patterns, alternatives: ALTERNATIVE_BASE + ALTERNATIVE_FACTOR * size, incomplete: false };
+  const v = new Validator(run);
+  if (partial !== undefined) partial(v);
+  else v.resolved(type, value, '', 0);
+  if (run.incomplete) {
+    v.issues.length = Math.min(v.issues.length, 99);
+    v.issues.push({ pointer: '', message: 'could not be checked completely: its type has too many alternatives to check against a value this large', reason: 'incomplete' });
+  }
   return v.issues;
+}
+
+/** Structural conformance of a JSON value to a type, in a type context. Without a pattern budget, the call has one of its own. */
+export function validateValueIn(ctx: TypeContext, typeRef: TypeRef, value: unknown, options: ValidateOptions = {}): ValueIssue[] {
+  const r = resolveTypeRef(ctx, typeRef);
+  if (r.type === undefined) return [{ pointer: '', message: `type cannot be checked: ${r.error ?? 'unresolved'}`, reason: 'incomplete' }];
+  return validateResolved(r.type, value, options);
+}
+
+/** Structural conformance of a JSON value to a resolved type. Without a pattern budget, the call has one of its own. Never throws. */
+export function validateResolved(type: ResolvedType, value: unknown, options: ValidateOptions = {}): ValueIssue[] {
+  return checkValue(type, value, options.patterns ?? new PatternBudget());
+}
+
+/** Structural conformance to a resolved type, drawing on a given pattern budget. Never throws. */
+export function checkValue(type: ResolvedType, value: unknown, patterns: PatternBudget): ValueIssue[] {
+  try {
+    return validate(type, value, patterns);
+  } catch (e) {
+    return [{ pointer: '', message: `could not be checked: ${e instanceof Error ? e.message : String(e)}`, reason: 'incomplete' }];
+  }
+}
+
+/**
+ * Conformance of a partial object value, as a `patch` step's `with` is
+ * compared: each member it names is checked against the type of that member,
+ * and members it leaves out are not required. A member that a closed object
+ * type does not name is an issue. When the type is not an object type that
+ * can be followed, only a value of the wrong kind is reported.
+ */
+export function validatePartial(type: ResolvedType, value: Record<string, unknown>, options: ValidateOptions = {}): ValueIssue[] {
+  return checkPartial(type, value, options.patterns ?? new PatternBudget());
+}
+
+/** `validatePartial` drawing on a given pattern budget. */
+export function checkPartial(type: ResolvedType, value: Record<string, unknown>, patterns: PatternBudget): ValueIssue[] {
+  const t = unwrapNullable(type);
+  if (t === undefined || t.kind === 'any') return [];
+  if (t.kind !== 'schema') return checkValue(t, value, patterns);
+  const schemaType = own(t.schema, 'type');
+  if (schemaType !== undefined && !(Array.isArray(schemaType) ? schemaType : [schemaType]).includes('object')) return checkValue(t, value, patterns);
+  if (own(t.schema, 'properties') === undefined && own(t.schema, 'additionalProperties') === undefined) return [];
+  const out: ValueIssue[] = [];
+  for (const key of Object.keys(value)) {
+    const member = memberType(t, key);
+    const pointer = `/${escapePointerToken(key)}`;
+    if (member === 'closed') {
+      out.push({ pointer, message: `property ${key} is not allowed` });
+      continue;
+    }
+    if (member === undefined) continue;
+    for (const issue of checkValue(member, value[key], patterns)) {
+      const shifted: ValueIssue = { pointer: pointer + issue.pointer, message: issue.message };
+      if (issue.reason !== undefined) shifted.reason = issue.reason;
+      out.push(shifted);
+    }
+  }
+  return out;
 }
 
 /**
  * Structural conformance of a JSON value to a type reference used in a
- * linked definition. Returns no issues when the value conforms. Never throws.
+ * linked definition. Returns no issues when the value conforms. Without a
+ * pattern budget, the call has one of its own. Never throws.
  */
-export function validateValue(linked: Linked | TypeContext, typeRef: TypeRef, value: unknown): ValueIssue[] {
+export function validateValue(linked: Linked | TypeContext, typeRef: TypeRef, value: unknown, options: ValidateOptions = {}): ValueIssue[] {
   try {
-    return validateValueIn(toContext(linked), typeRef, value);
+    return validateValueIn(toContext(linked), typeRef, value, options);
   } catch (e) {
-    return [{ pointer: '', message: `value cannot be checked: ${e instanceof Error ? e.message : String(e)}` }];
+    return [{ pointer: '', message: `value cannot be checked: ${e instanceof Error ? e.message : String(e)}`, reason: 'incomplete' }];
   }
 }
 
 // Static shape queries
 
 /** Resolves named references until a structural type is reached. */
-function unwrap(type: ResolvedType | undefined, hops = 0): ResolvedType | undefined {
-  if (type === undefined || hops > MAX_REF_DEPTH) return undefined;
-  if (type.kind === 'schema') {
-    const ref = asString(own(type.schema, '$ref'));
-    if (ref !== undefined && own(type.schema, 'type') === undefined && own(type.schema, 'properties') === undefined) {
-      return unwrap(resolveSchemaRef(type.context, ref).type, hops + 1);
-    }
+function unwrap(type: ResolvedType | undefined): ResolvedType | undefined {
+  // Follows references without other structure; a loop of them has no structure and is unknown.
+  const seen = new Set<object>();
+  let t = type;
+  while (t !== undefined && t.kind === 'schema') {
+    const ref = asString(own(t.schema, '$ref'));
+    if (ref === undefined || own(t.schema, 'type') !== undefined || own(t.schema, 'properties') !== undefined) return t;
+    if (seen.has(t.schema)) return undefined;
+    seen.add(t.schema);
+    t = resolveSchemaRef(t.context, ref).type;
   }
-  return type;
+  return t;
 }
 
 /** Whether a type is a list: true, false, or undefined when it cannot be told statically. */
@@ -456,26 +838,173 @@ export function isListType(type: ResolvedType | undefined): boolean | undefined 
   }
 }
 
-/** The type found by following object property names, or undefined when unknown. */
-export function typeAtPath(type: ResolvedType | undefined, segments: readonly string[]): ResolvedType | undefined {
+function unwrapNullable(type: ResolvedType | undefined): ResolvedType | undefined {
+  let t = unwrap(type);
+  if (t !== undefined && t.kind === 'nullable') t = unwrap(t.inner);
+  return t;
+}
+
+/** The type of member `name` of an object type: its schema, `closed` when a closed object has no such member, or undefined when unknown. */
+function memberType(t: ResolvedType & { kind: 'schema' }, name: string): ResolvedType | 'closed' | undefined {
+  const prop = own(own(t.schema, 'properties'), name);
+  if (isObject(prop)) return { kind: 'schema', schema: prop as TypeSchema, context: t.context };
+  const additional = own(t.schema, 'additionalProperties');
+  if (isObject(additional)) return { kind: 'schema', schema: additional as TypeSchema, context: t.context };
+  if (additional === false) return 'closed';
+  return undefined;
+}
+
+/** The element type of a list type, or undefined when it cannot be followed. */
+function elementType(type: ResolvedType | undefined): ResolvedType | undefined {
+  const t = unwrapNullable(type);
+  if (t === undefined) return undefined;
+  if (t.kind === 'list') return t.items;
+  if (t.kind === 'schema' && isListType(t) === true) {
+    const items = own(t.schema, 'items');
+    return isObject(items) ? { kind: 'schema', schema: items as TypeSchema, context: t.context } : { kind: 'any' };
+  }
+  return undefined;
+}
+
+/**
+ * The type found by following a path from a type: a name follows an object
+ * property, and a selector (`[field=expression]`, given as an object) follows
+ * the element type of a list. Undefined when the type cannot be followed:
+ * `any`, an untyped or mixed schema, a union, or a member the type does not
+ * name.
+ */
+export function typeAtPath(type: ResolvedType | undefined, segments: readonly (string | PathSegment)[]): ResolvedType | undefined {
   let current = type;
   for (const seg of segments) {
-    let t = unwrap(current);
-    if (t !== undefined && t.kind === 'nullable') t = unwrap(t.inner);
+    if (typeof seg !== 'string') {
+      current = elementType(current);
+      if (current === undefined) return undefined;
+      continue;
+    }
+    const t = unwrapNullable(current);
     if (t === undefined || t.kind !== 'schema') return undefined;
-    const prop = own(own(t.schema, 'properties'), seg);
-    if (isObject(prop)) {
-      current = { kind: 'schema', schema: prop as TypeSchema, context: t.context };
-      continue;
-    }
-    const additional = own(t.schema, 'additionalProperties');
-    if (isObject(additional)) {
-      current = { kind: 'schema', schema: additional as TypeSchema, context: t.context };
-      continue;
-    }
-    return undefined;
+    const member = memberType(t, seg);
+    if (member === undefined || member === 'closed') return undefined;
+    current = member;
   }
   return current;
+}
+
+/** The element type of a list type reached by `typeAtPath`, or undefined when it cannot be followed. */
+export function elementTypeOf(type: ResolvedType | undefined): ResolvedType | undefined {
+  return elementType(type);
+}
+
+// Static types
+
+/**
+ * Static types (expressions.md, "Types from type references") of type
+ * references written in a type context and in the catalogs reached from it.
+ * Names resolve where the reference was written: a `$ref` inside a catalog
+ * type resolves in that catalog, and an alias in a catalog through that
+ * catalog's own uses. Types built by one instance keep their identity, so
+ * types that refer to themselves compare in bounded time.
+ */
+export interface StaticTypes {
+  /** The static type of a type reference written in `ctx`, by default the root context. */
+  fromRef(ref: unknown, ctx?: TypeContext): StaticType;
+  /** The closed map type of a field map written in `ctx`, by default the root context. */
+  fieldMap(fields: unknown, ctx?: TypeContext): MapType;
+}
+
+const QUALIFIED = /^@(\d+):([\s\S]*)$/;
+
+export function staticTypes(root: TypeContext): StaticTypes {
+  const contexts: TypeContext[] = [root];
+  const byKey = new Map<object, number>();
+  const qualifiedSchemas: WeakMap<object, unknown>[] = [new WeakMap()];
+  const keyOf = (ctx: TypeContext): object => ctx.catalog ?? ctx.types;
+  byKey.set(keyOf(root), 0);
+
+  const indexOf = (ctx: TypeContext): number => {
+    const key = keyOf(ctx);
+    let n = byKey.get(key);
+    if (n === undefined) {
+      n = contexts.length;
+      contexts.push(ctx);
+      qualifiedSchemas.push(new WeakMap());
+      byKey.set(key, n);
+    }
+    return n;
+  };
+
+  /** A copy of a schema whose `$ref`s name the context they were written in. */
+  const qualify = (schema: unknown, n: number, depth = 0): unknown => {
+    // A checked document is at most 256 levels deep, so a schema in it is qualified all the way down.
+    if (n === 0 || !isObject(schema) || depth > 256) return schema;
+    const cache = qualifiedSchemas[n]!;
+    const hit = cache.get(schema);
+    if (hit !== undefined) return hit;
+    const out: Record<string, unknown> = {};
+    cache.set(schema, out);
+    for (const key of Object.keys(schema)) {
+      const v = schema[key];
+      if (key === '$ref' && typeof v === 'string') setOwn(out, key, `@${n}:${v}`);
+      else if (key === 'properties' && isObject(v)) {
+        const props: Record<string, unknown> = {};
+        for (const name of Object.keys(v)) setOwn(props, name, qualify(v[name], n, depth + 1));
+        setOwn(out, key, props);
+      } else if ((key === 'items' || key === 'additionalProperties') && isObject(v)) setOwn(out, key, qualify(v, n, depth + 1));
+      else if (key === 'oneOf' && Array.isArray(v)) setOwn(out, key, v.map((m) => qualify(m, n, depth + 1)));
+      else setOwn(out, key, v);
+    }
+    return out;
+  };
+
+  const qualifyRef = (ref: unknown, ctx: TypeContext): unknown => {
+    const n = indexOf(ctx);
+    if (n === 0) return ref;
+    if (typeof ref === 'string') {
+      const parsed = parseTypeRef(ref);
+      if (parsed === undefined || (parsed.alias === undefined && (PRIMITIVES as readonly string[]).includes(parsed.base))) return ref;
+      return `@${n}:${ref}`;
+    }
+    return qualify(ref, n);
+  };
+
+  const resolve = (ref: string): unknown => {
+    let ctx = root;
+    let name = ref;
+    const m = QUALIFIED.exec(ref);
+    if (m !== null) {
+      ctx = contexts[Number(m[1])] ?? root;
+      name = m[2]!;
+    }
+    // The engine asks for a type name, `alias:TypeName`, or a `$ref` value.
+    const r = name.startsWith('#/') ? resolveSchemaRef(ctx, name) : resolveTypeRef(ctx, name);
+    let t = r.type;
+    // A chain of plain references is followed here, in a loop, so the engine never recurses along it.
+    const seen = new Set<object>();
+    while (t !== undefined && t.kind === 'schema' && isPureRef(t.schema as Record<string, unknown>) && typeof t.schema.$ref === 'string') {
+      if (seen.has(t.schema)) return undefined;
+      seen.add(t.schema);
+      t = resolveSchemaRef(t.context, t.schema.$ref).type;
+    }
+    if (t === undefined || t.kind !== 'schema') return undefined;
+    return qualifyRef(t.schema, t.context);
+  };
+
+  const engine = createTypeContext(resolve);
+  return {
+    fromRef: (ref, ctx = root) => {
+      try {
+        return engine.fromRef(qualifyRef(ref, ctx));
+      } catch {
+        return ANY;
+      }
+    },
+    fieldMap: (fields, ctx = root) => {
+      if (ctx === root) return engine.fieldMap(fields);
+      const members = new Map<string, () => StaticType>();
+      for (const [name, field] of entriesOf(fields)) members.set(name, () => (isObject(field) ? engine.fromRef(qualifyRef(field['type'], ctx)) : ANY));
+      return mapOf(members);
+    },
+  };
 }
 
 /** True when two type references are written the same way, ignoring property order. */
@@ -489,6 +1018,8 @@ const JSON_SCHEMA_DIALECT = 'https://json-schema.org/draft/2020-12/schema';
 
 class SchemaExporter {
   readonly defs = dict<unknown>();
+  /** Named types met but not yet exported. They are exported one after another, so a long chain of names needs no deep recursion. */
+  private readonly pending: { ctx: TypeContext; schema: TypeSchema; key: string }[] = [];
 
   key(ctx: TypeContext, name: string): string {
     return ctx.catalogId !== undefined ? `${ctx.catalogId}:${name}` : name;
@@ -498,7 +1029,7 @@ class SchemaExporter {
     const key = this.key(ctx, name);
     if (!Object.hasOwn(this.defs, key)) {
       setOwn(this.defs, key, {});
-      setOwn(this.defs, key, this.schema(ctx, schema, 0));
+      this.pending.push({ ctx, schema, key });
     }
     return { $ref: `#/$defs/${escapePointerToken(key)}` };
   }
@@ -527,7 +1058,9 @@ class SchemaExporter {
 
   schema(ctx: TypeContext, schema: TypeSchema, depth: number): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    if (!isObject(schema) || depth > 64) return out;
+    if (!isObject(schema)) return out;
+    // A checked document is at most 256 levels deep, so this is never reached for one; past it nothing is accepted.
+    if (depth > 256) return { not: {} };
     for (const key of Object.keys(schema)) {
       const value = (schema as Record<string, unknown>)[key];
       switch (key) {
@@ -577,6 +1110,10 @@ class SchemaExporter {
   }
 
   finish(root: Record<string, unknown>): Record<string, unknown> {
+    while (this.pending.length > 0) {
+      const { ctx, schema, key } = this.pending.pop()!;
+      setOwn(this.defs, key, this.schema(ctx, schema, 0));
+    }
     const out: Record<string, unknown> = { $schema: JSON_SCHEMA_DIALECT, ...root };
     if (Object.keys(this.defs).length > 0) {
       const defs: Record<string, unknown> = {};
@@ -608,7 +1145,8 @@ export function toJsonSchema(linked: Linked | TypeContext, typeRef: TypeRef): Re
     const r = resolveTypeRef(toContext(linked), typeRef);
     return exporter.finish(r.type !== undefined ? exporter.resolved(r.type, 0) : {});
   } catch {
-    return { $schema: JSON_SCHEMA_DIALECT };
+    // A schema that could not be made accepts nothing, rather than everything.
+    return { $schema: JSON_SCHEMA_DIALECT, not: {} };
   }
 }
 
@@ -618,6 +1156,7 @@ export function fieldMapToJsonSchema(linked: Linked | TypeContext, fields: Field
   try {
     return exporter.finish(exporter.fieldMap(toContext(linked), fields ?? {}));
   } catch {
-    return { $schema: JSON_SCHEMA_DIALECT, type: 'object' };
+    // A schema that could not be made accepts nothing, rather than every object.
+    return { $schema: JSON_SCHEMA_DIALECT, not: {} };
   }
 }

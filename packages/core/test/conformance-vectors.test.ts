@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { canonicalize, digest, verifyDigest } from '../src/canonical.ts';
+import { canonicalize, digest, digestBytes, verifyDigest, verifyDigestBytes } from '../src/canonical.ts';
+import { digestBytesSync } from '../src/sha256.ts';
 import { PatchError, applyPatch, deepEqualJson, diff, invertPatch } from '../src/patch.ts';
 import type { PatchOperation } from '../src/patch.ts';
 
@@ -15,6 +16,7 @@ function load<T>(path: string): T[] {
 
 interface CanonicalVector { name: string; input: unknown; canonical: string }
 interface DigestVector { name: string; input: unknown; digest: string }
+interface BytesVector { name: string; utf8?: string; base64?: string; digest: string }
 interface ApplyVector { name: string; doc: unknown; patch: PatchOperation[]; expect?: unknown; error?: { index: number } }
 interface DiffVector { name: string; a: unknown; b: unknown }
 interface InverseVector { name: string; doc: unknown; patch: PatchOperation[] }
@@ -29,6 +31,16 @@ for (const v of load<DigestVector>('digest/digest.json')) {
   test(`digest: ${v.name}`, async () => {
     assert.equal(await digest(v.input), v.digest);
     assert.equal(await verifyDigest(v.input, v.digest), true);
+  });
+}
+
+for (const v of load<BytesVector>('digest/bytes.json')) {
+  test(`digest of bytes: ${v.name}`, async () => {
+    const resource = v.utf8 ?? new Uint8Array(Buffer.from(v.base64 ?? '', 'base64'));
+    assert.equal(await digestBytes(resource), v.digest);
+    assert.equal(digestBytesSync(resource), v.digest);
+    assert.equal(await verifyDigestBytes(resource, v.digest), true);
+    if (typeof resource !== 'string') assert.equal(await digestBytes(resource.buffer.slice(resource.byteOffset, resource.byteOffset + resource.byteLength) as ArrayBuffer), v.digest);
   });
 }
 

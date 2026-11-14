@@ -1,0 +1,31 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "A catalog that uses itself."
+  },
+  "uses": {
+    "catalogs": {
+      "self": {
+        "id": "com.example.semantic-catalog",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "stub": {
+      "kind": "capability",
+      "intent": "Nothing.",
+      "interface": {
+        "scopes": {
+          "stub.use": {
+            "description": "Nothing.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

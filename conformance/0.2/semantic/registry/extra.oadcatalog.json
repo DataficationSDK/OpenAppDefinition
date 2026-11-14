@@ -1,0 +1,124 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-extra",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic extra catalog",
+    "description": "Uses the semantic test catalog as t, for references through uses.catalogs."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Shelf": {
+      "type": "object",
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "t:Item"
+          }
+        },
+        "size": {
+          "$ref": "t:Size"
+        }
+      }
+    }
+  },
+  "contracts": {
+    "badge": {
+      "kind": "control",
+      "intent": "Show a headline from the network.",
+      "interface": {
+        "props": {
+          "label": {
+            "type": "string",
+            "description": "Accessible name."
+          },
+          "item": {
+            "type": "t:Item",
+            "description": "The item shown.",
+            "required": false
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "degraded",
+          "note": "Reads the label.",
+          "degradeTo": "t:label"
+        }
+      },
+      "accessibility": {
+        "role": "status",
+        "labelProp": "label"
+      },
+      "requires": [
+        {
+          "contract": "t:web",
+          "scopes": [
+            "web.read"
+          ]
+        }
+      ]
+    },
+    "shelves": {
+      "kind": "capability",
+      "intent": "List the shelves of a store, a page at a time.",
+      "interface": {
+        "operations": {
+          "list": {
+            "description": "List shelves.",
+            "input": {
+              "after": {
+                "type": "string",
+                "required": false
+              }
+            },
+            "output": {
+              "type": "object",
+              "properties": {
+                "shelves": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/types/Shelf"
+                  }
+                },
+                "more": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "scope": "shelves.read",
+            "effect": "read",
+            "paging": {
+              "cursor": "after",
+              "next": "more",
+              "items": "shelves"
+            }
+          }
+        },
+        "scopes": {
+          "shelves.read": {
+            "description": "Read the shelves.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

@@ -5,41 +5,46 @@
 import {
   ExprSyntaxError,
   FUNCTION_NAMES,
+  GLOBAL_MACRO_NAMES,
   LIST_MACRO_NAMES,
   RESERVED_WORDS,
   freeIdentifiers,
   functionsUsed,
+  isKnown,
   parse,
   parsePath,
   references,
   valueExpressions,
+  ANY,
 } from '@openappdefinition/expr';
-import type { Expr } from '@openappdefinition/expr';
-import { validateDocument } from '@openappdefinition/schema';
+import type { CallExpr, Expr, PathSegment, StaticType } from '@openappdefinition/expr';
+import { specVersion, validateDocument, versionMarkers } from '@openappdefinition/schema';
 import type { DocumentKind } from '@openappdefinition/schema';
 import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { approximateSeconds, originOf, parseDuration } from './formats.ts';
-import { capabilityContract, capabilityEvent, contract, link, splitContractRef, splitMemberRef } from './link.ts';
+import { capabilityContract, capabilityEvent, catalogContext, catalogContract, contract, link, splitContractRef, splitMemberRef } from './link.ts';
 import type { Linked } from './link.ts';
-import type { Definition, TypeRef } from './model.ts';
-import { stateKind } from './model.ts';
-import { joinPointer, pointerWithin } from './pointer.ts';
+import type { Catalog, Definition, TypeRef } from './model.ts';
+import { stateKind, stepKind } from './model.ts';
+import { escapePointerToken, joinPointer } from './pointer.ts';
 import type { Registry } from './registry.ts';
 import { ROOT_NAMES, walkDefinition } from './sites.ts';
-import type { SiteContext } from './sites.ts';
+import type { LocalBinding, LocalScope, SiteContext } from './sites.ts';
 import {
-  catalogTypeContext,
+  PatternBudget,
   checkTypeRef,
   checkTypes,
   definitionTypeContext,
-  isListType,
+  elementTypeOf,
   isRequiredField,
   resolveTypeRef,
+  staticTypes,
   typeAtPath,
-  validateValueIn,
+  checkPartial,
+  checkValue,
 } from './types.ts';
-import type { ResolvedType, TypeContext } from './types.ts';
+import type { ResolvedType, StaticTypes, TypeContext, ValueIssue } from './types.ts';
 import { asArray, asObject, asString, dict, entriesOf, isObject, jsonShapeProblem, keysOf, own, setOwn } from './util.ts';
 import type { Obj } from './util.ts';
 
@@ -51,17 +56,29 @@ export interface CheckResult {
 /** Documents nested deeper than this are refused before any other check. */
 export const MAX_DOCUMENT_DEPTH = 256;
 
-const KNOWN_FUNCTIONS = new Set<string>([...FUNCTION_NAMES, ...LIST_MACRO_NAMES, 'has', 'default']);
+const KNOWN_FUNCTIONS = new Set<string>([...FUNCTION_NAMES, ...LIST_MACRO_NAMES, ...GLOBAL_MACRO_NAMES]);
 const EFFECTFUL = new Set(['random', 'uuid']);
+const QUESTIONS = new Set(['can', 'canSend']);
 const COMMON_PROPS: Record<string, TypeRef> = { variant: 'string', hidden: 'boolean', disabled: 'boolean' };
+/** The only step kinds a visual event handler may hold, at any depth; outside effects, flow events and app events start in an action. */
+const HANDLER_STEPS: ReadonlySet<string> = new Set(['set', 'append', 'remove', 'patch', 'let', 'if', 'each', 'navigate', 'refresh', 'run']);
 
 // Shared helpers
 
-/** Runs schema validation and the document shape guard. Returns false when the document cannot be examined further. */
+/**
+ * Runs the document shape guard, the version check and schema validation.
+ * Returns false when the document cannot be examined further: it is not JSON
+ * data, not an object, or of a version this implementation does not read.
+ */
 export function preflight(kind: DocumentKind, doc: unknown, diags: Diagnostics): boolean {
   const problem = jsonShapeProblem(doc, MAX_DOCUMENT_DEPTH);
   if (problem !== undefined) {
     diags.add('document.invalid', '', `the document ${problem}`);
+    return false;
+  }
+  const marker = versionMarkers[kind];
+  if (isObject(doc) && Object.hasOwn(doc, marker) && doc[marker] !== specVersion) {
+    diags.add('document.version', `/${escapePointerToken(marker)}`, versionMessage(marker, doc[marker]));
     return false;
   }
   try {
@@ -71,6 +88,13 @@ export function preflight(kind: DocumentKind, doc: unknown, diags: Diagnostics):
     diags.add('schema.invalid', '', `schema validation could not run: ${e instanceof Error ? e.message : String(e)}`);
   }
   return isObject(doc);
+}
+
+function versionMessage(marker: string, value: unknown): string {
+  const reads = `this validator reads OAD ${specVersion} only`;
+  if (value === '0.1') return `the document is OAD 0.1 and ${reads}; run \`oad upgrade <file>\` to rewrite it as ${specVersion}`;
+  if (typeof value === 'string') return `the document is OAD ${value.length > 40 ? `${value.slice(0, 40)}...` : value} and ${reads}`;
+  return `${marker} must be the version string "${specVersion}"; ${reads}`;
 }
 
 /** The literal value of a dynamic value with `==` escapes removed, or `undefined` when it contains an expression. */
@@ -106,24 +130,38 @@ function isExpressionString(value: unknown): boolean {
   return typeof value === 'string' && value.startsWith('=') && !value.startsWith('==');
 }
 
+function codePoints(s: string): number {
+  let n = 0;
+  for (const _ of s) n++;
+  return n;
+}
+
 export function checkReservedName(name: string, pointer: string, diags: Diagnostics, what = 'name'): void {
   if (RESERVED_WORDS.has(name)) diags.add('name.reserved', pointer, `${what} ${JSON.stringify(name)} is a reserved word`);
 }
 
-/** Checks literal values against a type and reports `value.typeMismatch` at the offending value. */
-export function checkLiteral(ctx: TypeContext, type: unknown, value: unknown, pointer: string, diags: Diagnostics, what: string): void {
+/** Checks a literal value against a type and reports `value.typeMismatch` at the offending value. */
+export function checkLiteral(ctx: TypeContext, type: unknown, value: unknown, pointer: string, diags: Diagnostics, what: string, patterns: PatternBudget): void {
   if (type === undefined) return;
   const s = staticValue(value);
   if (s === undefined) return;
   const r = resolveTypeRef(ctx, type as TypeRef);
   if (r.type === undefined) return;
-  for (const issue of validateValueIn(ctx, type as TypeRef, s.value)) {
-    diags.add('value.typeMismatch', pointer + issue.pointer, `${what}: ${issue.message}`);
-  }
+  reportValueIssues(checkValue(r.type, s.value, patterns), pointer, diags, what);
 }
 
 /** Checks a field map's types and defaults. */
-export function checkFieldMap(ctx: TypeContext, fields: unknown, pointer: string, diags: Diagnostics, reserved = true): void {
+/**
+ * Reports value issues as `value.typeMismatch`. An issue that comes from a
+ * type made only of references that lead back to themselves is left out:
+ * the type itself is reported (`type.cycle`), and its literals would only
+ * repeat it.
+ */
+function reportValueIssues(issues: readonly ValueIssue[], pointer: string, diags: Diagnostics, what: string): void {
+  for (const issue of issues) if (issue.reason !== 'cycle') diags.add('value.typeMismatch', pointer + issue.pointer, `${what}: ${issue.message}`);
+}
+
+export function checkFieldMap(ctx: TypeContext, fields: unknown, pointer: string, diags: Diagnostics, reserved: boolean, patterns: PatternBudget): void {
   for (const [name, field] of entriesOf(fields)) {
     const p = joinPointer(pointer, name);
     if (reserved) checkReservedName(name, p, diags, 'field name');
@@ -131,11 +169,7 @@ export function checkFieldMap(ctx: TypeContext, fields: unknown, pointer: string
     checkTypeRef(ctx, type, `${p}/type`, diags);
     if (isObject(field) && Object.hasOwn(field, 'default')) {
       const r = resolveTypeRef(ctx, type as TypeRef);
-      if (r.type !== undefined) {
-        for (const issue of validateValueIn(ctx, type as TypeRef, field['default'])) {
-          diags.add('value.typeMismatch', `${p}/default${issue.pointer}`, `default of ${name}: ${issue.message}`);
-        }
-      }
+      if (r.type !== undefined) reportValueIssues(checkValue(r.type, field['default'], patterns), `${p}/default`, diags, `default of ${name}`);
     }
   }
 }
@@ -152,6 +186,7 @@ export function findCycles(order: readonly string[], edges: Map<string, Edge[]>)
   const onStack = new Set<string>();
   const stack: string[] = [];
   const components: string[][] = [];
+  const known = new Set(order);
   let counter = 0;
   for (const start of order) {
     if (index.has(start)) continue;
@@ -165,7 +200,7 @@ export function findCycles(order: readonly string[], edges: Map<string, Edge[]>)
       const out = edges.get(frame.node) ?? [];
       if (frame.i < out.length) {
         const next = out[frame.i++]!.to;
-        if (!edges.has(next) && !order.includes(next)) continue;
+        if (!edges.has(next) && !known.has(next)) continue;
         if (!index.has(next)) {
           index.set(next, counter);
           low.set(next, counter++);
@@ -194,26 +229,19 @@ export function findCycles(order: readonly string[], edges: Map<string, Edge[]>)
       }
     }
   }
+  const position = new Map<string, number>();
+  order.forEach((n, i) => position.set(n, i));
   const result: { members: string[]; pointer: string }[] = [];
   for (const component of components) {
     const set = new Set(component);
     const cyclic = component.length > 1 || (edges.get(component[0]!) ?? []).some((e) => e.to === component[0]);
     if (!cyclic) continue;
-    const first = order.find((n) => set.has(n)) ?? component[0]!;
+    const members = component.filter((n) => position.has(n)).sort((a, b) => position.get(a)! - position.get(b)!);
+    const first = members[0] ?? component[0]!;
     const edge = (edges.get(first) ?? []).find((e) => set.has(e.to));
-    const members = order.filter((n) => set.has(n));
     result.push({ members, pointer: edge?.pointer ?? '' });
   }
   return result;
-}
-
-function tryParsePath(path: unknown): string[] | undefined {
-  if (typeof path !== 'string') return undefined;
-  try {
-    return parsePath(path);
-  } catch {
-    return undefined;
-  }
 }
 
 function durationProblem(value: unknown): string | undefined {
@@ -222,6 +250,90 @@ function durationProblem(value: unknown): string | undefined {
   if (d === undefined) return `${JSON.stringify(value)} is not an ISO 8601 duration`;
   if (approximateSeconds(d) <= 0) return `${JSON.stringify(value)} is not longer than zero`;
   return undefined;
+}
+
+/** Every call of `can` and `canSend` in an expression. */
+function questionCalls(expr: Expr, out: CallExpr[] = [], depth = 0): CallExpr[] {
+  if (depth > 256) return out;
+  const next = (e: Expr): void => void questionCalls(e, out, depth + 1);
+  switch (expr.kind) {
+    case 'call':
+      if (QUESTIONS.has(expr.name)) out.push(expr);
+      expr.args.forEach(next);
+      break;
+    case 'method':
+      next(expr.target);
+      expr.args.forEach(next);
+      break;
+    case 'member':
+      next(expr.target);
+      break;
+    case 'index':
+      next(expr.target);
+      next(expr.index);
+      break;
+    case 'macro':
+      next(expr.target);
+      next(expr.body);
+      break;
+    case 'let':
+      next(expr.value);
+      next(expr.body);
+      break;
+    case 'has':
+      next(expr.path);
+      break;
+    case 'default':
+      next(expr.value);
+      next(expr.fallback);
+      break;
+    case 'unary':
+      next(expr.operand);
+      break;
+    case 'binary':
+      next(expr.left);
+      next(expr.right);
+      break;
+    case 'conditional':
+      next(expr.test);
+      next(expr.consequent);
+      next(expr.alternate);
+      break;
+    case 'list':
+      expr.items.forEach(next);
+      break;
+    case 'map':
+      for (const e of expr.entries) next(e.value);
+      break;
+    case 'template':
+      expr.values.forEach(next);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+/** A copy of a context with some fields changed, keeping what it shares with the walk. */
+function derived(ctx: SiteContext, change: Partial<SiteContext>): SiteContext {
+  return Object.assign(Object.create(Object.getPrototypeOf(ctx) as object) as SiteContext, ctx, change);
+}
+
+/** Names for a message: at most ten, then how many more. */
+export function listNames(names: readonly string[], max = 10): string {
+  if (names.length <= max) return names.join(', ');
+  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+}
+
+/** The names of the innermost local names in scope, up to `max`, without walking the whole scope. */
+function innermostNames(scope: LocalScope | null, max: number): string[] {
+  const out: string[] = [];
+  for (let s = scope; s !== null && out.length < max; s = s.parent) if (!out.includes(s.binding.name)) out.push(s.binding.name);
+  return out;
+}
+
+function literalString(expr: Expr | undefined): string | undefined {
+  return expr !== undefined && expr.kind === 'literal' && typeof expr.value === 'string' ? expr.value : undefined;
 }
 
 // Sessions let included definitions be checked once, and keep cycles from recursing.
@@ -258,8 +370,11 @@ function checkInSession(doc: unknown, registry: Registry, session: Session): Che
   return out;
 }
 
-interface UsedScope {
+/** An operation or capability event that must be covered by a grant request. */
+interface Use {
   capability: string;
+  /** The operation or event name. */
+  member: string;
   scope: string;
   pointer: string;
   what: string;
@@ -273,6 +388,124 @@ interface RemoteUse {
   prop: string;
 }
 
+interface UsedContract {
+  pointer: string;
+  catalog: Catalog;
+  name: string;
+  contract: Obj;
+}
+
+/**
+ * The types of a write target, found by following its path through declared
+ * types, without inferring any expression: a name follows a member, and a
+ * selector the element type of the list before it.
+ */
+export interface TargetType {
+  segments: PathSegment[];
+  /** Where the names after the root start: 2 for `state.x` and `view.x`, 1 for `item`. */
+  start: number;
+  /** The declared type of the root (a state entry, a view state entry, or a collection flow's element), when it resolves. */
+  root?: ResolvedType;
+  /** The declared type at the whole path, when it can be followed. A literal written there is checked against it. */
+  declared?: ResolvedType;
+  /** The static type of the root. */
+  rootStatic: StaticType;
+  /** The static type at the whole path, `any` where it cannot be followed. A computed value written there is compared with it. */
+  static: StaticType;
+  /** The index in `segments` of the first selector that follows a value whose static type is known and is not a list. */
+  notListAt?: number;
+}
+
+/** Where a write target is written: the view whose handler or binding holds it, and the flow whose steps hold it. */
+export interface TargetPlace {
+  view?: string;
+  flow?: string;
+}
+
+/** The static type found by following names; `any` where it cannot be followed. */
+function staticAt(type: StaticType, names: readonly string[]): StaticType {
+  let t = type;
+  for (const n of names) t = t.kind === 'map' ? t.member(n) ?? (t.closed ? ANY : t.rest) : ANY;
+  return t;
+}
+
+function targetTypeOf(def: unknown, segs: PathSegment[], place: TargetPlace, tctx: TypeContext, stypes: StaticTypes): TargetType | undefined {
+  const root = segs[0];
+  const name = segs[1];
+  let typeRef: unknown;
+  let start: number;
+  let through: string[] = [];
+  let element = false;
+  if ((root === 'state' || root === 'view') && typeof name === 'string') {
+    const entry = root === 'state' ? own(own(def, 'state'), name) : own(own(own(own(own(own(def, 'surfaces'), 'visual'), 'views'), place.view ?? ''), 'state'), name);
+    if (!isObject(entry)) return undefined;
+    typeRef = entry['type'];
+    start = 2;
+  } else if (root === 'item' && place.flow !== undefined) {
+    const collection = own(own(own(own(def, 'flows'), place.flow), 'over'), 'collection');
+    let names: string[];
+    try {
+      names = typeof collection === 'string' ? parsePath(collection) : [];
+    } catch {
+      names = [];
+    }
+    if (names[0] !== 'state' || names.length < 2) return undefined;
+    typeRef = own(own(own(def, 'state'), names[1]!), 'type');
+    through = names.slice(2);
+    element = true;
+    start = 1;
+  } else {
+    return undefined;
+  }
+  const resolved = typeRef === undefined ? undefined : resolveTypeRef(tctx, typeRef as TypeRef).type;
+  let rootDeclared = resolved === undefined ? undefined : typeAtPath(resolved, through);
+  let rootStatic = staticAt(stypes.fromRef(typeRef), through);
+  if (element) {
+    rootDeclared = elementTypeOf(rootDeclared);
+    rootStatic = rootStatic.kind === 'list' ? rootStatic.element : ANY;
+  }
+  const out: TargetType = { segments: segs, start, rootStatic, static: ANY };
+  if (rootDeclared !== undefined) {
+    out.root = rootDeclared;
+    const rest = segs.slice(start);
+    const declared = rest.length === 0 ? rootDeclared : typeAtPath(rootDeclared, rest);
+    if (declared !== undefined) out.declared = declared;
+  }
+  let t = rootStatic;
+  for (let i = start; i < segs.length; i++) {
+    const seg = segs[i]!;
+    if (typeof seg === 'string') {
+      t = t.kind === 'map' ? t.member(seg) ?? (t.closed ? ANY : t.rest) : ANY;
+      continue;
+    }
+    if (out.notListAt === undefined && isKnown(t) && t.kind !== 'list') out.notListAt = i;
+    t = t.kind === 'list' ? t.element : ANY;
+  }
+  out.static = out.notListAt === undefined ? t : ANY;
+  return out;
+}
+
+/**
+ * The types of a write target path in a linked definition: `state.<entry>`,
+ * `view.<entry>` of the view in `place`, or `item` of the collection flow in
+ * `place`, followed by names and selectors. Undefined when the path does not
+ * parse or does not start at a declared entry. Never throws.
+ */
+export function writeTargetType(linked: Linked, path: string, place: TargetPlace = {}, types?: StaticTypes): TargetType | undefined {
+  let segs: PathSegment[];
+  try {
+    segs = parsePath(path, { selectors: true });
+  } catch {
+    return undefined;
+  }
+  try {
+    const tctx = definitionTypeContext(linked);
+    return targetTypeOf(linked.definition, segs, place, tctx, types ?? staticTypes(tctx));
+  } catch {
+    return undefined;
+  }
+}
+
 class DefinitionChecker {
   private readonly linked: Linked;
   private readonly def: Obj;
@@ -280,6 +513,8 @@ class DefinitionChecker {
   private readonly diags: Diagnostics;
   private readonly session: Session;
   private readonly tctx: TypeContext;
+  private readonly stypes: StaticTypes;
+  private readonly patterns = new PatternBudget();
 
   private readonly state: Obj;
   private readonly actions: Obj;
@@ -291,12 +526,21 @@ class DefinitionChecker {
   private readonly views: Obj;
 
   private readonly emitted = new Set<string>();
-  private readonly usedScopes: UsedScope[] = [];
+  private readonly uses: Use[] = [];
   private readonly remoteUses: RemoteUse[] = [];
-  private readonly usedContracts = new Map<string, { pointer: string; catalogId: string; contract: Obj }>();
+  private readonly usedContracts = new Map<string, UsedContract>();
   private readonly actionEdges = new Map<string, Edge[]>();
   private readonly nodeIds = new Map<string, Set<string>>();
   private readonly exprCache = new Map<string, Expr | ExprSyntaxError>();
+  private readonly pathCache = new Map<string, PathSegment[] | ExprSyntaxError>();
+  /** Grant requests by the capability alias they name. */
+  private readonly grantsByCapability = new Map<string, Obj[]>();
+  /** Collection flows by the state entry their collection is in. */
+  private readonly flowsByEntry = new Map<string, string[]>();
+  private readonly handledEvents = new Map<string, Set<string>>();
+  private readonly exportSets = new Map<Linked, Map<string, Set<unknown>>>();
+  private readonly inputFieldCache = new Map<unknown, Obj | undefined>();
+  private readonly memberScopes = new WeakMap<object, Map<string, unknown>>();
 
   constructor(linked: Linked, registry: Registry, diags: Diagnostics, session: Session) {
     this.linked = linked;
@@ -305,6 +549,7 @@ class DefinitionChecker {
     this.diags = diags;
     this.session = session;
     this.tctx = definitionTypeContext(linked);
+    this.stypes = staticTypes(this.tctx);
     this.state = asObject(own(this.def, 'state'));
     this.actions = asObject(own(this.def, 'actions'));
     this.flows = asObject(own(this.def, 'flows'));
@@ -313,6 +558,20 @@ class DefinitionChecker {
     this.grants = asObject(own(this.def, 'grants'));
     this.code = asObject(own(this.def, 'code'));
     this.views = asObject(own(own(own(this.def, 'surfaces'), 'visual'), 'views'));
+    for (const grant of Object.values(this.grants)) {
+      const alias = asString(own(grant, 'capability'));
+      if (alias === undefined || !isObject(grant)) continue;
+      const list = this.grantsByCapability.get(alias) ?? [];
+      list.push(grant);
+      this.grantsByCapability.set(alias, list);
+    }
+    for (const flowName of Object.keys(this.flows)) {
+      const entry = this.collectionPath(flowName)?.[1];
+      if (entry === undefined) continue;
+      const list = this.flowsByEntry.get(entry) ?? [];
+      list.push(flowName);
+      this.flowsByEntry.set(entry, list);
+    }
   }
 
   private add(code: string, pointer: string, message: string): void {
@@ -329,15 +588,13 @@ class DefinitionChecker {
     this.names();
     this.types();
     walkDefinition(this.linked, {
-      site: (site, ctx) => this.site(site.kind, site.value, site.pointer, ctx),
+      site: (site, ctx) => this.site(site.kind, site.value, site.pointer, ctx, site.pathKind),
       step: (step, pointer, ctx) => this.step(step, pointer, ctx),
       node: (node, pointer, ctx) => this.node(node, pointer, ctx),
-      local: (name, pointer) => {
-        checkReservedName(name, pointer, this.diags, 'local name');
-        if (ROOT_NAMES.includes(name)) this.add('name.shadowsRoot', pointer, `local name ${name} is an expression root name`);
-      },
+      local: (name, pointer, binding) => this.local(name, pointer, binding),
     });
     this.stateEntries();
+    this.viewState();
     this.actionChecks();
     this.capabilityChecks();
     this.grantChecks();
@@ -363,10 +620,16 @@ class DefinitionChecker {
     const uses = own(this.def, 'uses');
     for (const alias of keysOf(own(uses, 'catalogs'))) checkReservedName(alias, joinPointer('/uses/catalogs', alias), this.diags, 'alias');
     for (const alias of keysOf(own(uses, 'definitions'))) checkReservedName(alias, joinPointer('/uses/definitions', alias), this.diags, 'alias');
-    for (const view of Object.keys(this.views)) {
+    for (const [view, decl] of entriesOf(this.views)) {
       const p = joinPointer('/surfaces/visual/views', view);
       if (view === 'back') this.add('name.reserved', p, 'no view may be named back; it is reserved for navigation');
       else checkReservedName(view, p, this.diags, 'view name');
+      const inputs = asObject(own(decl, 'input'));
+      for (const entry of keysOf(own(decl, 'state'))) {
+        const sp = joinPointer(`${p}/state`, entry);
+        checkReservedName(entry, sp, this.diags, 'view state entry');
+        if (Object.hasOwn(inputs, entry)) this.add('name.collision', sp, `view ${view} has an input field and a state entry both named ${entry}`);
+      }
     }
     for (const intent of keysOf(own(own(own(this.def, 'surfaces'), 'voice'), 'intents'))) {
       checkReservedName(intent, joinPointer('/surfaces/voice/intents', intent), this.diags, 'intent name');
@@ -384,6 +647,29 @@ class DefinitionChecker {
     }
   }
 
+  private local(name: string, pointer: string, binding: LocalBinding): void {
+    checkReservedName(name, pointer, this.diags, 'local name');
+    if (ROOT_NAMES.includes(name)) this.add('name.shadowsRoot', pointer, `local name ${name} is an expression root name`);
+    // The as and indexAs of one each name the element and its position, so they must differ.
+    if (binding.kind === 'eachIndex' || binding.kind === 'nodeEachIndex') {
+      const owner = this.at(binding.owner);
+      const as = binding.kind === 'eachIndex' ? own(owner, 'as') : own(own(owner, 'each'), 'as');
+      if (as === name) this.add('name.collision', pointer, `indexAs and as are both ${name}; the element and its position need different names`);
+    }
+  }
+
+  /** The value at a JSON Pointer of the definition. */
+  private at(pointer: string): unknown {
+    let current: unknown = this.def;
+    if (pointer === '') return current;
+    for (const raw of pointer.slice(1).split('/')) {
+      const token = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+      current = Array.isArray(current) ? current[Number(token)] : own(current, token);
+      if (current === undefined) return undefined;
+    }
+    return current;
+  }
+
   // Types
 
   private types(): void {
@@ -391,19 +677,32 @@ class DefinitionChecker {
     for (const [name, entry] of entriesOf(this.state)) checkTypeRef(this.tctx, own(entry, 'type'), joinPointer('/state', name, 'type'), this.diags);
     for (const [name, action] of entriesOf(this.actions)) {
       const p = joinPointer('/actions', name);
-      checkFieldMap(this.tctx, own(action, 'input'), `${p}/input`, this.diags);
+      checkFieldMap(this.tctx, own(action, 'input'), `${p}/input`, this.diags, true, this.patterns);
       if (own(action, 'output') !== undefined) checkTypeRef(this.tctx, own(action, 'output'), `${p}/output`, this.diags);
     }
     for (const [name, mod] of entriesOf(this.code)) {
       const p = joinPointer('/code', name);
-      checkFieldMap(this.tctx, own(mod, 'input'), `${p}/input`, this.diags);
+      checkFieldMap(this.tctx, own(mod, 'input'), `${p}/input`, this.diags, true, this.patterns);
       if (own(mod, 'output') !== undefined) checkTypeRef(this.tctx, own(mod, 'output'), `${p}/output`, this.diags);
     }
-    for (const [name, view] of entriesOf(this.views)) checkFieldMap(this.tctx, own(view, 'input'), joinPointer('/surfaces/visual/views', name, 'input'), this.diags);
+    for (const [name, view] of entriesOf(this.views)) {
+      const p = joinPointer('/surfaces/visual/views', name);
+      checkFieldMap(this.tctx, own(view, 'input'), `${p}/input`, this.diags, true, this.patterns);
+      for (const [entry, decl] of entriesOf(own(view, 'state'))) checkTypeRef(this.tctx, own(decl, 'type'), joinPointer(`${p}/state`, entry, 'type'), this.diags);
+    }
   }
 
-  private stateType(name: string): ResolvedType | undefined {
-    return resolveTypeRef(this.tctx, own(own(this.state, name), 'type') as TypeRef).type;
+  private resolved(type: unknown, ctx: TypeContext = this.tctx): ResolvedType | undefined {
+    if (type === undefined) return undefined;
+    return resolveTypeRef(ctx, type as TypeRef).type;
+  }
+
+  /** Reports `value.typeMismatch` for a literal against a resolved type. */
+  private literal(type: ResolvedType | undefined, value: unknown, pointer: string, what: string): void {
+    if (type === undefined) return;
+    const s = staticValue(value);
+    if (s === undefined) return;
+    reportValueIssues(checkValue(type, s.value, this.patterns), pointer, this.diags, what);
   }
 
   // Expressions
@@ -421,14 +720,38 @@ class DefinitionChecker {
     return result;
   }
 
-  private site(kind: 'expression' | 'dynamic' | 'path', value: unknown, pointer: string, ctx: SiteContext): void {
-    if (kind === 'path') {
-      if (typeof value !== 'string') return;
+  /** A parsed path, or the syntax error. Selectors are allowed only where `selectors` is true. */
+  private path(source: unknown, selectors: boolean): PathSegment[] | ExprSyntaxError | undefined {
+    if (typeof source !== 'string') return undefined;
+    const key = `${selectors ? 's' : 'n'}${source}`;
+    let result = this.pathCache.get(key);
+    if (result === undefined) {
       try {
-        parsePath(value);
+        result = selectors ? parsePath(source, { selectors: true }) : parsePath(source);
       } catch (e) {
-        this.add('expression.syntax', pointer, `malformed path: ${e instanceof Error ? e.message : String(e)}`);
+        result = e instanceof ExprSyntaxError ? e : new ExprSyntaxError(e instanceof Error ? e.message : String(e), 0);
       }
+      this.pathCache.set(key, result);
+    }
+    return result;
+  }
+
+  /** A parsed path, or undefined when it does not parse (which the site reports). */
+  private segments(source: unknown, selectors: boolean): PathSegment[] | undefined {
+    const r = this.path(source, selectors);
+    return r instanceof ExprSyntaxError ? undefined : r;
+  }
+
+  private site(kind: 'expression' | 'dynamic' | 'path', value: unknown, pointer: string, ctx: SiteContext, pathKind?: 'write' | 'bind' | 'state'): void {
+    if (kind === 'path') {
+      const r = this.path(value, pathKind === 'write' || pathKind === 'bind');
+      if (r === undefined) return;
+      if (r instanceof ExprSyntaxError) {
+        this.add('expression.syntax', pointer, `malformed path: ${r.message}`);
+        return;
+      }
+      // A selector's expression sees the scope of the step or node that holds the path.
+      for (const seg of r) if (typeof seg !== 'string') this.checkExpression(seg.tree, pointer, derived(ctx, { effects: false }), true);
       return;
     }
     if (kind === 'expression') {
@@ -444,18 +767,31 @@ class DefinitionChecker {
       this.add('expression.syntax', pointer, expr.message);
       return;
     }
+    this.checkExpression(expr, pointer, ctx);
+  }
+
+  private checkExpression(expr: Expr, pointer: string, ctx: SiteContext, inSelector = false): void {
     for (const id of freeIdentifiers(expr)) {
-      if (ctx.roots.has(id) || ctx.locals.includes(id) || ctx.open) continue;
-      this.add('expression.unknownRoot', pointer, `${id} is not available here; available: ${[...ctx.roots, ...ctx.locals].join(', ')}`);
+      if (ctx.roots.has(id) || ctx.open || ctx.findLocal(id) !== undefined) continue;
+      this.add('expression.unknownRoot', pointer, `${id} is not available here; available: ${listNames([...ctx.roots, ...innermostNames(ctx.scope, 20)])}`);
     }
     for (const fn of functionsUsed(expr)) {
-      if (EFFECTFUL.has(fn) && !ctx.effects) this.add('expression.effectNotAllowed', pointer, `${fn}() may be called only in expressions inside steps`);
-      else if (!KNOWN_FUNCTIONS.has(fn)) this.add('expression.unknownFunction', pointer, `${fn} is not a function`);
+      if (EFFECTFUL.has(fn)) {
+        if (!ctx.effects) this.add('expression.effectNotAllowed', pointer, inSelector ? `${fn}() may not be called in a path selector` : `${fn}() may be called only in step expressions`);
+      } else if (QUESTIONS.has(fn)) {
+        if (!ctx.questions) this.add('expression.effectNotAllowed', pointer, `${fn}() may not be called here: not in derive, in guards it would evaluate, or where user is not in scope`);
+      } else if (!KNOWN_FUNCTIONS.has(fn)) {
+        this.add('expression.unknownFunction', pointer, `${fn} is not a function`);
+      }
     }
     for (const path of references(expr)) {
       const root = path[0]!;
-      if (ctx.locals.includes(root) || !ctx.roots.has(root)) continue;
+      if (!ctx.roots.has(root) || ctx.findLocal(root) !== undefined) continue;
       this.reference(path, pointer, ctx);
+    }
+    for (const call of questionCalls(expr)) {
+      if (call.name === 'can') this.canCall(call, pointer);
+      else this.canSendCall(call, pointer);
     }
   }
 
@@ -467,7 +803,7 @@ class DefinitionChecker {
         if (!Object.hasOwn(this.state, first)) this.add('reference.unknownState', pointer, `state.${first} is not a state entry`);
         return;
       case 'sources':
-        if (stateKind(own(this.state, first)) !== 'sourced' || !Object.hasOwn(this.state, first)) this.add('reference.notSourced', pointer, `sources.${first} is not a sourced state entry`);
+        if (!Object.hasOwn(this.state, first) || stateKind(this.state[first]) !== 'sourced') this.add('reference.notSourced', pointer, `sources.${first} is not a sourced state entry`);
         return;
       case 'flows': {
         const flow = own(this.flows, first);
@@ -482,29 +818,31 @@ class DefinitionChecker {
           this.add('part.unknown', pointer, `parts.${first} is not a declared part`);
           return;
         }
-        const second = path[2];
-        if (second === undefined) return;
-        if (second !== 'state') {
-          this.add('part.notExported', pointer, `parts.${first} offers only state; parts.${first}.${second} does not exist`);
-          return;
-        }
+        // A name other than state below a part is an unknown member, which static types report.
         const name = path[3];
+        if (path[2] !== 'state' || name === undefined) return;
         const part = own(this.linked.parts, first) as Linked | undefined;
-        if (name !== undefined && part !== undefined && !asArray(own(own(part.definition, 'exports'), 'state')).includes(name)) {
+        if (part !== undefined && !this.partExports(part, 'state').has(name)) {
           this.add('part.notExported', pointer, `part ${first} does not export state ${name}`);
         }
         return;
       }
       case 'view': {
         if (ctx.view === undefined) return;
-        if (!Object.hasOwn(asObject(own(own(this.views, ctx.view), 'input')), first)) {
-          this.add('reference.unknownViewInput', pointer, `view.${first} is not an input of view ${ctx.view}`);
+        const view = own(this.views, ctx.view);
+        const isInput = Object.hasOwn(asObject(own(view, 'input')), first);
+        if (ctx.position === 'viewStateInitial') {
+          if (!isInput) this.add('reference.unknownViewInput', pointer, `view.${first} is not an input of view ${ctx.view}; a view state initial value sees only the view's inputs`);
+          return;
+        }
+        if (!isInput && !Object.hasOwn(asObject(own(view, 'state')), first)) {
+          this.add('reference.unknownViewInput', pointer, `view.${first} is not an input field or a state entry of view ${ctx.view}`);
         }
         return;
       }
       case 'input': {
         const fields = this.inputFields(ctx);
-        if (fields !== undefined && !Object.hasOwn(fields, first)) this.add('reference.unknownInput', pointer, `input.${first} is not a declared input field`);
+        if (fields !== undefined && !Object.hasOwn(fields, first)) this.add('reference.unknownInput', pointer, `input.${first} is not a field of the input here`);
         return;
       }
       default:
@@ -514,79 +852,322 @@ class DefinitionChecker {
 
   /** The input fields visible as `input` at a position, or undefined when they cannot be known. */
   private inputFields(ctx: SiteContext): Obj | undefined {
+    if (ctx.intent !== undefined) {
+      const action = asString(own(own(own(own(own(this.def, 'surfaces'), 'voice'), 'intents'), ctx.intent), 'action'));
+      if (action === undefined) return dict();
+      const decl = own(this.actions, action);
+      return isObject(decl) ? asObject(decl['input']) : undefined;
+    }
     if (ctx.action !== undefined) return asObject(own(own(this.actions, ctx.action), 'input'));
-    if (ctx.grant !== undefined) {
-      const grant = own(this.grants, ctx.grant);
-      const capability = asString(own(grant, 'capability'));
-      if (capability === undefined) return undefined;
-      const match = capabilityContract(this.linked, capability);
-      if (match === undefined) return undefined;
-      const scopes = asArray(own(grant, 'scopes'));
-      const fields = dict<unknown>();
-      for (const [, op] of entriesOf(own(match.contract.interface, 'operations'))) {
-        if (scopes.includes(own(op, 'scope'))) for (const key of keysOf(own(op, 'input'))) setOwn(fields, key, true);
-      }
-      return fields;
+    if (ctx.grant !== undefined) return this.grantInputFields(this.linked, own(this.grants, ctx.grant));
+    if (ctx.part !== undefined && ctx.partGrant !== undefined) {
+      const part = own(this.linked.parts, ctx.part) as Linked | undefined;
+      if (part === undefined) return undefined;
+      return this.grantInputFields(part, own(own(part.definition, 'grants'), ctx.partGrant));
     }
     return undefined;
+  }
+
+  /** The fields of every operation input and event payload a grant request covers, or undefined when they cannot be known. */
+  private grantInputFields(linked: Linked, grant: unknown): Obj | undefined {
+    if (this.inputFieldCache.has(grant)) return this.inputFieldCache.get(grant);
+    const fields = this.grantInputFieldsUncached(linked, grant);
+    this.inputFieldCache.set(grant, fields);
+    return fields;
+  }
+
+  private grantInputFieldsUncached(linked: Linked, grant: unknown): Obj | undefined {
+    const capability = asString(own(grant, 'capability'));
+    if (capability === undefined) return undefined;
+    const match = capabilityContract(linked, capability);
+    if (match === undefined) return undefined;
+    const scopes = asArray(own(grant, 'scopes'));
+    const operations = own(grant, 'operations');
+    const named = (name: string): boolean => !Array.isArray(operations) || operations.includes(name);
+    const fields = dict<unknown>();
+    for (const [name, op] of entriesOf(own(match.contract.interface, 'operations'))) {
+      if (scopes.includes(own(op, 'scope')) && named(name)) for (const key of keysOf(own(op, 'input'))) setOwn(fields, key, true);
+    }
+    for (const [name, ev] of entriesOf(own(match.contract.interface, 'events'))) {
+      if (scopes.includes(own(ev, 'scope')) && named(name)) for (const key of keysOf(own(ev, 'payload'))) setOwn(fields, key, true);
+    }
+    return fields;
+  }
+
+  /** Checks the names in a `can` call and its input when it is a map literal. */
+  private canCall(call: CallExpr, pointer: string): void {
+    const ref = literalString(call.args[0]);
+    if (ref === undefined) return;
+    const target = this.actionTarget(ref, pointer);
+    if (target === undefined) return;
+    const input = call.args[1];
+    if (input !== undefined && input.kind !== 'map') return;
+    const supplied = new Set(input === undefined ? [] : input.entries.map((e) => e.key));
+    const declared = asObject(own(target.action, 'input'));
+    for (const name of supplied) {
+      if (!Object.hasOwn(declared, name)) this.add('field.unknown', pointer, `action ${ref} has no input field ${name}`);
+    }
+    const missing = Object.keys(declared).filter((name) => isRequiredField(declared[name]) && !supplied.has(name));
+    if (missing.length > 0) this.add('field.missing', pointer, `can('${ref}') needs the input ${listNames(missing)} of action ${ref}`);
+  }
+
+  /** Checks the names in a `canSend` call. */
+  private canSendCall(call: CallExpr, pointer: string): void {
+    const flowName = literalString(call.args[0]);
+    const event = literalString(call.args[1]);
+    if (flowName === undefined || event === undefined) return;
+    this.flowEvent(flowName, event, call.args.length > 2, pointer, pointer, pointer);
+  }
+
+  /**
+   * Resolves an action named as a `run` step or `can` names it: `name`, or
+   * `part.name` for an action a part exports. Reports what does not resolve
+   * at `pointer`. Undefined when it does not resolve or cannot be checked.
+   */
+  private actionTarget(ref: string, pointer: string): { action: Obj; ctx: TypeContext; part?: string; name: string } | undefined {
+    const dot = ref.indexOf('.');
+    if (dot < 0) {
+      const action = own(this.actions, ref);
+      if (!isObject(action)) {
+        this.add('action.unknown', pointer, `${ref} is not an action`);
+        return undefined;
+      }
+      return { action, ctx: this.tctx, name: ref };
+    }
+    const partName = ref.slice(0, dot);
+    const actionName = ref.slice(dot + 1);
+    if (!Object.hasOwn(this.parts, partName)) {
+      this.add('part.unknown', pointer, `${partName} is not a declared part`);
+      return undefined;
+    }
+    const part = own(this.linked.parts, partName) as Linked | undefined;
+    if (part === undefined) return undefined;
+    if (!this.partExports(part, 'actions').has(actionName)) {
+      this.add('part.notExported', pointer, `part ${partName} does not export action ${actionName}`);
+      return undefined;
+    }
+    const action = own(own(part.definition, 'actions'), actionName);
+    return isObject(action) ? { action, ctx: definitionTypeContext(part), part: partName, name: actionName } : undefined;
+  }
+
+  /** What a part exports of one kind, as a set. */
+  private partExports(part: Linked, kind: 'state' | 'actions' | 'events' | 'views'): Set<unknown> {
+    let byKind = this.exportSets.get(part);
+    if (byKind === undefined) {
+      byKind = new Map();
+      this.exportSets.set(part, byKind);
+    }
+    let set = byKind.get(kind);
+    if (set === undefined) {
+      set = new Set(asArray(own(own(part.definition, 'exports'), kind)));
+      byKind.set(kind, set);
+    }
+    return set;
   }
 
   // Steps
 
   private step(step: Obj, pointer: string, ctx: SiteContext): void {
-    if (Object.hasOwn(step, 'set')) this.write(step['set'], `${pointer}/set`, ctx, false);
-    else if (Object.hasOwn(step, 'append')) this.write(step['append'], `${pointer}/append`, ctx, true);
-    else if (Object.hasOwn(step, 'remove')) this.write(step['remove'], `${pointer}/remove`, ctx, true);
-    else if (Object.hasOwn(step, 'patch')) this.write(step['patch'], `${pointer}/patch`, ctx, Object.hasOwn(step, 'where'));
-    else if (Object.hasOwn(step, 'call')) this.call(step, pointer);
-    else if (Object.hasOwn(step, 'run')) this.runStep(step, pointer, ctx);
-    else if (Object.hasOwn(step, 'code')) this.codeStep(step, pointer);
-    else if (Object.hasOwn(step, 'send')) this.send(step, pointer);
-    else if (Object.hasOwn(step, 'navigate')) this.navigate(step, pointer);
-    else if (Object.hasOwn(step, 'emit')) {
-      const name = asString(step['emit']);
-      if (name !== undefined) checkReservedName(name, `${pointer}/emit`, this.diags, 'event name');
+    const kind = stepKind(step);
+    if (ctx.handler && kind !== undefined && !HANDLER_STEPS.has(kind)) {
+      this.add('view.handlerStep', pointer, `a visual event handler may not hold a ${kind} step; move it into an action and run that action from the handler`);
+    }
+    switch (kind) {
+      case 'set':
+      case 'append':
+      case 'remove':
+      case 'patch':
+        this.writeStep(kind, step, pointer, ctx);
+        return;
+      case 'call':
+        this.call(step, pointer);
+        return;
+      case 'run':
+        this.runStep(step, pointer, ctx);
+        return;
+      case 'code':
+        this.codeStep(step, pointer);
+        return;
+      case 'refresh':
+        this.refresh(step['refresh'], `${pointer}/refresh`);
+        return;
+      case 'send':
+        this.send(step, pointer);
+        return;
+      case 'navigate':
+        this.navigate(step, pointer);
+        return;
+      case 'return':
+        this.returnStep(step, pointer, ctx);
+        return;
+      case 'emit': {
+        const name = asString(step['emit']);
+        if (name !== undefined) checkReservedName(name, `${pointer}/emit`, this.diags, 'event name');
+        return;
+      }
+      default:
+        return;
     }
   }
 
-  /** Checks a write target (a step path or a binding). */
-  private write(path: unknown, pointer: string, ctx: SiteContext, needList: boolean): void {
-    const segs = tryParsePath(path);
-    if (segs === undefined) return;
-    let type: ResolvedType | undefined;
-    if (segs[0] === 'item' && ctx.collectionFlow === true && ctx.flow !== undefined) {
-      type = this.collectionElementType(ctx.flow);
-      type = typeAtPath(type, segs.slice(1));
-    } else if (segs[0] === 'state' && segs.length >= 2) {
-      const name = segs[1]!;
+  private writeStep(kind: 'set' | 'append' | 'remove' | 'patch', step: Obj, pointer: string, ctx: SiteContext): void {
+    const hasWhere = Object.hasOwn(step, 'where');
+    const needList = kind === 'append' || kind === 'remove' || (kind === 'patch' && hasWhere);
+    const target = this.write(step[kind], `${pointer}/${kind}`, ctx, kind, needList);
+    if (target === undefined) return;
+    const segs = target.segments;
+    // Literal values are checked against the declared type at the target. A
+    // computed value written here is compared with `target.static` by static
+    // types (expression.typeMismatch), which this checker does not infer.
+    const atTarget = target.declared;
+    switch (kind) {
+      case 'set':
+        this.literal(atTarget, step['to'], `${pointer}/to`, `the value written to ${String(step['set'])}`);
+        break;
+      case 'append':
+        this.literal(elementTypeOf(atTarget), step['value'], `${pointer}/value`, `the value appended to ${String(step['append'])}`);
+        break;
+      case 'patch': {
+        const elementOf = hasWhere ? elementTypeOf(atTarget) : atTarget;
+        const s = staticValue(step['with']);
+        if (elementOf !== undefined && s !== undefined && isObject(s.value)) {
+          reportValueIssues(checkPartial(elementOf, s.value, this.patterns), `${pointer}/with`, this.diags, `the value patched into ${String(step['patch'])}`);
+        } else if (elementOf !== undefined) this.literal(elementOf, step['with'], `${pointer}/with`, `the value patched into ${String(step['patch'])}`);
+        break;
+      }
+      default:
+        break;
+    }
+    this.fieldWrite(kind, segs, step, pointer, ctx);
+  }
+
+  /**
+   * Checks a write target (a step path or a binding): what it may name, that
+   * selectors and list operations apply to lists where the type is known,
+   * and that shared state is not written directly from a surface. Returns
+   * the parsed target when it names something writable.
+   */
+  private write(path: unknown, pointer: string, ctx: SiteContext, kind: 'set' | 'append' | 'remove' | 'patch' | 'bind', needList: boolean): TargetType | undefined {
+    const segs = this.segments(path, true);
+    if (segs === undefined) return undefined;
+    const root = segs[0];
+    const name = segs[1];
+    const fromSurface = kind === 'bind' || ctx.handler;
+    const place: TargetPlace = {};
+    if (root === 'state' && typeof name === 'string') {
       if (!Object.hasOwn(this.state, name)) {
         this.add('write.invalidTarget', pointer, `state.${name} is not a state entry`);
-        return;
+        return undefined;
       }
-      const kind = stateKind(this.state[name]);
-      if (kind !== 'stored') {
-        this.add('state.readonly', pointer, `state.${name} is ${kind} and cannot be written`);
-        return;
+      const entry = this.state[name];
+      const entryKind = stateKind(entry);
+      if (entryKind !== 'stored') {
+        this.add('state.readonly', pointer, `state.${name} is ${entryKind} and cannot be written`);
+        return undefined;
       }
-      type = typeAtPath(this.stateType(name), segs.slice(2));
+      if (fromSurface && own(entry, 'scope') === 'shared') {
+        this.add('write.sharedDirect', pointer, `state.${name} is shared, so it is changed only by actions; run an action from the handler instead`);
+        return undefined;
+      }
+    } else if (root === 'view' && typeof name === 'string' && fromSurface && ctx.view !== undefined && Object.hasOwn(asObject(own(own(this.views, ctx.view), 'state')), name)) {
+      place.view = ctx.view;
+    } else if (root === 'item' && ctx.collectionFlow === true && ctx.flow !== undefined && kind !== 'bind') {
+      place.flow = ctx.flow;
     } else {
-      const allowed = ctx.collectionFlow === true ? 'state.<entry> or item' : 'state.<entry>';
-      this.add('write.invalidTarget', pointer, `${String(path)} is not writable here; a write target is ${allowed}`);
-      return;
+      this.add('write.invalidTarget', pointer, `${String(path)} is not writable here; ${this.allowedTargets(ctx, kind)}`);
+      return undefined;
     }
-    if (needList && isListType(type) === false) this.add('write.notList', pointer, `${String(path)} is not a list`);
+    const target = targetTypeOf(this.def, segs, place, this.tctx, this.stypes) ?? { segments: segs, start: root === 'item' ? 1 : 2, rootStatic: ANY, static: ANY };
+    // The value before each selector, and the target of a list step, must be a list wherever the type is known.
+    if (target.notListAt !== undefined) {
+      const seg = segs[target.notListAt] as { field: string };
+      this.add('write.notList', pointer, `the selector [${seg.field}=...] in ${String(path)} follows a value that is not a list`);
+    } else if (needList && isKnown(target.static) && target.static.kind !== 'list') {
+      this.add('write.notList', pointer, `${String(path)} is not a list`);
+    }
+    return target;
   }
 
-  private collectionElementType(flowName: string): ResolvedType | undefined {
-    const segs = tryParsePath(own(own(own(this.flows, flowName), 'over'), 'collection'));
+  private allowedTargets(ctx: SiteContext, kind: string): string {
+    const options = ['state.<stored entry>'];
+    if ((kind === 'bind' || ctx.handler) && ctx.view !== undefined) options.push('view.<state entry of this view>');
+    if (ctx.collectionFlow === true && kind !== 'bind') options.push('item');
+    return `a ${kind === 'bind' ? 'binding' : 'write'} targets ${options.join(' or ')}`;
+  }
+
+  /** The names of a collection flow's `over.collection` path, or undefined when it is not a path to a state entry. */
+  private collectionPath(flowName: string): string[] | undefined {
+    const segs = this.segments(own(own(own(this.flows, flowName), 'over'), 'collection'), false) as string[] | undefined;
     if (segs === undefined || segs[0] !== 'state' || segs.length < 2) return undefined;
-    let t = typeAtPath(this.stateType(segs[1]!), segs.slice(2));
-    if (t?.kind === 'nullable') t = t.inner;
-    return t?.kind === 'list' ? t.items : undefined;
+    return segs;
+  }
+
+  /** Reports writes of a collection flow's state field that can be seen from the definition. */
+  private fieldWrite(kind: 'set' | 'append' | 'remove' | 'patch' | 'bind', segs: PathSegment[], step: Obj | undefined, pointer: string, ctx: SiteContext): void {
+    const targetPointer = `${pointer}/${kind}`;
+    // Only the flows over the entry the path starts in, and the flow whose own steps hold it, can be written.
+    const candidates = new Set<string>();
+    if (segs[0] === 'state' && typeof segs[1] === 'string') for (const f of this.flowsByEntry.get(segs[1]) ?? []) candidates.add(f);
+    if (segs[0] === 'item' && ctx.collectionFlow === true && ctx.flow !== undefined) candidates.add(ctx.flow);
+    for (const flowName of candidates) {
+      const flow = this.flows[flowName];
+      const over = own(flow, 'over');
+      const field = asString(own(over, 'field'));
+      const collection = this.collectionPath(flowName);
+      if (field === undefined || collection === undefined) continue;
+      const own_ = ctx.flow === flowName && ctx.collectionFlow === true;
+      const startsWith = (prefix: readonly string[]): boolean => prefix.every((p, i) => segs[i] === p);
+      const inCollection = segs.length > collection.length && startsWith(collection);
+      const message = `${field} holds the state of flow ${flowName}, which only the flow writes`;
+      // A selected element's field: collection[...].field, or item.field in the flow's own steps.
+      if (inCollection && typeof segs[collection.length] !== 'string' && segs[collection.length + 1] === field) {
+        this.add('flow.fieldWrite', kind === 'bind' ? pointer : targetPointer, message);
+        return;
+      }
+      if (own_ && segs[0] === 'item' && segs[1] === field) {
+        this.add('flow.fieldWrite', targetPointer, message);
+        return;
+      }
+      if (step === undefined) continue;
+      const wholeCollection = segs.length === collection.length && startsWith(collection);
+      const oneElement = segs.length === collection.length + 1 && startsWith(collection) && typeof segs[collection.length] !== 'string';
+      const theItem = own_ && segs.length === 1 && segs[0] === 'item';
+      if (kind === 'patch' && (wholeCollection || oneElement || theItem)) {
+        const w = step['with'];
+        if (isObject(w) && Object.hasOwn(w, field)) {
+          this.add('flow.fieldWrite', joinPointer(`${pointer}/with`, field), message);
+          return;
+        }
+        if (isExpressionString(w)) {
+          const expr = this.parsed((w as string).slice(1));
+          if (!(expr instanceof ExprSyntaxError) && expr.kind === 'map' && expr.entries.some((e) => e.key === field)) {
+            this.add('flow.fieldWrite', `${pointer}/with`, message);
+            return;
+          }
+        }
+      }
+      if (kind === 'append' && wholeCollection) {
+        const value = step['value'];
+        if (isObject(value) && Object.hasOwn(value, field)) {
+          const s = staticValue(value[field]);
+          if (s !== undefined && s.value !== own(flow, 'initial')) {
+            this.add('flow.fieldWrite', joinPointer(`${pointer}/value`, field), `${message}; an appended element may only omit it or give the initial state ${String(own(flow, 'initial'))}`);
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  private returnStep(step: Obj, pointer: string, ctx: SiteContext): void {
+    if (ctx.action === undefined || ctx.handler) return;
+    const output = own(own(this.actions, ctx.action), 'output');
+    if (output === undefined) return;
+    this.literal(this.resolved(output), step['return'], `${pointer}/return`, `the value returned by ${ctx.action}`);
   }
 
   /** Checks a literal input object against a field map. */
-  private fields(fields: unknown, value: unknown, stepPointer: string, key: string, ctx: TypeContext, target: string): void {
+  private fields(fields: unknown, value: unknown, stepPointer: string, key: string, ctx: TypeContext, target: string, requireAll = true): void {
     if (isExpressionString(value)) return;
     if (value !== undefined && !isObject(value)) return;
     const supplied = isObject(value) ? value : {};
@@ -598,21 +1179,30 @@ class DefinitionChecker {
         this.add('field.unknown', joinPointer(base, name), `${target} has no input field ${name}`);
         continue;
       }
-      checkLiteral(ctx, field['type'], supplied[name], joinPointer(base, name), this.diags, `input field ${name} of ${target}`);
+      checkLiteral(ctx, field['type'], supplied[name], joinPointer(base, name), this.diags, `input field ${name} of ${target}`, this.patterns);
     }
+    if (!requireAll) return;
     const missing = Object.keys(declared).filter((name) => isRequiredField(declared[name]) && !Object.hasOwn(supplied, name));
     if (missing.length > 0) {
-      this.add('field.missing', value === undefined ? stepPointer : base, `${target} requires ${missing.join(', ')}`);
+      this.add('field.missing', value === undefined ? stepPointer : base, `${target} requires ${listNames(missing)}`);
     }
   }
 
   private call(step: Obj, pointer: string): void {
     const ref = asString(step['call']);
     if (ref === undefined) return;
-    this.useOperation(ref, `${pointer}/call`, (op, catCtx) => this.fields(own(op, 'input'), step['with'], pointer, 'with', catCtx, `operation ${ref}`));
+    const op = this.useOperation(ref, `${pointer}/call`, (o, catCtx) => this.fields(own(o, 'input'), step['with'], pointer, 'with', catCtx, `operation ${ref}`));
+    if (!Object.hasOwn(step, 'once')) return;
+    const once = staticValue(step['once']);
+    if (once !== undefined && !(typeof once.value === 'string' && codePoints(once.value) >= 1 && codePoints(once.value) <= 200)) {
+      this.add('value.typeMismatch', `${pointer}/once`, 'once must be a string of 1 to 200 characters naming the effect');
+    }
+    if (op !== undefined && op['effect'] === 'read') {
+      this.add('call.onceEffect', `${pointer}/once`, `${ref} only reads, so once has nothing to protect; once is for write and external operations`);
+    }
   }
 
-  /** Resolves `alias.operation`, records its scope for grant coverage and returns the operation. */
+  /** Resolves `alias.operation`, records it for grant coverage and returns the operation. */
   private useOperation(ref: string, pointer: string, then?: (op: Obj, catCtx: TypeContext) => void): Obj | undefined {
     const parts = splitMemberRef(ref);
     if (parts === undefined) return undefined;
@@ -628,43 +1218,36 @@ class DefinitionChecker {
       return undefined;
     }
     const scope = asString(op['scope']);
-    if (scope !== undefined) this.usedScopes.push({ capability: parts.alias, scope, pointer, what: `operation ${ref}` });
-    then?.(op, catalogTypeContext(match.catalog));
+    if (scope !== undefined) this.uses.push({ capability: parts.alias, member: parts.member, scope, pointer, what: `operation ${ref}` });
+    then?.(op, catalogContext(this.linked, match.catalog));
     return op;
   }
 
   private runStep(step: Obj, pointer: string, ctx: SiteContext): void {
     const ref = asString(step['run']);
     if (ref === undefined) return;
-    const dot = ref.indexOf('.');
-    if (dot < 0) {
-      const action = own(this.actions, ref);
-      if (!isObject(action)) {
-        this.add('action.unknown', `${pointer}/run`, `${ref} is not an action`);
-        return;
-      }
-      if (ctx.action !== undefined) {
-        const list = this.actionEdges.get(ctx.action) ?? [];
-        list.push({ to: ref, pointer: `${pointer}/run` });
-        this.actionEdges.set(ctx.action, list);
-      }
-      this.fields(action['input'], step['with'], pointer, 'with', this.tctx, `action ${ref}`);
-      return;
+    const target = this.actionTarget(ref, `${pointer}/run`);
+    if (target === undefined) return;
+    if (target.part === undefined && ctx.action !== undefined) {
+      const list = this.actionEdges.get(ctx.action) ?? [];
+      list.push({ to: ref, pointer: `${pointer}/run` });
+      this.actionEdges.set(ctx.action, list);
     }
-    const partName = ref.slice(0, dot);
-    const actionName = ref.slice(dot + 1);
-    if (!Object.hasOwn(this.parts, partName)) {
-      this.add('part.unknown', `${pointer}/run`, `${partName} is not a declared part`);
-      return;
+    this.fields(target.action['input'], step['with'], pointer, 'with', target.ctx, `action ${ref}`);
+    // Confirmation cannot be bypassed: only a person's own invocation, or an action that itself asks, may run a confirmed action.
+    const confirm = target.action['confirm'];
+    const confirmed = confirm === true || isObject(confirm);
+    if (!confirmed || ctx.handler) return;
+    let where: string | undefined;
+    if (ctx.rule !== undefined) where = `rule ${ctx.rule}`;
+    else if (ctx.flow !== undefined) where = `flow ${ctx.flow}`;
+    else if (ctx.action !== undefined) {
+      const callerConfirm = own(own(this.actions, ctx.action), 'confirm');
+      if (!(callerConfirm === true || isObject(callerConfirm))) where = `action ${ctx.action}, which does not ask for confirmation`;
     }
-    const part = own(this.linked.parts, partName) as Linked | undefined;
-    if (part === undefined) return;
-    if (!asArray(own(own(part.definition, 'exports'), 'actions')).includes(actionName)) {
-      this.add('part.notExported', `${pointer}/run`, `part ${partName} does not export action ${actionName}`);
-      return;
+    if (where !== undefined) {
+      this.add('action.confirmBypassed', `${pointer}/run`, `${ref} asks for confirmation, so it may not be run from the ${where}; give the caller confirm, or run it from a surface`);
     }
-    const action = own(own(part.definition, 'actions'), actionName);
-    if (isObject(action)) this.fields(action['input'], step['with'], pointer, 'with', definitionTypeContext(part), `action ${ref}`);
   }
 
   private codeStep(step: Obj, pointer: string): void {
@@ -678,22 +1261,48 @@ class DefinitionChecker {
     this.fields(mod['input'], step['with'], pointer, 'with', this.tctx, `code module ${name}`);
   }
 
+  /** The path of a `refresh` step names a sourced entry and nothing more. */
+  private refresh(path: unknown, pointer: string): void {
+    const segs = this.segments(path, false);
+    if (segs === undefined) return;
+    const name = segs[1];
+    if (segs[0] !== 'state' || typeof name !== 'string') {
+      this.add('state.notSourced', pointer, `${String(path)} is not state.<name> of a sourced entry`);
+      return;
+    }
+    if (!Object.hasOwn(this.state, name)) {
+      this.add('reference.unknownState', pointer, `state.${name} is not a state entry`);
+      return;
+    }
+    if (stateKind(this.state[name]) !== 'sourced') this.add('state.notSourced', pointer, `state.${name} is not a sourced entry, so there is nothing to read again`);
+    else if (segs.length > 2) this.add('state.notSourced', pointer, `a refresh names a whole sourced entry, state.${name}, and nothing below it`);
+  }
+
   private send(step: Obj, pointer: string): void {
     const flowName = asString(step['to']);
     const event = asString(step['send']);
     if (flowName === undefined || event === undefined) return;
     checkReservedName(event, `${pointer}/send`, this.diags, 'event name');
+    this.flowEvent(flowName, event, Object.hasOwn(step, 'key'), `${pointer}/to`, `${pointer}/send`, pointer, `${pointer}/key`);
+  }
+
+  /** The shared rules of `send` and `canSend`: the flow exists, handles the event, and gets a key exactly when it is a collection flow. */
+  private flowEvent(flowName: string, event: string, hasKey: boolean, flowPointer: string, eventPointer: string, missingKeyPointer: string, keyPointer = missingKeyPointer): void {
     const flow = own(this.flows, flowName);
     if (!isObject(flow)) {
-      this.add('flow.unknown', `${pointer}/to`, `${flowName} is not a flow`);
+      this.add('flow.unknown', flowPointer, `${flowName} is not a flow`);
       return;
     }
-    const handled = Object.values(asObject(flow['states'])).some((st) => Object.hasOwn(asObject(own(st, 'on')), event));
-    if (!handled) this.add('flow.unknownEvent', `${pointer}/send`, `no state of flow ${flowName} handles ${event}`);
+    let handled = this.handledEvents.get(flowName);
+    if (handled === undefined) {
+      handled = new Set();
+      for (const st of Object.values(asObject(flow['states']))) for (const e of keysOf(own(st, 'on'))) handled.add(e);
+      this.handledEvents.set(flowName, handled);
+    }
+    if (!handled.has(event)) this.add('flow.unknownEvent', eventPointer, `no state of flow ${flowName} handles ${event}`);
     const collection = isObject(flow['over']);
-    const hasKey = Object.hasOwn(step, 'key');
-    if (collection && !hasKey) this.add('flow.keyMismatch', pointer, `flow ${flowName} is a collection flow, so send needs a key`);
-    if (!collection && hasKey) this.add('flow.keyMismatch', `${pointer}/key`, `flow ${flowName} is a singleton flow, so send takes no key`);
+    if (collection && !hasKey) this.add('flow.keyMismatch', missingKeyPointer, `flow ${flowName} is a collection flow, so it needs a key`);
+    if (!collection && hasKey) this.add('flow.keyMismatch', keyPointer, `flow ${flowName} is a singleton flow, so it takes no key`);
   }
 
   private navigate(step: Obj, pointer: string): void {
@@ -740,9 +1349,8 @@ class DefinitionChecker {
       return;
     }
     const iface = asObject(match.contract.interface);
-    const catCtx = catalogTypeContext(match.catalog);
-    const contractKey = `${match.catalog.id}:${split.name}`;
-    if (!this.usedContracts.has(contractKey)) this.usedContracts.set(contractKey, { pointer: `${pointer}/control`, catalogId: match.catalog.id, contract: match.contract as unknown as Obj });
+    const catCtx = catalogContext(this.linked, match.catalog);
+    this.useContract(match.catalog, split.name, match.contract as unknown as Obj, `${pointer}/control`);
 
     const declaredProps = asObject(iface['props']);
     const props = asObject(node['props']);
@@ -751,16 +1359,16 @@ class DefinitionChecker {
       const p = joinPointer(`${pointer}/props`, name);
       const decl = own(declaredProps, name);
       if (isObject(decl)) {
-        checkLiteral(catCtx, decl['type'], value, p, this.diags, `prop ${name}`);
+        checkLiteral(catCtx, decl['type'], value, p, this.diags, `prop ${name}`, this.patterns);
         if (decl['remote'] === true) this.remoteUses.push({ pointer: p, value, prop: name });
       } else if (Object.hasOwn(COMMON_PROPS, name)) {
-        checkLiteral(catCtx, COMMON_PROPS[name], value, p, this.diags, `prop ${name}`);
+        checkLiteral(catCtx, COMMON_PROPS[name], value, p, this.diags, `prop ${name}`, this.patterns);
       } else {
         this.add('prop.unknown', p, `${ref} has no prop ${name}`);
       }
     }
     const missing = Object.keys(declaredProps).filter((name) => isRequiredField(declaredProps[name]) && !Object.hasOwn(props, name) && !Object.hasOwn(bind, name));
-    if (missing.length > 0) this.add('prop.missing', pointer, `${ref} requires ${missing.join(', ')}`);
+    if (missing.length > 0) this.add('prop.missing', pointer, `${ref} requires ${listNames(missing)}`);
 
     const outputs = asObject(iface['outputs']);
     for (const [name, path] of Object.entries(bind)) {
@@ -770,7 +1378,8 @@ class DefinitionChecker {
         this.add('bind.invalid', p, `${ref} has no bindable prop or output ${name}`);
         continue;
       }
-      this.write(path, p, { ...ctx, collectionFlow: false }, false);
+      const target = this.write(path, p, derived(ctx, { collectionFlow: false, handler: false }), 'bind', false);
+      if (target !== undefined) this.fieldWrite('bind', target.segments, undefined, p, ctx);
     }
     const events = asObject(iface['events']);
     for (const name of keysOf(node['on'])) {
@@ -782,11 +1391,33 @@ class DefinitionChecker {
       if (!Object.hasOwn(slots, name)) this.add('slot.unknown', joinPointer(`${pointer}/slots`, name), `${ref} has no slot ${name}`);
     }
     const missingSlots = Object.keys(slots).filter((name) => own(slots[name], 'required') === true && !Object.hasOwn(filled, name));
-    if (missingSlots.length > 0) this.add('slot.missing', pointer, `${ref} requires the slot ${missingSlots.join(', ')}`);
+    if (missingSlots.length > 0) this.add('slot.missing', pointer, `${ref} requires the slot ${listNames(missingSlots)}`);
     const children = asArray(node['children']);
     const mode = asString(iface['children']) ?? 'none';
     if (mode === 'none' && children.length > 0) this.add('node.children', `${pointer}/children`, `${ref} takes no children`);
     if (mode === 'one' && children.length > 1) this.add('node.children', `${pointer}/children/1`, `${ref} takes at most one child`);
+  }
+
+  /**
+   * Records a contract as used, and the control contracts its `degradeTo`
+   * names, transitively, so their `requires` must be covered too.
+   */
+  private useContract(catalog: Catalog, name: string, found: Obj, pointer: string): void {
+    const queue: UsedContract[] = [{ pointer, catalog, name, contract: found }];
+    for (let i = 0; i < queue.length; i++) {
+      const used = queue[i]!;
+      const key = `${String(own(used.catalog, 'id'))}@${String(own(used.catalog, 'version'))}:${used.name}`;
+      if (this.usedContracts.has(key)) continue;
+      this.usedContracts.set(key, used);
+      if (used.contract['kind'] !== 'control') continue;
+      for (const surface of ['visual', 'voice']) {
+        const degradeTo = asString(own(own(used.contract['surfaces'], surface), 'degradeTo'));
+        if (degradeTo === undefined) continue;
+        const next = catalogContract(this.linked.catalogLinks, used.catalog, degradeTo);
+        if (next === undefined || next === 'unresolved' || own(next.contract, 'kind') !== 'control') continue;
+        queue.push({ pointer: used.pointer, catalog: next.catalog, name: next.name, contract: next.contract as unknown as Obj });
+      }
+    }
   }
 
   private partNode(node: Obj, pointer: string): void {
@@ -798,7 +1429,7 @@ class DefinitionChecker {
       return;
     }
     const part = own(this.linked.parts, name) as Linked | undefined;
-    if (part !== undefined && !asArray(own(own(part.definition, 'exports'), 'views')).includes(view)) {
+    if (part !== undefined && !this.partExports(part, 'views').has(view)) {
       this.add('part.notExported', `${pointer}/view`, `part ${name} does not export view ${view}`);
     }
   }
@@ -807,6 +1438,7 @@ class DefinitionChecker {
 
   private stateEntries(): void {
     const derived = Object.keys(this.state).filter((n) => stateKind(this.state[n]) === 'derived');
+    const derivedSet = new Set(derived);
     const edges = new Map<string, Edge[]>();
     for (const name of derived) {
       const source = asString(own(this.state[name], 'derive'));
@@ -815,7 +1447,7 @@ class DefinitionChecker {
       if (expr instanceof ExprSyntaxError) continue;
       const out: Edge[] = [];
       for (const path of references(expr)) {
-        if (path[0] === 'state' && path[1] !== undefined && derived.includes(path[1])) out.push({ to: path[1], pointer: joinPointer('/state', name, 'derive') });
+        if (path[0] === 'state' && path[1] !== undefined && derivedSet.has(path[1])) out.push({ to: path[1], pointer: joinPointer('/state', name, 'derive') });
       }
       edges.set(name, out);
     }
@@ -825,7 +1457,7 @@ class DefinitionChecker {
 
     for (const [name, entry] of entriesOf(this.state)) {
       const p = joinPointer('/state', name);
-      if (isObject(entry) && Object.hasOwn(entry, 'initial')) checkLiteral(this.tctx, entry['type'], entry['initial'], `${p}/initial`, this.diags, `initial value of ${name}`);
+      if (isObject(entry) && Object.hasOwn(entry, 'initial')) checkLiteral(this.tctx, entry['type'], entry['initial'], `${p}/initial`, this.diags, `initial value of ${name}`, this.patterns);
       const source = own(entry, 'source');
       if (!isObject(source)) continue;
       const call = asString(source['call']);
@@ -834,6 +1466,18 @@ class DefinitionChecker {
         if (op !== undefined && (op['effect'] !== 'read' || op['interactive'] === true)) {
           const why = op['effect'] !== 'read' ? `its effect is ${String(op['effect'])}` : 'it is interactive';
           this.add('state.sourceNotRead', `${p}/source/call`, `${call} cannot be a state source because ${why}`);
+        }
+        const pages = source['pages'];
+        if (op !== undefined && typeof pages === 'number' && pages > 1 && !isObject(op['paging'])) {
+          this.add('state.sourceNotPaged', `${p}/source/pages`, `${call} does not declare paging, so it cannot be read ${pages} pages at a time`);
+        }
+        if (op !== undefined && isObject(entry) && !Object.hasOwn(entry, 'sensitive')) {
+          const parts = splitMemberRef(call);
+          const scope = asString(op['scope']);
+          const match = parts === undefined ? undefined : capabilityContract(this.linked, parts.alias);
+          if (scope !== undefined && own(own(own(match?.contract.interface, 'scopes'), scope), 'sensitivity') === 'high') {
+            this.add('state.sensitivityUnstated', p, `${call} reads data under ${scope}, whose sensitivity is high; state sensitive: true, or false to say the value may be shown`);
+          }
         }
       }
       const refresh = own(source, 'refresh');
@@ -847,24 +1491,32 @@ class DefinitionChecker {
     }
   }
 
-  /** Resolves `alias.event` for a capability; reports `event.unknown` and records the scope. Returns false when not a capability event. */
-  private useCapabilityEvent(ref: string, pointer: string): boolean {
+  private viewState(): void {
+    for (const [view, decl] of entriesOf(this.views)) {
+      for (const [entry, st] of entriesOf(own(decl, 'state'))) {
+        if (!isObject(st) || !Object.hasOwn(st, 'initial')) continue;
+        checkLiteral(this.tctx, st['type'], st['initial'], joinPointer('/surfaces/visual/views', view, 'state', entry, 'initial'), this.diags, `initial value of view state ${entry}`, this.patterns);
+      }
+    }
+  }
+
+  /** Resolves `alias.event` for a capability; reports `event.unknown` and records the use. */
+  private useCapabilityEvent(ref: string, pointer: string): void {
     const parts = splitMemberRef(ref);
-    if (parts === undefined) return false;
+    if (parts === undefined) return;
     if (!Object.hasOwn(this.caps, parts.alias)) {
       this.add('event.unknown', pointer, `${parts.alias} is not a declared capability`);
-      return true;
+      return;
     }
     const match = capabilityContract(this.linked, parts.alias);
-    if (match === undefined) return true;
+    if (match === undefined) return;
     const found = capabilityEvent(this.linked, ref);
     if (found === undefined) {
       this.add('event.unknown', pointer, `capability ${parts.alias} has no event ${parts.member}`);
-      return true;
+      return;
     }
     const scope = asString(own(found.event, 'scope'));
-    if (scope !== undefined) this.usedScopes.push({ capability: parts.alias, scope, pointer, what: `event ${ref}`, payload: keysOf(own(found.event, 'payload')) });
-    return true;
+    if (scope !== undefined) this.uses.push({ capability: parts.alias, member: parts.member, scope, pointer, what: `event ${ref}`, payload: keysOf(own(found.event, 'payload')) });
   }
 
   // Actions
@@ -902,28 +1554,25 @@ class DefinitionChecker {
         this.add('contract.wrongKind', `${p}/contract`, `${ref} is a ${String(match.contract.kind)} contract, not a capability`);
         continue;
       }
-      const key = `${match.catalog.id}:${split.name}`;
-      if (!this.usedContracts.has(key)) this.usedContracts.set(key, { pointer: `${p}/contract`, catalogId: match.catalog.id, contract: match.contract as unknown as Obj });
+      this.useContract(match.catalog, split.name, match.contract as unknown as Obj, `${p}/contract`);
       const config = own(cap, 'config');
       const fields = own(match.contract.interface, 'config');
-      if (config === undefined || isObject(config)) {
-        this.fields(fields, config, p, 'config', catalogTypeContext(match.catalog), `capability ${alias}`);
-      }
+      // A required config field may be left out: the host supplies it when it binds the capability.
+      if (config === undefined || isObject(config)) this.fields(fields, config, p, 'config', catalogContext(this.linked, match.catalog), `capability ${alias}`, false);
     }
   }
 
   private capabilityGrants(alias: string): Obj[] {
-    return Object.values(this.grants).filter((g): g is Obj => isObject(g) && g['capability'] === alias);
+    return this.grantsByCapability.get(alias) ?? [];
   }
+
 
   private grantChecks(): void {
     for (const [name, grant] of entriesOf(this.grants)) {
       const p = joinPointer('/grants', name);
       if (!isObject(grant)) continue;
-      for (const key of ['duration'] as const) {
-        const problem = durationProblem(grant[key]);
-        if (problem !== undefined) this.add('duration.invalid', `${p}/${key}`, problem);
-      }
+      const problem = durationProblem(grant['duration']);
+      if (problem !== undefined) this.add('duration.invalid', `${p}/duration`, problem);
       const ratePer = durationProblem(own(grant['rate'], 'per'));
       if (ratePer !== undefined) this.add('duration.invalid', `${p}/rate/per`, ratePer);
       if (Object.hasOwn(grant, 'capability')) {
@@ -936,9 +1585,17 @@ class DefinitionChecker {
         const match = capabilityContract(this.linked, alias);
         if (match === undefined) continue;
         const declared = asObject(own(match.contract.interface, 'scopes'));
-        asArray(grant['scopes']).forEach((scope, i) => {
+        const scopes = asArray(grant['scopes']);
+        scopes.forEach((scope, i) => {
           if (typeof scope === 'string' && !Object.hasOwn(declared, scope)) {
             this.add('grant.unknownScope', `${p}/scopes/${i}`, `capability ${alias} declares no scope ${scope}`);
+          }
+        });
+        const listed = new Set(scopes);
+        const memberScope = this.memberScopes_(match.contract.interface);
+        asArray(grant['operations']).forEach((op, i) => {
+          if (typeof op === 'string' && !(memberScope.has(op) && listed.has(memberScope.get(op)))) {
+            this.add('grant.operationUnknown', `${p}/operations/${i}`, `capability ${alias} has no operation or event ${op} under the scopes this request lists`);
           }
         });
       } else if (Object.hasOwn(grant, 'code')) {
@@ -952,67 +1609,154 @@ class DefinitionChecker {
     }
   }
 
+  /** The scope of each operation and event of a capability interface, by name. */
+  private memberScopes_(iface: unknown): Map<string, unknown> {
+    const key = isObject(iface) ? iface : {};
+    let map = this.memberScopes.get(key);
+    if (map === undefined) {
+      map = new Map();
+      for (const kind of ['operations', 'events']) for (const [name, decl] of entriesOf(own(iface, kind))) map.set(name, own(decl, 'scope'));
+      this.memberScopes.set(key, map);
+    }
+    return map;
+  }
+
+  /** For each capability: the requests covering a scope whole, and those naming an operation or event under it. */
+  private coverIndex(): Map<string, { whole: Map<unknown, Obj[]>; named: Map<string, Obj[]>; scopes: Set<unknown> }> {
+    const out = new Map<string, { whole: Map<unknown, Obj[]>; named: Map<string, Obj[]>; scopes: Set<unknown> }>();
+    for (const [alias, grants] of this.grantsByCapability) {
+      const whole = new Map<unknown, Obj[]>();
+      const named = new Map<string, Obj[]>();
+      const scopes = new Set<unknown>();
+      const push = <K>(m: Map<K, Obj[]>, k: K, g: Obj): void => {
+        const list = m.get(k);
+        if (list === undefined) m.set(k, [g]);
+        else if (list[list.length - 1] !== g) list.push(g);
+      };
+      for (const g of grants) {
+        const operations = g['operations'];
+        for (const scope of asArray(g['scopes'])) {
+          scopes.add(scope);
+          if (!Array.isArray(operations)) push(whole, scope, g);
+          else for (const op of operations) if (typeof op === 'string') push(named, `${String(scope)}\u0000${op}`, g);
+        }
+      }
+      out.set(alias, { whole, named, scopes });
+    }
+    return out;
+  }
+
   private coverage(): void {
-    for (const use of this.usedScopes) {
-      const covering = this.capabilityGrants(use.capability).filter((g) => asArray(g['scopes']).includes(use.scope));
+    const index = this.coverIndex();
+    const delivered = new Map<string, string | undefined>();
+    for (const use of this.uses) {
+      const cover = index.get(use.capability);
+      const covering = [...(cover?.whole.get(use.scope) ?? []), ...(cover?.named.get(`${use.scope}\u0000${use.member}`) ?? [])];
       if (covering.length === 0) {
-        this.add('grant.uncovered', use.pointer, `${use.what} needs scope ${use.scope}, which no grant request on ${use.capability} covers`);
+        const narrowed = cover?.scopes.has(use.scope) === true;
+        this.add('grant.uncovered', use.pointer, `${use.what} needs a grant request on ${use.capability} with scope ${use.scope}${narrowed ? ` that names ${use.member} in its operations` : ''}`);
         continue;
       }
       if (use.payload === undefined) continue;
       // A condition narrows events through their payload. When every covering
       // request reads a field the payload does not have, no event gets through.
-      const missing = covering.map((g) => this.fieldsMissingFrom(g['where'], use.payload!));
-      if (missing.every((m) => m.length > 0)) {
-        this.add('grant.eventWithheld', use.pointer, `${use.what} is never delivered: the where of every grant request covering ${use.scope} reads input.${missing[0]![0]}, which the event payload does not carry`);
+      const key = `${use.capability}.${use.member}`;
+      if (!delivered.has(key)) {
+        const payload = new Set(use.payload);
+        let firstMissing: string | undefined;
+        let passes = false;
+        for (const g of covering) {
+          const reads = this.conditionReads(g);
+          const missing = reads === undefined ? undefined : reads.find((f) => !payload.has(f));
+          if (missing === undefined) {
+            passes = true;
+            break;
+          }
+          firstMissing ??= missing;
+        }
+        delivered.set(key, passes ? undefined : firstMissing);
+      }
+      const missing = delivered.get(key);
+      if (missing !== undefined) {
+        this.add('grant.eventWithheld', use.pointer, `${use.what} is never delivered: the where of every grant request covering it reads input.${missing}, which the event payload does not carry`);
       }
     }
   }
 
-  /** The `input` fields a grant condition reads that are not among `fields`. Empty when it cannot be told. */
-  private fieldsMissingFrom(where: unknown, fields: string[]): string[] {
-    if (typeof where !== 'string') return [];
-    let expr: Expr;
-    try {
-      expr = parse(where);
-    } catch {
-      return [];
+  private readonly conditionCache = new Map<Obj, string[] | undefined>();
+
+  /**
+   * The `input` fields a grant condition reads, or undefined when it can hold
+   * whatever the input carries: no condition, one that does not parse, or one
+   * that tests for presence with `has` or `default`.
+   */
+  private conditionReads(grant: Obj): string[] | undefined {
+    if (this.conditionCache.has(grant)) return this.conditionCache.get(grant);
+    let out: string[] | undefined;
+    const where = grant['where'];
+    const expr = typeof where === 'string' ? this.parsed(where) : undefined;
+    if (expr !== undefined && !(expr instanceof ExprSyntaxError) && !functionsUsed(expr).some((fn) => fn === 'has' || fn === 'default')) {
+      const fields = new Set<string>();
+      for (const path of references(expr)) if (path[0] === 'input' && path.length > 1) fields.add(path[1]!);
+      out = [...fields];
+      if (out.length === 0) out = undefined;
     }
-    // A condition that tests for presence may be written to hold without the field.
-    if (functionsUsed(expr).some((fn) => fn === 'has' || fn === 'default')) return [];
-    const out: string[] = [];
-    for (const path of references(expr)) {
-      if (path[0] === 'input' && path.length > 1 && !fields.includes(path[1]!) && !out.includes(path[1]!)) out.push(path[1]!);
-    }
+    this.conditionCache.set(grant, out);
     return out;
   }
 
   private requiresCoverage(): void {
-    const caps = Object.keys(this.caps).map((alias) => ({ alias, match: capabilityContract(this.linked, alias) }));
+    // Capabilities by catalog id and contract name, each with the scopes its requests without an operations list cover.
+    const holders = new Map<string, Set<unknown>[]>();
+    for (const alias of Object.keys(this.caps)) {
+      const match = capabilityContract(this.linked, alias);
+      if (match === undefined) continue;
+      const covered = new Set<unknown>();
+      for (const g of this.capabilityGrants(alias)) if (!Array.isArray(g['operations'])) for (const sc of asArray(g['scopes'])) covered.add(sc);
+      const key = `${match.catalog.id}\u0000${match.name}`;
+      const list = holders.get(key) ?? [];
+      list.push(covered);
+      holders.set(key, list);
+    }
     for (const [, used] of this.usedContracts) {
       for (const req of asArray(own(used.contract, 'requires'))) {
         const ref = asString(own(req, 'contract'));
         if (ref === undefined) continue;
-        const colon = ref.lastIndexOf(':');
-        const catalogId = colon >= 0 ? ref.slice(0, colon) : used.catalogId;
-        const name = colon >= 0 ? ref.slice(colon + 1) : ref;
-        const holders = caps.filter((c) => c.match !== undefined && c.match.catalog.id === catalogId && c.match.name === name);
-        const covered = new Set<unknown>();
-        for (const holder of holders) for (const g of this.capabilityGrants(holder.alias)) for (const s of asArray(g['scopes'])) covered.add(s);
-        const missing = asArray(own(req, 'scopes')).filter((s) => !covered.has(s));
+        const target = catalogContract(this.linked.catalogLinks, used.catalog, ref);
+        let catalogId: string;
+        let name: string;
+        if (target === 'unresolved') continue;
+        if (target !== undefined) {
+          catalogId = String(own(target.catalog, 'id'));
+          name = target.name;
+        } else {
+          // A requirement on a contract that does not exist cannot be met by any capability.
+          const colon = ref.indexOf(':');
+          catalogId = colon < 0 ? String(own(used.catalog, 'id')) : ref.slice(0, colon);
+          name = colon < 0 ? ref : ref.slice(colon + 1);
+        }
+        // Some one capability with that contract must have requests covering every required scope.
+        const required = asArray(own(req, 'scopes'));
+        let missing = required;
+        for (const covered of holders.get(`${catalogId}\u0000${name}`) ?? []) {
+          const left = required.filter((sc) => !covered.has(sc));
+          if (left.length < missing.length) missing = left;
+          if (missing.length === 0) break;
+        }
         if (missing.length > 0) {
-          this.add('grant.requiresUncovered', used.pointer, `this contract requires ${catalogId}:${name} with scopes ${missing.join(', ')}, which no grant request covers`);
+          this.add('grant.requiresUncovered', used.pointer, `${used.name} requires ${catalogId}:${name} with scopes ${listNames(missing.map(String))}, which no one capability with that contract covers with requests that have no operations list`);
         }
       }
     }
   }
 
-  private capabilitiesWithTrait(trait: string): { alias: string; config: unknown }[] {
+  /** Capabilities whose contract has the trait and that have a grant request, with the requests that count. */
+  private capabilitiesWithTrait(trait: string, counts: (grant: Obj, iface: unknown) => boolean = () => true): { alias: string; config: unknown }[] {
     const out: { alias: string; config: unknown }[] = [];
     for (const alias of Object.keys(this.caps)) {
       const match = capabilityContract(this.linked, alias);
       if (match === undefined || !asArray(own(match.contract.interface, 'traits')).includes(trait)) continue;
-      if (this.capabilityGrants(alias).length === 0) continue;
+      if (!this.capabilityGrants(alias).some((g) => counts(g, match.contract.interface))) continue;
       out.push({ alias, config: own(this.caps[alias], 'config') });
     }
     return out;
@@ -1020,7 +1764,19 @@ class DefinitionChecker {
 
   private egress(): void {
     if (this.remoteUses.length === 0) return;
-    const egress = this.capabilitiesWithTrait('egress');
+    // A request with an operations list permits egress only when it names an operation that reads.
+    const egress = this.capabilitiesWithTrait('egress', (g, iface) => {
+      const operations = g['operations'];
+      if (!Array.isArray(operations)) return true;
+      return operations.some((op) => typeof op === 'string' && own(own(own(iface, 'operations'), op), 'effect') === 'read');
+    });
+    // The origins of the granted egress capabilities, found once. A computed origin may be any.
+    const configured = egress.map((c) => {
+      const o = own(c.config, 'origin');
+      return typeof o === 'string' && !isExpressionString(o) ? originOf(o.startsWith('==') ? o.slice(1) : o) ?? null : undefined;
+    });
+    const anyOrigin = configured.some((o) => o === undefined);
+    const origins = new Set(configured.filter((o): o is string => typeof o === 'string'));
     for (const use of this.remoteUses) {
       // Only a literal web address can be judged here. A computed value, or a
       // reference to content the host already holds, is settled when the host
@@ -1030,16 +1786,12 @@ class DefinitionChecker {
       const origin = originOf(s.value);
       if (origin === undefined) continue;
       if (egress.length === 0) {
-        this.add('egress.ungranted', use.pointer, `prop ${use.prop} names ${origin}, but no capability with the egress trait has a grant request`);
+        this.add('egress.ungranted', use.pointer, `prop ${use.prop} names ${origin}, but no capability with the egress trait has a grant request that permits a read`);
         continue;
       }
-      const configured = egress.map((c) => {
-        const o = own(c.config, 'origin');
-        return typeof o === 'string' && !isExpressionString(o) ? originOf(o.startsWith('==') ? o.slice(1) : o) ?? null : undefined;
-      });
-      if (configured.some((o) => o === undefined)) continue;
-      if (!configured.includes(origin)) {
-        this.add('egress.originMismatch', use.pointer, `${origin} is not the origin of a granted egress capability (${configured.filter((o) => o !== null).join(', ') || 'none configured'})`);
+      if (anyOrigin) continue;
+      if (!origins.has(origin)) {
+        this.add('egress.originMismatch', use.pointer, `${origin} is not the origin of a granted egress capability (${listNames([...origins]) || 'none configured'})`);
       }
     }
   }
@@ -1047,14 +1799,15 @@ class DefinitionChecker {
   private background(): void {
     if (this.capabilitiesWithTrait('background').length > 0) return;
     for (const [name, rule] of entriesOf(own(this.def, 'rules'))) {
-      if (Object.hasOwn(asObject(own(rule, 'when')), 'every')) {
-        this.add('trigger.noBackground', joinPointer('/rules', name, 'when', 'every'), 'without a grant on a background capability this rule runs only while a surface is active');
+      const when = asObject(own(rule, 'when'));
+      if (Object.hasOwn(when, 'every') && when['foreground'] !== true) {
+        this.add('trigger.noBackground', joinPointer('/rules', name, 'when', 'every'), 'without a grant on a background capability this rule runs only while a person has a surface of the app open; set foreground: true if that is intended');
       }
     }
     for (const [flowName, flow] of entriesOf(this.flows)) {
       for (const [stateName, st] of entriesOf(own(flow, 'states'))) {
         for (const duration of keysOf(own(st, 'after'))) {
-          this.add('trigger.noBackground', joinPointer('/flows', flowName, 'states', stateName, 'after', duration), 'without a grant on a background capability this timer fires only while a surface is active');
+          this.add('trigger.noBackground', joinPointer('/flows', flowName, 'states', stateName, 'after', duration), 'without a grant on a background capability this timer fires only while a person has a surface of the app open');
         }
       }
     }
@@ -1068,12 +1821,10 @@ class DefinitionChecker {
       const p = joinPointer('/rules', name, 'when');
       const event = asString(when['event']);
       if (event !== undefined) this.triggerEvent(event, `${p}/event`);
-      const changes = asString(when['changes']);
-      if (changes !== undefined) {
-        const segs = tryParsePath(changes);
-        if (segs !== undefined && (segs[0] !== 'state' || segs.length < 2 || !Object.hasOwn(this.state, segs[1]!))) {
-          this.add('reference.unknownState', `${p}/changes`, `${changes} is not a path into a state entry`);
-        }
+      const changes = when['changes'];
+      const segs = this.segments(changes, false);
+      if (segs !== undefined && (segs[0] !== 'state' || typeof segs[1] !== 'string' || !Object.hasOwn(this.state, segs[1]))) {
+        this.add('reference.unknownState', `${p}/changes`, `${String(changes)} is not a path into a state entry`);
       }
       const problem = durationProblem(when['every']);
       if (problem !== undefined) this.add('duration.invalid', `${p}/every`, problem);
@@ -1095,7 +1846,7 @@ class DefinitionChecker {
     if (member !== undefined) {
       if (Object.hasOwn(this.parts, member.alias) && !Object.hasOwn(this.caps, member.alias)) {
         const part = own(this.linked.parts, member.alias) as Linked | undefined;
-        if (part !== undefined && !asArray(own(own(part.definition, 'exports'), 'events')).includes(member.member)) {
+        if (part !== undefined && !this.partExports(part, 'events').has(member.member)) {
           this.add('part.notExported', pointer, `part ${member.alias} does not export event ${member.member}`);
         }
         return;
@@ -1140,8 +1891,8 @@ class DefinitionChecker {
       if (initial !== undefined && Object.hasOwn(states, initial)) {
         const reached = new Set<string>([initial]);
         const queue = [initial];
-        while (queue.length > 0) {
-          for (const to of next.get(queue.shift()!) ?? []) {
+        for (let qi = 0; qi < queue.length; qi++) {
+          for (const to of next.get(queue[qi]!) ?? []) {
             if (!reached.has(to) && Object.hasOwn(states, to)) {
               reached.add(to);
               queue.push(to);
@@ -1155,15 +1906,16 @@ class DefinitionChecker {
       const over = own(flow, 'over');
       if (isObject(over)) {
         const collection = over['collection'];
-        const segs = tryParsePath(collection);
+        const segs = this.segments(collection, false) as string[] | undefined;
         if (segs === undefined) continue;
         const cp = `${p}/over/collection`;
         if (segs[0] !== 'state' || segs.length < 2 || !Object.hasOwn(this.state, segs[1]!)) {
           this.add('flow.invalidCollection', cp, `${String(collection)} is not a path to a state entry`);
         } else if (stateKind(this.state[segs[1]!]) !== 'stored') {
           this.add('flow.invalidCollection', cp, `${String(collection)} is not stored state`);
-        } else if (isListType(typeAtPath(this.stateType(segs[1]!), segs.slice(2))) === false) {
-          this.add('flow.invalidCollection', cp, `${String(collection)} is not a list`);
+        } else {
+          const t = staticAt(this.stypes.fromRef(own(this.state[segs[1]!], 'type')), segs.slice(2));
+          if (isKnown(t) && t.kind !== 'list') this.add('flow.invalidCollection', cp, `${String(collection)} is not a list`);
         }
       }
     }
@@ -1184,8 +1936,19 @@ class DefinitionChecker {
       if (linkedPart === undefined) continue;
       const pdef = linkedPart.definition as unknown as Obj;
       const inputs = asObject(own(own(pdef, 'exports'), 'inputs'));
-      for (const key of keysOf(own(part, 'with'))) {
-        if (!Object.hasOwn(inputs, key)) this.add('part.notExported', joinPointer(`${p}/with`, key), `part ${name} does not export input ${key}`);
+      const partCtx = definitionTypeContext(linkedPart);
+      for (const [key, value] of entriesOf(own(part, 'with'))) {
+        const wp = joinPointer(`${p}/with`, key);
+        if (!Object.hasOwn(inputs, key)) {
+          this.add('part.notExported', wp, `part ${name} does not export input ${key}`);
+          continue;
+        }
+        // A literal driven value must conform to the type at the path the part's input names.
+        const segs = this.segments(inputs[key], false) as string[] | undefined;
+        if (segs === undefined || segs[0] !== 'state' || segs.length < 2) continue;
+        const entryType = own(own(own(pdef, 'state'), segs[1]!), 'type');
+        const at = typeAtPath(this.resolved(entryType, partCtx), segs.slice(2));
+        this.literal(at, value, wp, `the value driven into input ${key} of part ${name}`);
       }
       const partCaps = asObject(own(pdef, 'capabilities'));
       for (const [childAlias, parentAlias] of entriesOf(own(part, 'capabilities'))) {
@@ -1215,20 +1978,41 @@ class DefinitionChecker {
           continue;
         }
         if (!isObject(adjustment)) continue;
-        this.attenuation(original, adjustment, gp);
+        this.attenuation(linkedPart, original, adjustment, gp);
       }
     }
   }
 
-  private attenuation(original: Obj, adjustment: Obj, pointer: string): void {
+  private attenuation(part: Linked, original: Obj, adjustment: Obj, pointer: string): void {
     const isCode = !Object.hasOwn(original, 'capability');
-    if (isCode && Object.hasOwn(adjustment, 'scopes')) this.add('part.grantWidens', `${pointer}/scopes`, 'a code grant request has no scopes to narrow');
-    if (isCode && Object.hasOwn(adjustment, 'where')) this.add('part.grantWidens', `${pointer}/where`, 'a code grant request takes no where');
-    if (!isCode) {
+    if (isCode) {
+      for (const key of ['scopes', 'operations', 'where']) {
+        if (Object.hasOwn(adjustment, key)) this.add('part.grantWidens', `${pointer}/${key}`, `a code grant request has no ${key} to narrow`);
+      }
+    } else {
       const allowed = asArray(original['scopes']);
       asArray(adjustment['scopes']).forEach((scope, i) => {
         if (!allowed.includes(scope)) this.add('part.grantWidens', `${pointer}/scopes/${i}`, `scope ${String(scope)} was not requested by the part`);
       });
+      // Operations narrow to a subset of those the request names, or, when it names none, of those under its scopes.
+      let permitted: ((op: unknown) => boolean) | undefined;
+      if (Array.isArray(original['operations'])) {
+        const named = new Set(original['operations']);
+        permitted = (op) => named.has(op);
+      } else {
+        const match = capabilityContract(part, asString(original['capability']) ?? '');
+        if (match !== undefined) {
+          const memberScope = this.memberScopes_(match.contract.interface);
+          const scopes = new Set(allowed);
+          permitted = (op) => typeof op === 'string' && memberScope.has(op) && scopes.has(memberScope.get(op));
+        }
+      }
+      if (permitted !== undefined) {
+        const ok = permitted;
+        asArray(adjustment['operations']).forEach((op, i) => {
+          if (!ok(op)) this.add('part.grantWidens', `${pointer}/operations/${i}`, `operation ${String(op)} is not among those the part's request covers`);
+        });
+      }
     }
     const rate = asObject(adjustment['rate']);
     const ratePer = durationProblem(rate['per']);
@@ -1257,13 +2041,18 @@ class DefinitionChecker {
   }
 
   private includedDefinitions(): void {
-    const root = this.diags.list;
+    // The aliases under which an error was already reported.
+    const reported = new Set<string>();
+    for (const d of this.diags.list) {
+      const m = /^\/uses\/definitions\/[^/]*/.exec(d.pointer);
+      if (d.severity === 'error' && m !== null) reported.add(m[0]);
+    }
     for (const [name, part] of entriesOf(this.parts)) {
       const alias = asString(own(part, 'definition'));
       const linkedPart = own(this.linked.parts, name) as Linked | undefined;
       if (alias === undefined || linkedPart === undefined) continue;
       const pointer = joinPointer('/uses/definitions', alias);
-      if (root.some((d) => d.severity === 'error' && pointerWithin(d.pointer, pointer))) continue;
+      if (reported.has(pointer)) continue;
       const key = `${String(own(linkedPart.definition, 'id'))}@${String(own(linkedPart.definition, 'version'))}`;
       let result = this.session.done.get(key);
       if (result === null) continue;
@@ -1286,7 +2075,7 @@ class DefinitionChecker {
     const exports = own(this.def, 'exports');
     for (const [key, path] of entriesOf(own(exports, 'inputs'))) {
       const p = joinPointer('/exports/inputs', key);
-      const segs = tryParsePath(path);
+      const segs = this.segments(path, false) as string[] | undefined;
       if (segs === undefined) continue;
       if (segs[0] === 'state' && segs.length >= 2 && !Object.hasOwn(this.state, segs[1]!)) {
         this.add('export.unknown', p, `state.${segs[1]} is not a state entry`);
@@ -1295,7 +2084,9 @@ class DefinitionChecker {
       }
     }
     asArray(own(exports, 'state')).forEach((name, i) => {
-      if (typeof name === 'string' && !Object.hasOwn(this.state, name)) this.add('export.unknown', `/exports/state/${i}`, `${name} is not a state entry`);
+      if (typeof name !== 'string') return;
+      if (!Object.hasOwn(this.state, name)) this.add('export.unknown', `/exports/state/${i}`, `${name} is not a state entry`);
+      else if (own(this.state[name], 'internal') === true) this.add('state.internal', `/exports/state/${i}`, `${name} is internal and cannot be exported`);
     });
     asArray(own(exports, 'actions')).forEach((name, i) => {
       if (typeof name !== 'string') return;
@@ -1312,6 +2103,24 @@ class DefinitionChecker {
 
   // Surfaces
 
+  /**
+   * Checks `part.name` in an agent surface include list. Returns true when
+   * the name had a part prefix (and was therefore handled).
+   */
+  private partName(name: string, pointer: string, kind: 'actions' | 'state' | 'events', what: string): boolean {
+    const member = splitMemberRef(name);
+    if (member === undefined) return false;
+    if (!Object.hasOwn(this.parts, member.alias)) {
+      this.add('part.unknown', pointer, `${member.alias} is not a declared part`);
+      return true;
+    }
+    const part = own(this.linked.parts, member.alias) as Linked | undefined;
+    if (part !== undefined && !this.partExports(part, kind).has(member.member)) {
+      this.add('part.notExported', pointer, `part ${member.alias} does not export ${what} ${member.member}`);
+    }
+    return true;
+  }
+
   private surfaceChecks(): void {
     const surfaces = own(this.def, 'surfaces');
     const visual = own(surfaces, 'visual');
@@ -1321,17 +2130,22 @@ class DefinitionChecker {
     const agent = own(surfaces, 'agent');
     const tools = own(agent, 'tools');
     // Excluding an internal action is harmless, so only include and describe must name public actions.
-    const actionName = (name: unknown, pointer: string, exposes: boolean): void => {
+    const actionName = (name: unknown, pointer: string, list: 'include' | 'exclude' | 'describe'): void => {
       if (typeof name !== 'string') return;
+      if (list === 'include' && this.partName(name, pointer, 'actions', 'action')) return;
       if (!Object.hasOwn(this.actions, name)) this.add('surface.unknownName', pointer, `${name} is not an action`);
-      else if (exposes && this.isInternal(name)) this.add('action.internal', pointer, `${name} is internal and is never a tool`);
+      else if (list !== 'exclude' && this.isInternal(name)) this.add('action.internal', pointer, `${name} is internal and is never a tool`);
     };
-    for (const list of ['include', 'exclude']) asArray(own(tools, list)).forEach((name, i) => actionName(name, `/surfaces/agent/tools/${list}/${i}`, list === 'include'));
-    for (const name of keysOf(own(tools, 'describe'))) actionName(name, joinPointer('/surfaces/agent/tools/describe', name), true);
+    for (const list of ['include', 'exclude'] as const) asArray(own(tools, list)).forEach((name, i) => actionName(name, `/surfaces/agent/tools/${list}/${i}`, list));
+    for (const name of keysOf(own(tools, 'describe'))) actionName(name, joinPointer('/surfaces/agent/tools/describe', name), 'describe');
     const resources = own(agent, 'resources');
-    for (const list of ['include', 'exclude']) {
+    for (const list of ['include', 'exclude'] as const) {
       asArray(own(resources, list)).forEach((name, i) => {
-        if (typeof name === 'string' && !Object.hasOwn(this.state, name)) this.add('surface.unknownName', `/surfaces/agent/resources/${list}/${i}`, `${name} is not a state entry`);
+        if (typeof name !== 'string') return;
+        const p = `/surfaces/agent/resources/${list}/${i}`;
+        if (list === 'include' && this.partName(name, p, 'state', 'state')) return;
+        if (!Object.hasOwn(this.state, name)) this.add('surface.unknownName', p, `${name} is not a state entry`);
+        else if (list === 'include' && own(this.state[name], 'internal') === true) this.add('state.internal', p, `${name} is internal and is never an agent resource`);
       });
     }
     asArray(own(own(agent, 'events'), 'include')).forEach((name, i) => {
@@ -1339,28 +2153,43 @@ class DefinitionChecker {
       const p = `/surfaces/agent/events/include/${i}`;
       if (name.startsWith('flow:')) {
         if (!Object.hasOwn(this.flows, name.slice(5))) this.add('surface.unknownName', p, `${name.slice(5)} is not a flow`);
+      } else if (this.partName(name, p, 'events', 'event')) {
+        return;
       } else if (!this.emitted.has(name)) {
         this.add('surface.unknownName', p, `no step emits the app event ${name}`);
       }
     });
 
-    for (const [intentName, intent] of entriesOf(own(own(surfaces, 'voice'), 'intents'))) {
+    const voice = own(surfaces, 'voice');
+    for (const [intentName, intent] of entriesOf(own(voice, 'intents'))) {
       const p = joinPointer('/surfaces/voice/intents', intentName);
       const action = asString(own(intent, 'action'));
-      if (action === undefined) continue;
-      if (!Object.hasOwn(this.actions, action)) {
-        this.add('action.unknown', `${p}/action`, `${action} is not an action`);
-        continue;
+      let inputs: Obj = dict();
+      if (action !== undefined) {
+        if (!Object.hasOwn(this.actions, action)) {
+          this.add('action.unknown', `${p}/action`, `${action} is not an action`);
+          continue;
+        }
+        if (this.isInternal(action)) this.add('action.internal', `${p}/action`, `${action} is internal and cannot be a voice intent`);
+        inputs = asObject(own(this.actions[action], 'input'));
       }
-      if (this.isInternal(action)) this.add('action.internal', `${p}/action`, `${action} is internal and cannot be a voice intent`);
-      const inputs = asObject(own(this.actions[action], 'input'));
       asArray(own(intent, 'examples')).forEach((example, i) => {
         if (typeof example !== 'string') return;
         for (const m of example.matchAll(/\{([^{}]*)\}/g)) {
-          if (!Object.hasOwn(inputs, m[1]!)) this.add('voice.unknownSlot', `${p}/examples/${i}`, `{${m[1]}} is not an input field of ${action}`);
+          if (!Object.hasOwn(inputs, m[1]!)) {
+            const why = action === undefined ? 'this intent runs no action, so it has no slots' : `it is not an input field of ${action}`;
+            this.add('voice.unknownSlot', `${p}/examples/${i}`, `{${m[1]}} names no slot: ${why}`);
+          }
         }
       });
     }
+    for (const key of keysOf(own(voice, 'announce'))) {
+      const p = joinPointer('/surfaces/voice/announce', key);
+      if (key.startsWith('flow:')) {
+        if (!Object.hasOwn(this.flows, key.slice(5))) this.add('event.unknown', p, `${key.slice(5)} is not a flow`);
+      } else if (!this.emitted.has(key)) {
+        this.add('event.unknown', p, `no step emits the app event ${key}`);
+      }
+    }
   }
 }
-

@@ -24,7 +24,7 @@
     "goal": { "type": "number", "initial": 1000, "description": "Budget target." },
     "saved": { "type": "number", "initial": 0, "description": "Saved so far." },
     "remaining": { "type": "number", "derive": "state.goal - state.saved", "description": "Left to save." },
-    "deposits": { "type": "finance:Transaction[]", "source": { "call": "bank.listTransactions" } }
+    "deposits": { "type": "finance:Transaction[]", "sensitive": true, "source": { "call": "bank.listTransactions" } }
   },
   "actions": {
     "logDeposit": {

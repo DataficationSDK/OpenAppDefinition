@@ -1,0 +1,49 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An action writes view state, which only the view handlers and bindings may."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save.",
+      "steps": [
+        {
+          "set": "view.draft",
+          "to": ""
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.draft"
+            }
+          },
+          "state": {
+            "draft": {
+              "type": "string",
+              "initial": ""
+            }
+          }
+        }
+      }
+    }
+  }
+}

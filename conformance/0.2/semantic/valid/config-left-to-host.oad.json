@@ -1,0 +1,40 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-config-host",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Leaves the required collection of a capability for the host to supply."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items, in a collection your host names."
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "reason": "Read your items."
+    }
+  },
+  "state": {
+    "items": {
+      "type": "t:Item[]",
+      "source": {
+        "call": "store.list"
+      }
+    }
+  }
+}

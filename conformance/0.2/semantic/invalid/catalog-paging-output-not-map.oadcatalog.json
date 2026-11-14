@@ -1,0 +1,50 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "An operation that pages outputs a list, not a map."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "stub": {
+      "kind": "capability",
+      "intent": "Pages.",
+      "interface": {
+        "operations": {
+          "list": {
+            "description": "List.",
+            "scope": "stub.use",
+            "effect": "read",
+            "input": {
+              "cursor": {
+                "type": "string?",
+                "required": false
+              }
+            },
+            "output": "t:Item[]",
+            "paging": {
+              "cursor": "cursor",
+              "next": "next",
+              "items": "items"
+            }
+          }
+        },
+        "scopes": {
+          "stub.use": {
+            "description": "Use.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

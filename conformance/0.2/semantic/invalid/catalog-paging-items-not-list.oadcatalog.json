@@ -1,0 +1,63 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "The items member of a paged output is not a list."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "stub": {
+      "kind": "capability",
+      "intent": "Pages.",
+      "interface": {
+        "operations": {
+          "list": {
+            "description": "List.",
+            "scope": "stub.use",
+            "effect": "read",
+            "input": {
+              "cursor": {
+                "type": "string?",
+                "required": false
+              }
+            },
+            "output": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "$ref": "t:Item"
+                },
+                "next": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "paging": {
+              "cursor": "cursor",
+              "next": "next",
+              "items": "items"
+            }
+          }
+        },
+        "scopes": {
+          "stub.use": {
+            "description": "Use.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

@@ -15,7 +15,7 @@
       "budgetApp": {
         "id": "com.example.budget",
         "version": "^1.2.0",
-        "digest": "sha256-WZqAWzBqy8EwFrDIn8JGboPK3HF0ohARRdfpq4gliNU",
+        "digest": "sha256-y5Bb5h_osIb_XBRg6L4POh8KYVXcFg_gKwZFDjypyYg",
         "source": "https://registry.example.com/com.example.budget"
       },
       "packingList": { "id": "com.example.packing", "version": "~2.4.0" }

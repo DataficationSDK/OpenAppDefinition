@@ -139,6 +139,7 @@
     },
     "checkOut": {
       "description": "Pay for the list.",
+      "confirm": true,
       "allow": "size(state.items) > 0",
       "steps": [
         {

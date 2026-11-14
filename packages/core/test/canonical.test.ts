@@ -94,3 +94,25 @@ test('verifyDigest never rejects', async () => {
   assert.equal(await verifyDigest({ a: 1 }, 42 as unknown as string), false);
   assert.equal(await verifyDigest({ a: undefined }, d), false);
 });
+
+test('a resource digest is over its bytes, never its canonical JSON form', async () => {
+  const { digestBytes, verifyDigestBytes } = await import('../src/canonical.ts');
+  const text = '{"b":1,"a":2}';
+  assert.notEqual(await digestBytes(text), await digest(JSON.parse(text)));
+  assert.equal(await verifyDigestBytes(text, 'not-a-digest'), false);
+  await assert.rejects(digestBytes('\ud800'), CanonicalizationError);
+  const { digestBytesSync } = await import('../src/sha256.ts');
+  assert.throws(() => digestBytesSync('\ud800'), CanonicalizationError);
+  assert.notEqual(digestBytesSync('\ufffd'), undefined);
+  assert.equal(await verifyDigestBytes('\ud800', await digestBytes('x')), false);
+});
+
+test('sidecar names replace the final .json', async () => {
+  const { signatureSidecarName, historySidecarName } = await import('../src/sidecars.ts');
+  assert.equal(signatureSidecarName('com.example.brand.oaddesign.json'), 'com.example.brand.oaddesign.sig.json');
+  assert.equal(signatureSidecarName('dir/app.oad.json'), 'dir/app.oad.sig.json');
+  assert.equal(signatureSidecarName('core.oadcatalog.json'), 'core.oadcatalog.sig.json');
+  assert.equal(historySidecarName('trip.oad.json'), 'trip.oad.history.json');
+  assert.equal(signatureSidecarName('notes'), 'notes.sig.json');
+  assert.throws(() => signatureSidecarName(''), TypeError);
+});

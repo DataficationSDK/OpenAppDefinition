@@ -1,0 +1,36 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A voice intent runs an internal action."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "tidy": {
+      "description": "Tidy up.",
+      "internal": true,
+      "steps": []
+    }
+  },
+  "surfaces": {
+    "voice": {
+      "intents": {
+        "tidy": {
+          "action": "tidy",
+          "examples": [
+            "tidy up"
+          ]
+        }
+      }
+    }
+  }
+}

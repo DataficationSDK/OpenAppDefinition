@@ -1,0 +1,53 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A control requires a scope that only a request narrowed to operations lists."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "news": {
+      "contract": "t:web",
+      "description": "The news.",
+      "config": {
+        "origin": "https://news.example.com"
+      }
+    }
+  },
+  "grants": {
+    "news": {
+      "capability": "news",
+      "scopes": [
+        "web.read"
+      ],
+      "operations": [
+        "get"
+      ],
+      "reason": "Read the news."
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:feed",
+            "props": {
+              "label": "News"
+            }
+          }
+        }
+      }
+    }
+  }
+}

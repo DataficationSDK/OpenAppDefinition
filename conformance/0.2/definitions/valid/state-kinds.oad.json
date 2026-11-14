@@ -81,6 +81,7 @@
     "deposits": {
       "type": "Transaction[]",
       "description": "Deposits since tracking began.",
+      "sensitive": true,
       "source": {
         "call": "bank.listTransactions",
         "with": { "since": "=state.startedAt" },

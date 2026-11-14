@@ -1,0 +1,57 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A visual handler calls a capability operation."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "alerts": {
+      "contract": "t:alerts",
+      "description": "Tells you things."
+    }
+  },
+  "grants": {
+    "tell": {
+      "capability": "alerts",
+      "scopes": [
+        "alerts.send"
+      ],
+      "reason": "Tell you things."
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:button",
+            "props": {
+              "label": "Tell"
+            },
+            "on": {
+              "press": [
+                {
+                  "call": "alerts.send",
+                  "with": {
+                    "text": "Hello"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

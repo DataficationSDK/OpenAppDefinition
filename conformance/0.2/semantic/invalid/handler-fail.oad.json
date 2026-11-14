@@ -1,0 +1,38 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A visual handler ends with a fail step, which is not one of the steps a handler may hold."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:button",
+            "props": {
+              "label": "Go"
+            },
+            "on": {
+              "press": {
+                "fail": "go.refused",
+                "message": "Not now."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

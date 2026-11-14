@@ -1,0 +1,31 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog-cycle-a",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Catalog cycle",
+    "description": "Uses a catalog that uses this catalog back."
+  },
+  "uses": {
+    "catalogs": {
+      "b": {
+        "id": "com.example.semantic-catalog-cycle-b",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "stub": {
+      "kind": "capability",
+      "intent": "Nothing.",
+      "interface": {
+        "scopes": {
+          "stub.use": {
+            "description": "Nothing.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A flow enter step runs an action that asks for confirmation."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "purge": {
+      "description": "Delete everything.",
+      "confirm": true,
+      "steps": []
+    },
+    "finish": {
+      "description": "Finish.",
+      "steps": [
+        {
+          "send": "finish",
+          "to": "cleanup"
+        }
+      ]
+    }
+  },
+  "flows": {
+    "cleanup": {
+      "description": "A cleanup.",
+      "initial": "open",
+      "states": {
+        "open": {
+          "on": {
+            "finish": {
+              "to": "done"
+            }
+          }
+        },
+        "done": {
+          "final": true,
+          "enter": [
+            {
+              "run": "purge"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

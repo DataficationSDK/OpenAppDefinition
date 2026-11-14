@@ -288,10 +288,16 @@
     "violates": "run omits a required input field."
   },
   {
-    "file": "config-missing.oad.json",
+    "file": "config-unknown.oad.json",
+    "code": "field.unknown",
+    "pointer": "/capabilities/store/config/colour",
+    "violates": "Capability config names a field the contract does not declare."
+  },
+  {
+    "file": "navigate-missing-input.oad.json",
     "code": "field.missing",
-    "pointer": "/capabilities/store",
-    "violates": "Capability config omits a required config field."
+    "pointer": "/surfaces/visual/views/home/body/on/press/with",
+    "violates": "navigate leaves out a required input of the view it opens."
   },
   {
     "file": "contract-unknown.oad.json",
@@ -648,6 +654,486 @@
     "violates": "A voice example has a placeholder that is not an input field."
   },
   {
+    "file": "document-version.oad.json",
+    "code": "document.version",
+    "pointer": "/oad",
+    "violates": "A definition written for OAD 0.1, which this version does not read."
+  },
+  {
+    "file": "view-state-input-collision.oad.json",
+    "code": "name.collision",
+    "pointer": "/surfaces/visual/views/home/state/id",
+    "violates": "A view state entry has the name of an input field of the same view."
+  },
+  {
+    "file": "each-index-collision.oad.json",
+    "code": "name.collision",
+    "pointer": "/actions/count/steps/0/indexAs",
+    "violates": "An each step names its element and its position alike."
+  },
+  {
+    "file": "agent-include-unknown-part.oad.json",
+    "code": "part.unknown",
+    "pointer": "/surfaces/agent/tools/include/0",
+    "violates": "An agent tool list names an action of a part that is not declared."
+  },
+  {
+    "file": "can-part-not-exported.oad.json",
+    "code": "part.notExported",
+    "pointer": "/surfaces/voice/greeting",
+    "violates": "can asks about a part action the part does not export."
+  },
+  {
+    "file": "agent-resource-part-not-exported.oad.json",
+    "code": "part.notExported",
+    "pointer": "/surfaces/agent/resources/include/0",
+    "violates": "An agent resource list names part state the part does not export."
+  },
+  {
+    "file": "part-grant-widens-operations.oad.json",
+    "code": "part.grantWidens",
+    "pointer": "/parts/budget/grants/sendAlerts/operations/0",
+    "violates": "A part grant adjustment names an operation the part request does not cover."
+  },
+  {
+    "file": "part-grant-operations-on-code.oad.json",
+    "code": "part.grantWidens",
+    "pointer": "/parts/budget/grants/scoring/operations",
+    "violates": "A part grant adjustment narrows a code request to operations."
+  },
+  {
+    "file": "type-pattern-outside-dialect.oad.json",
+    "code": "type.invalid",
+    "pointer": "/types/Code/pattern",
+    "violates": "A type pattern uses lookahead, which the pattern dialect does not have."
+  },
+  {
+    "file": "type-min-items-above-max.oad.json",
+    "code": "type.invalid",
+    "pointer": "/types/Tags/minItems",
+    "violates": "A list type needs more items than it allows."
+  },
+  {
+    "file": "initial-min-items.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/state/tags/initial",
+    "violates": "A literal initial list has fewer items than its type needs."
+  },
+  {
+    "file": "initial-unique-items.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/state/tags/initial/2",
+    "violates": "A literal initial list repeats an item its type says must be unique."
+  },
+  {
+    "file": "initial-pattern-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/state/code/initial",
+    "violates": "A literal initial value does not match the pattern of its type."
+  },
+  {
+    "file": "view-state-initial-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/state/count/initial",
+    "violates": "A literal view state initial value does not match its type."
+  },
+  {
+    "file": "set-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/reset/steps/0/to",
+    "violates": "A literal value written by set does not match the type of its target."
+  },
+  {
+    "file": "set-selector-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/reset/steps/0/to",
+    "violates": "A literal value written through a selector does not match the type of the field it reaches."
+  },
+  {
+    "file": "append-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/tag/steps/0/value",
+    "violates": "A literal value appended to a list does not match its element type."
+  },
+  {
+    "file": "patch-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/fix/steps/0/with/amount",
+    "violates": "A literal patch member does not match the type of that member of the elements."
+  },
+  {
+    "file": "return-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/answer/steps/0/return",
+    "violates": "A literal return value does not match the action output."
+  },
+  {
+    "file": "once-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/save/steps/0/once",
+    "violates": "A literal once key is empty."
+  },
+  {
+    "file": "part-with-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/parts/budget/with/goal",
+    "violates": "A literal value driven into a part input does not match the type of the state it drives."
+  },
+  {
+    "file": "selector-syntax.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/actions/set/steps/0/set",
+    "violates": "A selector in a write target is not closed."
+  },
+  {
+    "file": "selector-expression-syntax.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/actions/set/steps/0/set",
+    "violates": "The expression in a selector does not parse."
+  },
+  {
+    "file": "selector-without-value.oad.json",
+    "code": "expression.syntax",
+    "pointer": "/actions/set/steps/0/set",
+    "violates": "A selector names a field but no value to compare it with."
+  },
+  {
+    "file": "effect-in-selector.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/actions/set/steps/0/set",
+    "violates": "A selector calls uuid(), which is not a step expression."
+  },
+  {
+    "file": "can-in-derive.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/state/allowed/derive",
+    "violates": "A derived value asks can, which derive may not."
+  },
+  {
+    "file": "can-in-require.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/actions/reset/require/0/that",
+    "violates": "A requirement asks can, so a question could ask itself."
+  },
+  {
+    "file": "cansend-in-transition-allow.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/flows/checkout/states/shopping/on/pay/allow",
+    "violates": "A transition guard asks canSend."
+  },
+  {
+    "file": "let-reads-itself.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/actions/go/steps/0/to",
+    "violates": "A let step reads the name it is binding."
+  },
+  {
+    "file": "or-else-reads-own-as.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/actions/go/steps/0/orElse",
+    "violates": "The orElse of a step reads the name that step binds."
+  },
+  {
+    "file": "patch-with-item-without-where.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/actions/rename/steps/0/with/name",
+    "violates": "The with of a patch without where reads item, which only a where binds."
+  },
+  {
+    "file": "index-with-index-as.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/actions/count/steps/0/do/0/to",
+    "violates": "An each step names its position, and its body still reads index."
+  },
+  {
+    "file": "output-in-greeting.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/surfaces/voice/greeting",
+    "violates": "A voice greeting reads output, which only a reply sees."
+  },
+  {
+    "file": "unknown-view-state.oad.json",
+    "code": "reference.unknownViewInput",
+    "pointer": "/surfaces/visual/views/home/body/props/text",
+    "violates": "view names neither an input field nor a state entry of the view."
+  },
+  {
+    "file": "view-state-initial-reads-state.oad.json",
+    "code": "reference.unknownViewInput",
+    "pointer": "/surfaces/visual/views/home/state/copy/initial",
+    "violates": "A view state initial value reads another view state entry; it sees only the view inputs."
+  },
+  {
+    "file": "reply-unknown-input.oad.json",
+    "code": "reference.unknownInput",
+    "pointer": "/surfaces/voice/intents/add/reply",
+    "violates": "A voice reply reads an input field the action does not declare."
+  },
+  {
+    "file": "reply-input-without-action.oad.json",
+    "code": "reference.unknownInput",
+    "pointer": "/surfaces/voice/intents/total/reply",
+    "violates": "A reply of an intent without an action reads input, which is then empty."
+  },
+  {
+    "file": "grant-where-unknown-input.oad.json",
+    "code": "reference.unknownInput",
+    "pointer": "/grants/write/where",
+    "violates": "A grant condition reads a field of an operation its operations list leaves out."
+  },
+  {
+    "file": "refresh-unknown-entry.oad.json",
+    "code": "reference.unknownState",
+    "pointer": "/actions/reload/steps/0/refresh",
+    "violates": "A refresh step names a state entry that does not exist."
+  },
+  {
+    "file": "source-not-paged.oad.json",
+    "code": "state.sourceNotPaged",
+    "pointer": "/state/items/source/pages",
+    "violates": "A source reads several pages of an operation that does not page."
+  },
+  {
+    "file": "refresh-not-sourced.oad.json",
+    "code": "state.notSourced",
+    "pointer": "/actions/reload/steps/0/refresh",
+    "violates": "A refresh step names a stored entry."
+  },
+  {
+    "file": "refresh-below-entry.oad.json",
+    "code": "state.notSourced",
+    "pointer": "/actions/reload/steps/0/refresh",
+    "violates": "A refresh step names a field inside a sourced entry."
+  },
+  {
+    "file": "internal-state-exported.oad.json",
+    "code": "state.internal",
+    "pointer": "/exports/state/0",
+    "violates": "An internal state entry is exported."
+  },
+  {
+    "file": "internal-state-resource.oad.json",
+    "code": "state.internal",
+    "pointer": "/surfaces/agent/resources/include/0",
+    "violates": "An internal state entry is named as an agent resource."
+  },
+  {
+    "file": "sensitivity-unstated.oad.json",
+    "code": "state.sensitivityUnstated",
+    "pointer": "/state/secret",
+    "violates": "A sourced entry reads a high-sensitivity scope without saying whether it is sensitive."
+  },
+  {
+    "file": "write-view-input.oad.json",
+    "code": "write.invalidTarget",
+    "pointer": "/surfaces/visual/views/home/body/on/press/set",
+    "violates": "A handler writes a view input field, which is read-only."
+  },
+  {
+    "file": "write-view-in-action.oad.json",
+    "code": "write.invalidTarget",
+    "pointer": "/actions/save/steps/0/set",
+    "violates": "An action writes view state, which only the view handlers and bindings may."
+  },
+  {
+    "file": "selector-on-object.oad.json",
+    "code": "write.notList",
+    "pointer": "/actions/rename/steps/0/set",
+    "violates": "A selector follows a value whose type is an object, not a list."
+  },
+  {
+    "file": "append-to-element.oad.json",
+    "code": "write.notList",
+    "pointer": "/actions/add/steps/0/append",
+    "violates": "append targets one selected element, which is an object."
+  },
+  {
+    "file": "bind-shared.oad.json",
+    "code": "write.sharedDirect",
+    "pointer": "/surfaces/visual/views/home/body/bind/value",
+    "violates": "A binding writes shared state directly."
+  },
+  {
+    "file": "handler-writes-shared.oad.json",
+    "code": "write.sharedDirect",
+    "pointer": "/surfaces/visual/views/home/body/on/press/0/then/0/set",
+    "violates": "A step in a visual handler writes shared state directly."
+  },
+  {
+    "file": "handler-call.oad.json",
+    "code": "view.handlerStep",
+    "pointer": "/surfaces/visual/views/home/body/on/press/0",
+    "violates": "A visual handler calls a capability operation."
+  },
+  {
+    "file": "handler-nested-emit.oad.json",
+    "code": "view.handlerStep",
+    "pointer": "/surfaces/visual/views/home/body/on/press/then/0",
+    "violates": "An if step in a visual handler emits an app event."
+  },
+  {
+    "file": "handler-on-error-send.oad.json",
+    "code": "view.handlerStep",
+    "pointer": "/surfaces/visual/views/home/body/on/press/onError/0",
+    "violates": "The onError steps of a run in a visual handler send a flow event."
+  },
+  {
+    "file": "can-unknown-action.oad.json",
+    "code": "action.unknown",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "can asks about an action that does not exist."
+  },
+  {
+    "file": "confirm-bypassed-rule.oad.json",
+    "code": "action.confirmBypassed",
+    "pointer": "/rules/nightly/do/0/run",
+    "violates": "A rule runs an action that asks for confirmation."
+  },
+  {
+    "file": "confirm-bypassed-action.oad.json",
+    "code": "action.confirmBypassed",
+    "pointer": "/actions/tidy/steps/0/then/0/run",
+    "violates": "An action without confirm runs an action that asks for confirmation."
+  },
+  {
+    "file": "confirm-bypassed-flow.oad.json",
+    "code": "action.confirmBypassed",
+    "pointer": "/flows/cleanup/states/done/enter/0/run",
+    "violates": "A flow enter step runs an action that asks for confirmation."
+  },
+  {
+    "file": "once-on-read.oad.json",
+    "code": "call.onceEffect",
+    "pointer": "/actions/load/steps/0/once",
+    "violates": "A call that only reads carries once."
+  },
+  {
+    "file": "can-field-unknown.oad.json",
+    "code": "field.unknown",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "The input map of a can call names a field the action does not declare."
+  },
+  {
+    "file": "can-field-missing.oad.json",
+    "code": "field.missing",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "A can call without input asks about an action with a required input."
+  },
+  {
+    "file": "grant-operation-unknown.oad.json",
+    "code": "grant.operationUnknown",
+    "pointer": "/grants/read/operations/0",
+    "violates": "A grant request names an operation the contract does not have."
+  },
+  {
+    "file": "grant-operation-other-scope.oad.json",
+    "code": "grant.operationUnknown",
+    "pointer": "/grants/read/operations/1",
+    "violates": "A grant request names an operation under a scope it does not list."
+  },
+  {
+    "file": "grant-uncovered-operations.oad.json",
+    "code": "grant.uncovered",
+    "pointer": "/actions/load/steps/0/call",
+    "violates": "The only grant request on the scope names other operations."
+  },
+  {
+    "file": "requires-uncovered-operations.oad.json",
+    "code": "grant.requiresUncovered",
+    "pointer": "/surfaces/visual/views/home/body/control",
+    "violates": "A control requires a scope that only a request narrowed to operations lists."
+  },
+  {
+    "file": "requires-uncovered-degrade.oad.json",
+    "code": "grant.requiresUncovered",
+    "pointer": "/surfaces/visual/views/home/body/control",
+    "violates": "A control degrades to a control that requires a scope no grant request covers."
+  },
+  {
+    "file": "requires-uncovered-alias.oad.json",
+    "code": "grant.requiresUncovered",
+    "pointer": "/surfaces/visual/views/home/body/control",
+    "violates": "A control of a catalog that uses another requires a capability of that other catalog, and no grant request covers it."
+  },
+  {
+    "file": "egress-operations-not-read.oad.json",
+    "code": "egress.ungranted",
+    "pointer": "/surfaces/visual/views/home/body/props/source",
+    "violates": "The only egress grant request names an operation that does not read."
+  },
+  {
+    "file": "announce-unknown-event.oad.json",
+    "code": "event.unknown",
+    "pointer": "/surfaces/voice/announce/finished",
+    "violates": "A voice announcement names an event no step emits."
+  },
+  {
+    "file": "announce-unknown-flow.oad.json",
+    "code": "event.unknown",
+    "pointer": "/surfaces/voice/announce/flow:checkout",
+    "violates": "A voice announcement names a flow that does not exist."
+  },
+  {
+    "file": "cansend-unknown-flow.oad.json",
+    "code": "flow.unknown",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "canSend names a flow that does not exist."
+  },
+  {
+    "file": "cansend-unknown-event.oad.json",
+    "code": "flow.unknownEvent",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "canSend names an event no state of the flow handles."
+  },
+  {
+    "file": "cansend-key-mismatch.oad.json",
+    "code": "flow.keyMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "canSend asks about a collection flow without a key."
+  },
+  {
+    "file": "field-write-selector.oad.json",
+    "code": "flow.fieldWrite",
+    "pointer": "/actions/force/steps/0/set",
+    "violates": "A step writes the state field of a collection flow through a selector."
+  },
+  {
+    "file": "field-write-item.oad.json",
+    "code": "flow.fieldWrite",
+    "pointer": "/flows/approval/states/open/on/approve/do/0/set",
+    "violates": "A step of the flow writes its own state field through item."
+  },
+  {
+    "file": "field-write-patch.oad.json",
+    "code": "flow.fieldWrite",
+    "pointer": "/actions/closeAll/steps/0/with/status",
+    "violates": "A patch of the collection sets the state field of a collection flow."
+  },
+  {
+    "file": "field-write-patch-map.oad.json",
+    "code": "flow.fieldWrite",
+    "pointer": "/flows/approval/states/open/on/approve/do/0/with",
+    "violates": "A step of the flow patches item with a map literal that sets the state field."
+  },
+  {
+    "file": "field-write-append.oad.json",
+    "code": "flow.fieldWrite",
+    "pointer": "/actions/file/steps/0/value/status",
+    "violates": "An appended element starts in a flow state other than the initial one."
+  },
+  {
+    "file": "field-write-bind.oad.json",
+    "code": "flow.fieldWrite",
+    "pointer": "/surfaces/visual/views/home/body/bind/value",
+    "violates": "A binding writes the state field of a collection flow."
+  },
+  {
+    "file": "voice-slot-without-action.oad.json",
+    "code": "voice.unknownSlot",
+    "pointer": "/surfaces/voice/intents/total/examples/0",
+    "violates": "An intent without an action has a slot in an example."
+  },
+  {
     "file": "catalog-scope-undeclared.oadcatalog.json",
     "code": "scope.undeclared",
     "pointer": "/contracts/store/interface/operations/list/scope",
@@ -688,6 +1174,168 @@
     "code": "type.unresolved",
     "pointer": "/contracts/list/interface/props/items/type",
     "violates": "A prop type names a type the catalog does not define."
+  },
+  {
+    "file": "config-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/capabilities/store/config/limit",
+    "violates": "A literal capability config member does not match the config field type."
+  },
+  {
+    "file": "voice-intent-internal.oad.json",
+    "code": "action.internal",
+    "pointer": "/surfaces/voice/intents/tidy/action",
+    "violates": "A voice intent runs an internal action."
+  },
+  {
+    "file": "describe-internal.oad.json",
+    "code": "action.internal",
+    "pointer": "/surfaces/agent/tools/describe/tidy",
+    "violates": "An agent tool description names an internal action."
+  },
+  {
+    "file": "every-zero.oad.json",
+    "code": "duration.invalid",
+    "pointer": "/rules/tick/when/every",
+    "violates": "An every trigger has an interval of zero."
+  },
+  {
+    "file": "refresh-every-zero.oad.json",
+    "code": "duration.invalid",
+    "pointer": "/state/items/source/refresh/every",
+    "violates": "A source refreshes every zero days."
+  },
+  {
+    "file": "rate-per-zero.oad.json",
+    "code": "duration.invalid",
+    "pointer": "/grants/tell/rate/per",
+    "violates": "A grant rate counts calls per zero seconds."
+  },
+  {
+    "file": "part-grant-widens-duration.oad.json",
+    "code": "part.grantWidens",
+    "pointer": "/parts/budget/grants/sendAlerts/duration",
+    "violates": "A part grant adjustment asks for a longer duration than the part requested."
+  },
+  {
+    "file": "export-unknown-action.oad.json",
+    "code": "export.unknown",
+    "pointer": "/exports/actions/0",
+    "violates": "exports names an action that does not exist."
+  },
+  {
+    "file": "export-unknown-view.oad.json",
+    "code": "export.unknown",
+    "pointer": "/exports/views/0",
+    "violates": "exports names a view that does not exist."
+  },
+  {
+    "file": "export-unknown-input.oad.json",
+    "code": "export.unknown",
+    "pointer": "/exports/inputs/goal",
+    "violates": "An exported input points at a state entry that does not exist."
+  },
+  {
+    "file": "handler-fail.oad.json",
+    "code": "view.handlerStep",
+    "pointer": "/surfaces/visual/views/home/body/on/press",
+    "violates": "A visual handler ends with a fail step, which is not one of the steps a handler may hold."
+  },
+  {
+    "file": "catalog-replacement-unknown.oadcatalog.json",
+    "code": "contract.unknownReference",
+    "pointer": "/contracts/store/deprecated/replacement",
+    "violates": "deprecated.replacement names a contract that does not exist."
+  },
+  {
+    "file": "catalog-uses-itself.oadcatalog.json",
+    "code": "uses.catalogCycle",
+    "pointer": "/uses/catalogs/self",
+    "violates": "A catalog that uses itself."
+  },
+  {
+    "file": "catalog-cycle.oadcatalog.json",
+    "code": "uses.catalogCycle",
+    "pointer": "/uses/catalogs/b",
+    "violates": "Uses a catalog that uses this catalog back."
+  },
+  {
+    "file": "catalog-uses-not-found.oadcatalog.json",
+    "code": "uses.catalogNotFound",
+    "pointer": "/uses/catalogs/other",
+    "violates": "A catalog uses a catalog that no registry holds."
+  },
+  {
+    "file": "catalog-degrade-alias-unknown.oadcatalog.json",
+    "code": "contract.unknownReference",
+    "pointer": "/contracts/chart/surfaces/voice/degradeTo",
+    "violates": "degradeTo names a contract the used catalog does not have."
+  },
+  {
+    "file": "catalog-degrade-alias-undeclared.oadcatalog.json",
+    "code": "contract.unknownReference",
+    "pointer": "/contracts/chart/surfaces/voice/degradeTo",
+    "violates": "degradeTo names a contract through an alias the catalog does not declare."
+  },
+  {
+    "file": "catalog-requires-alias-control.oadcatalog.json",
+    "code": "contract.invalidRequires",
+    "pointer": "/contracts/feed/requires/0/contract",
+    "violates": "requires names a control contract of the used catalog."
+  },
+  {
+    "file": "catalog-requires-alias-scope.oadcatalog.json",
+    "code": "contract.invalidRequires",
+    "pointer": "/contracts/feed/requires/0/scopes/0",
+    "violates": "requires names a scope the capability of the used catalog does not declare."
+  },
+  {
+    "file": "catalog-type-alias-unresolved.oadcatalog.json",
+    "code": "type.unresolved",
+    "pointer": "/contracts/list/interface/props/items/type",
+    "violates": "A prop type names a type the used catalog does not define."
+  },
+  {
+    "file": "catalog-type-alias-undeclared.oadcatalog.json",
+    "code": "type.unresolved",
+    "pointer": "/types/Shelf/properties/item/$ref",
+    "violates": "A type refers through an alias the catalog does not declare."
+  },
+  {
+    "file": "catalog-paging-no-output.oadcatalog.json",
+    "code": "contract.invalidPaging",
+    "pointer": "/contracts/stub/interface/operations/list",
+    "violates": "An operation that pages has no output."
+  },
+  {
+    "file": "catalog-paging-output-not-map.oadcatalog.json",
+    "code": "contract.invalidPaging",
+    "pointer": "/contracts/stub/interface/operations/list/output",
+    "violates": "An operation that pages outputs a list, not a map."
+  },
+  {
+    "file": "catalog-paging-next-missing.oadcatalog.json",
+    "code": "contract.invalidPaging",
+    "pointer": "/contracts/stub/interface/operations/list/paging/next",
+    "violates": "The output of an operation that pages names no next member."
+  },
+  {
+    "file": "catalog-paging-items-not-list.oadcatalog.json",
+    "code": "contract.invalidPaging",
+    "pointer": "/contracts/stub/interface/operations/list/paging/items",
+    "violates": "The items member of a paged output is not a list."
+  },
+  {
+    "file": "catalog-paging-cursor-required.oadcatalog.json",
+    "code": "contract.invalidPaging",
+    "pointer": "/contracts/stub/interface/operations/list/paging/cursor",
+    "violates": "The cursor input of an operation that pages is required."
+  },
+  {
+    "file": "catalog-pattern-outside-dialect.oadcatalog.json",
+    "code": "type.invalid",
+    "pointer": "/types/Code/pattern",
+    "violates": "A type pattern uses a backreference, which the pattern dialect does not have."
   },
   {
     "file": "design-unknown-contract.oaddesign.json",

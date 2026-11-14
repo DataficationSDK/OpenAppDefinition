@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DIAGNOSTIC_CODES, MemoryRegistry, check, checkCatalog, checkDesign, expressionSites, staticValue } from '../src/index.ts';
-import type { Catalog, Definition } from '../src/index.ts';
+import type { Catalog, Definition, Step } from '../src/index.ts';
 
 const catalog: Catalog = {
   oadCatalog: '0.2',
@@ -119,9 +119,17 @@ test('slot scope variables, each locals and handler events are in scope', () => 
   const handler = sites.find((s) => s.pointer.endsWith('/on/select/to'))!;
   assert.equal(handler.effects, true);
   assert.ok(handler.roots.includes('event'));
-  const bind = sites.find((s) => s.pointer.endsWith('/on/select/set'))!;
-  assert.equal(bind.kind, 'path');
-  assert.deepEqual(bind.roots, ['state']);
+  assert.deepEqual(slotSite.bindings.map((b) => [b.name, b.kind, b.pointer]), [
+    ['entry', 'slot', '/surfaces/visual/views/home/body/slots/row'],
+    ['position', 'slot', '/surfaces/visual/views/home/body/slots/row'],
+  ]);
+  assert.deepEqual(slotSite.bindings[0]!.slot, { control: 'ui:list', slot: 'row', type: 'any' });
+  // A write target is a path whose selectors see the roots of the handler that holds it.
+  const target = sites.find((s) => s.pointer.endsWith('/on/select/set'))!;
+  assert.equal(target.kind, 'path');
+  assert.equal(target.pathKind, 'write');
+  assert.ok(target.roots.includes('event'));
+  assert.equal(target.effects, false);
 });
 
 test('expressionSites reports the scope of every position', () => {
@@ -198,4 +206,146 @@ test('spec/0.2/validation.md lists exactly the diagnostic codes, with their seve
     assert.equal(documented.get(code)!.rule.endsWith('*schema*'), info.schemaEnforced === true, `${code} schema marker`);
   }
   assert.ok(!text.includes(String.fromCharCode(0x2014)), 'no em dashes');
+});
+
+test('a document of another version is reported once, at its marker, and not checked further', () => {
+  const old = check({ oad: '0.1', id: 'com.example.app', version: '1.0.0', meta: { name: 'App', description: 'An app.' }, state: { x: { type: 'Nope' } } }, registry);
+  assert.deepEqual(old.diagnostics.map((d) => `${d.code} ${d.pointer}`), ['document.version /oad']);
+  assert.match(old.diagnostics[0]!.message, /reads OAD 0\.2/);
+  assert.match(old.diagnostics[0]!.message, /oad upgrade/);
+  const future = check({ oad: '0.3', id: 'com.example.app' }, registry);
+  assert.deepEqual(future.diagnostics.map((d) => d.code), ['document.version']);
+  assert.doesNotMatch(future.diagnostics[0]!.message, /upgrade/);
+  assert.deepEqual(check({ oad: 2 }, registry).diagnostics.map((d) => d.code), ['document.version']);
+  const cat = checkCatalog({ oadCatalog: '0.1', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'C.' }, contracts: {} });
+  assert.deepEqual(cat.diagnostics.map((d) => `${d.code} ${d.pointer}`), ['document.version /oadCatalog']);
+  const design = checkDesign({ oadDesign: '0.1' });
+  assert.deepEqual(design.diagnostics.map((d) => `${d.code} ${d.pointer}`), ['document.version /oadDesign']);
+});
+
+test('a hostile literal under a heavy pattern is checked in bounded time', () => {
+  const doc = definition({
+    types: { Code: { type: 'string', pattern: '(a|b|c|d){1,1000}x' } },
+    state: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`s${i}`, { type: 'Code', initial: 'a'.repeat(100_000) }])) as Definition['state'],
+  });
+  const started = Date.now();
+  const result = check(doc, registry);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  assert.ok(result.diagnostics.length > 0);
+  assert.ok(result.diagnostics.every((d) => d.code === 'value.typeMismatch'));
+});
+
+test('long paths with many selectors are checked without failing', () => {
+  const selectors = Array.from({ length: 500 }, () => '[id=input.id]').join('');
+  const doc = definition({
+    state: { rows: { type: 'any', initial: [] } },
+    actions: { a: { description: 'A.', input: { id: { type: 'string' } }, steps: [{ set: `state.rows${selectors}.x`, to: 1 }] } },
+  });
+  assert.deepEqual(check(doc, registry).diagnostics, []);
+  const broken = definition({ state: { rows: { type: 'any', initial: [] } }, actions: { a: { description: 'A.', steps: [{ set: `state.rows${'['.repeat(5000)}`, to: 1 }] } } });
+  assert.deepEqual(check(broken, registry).diagnostics.map((d) => d.code), ['expression.syntax']);
+});
+
+test('a catalog checked without a registry does not report the catalogs it uses as missing', () => {
+  const doc = { oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'C.' }, uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } }, types: { T: { $ref: 'core:FileRef' } }, contracts: {} };
+  assert.deepEqual(checkCatalog(doc).diagnostics, []);
+  assert.deepEqual(checkCatalog(doc, new MemoryRegistry()).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['uses.catalogNotFound /uses/catalogs/core']);
+});
+
+test('a refresh path breaks one rule at a time: a selector is a syntax error only, an unknown name an unknown state only', () => {
+  const codes = (path: string): string[] => check(definition({
+    state: { goal: { type: 'number', initial: 1 } },
+    actions: { a: { description: 'A.', steps: [{ refresh: path }] } },
+  }), registry).diagnostics.map((d) => d.code);
+  assert.deepEqual(codes('state.goal[id=1]'), ['expression.syntax', 'schema.invalid']);
+  assert.deepEqual(codes('state.nope'), ['reference.unknownState']);
+  assert.deepEqual(codes('state.goal'), ['state.notSourced']);
+});
+
+test('writeTargetType follows a write target through declared types, for literal checks and for static types', async () => {
+  const { writeTargetType } = await import('../src/index.ts');
+  const doc = definition({
+    types: { Line: { type: 'object', properties: { id: { type: 'string' }, qty: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } } } },
+    state: { lines: { type: 'Line[]', initial: [] }, profile: { type: { type: 'object', properties: { name: { type: 'string' } } }, initial: {} } },
+    flows: { f: { description: 'F.', over: { collection: 'state.lines', key: 'id', field: 'qty' }, initial: 'a', states: { a: { final: true } } } },
+    surfaces: { visual: { start: 'home', views: { home: { state: { draft: { type: 'string?' } }, body: { control: 'ui:text', props: { value: 'x' } } } } } },
+  });
+  const { linked } = check(doc, registry);
+  const qty = writeTargetType(linked!, 'state.lines[id=input.id].qty')!;
+  assert.equal(qty.start, 2);
+  assert.equal(qty.static.kind, 'number');
+  assert.equal(qty.declared?.kind, 'schema');
+  assert.equal(qty.notListAt, undefined);
+  const tags = writeTargetType(linked!, 'item.tags', { flow: 'f' })!;
+  assert.equal(tags.start, 1);
+  assert.equal(tags.static.kind, 'list');
+  assert.equal(writeTargetType(linked!, 'view.draft', { view: 'home' })!.static.kind, 'string');
+  assert.equal(writeTargetType(linked!, 'state.profile[name=x].name')!.notListAt, 2);
+  assert.equal(writeTargetType(linked!, 'state.nope'), undefined);
+  assert.equal(writeTargetType(linked!, 'state.lines[id='), undefined);
+});
+
+test('a visual handler holds only the steps of the closed list, at any depth: not fail, not return', () => {
+  const doc = (step: Step): Definition => definition({
+    state: { n: { type: 'number', initial: 0 } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'ui:list', props: { items: [] }, slots: { row: { control: 'ui:text', props: { value: 'x' } } }, on: { select: [{ each: '[1]', do: [step] }] } } } } } },
+  });
+  assert.deepEqual(check(doc({ fail: 'pick.refused', message: 'Not this one.' }), registry).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['view.handlerStep /surfaces/visual/views/home/body/on/select/0/do/0']);
+  assert.deepEqual(check(doc({ set: 'state.n', to: 1 }), registry).diagnostics, []);
+  assert.deepEqual(check(doc({ return: 1 }), registry).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['view.handlerStep /surfaces/visual/views/home/body/on/select/0/do/0']);
+});
+
+test('a type made only of references that loop is reported once, not again for its literals', () => {
+  const doc = definition({ types: { A: { $ref: '#/types/B' }, B: { $ref: '#/types/A' } }, state: { x: { type: 'A', initial: 1 } } });
+  assert.deepEqual(check(doc, registry).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['type.cycle /types/A/$ref']);
+  const types: Record<string, unknown> = {};
+  for (let i = 0; i < 100; i++) types[`T${i}`] = i < 99 ? { $ref: `#/types/T${i + 1}` } : { type: 'string' };
+  assert.deepEqual(check(definition({ types: types as Definition['types'], state: { s: { type: 'T0', initial: 'fine' } } }), registry).diagnostics, []);
+});
+
+test('a literal that cannot be checked to the end is reported, never taken as conforming', () => {
+  const list: unknown[] = Array.from({ length: 120_000 }, () => 1);
+  list.push('not a number');
+  assert.deepEqual(check(definition({ state: { a: { type: 'number[]', initial: list } } }), registry).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['value.typeMismatch /state/a/initial/120000']);
+});
+
+test('one pattern budget serves a whole design system check', () => {
+  const heavy: Catalog = {
+    oadCatalog: '0.2', id: 'com.example.heavy', version: '1.0.0', meta: { name: 'H', description: 'H.' },
+    contracts: { tag: { kind: 'control', intent: 'A tag.', interface: { props: { code: { type: { type: 'string', pattern: '(a|aa|aaa|aaaa){1,500}x' }, required: false } } }, surfaces: { visual: { support: 'full' }, voice: { support: 'full' } }, accessibility: { role: 'status' } } },
+  };
+  const presets: Record<string, unknown> = {};
+  for (let i = 0; i < 200; i++) presets[`v${i}`] = { code: 'a'.repeat(14000) };
+  const design = { oadDesign: '0.2', id: 'com.example.d', version: '1.0.0', meta: { name: 'D', description: 'D.' }, tokens: { color: Object.fromEntries(['surface', 'text', 'textMuted', 'outline', 'accent', 'onAccent', 'neutral', 'info', 'success', 'warning', 'danger', 'category1', 'category2', 'category3', 'category4', 'category5', 'category6', 'category7', 'category8'].map((c) => [c, '#000000'])), space: { small: 1, medium: 2, large: 3 } }, variants: { 'com.example.heavy:tag': presets } };
+  const started = Date.now();
+  const result = checkDesign(design, new MemoryRegistry().add(heavy));
+  assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
+  assert.equal(result.diagnostics.length, 200);
+  assert.ok(result.diagnostics.some((d) => /ran out of room for patterns/.test(d.message)));
+});
+
+test('requires is covered only when one capability covers every required scope', () => {
+  const req: Catalog = {
+    oadCatalog: '0.2', id: 'com.example.req', version: '1.0.0', meta: { name: 'R', description: 'R.' },
+    contracts: {
+      w: { kind: 'capability', intent: 'W.', interface: { scopes: { 'w.a': { description: 'A.', sensitivity: 'low' }, 'w.b': { description: 'B.', sensitivity: 'low' } } } },
+      ctl: { kind: 'control', intent: 'C.', interface: {}, surfaces: { visual: { support: 'full' }, voice: { support: 'full' } }, accessibility: { role: 'status' }, requires: [{ contract: 'w', scopes: ['w.a', 'w.b'] }] },
+    },
+  };
+  const doc = (grants: Record<string, unknown>): Definition => ({
+    oad: '0.2', id: 'com.example.app', version: '1.0.0', meta: { name: 'App', description: 'An app.' }, uses: { catalogs: { r: { id: 'com.example.req', version: '^1.0.0' } } },
+    capabilities: { one: { contract: 'r:w', description: 'One.' }, two: { contract: 'r:w', description: 'Two.' } },
+    grants: grants as Definition['grants'],
+    surfaces: { visual: { start: 'v', views: { v: { body: { control: 'r:ctl' } } } } },
+  });
+  const reg = new MemoryRegistry().add(req);
+  assert.deepEqual(check(doc({ g: { capability: 'one', scopes: ['w.a', 'w.b'], reason: 'R.' } }), reg).diagnostics, []);
+  assert.deepEqual(check(doc({ g: { capability: 'one', scopes: ['w.a'], reason: 'R.' }, h: { capability: 'two', scopes: ['w.b'], reason: 'R.' } }), reg).diagnostics.map((d) => d.code), ['grant.requiresUncovered']);
+});
+
+test('a list type at the end of a long chain of references is still known to be a list', () => {
+  const types: Record<string, unknown> = {};
+  for (let i = 0; i < 20_000; i++) types[`T${i}`] = i < 19_999 ? { $ref: `#/types/T${i + 1}` } : { type: 'number' };
+  const doc = definition({ types: types as Definition['types'], state: { n: { type: 'T0', initial: 1 } }, actions: { a: { description: 'A.', steps: [{ append: 'state.n', value: 2 }] } } });
+  assert.deepEqual(check(doc, registry).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['write.notList /actions/a/steps/0/append']);
 });

@@ -124,3 +124,27 @@ test('histories with prototype-named keys stay data', async () => {
   assert.ok(deepEqualJson(r.document, doc));
   assert.equal(({} as Record<string, unknown>)['polluted'], undefined);
 });
+
+test('appendHistory records who agreed to a change, and a history with approvals replays and validates', async () => {
+  let h = createHistory('com.example.trip');
+  h = await appendHistory(h, {}, v1, { by, intent: 'Start', at: '2026-01-01T10:00:00Z' });
+  h = await appendHistory(h, v1, v2, { by, intent: 'Add a goal', approvedBy: { kind: 'person', id: 'sam' } });
+  assert.equal(h.entries[0]!.approvedBy, undefined);
+  assert.deepEqual(h.entries[1]!.approvedBy, { kind: 'person', id: 'sam' });
+  const replayed = await replayHistory(h);
+  assert.equal(replayed.ok, true);
+  const { validateDocument } = await import('@openappdefinition/schema');
+  assert.deepEqual(validateDocument('history', h).issues, []);
+});
+
+test('only a person agrees to a change', async () => {
+  const h = createHistory('com.example.trip');
+  await assert.rejects(
+    appendHistory(h, {}, v1, { by, intent: 'Start', approvedBy: { kind: 'agent', id: 'helper' } as never }),
+    (e: unknown) => e instanceof HistoryError && e.code === 'history.invalid',
+  );
+  const bad = { oadHistory: '0.2', id: 'com.example.trip', entries: [{ version: '1.0.0', at: '2026-01-01T10:00:00Z', by, approvedBy: { kind: 'person' }, intent: 'x', patch: [], digest: await digest({}) }] };
+  const result = await replayHistory(bad as never);
+  assert.equal(result.ok, false);
+  assert.equal(result.errors[0]!.code, 'history.invalid');
+});

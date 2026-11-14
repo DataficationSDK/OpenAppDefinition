@@ -1,0 +1,35 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A part grant adjustment narrows a code request to operations."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.semantic-part",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "grants": {
+        "scoring": {
+          "operations": [
+            "score"
+          ]
+        }
+      }
+    }
+  }
+}

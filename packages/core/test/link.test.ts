@@ -171,3 +171,70 @@ test('loadRegistryFromDirectory loads every document kind recursively', async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('linking follows the catalogs that catalogs use, and ends on cycles', async () => {
+  const { catalogContext, catalogContract, definitionTypeContext, resolveTypeRef, validateValue, staticTypes } = await import('../src/index.ts');
+  const base: Catalog = {
+    oadCatalog: '0.2', id: 'com.example.base', version: '1.0.0', meta: { name: 'Base', description: 'Base types.' },
+    types: { File: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: '^f-[0-9]+$' } }, additionalProperties: false } },
+    contracts: { files: { kind: 'capability', intent: 'Files.', interface: { scopes: { 'files.read': { description: 'Read.', sensitivity: 'low' } } } } },
+  };
+  const vendor: Catalog = {
+    oadCatalog: '0.2', id: 'com.example.vendor', version: '1.0.0', meta: { name: 'Vendor', description: 'Uses base.' },
+    uses: { catalogs: { base: { id: 'com.example.base', version: '^1.0.0' }, loop: { id: 'com.example.vendor', version: '^1.0.0' }, gone: { id: 'com.example.gone', version: '^1.0.0' } } },
+    types: { Claim: { type: 'object', properties: { receipt: { $ref: 'base:File' }, later: { $ref: 'gone:Thing' } } } },
+    contracts: { claims: { kind: 'capability', intent: 'Claims.', interface: { scopes: { 'claims.read': { description: 'Read.', sensitivity: 'low' } } }, requires: [{ contract: 'base:files', scopes: ['files.read'] }] } },
+  };
+  const def: Definition = { oad: '0.2', id: 'com.example.app', version: '1.0.0', meta: { name: 'App', description: 'An app.' }, uses: { catalogs: { v: { id: 'com.example.vendor', version: '^1.0.0' } } } };
+  const { linked } = link(def, new MemoryRegistry().add(base).add(vendor));
+  const v = linked!.catalogs['v']!;
+  assert.deepEqual(Object.keys(linked!.catalogLinks.get(v)!.catalogs), ['base', 'loop']);
+  assert.deepEqual(linked!.catalogLinks.get(v)!.missing, ['gone']);
+  // A definition type that names a catalog type follows the catalog's own aliases.
+  assert.deepEqual(validateValue(linked!, 'v:Claim', { receipt: { id: 'f-1' } }), []);
+  assert.equal(validateValue(linked!, 'v:Claim', { receipt: { id: 'nope' } })[0]!.pointer, '/receipt/id');
+  // A reference through an alias whose catalog did not resolve is any.
+  assert.deepEqual(validateValue(linked!, 'v:Claim', { later: 42 }), []);
+  const ctx = catalogContext(linked!, v);
+  assert.equal(resolveTypeRef(ctx, 'gone:Thing').unavailable, true);
+  assert.equal((catalogContract(linked!.catalogLinks, v, 'base:files') as { name: string }).name, 'files');
+  assert.equal(catalogContract(linked!.catalogLinks, v, 'gone:files'), 'unresolved');
+  assert.equal(catalogContract(linked!.catalogLinks, v, 'nope:files'), undefined);
+  // Static types of a catalog type resolve each $ref where it was written.
+  const st = staticTypes(definitionTypeContext(linked!)).fromRef('v:Claim');
+  assert.equal(st.kind, 'map');
+  const receipt = (st as { member(n: string): { kind: string; closed?: boolean; names(): readonly string[] } | undefined }).member('receipt')!;
+  assert.equal(receipt.kind, 'map');
+  assert.equal(receipt.closed, true);
+  assert.deepEqual(receipt.names(), ['id']);
+});
+
+test('verifyDerivedFrom checks the digest of the definition a fork names', async () => {
+  const { verifyDerivedFrom } = await import('../src/index.ts');
+  const origin: Definition = { oad: '0.2', id: 'com.example.origin', version: '1.2.0', meta: { name: 'Origin', description: 'The original.' } };
+  const registry = new MemoryRegistry().add(origin).add({ ...origin, version: '1.3.0' });
+  const fork = (digestValue?: string, version = '1.2.0'): Definition => ({
+    oad: '0.2', id: 'com.example.fork', version: '1.0.0',
+    meta: { name: 'Fork', description: 'A fork.', derivedFrom: { id: 'com.example.origin', version, ...(digestValue === undefined ? {} : { digest: digestValue }) } },
+  });
+  assert.deepEqual(verifyDerivedFrom(fork(), registry), { status: 'none' });
+  assert.equal(verifyDerivedFrom(fork(digestSync(origin)), registry).status, 'verified');
+  assert.equal(verifyDerivedFrom(fork(digestSync({ ...origin, version: '1.3.0' })), registry).status, 'mismatch');
+  assert.equal(verifyDerivedFrom(fork(digestSync(origin), '9.9.9'), registry).status, 'unverified');
+});
+
+test('part.tooDeep does not depend on the order in which includes are met', () => {
+  const mk = (id: string, includes: string[]): Definition => ({
+    oad: '0.2', id, version: '1.0.0', meta: { name: id, description: 'D.' },
+    ...(includes.length > 0 ? { uses: { definitions: Object.fromEntries(includes.map((inc, i) => [`d${i}`, { id: inc, version: '^1.0.0' }])) }, parts: Object.fromEntries(includes.map((_, i) => [`p${i}`, { definition: `d${i}` }])) } : {}),
+  });
+  const reg = new MemoryRegistry();
+  reg.add(mk('com.example.y', []));
+  reg.add(mk('com.example.x', ['com.example.y']));
+  for (let i = 7; i >= 1; i--) reg.add(mk(`com.example.b${i}`, [i === 7 ? 'com.example.x' : `com.example.b${i + 1}`]));
+  const codes = (includes: string[]): string[] => link(mk('com.example.root', includes), reg).diagnostics.map((d) => `${d.code} ${d.pointer}`);
+  assert.deepEqual(codes(['com.example.x', 'com.example.b1']), ['part.tooDeep /uses/definitions/d1']);
+  assert.deepEqual(codes(['com.example.b1', 'com.example.x']), ['part.tooDeep /uses/definitions/d0']);
+  assert.deepEqual(codes(['com.example.b1']), ['part.tooDeep /uses/definitions/d0']);
+  assert.deepEqual(codes(['com.example.x']), []);
+});

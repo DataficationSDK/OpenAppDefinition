@@ -23,6 +23,27 @@
       },
       "additionalProperties": false
     },
+    "ItemPage": {
+      "type": "object",
+      "required": [
+        "items",
+        "next"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/types/Item"
+          }
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "Size": {
       "type": "string",
       "enum": [
@@ -211,6 +232,31 @@
         "labelProp": "alt"
       }
     },
+    "ticker": {
+      "kind": "control",
+      "intent": "Show headlines that scroll past, read out as a live feed.",
+      "interface": {
+        "props": {
+          "label": {
+            "type": "string",
+            "description": "Accessible name."
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "none",
+          "degradeTo": "feed"
+        }
+      },
+      "accessibility": {
+        "role": "marquee",
+        "labelProp": "label"
+      }
+    },
     "repeat": {
       "kind": "control",
       "intent": "Show one row per item.",
@@ -307,6 +353,27 @@
             "scope": "store.read",
             "effect": "read"
           },
+          "page": {
+            "description": "List items one page at a time.",
+            "input": {
+              "cursor": {
+                "type": "string?",
+                "required": false
+              },
+              "max": {
+                "type": "integer",
+                "required": false
+              }
+            },
+            "output": "ItemPage",
+            "scope": "store.read",
+            "effect": "read",
+            "paging": {
+              "cursor": "cursor",
+              "next": "next",
+              "items": "items"
+            }
+          },
           "pick": {
             "description": "Ask the person to pick an item.",
             "output": "Item?",
@@ -380,11 +447,28 @@
             "output": "any",
             "scope": "web.read",
             "effect": "read"
+          },
+          "post": {
+            "description": "Send to a path.",
+            "input": {
+              "path": {
+                "type": "string"
+              },
+              "body": {
+                "type": "any"
+              }
+            },
+            "scope": "web.send",
+            "effect": "external"
           }
         },
         "scopes": {
           "web.read": {
             "description": "Fetch from this origin.",
+            "sensitivity": "medium"
+          },
+          "web.send": {
+            "description": "Send to this origin.",
             "sensitivity": "medium"
           }
         },
@@ -417,6 +501,29 @@
         },
         "traits": [
           "background"
+        ]
+      }
+    },
+    "vault": {
+      "kind": "capability",
+      "intent": "Read a secret the person keeps.",
+      "interface": {
+        "operations": {
+          "read": {
+            "description": "Read the secret.",
+            "output": "string",
+            "scope": "vault.read",
+            "effect": "read"
+          }
+        },
+        "scopes": {
+          "vault.read": {
+            "description": "Read your secret.",
+            "sensitivity": "high"
+          }
+        },
+        "traits": [
+          "personal"
         ]
       }
     },

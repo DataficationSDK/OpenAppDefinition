@@ -49,6 +49,7 @@
   "state": {
     "transactions": {
       "type": "finance:Transaction[]",
+      "sensitive": true,
       "source": { "call": "bank.listTransactions" }
     },
     "latest": { "type": "finance:Transaction?", "derive": "size(state.transactions) > 0 ? state.transactions[0] : null" },

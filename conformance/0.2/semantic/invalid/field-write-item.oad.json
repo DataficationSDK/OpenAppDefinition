@@ -1,0 +1,68 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A step of the flow writes its own state field through item."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Request": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "state": {
+    "requests": {
+      "type": "Request[]",
+      "initial": []
+    }
+  },
+  "flows": {
+    "approval": {
+      "description": "Requests are approved.",
+      "over": {
+        "collection": "state.requests",
+        "key": "id",
+        "field": "status"
+      },
+      "initial": "open",
+      "states": {
+        "open": {
+          "on": {
+            "approve": {
+              "to": "done",
+              "do": [
+                {
+                  "set": "item.status",
+                  "to": "done"
+                }
+              ]
+            }
+          }
+        },
+        "done": {
+          "final": true
+        }
+      }
+    }
+  }
+}

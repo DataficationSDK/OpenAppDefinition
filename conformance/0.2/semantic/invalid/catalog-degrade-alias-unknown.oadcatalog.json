@@ -1,0 +1,43 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "degradeTo names a contract the used catalog does not have."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "chart": {
+      "kind": "control",
+      "intent": "Show a chart.",
+      "interface": {
+        "props": {
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "none",
+          "degradeTo": "t:table"
+        }
+      },
+      "accessibility": {
+        "role": "figure",
+        "labelProp": "label"
+      }
+    }
+  }
+}

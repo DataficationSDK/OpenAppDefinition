@@ -13,7 +13,11 @@ export type DynamicValue = unknown;
 /** An expression, written without a leading `=`. */
 export type Expression = string;
 
-/** A path: dotted names naming a writable location, such as `state.form.amount`. */
+/**
+ * A path: dotted names naming a writable location, such as `state.form.amount`.
+ * Where the position allows it, a name may be followed by a selector
+ * `[field=expression]`, as in `state.answers[id=item.id].note`.
+ */
 export type Path = string;
 
 /** An ISO 8601 duration. */
@@ -23,13 +27,16 @@ export type IsoDuration = string;
 
 export type JsonTypeName = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
 
-/** A restricted JSON Schema object (core section 3.3). */
+/** A restricted JSON Schema object (see "Types" in core.md). `pattern` is in the restricted pattern dialect of expressions.md. */
 export interface TypeSchema {
   type?: JsonTypeName | JsonTypeName[];
   properties?: Record<string, TypeSchema>;
   required?: string[];
   additionalProperties?: boolean | TypeSchema;
   items?: TypeSchema;
+  minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
   enum?: unknown[];
   const?: unknown;
   oneOf?: TypeSchema[];
@@ -112,6 +119,8 @@ export interface Rate {
 export interface CapabilityGrant {
   capability: string;
   scopes: string[];
+  /** When present, the grant covers only these operations and events, within its scopes. */
+  operations?: string[];
   reason: string;
   where?: Expression;
   rate?: Rate;
@@ -133,6 +142,8 @@ export interface StateCommon {
   type: TypeRef;
   description?: string;
   sensitive?: boolean;
+  /** Never an agent resource and never an export. */
+  internal?: boolean;
 }
 
 export interface StoredState extends StateCommon {
@@ -154,6 +165,10 @@ export interface Refresh {
 export interface StateSource {
   call: string;
   with?: DynamicValue;
+  /** The entry is read only while this is true. */
+  when?: Expression;
+  /** How many pages to read and join, 1 to 50. Above 1 the operation declares `paging`. */
+  pages?: number;
   refresh?: Refresh;
 }
 
@@ -169,13 +184,16 @@ export interface SetStep { set: Path; to: DynamicValue }
 export interface AppendStep { append: Path; value: DynamicValue }
 export interface RemoveStep { remove: Path; where: Expression }
 export interface PatchStep { patch: Path; where?: Expression; with: DynamicValue }
-export interface CallStep { call: string; with?: DynamicValue; as?: string; onError?: Step[] }
-export interface RunStep { run: string; with?: DynamicValue; as?: string; onError?: Step[] }
-export interface CodeStep { code: string; with?: DynamicValue; as?: string; onError?: Step[] }
+export interface LetStep { let: string; to: DynamicValue }
+export interface CallStep { call: string; with?: DynamicValue; as?: string; once?: DynamicValue; onError?: Step[]; orElse?: DynamicValue }
+export interface RunStep { run: string; with?: DynamicValue; as?: string; onError?: Step[]; orElse?: DynamicValue }
+export interface CodeStep { code: string; with?: DynamicValue; as?: string; onError?: Step[]; orElse?: DynamicValue }
+/** Asks for a sourced entry to be read again; `refresh` is `state.<name>`. */
+export interface RefreshStep { refresh: Path }
 export interface SendStep { send: string; to: string; key?: DynamicValue; with?: DynamicValue }
 export interface EmitStep { emit: string; with?: DynamicValue }
 export interface IfStep { if: Expression; then: Step[]; else?: Step[] }
-export interface EachStep { each: Expression; as?: string; do: Step[] }
+export interface EachStep { each: Expression; as?: string; indexAs?: string; do: Step[] }
 export interface ReturnStep { return: DynamicValue }
 export interface FailStep { fail: string; message: DynamicValue }
 /** Only in visual event handlers. */
@@ -186,9 +204,11 @@ export type Step =
   | AppendStep
   | RemoveStep
   | PatchStep
+  | LetStep
   | CallStep
   | RunStep
   | CodeStep
+  | RefreshStep
   | SendStep
   | EmitStep
   | IfStep
@@ -202,9 +222,11 @@ export type StepKind =
   | 'append'
   | 'remove'
   | 'patch'
+  | 'let'
   | 'call'
   | 'run'
   | 'code'
+  | 'refresh'
   | 'send'
   | 'emit'
   | 'if'
@@ -218,9 +240,11 @@ export const STEP_KINDS: readonly StepKind[] = [
   'append',
   'remove',
   'patch',
+  'let',
   'call',
   'run',
   'code',
+  'refresh',
   'send',
   'emit',
   'if',
@@ -230,12 +254,19 @@ export const STEP_KINDS: readonly StepKind[] = [
   'navigate',
 ];
 
+/** A `require` entry of an action: a condition and the message given when it does not hold. */
+export interface ActionRequirement {
+  that: Expression;
+  message: DynamicValue;
+}
+
 export interface Action {
   description: string;
   input?: FieldMap;
   output?: TypeRef;
   allow?: Expression;
-  confirm?: boolean;
+  require?: ActionRequirement[];
+  confirm?: boolean | { message: DynamicValue };
   internal?: boolean;
   steps: Step[];
 }
@@ -245,7 +276,7 @@ export interface Action {
 export interface BecomesTrigger { becomes: Expression; initial?: boolean }
 export interface ChangesTrigger { changes: Path }
 export interface EventTrigger { event: string }
-export interface EveryTrigger { every: IsoDuration }
+export interface EveryTrigger { every: IsoDuration; foreground?: boolean }
 export interface LifecycleTrigger { lifecycle: 'install' | 'open' | 'close' }
 export type Trigger = BecomesTrigger | ChangesTrigger | EventTrigger | EveryTrigger | LifecycleTrigger;
 export type TriggerKind = 'becomes' | 'changes' | 'event' | 'every' | 'lifecycle';
@@ -320,6 +351,7 @@ export interface GrantAttenuation {
   rate?: Rate;
   duration?: IsoDuration;
   scopes?: string[];
+  operations?: string[];
 }
 
 export interface Part {
@@ -354,6 +386,7 @@ export interface AgentSurface {
 export interface NodeEach {
   in: Expression;
   as?: string;
+  indexAs?: string;
   key?: Expression;
 }
 
@@ -369,6 +402,7 @@ export interface ControlNode {
   slots?: Record<string, ViewNode>;
   when?: Expression;
   each?: NodeEach;
+  /** A complete node drawn instead when the host cannot provide the control. */
   fallback?: ViewNode;
 }
 
@@ -381,9 +415,17 @@ export interface PartNode {
 
 export type ViewNode = ControlNode | PartNode;
 
+/** A value that belongs to one visit of a view, read and written as `view.<name>`. */
+export interface ViewStateEntry {
+  type: TypeRef;
+  initial?: DynamicValue;
+  description?: string;
+}
+
 export interface View {
   title?: DynamicValue;
   input?: FieldMap;
+  state?: Record<string, ViewStateEntry>;
   body: ViewNode;
 }
 
@@ -393,7 +435,8 @@ export interface VisualSurface {
 }
 
 export interface VoiceIntent {
-  action: string;
+  /** The action the intent runs. Without it the intent only replies. */
+  action?: string;
   examples: string[];
   reply?: DynamicValue;
 }
@@ -401,6 +444,8 @@ export interface VoiceIntent {
 export interface VoiceSurface {
   greeting?: DynamicValue;
   intents?: Record<string, VoiceIntent>;
+  /** App event name (an `emit` name or `flow:<name>`) to the words spoken when it is raised. */
+  announce?: Record<string, DynamicValue>;
 }
 
 export interface Surfaces {
@@ -454,6 +499,7 @@ export interface Implementation {
 }
 
 export interface Requirement {
+  /** A capability contract of the same catalog, or `alias:contractName` of a catalog this catalog uses. */
   contract: string;
   scopes: string[];
 }
@@ -474,6 +520,7 @@ export interface ConformanceResult {
 export interface SurfaceSupport {
   support: 'full' | 'degraded' | 'none';
   note?: string;
+  /** A control contract of the same catalog, or `alias:contractName` of a catalog this catalog uses. */
   degradeTo?: string;
 }
 
@@ -508,6 +555,13 @@ export interface ControlInterface {
   children?: 'none' | 'one' | 'many';
 }
 
+/** How an operation pages: an input field for the cursor, and the output fields of the next cursor and of the page's items. */
+export interface Paging {
+  cursor: string;
+  next: string;
+  items: string;
+}
+
 export interface Operation {
   description: string;
   input?: FieldMap;
@@ -515,6 +569,7 @@ export interface Operation {
   scope: string;
   effect: 'read' | 'write' | 'external';
   interactive?: boolean;
+  paging?: Paging;
 }
 
 export interface CapabilityEvent {
@@ -528,7 +583,7 @@ export interface ScopeDeclaration {
   sensitivity: 'low' | 'medium' | 'high';
 }
 
-export type Trait = 'background' | 'offline' | 'multiUser' | 'egress';
+export type Trait = 'background' | 'offline' | 'multiUser' | 'egress' | 'personal';
 
 export interface CapabilityInterface {
   config?: FieldMap;
@@ -568,6 +623,8 @@ export interface Catalog {
   id: string;
   version: string;
   meta: CatalogMeta;
+  /** Other catalogs this catalog uses, by alias. */
+  uses?: { catalogs?: Record<string, VersionedReference> };
   types?: Record<string, TypeSchema>;
   contracts: Record<string, Contract>;
 }
@@ -659,6 +716,8 @@ export function isSetStep(step: unknown): step is SetStep { return stepKind(step
 export function isAppendStep(step: unknown): step is AppendStep { return stepKind(step) === 'append'; }
 export function isRemoveStep(step: unknown): step is RemoveStep { return stepKind(step) === 'remove'; }
 export function isPatchStep(step: unknown): step is PatchStep { return stepKind(step) === 'patch'; }
+export function isLetStep(step: unknown): step is LetStep { return stepKind(step) === 'let'; }
+export function isRefreshStep(step: unknown): step is RefreshStep { return stepKind(step) === 'refresh'; }
 export function isCallStep(step: unknown): step is CallStep { return stepKind(step) === 'call'; }
 export function isRunStep(step: unknown): step is RunStep { return stepKind(step) === 'run'; }
 export function isCodeStep(step: unknown): step is CodeStep { return stepKind(step) === 'code'; }

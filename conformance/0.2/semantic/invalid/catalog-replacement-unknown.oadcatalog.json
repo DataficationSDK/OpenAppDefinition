@@ -1,0 +1,27 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "deprecated.replacement names a contract that does not exist."
+  },
+  "contracts": {
+    "store": {
+      "kind": "capability",
+      "intent": "Keep items.",
+      "deprecated": {
+        "version": "1.0.0",
+        "replacement": "vault"
+      },
+      "interface": {
+        "scopes": {
+          "store.read": {
+            "description": "Read items.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

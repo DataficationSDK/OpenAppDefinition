@@ -8,7 +8,8 @@ export * from './semver.ts';
 export * from './canonical.ts';
 export * from './patch.ts';
 export * from './history.ts';
-export { digestSync, sha256, base64url } from './sha256.ts';
+export { digestSync, digestBytesSync, sha256, base64url } from './sha256.ts';
+export { signatureSidecarName, historySidecarName } from './sidecars.ts';
 export { escapePointerToken, unescapePointerToken, formatPointer, joinPointer, parsePointer, pointerWithin } from './pointer.ts';
 export { isDate, isDateTime, isDuration, isUri, parseDuration, originOf } from './formats.ts';
 export type { DurationParts } from './formats.ts';
@@ -19,6 +20,10 @@ export type { Registry, RegistryDocumentKind } from './registry.ts';
 export {
   link,
   MAX_PART_DEPTH,
+  resolveCatalogUses,
+  catalogContext,
+  catalogContract,
+  verifyDerivedFrom,
   contract,
   controlContract,
   capabilityContract,
@@ -30,7 +35,7 @@ export {
   splitContractRef,
   splitMemberRef,
 } from './link.ts';
-export type { Linked, Capability, ContractMatch, OperationMatch, CapabilityEventMatch, CatalogTypeMatch } from './link.ts';
+export type { Linked, Capability, ContractMatch, OperationMatch, CapabilityEventMatch, CatalogTypeMatch, CatalogContractMatch, DerivedFromStatus } from './link.ts';
 export {
   PRIMITIVES,
   ALLOWED_FORMATS,
@@ -40,15 +45,21 @@ export {
   catalogTypeContext,
   validateValue,
   validateValueIn,
+  validateResolved,
+  validatePartial,
+  PatternBudget,
+  MAX_VALUE_SIZE,
   toJsonSchema,
   fieldMapToJsonSchema,
   isRequiredField,
   isListType,
   typeAtPath,
+  elementTypeOf,
+  staticTypes,
 } from './types.ts';
-export type { TypeContext, ResolvedType, ParsedShorthand, PrimitiveName, Resolution, ValueIssue } from './types.ts';
-export { check, staticValue, MAX_DOCUMENT_DEPTH } from './check.ts';
-export type { CheckResult } from './check.ts';
+export type { TypeContext, CatalogLink, ResolvedType, ParsedShorthand, PrimitiveName, Resolution, ValueIssue, ValidateOptions, StaticTypes } from './types.ts';
+export { check, staticValue, writeTargetType, MAX_DOCUMENT_DEPTH } from './check.ts';
+export type { CheckResult, TargetType, TargetPlace } from './check.ts';
 export { checkCatalog, checkDesign, REQUIRED_COLOR_TOKENS, REQUIRED_SPACE_TOKENS } from './check-catalog.ts';
 export { expressionSites, walkDefinition, ROOT_NAMES, BASE_ROOTS } from './sites.ts';
-export type { ExpressionSite, SiteContext, SiteVisitor } from './sites.ts';
+export type { ExpressionSite, SiteContext, SiteVisitor, SitePosition, LocalBinding, BindingKind, ElementSource } from './sites.ts';

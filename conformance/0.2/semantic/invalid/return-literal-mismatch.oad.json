@@ -1,0 +1,28 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A literal return value does not match the action output."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "answer": {
+      "description": "Answer.",
+      "output": "number",
+      "steps": [
+        {
+          "return": "forty-two"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A view state entry has the name of an input field of the same view."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.id"
+            }
+          },
+          "input": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "id": {
+              "type": "string",
+              "initial": ""
+            }
+          }
+        }
+      }
+    }
+  }
+}

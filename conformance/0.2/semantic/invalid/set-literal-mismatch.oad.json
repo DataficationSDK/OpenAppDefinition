@@ -1,0 +1,34 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A literal value written by set does not match the type of its target."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1
+    }
+  },
+  "actions": {
+    "reset": {
+      "description": "Reset.",
+      "steps": [
+        {
+          "set": "state.goal",
+          "to": "ten"
+        }
+      ]
+    }
+  }
+}

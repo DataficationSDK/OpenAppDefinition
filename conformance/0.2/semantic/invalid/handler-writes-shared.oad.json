@@ -1,0 +1,52 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A step in a visual handler writes shared state directly."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "count": {
+      "type": "integer",
+      "initial": 0,
+      "scope": "shared"
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:button",
+            "props": {
+              "label": "Add"
+            },
+            "on": {
+              "press": [
+                {
+                  "if": "state.count < 10",
+                  "then": [
+                    {
+                      "set": "state.count",
+                      "to": "=state.count + 1"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

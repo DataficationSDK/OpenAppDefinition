@@ -1,0 +1,52 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A literal once key is empty."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    }
+  },
+  "grants": {
+    "write": {
+      "capability": "store",
+      "scopes": [
+        "store.write"
+      ],
+      "reason": "Save items."
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save.",
+      "steps": [
+        {
+          "call": "store.save",
+          "with": {
+            "item": {
+              "id": "a",
+              "name": "A"
+            }
+          },
+          "once": ""
+        }
+      ]
+    }
+  }
+}

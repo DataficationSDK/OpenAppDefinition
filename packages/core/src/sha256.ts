@@ -3,7 +3,7 @@
  * synchronous, while Web Crypto only offers an asynchronous digest, so this
  * small implementation backs `digestSync`.
  */
-import { canonicalize } from './canonical.ts';
+import { canonicalize, resourceBytes } from './canonical.ts';
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -101,4 +101,14 @@ export function base64url(bytes: Uint8Array): string {
  */
 export function digestSync(value: unknown): string {
   return `sha256-${base64url(sha256(new TextEncoder().encode(canonicalize(value))))}`;
+}
+
+/**
+ * The digest of a resource that is not JSON, computed synchronously:
+ * `sha256-` and the unpadded base64url SHA-256 of its bytes, with text
+ * digested as its UTF-8 bytes. Throws `CanonicalizationError` for text with
+ * a lone surrogate, as `digestBytes` rejects it.
+ */
+export function digestBytesSync(resource: Uint8Array | ArrayBuffer | string): string {
+  return `sha256-${base64url(sha256(resourceBytes(resource)))}`;
 }

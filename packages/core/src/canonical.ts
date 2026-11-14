@@ -152,6 +152,44 @@ export async function digest(value: unknown): Promise<string> {
   return `sha256-${await sha256Base64url(new TextEncoder().encode(text))}`;
 }
 
+/** The bytes of a resource: raw bytes, or text encoded as UTF-8. */
+export type ResourceBytes = Uint8Array | ArrayBuffer | string;
+
+/**
+ * The bytes of a resource: raw bytes as given, and text as UTF-8. Text with a
+ * lone surrogate has no UTF-8 form and is refused with
+ * `CanonicalizationError`, rather than encoded as U+FFFD, so two different
+ * texts never share a digest.
+ */
+export function resourceBytes(resource: ResourceBytes): Uint8Array {
+  if (typeof resource === 'string') {
+    if (hasLoneSurrogate(resource)) throw new CanonicalizationError('text contains a lone surrogate, so it has no UTF-8 form', '');
+    return new TextEncoder().encode(resource);
+  }
+  if (resource instanceof Uint8Array) return resource;
+  if (resource instanceof ArrayBuffer) return new Uint8Array(resource);
+  throw new TypeError('a resource is a Uint8Array, an ArrayBuffer or a string');
+}
+
+/**
+ * The digest of a resource that is not JSON, such as a code module or a
+ * control implementation module: `sha256-` and the unpadded base64url
+ * SHA-256 of its bytes. Text is digested as its UTF-8 bytes.
+ */
+export async function digestBytes(resource: ResourceBytes): Promise<string> {
+  return `sha256-${await sha256Base64url(resourceBytes(resource))}`;
+}
+
+/** True when `expected` is a well-formed digest equal to the digest of the resource's bytes. Never rejects. */
+export async function verifyDigestBytes(resource: ResourceBytes, expected: string): Promise<boolean> {
+  if (typeof expected !== 'string' || !DIGEST_RE.test(expected)) return false;
+  try {
+    return (await digestBytes(resource)) === expected;
+  } catch {
+    return false;
+  }
+}
+
 /** True when `expected` is a well-formed digest equal to the digest of `value`. Never rejects. */
 export async function verifyDigest(value: unknown, expected: string): Promise<boolean> {
   if (typeof expected !== 'string' || !DIGEST_RE.test(expected)) return false;

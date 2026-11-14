@@ -1,0 +1,40 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An each step names its position, and its body still reads index."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "total": {
+      "type": "number",
+      "initial": 0
+    }
+  },
+  "actions": {
+    "count": {
+      "description": "Count.",
+      "steps": [
+        {
+          "each": "[1, 2]",
+          "indexAs": "position",
+          "do": [
+            {
+              "set": "state.total",
+              "to": "=state.total + index"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

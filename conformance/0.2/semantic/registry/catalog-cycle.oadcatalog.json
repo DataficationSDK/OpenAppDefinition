@@ -1,0 +1,31 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog-cycle-b",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Catalog cycle",
+    "description": "Uses the catalog of the catalog-cycle fixture, which uses this one back. It is not in the registry, so on its own this catalog reports that catalog as not found."
+  },
+  "uses": {
+    "catalogs": {
+      "a": {
+        "id": "com.example.semantic-catalog-cycle-a",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "ping": {
+      "kind": "capability",
+      "intent": "Nothing.",
+      "interface": {
+        "scopes": {
+          "ping.use": {
+            "description": "Nothing.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    }
+  }
+}

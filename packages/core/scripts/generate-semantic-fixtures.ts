@@ -64,6 +64,7 @@ function testCatalog(): Doc {
     meta: { name: 'Semantic test catalog', description: 'A small catalog of controls and capabilities used by the semantic conformance fixtures.' },
     types: {
       Item: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } }, additionalProperties: false },
+      ItemPage: { type: 'object', required: ['items', 'next'], properties: { items: { type: 'array', items: { $ref: '#/types/Item' } }, next: { type: ['string', 'null'] } } },
       Size: { type: 'string', enum: ['small', 'large'] },
     },
     contracts: {
@@ -124,6 +125,13 @@ function testCatalog(): Doc {
         surfaces: { visual: { support: 'full' }, voice: { support: 'degraded', note: 'Reads the text alternative.', degradeTo: 'label' } },
         accessibility: { role: 'img', labelProp: 'alt' },
       },
+      ticker: {
+        kind: 'control',
+        intent: 'Show headlines that scroll past, read out as a live feed.',
+        interface: { props: { label: { type: 'string', description: 'Accessible name.' } } },
+        surfaces: { visual: { support: 'full' }, voice: { support: 'none', degradeTo: 'feed' } },
+        accessibility: { role: 'marquee', labelProp: 'label' },
+      },
       repeat: {
         kind: 'control',
         intent: 'Show one row per item.',
@@ -155,6 +163,14 @@ function testCatalog(): Doc {
           },
           operations: {
             list: { description: 'List items.', input: { max: { type: 'integer', required: false } }, output: 'Item[]', scope: 'store.read', effect: 'read' },
+            page: {
+              description: 'List items one page at a time.',
+              input: { cursor: { type: 'string?', required: false }, max: { type: 'integer', required: false } },
+              output: 'ItemPage',
+              scope: 'store.read',
+              effect: 'read',
+              paging: { cursor: 'cursor', next: 'next', items: 'items' },
+            },
             pick: { description: 'Ask the person to pick an item.', output: 'Item?', scope: 'store.read', effect: 'read', interactive: true },
             save: { description: 'Save an item.', input: { item: { type: 'Item' } }, output: 'Item', scope: 'store.write', effect: 'write' },
           },
@@ -174,8 +190,14 @@ function testCatalog(): Doc {
         intent: 'Fetch from one network origin.',
         interface: {
           config: { origin: { type: 'string', description: 'The origin, such as https://example.com.' } },
-          operations: { get: { description: 'Fetch a path.', input: { path: { type: 'string' } }, output: 'any', scope: 'web.read', effect: 'read' } },
-          scopes: { 'web.read': { description: 'Fetch from this origin.', sensitivity: 'medium' } },
+          operations: {
+            get: { description: 'Fetch a path.', input: { path: { type: 'string' } }, output: 'any', scope: 'web.read', effect: 'read' },
+            post: { description: 'Send to a path.', input: { path: { type: 'string' }, body: { type: 'any' } }, scope: 'web.send', effect: 'external' },
+          },
+          scopes: {
+            'web.read': { description: 'Fetch from this origin.', sensitivity: 'medium' },
+            'web.send': { description: 'Send to this origin.', sensitivity: 'medium' },
+          },
           traits: ['egress'],
         },
       },
@@ -188,6 +210,15 @@ function testCatalog(): Doc {
           traits: ['background'],
         },
       },
+      vault: {
+        kind: 'capability',
+        intent: 'Read a secret the person keeps.',
+        interface: {
+          operations: { read: { description: 'Read the secret.', output: 'string', scope: 'vault.read', effect: 'read' } },
+          scopes: { 'vault.read': { description: 'Read your secret.', sensitivity: 'high' } },
+          traits: ['personal'],
+        },
+      },
       alerts: {
         kind: 'capability',
         intent: 'Tell the person something.',
@@ -195,6 +226,51 @@ function testCatalog(): Doc {
           operations: { send: { description: 'Send an alert.', input: { text: { type: 'string' } }, scope: 'alerts.send', effect: 'external' } },
           scopes: { 'alerts.send': { description: 'Send you alerts.', sensitivity: 'low' } },
           traits: [],
+        },
+      },
+    },
+  };
+}
+
+const EXTRA_ID = 'com.example.semantic-extra';
+const CYCLE_A_ID = 'com.example.semantic-catalog-cycle-a';
+const CYCLE_B_ID = 'com.example.semantic-catalog-cycle-b';
+
+/** A catalog that uses the test catalog: alias types, a requirement and a degradation through the alias. */
+function extraCatalog(): Doc {
+  return {
+    oadCatalog: '0.2',
+    id: EXTRA_ID,
+    version: '1.0.0',
+    meta: { name: 'Semantic extra catalog', description: 'Uses the semantic test catalog as t, for references through uses.catalogs.' },
+    uses: { catalogs: { t: { id: CATALOG_ID, version: '^1.0.0' } } },
+    types: {
+      Shelf: { type: 'object', required: ['items'], properties: { items: { type: 'array', items: { $ref: 't:Item' } }, size: { $ref: 't:Size' } } },
+    },
+    contracts: {
+      badge: {
+        kind: 'control',
+        intent: 'Show a headline from the network.',
+        interface: { props: { label: { type: 'string', description: 'Accessible name.' }, item: { type: 't:Item', description: 'The item shown.', required: false } } },
+        surfaces: { visual: { support: 'full' }, voice: { support: 'degraded', note: 'Reads the label.', degradeTo: 't:label' } },
+        accessibility: { role: 'status', labelProp: 'label' },
+        requires: [{ contract: 't:web', scopes: ['web.read'] }],
+      },
+      shelves: {
+        kind: 'capability',
+        intent: 'List the shelves of a store, a page at a time.',
+        interface: {
+          operations: {
+            list: {
+              description: 'List shelves.',
+              input: { after: { type: 'string', required: false } },
+              output: { type: 'object', properties: { shelves: { type: 'array', items: { $ref: '#/types/Shelf' } }, more: { type: ['string', 'null'] } } },
+              scope: 'shelves.read',
+              effect: 'read',
+              paging: { cursor: 'after', next: 'more', items: 'shelves' },
+            },
+          },
+          scopes: { 'shelves.read': { description: 'Read the shelves.', sensitivity: 'low' } },
         },
       },
     },
@@ -243,6 +319,15 @@ function registry(): Record<string, Doc> {
       exports: { inputs: { goal: 'state.goal' }, state: ['saved', 'remaining'], actions: ['logDeposit'], events: ['goalReached'], views: ['summary'] },
       surfaces: { visual: { start: 'summary', views: { summary: { body: { control: 't:label', props: { text: '=`Saved ${state.saved}`' } } } } } },
     }),
+    'extra.oadcatalog.json': extraCatalog(),
+    'catalog-cycle.oadcatalog.json': {
+      oadCatalog: '0.2',
+      id: CYCLE_B_ID,
+      version: '1.0.0',
+      meta: { name: 'Catalog cycle', description: 'Uses the catalog of the catalog-cycle fixture, which uses this one back. It is not in the registry, so on its own this catalog reports that catalog as not found.' },
+      uses: { catalogs: { a: { id: CYCLE_A_ID, version: '^1.0.0' } } },
+      contracts: { ping: { kind: 'capability', intent: 'Nothing.', interface: { scopes: { 'ping.use': { description: 'Nothing.', sensitivity: 'low' } } } } },
+    },
     'broken-part.oad.json': definition('com.example.semantic-broken', 'An included definition that is not itself conforming: it reads a state entry that does not exist.', {
       state: { total: { type: 'number', derive: 'state.missing + 1' } },
     }),
@@ -272,7 +357,220 @@ function valid(): Record<string, Doc> {
       state: { picture: { type: 'string', description: 'Reference to a picture the user chose.' } },
       surfaces: view({ control: 't:picture', props: { source: '=state.picture', alt: 'Chosen picture' } }),
     }),
+    // A required config field may be left out: the host supplies it when it binds the capability.
+    'config-left-to-host.oad.json': definition('com.example.semantic-config-host', 'Leaves the required collection of a capability for the host to supply.', {
+      capabilities: { store: { contract: 't:store', description: 'Your items, in a collection your host names.' } },
+      grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read your items.' } },
+      state: { items: { type: 't:Item[]', source: { call: 'store.list' } } },
+    }),
+    'steps-and-scope.oad.json': stepsAndScope(),
+    'views-and-voice.oad.json': viewsAndVoice(),
+    'grants-and-parts.oad.json': grantsAndParts(),
   };
+}
+
+function stepsAndScope(): Doc {
+  return definition('com.example.semantic-steps', 'Binds local names with let, as and indexAs, supplies fallbacks with orElse, takes an effect once, asks for a source to be read again, writes through selectors, and asks in advance with can and canSend.', {
+    types: {
+      Line: {
+        type: 'object',
+        required: ['id', 'qty', 'status'],
+        properties: { id: { type: 'string' }, qty: { type: 'integer', minimum: 0 }, status: { type: 'string' }, note: { type: 'string' } },
+      },
+    },
+    capabilities: { store, alerts },
+    grants: {
+      read: { capability: 'store', scopes: ['store.read'], operations: ['page'], reason: 'Read your items a page at a time.' },
+      save: { capability: 'store', scopes: ['store.write'], operations: ['save'], reason: 'Save your items.' },
+      tell: { capability: 'alerts', scopes: ['alerts.send'], reason: 'Tell you about orders.' },
+    },
+    state: {
+      lines: { type: 'Line[]', initial: [{ id: 'a', qty: 1, status: 'open' }], description: 'Order lines.' },
+      page: { type: 't:ItemPage', source: { call: 'store.page', with: { max: 50 }, when: 'size(state.lines) > 0', pages: 5 } },
+      last: { type: 'string?', initial: null },
+      tags: { type: { type: 'array', items: { type: 'string', pattern: '^[a-z]+$' }, minItems: 1, maxItems: 5, uniqueItems: true }, initial: ['red', 'blue'] },
+    },
+    actions: {
+      addLine: {
+        description: 'Add a line.',
+        input: { qty: { type: 'integer' } },
+        require: [{ that: 'input.qty > 0', message: '=`Ask for at least one, not ${input.qty}.`' }],
+        steps: [
+          { let: 'id', to: '=uuid()' },
+          { append: 'state.lines', value: { id: '=id', qty: '=input.qty', status: 'open' } },
+          { set: 'state.lines[id=id].note', to: 'New' },
+          { call: 'store.save', with: { item: { id: '=id', name: 'Line' } }, once: '=`line:${id}`', as: 'saved', orElse: null },
+          { set: 'state.last', to: '=saved == null ? null : saved.id' },
+          { refresh: 'state.page' },
+        ],
+      },
+      confirmAll: {
+        description: 'Confirm every open line.',
+        confirm: { message: '=`Confirm ${size(state.lines)} lines?`' },
+        steps: [
+          {
+            each: 'state.lines',
+            as: 'line',
+            indexAs: 'position',
+            do: [
+              { patch: 'state.lines[id=line.id]', with: { note: '=`Line ${position + 1}`' } },
+              { send: 'confirm', to: 'lines', key: '=line.id' },
+            ],
+          },
+          { run: 'notify', with: { text: 'Confirmed' }, onError: [{ set: 'state.last', to: '=error.code' }] },
+        ],
+      },
+      notify: { description: 'Tell the person.', internal: true, input: { text: { type: 'string' } }, steps: [{ call: 'alerts.send', with: { text: '=input.text' } }] },
+      clear: {
+        description: 'Remove lines that are done and mark empty ones.',
+        steps: [
+          { remove: 'state.lines', where: "item.status == 'done'" },
+          { patch: 'state.lines', where: 'item.qty == 0', with: { note: '=`Empty line ${index}`' } },
+        ],
+      },
+    },
+    flows: {
+      lines: {
+        description: 'Each line is confirmed once.',
+        over: { collection: 'state.lines', key: 'id', field: 'status' },
+        initial: 'open',
+        states: {
+          open: { on: { confirm: { to: 'confirmed', do: [{ patch: 'item', with: { note: '=`Confirmed at ${index}`' } }] } } },
+          confirmed: { final: true },
+        },
+      },
+    },
+    rules: {
+      remind: {
+        description: 'Clear the last note every hour while the app is open, when a line can still be added.',
+        when: { every: 'PT1H', foreground: true },
+        if: "can('addLine', { qty: 1 }) && (state.last == null || canSend('lines', 'confirm', state.last))",
+        do: [{ set: 'state.last', to: null }],
+      },
+    },
+  });
+}
+
+function viewsAndVoice(): Doc {
+  return definition('com.example.semantic-views', 'A view with its own state, bindings to view state and to one element of a list, handlers that bind local names and ask for a source to be read again, a fallback that is a complete node, and a voice surface that replies with output and announces events.', {
+    types: { Answer: { type: 'object', required: ['id', 'note'], properties: { id: { type: 'string' }, note: { type: 'string' } } } },
+    capabilities: { store, vault: { contract: 't:vault', description: 'The secret you keep.' } },
+    grants: {
+      read: { capability: 'store', scopes: ['store.read'], reason: 'Read your items.' },
+      secret: { capability: 'vault', scopes: ['vault.read'], reason: 'Show your secret picture.' },
+    },
+    state: {
+      items: { type: 't:Item[]', source: { call: 'store.list' } },
+      secret: { type: 'string', sensitive: true, source: { call: 'vault.read' } },
+      answers: { type: 'Answer[]', initial: [{ id: 'q1', note: '' }] },
+      saved: { type: 'integer', initial: 0, scope: 'shared' },
+      helper: { type: 'integer', initial: 0, internal: true },
+    },
+    actions: {
+      save: {
+        description: 'Save a title.',
+        input: { title: { type: 'string' } },
+        output: 'integer',
+        steps: [{ set: 'state.saved', to: '=state.saved + 1' }, { emit: 'saved', with: { title: '=input.title' } }, { return: '=state.saved' }],
+      },
+      finish: { description: 'Finish the survey.', steps: [{ send: 'finish', to: 'survey' }] },
+    },
+    flows: { survey: { description: 'The survey runs until it is finished.', initial: 'open', states: { open: { on: { finish: { to: 'done' } } }, done: { final: true } } } },
+    surfaces: {
+      agent: { resources: { exclude: ['helper'] } },
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: '=`${state.saved} saved`',
+            input: { start: { type: 'string', required: false } },
+            state: { draft: { type: 'string', initial: "=default(view.start, '')" }, count: { type: 'integer', initial: 0 } },
+            body: {
+              control: 't:box',
+              children: [
+                { control: 't:field', props: { label: 'Title' }, bind: { value: 'view.draft' } },
+                { control: 't:field', each: { in: 'state.answers', as: 'answer', indexAs: 'position', key: 'answer.id' }, props: { label: '=`Answer ${position + 1}`' }, bind: { value: 'state.answers[id=answer.id].note' } },
+                {
+                  control: 't:button',
+                  props: { label: 'Save', disabled: "=!can('save', { title: view.draft }) || !grants.read.held || !canSend('survey', 'finish')" },
+                  on: {
+                    press: [
+                      { let: 'title', to: '=view.draft' },
+                      { set: 'view.count', to: '=view.count + 1' },
+                      { run: 'save', with: { title: '=title' }, as: 'n', orElse: 0 },
+                      { refresh: 'state.items' },
+                      { if: 'n > 10', then: [{ run: 'finish' }, { navigate: 'home', with: { start: '=title' } }] },
+                    ],
+                  },
+                },
+                { control: 't:picture', props: { source: '=state.secret', alt: 'Your secret picture' }, fallback: { control: 't:label', props: { text: '=`${size(default(state.items, []))} items`' } } },
+              ],
+            },
+          },
+        },
+      },
+      voice: {
+        greeting: '=`${state.saved} saved so far.`',
+        intents: {
+          save: { action: 'save', examples: ['save {title}'], reply: '=`Saved ${input.title}, ${output} in all.`' },
+          count: { examples: ['how many have I saved'], reply: '=`${state.saved} so far.`' },
+        },
+        announce: { saved: '=`Saved ${event.title}.`', 'flow:survey': '=`The survey is ${event.to}.`' },
+      },
+    },
+  });
+}
+
+function grantsAndParts(): Doc {
+  return definition('com.example.semantic-grants', 'Grant requests narrowed to operations, a part request narrowed by the parent, an agent surface that names what the part exports, egress through a request that names a read, and contracts used through a degradation and through a catalog that uses another.', {
+    uses: { catalogs: { ...CATALOG, x: { id: EXTRA_ID, version: '^1.0.0' } }, definitions: PART_USE },
+    capabilities: {
+      alerts,
+      images: { contract: 't:web', description: 'Gallery images and news.', config: { origin: 'https://images.example.com' } },
+      shelves: { contract: 'x:shelves', description: 'The shelves of the store.' },
+    },
+    grants: {
+      gallery: { capability: 'images', scopes: ['web.read', 'web.send'], operations: ['get'], reason: 'Show gallery images.' },
+      news: { capability: 'images', scopes: ['web.read'], reason: 'Show the news feed.' },
+      shelves: { capability: 'shelves', scopes: ['shelves.read'], reason: 'Show the shelves.' },
+    },
+    state: {
+      goal: { type: 'number', initial: 100 },
+      shelves: { type: 'any', source: { call: 'shelves.list', pages: 3 } },
+    },
+    actions: { deposit: { description: 'Save money in the budget part.', input: { amount: { type: 'number' } }, steps: [{ run: 'budget.logDeposit', with: { amount: '=input.amount' } }] } },
+    parts: {
+      budget: {
+        definition: 'budgetApp',
+        with: { goal: '=state.goal' },
+        capabilities: { alerts: 'alerts' },
+        grants: { sendAlerts: { operations: ['send'], where: 'size(input.text) < 100' } },
+      },
+    },
+    surfaces: {
+      agent: {
+        tools: { include: ['deposit', 'budget.logDeposit'] },
+        resources: { include: ['goal', 'budget.saved'] },
+        events: { include: ['budget.goalReached'] },
+      },
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            body: {
+              control: 't:box',
+              children: [
+                { control: 't:picture', props: { source: 'https://images.example.com/hero.png', alt: 'Hero image' } },
+                { control: 't:ticker', props: { label: 'Headlines' } },
+                { control: 'x:badge', props: { label: 'Today' } },
+                { part: 'budget', view: 'summary' },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
 }
 
 function kitchenSink(): Doc {
@@ -680,8 +978,19 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
       add: { description: 'Add.', input: { amount: { type: 'number' } }, steps: [{ set: 'state.total', to: '=state.total + input.amount' }] },
     },
   }));
-  bad('config-missing.oad.json', 'field.missing', '/capabilities/store', fixture('Capability config omits a required config field.', {
-    capabilities: { store: { contract: 't:store', description: 'Your items.' } },
+  bad('config-unknown.oad.json', 'field.unknown', '/capabilities/store/config/colour', fixture('Capability config names a field the contract does not declare.', {
+    capabilities: { store: { contract: 't:store', description: 'Your items.', config: { collection: 'items', colour: 'red' } } },
+  }));
+  bad('navigate-missing-input.oad.json', 'field.missing', '/surfaces/visual/views/home/body/on/press/with', fixture('navigate leaves out a required input of the view it opens.', {
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: { body: { control: 't:button', props: { label: 'Open' }, on: { press: { navigate: 'detail', with: { tab: 'notes' } } } } },
+          detail: { input: { id: { type: 'string' }, tab: { type: 'string', required: false } }, body: { control: 't:label', props: { text: '=view.id' } } },
+        },
+      },
+    },
   }));
 
   // Contracts, capabilities and grants
@@ -912,6 +1221,339 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
     surfaces: { voice: { intents: { add: { action: 'add', examples: ['add {amount}', 'add {amount} {currency}'] } } } },
   }));
 
+
+  // Version 0.2: documents and names
+  bad('document-version.oad.json', 'document.version', '/oad', { ...fixture('A definition written for OAD 0.1, which this version does not read.'), oad: '0.1' });
+  bad('view-state-input-collision.oad.json', 'name.collision', '/surfaces/visual/views/home/state/id', fixture('A view state entry has the name of an input field of the same view.', {
+    surfaces: view({ control: 't:label', props: { text: '=view.id' } }, { input: { id: { type: 'string' } }, state: { id: { type: 'string', initial: '' } } }),
+  }));
+  bad('each-index-collision.oad.json', 'name.collision', '/actions/count/steps/0/indexAs', fixture('An each step names its element and its position alike.', {
+    state: { total: { type: 'number', initial: 0 } },
+    actions: { count: { description: 'Count.', steps: [{ each: '[1, 2]', as: 'n', indexAs: 'n', do: [{ set: 'state.total', to: '=state.total + n' }] }] } },
+  }));
+
+  // Version 0.2: uses and parts
+  bad('agent-include-unknown-part.oad.json', 'part.unknown', '/surfaces/agent/tools/include/0', fixture('An agent tool list names an action of a part that is not declared.', {
+    surfaces: { agent: { tools: { include: ['ghost.logDeposit'] } } },
+  }));
+  bad('can-part-not-exported.oad.json', 'part.notExported', '/surfaces/voice/greeting', fixture('can asks about a part action the part does not export.', withPart({
+    surfaces: { voice: { greeting: "=can('budget.reset') ? 'You can start over.' : 'Welcome back.'" } },
+  })));
+  bad('agent-resource-part-not-exported.oad.json', 'part.notExported', '/surfaces/agent/resources/include/0', fixture('An agent resource list names part state the part does not export.', withPart({
+    surfaces: { agent: { resources: { include: ['budget.goal'] } } },
+  })));
+  bad('part-grant-widens-operations.oad.json', 'part.grantWidens', '/parts/budget/grants/sendAlerts/operations/0', fixture('A part grant adjustment names an operation the part request does not cover.', {
+    uses: { definitions: PART_USE },
+    parts: { budget: { definition: 'budgetApp', grants: { sendAlerts: { operations: ['broadcast'] } } } },
+  }));
+  bad('part-grant-operations-on-code.oad.json', 'part.grantWidens', '/parts/budget/grants/scoring/operations', fixture('A part grant adjustment narrows a code request to operations.', {
+    uses: { definitions: PART_USE },
+    parts: { budget: { definition: 'budgetApp', grants: { scoring: { operations: ['score'] } } } },
+  }));
+
+  // Version 0.2: types and values
+  bad('type-pattern-outside-dialect.oad.json', 'type.invalid', '/types/Code/pattern', fixture('A type pattern uses lookahead, which the pattern dialect does not have.', {
+    types: { Code: { type: 'string', pattern: '^(?=[A-Z])[A-Z0-9]+$' } },
+    state: { code: { type: 'Code?' } },
+  }));
+  bad('type-min-items-above-max.oad.json', 'type.invalid', '/types/Tags/minItems', fixture('A list type needs more items than it allows.', {
+    types: { Tags: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 1 } },
+    state: { tags: { type: 'Tags?' } },
+  }));
+  bad('initial-min-items.oad.json', 'value.typeMismatch', '/state/tags/initial', fixture('A literal initial list has fewer items than its type needs.', {
+    state: { tags: { type: { type: 'array', items: { type: 'string' }, minItems: 2 }, initial: ['one'] } },
+  }));
+  bad('initial-unique-items.oad.json', 'value.typeMismatch', '/state/tags/initial/2', fixture('A literal initial list repeats an item its type says must be unique.', {
+    state: { tags: { type: { type: 'array', items: { type: 'string' }, uniqueItems: true }, initial: ['red', 'blue', 'red'] } },
+  }));
+  bad('initial-pattern-mismatch.oad.json', 'value.typeMismatch', '/state/code/initial', fixture('A literal initial value does not match the pattern of its type.', {
+    types: { Code: { type: 'string', pattern: '^[A-Z]{3}$' } },
+    state: { code: { type: 'Code', initial: 'abc' } },
+  }));
+  bad('view-state-initial-mismatch.oad.json', 'value.typeMismatch', '/surfaces/visual/views/home/state/count/initial', fixture('A literal view state initial value does not match its type.', {
+    surfaces: view({ control: 't:label', props: { text: '=`${view.count}`' } }, { state: { count: { type: 'integer', initial: 'none' } } }),
+  }));
+  bad('set-literal-mismatch.oad.json', 'value.typeMismatch', '/actions/reset/steps/0/to', fixture('A literal value written by set does not match the type of its target.', {
+    state: { goal: { type: 'number', initial: 1 } },
+    actions: { reset: { description: 'Reset.', steps: [{ set: 'state.goal', to: 'ten' }] } },
+  }));
+  bad('set-selector-literal-mismatch.oad.json', 'value.typeMismatch', '/actions/reset/steps/0/to', fixture('A literal value written through a selector does not match the type of the field it reaches.', {
+    types: { Line: { type: 'object', properties: { id: { type: 'string' }, qty: { type: 'integer' } } } },
+    state: { lines: { type: 'Line[]', initial: [] } },
+    actions: { reset: { description: 'Reset.', input: { id: { type: 'string' } }, steps: [{ set: 'state.lines[id=input.id].qty', to: 'many' }] } },
+  }));
+  bad('append-literal-mismatch.oad.json', 'value.typeMismatch', '/actions/tag/steps/0/value', fixture('A literal value appended to a list does not match its element type.', {
+    state: { tags: { type: 'string[]', initial: [] } },
+    actions: { tag: { description: 'Tag.', steps: [{ append: 'state.tags', value: 5 }] } },
+  }));
+  bad('patch-literal-mismatch.oad.json', 'value.typeMismatch', '/actions/fix/steps/0/with/amount', fixture('A literal patch member does not match the type of that member of the elements.', {
+    types: { Request: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, amount: { type: 'number' } } } },
+    state: { requests: { type: 'Request[]', initial: [] } },
+    actions: { fix: { description: 'Fix.', steps: [{ patch: 'state.requests', where: 'item.amount < 0', with: { amount: 'zero' } }] } },
+  }));
+  bad('return-literal-mismatch.oad.json', 'value.typeMismatch', '/actions/answer/steps/0/return', fixture('A literal return value does not match the action output.', {
+    actions: { answer: { description: 'Answer.', output: 'number', steps: [{ return: 'forty-two' }] } },
+  }));
+  bad('once-literal-mismatch.oad.json', 'value.typeMismatch', '/actions/save/steps/0/once', fixture('A literal once key is empty.', {
+    capabilities: { store },
+    grants: { write: { capability: 'store', scopes: ['store.write'], reason: 'Save items.' } },
+    actions: { save: { description: 'Save.', steps: [{ call: 'store.save', with: { item: { id: 'a', name: 'A' } }, once: '' }] } },
+  }));
+  bad('part-with-literal-mismatch.oad.json', 'value.typeMismatch', '/parts/budget/with/goal', fixture('A literal value driven into a part input does not match the type of the state it drives.', {
+    uses: { definitions: PART_USE },
+    parts: { budget: { definition: 'budgetApp', with: { goal: 'a lot' } } },
+  }));
+
+  // Version 0.2: expressions and paths
+  const lines = { types: { Line: { type: 'object', properties: { id: { type: 'string' }, qty: { type: 'integer' } } } }, state: { lines: { type: 'Line[]', initial: [] } } };
+  bad('selector-syntax.oad.json', 'expression.syntax', '/actions/set/steps/0/set', fixture('A selector in a write target is not closed.', {
+    ...lines,
+    actions: { set: { description: 'Set.', input: { id: { type: 'string' } }, steps: [{ set: 'state.lines[id=input.id.qty', to: 1 }] } },
+  }));
+  bad('selector-expression-syntax.oad.json', 'expression.syntax', '/actions/set/steps/0/set', fixture('The expression in a selector does not parse.', {
+    ...lines,
+    actions: { set: { description: 'Set.', input: { id: { type: 'string' } }, steps: [{ set: 'state.lines[id=input.].qty', to: 1 }] } },
+  }));
+  bad('selector-without-value.oad.json', 'expression.syntax', '/actions/set/steps/0/set', fixture('A selector names a field but no value to compare it with.', {
+    ...lines,
+    actions: { set: { description: 'Set.', steps: [{ set: 'state.lines[id].qty', to: 1 }] } },
+  }));
+  bad('effect-in-selector.oad.json', 'expression.effectNotAllowed', '/actions/set/steps/0/set', fixture('A selector calls uuid(), which is not a step expression.', {
+    ...lines,
+    actions: { set: { description: 'Set.', steps: [{ set: 'state.lines[id=uuid()].qty', to: 1 }] } },
+  }));
+  bad('can-in-derive.oad.json', 'expression.effectNotAllowed', '/state/allowed/derive', fixture('A derived value asks can, which derive may not.', {
+    state: { allowed: { type: 'boolean', derive: "can('reset')" } },
+    actions: { reset: { description: 'Reset.', steps: [] } },
+  }));
+  bad('can-in-require.oad.json', 'expression.effectNotAllowed', '/actions/reset/require/0/that', fixture('A requirement asks can, so a question could ask itself.', {
+    actions: { reset: { description: 'Reset.', require: [{ that: "can('other')", message: 'Not now.' }], steps: [] }, other: { description: 'Other.', steps: [] } },
+  }));
+  bad('cansend-in-transition-allow.oad.json', 'expression.effectNotAllowed', '/flows/checkout/states/shopping/on/pay/allow', fixture('A transition guard asks canSend.', {
+    flows: { checkout: { description: 'A checkout.', initial: 'shopping', states: { shopping: { on: { pay: { to: 'paid', allow: "canSend('checkout', 'pay')" } } }, paid: { final: true } } } },
+  }));
+  bad('let-reads-itself.oad.json', 'expression.unknownRoot', '/actions/go/steps/0/to', fixture('A let step reads the name it is binding.', {
+    actions: { go: { description: 'Go.', steps: [{ let: 'total', to: '=total + 1' }] } },
+  }));
+  bad('or-else-reads-own-as.oad.json', 'expression.unknownRoot', '/actions/go/steps/0/orElse', fixture('The orElse of a step reads the name that step binds.', {
+    actions: {
+      go: { description: 'Go.', steps: [{ run: 'answer', as: 'result', orElse: '=result' }] },
+      answer: { description: 'Answer.', output: 'number', steps: [{ return: 42 }] },
+    },
+  }));
+  bad('patch-with-item-without-where.oad.json', 'expression.unknownRoot', '/actions/rename/steps/0/with/name', fixture('The with of a patch without where reads item, which only a where binds.', {
+    types: { Profile: { type: 'object', properties: { name: { type: 'string' } } } },
+    state: { profile: { type: 'Profile', initial: {} } },
+    actions: { rename: { description: 'Rename.', steps: [{ patch: 'state.profile', with: { name: '=item.name' } }] } },
+  }));
+  bad('index-with-index-as.oad.json', 'expression.unknownRoot', '/actions/count/steps/0/do/0/to', fixture('An each step names its position, and its body still reads index.', {
+    state: { total: { type: 'number', initial: 0 } },
+    actions: { count: { description: 'Count.', steps: [{ each: '[1, 2]', indexAs: 'position', do: [{ set: 'state.total', to: '=state.total + index' }] }] } },
+  }));
+  bad('output-in-greeting.oad.json', 'expression.unknownRoot', '/surfaces/voice/greeting', fixture('A voice greeting reads output, which only a reply sees.', {
+    surfaces: { voice: { greeting: '=`Last time: ${output}`' } },
+  }));
+  bad('unknown-view-state.oad.json', 'reference.unknownViewInput', '/surfaces/visual/views/home/body/props/text', fixture('view names neither an input field nor a state entry of the view.', {
+    surfaces: view({ control: 't:label', props: { text: '=view.drafts' } }, { state: { draft: { type: 'string', initial: '' } } }),
+  }));
+  bad('view-state-initial-reads-state.oad.json', 'reference.unknownViewInput', '/surfaces/visual/views/home/state/copy/initial', fixture('A view state initial value reads another view state entry; it sees only the view inputs.', {
+    surfaces: view({ control: 't:label', props: { text: '=view.copy' } }, { state: { draft: { type: 'string', initial: '' }, copy: { type: 'string', initial: '=view.draft' } } }),
+  }));
+  bad('reply-unknown-input.oad.json', 'reference.unknownInput', '/surfaces/voice/intents/add/reply', fixture('A voice reply reads an input field the action does not declare.', {
+    state: { total: { type: 'number', initial: 0 } },
+    actions: { add: { description: 'Add.', input: { amount: { type: 'number' } }, steps: [{ set: 'state.total', to: '=state.total + input.amount' }] } },
+    surfaces: { voice: { intents: { add: { action: 'add', examples: ['add {amount}'], reply: '=`Added ${input.amont}`' } } } },
+  }));
+  bad('reply-input-without-action.oad.json', 'reference.unknownInput', '/surfaces/voice/intents/total/reply', fixture('A reply of an intent without an action reads input, which is then empty.', {
+    state: { total: { type: 'number', initial: 0 } },
+    surfaces: { voice: { intents: { total: { examples: ['what is the total'], reply: '=`${input.amount} of ${state.total}`' } } } },
+  }));
+  bad('grant-where-unknown-input.oad.json', 'reference.unknownInput', '/grants/write/where', fixture('A grant condition reads a field of an operation its operations list leaves out.', {
+    capabilities: { store },
+    grants: { write: { capability: 'store', scopes: ['store.read', 'store.write'], operations: ['save'], where: 'input.max <= 10', reason: 'Save items.' } },
+  }));
+  bad('refresh-unknown-entry.oad.json', 'reference.unknownState', '/actions/reload/steps/0/refresh', fixture('A refresh step names a state entry that does not exist.', {
+    actions: { reload: { description: 'Reload.', steps: [{ refresh: 'state.items' }] } },
+  }));
+
+  // Version 0.2: state, writes and actions
+  bad('source-not-paged.oad.json', 'state.sourceNotPaged', '/state/items/source/pages', fixture('A source reads several pages of an operation that does not page.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read items.' } },
+    state: { items: { type: 't:Item[]', source: { call: 'store.list', pages: 3 } } },
+  }));
+  bad('refresh-not-sourced.oad.json', 'state.notSourced', '/actions/reload/steps/0/refresh', fixture('A refresh step names a stored entry.', {
+    state: { goal: { type: 'number', initial: 1 } },
+    actions: { reload: { description: 'Reload.', steps: [{ refresh: 'state.goal' }] } },
+  }));
+  bad('refresh-below-entry.oad.json', 'state.notSourced', '/actions/reload/steps/0/refresh', fixture('A refresh step names a field inside a sourced entry.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read items.' } },
+    state: { page: { type: 't:ItemPage', source: { call: 'store.page' } } },
+    actions: { reload: { description: 'Reload.', steps: [{ refresh: 'state.page.items' }] } },
+  }));
+  bad('internal-state-exported.oad.json', 'state.internal', '/exports/state/0', fixture('An internal state entry is exported.', {
+    state: { scratch: { type: 'number', initial: 0, internal: true } },
+    exports: { state: ['scratch'] },
+  }));
+  bad('internal-state-resource.oad.json', 'state.internal', '/surfaces/agent/resources/include/0', fixture('An internal state entry is named as an agent resource.', {
+    state: { scratch: { type: 'number', initial: 0, internal: true } },
+    surfaces: { agent: { resources: { include: ['scratch'] } } },
+  }));
+  bad('sensitivity-unstated.oad.json', 'state.sensitivityUnstated', '/state/secret', fixture('A sourced entry reads a high-sensitivity scope without saying whether it is sensitive.', {
+    capabilities: { vault: { contract: 't:vault', description: 'Your secret.' } },
+    grants: { read: { capability: 'vault', scopes: ['vault.read'], reason: 'Read your secret.' } },
+    state: { secret: { type: 'string', source: { call: 'vault.read' } } },
+  }));
+  bad('write-view-input.oad.json', 'write.invalidTarget', '/surfaces/visual/views/home/body/on/press/set', fixture('A handler writes a view input field, which is read-only.', {
+    surfaces: view({ control: 't:button', props: { label: '=view.id' }, on: { press: { set: 'view.id', to: 'x' } } }, { input: { id: { type: 'string' } } }),
+  }));
+  bad('write-view-in-action.oad.json', 'write.invalidTarget', '/actions/save/steps/0/set', fixture('An action writes view state, which only the view handlers and bindings may.', {
+    actions: { save: { description: 'Save.', steps: [{ set: 'view.draft', to: '' }] } },
+    surfaces: view({ control: 't:label', props: { text: '=view.draft' } }, { state: { draft: { type: 'string', initial: '' } } }),
+  }));
+  bad('selector-on-object.oad.json', 'write.notList', '/actions/rename/steps/0/set', fixture('A selector follows a value whose type is an object, not a list.', {
+    types: { Profile: { type: 'object', properties: { name: { type: 'string' } } } },
+    state: { profile: { type: 'Profile', initial: {} } },
+    actions: { rename: { description: 'Rename.', steps: [{ set: 'state.profile[name=input.name].name', to: 'x' }], input: { name: { type: 'string' } } } },
+  }));
+  bad('append-to-element.oad.json', 'write.notList', '/actions/add/steps/0/append', fixture('append targets one selected element, which is an object.', {
+    ...lines,
+    actions: { add: { description: 'Add.', input: { id: { type: 'string' } }, steps: [{ append: 'state.lines[id=input.id]', value: 1 }] } },
+  }));
+  bad('bind-shared.oad.json', 'write.sharedDirect', '/surfaces/visual/views/home/body/bind/value', fixture('A binding writes shared state directly.', {
+    state: { title: { type: 'string?', initial: null, scope: 'shared' } },
+    surfaces: view({ control: 't:field', props: { label: 'Title' }, bind: { value: 'state.title' } }),
+  }));
+  bad('handler-writes-shared.oad.json', 'write.sharedDirect', '/surfaces/visual/views/home/body/on/press/0/then/0/set', fixture('A step in a visual handler writes shared state directly.', {
+    state: { count: { type: 'integer', initial: 0, scope: 'shared' } },
+    surfaces: view({ control: 't:button', props: { label: 'Add' }, on: { press: [{ if: 'state.count < 10', then: [{ set: 'state.count', to: '=state.count + 1' }] }] } }),
+  }));
+  bad('handler-call.oad.json', 'view.handlerStep', '/surfaces/visual/views/home/body/on/press/0', fixture('A visual handler calls a capability operation.', {
+    capabilities: { alerts },
+    grants: { tell: { capability: 'alerts', scopes: ['alerts.send'], reason: 'Tell you things.' } },
+    surfaces: view({ control: 't:button', props: { label: 'Tell' }, on: { press: [{ call: 'alerts.send', with: { text: 'Hello' } }] } }),
+  }));
+  bad('handler-nested-emit.oad.json', 'view.handlerStep', '/surfaces/visual/views/home/body/on/press/then/0', fixture('An if step in a visual handler emits an app event.', {
+    surfaces: view({ control: 't:button', props: { label: 'Go' }, on: { press: { if: 'true', then: [{ emit: 'went' }] } } }),
+  }));
+  bad('handler-on-error-send.oad.json', 'view.handlerStep', '/surfaces/visual/views/home/body/on/press/onError/0', fixture('The onError steps of a run in a visual handler send a flow event.', {
+    flows: { checkout: { description: 'A checkout.', initial: 'shopping', states: { shopping: { on: { fail: { to: 'failed' } } }, failed: { final: true } } } },
+    actions: { pay: { description: 'Pay.', steps: [] } },
+    surfaces: view({ control: 't:button', props: { label: 'Pay' }, on: { press: { run: 'pay', onError: [{ send: 'fail', to: 'checkout' }] } } }),
+  }));
+  bad('can-unknown-action.oad.json', 'action.unknown', '/surfaces/visual/views/home/body/props/disabled', fixture('can asks about an action that does not exist.', {
+    surfaces: view({ control: 't:button', props: { label: 'Go', disabled: "=!can('launch')" } }),
+  }));
+  const confirmed = { description: 'Delete everything.', confirm: { message: 'This deletes every item.' }, steps: [] };
+  bad('confirm-bypassed-rule.oad.json', 'action.confirmBypassed', '/rules/nightly/do/0/run', fixture('A rule runs an action that asks for confirmation.', {
+    actions: { purge: confirmed },
+    rules: { nightly: { description: 'Purge every day.', when: { every: 'P1D', foreground: true }, do: [{ run: 'purge' }] } },
+  }));
+  bad('confirm-bypassed-action.oad.json', 'action.confirmBypassed', '/actions/tidy/steps/0/then/0/run', fixture('An action without confirm runs an action that asks for confirmation.', {
+    state: { full: { type: 'boolean', initial: false } },
+    actions: { purge: confirmed, tidy: { description: 'Tidy up.', steps: [{ if: 'state.full', then: [{ run: 'purge' }] }] } },
+  }));
+  bad('confirm-bypassed-flow.oad.json', 'action.confirmBypassed', '/flows/cleanup/states/done/enter/0/run', fixture('A flow enter step runs an action that asks for confirmation.', {
+    actions: { purge: { ...confirmed, confirm: true }, finish: { description: 'Finish.', steps: [{ send: 'finish', to: 'cleanup' }] } },
+    flows: { cleanup: { description: 'A cleanup.', initial: 'open', states: { open: { on: { finish: { to: 'done' } } }, done: { final: true, enter: [{ run: 'purge' }] } } } },
+  }));
+  bad('once-on-read.oad.json', 'call.onceEffect', '/actions/load/steps/0/once', fixture('A call that only reads carries once.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read items.' } },
+    actions: { load: { description: 'Load.', steps: [{ call: 'store.list', once: 'load' }] } },
+  }));
+  const add = { description: 'Add.', input: { amount: { type: 'number' } }, steps: [] };
+  bad('can-field-unknown.oad.json', 'field.unknown', '/surfaces/visual/views/home/body/props/disabled', fixture('The input map of a can call names a field the action does not declare.', {
+    actions: { add },
+    surfaces: view({ control: 't:button', props: { label: 'Add', disabled: "=!can('add', { amount: 1, amt: 1 })" } }),
+  }));
+  bad('can-field-missing.oad.json', 'field.missing', '/surfaces/visual/views/home/body/props/disabled', fixture('A can call without input asks about an action with a required input.', {
+    actions: { add },
+    surfaces: view({ control: 't:button', props: { label: 'Add', disabled: "=!can('add')" } }),
+  }));
+
+  // Version 0.2: capabilities, grants and controls
+  bad('grant-operation-unknown.oad.json', 'grant.operationUnknown', '/grants/read/operations/0', fixture('A grant request names an operation the contract does not have.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], operations: ['sync'], reason: 'Sync items.' } },
+  }));
+  bad('grant-operation-other-scope.oad.json', 'grant.operationUnknown', '/grants/read/operations/1', fixture('A grant request names an operation under a scope it does not list.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], operations: ['list', 'save'], reason: 'Read items.' } },
+  }));
+  bad('grant-uncovered-operations.oad.json', 'grant.uncovered', '/actions/load/steps/0/call', fixture('The only grant request on the scope names other operations.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], operations: ['page'], reason: 'Read items a page at a time.' } },
+    actions: { load: { description: 'Load.', steps: [{ call: 'store.list' }] } },
+  }));
+  bad('requires-uncovered-operations.oad.json', 'grant.requiresUncovered', '/surfaces/visual/views/home/body/control', fixture('A control requires a scope that only a request narrowed to operations lists.', {
+    capabilities: { news: { contract: 't:web', description: 'The news.', config: { origin: 'https://news.example.com' } } },
+    grants: { news: { capability: 'news', scopes: ['web.read'], operations: ['get'], reason: 'Read the news.' } },
+    surfaces: view({ control: 't:feed', props: { label: 'News' } }),
+  }));
+  bad('requires-uncovered-degrade.oad.json', 'grant.requiresUncovered', '/surfaces/visual/views/home/body/control', fixture('A control degrades to a control that requires a scope no grant request covers.', {
+    surfaces: view({ control: 't:ticker', props: { label: 'Headlines' } }),
+  }));
+  bad('requires-uncovered-alias.oad.json', 'grant.requiresUncovered', '/surfaces/visual/views/home/body/control', fixture('A control of a catalog that uses another requires a capability of that other catalog, and no grant request covers it.', {
+    uses: { catalogs: { ...CATALOG, x: { id: EXTRA_ID, version: '^1.0.0' } } },
+    surfaces: view({ control: 'x:badge', props: { label: 'Today' } }),
+  }));
+  bad('egress-operations-not-read.oad.json', 'egress.ungranted', '/surfaces/visual/views/home/body/props/source', fixture('The only egress grant request names an operation that does not read.', {
+    capabilities: { images: { contract: 't:web', description: 'Images for the gallery.', config: { origin: 'https://images.example.com' } } },
+    grants: { images: { capability: 'images', scopes: ['web.send'], operations: ['post'], reason: 'Send gallery likes.' } },
+    surfaces: view({ control: 't:picture', props: { source: 'https://images.example.com/cat.png', alt: 'A cat' } }),
+  }));
+  bad('announce-unknown-event.oad.json', 'event.unknown', '/surfaces/voice/announce/finished', fixture('A voice announcement names an event no step emits.', {
+    surfaces: { voice: { announce: { finished: 'All done.' } } },
+  }));
+  bad('announce-unknown-flow.oad.json', 'event.unknown', '/surfaces/voice/announce/flow:checkout', fixture('A voice announcement names a flow that does not exist.', {
+    surfaces: { voice: { announce: { 'flow:checkout': 'Checkout moved on.' } } },
+  }));
+
+  // Version 0.2: flows, exports and surfaces
+  bad('cansend-unknown-flow.oad.json', 'flow.unknown', '/surfaces/visual/views/home/body/props/disabled', fixture('canSend names a flow that does not exist.', {
+    surfaces: view({ control: 't:button', props: { label: 'Pay', disabled: "=!canSend('checkout', 'pay')" } }),
+  }));
+  bad('cansend-unknown-event.oad.json', 'flow.unknownEvent', '/surfaces/visual/views/home/body/props/disabled', fixture('canSend names an event no state of the flow handles.', {
+    flows: { checkout },
+    surfaces: view({ control: 't:button', props: { label: 'Pay', disabled: "=!canSend('checkout', 'purchase')" } }),
+  }));
+  bad('cansend-key-mismatch.oad.json', 'flow.keyMismatch', '/surfaces/visual/views/home/body/props/disabled', fixture('canSend asks about a collection flow without a key.', {
+    types: requestType,
+    state: { requests: { type: 'Request[]', initial: [] } },
+    flows: { approval },
+    surfaces: view({ control: 't:button', props: { label: 'Approve', disabled: "=!canSend('approval', 'approve')" } }),
+  }));
+  const requests = { types: requestType, state: { requests: { type: 'Request[]', initial: [] } }, flows: { approval } };
+  bad('field-write-selector.oad.json', 'flow.fieldWrite', '/actions/force/steps/0/set', fixture('A step writes the state field of a collection flow through a selector.', {
+    ...requests,
+    actions: { force: { description: 'Force approval.', input: { id: { type: 'string' } }, steps: [{ set: 'state.requests[id=input.id].status', to: 'done' }] } },
+  }));
+  bad('field-write-item.oad.json', 'flow.fieldWrite', '/flows/approval/states/open/on/approve/do/0/set', fixture('A step of the flow writes its own state field through item.', {
+    ...requests,
+    flows: { approval: { ...approval, states: { open: { on: { approve: { to: 'done', do: [{ set: 'item.status', to: 'done' }] } } }, done: { final: true } } } },
+  }));
+  bad('field-write-patch.oad.json', 'flow.fieldWrite', '/actions/closeAll/steps/0/with/status', fixture('A patch of the collection sets the state field of a collection flow.', {
+    ...requests,
+    actions: { closeAll: { description: 'Close every request.', steps: [{ patch: 'state.requests', where: 'true', with: { status: 'done' } }] } },
+  }));
+  bad('field-write-patch-map.oad.json', 'flow.fieldWrite', '/flows/approval/states/open/on/approve/do/0/with', fixture('A step of the flow patches item with a map literal that sets the state field.', {
+    ...requests,
+    flows: { approval: { ...approval, states: { open: { on: { approve: { to: 'done', do: [{ patch: 'item', with: "={ status: 'done' }" }] } } }, done: { final: true } } } },
+  }));
+  bad('field-write-append.oad.json', 'flow.fieldWrite', '/actions/file/steps/0/value/status', fixture('An appended element starts in a flow state other than the initial one.', {
+    ...requests,
+    actions: { file: { description: 'File a request.', steps: [{ append: 'state.requests', value: { id: '=uuid()', status: 'done' } }] } },
+  }));
+  bad('field-write-bind.oad.json', 'flow.fieldWrite', '/surfaces/visual/views/home/body/bind/value', fixture('A binding writes the state field of a collection flow.', {
+    ...requests,
+    surfaces: view({ control: 't:field', each: { in: 'state.requests', as: 'r' }, props: { label: '=r.id' }, bind: { value: 'state.requests[id=r.id].status' } }),
+  }));
+  bad('voice-slot-without-action.oad.json', 'voice.unknownSlot', '/surfaces/voice/intents/total/examples/0', fixture('An intent without an action has a slot in an example.', {
+    surfaces: { voice: { intents: { total: { examples: ['what is the total for {month}'], reply: 'I cannot tell.' } } } },
+  }));
+
   // Catalogs
   const catalog = (description: string, contracts: Doc): Doc => ({
     oadCatalog: '0.2',
@@ -941,6 +1583,111 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('catalog-type-unresolved.oadcatalog.json', 'type.unresolved', '/contracts/list/interface/props/items/type', catalog('A prop type names a type the catalog does not define.', {
     list: { kind: 'control', intent: 'Show items.', interface: { props: { items: { type: 'Row[]' } } }, surfaces, accessibility: { role: 'list' } },
+  }));
+
+
+  // Rules whose other forms need fixtures of their own
+  bad('config-literal-mismatch.oad.json', 'value.typeMismatch', '/capabilities/store/config/limit', fixture('A literal capability config member does not match the config field type.', {
+    capabilities: { store: { ...store, config: { collection: 'items', limit: 'many' } } },
+  }));
+  bad('voice-intent-internal.oad.json', 'action.internal', '/surfaces/voice/intents/tidy/action', fixture('A voice intent runs an internal action.', {
+    actions: { tidy: { description: 'Tidy up.', internal: true, steps: [] } },
+    surfaces: { voice: { intents: { tidy: { action: 'tidy', examples: ['tidy up'] } } } },
+  }));
+  bad('describe-internal.oad.json', 'action.internal', '/surfaces/agent/tools/describe/tidy', fixture('An agent tool description names an internal action.', {
+    actions: { tidy: { description: 'Tidy up.', internal: true, steps: [] } },
+    surfaces: { agent: { tools: { describe: { tidy: 'Tidy up the list.' } } } },
+  }));
+  bad('every-zero.oad.json', 'duration.invalid', '/rules/tick/when/every', fixture('An every trigger has an interval of zero.', {
+    rules: { tick: { description: 'Tick.', when: { every: 'PT0S', foreground: true }, do: [] } },
+  }));
+  bad('refresh-every-zero.oad.json', 'duration.invalid', '/state/items/source/refresh/every', fixture('A source refreshes every zero days.', {
+    capabilities: { store },
+    grants: { read: { capability: 'store', scopes: ['store.read'], reason: 'Read items.' } },
+    state: { items: { type: 't:Item[]', source: { call: 'store.list', refresh: { every: 'P0D' } } } },
+  }));
+  bad('rate-per-zero.oad.json', 'duration.invalid', '/grants/tell/rate/per', fixture('A grant rate counts calls per zero seconds.', {
+    capabilities: { alerts },
+    grants: { tell: { capability: 'alerts', scopes: ['alerts.send'], reason: 'Tell you things.', rate: { count: 1, per: 'PT0S' } } },
+  }));
+  bad('part-grant-widens-duration.oad.json', 'part.grantWidens', '/parts/budget/grants/sendAlerts/duration', fixture('A part grant adjustment asks for a longer duration than the part requested.', {
+    uses: { definitions: PART_USE },
+    parts: { budget: { definition: 'budgetApp', grants: { sendAlerts: { duration: 'P60D' } } } },
+  }));
+  bad('export-unknown-action.oad.json', 'export.unknown', '/exports/actions/0', fixture('exports names an action that does not exist.', {
+    exports: { actions: ['launch'] },
+  }));
+  bad('export-unknown-view.oad.json', 'export.unknown', '/exports/views/0', fixture('exports names a view that does not exist.', {
+    exports: { views: ['summary'] },
+  }));
+  bad('export-unknown-input.oad.json', 'export.unknown', '/exports/inputs/goal', fixture('An exported input points at a state entry that does not exist.', {
+    exports: { inputs: { goal: 'state.goal' } },
+  }));
+  bad('handler-fail.oad.json', 'view.handlerStep', '/surfaces/visual/views/home/body/on/press', fixture('A visual handler ends with a fail step, which is not one of the steps a handler may hold.', {
+    surfaces: view({ control: 't:button', props: { label: 'Go' }, on: { press: { fail: 'go.refused', message: 'Not now.' } } }),
+  }));
+  bad('catalog-replacement-unknown.oadcatalog.json', 'contract.unknownReference', '/contracts/store/deprecated/replacement', catalog('deprecated.replacement names a contract that does not exist.', {
+    store: { kind: 'capability', intent: 'Keep items.', deprecated: { version: '1.0.0', replacement: 'vault' }, interface: { scopes: { 'store.read': { description: 'Read items.', sensitivity: 'low' } } } },
+  }));
+
+  // Version 0.2: catalogs that use catalogs, paging and patterns
+  const catalogUsing = (description: string, contracts: Doc, extra: Doc = {}): Doc => ({
+    oadCatalog: '0.2',
+    id: 'com.example.semantic-catalog',
+    version: '1.0.0',
+    meta: { name: 'Semantic catalog fixture', description },
+    uses: { catalogs: CATALOG },
+    ...extra,
+    contracts,
+  });
+  const stub = { kind: 'capability', intent: 'Nothing.', interface: { scopes: { 'stub.use': { description: 'Nothing.', sensitivity: 'low' } } } };
+  bad('catalog-uses-itself.oadcatalog.json', 'uses.catalogCycle', '/uses/catalogs/self', {
+    oadCatalog: '0.2',
+    id: 'com.example.semantic-catalog',
+    version: '1.0.0',
+    meta: { name: 'Semantic catalog fixture', description: 'A catalog that uses itself.' },
+    uses: { catalogs: { self: { id: 'com.example.semantic-catalog', version: '^1.0.0' } } },
+    contracts: { stub },
+  });
+  bad('catalog-cycle.oadcatalog.json', 'uses.catalogCycle', '/uses/catalogs/b', {
+    oadCatalog: '0.2',
+    id: CYCLE_A_ID,
+    version: '1.0.0',
+    meta: { name: 'Catalog cycle', description: 'Uses a catalog that uses this catalog back.' },
+    uses: { catalogs: { b: { id: CYCLE_B_ID, version: '^1.0.0' } } },
+    contracts: { stub },
+  });
+  bad('catalog-uses-not-found.oadcatalog.json', 'uses.catalogNotFound', '/uses/catalogs/other', catalogUsing('A catalog uses a catalog that no registry holds.', { stub }, {
+    uses: { catalogs: { other: { id: 'com.example.no-such-catalog', version: '^1.0.0' } } },
+  }));
+  bad('catalog-degrade-alias-unknown.oadcatalog.json', 'contract.unknownReference', '/contracts/chart/surfaces/voice/degradeTo', catalogUsing('degradeTo names a contract the used catalog does not have.', {
+    chart: { kind: 'control', intent: 'Show a chart.', interface: { props: { label: { type: 'string' } } }, surfaces: { visual: { support: 'full' }, voice: { support: 'none', degradeTo: 't:table' } }, accessibility: { role: 'figure', labelProp: 'label' } },
+  }));
+  bad('catalog-degrade-alias-undeclared.oadcatalog.json', 'contract.unknownReference', '/contracts/chart/surfaces/voice/degradeTo', catalogUsing('degradeTo names a contract through an alias the catalog does not declare.', {
+    chart: { kind: 'control', intent: 'Show a chart.', interface: { props: { label: { type: 'string' } } }, surfaces: { visual: { support: 'full' }, voice: { support: 'none', degradeTo: 'core:text' } }, accessibility: { role: 'figure', labelProp: 'label' } },
+  }));
+  bad('catalog-requires-alias-control.oadcatalog.json', 'contract.invalidRequires', '/contracts/feed/requires/0/contract', catalogUsing('requires names a control contract of the used catalog.', {
+    feed: { kind: 'control', intent: 'Show a feed.', interface: { props: { label: { type: 'string' } } }, surfaces, accessibility: { role: 'feed', labelProp: 'label' }, requires: [{ contract: 't:box', scopes: ['box.use'] }] },
+  }));
+  bad('catalog-requires-alias-scope.oadcatalog.json', 'contract.invalidRequires', '/contracts/feed/requires/0/scopes/0', catalogUsing('requires names a scope the capability of the used catalog does not declare.', {
+    feed: { kind: 'control', intent: 'Show a feed.', interface: { props: { label: { type: 'string' } } }, surfaces, accessibility: { role: 'feed', labelProp: 'label' }, requires: [{ contract: 't:web', scopes: ['web.write'] }] },
+  }));
+  bad('catalog-type-alias-unresolved.oadcatalog.json', 'type.unresolved', '/contracts/list/interface/props/items/type', catalogUsing('A prop type names a type the used catalog does not define.', {
+    list: { kind: 'control', intent: 'Show items.', interface: { props: { items: { type: 't:Row[]' } } }, surfaces, accessibility: { role: 'list' } },
+  }));
+  bad('catalog-type-alias-undeclared.oadcatalog.json', 'type.unresolved', '/types/Shelf/properties/item/$ref', catalogUsing('A type refers through an alias the catalog does not declare.', { stub }, {
+    types: { Shelf: { type: 'object', properties: { item: { $ref: 'core:FileRef' } } } },
+  }));
+  const pagedOp = (op: Doc): Doc => ({ stub: { kind: 'capability', intent: 'Pages.', interface: { operations: { list: { description: 'List.', scope: 'stub.use', effect: 'read', ...op } }, scopes: { 'stub.use': { description: 'Use.', sensitivity: 'low' } } } } });
+  const paging = { cursor: 'cursor', next: 'next', items: 'items' };
+  const cursorInput = { cursor: { type: 'string?', required: false } };
+  bad('catalog-paging-no-output.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list', catalogUsing('An operation that pages has no output.', pagedOp({ input: cursorInput, paging })));
+  bad('catalog-paging-output-not-map.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/output', catalogUsing('An operation that pages outputs a list, not a map.', pagedOp({ input: cursorInput, output: 't:Item[]', paging })));
+  bad('catalog-paging-next-missing.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/next', catalogUsing('The output of an operation that pages names no next member.', pagedOp({ input: cursorInput, output: { type: 'object', properties: { items: { type: 'array' } } }, paging })));
+  bad('catalog-paging-items-not-list.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/items', catalogUsing('The items member of a paged output is not a list.', pagedOp({ input: cursorInput, output: { type: 'object', properties: { items: { $ref: 't:Item' }, next: { type: ['string', 'null'] } } }, paging })));
+  bad('catalog-paging-cursor-required.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/cursor', catalogUsing('The cursor input of an operation that pages is required.', pagedOp({ input: { cursor: { type: 'string' } }, output: 't:ItemPage', paging })));
+  bad('catalog-pattern-outside-dialect.oadcatalog.json', 'type.invalid', '/types/Code/pattern', catalogUsing('A type pattern uses a backreference, which the pattern dialect does not have.', { stub }, {
+    types: { Code: { type: 'string', pattern: '^(a)\\1$' } },
   }));
 
   // Design systems, checked against the registry

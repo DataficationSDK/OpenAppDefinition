@@ -1,0 +1,40 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A rule runs an action that asks for confirmation."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "purge": {
+      "description": "Delete everything.",
+      "confirm": {
+        "message": "This deletes every item."
+      },
+      "steps": []
+    }
+  },
+  "rules": {
+    "nightly": {
+      "description": "Purge every day.",
+      "when": {
+        "every": "P1D",
+        "foreground": true
+      },
+      "do": [
+        {
+          "run": "purge"
+        }
+      ]
+    }
+  }
+}

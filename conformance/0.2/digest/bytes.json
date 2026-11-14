@@ -1,0 +1,37 @@
+[
+  {
+    "name": "empty resource",
+    "utf8": "",
+    "digest": "sha256-47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+  },
+  {
+    "name": "three ASCII bytes",
+    "utf8": "abc",
+    "digest": "sha256-ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"
+  },
+  {
+    "name": "a code module, digested as its UTF-8 bytes",
+    "utf8": "export default function ({ word }) { return word.length * 2; }\n",
+    "digest": "sha256-26ayzkAKZ1xBlwX-Zb66mqy3EgDKjnngoXR_aFGa_9I"
+  },
+  {
+    "name": "text outside ASCII is digested as UTF-8, not as UTF-16",
+    "utf8": "café € 😀",
+    "digest": "sha256-Hksrju4wI_jELUhn2gaiqofGlnJGUGWrkl4G7BaDgyI"
+  },
+  {
+    "name": "a JSON document read as bytes is digested as written, not in canonical form",
+    "utf8": "{ \"b\": 1, \"a\": 2 }",
+    "digest": "sha256-QxOPwOy9K78ASz3gJFNX8IyPyUsZRYD1oU-qtH5J--k"
+  },
+  {
+    "name": "binary bytes 0 to 255",
+    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+    "digest": "sha256-QK_y6dLYki5Hr9RkjmlnSXFYeF-9Hahw5xECZr-USIA"
+  },
+  {
+    "name": "a byte that is not UTF-8",
+    "base64": "//4A",
+    "digest": "sha256-uneMAmEAjI9xrkBhrQFi_8vmO1LJH4nyNnOBMdEhfsc"
+  }
+]

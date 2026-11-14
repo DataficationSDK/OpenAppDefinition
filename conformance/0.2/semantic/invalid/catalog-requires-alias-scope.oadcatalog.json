@@ -1,0 +1,50 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "requires names a scope the capability of the used catalog does not declare."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "contracts": {
+    "feed": {
+      "kind": "control",
+      "intent": "Show a feed.",
+      "interface": {
+        "props": {
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "full"
+        }
+      },
+      "accessibility": {
+        "role": "feed",
+        "labelProp": "label"
+      },
+      "requires": [
+        {
+          "contract": "t:web",
+          "scopes": [
+            "web.write"
+          ]
+        }
+      ]
+    }
+  }
+}

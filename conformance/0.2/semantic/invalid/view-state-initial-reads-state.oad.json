@@ -1,0 +1,42 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A view state initial value reads another view state entry; it sees only the view inputs."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.copy"
+            }
+          },
+          "state": {
+            "draft": {
+              "type": "string",
+              "initial": ""
+            },
+            "copy": {
+              "type": "string",
+              "initial": "=view.draft"
+            }
+          }
+        }
+      }
+    }
+  }
+}

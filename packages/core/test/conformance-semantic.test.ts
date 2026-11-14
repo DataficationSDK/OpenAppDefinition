@@ -32,7 +32,7 @@ const registry = await loadRegistryFromDirectory(new URL('registry', semantic).p
 
 function checkFile(file: string, doc: unknown): Diagnostic[] {
   switch (kindOf(file)) {
-    case 'catalog': return checkCatalog(doc).diagnostics;
+    case 'catalog': return checkCatalog(doc, registry).diagnostics;
     case 'design': return checkDesign(doc, registry).diagnostics;
     default: return check(doc, registry).diagnostics;
   }
@@ -60,16 +60,27 @@ test('every code that a schema-valid document can break has an invalid fixture',
   const covered = new Set(manifest.map((m) => m.code));
   const exempt = new Set(['document.invalid', 'schema.invalid']);
   const missing = Object.entries(DIAGNOSTIC_CODES)
-    .filter(([code, info]) => !covered.has(code) && !exempt.has(code) && info.schemaEnforced !== true)
+    .filter(([code, info]) => !covered.has(code) && !exempt.has(code) && info.schemaEnforced !== true && info.unchecked !== true)
     .map(([code]) => code);
   assert.deepEqual(missing, []);
+});
+
+test('codes this implementation does not report yet have no invalid fixture', () => {
+  const unchecked = Object.entries(DIAGNOSTIC_CODES).filter(([, info]) => info.unchecked === true).map(([code]) => code);
+  assert.deepEqual(unchecked.sort(), ['expression.typeMismatch', 'expression.unknownMember']);
+  for (const entry of manifest) assert.ok(!unchecked.includes(entry.code), `${entry.file} expects ${entry.code}, which is not reported yet`);
 });
 
 for (const entry of manifest) {
   test(`semantic/invalid/${entry.file} reports ${entry.code} at ${entry.pointer}`, () => {
     const doc = readJson(new URL(entry.file, invalidDir));
     const schema = validateDocument(kindOf(entry.file), doc);
-    assert.ok(schema.valid, `fixture must be schema-valid:\n${schema.issues.map((i) => `  ${i.pointer}: ${i.message}`).join('\n')}`);
+    if (entry.code === 'document.version') {
+      // A document of another version is not read further, so its schema reports only the version marker.
+      assert.deepEqual(schema.issues.map((i) => i.pointer), [entry.pointer]);
+    } else {
+      assert.ok(schema.valid, `fixture must be schema-valid:\n${schema.issues.map((i) => `  ${i.pointer}: ${i.message}`).join('\n')}`);
+    }
     const diagnostics = checkFile(entry.file, doc);
     assert.equal(diagnostics.length, 1, `expected exactly one diagnostic:\n${format(diagnostics)}`);
     assert.equal(diagnostics[0]!.code, entry.code, format(diagnostics));
@@ -92,6 +103,8 @@ for (const file of readdirSync(validDir).filter((f) => f.endsWith('.json')).sort
 const registryDir = new URL('registry/', semantic);
 const deliberatelyBroken: Record<string, string[]> = {
   'broken-part.oad.json': ['reference.unknownState'],
+  // It uses the catalog of the invalid catalog-cycle fixture, which the registry does not hold.
+  'catalog-cycle.oadcatalog.json': ['uses.catalogNotFound'],
   'cycle-a.oad.json': ['part.cycle'],
   'cycle-b.oad.json': ['part.cycle'],
 };
@@ -138,9 +151,19 @@ for (const file of readdirSync(schemaValidDir).filter((f) => f.endsWith('.json')
 }
 
 test('the core catalog passes checkCatalog', () => {
-  const { diagnostics } = checkCatalog(core);
+  const { diagnostics } = checkCatalog(core, coreRegistry);
   assert.deepEqual(diagnostics, [], format(diagnostics));
 });
+
+// The schema-level catalog fixtures, including those that use other catalogs,
+// are semantically clean against the core catalog.
+const catalogValidDir = new URL('conformance/0.2/catalogs/valid/', repo);
+for (const file of readdirSync(catalogValidDir).filter((f) => f.endsWith('.oadcatalog.json')).sort()) {
+  test(`catalogs/valid/${file} is semantically clean`, () => {
+    const { diagnostics } = checkCatalog(readJson(new URL(file, catalogValidDir)), coreRegistry);
+    assert.deepEqual(diagnostics, [], format(diagnostics));
+  });
+}
 
 test('the default design system passes checkDesign against the core catalog', () => {
   const { diagnostics } = checkDesign(defaultDesign, coreRegistry);

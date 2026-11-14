@@ -1,7 +1,7 @@
 /**
  * Definition history: a sidecar document (`*.oad.history.json`) holding the
  * ordered list of patches that produced a definition, each with who made it,
- * why, and the digest of the document after it.
+ * who agreed to it, why, and the digest of the document after it.
  */
 import { digest } from './canonical.ts';
 import { PatchError, applyPatch, deepEqualJson, diff, invertPatch } from './patch.ts';
@@ -12,10 +12,22 @@ export interface HistoryAuthor {
   id: string;
 }
 
+/** The person who agreed to a change. */
+export interface HistoryApprover {
+  kind: 'person';
+  id: string;
+}
+
 export interface HistoryEntry {
   version: string;
   at: string;
   by: HistoryAuthor;
+  /**
+   * Who agreed to the change. A tool that applies a change which widens what
+   * the app may do (a new or broader grant request, a new capability, code
+   * module or network origin) should record it.
+   */
+  approvedBy?: HistoryApprover;
   intent: string;
   patch: PatchOperation[];
   digest: string;
@@ -58,6 +70,10 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+function isApprover(v: unknown): v is HistoryApprover {
+  return isObj(v) && v['kind'] === 'person' && typeof v['id'] === 'string' && v['id'] !== '';
+}
+
 /** The current time as a canonical UTC datetime: `YYYY-MM-DDTHH:MM:SSZ`, with `.mmm` only when non-zero. */
 function nowUtc(): string {
   return new Date().toISOString().replace('.000Z', 'Z');
@@ -85,6 +101,8 @@ function structureError(history: unknown): string | undefined {
     if (!isObj(e) || !Array.isArray(e['patch']) || typeof e['digest'] !== 'string') {
       return `entry ${i} must have a patch array and a digest`;
     }
+    const approvedBy = e['approvedBy'];
+    if (approvedBy !== undefined && !isApprover(approvedBy)) return `entry ${i} has an approvedBy that is not { kind: "person", id }`;
   }
   return undefined;
 }
@@ -162,12 +180,15 @@ export async function appendHistory(
   history: History,
   before: unknown,
   after: unknown,
-  meta: { by: HistoryAuthor; intent: string; at?: string; version?: string },
+  meta: { by: HistoryAuthor; intent: string; at?: string; version?: string; approvedBy?: HistoryApprover },
 ): Promise<History> {
   const problem = structureError(history);
   if (problem !== undefined) throw new HistoryError('history.invalid', problem);
   if (!isObj(meta) || !isObj(meta.by) || typeof meta.intent !== 'string') {
     throw new HistoryError('history.invalid', 'meta must have by and intent');
+  }
+  if (meta.approvedBy !== undefined && !isApprover(meta.approvedBy)) {
+    throw new HistoryError('history.invalid', 'approvedBy must be { kind: "person", id }: only a person agrees to a change');
   }
   const version = meta.version ?? (isObj(after) && typeof after['version'] === 'string' ? after['version'] : undefined);
   if (version === undefined) throw new HistoryError('history.invalid', 'no version: pass meta.version or give the document a version');
@@ -182,6 +203,7 @@ export async function appendHistory(
     patch: diff(before, after),
     digest: await digest(after),
   };
+  if (meta.approvedBy !== undefined) entry.approvedBy = { kind: 'person', id: meta.approvedBy.id };
   return { ...history, entries: [...history.entries, entry] };
 }
 

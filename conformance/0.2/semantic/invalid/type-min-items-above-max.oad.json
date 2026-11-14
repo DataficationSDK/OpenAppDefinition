@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "meta": {
     "name": "Semantic fixture",
-    "description": "Capability config omits a required config field."
+    "description": "A list type needs more items than it allows."
   },
   "uses": {
     "catalogs": {
@@ -14,10 +14,19 @@
       }
     }
   },
-  "capabilities": {
-    "store": {
-      "contract": "t:store",
-      "description": "Your items."
+  "types": {
+    "Tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 3,
+      "maxItems": 1
+    }
+  },
+  "state": {
+    "tags": {
+      "type": "Tags?"
     }
   }
 }

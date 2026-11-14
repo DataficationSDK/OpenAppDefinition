@@ -1,9 +1,10 @@
 /**
- * Linking resolves what a definition uses: catalogs by alias, included
- * definitions (recursively, through parts) and the design system. It
- * verifies pinned digests, rejects include cycles and enforces the depth
- * limit. Lookups over the result find contracts, operations, events, scopes
- * and catalog types by the names a definition uses.
+ * Linking resolves what a definition uses: catalogs by alias, the catalogs
+ * those catalogs use (transitively), included definitions (recursively,
+ * through parts) and the design system. It verifies pinned digests, rejects
+ * include cycles and enforces the depth limit. Lookups over the result find
+ * contracts, operations, events, scopes and catalog types by the names a
+ * definition uses.
  */
 import { Diagnostics } from './diagnostics.ts';
 import type { Diagnostic } from './diagnostics.ts';
@@ -22,8 +23,11 @@ import type {
 } from './model.ts';
 import { joinPointer } from './pointer.ts';
 import type { Registry } from './registry.ts';
+import { satisfies } from './semver.ts';
 import { digestSync } from './sha256.ts';
-import { asString, dict, entriesOf, isObject, own } from './util.ts';
+import { catalogTypeContext } from './types.ts';
+import type { CatalogLink, TypeContext } from './types.ts';
+import { asObject, asString, dict, entriesOf, isObject, own } from './util.ts';
 
 /** A capability declared by a definition, with its contract when it resolved. */
 export interface Capability {
@@ -38,6 +42,11 @@ export interface Linked {
   definition: Definition;
   /** Resolved catalogs by alias. Aliases that did not resolve are absent. */
   catalogs: Record<string, Catalog>;
+  /**
+   * For every catalog reached, directly or through other catalogs, what its
+   * own `uses.catalogs` resolved to. Shared by a definition and its parts.
+   */
+  catalogLinks: Map<Catalog, CatalogLink>;
   /** Linked included definitions by part name. Parts that did not resolve are absent. */
   parts: Record<string, Linked>;
   design?: Design;
@@ -46,10 +55,93 @@ export interface Linked {
 /** Parts may nest this many levels below the root definition. */
 export const MAX_PART_DEPTH = 8;
 
+/** A problem found below an included definition, reported against the alias of the root that leads to it. */
+interface LinkProblem {
+  code: 'part.cycle' | 'part.tooDeep';
+  message: string;
+}
+
 interface LinkState {
   registry: Registry;
-  /** Completed links by id and version, so shared includes link once. */
-  done: Map<string, Linked>;
+  /**
+   * Completed links by id, version and the level they are included at, so a
+   * shared include links at most once per level and what is too deep does not
+   * depend on the order in which includes are met.
+   */
+  done: Map<string, { linked: Linked; problems: LinkProblem[] }>;
+  catalogLinks: Map<Catalog, CatalogLink>;
+}
+
+/**
+ * Resolves the `uses.catalogs` of `start` and of every catalog reached from
+ * it, recording each in `links`. A catalog already in `links` is not
+ * resolved again, so cycles end. `self`, when given, is the document being
+ * checked: an alias whose id is the document's own id and whose range its
+ * version satisfies resolves to it.
+ */
+export function resolveCatalogUses(start: Catalog, registry: Registry, links: Map<Catalog, CatalogLink>, self?: Catalog): void {
+  const queue: Catalog[] = [start];
+  for (let i = 0; i < queue.length; i++) {
+    const catalog = queue[i]!;
+    if (links.has(catalog)) continue;
+    const resolved = dict<Catalog>();
+    const missing: string[] = [];
+    for (const [alias, ref] of entriesOf(own(own(catalog, 'uses'), 'catalogs'))) {
+      const found = lookupCatalog(registry, own(ref, 'id'), own(ref, 'version'), self);
+      if (found === undefined) missing.push(alias);
+      else {
+        resolved[alias] = found;
+        if (!links.has(found)) queue.push(found);
+      }
+    }
+    links.set(catalog, { catalogs: resolved, missing });
+  }
+}
+
+function lookupCatalog(registry: Registry, id: unknown, range: unknown, self?: Catalog): Catalog | undefined {
+  if (typeof id !== 'string' || typeof range !== 'string') return undefined;
+  if (self !== undefined && own(self, 'id') === id) {
+    const version = asString(own(self, 'version'));
+    if (version !== undefined && satisfies(version, range)) return self;
+  }
+  return safeLookup(() => registry.catalog(id, range));
+}
+
+/** The type context of a catalog reached by a linked definition, with the catalogs it uses. */
+export function catalogContext(linked: Pick<Linked, 'catalogLinks'>, catalog: Catalog): TypeContext {
+  return catalogTypeContext(catalog, linked.catalogLinks.get(catalog), (c) => linked.catalogLinks.get(c));
+}
+
+export interface CatalogContractMatch {
+  catalog: Catalog;
+  name: string;
+  contract: Contract;
+}
+
+/**
+ * The contract a catalog names: `name` for a contract of the same catalog,
+ * or `alias:name` for a contract of a catalog it uses. `unresolved` is true
+ * when the alias is declared but its catalog did not resolve, so the
+ * reference cannot be checked; `undefined` means it names nothing.
+ */
+export function catalogContract(links: Map<Catalog, CatalogLink>, catalog: Catalog, ref: string): CatalogContractMatch | 'unresolved' | undefined {
+  if (typeof ref !== 'string') return undefined;
+  const colon = ref.indexOf(':');
+  if (colon < 0) {
+    const found = own(own(catalog, 'contracts'), ref);
+    return isObject(found) ? { catalog, name: ref, contract: found as unknown as Contract } : undefined;
+  }
+  const alias = ref.slice(0, colon);
+  const name = ref.slice(colon + 1);
+  const link = links.get(catalog);
+  const target = link !== undefined ? own(link.catalogs, alias) as Catalog | undefined : undefined;
+  if (target === undefined) {
+    const declared = Object.hasOwn(asObject(own(own(catalog, 'uses'), 'catalogs')), alias);
+    if (!declared) return undefined;
+    return 'unresolved';
+  }
+  const found = own(own(target, 'contracts'), name);
+  return isObject(found) ? { catalog: target, name, contract: found as unknown as Contract } : undefined;
 }
 
 function safeLookup<T>(fn: () => T | undefined): T | undefined {
@@ -70,11 +162,12 @@ function digestOf(value: unknown): string | undefined {
 }
 
 /**
- * Links one definition. `stack` holds the ids of the definitions above it.
- * Diagnostics are reported only for the root (`top` is the root alias
- * pointer the chain started from when below the root).
+ * Links one definition. `stack` holds the ids of the definitions above it,
+ * the root first. Diagnostics are reported only for the root (`diags`);
+ * problems found below are collected in `problems`, and the root reports
+ * them against the alias that leads to them.
  */
-function linkOne(definition: Definition, state: LinkState, stack: string[], top: string | undefined, diags: Diagnostics | undefined): Linked {
+function linkOne(definition: Definition, state: LinkState, stack: string[], problems: LinkProblem[], diags: Diagnostics | undefined): Linked {
   const uses = own(definition, 'uses');
   const catalogs = dict<Catalog>();
   for (const [alias, ref] of entriesOf(own(uses, 'catalogs'))) {
@@ -97,7 +190,7 @@ function linkOne(definition: Definition, state: LinkState, stack: string[], top:
   const byAlias = dict<Linked>();
   for (const [alias, ref] of entriesOf(own(uses, 'definitions'))) {
     const pointer = joinPointer('/uses/definitions', alias);
-    const report = top ?? pointer;
+    const found: LinkProblem[] = [];
     const id = asString(own(ref, 'id'));
     const range = asString(own(ref, 'version'));
     const included = id !== undefined && range !== undefined ? safeLookup(() => state.registry.definition(id, range)) : undefined;
@@ -115,21 +208,28 @@ function linkOne(definition: Definition, state: LinkState, stack: string[], top:
     }
     const includedId = asString(own(included, 'id')) ?? id!;
     const chain = [...stack, includedId];
+    const report = (problem: LinkProblem): void => {
+      if (diags !== undefined) diags.add(problem.code, pointer, problem.message);
+      else problems.push(problem);
+    };
     if (stack.includes(includedId)) {
-      rootDiags(state)?.add('part.cycle', report, `parts include each other in a cycle: ${chain.join(' -> ')}`);
+      report({ code: 'part.cycle', message: `parts include each other in a cycle: ${chain.join(' -> ')}` });
       continue;
     }
+    // The root is level 0; this include is at level stack.length.
     if (stack.length > MAX_PART_DEPTH) {
-      rootDiags(state)?.add('part.tooDeep', report, `parts nest more than ${MAX_PART_DEPTH} levels deep: ${chain.join(' -> ')}`);
+      report({ code: 'part.tooDeep', message: `parts nest more than ${MAX_PART_DEPTH} levels deep: ${chain.join(' -> ')}` });
       continue;
     }
-    const key = `${includedId}@${String(own(included, 'version'))}`;
-    let linked = state.done.get(key);
-    if (linked === undefined) {
-      linked = linkOne(included, state, chain, report, undefined);
-      state.done.set(key, linked);
+    const key = `${includedId}@${String(own(included, 'version'))}#${stack.length}`;
+    let done = state.done.get(key);
+    if (done === undefined) {
+      const linked = linkOne(included, state, chain, found, undefined);
+      done = { linked, problems: found };
+      state.done.set(key, done);
     }
-    byAlias[alias] = linked;
+    for (const problem of done.problems) report(problem);
+    byAlias[alias] = done.linked;
   }
 
   const parts = dict<Linked>();
@@ -138,16 +238,12 @@ function linkOne(definition: Definition, state: LinkState, stack: string[], top:
     if (alias !== undefined && Object.hasOwn(byAlias, alias)) parts[name] = byAlias[alias]!;
   }
 
-  const linked: Linked = { definition, catalogs, parts };
+  for (const catalog of Object.values(catalogs)) resolveCatalogUses(catalog, state.registry, state.catalogLinks);
+  const linked: Linked = { definition, catalogs, catalogLinks: state.catalogLinks, parts };
   if (design !== undefined) linked.design = design;
   return linked;
 }
 
-const rootDiagnostics = new WeakMap<LinkState, Diagnostics>();
-
-function rootDiags(state: LinkState): Diagnostics | undefined {
-  return rootDiagnostics.get(state);
-}
 
 /**
  * Resolves the catalogs, included definitions and design system a definition
@@ -161,11 +257,34 @@ export function link(definition: Definition, registry: Registry): { linked?: Lin
     diags.add('document.invalid', '', 'a definition must be a JSON object');
     return { diagnostics: diags.list };
   }
-  const state: LinkState = { registry, done: new Map() };
-  rootDiagnostics.set(state, diags);
+  const state: LinkState = { registry, done: new Map(), catalogLinks: new Map() };
   const id = asString(own(definition, 'id')) ?? '';
-  const linked = linkOne(definition, state, [id], undefined, diags);
+  const linked = linkOne(definition, state, [id], [], diags);
   return { linked, diagnostics: diags.list };
+}
+
+/**
+ * How a definition's `meta.derivedFrom` stands against a registry: `none`
+ * when it has no `derivedFrom` or no `digest` in it, `verified` when the
+ * registry holds the named definition and its digest matches, `mismatch`
+ * when it holds it and the digest differs, and `unverified` when it does not
+ * hold it. A host fails the load on `mismatch` and reports an unverified
+ * origin on `unverified` (core.md, "Resolution and graceful degradation").
+ */
+export type DerivedFromStatus = 'none' | 'verified' | 'mismatch' | 'unverified';
+
+export function verifyDerivedFrom(definition: Definition, registry: Registry): { status: DerivedFromStatus; actual?: string } {
+  const from = own(own(definition, 'meta'), 'derivedFrom');
+  const pinned = asString(own(from, 'digest'));
+  const id = asString(own(from, 'id'));
+  const version = asString(own(from, 'version'));
+  if (pinned === undefined || id === undefined || version === undefined) return { status: 'none' };
+  // An exact version is a range that only that version satisfies.
+  const found = safeLookup(() => registry.definition(id, version));
+  if (found === undefined || own(found, 'version') !== version) return { status: 'unverified' };
+  const actual = digestOf(found);
+  if (actual === undefined) return { status: 'unverified' };
+  return actual === pinned ? { status: 'verified', actual } : { status: 'mismatch', actual };
 }
 
 // Lookups

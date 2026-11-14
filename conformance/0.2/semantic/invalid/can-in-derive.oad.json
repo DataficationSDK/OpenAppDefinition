@@ -1,0 +1,29 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A derived value asks can, which derive may not."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "allowed": {
+      "type": "boolean",
+      "derive": "can('reset')"
+    }
+  },
+  "actions": {
+    "reset": {
+      "description": "Reset.",
+      "steps": []
+    }
+  }
+}

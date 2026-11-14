@@ -1,0 +1,291 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-views",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A view with its own state, bindings to view state and to one element of a list, handlers that bind local names and ask for a source to be read again, a fallback that is a complete node, and a voice surface that replies with output and announces events."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Answer": {
+      "type": "object",
+      "required": [
+        "id",
+        "note"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    },
+    "vault": {
+      "contract": "t:vault",
+      "description": "The secret you keep."
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "reason": "Read your items."
+    },
+    "secret": {
+      "capability": "vault",
+      "scopes": [
+        "vault.read"
+      ],
+      "reason": "Show your secret picture."
+    }
+  },
+  "state": {
+    "items": {
+      "type": "t:Item[]",
+      "source": {
+        "call": "store.list"
+      }
+    },
+    "secret": {
+      "type": "string",
+      "sensitive": true,
+      "source": {
+        "call": "vault.read"
+      }
+    },
+    "answers": {
+      "type": "Answer[]",
+      "initial": [
+        {
+          "id": "q1",
+          "note": ""
+        }
+      ]
+    },
+    "saved": {
+      "type": "integer",
+      "initial": 0,
+      "scope": "shared"
+    },
+    "helper": {
+      "type": "integer",
+      "initial": 0,
+      "internal": true
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save a title.",
+      "input": {
+        "title": {
+          "type": "string"
+        }
+      },
+      "output": "integer",
+      "steps": [
+        {
+          "set": "state.saved",
+          "to": "=state.saved + 1"
+        },
+        {
+          "emit": "saved",
+          "with": {
+            "title": "=input.title"
+          }
+        },
+        {
+          "return": "=state.saved"
+        }
+      ]
+    },
+    "finish": {
+      "description": "Finish the survey.",
+      "steps": [
+        {
+          "send": "finish",
+          "to": "survey"
+        }
+      ]
+    }
+  },
+  "flows": {
+    "survey": {
+      "description": "The survey runs until it is finished.",
+      "initial": "open",
+      "states": {
+        "open": {
+          "on": {
+            "finish": {
+              "to": "done"
+            }
+          }
+        },
+        "done": {
+          "final": true
+        }
+      }
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "resources": {
+        "exclude": [
+          "helper"
+        ]
+      }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=`${state.saved} saved`",
+          "input": {
+            "start": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "state": {
+            "draft": {
+              "type": "string",
+              "initial": "=default(view.start, '')"
+            },
+            "count": {
+              "type": "integer",
+              "initial": 0
+            }
+          },
+          "body": {
+            "control": "t:box",
+            "children": [
+              {
+                "control": "t:field",
+                "props": {
+                  "label": "Title"
+                },
+                "bind": {
+                  "value": "view.draft"
+                }
+              },
+              {
+                "control": "t:field",
+                "each": {
+                  "in": "state.answers",
+                  "as": "answer",
+                  "indexAs": "position",
+                  "key": "answer.id"
+                },
+                "props": {
+                  "label": "=`Answer ${position + 1}`"
+                },
+                "bind": {
+                  "value": "state.answers[id=answer.id].note"
+                }
+              },
+              {
+                "control": "t:button",
+                "props": {
+                  "label": "Save",
+                  "disabled": "=!can('save', { title: view.draft }) || !grants.read.held || !canSend('survey', 'finish')"
+                },
+                "on": {
+                  "press": [
+                    {
+                      "let": "title",
+                      "to": "=view.draft"
+                    },
+                    {
+                      "set": "view.count",
+                      "to": "=view.count + 1"
+                    },
+                    {
+                      "run": "save",
+                      "with": {
+                        "title": "=title"
+                      },
+                      "as": "n",
+                      "orElse": 0
+                    },
+                    {
+                      "refresh": "state.items"
+                    },
+                    {
+                      "if": "n > 10",
+                      "then": [
+                        {
+                          "run": "finish"
+                        },
+                        {
+                          "navigate": "home",
+                          "with": {
+                            "start": "=title"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "control": "t:picture",
+                "props": {
+                  "source": "=state.secret",
+                  "alt": "Your secret picture"
+                },
+                "fallback": {
+                  "control": "t:label",
+                  "props": {
+                    "text": "=`${size(default(state.items, []))} items`"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "voice": {
+      "greeting": "=`${state.saved} saved so far.`",
+      "intents": {
+        "save": {
+          "action": "save",
+          "examples": [
+            "save {title}"
+          ],
+          "reply": "=`Saved ${input.title}, ${output} in all.`"
+        },
+        "count": {
+          "examples": [
+            "how many have I saved"
+          ],
+          "reply": "=`${state.saved} so far.`"
+        }
+      },
+      "announce": {
+        "saved": "=`Saved ${event.title}.`",
+        "flow:survey": "=`The survey is ${event.to}.`"
+      }
+    }
+  }
+}

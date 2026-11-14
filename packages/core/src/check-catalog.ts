@@ -1,13 +1,14 @@
 /** Semantic checks for catalogs and design systems. */
-import { RESERVED_WORDS } from '@openappdefinition/expr';
+import { RESERVED_WORDS, isKnown } from '@openappdefinition/expr';
 import { checkFieldMap, checkLiteral, checkReservedName, preflight } from './check.ts';
 import type { CheckResult } from './check.ts';
 import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
+import { catalogContract, resolveCatalogUses } from './link.ts';
 import type { Catalog } from './model.ts';
 import { joinPointer } from './pointer.ts';
 import type { Registry } from './registry.ts';
-import { catalogTypeContext, checkTypeRef, checkTypes, sameTypeRef } from './types.ts';
-import type { TypeContext } from './types.ts';
+import { PatternBudget, catalogTypeContext, checkTypeRef, checkTypes, isRequiredField, sameTypeRef, staticTypes } from './types.ts';
+import type { CatalogLink, TypeContext } from './types.ts';
 import { asArray, asObject, asString, entriesOf, isObject, keysOf, own } from './util.ts';
 import type { Obj } from './util.ts';
 
@@ -46,11 +47,21 @@ function checkScopeName(scope: string, pointer: string, diags: Diagnostics): voi
   }
 }
 
-function checkControl(name: string, contract: Obj, contracts: Obj, ctx: TypeContext, p: string, diags: Diagnostics): void {
+/** What the checks of one catalog share. */
+interface CatalogScope {
+  catalog: Catalog;
+  ctx: TypeContext;
+  links: Map<Catalog, CatalogLink>;
+  diags: Diagnostics;
+  patterns: PatternBudget;
+}
+
+function checkControl(name: string, contract: Obj, scope: CatalogScope, p: string): void {
+  const { ctx, diags } = scope;
   const iface = asObject(contract['interface']);
   const props = asObject(iface['props']);
-  checkFieldMap(ctx, props, `${p}/interface/props`, diags);
-  checkFieldMap(ctx, iface['outputs'], `${p}/interface/outputs`, diags);
+  checkFieldMap(ctx, props, `${p}/interface/props`, diags, true, scope.patterns);
+  checkFieldMap(ctx, iface['outputs'], `${p}/interface/outputs`, diags, true, scope.patterns);
   for (const output of keysOf(iface['outputs'])) {
     if (Object.hasOwn(props, output)) {
       diags.add('contract.outputShadowsProp', joinPointer(`${p}/interface/outputs`, output), `output ${output} has the same name as a prop of ${name}`);
@@ -59,7 +70,7 @@ function checkControl(name: string, contract: Obj, contracts: Obj, ctx: TypeCont
   for (const [event, decl] of entriesOf(iface['events'])) {
     const ep = joinPointer(`${p}/interface/events`, event);
     checkReservedName(event, ep, diags, 'event name');
-    checkFieldMap(ctx, own(decl, 'payload'), `${ep}/payload`, diags);
+    checkFieldMap(ctx, own(decl, 'payload'), `${ep}/payload`, diags, true, scope.patterns);
   }
   for (const [slot, decl] of entriesOf(iface['slots'])) {
     const sp = joinPointer(`${p}/interface/slots`, slot);
@@ -77,9 +88,11 @@ function checkControl(name: string, contract: Obj, contracts: Obj, ctx: TypeCont
   for (const surface of ['visual', 'voice']) {
     const degradeTo = asString(own(own(contract['surfaces'], surface), 'degradeTo'));
     if (degradeTo === undefined) continue;
-    const target = own(contracts, degradeTo);
-    if (!isObject(target) || target['kind'] !== 'control' || degradeTo === name) {
-      diags.add('contract.unknownReference', `${p}/surfaces/${surface}/degradeTo`, `${degradeTo} is not another control contract in this catalog`);
+    const target = catalogContract(scope.links, scope.catalog, degradeTo);
+    // A contract in a catalog that did not resolve cannot be checked.
+    if (target === 'unresolved') continue;
+    if (target === undefined || own(target.contract, 'kind') !== 'control' || (target.catalog === scope.catalog && target.name === name)) {
+      diags.add('contract.unknownReference', `${p}/surfaces/${surface}/degradeTo`, `${degradeTo} is not another control contract of this catalog or of a catalog it uses`);
     }
   }
   const value = own(props, 'value');
@@ -94,26 +107,28 @@ function checkControl(name: string, contract: Obj, contracts: Obj, ctx: TypeCont
   }
 }
 
-function checkCapability(contract: Obj, ctx: TypeContext, p: string, diags: Diagnostics): void {
+function checkCapability(contract: Obj, scope: CatalogScope, p: string): void {
+  const { ctx, diags } = scope;
   const iface = asObject(contract['interface']);
   const scopes = asObject(iface['scopes']);
-  for (const scope of Object.keys(scopes)) checkScopeName(scope, joinPointer(`${p}/interface/scopes`, scope), diags);
+  for (const name of Object.keys(scopes)) checkScopeName(name, joinPointer(`${p}/interface/scopes`, name), diags);
   const config = asObject(iface['config']);
-  checkFieldMap(ctx, config, `${p}/interface/config`, diags);
+  checkFieldMap(ctx, config, `${p}/interface/config`, diags, true, scope.patterns);
   for (const [op, decl] of entriesOf(iface['operations'])) {
     const op_ = joinPointer(`${p}/interface/operations`, op);
     checkReservedName(op, op_, diags, 'operation name');
-    checkFieldMap(ctx, own(decl, 'input'), `${op_}/input`, diags);
+    checkFieldMap(ctx, own(decl, 'input'), `${op_}/input`, diags, true, scope.patterns);
     if (own(decl, 'output') !== undefined) checkTypeRef(ctx, own(decl, 'output'), `${op_}/output`, diags);
-    const scope = asString(own(decl, 'scope'));
-    if (scope !== undefined && !Object.hasOwn(scopes, scope)) diags.add('scope.undeclared', `${op_}/scope`, `scope ${scope} is not declared in scopes`);
+    const opScope = asString(own(decl, 'scope'));
+    if (opScope !== undefined && !Object.hasOwn(scopes, opScope)) diags.add('scope.undeclared', `${op_}/scope`, `scope ${opScope} is not declared in scopes`);
+    if (isObject(decl) && isObject(decl['paging'])) checkPaging(decl, decl['paging'], scope, op_);
   }
   for (const [event, decl] of entriesOf(iface['events'])) {
     const ep = joinPointer(`${p}/interface/events`, event);
     checkReservedName(event, ep, diags, 'event name');
-    checkFieldMap(ctx, own(decl, 'payload'), `${ep}/payload`, diags);
-    const scope = asString(own(decl, 'scope'));
-    if (scope !== undefined && !Object.hasOwn(scopes, scope)) diags.add('scope.undeclared', `${ep}/scope`, `scope ${scope} is not declared in scopes`);
+    checkFieldMap(ctx, own(decl, 'payload'), `${ep}/payload`, diags, true, scope.patterns);
+    const evScope = asString(own(decl, 'scope'));
+    if (evScope !== undefined && !Object.hasOwn(scopes, evScope)) diags.add('scope.undeclared', `${ep}/scope`, `scope ${evScope} is not declared in scopes`);
   }
   if (asArray(iface['traits']).includes('egress') && !isObject(own(config, 'origin'))) {
     diags.add('contract.egressWithoutOrigin', `${p}/interface/traits`, 'a capability with the egress trait declares a config field named origin');
@@ -121,23 +136,108 @@ function checkCapability(contract: Obj, ctx: TypeContext, p: string, diags: Diag
 }
 
 /**
- * Checks a catalog: schema validation, then the catalog rules of
- * spec/0.2/validation.md. Never throws.
+ * An operation that pages returns a map naming the `next` and `items`
+ * members, `items` is a list, and `cursor` is an optional string input.
+ * Types that do not resolve, and members whose type is not known, are not
+ * checked further.
  */
-export function checkCatalog(doc: unknown): CheckResult {
+function checkPaging(op: Obj, paging: Obj, scope: CatalogScope, p: string): void {
+  const { diags } = scope;
+  const output = op['output'];
+  if (output === undefined) {
+    diags.add('contract.invalidPaging', p, 'an operation that declares paging must have an output that is a map type naming the next and items members');
+    return;
+  }
+  const type = staticTypes(scope.ctx).fromRef(output);
+  if (isKnown(type)) {
+    if (type.kind !== 'map') {
+      diags.add('contract.invalidPaging', `${p}/output`, 'the output of an operation that declares paging must be a map type');
+    } else {
+      for (const key of ['next', 'items'] as const) {
+        const member = asString(paging[key]);
+        if (member === undefined) continue;
+        const t = type.member(member);
+        if (t === undefined) diags.add('contract.invalidPaging', `${p}/paging/${key}`, `the output names no member ${member}`);
+        else if (key === 'items' && isKnown(t) && t.kind !== 'list') diags.add('contract.invalidPaging', `${p}/paging/items`, `the output member ${member} is not a list`);
+      }
+    }
+  }
+  const cursor = asString(paging['cursor']);
+  if (cursor === undefined) return;
+  const field = own(op['input'], cursor);
+  if (!isObject(field)) diags.add('contract.invalidPaging', `${p}/paging/cursor`, `the input has no field ${cursor}`);
+  else if (isRequiredField(field) || (field['type'] !== 'string' && field['type'] !== 'string?')) {
+    diags.add('contract.invalidPaging', `${p}/paging/cursor`, `the input field ${cursor} must be optional and of type string or string?`);
+  }
+}
+
+/** Reports `uses.catalogNotFound` and `uses.catalogCycle` for a catalog's own uses. */
+function checkUses(scope: CatalogScope): void {
+  const { catalog, links, diags } = scope;
+  const link = links.get(catalog);
+  if (link === undefined) return;
+  for (const alias of link.missing) {
+    const ref = own(own(own(catalog, 'uses'), 'catalogs'), alias);
+    diags.add('uses.catalogNotFound', joinPointer('/uses/catalogs', alias), `catalog ${String(own(ref, 'id'))} ${String(own(ref, 'version'))} was not found`);
+  }
+  const leadsBack = catalogsReaching(links, catalog);
+  for (const [alias, used] of Object.entries(link.catalogs)) {
+    if (leadsBack.has(used)) {
+      diags.add('uses.catalogCycle', joinPointer('/uses/catalogs', alias), `catalog ${String(own(used, 'id'))} leads back to this catalog through uses.catalogs; catalogs may not use each other in a cycle`);
+      return;
+    }
+  }
+}
+
+/** Every catalog from which `target` can be reached through resolved uses, `target` included, found in one pass. */
+function catalogsReaching(links: Map<Catalog, CatalogLink>, target: Catalog): Set<Catalog> {
+  const usedBy = new Map<Catalog, Catalog[]>();
+  for (const [from, link] of links) {
+    for (const to of Object.values(link.catalogs)) {
+      const list = usedBy.get(to) ?? [];
+      list.push(from);
+      usedBy.set(to, list);
+    }
+  }
+  const out = new Set<Catalog>([target]);
+  const queue = [target];
+  for (let i = 0; i < queue.length; i++) {
+    for (const from of usedBy.get(queue[i]!) ?? []) {
+      if (!out.has(from)) {
+        out.add(from);
+        queue.push(from);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Checks a catalog: schema validation, then the catalog rules of
+ * spec/0.2/validation.md. With a registry, the catalogs it uses are resolved
+ * (a use of the catalog's own id and a version it satisfies resolves to the
+ * catalog itself), so references through them are checked; without one,
+ * references through `uses.catalogs` are not checked. Never throws.
+ */
+export function checkCatalog(doc: unknown, registry?: Registry): CheckResult {
   const diags = new Diagnostics();
   try {
     if (preflight('catalog', doc, diags)) {
       const catalog = doc as Catalog;
-      const ctx = catalogTypeContext(catalog);
+      const links = new Map<Catalog, CatalogLink>();
+      if (registry !== undefined) resolveCatalogUses(catalog, registry, links, catalog);
+      const ctx = catalogTypeContext(catalog, links.get(catalog), (c) => links.get(c));
+      const scope: CatalogScope = { catalog, ctx, links, diags, patterns: new PatternBudget() };
+      for (const alias of keysOf(own(own(catalog, 'uses'), 'catalogs'))) checkReservedName(alias, joinPointer('/uses/catalogs', alias), diags, 'alias');
+      checkUses(scope);
       checkTypes(ctx, own(catalog, 'types'), '/types', diags);
       const contracts = asObject(own(catalog, 'contracts'));
       for (const [name, contract] of Object.entries(contracts)) {
         if (!isObject(contract)) continue;
         const p = joinPointer('/contracts', name);
         checkReservedName(name, p, diags, 'contract name');
-        if (contract['kind'] === 'control') checkControl(name, contract, contracts, ctx, p, diags);
-        else if (contract['kind'] === 'capability') checkCapability(contract, ctx, p, diags);
+        if (contract['kind'] === 'control') checkControl(name, contract, scope, p);
+        else if (contract['kind'] === 'capability') checkCapability(contract, scope, p);
         const replacement = asString(own(contract['deprecated'], 'replacement'));
         if (replacement !== undefined) {
           const target = own(contracts, replacement);
@@ -147,11 +247,13 @@ export function checkCatalog(doc: unknown): CheckResult {
         }
         asArray(contract['requires']).forEach((req, i) => {
           const ref = asString(own(req, 'contract'));
-          if (ref === undefined || ref.includes(':')) return;
+          if (ref === undefined) return;
           const rp = `${p}/requires/${i}`;
-          const target = own(contracts, ref);
+          const found = catalogContract(links, catalog, ref);
+          if (found === 'unresolved') return;
+          const target = found?.contract as unknown as Obj | undefined;
           if (!isObject(target) || target['kind'] !== 'capability') {
-            diags.add('contract.invalidRequires', `${rp}/contract`, `${ref} is not a capability contract in this catalog`);
+            diags.add('contract.invalidRequires', `${rp}/contract`, `${ref} is not a capability contract of this catalog or of a catalog it uses`);
             return;
           }
           const declared = asObject(own(target['interface'], 'scopes'));
@@ -176,6 +278,7 @@ export function checkCatalog(doc: unknown): CheckResult {
  */
 export function checkDesign(doc: unknown, registry?: Registry): CheckResult {
   const diags = new Diagnostics();
+  const patterns = new PatternBudget();
   try {
     if (preflight('design', doc, diags)) {
       const tokens = own(doc, 'tokens');
@@ -201,6 +304,9 @@ export function checkDesign(doc: unknown, registry?: Registry): CheckResult {
           }
         }
       }
+      // Catalogs are linked once, however many variant keys name them.
+      const links = new Map<Catalog, CatalogLink>();
+      const contexts = new Map<Catalog, TypeContext>();
       for (const [key, presets] of entriesOf(own(doc, 'variants'))) {
         const vp = joinPointer('/variants', key);
         for (const name of keysOf(presets)) checkReservedName(name, joinPointer(vp, name), diags, 'variant name');
@@ -222,12 +328,17 @@ export function checkDesign(doc: unknown, registry?: Registry): CheckResult {
           continue;
         }
         const props = asObject(own(contract['interface'], 'props'));
-        const ctx = catalogTypeContext(catalog);
+        let ctx = contexts.get(catalog);
+        if (ctx === undefined) {
+          resolveCatalogUses(catalog, registry, links);
+          ctx = catalogTypeContext(catalog, links.get(catalog), (c) => links.get(c));
+          contexts.set(catalog, ctx);
+        }
         for (const [variant, preset] of entriesOf(presets)) {
           for (const [prop, value] of entriesOf(preset)) {
             const pp = joinPointer(vp, variant, prop);
             const decl = own(props, prop);
-            if (isObject(decl)) checkLiteral(ctx, decl['type'], value, pp, diags, `prop ${prop}`);
+            if (isObject(decl)) checkLiteral(ctx, decl['type'], value, pp, diags, `prop ${prop}`, patterns);
             else diags.add('design.unknownVariantProp', pp, `${contractName} has no prop ${prop}`);
           }
         }
