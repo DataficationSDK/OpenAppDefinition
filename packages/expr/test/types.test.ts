@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   ANY,
@@ -25,7 +26,7 @@ import {
   union,
   unionAll,
 } from '../src/index.ts';
-import type { MapType, StaticType } from '../src/index.ts';
+import type { MapType, StaticType, TypedCall } from '../src/index.ts';
 
 const types: Record<string, unknown> = {
   Transaction: {
@@ -350,5 +351,98 @@ describe('types that refer to themselves, in unions', () => {
       walk = (walk as MapType).member(i % 2 === 0 ? 'left' : 'right') as StaticType;
     }
     assert.equal(seen.size, 1);
+  });
+});
+
+describe('the onCall hook', () => {
+  const items = listOf(mapOf({ qty: NUMBER, label: STRING }));
+  const state = mapOf({ items, note: STRING });
+
+  function calls(run: (onCall: (c: TypedCall) => void) => void): TypedCall[] {
+    const seen: TypedCall[] = [];
+    run((c) => seen.push(c));
+    return seen;
+  }
+
+  it('gives the types of the arguments with list-macro variables bound', () => {
+    const seen = calls((onCall) => checkExpression(parse("state.items.filter(i, can('act', {label: i.qty}))"), { state }, { onCall }));
+    assert.equal(seen.length, 1);
+    const [call] = seen;
+    assert.equal(call?.name, 'can');
+    assert.equal(call?.pos, 22);
+    assert.equal(call?.args.length, 2);
+    assert.equal(call?.types[0], STRING);
+    const input = call?.types[1] as MapType;
+    assert.equal(input.kind, 'map');
+    assert.equal(input.closed, true);
+    assert.equal(input.member('label'), NUMBER);
+  });
+
+  it('gives the types of the arguments with let names bound', () => {
+    const seen = calls((onCall) => checkExpression(parse("let(x, 1, can('act', {n: x}))"), {}, { onCall }));
+    assert.equal(seen.length, 1);
+    assert.equal((seen[0]?.types[1] as MapType).member('n'), NUMBER);
+  });
+
+  it('is called once per call, in source order, for nested and repeated calls', () => {
+    const expr = parse("size(lower(state.note)) + size(state.items) + state.items.map(i, abs(i.qty)).size() + nope(can('a'))");
+    const seen = calls((onCall) => checkExpression(expr, { state }, { onCall }));
+    assert.deepEqual(
+      seen.map((c) => c.name),
+      ['size', 'lower', 'size', 'abs', 'nope', 'can'],
+    );
+    assert.deepEqual(seen.map((c) => c.types.map((t) => t.kind)), [['string'], ['string'], ['list'], ['number'], ['boolean'], ['string']]);
+    const sorted = [...seen].sort((a, b) => a.pos - b.pos);
+    assert.deepEqual(seen, sorted);
+  });
+
+  it('is not called for method calls, list macros, has, default or let', () => {
+    const seen = calls((onCall) => checkExpression(parse("state.note.size() + default(state.note, 'x').size() + let(y, 1, y) + (has(state.note) ? 1 : 0)"), { state }, { onCall }));
+    assert.deepEqual(seen, []);
+  });
+
+  it('reaches calls inside path selectors, with their segment', () => {
+    const path = parsePath("state.items[label=lower(x)].qty[n=can('a', {v: 1})]", { selectors: true });
+    const seen = calls((onCall) => checkPath(path, { state, x: STRING }, { onCall }));
+    assert.deepEqual(seen.map((c) => [c.name, c.segment, c.pos]), [['lower', 2, 0], ['can', 4, 0]]);
+    assert.equal(seen[0]?.types[0], STRING);
+  });
+
+  it('reaches calls inside nested dynamic values, with their pointer', () => {
+    const seen = calls((onCall) =>
+      checkValue({ b: ["=state.items.map(i, can('act', {label: i.qty}))"], a: { 'x/y': '=upper(state.note)' }, c: 'plain' }, { state }, { onCall }),
+    );
+    assert.deepEqual(seen.map((c) => [c.name, c.pointer, c.pos]), [['upper', '/a/x~1y', 0], ['can', '/b/0', 19]]);
+    assert.equal((seen[1]?.types[1] as MapType).member('label'), NUMBER);
+  });
+
+  it('lets an exception from the hook propagate', () => {
+    assert.throws(
+      () =>
+        checkExpression(parse("can('a')"), {}, {
+          onCall: () => {
+            throw new Error('stop');
+          },
+        }),
+      /stop/,
+    );
+  });
+
+  it('changes no result or problem on the type vectors', () => {
+    const vectors = JSON.parse(readFileSync(new URL('../../../conformance/0.2/expressions/types.json', import.meta.url), 'utf8')) as {
+      expr: string;
+      types: Record<string, unknown>;
+    }[];
+    let hooked = 0;
+    for (const v of vectors) {
+      const ctx = createTypeContext();
+      const scope = new Map(Object.entries(v.types).map(([k, ref]) => [k, ctx.fromRef(ref)] as const));
+      const tree = parse(v.expr);
+      const plain = checkExpression(tree, scope);
+      const withHook = checkExpression(tree, scope, { onCall: () => hooked++ });
+      assert.deepEqual(withHook.problems, plain.problems, v.expr);
+      assert.ok(sameType(withHook.type, plain.type), v.expr);
+    }
+    assert.ok(hooked > 50, `${hooked} calls seen`);
   });
 });

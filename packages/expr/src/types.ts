@@ -798,13 +798,47 @@ const PREDICATE_MACROS = new Set(['filter', 'all', 'exists', 'find', 'count']);
 const ORDER_KEY_MACROS = new Set(['sortBy', 'minBy', 'maxBy']);
 const STRING_KEY_MACROS = new Set(['groupBy', 'indexBy']);
 
+/** A global function call as the checker typed it, given to `TypeCheckOptions.onCall`. */
+export interface TypedCall {
+  /** The function's name. */
+  name: string;
+  /** The argument expressions. */
+  args: readonly Expr[];
+  /** The type inferred for each argument, as the checks of the call used it. */
+  types: readonly StaticType[];
+  /** Offset of the call in its expression's source (UTF-16 code units). */
+  pos: number;
+  /** For a call inside a dynamic value (`checkValue`): the JSON Pointer of its expression. */
+  pointer?: string;
+  /** For a call inside a path selector (`checkPath`): the index of the path segment. */
+  segment?: number;
+}
+
+export interface TypeCheckOptions {
+  /**
+   * Called once for each call of a global function, after its arguments have been typed in the scope where the call stands (list-macro and `let` variables bound).
+   *
+   * Every call written `f(...)` counts, `can` and `canSend` included, and
+   * also a call of an unknown function; method calls `x.f(...)`, list
+   * macros and `has`, `default` and `let` do not. Within one expression the
+   * calls come in source order (by position), after the whole expression is
+   * typed. The object given is a `TypedCall`: inside a dynamic value it also
+   * has `pointer`, and inside a path selector `segment`. The hook cannot
+   * change the result; an exception it throws propagates.
+   */
+  onCall?(call: { name: string; args: readonly Expr[]; types: readonly StaticType[]; pos: number }): void;
+}
+
 class Checker {
   readonly problems: TypeProblem[] = [];
   private readonly lookup: (name: string) => StaticType | undefined;
   private readonly reported = new WeakSet<object>();
+  /** Global calls typed so far, when a caller asked for them. */
+  readonly calls: TypedCall[] | undefined;
 
-  constructor(scope: TypeScope | undefined) {
+  constructor(scope: TypeScope | undefined, collectCalls = false) {
     this.lookup = scopeLookup(scope);
+    if (collectCalls) this.calls = [];
   }
 
   private report(node: Expr, code: TypeProblemCode, message: string, extra?: Partial<TypeProblem>): void {
@@ -923,8 +957,11 @@ class Checker {
         if (isKnown(c) && c.kind !== 'boolean') this.report(node, 'expression.typeMismatch', `the condition of '? :' must be a boolean, got ${article(c)}`);
         return union(this.infer(node.consequent, env), this.infer(node.alternate, env));
       }
-      case 'call':
-        return this.call(node, node.name, node.args.map((a) => this.infer(a, env)));
+      case 'call': {
+        const types = node.args.map((a) => this.infer(a, env));
+        this.calls?.push({ name: node.name, args: node.args, types, pos: node.pos });
+        return this.call(node, node.name, types);
+      }
       case 'method': {
         const target = this.infer(node.target, env);
         return this.call(node, node.name, [target, ...node.args.map((a) => this.infer(a, env))]);
@@ -1078,10 +1115,25 @@ class Checker {
  * `scope` are the root and local names at the expression's position; any
  * other name has type `any`.
  */
-export function checkExpression(expr: Expr, scope?: TypeScope): TypeResult {
-  const c = new Checker(scope);
+export function checkExpression(expr: Expr, scope?: TypeScope, options?: TypeCheckOptions): TypeResult {
+  const onCall = options?.onCall;
+  const c = new Checker(scope, onCall !== undefined);
   const type = c.infer(expr, null);
+  if (onCall && c.calls) report(c.calls, onCall);
   return { type, problems: c.problems };
+}
+
+/** Gives each typed call to the hook, in source order (calls are typed after their arguments, so they are sorted by position). */
+function report(calls: TypedCall[], onCall: (call: TypedCall) => void): void {
+  const ordered = calls.map((call, i) => ({ call, i })).sort((a, b) => a.call.pos - b.call.pos || a.i - b.i);
+  for (const { call } of ordered) onCall(call);
+}
+
+/** Collects the calls of one expression, to give them to the hook with extra fields. */
+function collect(options: TypeCheckOptions | undefined, extra: Partial<TypedCall>): TypeCheckOptions | undefined {
+  const onCall = options?.onCall;
+  if (!onCall) return undefined;
+  return { onCall: (call) => onCall.call(options, { ...call, ...extra }) };
 }
 
 /**
@@ -1093,7 +1145,7 @@ export function checkExpression(expr: Expr, scope?: TypeScope): TypeResult {
  * expression; their problems carry the segment index, with positions
  * relative to the selector expression.
  */
-export function checkPath(path: readonly PathSegment[], scope?: TypeScope): TypeResult {
+export function checkPath(path: readonly PathSegment[], scope?: TypeScope, options?: TypeCheckOptions): TypeResult {
   const c = new Checker(scope);
   const lookup = scopeLookup(scope);
   const problems: TypeProblem[] = [];
@@ -1115,7 +1167,7 @@ export function checkPath(path: readonly PathSegment[], scope?: TypeScope): Type
       if (names.length === i) names.push(seg);
       continue;
     }
-    const sub = checkExpression(seg.tree, scope);
+    const sub = checkExpression(seg.tree, scope, collect(options, { segment: i }));
     for (const p of sub.problems) problems.push({ ...p, segment: i });
     if (isKnown(t) && t.kind !== 'list') {
       problems.push({ code: 'write.notList', pos: seg.pos, segment: i, message: `a selector picks an element of a list, but ${names.join('.') || 'this value'} is ${article(t)}` });
@@ -1142,7 +1194,7 @@ export function checkPath(path: readonly PathSegment[], scope?: TypeScope): Type
  * expression in it has its inferred type. Problems carry the JSON Pointer of
  * the expression. Expressions that do not parse have type `any`.
  */
-export function checkValue(value: unknown, scope?: TypeScope): TypeResult {
+export function checkValue(value: unknown, scope?: TypeScope, options?: TypeCheckOptions): TypeResult {
   const problems: TypeProblem[] = [];
   const go = (v: unknown, ptr: string): StaticType => {
     if (typeof v === 'string') {
@@ -1154,7 +1206,7 @@ export function checkValue(value: unknown, scope?: TypeScope): TypeResult {
         if (e instanceof ExprSyntaxError) return ANY;
         throw e;
       }
-      const r = checkExpression(tree, scope);
+      const r = checkExpression(tree, scope, collect(options, { pointer: ptr }));
       for (const p of r.problems) problems.push({ ...p, pointer: ptr });
       return r.type;
     }
