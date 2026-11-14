@@ -54,9 +54,16 @@ describe('long strings within the budget', () => {
     '`${s}`',
     'number(s)',
   ];
+  // The string has 976 blocks. A guard against a blow-up only: each case
+  // takes well under a second on a quiet machine.
+  const GUARD_MS = 20_000;
   for (const body of bodies) {
-    it(`${body} on a string of a million code points`, () => {
+    it(`${body} on a string of a million code points is charged its blocks`, () => {
       const scope = { s: million, t: `${million.slice(1)}x` };
+      // One call costs more than the string's 976 blocks, so the budget
+      // allows about a hundred calls whatever the call does.
+      const once = evalError(() => evaluate(body, scope, { budget: 976 }));
+      assert.equal(once.subcode, 'budget');
       const t = ms(() => {
         try {
           evaluate(`range(20000).map(i, ${body})`, scope);
@@ -65,13 +72,16 @@ describe('long strings within the budget', () => {
           assert.ok(['budget', 'missing', 'range', 'type'].includes(e.subcode), e.subcode);
         }
       });
-      assert.ok(t < 1_500, `${t} ms`);
+      assert.ok(t < GUARD_MS, `${t} ms`);
     });
   }
 
-  it('reads the same long string many times cheaply when it is passed nowhere', () => {
+  it('charges nothing for a long string that is only named', () => {
+    // range 1, 10 1, ten elements 10, map 1, and per element 1 + let 1 + s 1 + 1 1.
+    assert.equal((evaluate('range(10).map(i, let(x, s, 1))', { s: million }, { budget: 53 }) as unknown[]).length, 10);
+    assert.equal(evalError(() => evaluate('range(10).map(i, let(x, s, 1))', { s: million }, { budget: 52 })).subcode, 'budget');
     const t = ms(() => evaluate('range(15000).map(i, let(x, s, 1))', { s: million }));
-    assert.ok(t < 1_000, `${t} ms`);
+    assert.ok(t < GUARD_MS, `${t} ms`);
   });
 });
 

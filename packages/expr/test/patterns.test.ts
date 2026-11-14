@@ -80,6 +80,11 @@ describe('compilePattern', () => {
 });
 
 describe('linear-time matching', () => {
+  // A guard against a blow-up only; the bounds are asserted on the work counted.
+  const GUARD_MS = 20_000;
+  /** The work bound of one match: at most 1 + 4 x states per position, and as much again at the start. */
+  const bound = (states: number, length: number): number => (length + 1) * (4 * states + 1);
+
   const adversarial: [string, string, boolean][] = [
     ['^(a*)*b$', 'a'.repeat(50_000), false],
     ['^(a|a)*b$', 'a'.repeat(50_000), false],
@@ -92,25 +97,32 @@ describe('linear-time matching', () => {
     ['([a-z]+)*[0-9]', 'abcdefghij'.repeat(5_000), false],
   ];
   for (const [source, input, want] of adversarial) {
-    it(`${source} on ${input.length} code points finishes quickly`, () => {
+    it(`${source} on ${input.length} code points does work linear in the input`, () => {
       const p = compilePattern(source);
-      const { value, ms } = timed(() => p.test(input));
-      assert.equal(value, want);
-      assert.ok(ms < 2_000, `took ${ms} ms`);
+      const { value, ms } = timed(() => p.testWithin(input, 1e12));
+      assert.equal(value.matched, want);
+      assert.ok(value.work <= bound(p.states, input.length), `${value.work} units of work`);
+      assert.ok(ms < GUARD_MS, `took ${ms} ms`);
     });
   }
 
-  it('stays proportional to the weight times the input length', () => {
+  it('does work proportional to the weight times the input length', () => {
     const p = compilePattern('(a|b|c|d){100}e');
     const input = 'abcd'.repeat(2_500);
-    const { value, ms } = timed(() => p.test(input));
-    assert.equal(value, false);
-    assert.ok(ms < 2_000, `took ${ms} ms`);
+    const short = p.testWithin(input.slice(0, 1_000), 1e12);
+    const long = p.testWithin(input, 1e12);
+    assert.equal(long.matched, false);
+    assert.ok(long.work <= bound(p.states, input.length));
+    // Ten times the input, about ten times the work.
+    assert.ok(long.work < 11 * short.work, `${short.work} then ${long.work}`);
   });
 
   it('does not expand repetitions of patterns that only match the empty string', () => {
-    const { ms } = timed(() => compilePattern(`(${'|'.repeat(900)}a){10}`).test('b'.repeat(20_000)));
-    assert.ok(ms < 2_000, `took ${ms} ms`);
+    const p = compilePattern(`(${'|'.repeat(900)}a){10}`);
+    assert.ok(p.states <= 4 * p.weight + 2, `${p.states} states`);
+    const { value, ms } = timed(() => p.testWithin('b'.repeat(20_000), 1e12));
+    assert.equal(value.matched, true);
+    assert.ok(ms < GUARD_MS, `took ${ms} ms`);
     const empty = compilePattern('((){1000}){1000}');
     assert.equal(empty.weight, 0);
     assert.equal(empty.test('x'), true);
@@ -128,10 +140,22 @@ describe('linear-time matching', () => {
       }
       assert.fail('expected the budget to run out');
     });
-    assert.ok(ms < 5_000, `took ${ms} ms`);
+    assert.ok(ms < GUARD_MS, `took ${ms} ms`);
   });
 
-  it('bounds patterns built at run time', () => {
+  it('charges 40 for each pattern built at run time', () => {
+    // Six nodes, 40 for compiling, and weight 1999 times 2 code points / 256 = 15.
+    assert.equal(evaluate("matches('ab', '(a|b){999}' + string(i))", { i: 1 }, { budget: 61 }), false);
+    const err = (() => {
+      try {
+        evaluate("matches('ab', '(a|b){999}' + string(i))", { i: 1 }, { budget: 60 });
+      } catch (e) {
+        return e;
+      }
+      return undefined;
+    })();
+    assert.ok(err instanceof ExprEvalError);
+    assert.equal(err.subcode, 'budget');
     const { ms } = timed(() => {
       try {
         evaluate("range(2000).map(i, matches('ab', '(a|b){999}' + string(i)))", {});
@@ -139,7 +163,7 @@ describe('linear-time matching', () => {
         assert.ok(e instanceof ExprEvalError);
       }
     });
-    assert.ok(ms < 30_000, `took ${ms} ms`);
+    assert.ok(ms < GUARD_MS, `took ${ms} ms`);
   });
 });
 

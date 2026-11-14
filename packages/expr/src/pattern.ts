@@ -28,6 +28,20 @@ export interface Pattern {
   readonly states: number;
   /** True when the pattern matches some part of `input`. */
   test(input: string): boolean;
+  /**
+   * Matches as `test` does, counting the work done, and stops once the work
+   * passes `limit`. The unit is one automaton state visited at one input
+   * position (a state tested against a code point, or visited while
+   * following transitions without reading input), plus 1 per call and per
+   * position; the closures from the start count their states on every call.
+   * The count is the same on every call for the same pattern and input.
+   * `matched` is `null` exactly when `work` is more than `limit`, and the
+   * matcher stops after the first input position that takes it there, so
+   * `work` is then at most `limit + 4 * states + 1`; otherwise `matched` is
+   * what `test(input)` returns.
+   * Throws `TypeError` when `limit` is not a finite number of at least 0.
+   */
+  testWithin(input: string, limit: number): { matched: boolean | null; work: number };
 }
 
 // Pattern tree. A code point set is a sorted list of disjoint, non-adjacent
@@ -681,6 +695,8 @@ let listB = new Int32Array(0);
 let listC = new Int32Array(0);
 let stack = new Int32Array(0);
 let gen = 0;
+/** States taken from the closure stack since it was last reset; counted as work. */
+let visits = 0;
 const GENERATION_LIMIT = 0x3fffffff;
 
 function ensureBuffers(n: number): void {
@@ -715,8 +731,13 @@ class CompiledPattern implements Pattern {
   private readonly emptyInput: boolean;
   // The code point set states reached from the start without reading input,
   // at the start of the input and in its middle; computed when first needed.
-  private startSets: Int32Array | undefined;
-  private middleSets: Int32Array | undefined;
+  // With each, the states visited to build it, which every call is charged
+  // whether or not it is built in that call, so that the work counted for a
+  // given input is the same on every call.
+  private startSets: { sets: Int32Array; visits: number } | undefined;
+  private middleSets: { sets: Int32Array; visits: number } | undefined;
+  /** The work counted by the last call of `run`. */
+  private work = 0;
 
   constructor(source: string, tree: PNode, a: Automaton, start: number) {
     this.source = source;
@@ -747,6 +768,7 @@ class CompiledPattern implements Pattern {
     let count = len;
     while (sp > 0) {
       const x = stack[--sp] as number;
+      visits++;
       let a = -1;
       let b = -1;
       switch (type[x]) {
@@ -780,31 +802,70 @@ class CompiledPattern implements Pattern {
     return count;
   }
 
-  private closure(atStart: boolean): Int32Array {
+  /** The closure from the start, and the number of states visited to build it. */
+  private closure(atStart: boolean): { sets: Int32Array; visits: number } {
+    visits = 0;
     const n = this.close(this.start, atStart, false, nextGen(), listC, 0);
-    return n < 0 ? new Int32Array(0) : listC.slice(0, n);
+    return { sets: n < 0 ? new Int32Array(0) : listC.slice(0, n), visits };
   }
 
   test(input: string): boolean {
+    return this.run(input, Infinity) === true;
+  }
+
+  testWithin(input: string, limit: number): { matched: boolean | null; work: number } {
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0) {
+      throw new TypeError('limit must be a finite number of at least 0');
+    }
+    const matched = this.run(input, limit);
+    // The answer counts only when it was reached within the limit.
+    return { matched: this.work > limit ? null : matched, work: this.work };
+  }
+
+  /**
+   * Matches `input`, counting work in `this.work`: 1 for the call, the
+   * states visited to build the closure from the start and the states it
+   * holds (charged once per call), and for each input position 1, plus 1 for each running state
+   * tested against the code point, plus each state visited while following
+   * the transitions taken, plus the states visited to build the closure from
+   * the middle (charged once per call, at the first position that needs it),
+   * plus 1 for each state of that closure added to the running list.
+   * Returns `null` as soon as the work counted after a position is more than
+   * `limit`; since one position counts at most 1 + 4 x states, as does the
+   * start, the work counted then is at most `limit + 4 * states + 1`.
+   */
+  private run(input: string, limit: number): boolean | null {
+    let work = 1;
+    this.work = work;
     const len = input.length;
     if (len === 0) return this.emptyInput;
     if (this.emptyAtStart) return true;
     ensureBuffers(this.a.n);
     const { data, sets, ascii } = this.a;
     if (!this.startSets) this.startSets = this.closure(true);
+    const startSets = this.startSets.sets;
+    work += this.startSets.visits + startSets.length;
+    this.work = work;
+    if (work > limit) return null;
     let cur = listA;
     let nxt = listB;
-    let curLen = this.startSets.length;
-    cur.set(this.startSets);
+    let curLen = startSets.length;
+    cur.set(startSets);
+    let middleCharged = false;
     let pos = 0;
     while (pos < len) {
       const cp = input.codePointAt(pos) as number;
       const nextPos = pos + (cp > 0xffff ? 2 : 1);
       const atEnd = nextPos >= len;
+      work += 1 + curLen;
       // A match may also start at the new position.
-      if (atEnd ? this.emptyAtEnd : this.emptyInMiddle) return true;
+      if (atEnd ? this.emptyAtEnd : this.emptyInMiddle) {
+        this.work = work;
+        return true;
+      }
       const g = nextGen();
       let nxtLen = 0;
+      visits = 0;
       for (let k = 0; k < curLen; k++) {
         const s = cur[k] as number;
         const x = data[3 * s + 1] as number;
@@ -816,18 +877,30 @@ class CompiledPattern implements Pattern {
               : inSet(sets[-1 - x] as number[], cp);
         if (hit) {
           const n = this.close(data[3 * s] as number, false, atEnd, g, nxt, nxtLen);
-          if (n < 0) return true;
+          if (n < 0) {
+            this.work = work + visits;
+            return true;
+          }
           nxtLen = n;
         }
       }
-      if (atEnd) return false;
+      work += visits;
+      if (atEnd) {
+        this.work = work;
+        return false;
+      }
       if (!this.middleSets) {
         this.middleSets = this.closure(false);
         // The closure used the marks; mark the list built so far with a fresh generation.
         const fresh = nextGen();
         for (let k = 0; k < nxtLen; k++) mark[nxt[k] as number] = fresh;
       }
-      const add = this.middleSets;
+      if (!middleCharged) {
+        work += this.middleSets.visits;
+        middleCharged = true;
+      }
+      const add = this.middleSets.sets;
+      work += add.length;
       const g2 = gen;
       for (let k = 0; k < add.length; k++) {
         const s = add[k] as number;
@@ -836,14 +909,22 @@ class CompiledPattern implements Pattern {
           nxt[nxtLen++] = s;
         }
       }
+      if (work > limit) {
+        this.work = work;
+        return null;
+      }
       const t = cur;
       cur = nxt;
       nxt = t;
       curLen = nxtLen;
       pos = nextPos;
       // Nothing is running and nothing can start before the end.
-      if (curLen === 0 && add.length === 0) return this.emptyAtEnd;
+      if (curLen === 0 && add.length === 0) {
+        this.work = work;
+        return this.emptyAtEnd;
+      }
     }
+    this.work = work;
     return false;
   }
 }

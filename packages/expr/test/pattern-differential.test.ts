@@ -173,3 +173,32 @@ describe('patterns against the host regular expression engine', () => {
     assert.ok(comparisons >= 100_000, `only ${comparisons} comparisons`);
   });
 });
+
+describe('testWithin on the same patterns', () => {
+  it('agrees with test when the limit is generous, and counts the same work on every call', () => {
+    let comparisons = 0;
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 1500; seed++) {
+      const rand = generator(seed * 104729);
+      const pattern = alternation(rand, 0);
+      if (seen.has(pattern) || pattern.length > 200 || patternError(pattern)) continue;
+      seen.add(pattern);
+      const p = compilePattern(pattern);
+      for (let k = 0; k < 20; k++) {
+        const s = input(rand, pattern);
+        const first = p.testWithin(s, 1e9);
+        const again = p.testWithin(s, 1e9);
+        assert.equal(first.matched, p.test(s), `${JSON.stringify(pattern)} on ${JSON.stringify(s)}`);
+        assert.equal(again.work, first.work, `${JSON.stringify(pattern)} on ${JSON.stringify(s)}: work differs between calls`);
+        assert.ok(first.work >= 1);
+        // With the limit just below the work done, the answer is withheld.
+        const short = p.testWithin(s, first.work - 1);
+        assert.equal(short.matched, null);
+        assert.ok(short.work <= first.work);
+        assert.deepEqual(p.testWithin(s, first.work), first);
+        comparisons++;
+      }
+    }
+    assert.ok(comparisons >= 20_000, `only ${comparisons} comparisons`);
+  });
+});

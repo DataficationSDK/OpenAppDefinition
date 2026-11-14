@@ -263,6 +263,10 @@ describe('types that refer to themselves, in unions', () => {
   const ctx = createTypeContext((ref) => schemas[ref.replace('#/types/', '')]);
   const t = (name: string): StaticType => ctx.fromRef(name);
 
+  // A guard against a blow-up only: each case takes a few milliseconds on a
+  // quiet machine; what bounds the work is that unions are shared objects.
+  const GUARD_MS = 10_000;
+
   function timed<T>(fn: () => T): { value: T; ms: number } {
     const start = process.hrtime.bigint();
     const value = fn();
@@ -279,11 +283,15 @@ describe('types that refer to themselves, in unions', () => {
     assert.equal(union(a, b), union(b, a));
   });
 
-  it('compares a union of two types of the same shape quickly', () => {
+  it('compares a union of two types of the same shape, coming back to the same union', () => {
     const u = union(t('Node'), t('Twin'));
+    // Every member read of the union returns the union itself, so a comparison meets a pair it has seen.
+    const um = u as MapType;
+    assert.equal(um.member('left'), u);
+    assert.equal(um.member('right'), u);
     const r = timed(() => [isCompatible(u, t('Node')), isCompatible(t('Node'), u), sameType(u, union(t('Twin'), t('Node'))), isCompatible(t('Node'), t('Twin'))]);
     assert.deepEqual(r.value, [true, true, true, true]);
-    assert.ok(r.ms < 100, `${r.ms} ms`);
+    assert.ok(r.ms < GUARD_MS, `${r.ms} ms`);
   });
 
   it('compares unions of several types that refer to themselves and to one another', () => {
@@ -293,7 +301,7 @@ describe('types that refer to themselves, in unions', () => {
       return [isCompatible(u, t('Node')), isCompatible(pp, t('Ping')), sameType(pp, union(t('Pong'), t('Ping'))), isCompatible(u, t('Third'))];
     });
     assert.deepEqual(r.value, [false, true, true, true]);
-    assert.ok(r.ms < 200, `${r.ms} ms`);
+    assert.ok(r.ms < GUARD_MS, `${r.ms} ms`);
   });
 
   it('stays bounded on unions that reach many subsets of types', () => {
@@ -302,10 +310,24 @@ describe('types that refer to themselves, in unions', () => {
       return [isCompatible(u, t('R1')), sameType(u, unionAll([t('R2'), t('R0')])), isCompatible(unionAll([t('R0'), t('R1'), t('R3')]), t('R4'))];
     });
     assert.deepEqual(r.value, [true, true, true]);
-    assert.ok(r.ms < 1_000, `${r.ms} ms`);
+    // Reading members from a union of two of the rotating types reaches at
+    // most the 31 non-empty sets of the five types, each one object.
+    const reached = new Set<StaticType>();
+    let frontier: StaticType[] = [unionAll([t('R0'), t('R2')])];
+    while (frontier.length > 0) {
+      const next: StaticType[] = [];
+      for (const x of frontier) {
+        if (reached.has(x) || x.kind !== 'map') continue;
+        reached.add(x);
+        for (const n of x.names()) if (n !== 'v') next.push(x.member(n) as StaticType);
+      }
+      frontier = next;
+    }
+    assert.ok(reached.size <= 31, `${reached.size} distinct types reached`);
+    assert.ok(r.ms < GUARD_MS, `${r.ms} ms`);
   });
 
-  it('checks an expression that reads through a union as deep as the source allows', () => {
+  it('checks an expression that reads through a union as deep as the source allows, meeting the same union at every step', () => {
     const scope = { state: ctx.fieldMap({ a: { type: 'Node' }, b: { type: 'Twin' } }), c: BOOLEAN };
     const deep = `(c ? state.a : state.b)${'.left'.repeat(90)}.v + 1`;
     const r = timed(() => checkExpression(parse(deep), scope));
@@ -313,13 +335,20 @@ describe('types that refer to themselves, in unions', () => {
     assert.equal(r.value.type, NUMBER);
     const wrong = timed(() => checkExpression(parse(`(c ? state.a : state.b)${'.right'.repeat(90)}.w`), scope));
     assert.deepEqual(wrong.value.problems.map((p) => p.code), ['expression.unknownMember']);
-    assert.ok(r.ms + wrong.ms < 200, `${r.ms + wrong.ms} ms`);
+    assert.ok(r.ms + wrong.ms < GUARD_MS, `${r.ms + wrong.ms} ms`);
     const value = timed(() => checkValue({ x: `=(c ? state.a : state.b)${'.left'.repeat(85)}`, y: ['=state.a', '=state.b'] }, scope));
     assert.equal(value.value.problems.length, 0);
     assert.ok(isCompatible(value.value.type, mapOf({ x: t('Node'), y: listOf(t('Twin')) })));
-    assert.ok(value.ms < 200, `${value.ms} ms`);
+    assert.ok(value.ms < GUARD_MS, `${value.ms} ms`);
     const path = timed(() => checkPath(parsePath(`state.a${'.left'.repeat(500)}.v`), scope));
     assert.equal(path.value.type, NUMBER);
-    assert.ok(path.ms < 200, `${path.ms} ms`);
+    assert.ok(path.ms < GUARD_MS, `${path.ms} ms`);
+    let walk: StaticType = union(t('Node'), t('Twin'));
+    const seen = new Set<StaticType>();
+    for (let i = 0; i < 500; i++) {
+      seen.add(walk);
+      walk = (walk as MapType).member(i % 2 === 0 ? 'left' : 'right') as StaticType;
+    }
+    assert.equal(seen.size, 1);
   });
 });
