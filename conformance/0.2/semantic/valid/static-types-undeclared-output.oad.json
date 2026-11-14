@@ -1,0 +1,224 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-undeclared-output",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Reads what a code module and an action give back when they declare no output, binds a control output into a wider type, and asks can about each row."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Contact": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "qty": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "code": {
+    "score": {
+      "description": "Scores a word.",
+      "runtime": "js",
+      "input": {
+        "word": {
+          "type": "string"
+        }
+      },
+      "source": "export default ({ word }) => ({ score: word.length, bonus: 2 })"
+    }
+  },
+  "grants": {
+    "scoring": {
+      "code": "score",
+      "reason": "Scores words."
+    }
+  },
+  "state": {
+    "bonus": {
+      "type": "number",
+      "initial": 0
+    },
+    "contact": {
+      "type": "Contact?",
+      "initial": null
+    },
+    "rows": {
+      "type": "Row[]",
+      "initial": []
+    }
+  },
+  "actions": {
+    "play": {
+      "description": "Play a word.",
+      "input": {
+        "word": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "code": "score",
+          "with": {
+            "word": "=input.word"
+          },
+          "as": "r",
+          "orElse": {
+            "score": 0
+          }
+        },
+        {
+          "set": "state.bonus",
+          "to": "=default(r.bonus, 0)"
+        },
+        {
+          "if": "r.score > 3",
+          "then": [
+            {
+              "return": {
+                "score": "=r.score",
+                "bonus": "=default(r.bonus, 0)"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "replay": {
+      "description": "Play a word again.",
+      "input": {
+        "word": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "run": "play",
+          "with": {
+            "word": "=input.word"
+          },
+          "as": "p",
+          "orElse": {
+            "score": 0
+          }
+        },
+        {
+          "set": "state.bonus",
+          "to": "=default(p.bonus, 0)"
+        }
+      ]
+    },
+    "take": {
+      "description": "Take some of a row.",
+      "input": {
+        "qty": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "steps": []
+    }
+  },
+  "rules": {
+    "onPlay": {
+      "description": "Keep the bonus.",
+      "when": {
+        "event": "action:play"
+      },
+      "do": [
+        {
+          "set": "state.bonus",
+          "to": "=default(event.output.bonus, 0)"
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:box",
+            "children": [
+              {
+                "control": "finance:picker",
+                "props": {
+                  "label": "Contact"
+                },
+                "bind": {
+                  "picked": "state.contact"
+                }
+              },
+              {
+                "control": "t:label",
+                "props": {
+                  "text": "=default(state.contact.note, '')"
+                }
+              },
+              {
+                "control": "t:label",
+                "props": {
+                  "text": "=`${size(state.rows.filter(row, can('take', { qty: row.qty, name: row.name })))} rows`"
+                }
+              },
+              {
+                "control": "t:label",
+                "props": {
+                  "text": "=`${let(first, state.rows[0], can('take', { qty: first.qty, name: 'x' }))}`"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "voice": {
+      "intents": {
+        "play": {
+          "action": "play",
+          "examples": [
+            "play {word}"
+          ],
+          "reply": "=`Bonus ${default(output.bonus, 0)}.`"
+        }
+      }
+    }
+  }
+}

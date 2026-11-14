@@ -1,0 +1,58 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "An each step iterates a number."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1000
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "initial": []
+    },
+    "policy": {
+      "type": "finance:Policy",
+      "initial": {
+        "version": 1
+      }
+    }
+  },
+  "actions": {
+    "act": {
+      "description": "Act.",
+      "input": {
+        "label": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "each": "state.goal",
+          "do": [
+            {
+              "set": "state.goal",
+              "to": "=index"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

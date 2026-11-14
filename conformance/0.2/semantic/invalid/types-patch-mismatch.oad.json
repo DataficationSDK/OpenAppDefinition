@@ -1,0 +1,56 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A computed member of a patch is a number, but that member of the elements is a string."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1000
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "initial": []
+    },
+    "policy": {
+      "type": "finance:Policy",
+      "initial": {
+        "version": 1
+      }
+    }
+  },
+  "actions": {
+    "act": {
+      "description": "Act.",
+      "input": {
+        "label": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "patch": "state.deposits",
+          "where": "item.amount < 0",
+          "with": {
+            "memo": "=item.amount"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -186,6 +186,9 @@ test('the element that item and index stand for is recorded', () => {
   assert.deepEqual(elements.get('/actions/act/steps/4/with'), { kind: 'patch', pointer: '/actions/act/steps/4/patch' });
   assert.deepEqual(elements.get('/flows/f/states/a/on/go/if'), { kind: 'flow', pointer: '/flows/f/over/collection' });
   assert.equal(elements.get('/actions/act/steps/2/do/0/to'), undefined);
+  // The node's each names its element, so item is not its element even though index is a root there.
+  assert.ok(at('/surfaces/visual/views/home/body/on/select/0/to').roots.includes('index'));
+  assert.equal(elements.get('/surfaces/visual/views/home/body/on/select/0/to'), undefined);
 });
 
 test('random and uuid only in step expressions, never in path selectors; can and canSend wherever user is a root, except derive and the guards they evaluate', () => {

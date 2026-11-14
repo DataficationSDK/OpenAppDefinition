@@ -60,15 +60,9 @@ test('every code that a schema-valid document can break has an invalid fixture',
   const covered = new Set(manifest.map((m) => m.code));
   const exempt = new Set(['document.invalid', 'schema.invalid']);
   const missing = Object.entries(DIAGNOSTIC_CODES)
-    .filter(([code, info]) => !covered.has(code) && !exempt.has(code) && info.schemaEnforced !== true && info.unchecked !== true)
+    .filter(([code, info]) => !covered.has(code) && !exempt.has(code) && info.schemaEnforced !== true)
     .map(([code]) => code);
   assert.deepEqual(missing, []);
-});
-
-test('codes this implementation does not report yet have no invalid fixture', () => {
-  const unchecked = Object.entries(DIAGNOSTIC_CODES).filter(([, info]) => info.unchecked === true).map(([code]) => code);
-  assert.deepEqual(unchecked.sort(), ['expression.typeMismatch', 'expression.unknownMember']);
-  for (const entry of manifest) assert.ok(!unchecked.includes(entry.code), `${entry.file} expects ${entry.code}, which is not reported yet`);
 });
 
 for (const entry of manifest) {

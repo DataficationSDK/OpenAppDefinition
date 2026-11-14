@@ -1,0 +1,435 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-static-types",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Reads typed roots and local names only as their types allow, and holds every worked case of static types that is not reported."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    },
+    "definitions": {
+      "budgetApp": {
+        "id": "com.example.semantic-part",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Overview": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "number"
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Settings": {
+      "type": "object"
+    },
+    "Order": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "bank": {
+      "contract": "finance:bank",
+      "description": "Your bank."
+    }
+  },
+  "grants": {
+    "readBank": {
+      "capability": "bank",
+      "scopes": [
+        "bank.read"
+      ],
+      "reason": "Read your transactions.",
+      "where": "default(input.amount, 0) < 1000"
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1000
+    },
+    "half": {
+      "type": "integer",
+      "derive": "state.goal / 2"
+    },
+    "lastDate": {
+      "type": "date?",
+      "initial": null
+    },
+    "day": {
+      "type": "date",
+      "initial": "2026-01-01"
+    },
+    "settings": {
+      "type": "Settings",
+      "initial": {}
+    },
+    "theme": {
+      "type": "any",
+      "derive": "state.settings.theme"
+    },
+    "page": {
+      "type": "Overview",
+      "source": {
+        "call": "bank.summary"
+      }
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "source": {
+        "call": "bank.listTransactions",
+        "with": {
+          "since": "=state.lastDate"
+        },
+        "when": "state.goal > 0"
+      }
+    },
+    "policy": {
+      "type": "finance:Policy",
+      "initial": {
+        "version": 1
+      }
+    },
+    "saved": {
+      "type": "number",
+      "derive": "sum(state.deposits.map(d, d.amount))"
+    },
+    "latest": {
+      "type": "finance:Transaction?",
+      "derive": "state.deposits.maxBy(d, d.date)"
+    },
+    "labels": {
+      "type": "string[]",
+      "initial": []
+    },
+    "startedAt": {
+      "type": "datetime",
+      "initial": "=env.now"
+    },
+    "status": {
+      "type": "string",
+      "derive": "sources.deposits.status"
+    },
+    "online": {
+      "type": "boolean",
+      "derive": "capabilities.bank.available && grants.readBank.held && env.online"
+    },
+    "budgetLeft": {
+      "type": "number",
+      "derive": "parts.budget.state.remaining"
+    },
+    "helper": {
+      "type": "string",
+      "derive": "default(user.onBehalfOf.person.name, user.name)"
+    },
+    "orders": {
+      "type": "Order[]",
+      "initial": []
+    }
+  },
+  "actions": {
+    "rename": {
+      "description": "Rename the goal.",
+      "input": {
+        "label": {
+          "type": "string"
+        }
+      },
+      "output": "number",
+      "allow": "size(input.label) > 0 && user.id != ''",
+      "require": [
+        {
+          "that": "state.policy.version >= 1",
+          "message": "=`Policy ${state.policy.version} applies.`"
+        }
+      ],
+      "steps": [
+        {
+          "set": "state.lastDate",
+          "to": "=input.label"
+        },
+        {
+          "set": "state.goal",
+          "to": "=null"
+        },
+        {
+          "let": "n",
+          "to": "=size(input.label)"
+        },
+        {
+          "call": "bank.listTransactions",
+          "with": {
+            "since": "=state.day"
+          },
+          "as": "found"
+        },
+        {
+          "each": "found",
+          "as": "tx",
+          "indexAs": "i",
+          "do": [
+            {
+              "append": "state.labels",
+              "value": "=`${i}: ${default(tx.memo, '')}`"
+            }
+          ]
+        },
+        {
+          "each": "found.filter(t, t.amount > 0)",
+          "do": [
+            {
+              "append": "state.labels",
+              "value": "=item.id"
+            }
+          ]
+        },
+        {
+          "remove": "state.labels",
+          "where": "item == '' && index >= 0"
+        },
+        {
+          "return": "=n + size(found)"
+        }
+      ]
+    }
+  },
+  "rules": {
+    "onPosted": {
+      "description": "Raise the goal by what was posted.",
+      "when": {
+        "event": "bank.posted"
+      },
+      "do": [
+        {
+          "set": "state.goal",
+          "to": "=state.goal + event.amount"
+        }
+      ]
+    },
+    "onRename": {
+      "description": "Keep the label.",
+      "when": {
+        "event": "action:rename"
+      },
+      "if": "event.output > 0",
+      "do": [
+        {
+          "append": "state.labels",
+          "value": "=event.input.label"
+        }
+      ]
+    },
+    "onGoal": {
+      "description": "Note a higher goal.",
+      "when": {
+        "changes": "state.goal"
+      },
+      "if": "event.current > event.previous",
+      "do": [
+        {
+          "set": "state.lastDate",
+          "to": "=env.today"
+        }
+      ]
+    }
+  },
+  "flows": {
+    "shipping": {
+      "description": "Each order is shipped once.",
+      "over": {
+        "collection": "state.orders",
+        "key": "id",
+        "field": "status"
+      },
+      "initial": "open",
+      "states": {
+        "open": {
+          "on": {
+            "ship": {
+              "to": "shipped",
+              "if": "item.id != ''",
+              "do": [
+                {
+                  "each": "state.labels",
+                  "as": "label",
+                  "do": [
+                    {
+                      "append": "item.notes",
+                      "value": "=`${item.id}: ${label} (${index})`"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "shipped": {
+          "final": true
+        }
+      }
+    }
+  },
+  "parts": {
+    "budget": {
+      "definition": "budgetApp",
+      "with": {
+        "goal": "=state.goal"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=`${size(state.labels)} labels`",
+          "input": {
+            "start": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "state": {
+            "draft": {
+              "type": "string",
+              "initial": "=default(view.start, '')"
+            },
+            "count": {
+              "type": "integer",
+              "initial": 0
+            }
+          },
+          "body": {
+            "control": "t:box",
+            "children": [
+              {
+                "control": "t:field",
+                "props": {
+                  "label": "Day"
+                },
+                "bind": {
+                  "value": "state.day"
+                }
+              },
+              {
+                "control": "t:field",
+                "props": {
+                  "label": "Draft"
+                },
+                "bind": {
+                  "value": "view.draft"
+                },
+                "on": {
+                  "change": {
+                    "set": "view.draft",
+                    "to": "=default(event.value, '')"
+                  }
+                }
+              },
+              {
+                "control": "finance:meter",
+                "props": {
+                  "value": "=state.saved",
+                  "label": "Saved"
+                }
+              },
+              {
+                "control": "t:label",
+                "each": {
+                  "in": "state.deposits",
+                  "as": "tx",
+                  "key": "tx.id"
+                },
+                "when": "tx.amount > 0",
+                "props": {
+                  "text": "=`${index}: ${tx.date}`"
+                }
+              },
+              {
+                "control": "t:repeat",
+                "props": {
+                  "items": "=state.deposits"
+                },
+                "slots": {
+                  "row": {
+                    "control": "t:label",
+                    "props": {
+                      "text": "=`${index}: ${item.name}`"
+                    }
+                  }
+                }
+              },
+              {
+                "control": "t:button",
+                "props": {
+                  "label": "Rename",
+                  "disabled": "=!can('rename', { label: view.draft })",
+                  "hidden": "=view.count > 3"
+                },
+                "on": {
+                  "press": [
+                    {
+                      "run": "rename",
+                      "with": {
+                        "label": "=view.draft"
+                      },
+                      "as": "n",
+                      "orElse": 0
+                    },
+                    {
+                      "set": "view.count",
+                      "to": "=view.count + n"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "voice": {
+      "intents": {
+        "rename": {
+          "action": "rename",
+          "examples": [
+            "rename to {label}"
+          ],
+          "reply": "=`Renamed to ${input.label}; ${output} so far.`"
+        }
+      }
+    }
+  }
+}

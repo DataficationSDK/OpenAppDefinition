@@ -277,6 +277,67 @@ function extraCatalog(): Doc {
   };
 }
 
+const FINANCE_ID = 'com.example.semantic-finance';
+const FINANCE = { id: FINANCE_ID, version: '^1.0.0' };
+
+/** Closed catalog types and a bank, for the worked cases of static types in validation.md. */
+function financeCatalog(): Doc {
+  return {
+    oadCatalog: '0.2',
+    id: FINANCE_ID,
+    version: '1.0.0',
+    meta: { name: 'Semantic finance catalog', description: 'Closed types, a bank and a meter, for the fixtures of static types.' },
+    types: {
+      Transaction: {
+        type: 'object',
+        required: ['id', 'amount', 'date'],
+        properties: { id: { type: 'string' }, amount: { type: 'number' }, date: { type: 'string', format: 'date' }, memo: { type: 'string' } },
+        additionalProperties: false,
+      },
+      Policy: { type: 'object', required: ['version'], properties: { version: { type: 'integer' } }, additionalProperties: false },
+      Summary: { type: 'object', required: ['total', 'count'], properties: { total: { type: 'number' }, count: { type: 'integer' } }, additionalProperties: false },
+      Pick: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, label: { type: 'string' } }, additionalProperties: false },
+    },
+    contracts: {
+      bank: {
+        kind: 'capability',
+        intent: 'Read your bank account.',
+        interface: {
+          operations: {
+            listTransactions: {
+              description: 'List transactions since a date.',
+              input: { since: { type: 'date', required: false } },
+              output: 'Transaction[]',
+              scope: 'bank.read',
+              effect: 'read',
+            },
+            summary: { description: 'Sum up the account.', output: 'Summary', scope: 'bank.read', effect: 'read' },
+          },
+          events: { posted: { description: 'A transaction was posted.', payload: { id: { type: 'string' }, amount: { type: 'number' } }, scope: 'bank.read' } },
+          scopes: { 'bank.read': { description: 'Read your transactions.', sensitivity: 'low' } },
+        },
+      },
+      meter: {
+        kind: 'control',
+        intent: 'Show how far a number has come.',
+        interface: { props: { value: { type: 'number', description: 'How far.' }, label: { type: 'string', description: 'Accessible name.' } } },
+        surfaces,
+        accessibility: { role: 'meter', labelProp: 'label' },
+      },
+      picker: {
+        kind: 'control',
+        intent: 'Pick a transaction.',
+        interface: {
+          props: { label: { type: 'string', description: 'Accessible name.' } },
+          outputs: { picked: { type: 'Pick?', description: 'What was picked last.' } },
+        },
+        surfaces,
+        accessibility: { role: 'listbox', labelProp: 'label' },
+      },
+    },
+  };
+}
+
 function registry(): Record<string, Doc> {
   const files: Record<string, Doc> = {
     'test.oadcatalog.json': testCatalog(),
@@ -320,6 +381,7 @@ function registry(): Record<string, Doc> {
       surfaces: { visual: { start: 'summary', views: { summary: { body: { control: 't:label', props: { text: '=`Saved ${state.saved}`' } } } } } },
     }),
     'extra.oadcatalog.json': extraCatalog(),
+    'finance.oadcatalog.json': financeCatalog(),
     'catalog-cycle.oadcatalog.json': {
       oadCatalog: '0.2',
       id: CYCLE_B_ID,
@@ -366,7 +428,174 @@ function valid(): Record<string, Doc> {
     'steps-and-scope.oad.json': stepsAndScope(),
     'views-and-voice.oad.json': viewsAndVoice(),
     'grants-and-parts.oad.json': grantsAndParts(),
+    'static-types.oad.json': staticTypes(),
+    'static-types-undeclared-output.oad.json': undeclaredOutput(),
   };
+}
+
+/**
+ * Reads through names whose types are not known: the result of a code
+ * module that declares no output, and of an action that declares none but
+ * returns a value; an output written into a wider closed type; and the
+ * members of a can input that read list-macro and let variables.
+ */
+function undeclaredOutput(): Doc {
+  return definition('com.example.semantic-undeclared-output', 'Reads what a code module and an action give back when they declare no output, binds a control output into a wider type, and asks can about each row.', {
+    uses: { catalogs: { ...CATALOG, finance: FINANCE } },
+    types: {
+      Contact: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, label: { type: 'string' }, note: { type: 'string' } }, additionalProperties: false },
+      Row: { type: 'object', properties: { qty: { type: 'integer' }, name: { type: 'string' } }, additionalProperties: false },
+    },
+    code: { score: { description: 'Scores a word.', runtime: 'js', input: { word: { type: 'string' } }, source: 'export default ({ word }) => ({ score: word.length, bonus: 2 })' } },
+    grants: { scoring: { code: 'score', reason: 'Scores words.' } },
+    state: {
+      bonus: { type: 'number', initial: 0 },
+      contact: { type: 'Contact?', initial: null },
+      rows: { type: 'Row[]', initial: [] },
+    },
+    actions: {
+      play: {
+        description: 'Play a word.',
+        input: { word: { type: 'string' } },
+        steps: [
+          { code: 'score', with: { word: '=input.word' }, as: 'r', orElse: { score: 0 } },
+          { set: 'state.bonus', to: '=default(r.bonus, 0)' },
+          { if: 'r.score > 3', then: [{ return: { score: '=r.score', bonus: '=default(r.bonus, 0)' } }] },
+        ],
+      },
+      replay: {
+        description: 'Play a word again.',
+        input: { word: { type: 'string' } },
+        steps: [{ run: 'play', with: { word: '=input.word' }, as: 'p', orElse: { score: 0 } }, { set: 'state.bonus', to: '=default(p.bonus, 0)' }],
+      },
+      take: { description: 'Take some of a row.', input: { qty: { type: 'integer' }, name: { type: 'string' } }, steps: [] },
+    },
+    rules: { onPlay: { description: 'Keep the bonus.', when: { event: 'action:play' }, do: [{ set: 'state.bonus', to: '=default(event.output.bonus, 0)' }] } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            body: {
+              control: 't:box',
+              children: [
+                { control: 'finance:picker', props: { label: 'Contact' }, bind: { picked: 'state.contact' } },
+                { control: 't:label', props: { text: "=default(state.contact.note, '')" } },
+                { control: 't:label', props: { text: "=`${size(state.rows.filter(row, can('take', { qty: row.qty, name: row.name })))} rows`" } },
+                { control: 't:label', props: { text: "=`${let(first, state.rows[0], can('take', { qty: first.qty, name: 'x' }))}`" } },
+              ],
+            },
+          },
+        },
+      },
+      voice: { intents: { play: { action: 'play', examples: ['play {word}'], reply: "=`Bonus ${default(output.bonus, 0)}.`" } } },
+    },
+  });
+}
+
+/**
+ * Typed roots and local names used as their types allow, and every case that
+ * "Worked cases" in validation.md shows is not reported: a string written to
+ * a date, null written to a number, a number derived into an integer, a date
+ * bound to an optional string prop, a member of an open map, and a source
+ * whose output is a different closed map type naming the same members.
+ */
+function staticTypes(): Doc {
+  return definition('com.example.semantic-static-types', 'Reads typed roots and local names only as their types allow, and holds every worked case of static types that is not reported.', {
+    uses: { catalogs: { ...CATALOG, finance: FINANCE }, definitions: PART_USE },
+    types: {
+      Overview: { type: 'object', properties: { total: { type: 'number' }, count: { type: 'integer' } }, additionalProperties: false },
+      Settings: { type: 'object' },
+      Order: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' }, notes: { type: 'array', items: { type: 'string' } } }, additionalProperties: false },
+    },
+    capabilities: { bank: { contract: 'finance:bank', description: 'Your bank.' } },
+    grants: { readBank: { capability: 'bank', scopes: ['bank.read'], reason: 'Read your transactions.', where: 'default(input.amount, 0) < 1000' } },
+    state: {
+      goal: { type: 'number', initial: 1000 },
+      half: { type: 'integer', derive: 'state.goal / 2' },
+      lastDate: { type: 'date?', initial: null },
+      day: { type: 'date', initial: '2026-01-01' },
+      settings: { type: 'Settings', initial: {} },
+      theme: { type: 'any', derive: 'state.settings.theme' },
+      page: { type: 'Overview', source: { call: 'bank.summary' } },
+      deposits: { type: 'finance:Transaction[]', source: { call: 'bank.listTransactions', with: { since: '=state.lastDate' }, when: 'state.goal > 0' } },
+      policy: { type: 'finance:Policy', initial: { version: 1 } },
+      saved: { type: 'number', derive: 'sum(state.deposits.map(d, d.amount))' },
+      latest: { type: 'finance:Transaction?', derive: 'state.deposits.maxBy(d, d.date)' },
+      labels: { type: 'string[]', initial: [] },
+      startedAt: { type: 'datetime', initial: '=env.now' },
+      status: { type: 'string', derive: 'sources.deposits.status' },
+      online: { type: 'boolean', derive: 'capabilities.bank.available && grants.readBank.held && env.online' },
+      budgetLeft: { type: 'number', derive: 'parts.budget.state.remaining' },
+      helper: { type: 'string', derive: "default(user.onBehalfOf.person.name, user.name)" },
+      orders: { type: 'Order[]', initial: [] },
+    },
+    actions: {
+      rename: {
+        description: 'Rename the goal.',
+        input: { label: { type: 'string' } },
+        output: 'number',
+        allow: "size(input.label) > 0 && user.id != ''",
+        require: [{ that: 'state.policy.version >= 1', message: '=`Policy ${state.policy.version} applies.`' }],
+        steps: [
+          { set: 'state.lastDate', to: '=input.label' },
+          { set: 'state.goal', to: '=null' },
+          { let: 'n', to: '=size(input.label)' },
+          { call: 'bank.listTransactions', with: { since: '=state.day' }, as: 'found' },
+          { each: 'found', as: 'tx', indexAs: 'i', do: [{ append: 'state.labels', value: "=`${i}: ${default(tx.memo, '')}`" }] },
+          { each: 'found.filter(t, t.amount > 0)', do: [{ append: 'state.labels', value: '=item.id' }] },
+          { remove: 'state.labels', where: "item == '' && index >= 0" },
+          { return: '=n + size(found)' },
+        ],
+      },
+    },
+    rules: {
+      onPosted: { description: 'Raise the goal by what was posted.', when: { event: 'bank.posted' }, do: [{ set: 'state.goal', to: '=state.goal + event.amount' }] },
+      onRename: { description: 'Keep the label.', when: { event: 'action:rename' }, if: 'event.output > 0', do: [{ append: 'state.labels', value: '=event.input.label' }] },
+      onGoal: { description: 'Note a higher goal.', when: { changes: 'state.goal' }, if: 'event.current > event.previous', do: [{ set: 'state.lastDate', to: '=env.today' }] },
+    },
+    flows: {
+      shipping: {
+        description: 'Each order is shipped once.',
+        over: { collection: 'state.orders', key: 'id', field: 'status' },
+        initial: 'open',
+        states: {
+          // An each that names its element leaves item standing for the order.
+          open: { on: { ship: { to: 'shipped', if: "item.id != ''", do: [{ each: 'state.labels', as: 'label', do: [{ append: 'item.notes', value: '=`${item.id}: ${label} (${index})`' }] }] } } },
+          shipped: { final: true },
+        },
+      },
+    },
+    parts: { budget: { definition: 'budgetApp', with: { goal: '=state.goal' } } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: '=`${size(state.labels)} labels`',
+            input: { start: { type: 'string', required: false } },
+            state: { draft: { type: 'string', initial: "=default(view.start, '')" }, count: { type: 'integer', initial: 0 } },
+            body: {
+              control: 't:box',
+              children: [
+                { control: 't:field', props: { label: 'Day' }, bind: { value: 'state.day' } },
+                { control: 't:field', props: { label: 'Draft' }, bind: { value: 'view.draft' }, on: { change: { set: 'view.draft', to: "=default(event.value, '')" } } },
+                { control: 'finance:meter', props: { value: '=state.saved', label: 'Saved' } },
+                { control: 't:label', each: { in: 'state.deposits', as: 'tx', key: 'tx.id' }, when: 'tx.amount > 0', props: { text: '=`${index}: ${tx.date}`' } },
+                { control: 't:repeat', props: { items: '=state.deposits' }, slots: { row: { control: 't:label', props: { text: '=`${index}: ${item.name}`' } } } },
+                {
+                  control: 't:button',
+                  props: { label: 'Rename', disabled: "=!can('rename', { label: view.draft })", hidden: '=view.count > 3' },
+                  on: { press: [{ run: 'rename', with: { label: '=view.draft' }, as: 'n', orElse: 0 }, { set: 'view.count', to: '=view.count + n' }] },
+                },
+              ],
+            },
+          },
+        },
+      },
+      voice: { intents: { rename: { action: 'rename', examples: ['rename to {label}'], reply: '=`Renamed to ${input.label}; ${output} so far.`' } } },
+    },
+  });
 }
 
 function stepsAndScope(): Doc {
@@ -1688,6 +1917,275 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('catalog-paging-cursor-required.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/cursor', catalogUsing('The cursor input of an operation that pages is required.', pagedOp({ input: { cursor: { type: 'string' } }, output: 't:ItemPage', paging })));
   bad('catalog-pattern-outside-dialect.oadcatalog.json', 'type.invalid', '/types/Code/pattern', catalogUsing('A type pattern uses a backreference, which the pattern dialect does not have.', { stub }, {
     types: { Code: { type: 'string', pattern: '^(a)\\1$' } },
+  }));
+
+  // Static types: the places values go, members, operators, functions and macros
+  const ledgerState = {
+    goal: { type: 'number', initial: 1000 },
+    deposits: { type: 'finance:Transaction[]', initial: [] },
+    policy: { type: 'finance:Policy', initial: { version: 1 } },
+  };
+  const ledger = (description: string, extra: Doc = {}): Doc => {
+    const { state: more, uses: moreUses, ...rest } = extra;
+    return fixture(description, { uses: { catalogs: { ...CATALOG, finance: FINANCE }, ...(moreUses as Doc | undefined) }, state: { ...ledgerState, ...(more as Doc | undefined) }, ...rest });
+  };
+  const bank = { contract: 'finance:bank', description: 'Your bank.' };
+  const readBank = { capability: 'bank', scopes: ['bank.read'], reason: 'Read your transactions.' };
+  const act = (steps: unknown[], extra: Doc = {}): Doc => ({ act: { description: 'Act.', input: { label: { type: 'string' } }, steps, ...extra } });
+  const addAction = { description: 'Add.', input: { amount: { type: 'number' } }, steps: [] };
+
+  // The reported worked cases of validation.md, at the pointers it gives
+  bad('types-unknown-member-below-entry.oad.json', 'expression.unknownMember', '/state/saved/derive', ledger('A derived value reads a member that the closed element type of a list does not name.', {
+    state: { saved: { type: 'number', derive: 'sum(state.deposits.map(d, d.amont))' } },
+  }));
+  bad('types-unknown-member-catalog-type.oad.json', 'expression.unknownMember', '/actions/check/allow', ledger('An action guard reads a member that a closed catalog type does not name.', {
+    actions: { check: { description: 'Check.', allow: 'state.policy.versoin == 2', steps: [] } },
+  }));
+  bad('types-derive-mismatch.oad.json', 'expression.typeMismatch', '/state/total/derive', ledger('A derived value is a list, but its entry is a number.', {
+    state: { total: { type: 'number', derive: 'state.deposits.map(d, d.amount)' } },
+  }));
+  bad('types-set-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/to', ledger('A step writes a string to a number.', {
+    actions: act([{ set: 'state.goal', to: '=input.label' }]),
+  }));
+  bad('types-call-with-mismatch.oad.json', 'expression.typeMismatch', '/actions/load/steps/0/with/since', ledger('A computed input member is a number, but the operation takes a date.', {
+    capabilities: { bank },
+    grants: { readBank },
+    actions: { load: { description: 'Load.', steps: [{ call: 'bank.listTransactions', with: { since: '=state.goal' } }] } },
+  }));
+  bad('types-prop-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/props/value', ledger('A computed prop is a list, but the prop is a number.', {
+    surfaces: view({ control: 'finance:meter', props: { value: '=state.deposits', label: 'Saved' } }),
+  }));
+  bad('types-unknown-grant.oad.json', 'expression.unknownMember', '/state/held/derive', ledger('An expression reads a grant request that the definition does not make.', {
+    state: { held: { type: 'boolean', derive: 'grants.readSavings.held' } },
+  }));
+
+  // Every kind of place a value goes
+  bad('types-initial-mismatch.oad.json', 'expression.typeMismatch', '/state/startedAt/initial', ledger('A computed initial value is a string, but the entry is a number.', {
+    state: { startedAt: { type: 'number', initial: '=env.now' } },
+  }));
+  bad('types-source-mismatch.oad.json', 'expression.typeMismatch', '/state/recent/source', ledger('A sourced entry is a number, but its operation returns a list.', {
+    capabilities: { bank },
+    grants: { readBank },
+    state: { recent: { type: 'number', source: { call: 'bank.listTransactions' } } },
+  }));
+  bad('types-view-state-initial-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/state/count/initial', ledger('A computed view state initial value is a string, but the entry is an integer.', {
+    surfaces: view({ control: 't:label', props: { text: '=`${view.count}`' } }, { input: { start: { type: 'string', required: false } }, state: { count: { type: 'integer', initial: '=view.start' } } }),
+  }));
+  bad('types-append-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/value', ledger('A computed value appended to a list of strings is a number.', {
+    state: { tags: { type: 'string[]', initial: [] } },
+    actions: act([{ append: 'state.tags', value: '=state.goal' }]),
+  }));
+  bad('types-patch-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/with', ledger('A computed member of a patch is a number, but that member of the elements is a string.', {
+    actions: act([{ patch: 'state.deposits', where: 'item.amount < 0', with: { memo: '=item.amount' } }]),
+  }));
+  bad('types-run-with-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/with/amount', ledger('A computed input member is a string, but the action takes a number.', {
+    actions: { ...act([{ run: 'add', with: { amount: '=input.label' } }]), add: addAction },
+  }));
+  bad('types-run-with-whole-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/with', ledger('A computed input as a whole gives a string to a number field.', {
+    actions: { ...act([{ run: 'add', with: '={amount: input.label}' }]), add: addAction },
+  }));
+  bad('types-code-with-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/with/n', ledger('A computed input member of a code step is a string, but the module takes a number.', {
+    code: { score: { description: 'Scores a number.', runtime: 'js', input: { n: { type: 'number' } }, output: 'number', source: 'export default function ({ n }) { return n; }' } },
+    grants: { scoring: { code: 'score', reason: 'Scores numbers.' } },
+    actions: act([{ code: 'score', with: { n: '=input.label' } }]),
+  }));
+  bad('types-navigate-with-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/on/press/with/id', ledger('A computed view input is a list, but the view takes a number.', {
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: { body: { control: 't:button', props: { label: 'Open' }, on: { press: { navigate: 'detail', with: { id: '=state.deposits' } } } } },
+          detail: { input: { id: { type: 'number' } }, body: { control: 't:label', props: { text: '=`${view.id}`' } } },
+        },
+      },
+    },
+  }));
+  bad('types-source-with-mismatch.oad.json', 'expression.typeMismatch', '/state/recent/source/with/since', ledger('A computed source input is a number, but the operation takes a date.', {
+    capabilities: { bank },
+    grants: { readBank },
+    state: { recent: { type: 'finance:Transaction[]', source: { call: 'bank.listTransactions', with: { since: '=state.goal' } } } },
+  }));
+  bad('types-part-with-mismatch.oad.json', 'expression.typeMismatch', '/parts/budget/with/goal', ledger('A part input is driven with a string, but the state it drives is a number.', {
+    uses: { definitions: PART_USE },
+    parts: { budget: { definition: 'budgetApp', with: { goal: '=env.timezone' } } },
+  }));
+  bad('types-can-input-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/props/disabled', ledger('A member of the input map of a can call is a string, but the action takes a number.', {
+    actions: { add: addAction },
+    surfaces: view({ control: 't:button', props: { label: 'Add', disabled: "=!can('add', { amount: 'many' })" } }),
+  }));
+  bad('types-config-mismatch.oad.json', 'expression.typeMismatch', '/capabilities/store/config/collection', ledger('A computed config member is a boolean, but the config field is a string.', {
+    capabilities: { store: { contract: 't:store', description: 'Your items.', config: { collection: '=env.online' } } },
+  }));
+  bad('types-return-mismatch.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/return', ledger('A computed return value is a string, but the action returns a number.', {
+    actions: act([{ return: '=input.label' }], { output: 'number' }),
+  }));
+  bad('types-common-prop-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/props/hidden', ledger('A computed hidden prop is a number, not a boolean.', {
+    surfaces: view({ control: 't:label', props: { text: 'Goal', hidden: '=state.goal' } }),
+  }));
+  bad('types-bind-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/bind/value', ledger('A text field is bound to a number.', {
+    surfaces: view({ control: 't:field', props: { label: 'Goal' }, bind: { value: 'state.goal' } }),
+  }));
+  bad('types-once-mismatch.oad.json', 'expression.typeMismatch', '/actions/save/steps/0/once', ledger('A computed once is a number, not a string.', {
+    capabilities: { store },
+    grants: { write: { capability: 'store', scopes: ['store.write'], reason: 'Save items.' } },
+    actions: { save: { description: 'Save.', steps: [{ call: 'store.save', with: { item: { id: 'a', name: 'A' } }, once: '=state.goal' }] } },
+  }));
+  bad('types-allow-not-boolean.oad.json', 'expression.typeMismatch', '/actions/act/allow', ledger('An action guard is a number, not a boolean.', {
+    actions: act([], { allow: 'state.goal' }),
+  }));
+  bad('types-require-not-boolean.oad.json', 'expression.typeMismatch', '/actions/act/require/0/that', ledger('A requirement is a string, not a boolean.', {
+    actions: act([], { require: [{ that: 'input.label', message: 'Give a label.' }] }),
+  }));
+  bad('types-if-not-boolean.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/if', ledger('The condition of an if step is a list, not a boolean.', {
+    actions: act([{ if: 'state.deposits', then: [{ set: 'state.goal', to: 0 }] }]),
+  }));
+  bad('types-where-not-boolean.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/where', ledger('The condition of a remove is a number, not a boolean.', {
+    actions: act([{ remove: 'state.deposits', where: 'item.amount' }]),
+  }));
+  bad('types-when-not-boolean.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/when', ledger('The when of a node is a number, not a boolean.', {
+    surfaces: view({ control: 't:label', when: 'state.goal', props: { text: 'Goal' } }),
+  }));
+  bad('types-becomes-not-boolean.oad.json', 'expression.typeMismatch', '/rules/watch/when/becomes', ledger('A becomes trigger is a number, not a boolean.', {
+    rules: { watch: { description: 'Watch the goal.', when: { becomes: 'state.goal' }, do: [{ set: 'state.goal', to: 0 }] } },
+  }));
+  bad('types-rule-if-not-boolean.oad.json', 'expression.typeMismatch', '/rules/watch/if', ledger('The condition of a rule is a string, not a boolean.', {
+    rules: { watch: { description: 'Watch the goal.', when: { changes: 'state.goal' }, if: "'yes'", do: [{ set: 'state.goal', to: 0 }] } },
+  }));
+  bad('types-source-when-not-boolean.oad.json', 'expression.typeMismatch', '/state/recent/source/when', ledger('The when of a source is a number, not a boolean.', {
+    capabilities: { bank },
+    grants: { readBank },
+    state: { recent: { type: 'finance:Transaction[]', source: { call: 'bank.listTransactions', when: 'state.goal' } } },
+  }));
+  bad('types-grant-where-not-boolean.oad.json', 'expression.typeMismatch', '/grants/readBank/where', ledger('A grant condition is a string, not a boolean.', {
+    capabilities: { bank },
+    grants: { readBank: { ...readBank, where: 'input.since' } },
+  }));
+  const payFlow = (on: Doc): Doc => ({ checkout: { description: 'A checkout.', initial: 'shopping', states: { shopping: { on: { pay: { to: 'paid', ...on } } }, paid: { final: true } } } });
+  bad('types-transition-if-not-boolean.oad.json', 'expression.typeMismatch', '/flows/checkout/states/shopping/on/pay/if', ledger('The condition of a transition is a number, not a boolean.', {
+    flows: payFlow({ if: 'state.goal' }),
+  }));
+  bad('types-transition-allow-not-boolean.oad.json', 'expression.typeMismatch', '/flows/checkout/states/shopping/on/pay/allow', ledger('The guard of a transition is a map, not a boolean.', {
+    flows: payFlow({ allow: 'state.policy' }),
+  }));
+  bad('types-each-not-list.oad.json', 'expression.typeMismatch', '/actions/act/steps/0/each', ledger('An each step iterates a number.', {
+    actions: act([{ each: 'state.goal', do: [{ set: 'state.goal', to: '=index' }] }]),
+  }));
+  bad('types-node-each-not-list.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/each/in', ledger('A node repeats over a map.', {
+    surfaces: view({ control: 't:label', each: { in: 'state.policy', as: 'p', key: 'p' }, props: { text: 'Policy' } }),
+  }));
+
+  // Unknown members under a root and below an entry or a local name
+  bad('types-unknown-env.oad.json', 'expression.unknownMember', '/state/zone/derive', ledger('An expression reads an env member that does not exist.', {
+    state: { zone: { type: 'string', derive: 'env.timezon' } },
+  }));
+  bad('types-unknown-user.oad.json', 'expression.unknownMember', '/actions/act/allow', ledger('An action guard reads a user member that does not exist.', {
+    actions: act([], { allow: "user.emial != ''" }),
+  }));
+  bad('types-unknown-error.oad.json', 'expression.unknownMember', '/actions/act/steps/0/onError/0/to', ledger('An onError step reads an error member that does not exist.', {
+    state: { problem: { type: 'string?', initial: null } },
+    actions: { ...act([{ run: 'add', with: { amount: 1 }, onError: [{ set: 'state.problem', to: '=error.cod' }] }]), add: addAction },
+  }));
+  bad('types-unknown-handler-event.oad.json', 'expression.unknownMember', '/surfaces/visual/views/home/body/on/change/to', ledger('A handler reads a member the control event payload does not have.', {
+    surfaces: view({ control: 't:field', props: { label: 'Draft' }, on: { change: { set: 'view.draft', to: '=event.vlue' } } }, { state: { draft: { type: 'string?', initial: null } } }),
+  }));
+  bad('types-unknown-rule-event.oad.json', 'expression.unknownMember', '/rules/onPosted/do/0/to', ledger('A rule reads a member its capability event payload does not have.', {
+    capabilities: { bank },
+    grants: { readBank },
+    rules: { onPosted: { description: 'Raise the goal.', when: { event: 'bank.posted' }, do: [{ set: 'state.goal', to: '=event.amout' }] } },
+  }));
+  bad('types-unknown-part-member.oad.json', 'expression.unknownMember', '/state/left/derive', ledger('An expression reads a part member other than state.', {
+    uses: { definitions: PART_USE },
+    parts: { budget: { definition: 'budgetApp' } },
+    state: { left: { type: 'number', derive: 'parts.budget.saved' } },
+  }));
+  bad('types-path-unknown-member.oad.json', 'expression.unknownMember', '/actions/act/steps/0/set', ledger('A write target names a member that a closed catalog type does not name.', {
+    actions: act([{ set: 'state.policy.versoin', to: 2 }]),
+  }));
+  bad('types-selector-field-unknown.oad.json', 'expression.unknownMember', '/actions/act/steps/0/set', ledger('A selector compares a member that the closed element type does not name.', {
+    actions: act([{ set: 'state.deposits[idd=input.label].memo', to: 'x' }]),
+  }));
+  bad('types-call-as-unknown-member.oad.json', 'expression.unknownMember', '/actions/act/steps/1/to', ledger('A step reads a member that the output of an earlier call does not have.', {
+    capabilities: { bank },
+    grants: { readBank },
+    actions: act([{ call: 'bank.summary', as: 'sum' }, { set: 'state.goal', to: '=sum.totl' }]),
+  }));
+  bad('types-each-as-unknown-member.oad.json', 'expression.unknownMember', '/actions/act/steps/0/do/0/to', ledger('An each step reads a member that its element does not have.', {
+    actions: act([{ each: 'state.deposits', as: 'd', do: [{ set: 'state.goal', to: '=d.amont' }] }]),
+  }));
+  bad('types-let-unknown-member.oad.json', 'expression.unknownMember', '/actions/act/steps/1/to', ledger('A step reads a member that the value of a let does not have.', {
+    actions: act([{ let: 'p', to: '=state.policy' }, { set: 'state.goal', to: '=p.versoin' }]),
+  }));
+  bad('types-item-unknown-member.oad.json', 'expression.unknownMember', '/actions/act/steps/0/where', ledger('The condition of a remove reads a member the elements do not have.', {
+    actions: act([{ remove: 'state.deposits', where: 'item.amont < 0' }]),
+  }));
+  bad('types-slot-unknown-member.oad.json', 'expression.unknownMember', '/surfaces/visual/views/home/body/slots/row/props/text', ledger('A slot template reads a member its scope variable does not have.', {
+    surfaces: view({ control: 't:repeat', props: { items: '=state.deposits' }, slots: { row: { control: 't:label', props: { text: '=item.nam' } } } }),
+  }));
+
+  bad('types-literal-through-union.oad.json', 'value.typeMismatch', '/actions/act/steps/0/to', ledger('A literal written through a type of alternatives is a number, but every alternative that names the member makes it a string.', {
+    types: {
+      Payment: {
+        oneOf: [
+          { type: 'object', properties: { kind: { const: 'card' }, last4: { type: 'string' } }, additionalProperties: false },
+          { type: 'object', properties: { kind: { const: 'cash' } }, additionalProperties: false },
+        ],
+      },
+    },
+    state: { payment: { type: 'Payment?', initial: null } },
+    actions: act([{ set: 'state.payment.last4', to: 4242 }]),
+  }));
+
+  // What an action or a code module gives back
+  const quiet = { description: 'Gives nothing back.', steps: [] };
+  bad('types-run-as-without-return.oad.json', 'expression.unknownMember', '/actions/act/steps/1/to', ledger('An action that declares no output and never returns gives back null, so its fallback is all a step can read.', {
+    actions: { ...act([{ run: 'quiet', as: 'r', orElse: { score: 0 } }, { set: 'state.goal', to: '=r.bonus' }]), quiet },
+  }));
+  bad('types-reply-output-without-return.oad.json', 'expression.unknownMember', '/surfaces/voice/intents/stay/reply', ledger('A reply reads a member that neither the output of an action that never returns nor its fallback has.', {
+    actions: { quiet },
+    surfaces: { voice: { intents: { stay: { action: 'quiet', examples: ['stay'], reply: '=`${default(output, {score: 0}).bonus}`' } } } },
+  }));
+  bad('types-code-as-declared-output.oad.json', 'expression.typeMismatch', '/actions/act/steps/1/to', ledger('A step reads a member of the result of a code module whose declared output is a number.', {
+    code: { score: { description: 'Scores a word.', runtime: 'js', input: { word: { type: 'string' } }, output: 'number', source: 'export default ({ word }) => word.length' } },
+    grants: { scoring: { code: 'score', reason: 'Scores words.' } },
+    actions: act([{ code: 'score', with: { word: '=input.label' }, as: 'r' }, { set: 'state.goal', to: '=r.score' }]),
+  }));
+  bad('types-bind-output-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/bind/picked', ledger('A control output is written into a closed type that does not name all its members.', {
+    types: { Ref: { type: 'object', properties: { id: { type: 'string' } }, additionalProperties: false } },
+    state: { ref: { type: 'Ref?', initial: null } },
+    surfaces: view({ control: 'finance:picker', props: { label: 'Pick' }, bind: { picked: 'state.ref' } }),
+  }));
+
+  // The members of a can input that read list-macro and let variables
+  const rows = { types: { Row: { type: 'object', properties: { qty: { type: 'integer' }, name: { type: 'string' } }, additionalProperties: false } } };
+  const rowState = { rows: { type: 'Row[]', initial: [] }, grid: { type: { type: 'array', items: { type: 'array', items: { $ref: '#/types/Row' } } }, initial: [] } };
+  bad('types-can-macro-member.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/props/text', ledger('can is asked about each row with a string for a number input.', {
+    ...rows,
+    state: rowState,
+    actions: { add: addAction },
+    surfaces: view({ control: 't:label', props: { text: "=`${size(state.rows.filter(row, can('add', { amount: row.name })))}`" } }),
+  }));
+  bad('types-can-let-member.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/props/text', ledger('can is asked with a string, read through a let, for a number input.', {
+    ...rows,
+    state: rowState,
+    actions: { add: addAction },
+    surfaces: view({ control: 't:label', props: { text: "=`${let(first, state.rows[0], can('add', { amount: first.name }))}`" } }),
+  }));
+  bad('types-can-nested-macro-member.oad.json', 'expression.typeMismatch', '/surfaces/visual/views/home/body/props/text', ledger('can is asked about each cell of a grid with a string for a number input.', {
+    ...rows,
+    state: rowState,
+    actions: { add: addAction },
+    surfaces: view({ control: 't:label', props: { text: "=`${state.grid.all(line, line.exists(cell, can('add', { amount: cell.name })))}`" } }),
+  }));
+
+  // Operators, functions and macros
+  bad('types-operator-mismatch.oad.json', 'expression.typeMismatch', '/state/note/derive', ledger('An expression adds a number and a string.', {
+    state: { note: { type: 'string', derive: "state.goal + ' left'" } },
+  }));
+  bad('types-function-mismatch.oad.json', 'expression.typeMismatch', '/state/count/derive', ledger('An expression takes the size of a number.', {
+    state: { count: { type: 'number', derive: 'size(state.goal)' } },
+  }));
+  bad('types-macro-mismatch.oad.json', 'expression.typeMismatch', '/state/count/derive', ledger('A filter keeps the elements for which a number holds.', {
+    state: { count: { type: 'number', derive: 'size(state.deposits.filter(d, d.amount))' } },
   }));
 
   // Design systems, checked against the registry

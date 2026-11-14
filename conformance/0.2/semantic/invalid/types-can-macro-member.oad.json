@@ -1,0 +1,93 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "can is asked about each row with a string for a number input."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1000
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "initial": []
+    },
+    "policy": {
+      "type": "finance:Policy",
+      "initial": {
+        "version": 1
+      }
+    },
+    "rows": {
+      "type": "Row[]",
+      "initial": []
+    },
+    "grid": {
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/types/Row"
+          }
+        }
+      },
+      "initial": []
+    }
+  },
+  "types": {
+    "Row": {
+      "type": "object",
+      "properties": {
+        "qty": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "actions": {
+    "add": {
+      "description": "Add.",
+      "input": {
+        "amount": {
+          "type": "number"
+        }
+      },
+      "steps": []
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=`${size(state.rows.filter(row, can('add', { amount: row.name })))}`"
+            }
+          }
+        }
+      }
+    }
+  }
+}

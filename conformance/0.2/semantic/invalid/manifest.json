@@ -1338,6 +1338,372 @@
     "violates": "A type pattern uses a backreference, which the pattern dialect does not have."
   },
   {
+    "file": "types-unknown-member-below-entry.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/state/saved/derive",
+    "violates": "A derived value reads a member that the closed element type of a list does not name."
+  },
+  {
+    "file": "types-unknown-member-catalog-type.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/check/allow",
+    "violates": "An action guard reads a member that a closed catalog type does not name."
+  },
+  {
+    "file": "types-derive-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/total/derive",
+    "violates": "A derived value is a list, but its entry is a number."
+  },
+  {
+    "file": "types-set-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/to",
+    "violates": "A step writes a string to a number."
+  },
+  {
+    "file": "types-call-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/load/steps/0/with/since",
+    "violates": "A computed input member is a number, but the operation takes a date."
+  },
+  {
+    "file": "types-prop-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/value",
+    "violates": "A computed prop is a list, but the prop is a number."
+  },
+  {
+    "file": "types-unknown-grant.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/state/held/derive",
+    "violates": "An expression reads a grant request that the definition does not make."
+  },
+  {
+    "file": "types-initial-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/startedAt/initial",
+    "violates": "A computed initial value is a string, but the entry is a number."
+  },
+  {
+    "file": "types-source-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/recent/source",
+    "violates": "A sourced entry is a number, but its operation returns a list."
+  },
+  {
+    "file": "types-view-state-initial-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/state/count/initial",
+    "violates": "A computed view state initial value is a string, but the entry is an integer."
+  },
+  {
+    "file": "types-append-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/value",
+    "violates": "A computed value appended to a list of strings is a number."
+  },
+  {
+    "file": "types-patch-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/with",
+    "violates": "A computed member of a patch is a number, but that member of the elements is a string."
+  },
+  {
+    "file": "types-run-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/with/amount",
+    "violates": "A computed input member is a string, but the action takes a number."
+  },
+  {
+    "file": "types-run-with-whole-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/with",
+    "violates": "A computed input as a whole gives a string to a number field."
+  },
+  {
+    "file": "types-code-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/with/n",
+    "violates": "A computed input member of a code step is a string, but the module takes a number."
+  },
+  {
+    "file": "types-navigate-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/on/press/with/id",
+    "violates": "A computed view input is a list, but the view takes a number."
+  },
+  {
+    "file": "types-source-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/recent/source/with/since",
+    "violates": "A computed source input is a number, but the operation takes a date."
+  },
+  {
+    "file": "types-part-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/parts/budget/with/goal",
+    "violates": "A part input is driven with a string, but the state it drives is a number."
+  },
+  {
+    "file": "types-can-input-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/disabled",
+    "violates": "A member of the input map of a can call is a string, but the action takes a number."
+  },
+  {
+    "file": "types-config-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/capabilities/store/config/collection",
+    "violates": "A computed config member is a boolean, but the config field is a string."
+  },
+  {
+    "file": "types-return-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/return",
+    "violates": "A computed return value is a string, but the action returns a number."
+  },
+  {
+    "file": "types-common-prop-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/hidden",
+    "violates": "A computed hidden prop is a number, not a boolean."
+  },
+  {
+    "file": "types-bind-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/bind/value",
+    "violates": "A text field is bound to a number."
+  },
+  {
+    "file": "types-once-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/save/steps/0/once",
+    "violates": "A computed once is a number, not a string."
+  },
+  {
+    "file": "types-allow-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/allow",
+    "violates": "An action guard is a number, not a boolean."
+  },
+  {
+    "file": "types-require-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/require/0/that",
+    "violates": "A requirement is a string, not a boolean."
+  },
+  {
+    "file": "types-if-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/if",
+    "violates": "The condition of an if step is a list, not a boolean."
+  },
+  {
+    "file": "types-where-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/where",
+    "violates": "The condition of a remove is a number, not a boolean."
+  },
+  {
+    "file": "types-when-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/when",
+    "violates": "The when of a node is a number, not a boolean."
+  },
+  {
+    "file": "types-becomes-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/rules/watch/when/becomes",
+    "violates": "A becomes trigger is a number, not a boolean."
+  },
+  {
+    "file": "types-rule-if-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/rules/watch/if",
+    "violates": "The condition of a rule is a string, not a boolean."
+  },
+  {
+    "file": "types-source-when-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/recent/source/when",
+    "violates": "The when of a source is a number, not a boolean."
+  },
+  {
+    "file": "types-grant-where-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/grants/readBank/where",
+    "violates": "A grant condition is a string, not a boolean."
+  },
+  {
+    "file": "types-transition-if-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/flows/checkout/states/shopping/on/pay/if",
+    "violates": "The condition of a transition is a number, not a boolean."
+  },
+  {
+    "file": "types-transition-allow-not-boolean.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/flows/checkout/states/shopping/on/pay/allow",
+    "violates": "The guard of a transition is a map, not a boolean."
+  },
+  {
+    "file": "types-each-not-list.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/0/each",
+    "violates": "An each step iterates a number."
+  },
+  {
+    "file": "types-node-each-not-list.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/each/in",
+    "violates": "A node repeats over a map."
+  },
+  {
+    "file": "types-unknown-env.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/state/zone/derive",
+    "violates": "An expression reads an env member that does not exist."
+  },
+  {
+    "file": "types-unknown-user.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/allow",
+    "violates": "An action guard reads a user member that does not exist."
+  },
+  {
+    "file": "types-unknown-error.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/0/onError/0/to",
+    "violates": "An onError step reads an error member that does not exist."
+  },
+  {
+    "file": "types-unknown-handler-event.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/surfaces/visual/views/home/body/on/change/to",
+    "violates": "A handler reads a member the control event payload does not have."
+  },
+  {
+    "file": "types-unknown-rule-event.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/rules/onPosted/do/0/to",
+    "violates": "A rule reads a member its capability event payload does not have."
+  },
+  {
+    "file": "types-unknown-part-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/state/left/derive",
+    "violates": "An expression reads a part member other than state."
+  },
+  {
+    "file": "types-path-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/0/set",
+    "violates": "A write target names a member that a closed catalog type does not name."
+  },
+  {
+    "file": "types-selector-field-unknown.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/0/set",
+    "violates": "A selector compares a member that the closed element type does not name."
+  },
+  {
+    "file": "types-call-as-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/1/to",
+    "violates": "A step reads a member that the output of an earlier call does not have."
+  },
+  {
+    "file": "types-each-as-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/0/do/0/to",
+    "violates": "An each step reads a member that its element does not have."
+  },
+  {
+    "file": "types-let-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/1/to",
+    "violates": "A step reads a member that the value of a let does not have."
+  },
+  {
+    "file": "types-item-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/0/where",
+    "violates": "The condition of a remove reads a member the elements do not have."
+  },
+  {
+    "file": "types-slot-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/surfaces/visual/views/home/body/slots/row/props/text",
+    "violates": "A slot template reads a member its scope variable does not have."
+  },
+  {
+    "file": "types-literal-through-union.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/actions/act/steps/0/to",
+    "violates": "A literal written through a type of alternatives is a number, but every alternative that names the member makes it a string."
+  },
+  {
+    "file": "types-run-as-without-return.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/act/steps/1/to",
+    "violates": "An action that declares no output and never returns gives back null, so its fallback is all a step can read."
+  },
+  {
+    "file": "types-reply-output-without-return.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/surfaces/voice/intents/stay/reply",
+    "violates": "A reply reads a member that neither the output of an action that never returns nor its fallback has."
+  },
+  {
+    "file": "types-code-as-declared-output.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/actions/act/steps/1/to",
+    "violates": "A step reads a member of the result of a code module whose declared output is a number."
+  },
+  {
+    "file": "types-bind-output-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/bind/picked",
+    "violates": "A control output is written into a closed type that does not name all its members."
+  },
+  {
+    "file": "types-can-macro-member.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/text",
+    "violates": "can is asked about each row with a string for a number input."
+  },
+  {
+    "file": "types-can-let-member.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/text",
+    "violates": "can is asked with a string, read through a let, for a number input."
+  },
+  {
+    "file": "types-can-nested-macro-member.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/views/home/body/props/text",
+    "violates": "can is asked about each cell of a grid with a string for a number input."
+  },
+  {
+    "file": "types-operator-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/note/derive",
+    "violates": "An expression adds a number and a string."
+  },
+  {
+    "file": "types-function-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/count/derive",
+    "violates": "An expression takes the size of a number."
+  },
+  {
+    "file": "types-macro-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/count/derive",
+    "violates": "A filter keeps the elements for which a number holds."
+  },
+  {
     "file": "design-unknown-contract.oaddesign.json",
     "code": "design.unknownContract",
     "pointer": "/variants/com.example.semantic-test:slider",

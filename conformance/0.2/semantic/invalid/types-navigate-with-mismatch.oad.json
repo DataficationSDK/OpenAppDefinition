@@ -1,0 +1,73 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A computed view input is a list, but the view takes a number."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1000
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "initial": []
+    },
+    "policy": {
+      "type": "finance:Policy",
+      "initial": {
+        "version": 1
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:button",
+            "props": {
+              "label": "Open"
+            },
+            "on": {
+              "press": {
+                "navigate": "detail",
+                "with": {
+                  "id": "=state.deposits"
+                }
+              }
+            }
+          }
+        },
+        "detail": {
+          "input": {
+            "id": {
+              "type": "number"
+            }
+          },
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=`${view.id}`"
+            }
+          }
+        }
+      }
+    }
+  }
+}

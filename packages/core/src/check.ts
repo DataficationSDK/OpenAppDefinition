@@ -14,10 +14,17 @@ import {
   parse,
   parsePath,
   references,
-  valueExpressions,
   ANY,
+  BOOLEAN,
+  STRING,
+  checkExpression as typeExpression,
+  checkPath as typePath,
+  describeType,
+  jsonType,
+  listOf,
+  mapOf,
 } from '@openappdefinition/expr';
-import type { CallExpr, Expr, PathSegment, StaticType } from '@openappdefinition/expr';
+import type { CallExpr, Expr, MapType, PathSegment, StaticType, TypeProblem, TypedCall } from '@openappdefinition/expr';
 import { specVersion, validateDocument, versionMarkers } from '@openappdefinition/schema';
 import type { DocumentKind } from '@openappdefinition/schema';
 import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
@@ -45,6 +52,7 @@ import {
   checkValue,
 } from './types.ts';
 import type { ResolvedType, StaticTypes, TypeContext, ValueIssue } from './types.ts';
+import { DefinitionTypes, elementOf, typeAtNames, unionMany } from './typing.ts';
 import { asArray, asObject, asString, dict, entriesOf, isObject, jsonShapeProblem, keysOf, own, setOwn } from './util.ts';
 import type { Obj } from './util.ts';
 
@@ -422,11 +430,35 @@ export interface TargetPlace {
   flow?: string;
 }
 
-/** The static type found by following names; `any` where it cannot be followed. */
-function staticAt(type: StaticType, names: readonly string[]): StaticType {
-  let t = type;
-  for (const n of names) t = t.kind === 'map' ? t.member(n) ?? (t.closed ? ANY : t.rest) : ANY;
-  return t;
+/**
+ * Where a value goes, with the type it must be compatible with (the table
+ * "Where values go" in validation.md): `whole` compares the whole value;
+ * `fields` compares each computed member of a `with` or `config` object with
+ * the field of that name, and a computed `with` as a whole with the closed
+ * field map; `partial` compares only the members a `patch` names.
+ */
+type Place =
+  | { kind: 'whole'; type: () => StaticType; what: string }
+  | { kind: 'fields'; fields: MapType; what: string; whole: boolean }
+  | { kind: 'partial'; type: () => StaticType; what: string };
+
+/** Expression sites (written without `=`) whose value must be a boolean, by position. */
+const CONDITION_POSITIONS: ReadonlySet<string> = new Set(['allow', 'requireThat', 'ruleIf', 'becomes', 'sourceWhen', 'transitionIf', 'transitionAllow', 'grantWhere', 'partGrantWhere']);
+const ANY_LIST = listOf(ANY);
+/** A selector expression with no type of its own, for typing a path apart from its selectors. */
+const NULL_TREE: Expr = { kind: 'literal', pos: 0, value: null };
+
+/** "a number", "a list (list<string>)": a type for a message. */
+function typeName(t: StaticType): string {
+  switch (t.kind) {
+    case 'list':
+    case 'map':
+      return `a ${t.kind} (${describeType(t, 1)})`;
+    case 'any':
+      return 'a value of any type';
+    default:
+      return `a ${t.kind}`;
+  }
 }
 
 function targetTypeOf(def: unknown, segs: PathSegment[], place: TargetPlace, tctx: TypeContext, stypes: StaticTypes): TargetType | undefined {
@@ -459,7 +491,7 @@ function targetTypeOf(def: unknown, segs: PathSegment[], place: TargetPlace, tct
   }
   const resolved = typeRef === undefined ? undefined : resolveTypeRef(tctx, typeRef as TypeRef).type;
   let rootDeclared = resolved === undefined ? undefined : typeAtPath(resolved, through);
-  let rootStatic = staticAt(stypes.fromRef(typeRef), through);
+  let rootStatic = typeAtNames(stypes.fromRef(typeRef), through);
   if (element) {
     rootDeclared = elementTypeOf(rootDeclared);
     rootStatic = rootStatic.kind === 'list' ? rootStatic.element : ANY;
@@ -515,6 +547,11 @@ class DefinitionChecker {
   private readonly tctx: TypeContext;
   private readonly stypes: StaticTypes;
   private readonly patterns = new PatternBudget();
+  private readonly types: DefinitionTypes;
+  /** The places values go, by the pointer of the value, registered before the walk reaches the value. */
+  private readonly places = new Map<string, Place>();
+  /** Write targets that name something writable, with their types, by the pointer of the path. */
+  private readonly targets = new Map<string, TargetType>();
 
   private readonly state: Obj;
   private readonly actions: Obj;
@@ -550,6 +587,7 @@ class DefinitionChecker {
     this.session = session;
     this.tctx = definitionTypeContext(linked);
     this.stypes = staticTypes(this.tctx);
+    this.types = new DefinitionTypes(linked, this.stypes, this.tctx);
     this.state = asObject(own(this.def, 'state'));
     this.actions = asObject(own(this.def, 'actions'));
     this.flows = asObject(own(this.def, 'flows'));
@@ -586,7 +624,8 @@ class DefinitionChecker {
       },
     });
     this.names();
-    this.types();
+    this.typeReferences();
+    this.topPlaces();
     walkDefinition(this.linked, {
       site: (site, ctx) => this.site(site.kind, site.value, site.pointer, ctx, site.pathKind),
       step: (step, pointer, ctx) => this.step(step, pointer, ctx),
@@ -672,7 +711,7 @@ class DefinitionChecker {
 
   // Types
 
-  private types(): void {
+  private typeReferences(): void {
     checkTypes(this.tctx, own(this.def, 'types'), '/types', this.diags);
     for (const [name, entry] of entriesOf(this.state)) checkTypeRef(this.tctx, own(entry, 'type'), joinPointer('/state', name, 'type'), this.diags);
     for (const [name, action] of entriesOf(this.actions)) {
@@ -689,6 +728,51 @@ class DefinitionChecker {
       const p = joinPointer('/surfaces/visual/views', name);
       checkFieldMap(this.tctx, own(view, 'input'), `${p}/input`, this.diags, true, this.patterns);
       for (const [entry, decl] of entriesOf(own(view, 'state'))) checkTypeRef(this.tctx, own(decl, 'type'), joinPointer(`${p}/state`, entry, 'type'), this.diags);
+    }
+  }
+
+  /**
+   * Registers the places of values outside steps and nodes (derived and
+   * initial values, source inputs, capability config, the inputs a part is
+   * driven with), so that a computed value is compared when the walk reaches
+   * it.
+   */
+  private topPlaces(): void {
+    const t = this.types;
+    for (const [name, entry] of entriesOf(this.state)) {
+      const p = joinPointer('/state', name);
+      const type = (): StaticType => t.fromRef(own(entry, 'type'));
+      this.places.set(`${p}/derive`, { kind: 'whole', type, what: `the derived value of ${name}` });
+      this.places.set(`${p}/initial`, { kind: 'whole', type, what: `the initial value of ${name}` });
+      const call = asString(own(own(entry, 'source'), 'call'));
+      const op = call === undefined ? undefined : t.operation(call);
+      if (op !== undefined) this.places.set(`${p}/source/with`, { kind: 'fields', fields: op.input, what: `the with of operation ${call}`, whole: true });
+    }
+    for (const alias of Object.keys(this.caps)) {
+      const match = capabilityContract(this.linked, alias);
+      if (match === undefined) continue;
+      const fields = t.fieldMap(own(match.contract.interface, 'config'), catalogContext(this.linked, match.catalog));
+      this.places.set(joinPointer('/capabilities', alias, 'config'), { kind: 'fields', fields, what: `the config of capability ${alias}`, whole: false });
+    }
+    for (const [name, part] of entriesOf(this.parts)) {
+      const linkedPart = own(this.linked.parts, name) as Linked | undefined;
+      if (linkedPart === undefined) continue;
+      const pdef = linkedPart.definition as unknown as Obj;
+      const inputs = asObject(own(own(pdef, 'exports'), 'inputs'));
+      for (const key of keysOf(own(part, 'with'))) {
+        if (!Object.hasOwn(inputs, key)) continue;
+        const segs = this.segments(inputs[key], false) as string[] | undefined;
+        if (segs === undefined || segs[0] !== 'state' || segs.length < 2) continue;
+        const entryType = own(own(own(pdef, 'state'), segs[1]!), 'type');
+        const type = (): StaticType => typeAtNames(t.fromRef(entryType, t.partContext(linkedPart)), segs.slice(2));
+        this.places.set(joinPointer('/parts', name, 'with', key), { kind: 'whole', type, what: `the value driven into input ${key} of part ${name}` });
+      }
+    }
+    for (const [view, decl] of entriesOf(this.views)) {
+      for (const [entry, st] of entriesOf(own(decl, 'state'))) {
+        const type = (): StaticType => t.fromRef(own(st, 'type'));
+        this.places.set(joinPointer('/surfaces/visual/views', view, 'state', entry, 'initial'), { kind: 'whole', type, what: `the initial value of view state ${entry}` });
+      }
     }
   }
 
@@ -751,26 +835,231 @@ class DefinitionChecker {
         return;
       }
       // A selector's expression sees the scope of the step or node that holds the path.
-      for (const seg of r) if (typeof seg !== 'string') this.checkExpression(seg.tree, pointer, derived(ctx, { effects: false }), true);
+      for (const seg of r) if (typeof seg !== 'string') this.typedExpression(seg.tree, pointer, derived(ctx, { effects: false }), true);
+      this.pathTypes(r, pointer, ctx, pathKind);
       return;
     }
     if (kind === 'expression') {
-      if (typeof value === 'string') this.expression(value, pointer, ctx);
+      if (typeof value !== 'string') return;
+      const t = this.expression(value, pointer, ctx);
+      this.types.record(pointer, t);
+      this.condition(t, pointer, ctx);
+      const place = this.places.get(pointer);
+      if (place !== undefined && place.kind === 'whole') this.compareAt(t, place.type(), pointer, place.what);
       return;
     }
-    for (const { pointer: inner, source } of valueExpressions(value)) this.expression(source, pointer + inner, ctx);
+    const t = this.dynamic(value, pointer, ctx, 0);
+    this.types.record(pointer, t);
+    const place = this.places.get(pointer);
+    if (place !== undefined) this.placeCheck(place, value, t, pointer);
   }
 
-  private expression(source: string, pointer: string, ctx: SiteContext): void {
+  /**
+   * The static type of a dynamic value: as a JSON value, except that each
+   * expression in it has its inferred type. Checks every expression in it,
+   * and records the types of the members of an object or the elements of an
+   * array at its top, where the places of `with` and `config` members are.
+   */
+  private dynamic(value: unknown, pointer: string, ctx: SiteContext, depth: number): StaticType {
+    if (typeof value === 'string') {
+      if (value.startsWith('==') || !value.startsWith('=')) return STRING;
+      return this.expression(value.slice(1), pointer, ctx);
+    }
+    // A checked document is at most 256 levels deep, so this is never reached for one.
+    if (depth > MAX_DOCUMENT_DEPTH) return ANY;
+    if (Array.isArray(value)) {
+      if (value.length === 0) return ANY_LIST;
+      const items: StaticType[] = [];
+      value.forEach((v, i) => {
+        const p = `${pointer}/${i}`;
+        const t = this.dynamic(v, p, ctx, depth + 1);
+        if (depth === 0) this.types.record(p, t);
+        items.push(t);
+      });
+      return listOf(unionMany(items));
+    }
+    if (isObject(value)) {
+      const members = new Map<string, StaticType>();
+      for (const key of Object.keys(value)) {
+        const p = `${pointer}/${escapePointerToken(key)}`;
+        const t = this.dynamic(value[key], p, ctx, depth + 1);
+        if (depth === 0) this.types.record(p, t);
+        members.set(key, t);
+      }
+      return mapOf(members);
+    }
+    return jsonType(value);
+  }
+
+  /** Checks an expression and returns its static type; `any` when it does not parse. */
+  private expression(source: string, pointer: string, ctx: SiteContext): StaticType {
     const expr = this.parsed(source);
     if (expr instanceof ExprSyntaxError) {
       this.add('expression.syntax', pointer, expr.message);
-      return;
+      return ANY;
     }
-    this.checkExpression(expr, pointer, ctx);
+    return this.typedExpression(expr, pointer, ctx, false);
   }
 
-  private checkExpression(expr: Expr, pointer: string, ctx: SiteContext, inSelector = false): void {
+  /** Checks a parsed expression, including its static types, and returns its static type. */
+  private typedExpression(expr: Expr, pointer: string, ctx: SiteContext, inSelector: boolean): StaticType {
+    const reported = this.checkExpression(expr, pointer, ctx, inSelector);
+    const scope = this.types.scope(ctx);
+    const calls: TypedCall[] = [];
+    let result;
+    try {
+      result = typeExpression(expr, scope, { onCall: (call) => calls.push(call) });
+    } catch (e) {
+      // The engine is bounded by the expression limits; a failure here is reported rather than taken as a pass.
+      this.add('expression.typeMismatch', pointer, `the types of this expression could not be checked: ${e instanceof Error ? e.message : String(e)}`);
+      return ANY;
+    }
+    this.typeProblems(result.problems, pointer, reported);
+    for (const call of calls) this.canInput(call, pointer);
+    return result.type;
+  }
+
+  /**
+   * Reports what static types find in an expression or a path. An unknown
+   * member that a more specific rule already reported for the same name
+   * (`reference.*`, `part.unknown`, `part.notExported`) is left out, so one
+   * mistake gives one diagnostic.
+   */
+  private typeProblems(problems: readonly TypeProblem[], pointer: string, reported: ReadonlySet<string>): void {
+    for (const p of problems) {
+      if (p.code === 'expression.unknownMember' && p.path !== undefined && p.member !== undefined && reported.has([...p.path, p.member].join('\u0000'))) continue;
+      this.add(p.code, pointer, p.message);
+    }
+  }
+
+  /** A condition must be a boolean, and the list an `each` iterates a list. */
+  private condition(t: StaticType, pointer: string, ctx: SiteContext): void {
+    let want: StaticType | undefined;
+    let what = '';
+    if (CONDITION_POSITIONS.has(ctx.position)) want = BOOLEAN;
+    else if (ctx.position === 'step' || ctx.position === 'node') {
+      if (pointer.endsWith('/if') || pointer.endsWith('/where') || pointer.endsWith('/when')) want = BOOLEAN;
+      else if (pointer.endsWith('/each') || pointer.endsWith('/each/in')) {
+        want = ANY_LIST;
+        what = 'the list to iterate';
+      }
+    }
+    if (want === undefined) return;
+    this.compareAt(t, want, pointer, what || 'the condition', want === BOOLEAN ? 'a boolean' : 'a list');
+  }
+
+  /** Reports `expression.typeMismatch` at `pointer` when `value` is incompatible with `declared`. */
+  private compareAt(value: StaticType, declared: StaticType, pointer: string, what: string, wanted?: string): void {
+    // Only a comparison that finished and found a fault is certain; one that reached its limit reports nothing.
+    if (this.types.comparer.compare(value, declared) !== 'incompatible') return;
+    this.add('expression.typeMismatch', pointer, `${what} is ${typeName(value)}, but ${wanted ?? typeName(declared)} is expected here`);
+  }
+
+  /** Compares a computed value with the type of its place. Literal values are checked as values (`value.typeMismatch`) instead. */
+  private placeCheck(place: Place, value: unknown, t: StaticType, pointer: string): void {
+    if (staticValue(value) !== undefined) return;
+    switch (place.kind) {
+      case 'whole':
+        this.compareAt(t, place.type(), pointer, place.what);
+        return;
+      case 'partial': {
+        if (!isObject(value)) {
+          this.compareAt(t, place.type(), pointer, place.what);
+          return;
+        }
+        // Only the computed members are compared here; literal members are checked as values.
+        const computed = new Map<string, StaticType>();
+        for (const key of Object.keys(value)) {
+          if (staticValue(value[key]) !== undefined) continue;
+          computed.set(key, this.types.typeAt(`${pointer}/${escapePointerToken(key)}`) ?? ANY);
+        }
+        this.compareAt(mapOf(computed), place.type(), pointer, place.what);
+        return;
+      }
+      case 'fields': {
+        if (!isObject(value)) {
+          if (place.whole) this.compareAt(t, place.fields, pointer, place.what);
+          return;
+        }
+        for (const key of Object.keys(value)) {
+          const field = place.fields.member(key);
+          if (field === undefined || staticValue(value[key]) !== undefined) continue;
+          const p = `${pointer}/${escapePointerToken(key)}`;
+          this.compareAt(this.types.typeAt(p) ?? ANY, field, p, `${place.what}, field ${key},`);
+        }
+        return;
+      }
+    }
+  }
+
+  /**
+   * The members of a `can` input map literal go to the fields of the
+   * action's input. The engine gives the type of each member as it typed it
+   * in place, with list-macro and `let` variables bound.
+   */
+  private canInput(call: TypedCall, pointer: string): void {
+    if (call.name !== 'can') return;
+    const ref = literalString(call.args[0]);
+    const input = call.args[1];
+    const given = call.types[1];
+    if (ref === undefined || input === undefined || input.kind !== 'map' || given === undefined || given.kind !== 'map') return;
+    const target = this.types.actionRef(ref);
+    if (target === undefined) return;
+    const seen = new Set<string>();
+    for (const entry of input.entries) {
+      if (seen.has(entry.key)) continue;
+      seen.add(entry.key);
+      const field = target.input.member(entry.key);
+      if (field === undefined) continue;
+      this.compareAt(given.member(entry.key) ?? ANY, field, pointer, `the input ${entry.key} given to can('${ref}')`);
+    }
+  }
+
+  /**
+   * Types a path from its root: a name is a member access and a selector
+   * gives the element type of the list before it. A write target or binding
+   * is typed when it names something writable; a `changes` trigger, a
+   * collection and an exported input when they name a state entry they may
+   * name. A `refresh` path names a whole entry and has nothing to type.
+   * Unknown first names, and a selector after a value that is not a list,
+   * are reported by the rules for those paths.
+   */
+  private pathTypes(segs: PathSegment[], pointer: string, ctx: SiteContext, pathKind?: 'write' | 'bind' | 'state'): void {
+    let scope = this.types.scope(ctx);
+    if (pathKind === 'write' || pathKind === 'bind') {
+      const target = this.targets.get(pointer);
+      if (target === undefined) return;
+      // A written item is the element of the collection flow, as the target rules read it.
+      if (segs[0] === 'item') {
+        const outer = scope;
+        scope = (n) => (n === 'item' ? target.rootStatic : outer(n));
+      }
+    } else {
+      const name = segs[1];
+      if (ctx.position === 'collection') this.types.record(pointer, this.types.statePath(segs.every((x) => typeof x === 'string') ? segs.join('.') : undefined));
+      if (segs[0] !== 'state' || typeof name !== 'string' || !Object.hasOwn(this.state, name)) return;
+      if (ctx.position === 'collection' || ctx.position === 'exportInput') {
+        if (stateKind(this.state[name]) !== 'stored') return;
+      } else if (ctx.position !== 'changes') return;
+    }
+    // Selector expressions are typed on their own (above); here only the path is.
+    const plain = segs.map((seg) => (typeof seg === 'string' ? seg : { ...seg, tree: NULL_TREE }));
+    let result;
+    try {
+      result = typePath(plain, scope);
+    } catch (e) {
+      this.add('expression.typeMismatch', pointer, `the types of this path could not be checked: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    for (const p of result.problems) {
+      if (p.code === 'write.notList') continue;
+      if (p.segment === 1 && (segs[0] === 'state' || segs[0] === 'view')) continue;
+      this.add(p.code, pointer, p.message);
+    }
+  }
+
+  private checkExpression(expr: Expr, pointer: string, ctx: SiteContext, inSelector = false): Set<string> {
+    const reported = new Set<string>();
     for (const id of freeIdentifiers(expr)) {
       if (ctx.roots.has(id) || ctx.open || ctx.findLocal(id) !== undefined) continue;
       this.add('expression.unknownRoot', pointer, `${id} is not available here; available: ${listNames([...ctx.roots, ...innermostNames(ctx.scope, 20)])}`);
@@ -787,66 +1076,78 @@ class DefinitionChecker {
     for (const path of references(expr)) {
       const root = path[0]!;
       if (!ctx.roots.has(root) || ctx.findLocal(root) !== undefined) continue;
-      this.reference(path, pointer, ctx);
+      const key = this.reference(path, pointer, ctx);
+      if (key !== undefined) reported.add(key);
     }
     for (const call of questionCalls(expr)) {
       if (call.name === 'can') this.canCall(call, pointer);
       else this.canSendCall(call, pointer);
     }
+    return reported;
   }
 
-  private reference(path: string[], pointer: string, ctx: SiteContext): void {
+  /**
+   * Reports a reference that a `reference.*` or part rule covers. Returns the
+   * name it reported (its path, joined by U+0000), so that static types do not
+   * report the same name again as an unknown member.
+   */
+  private reference(path: string[], pointer: string, ctx: SiteContext): string | undefined {
     const [root, first] = path;
-    if (first === undefined) return;
+    if (root === undefined || first === undefined) return undefined;
+    const key = `${root}\u0000${first}`;
     switch (root) {
       case 'state':
-        if (!Object.hasOwn(this.state, first)) this.add('reference.unknownState', pointer, `state.${first} is not a state entry`);
-        return;
+        if (Object.hasOwn(this.state, first)) return undefined;
+        this.add('reference.unknownState', pointer, `state.${first} is not a state entry`);
+        return key;
       case 'sources':
-        if (!Object.hasOwn(this.state, first) || stateKind(this.state[first]) !== 'sourced') this.add('reference.notSourced', pointer, `sources.${first} is not a sourced state entry`);
-        return;
+        if (Object.hasOwn(this.state, first) && stateKind(this.state[first]) === 'sourced') return undefined;
+        this.add('reference.notSourced', pointer, `sources.${first} is not a sourced state entry`);
+        return key;
       case 'flows': {
         const flow = own(this.flows, first);
-        if (!isObject(flow) || Object.hasOwn(flow, 'over')) this.add('reference.unknownFlow', pointer, `flows.${first} is not a singleton flow`);
-        return;
+        if (isObject(flow) && !Object.hasOwn(flow, 'over')) return undefined;
+        this.add('reference.unknownFlow', pointer, `flows.${first} is not a singleton flow`);
+        return key;
       }
       case 'capabilities':
-        if (!Object.hasOwn(this.caps, first)) this.add('reference.unknownCapability', pointer, `capabilities.${first} is not a declared capability`);
-        return;
+        if (Object.hasOwn(this.caps, first)) return undefined;
+        this.add('reference.unknownCapability', pointer, `capabilities.${first} is not a declared capability`);
+        return key;
       case 'parts': {
         if (!Object.hasOwn(this.parts, first)) {
           this.add('part.unknown', pointer, `parts.${first} is not a declared part`);
-          return;
+          return key;
         }
         // A name other than state below a part is an unknown member, which static types report.
         const name = path[3];
-        if (path[2] !== 'state' || name === undefined) return;
+        if (path[2] !== 'state' || name === undefined) return undefined;
         const part = own(this.linked.parts, first) as Linked | undefined;
-        if (part !== undefined && !this.partExports(part, 'state').has(name)) {
-          this.add('part.notExported', pointer, `part ${first} does not export state ${name}`);
-        }
-        return;
+        if (part === undefined || this.partExports(part, 'state').has(name)) return undefined;
+        this.add('part.notExported', pointer, `part ${first} does not export state ${name}`);
+        return `${key}\u0000state\u0000${name}`;
       }
       case 'view': {
-        if (ctx.view === undefined) return;
+        if (ctx.view === undefined) return undefined;
         const view = own(this.views, ctx.view);
         const isInput = Object.hasOwn(asObject(own(view, 'input')), first);
         if (ctx.position === 'viewStateInitial') {
-          if (!isInput) this.add('reference.unknownViewInput', pointer, `view.${first} is not an input of view ${ctx.view}; a view state initial value sees only the view's inputs`);
-          return;
+          if (isInput) return undefined;
+          this.add('reference.unknownViewInput', pointer, `view.${first} is not an input of view ${ctx.view}; a view state initial value sees only the view's inputs`);
+          return key;
         }
-        if (!isInput && !Object.hasOwn(asObject(own(view, 'state')), first)) {
-          this.add('reference.unknownViewInput', pointer, `view.${first} is not an input field or a state entry of view ${ctx.view}`);
-        }
-        return;
+        if (isInput || Object.hasOwn(asObject(own(view, 'state')), first)) return undefined;
+        this.add('reference.unknownViewInput', pointer, `view.${first} is not an input field or a state entry of view ${ctx.view}`);
+        return key;
       }
       case 'input': {
         const fields = this.inputFields(ctx);
-        if (fields !== undefined && !Object.hasOwn(fields, first)) this.add('reference.unknownInput', pointer, `input.${first} is not a field of the input here`);
-        return;
+        if (fields === undefined || Object.hasOwn(fields, first)) return undefined;
+        this.add('reference.unknownInput', pointer, `input.${first} is not a field of the input here`);
+        return key;
       }
       default:
-        return;
+        return undefined;
     }
   }
 
@@ -947,7 +1248,7 @@ class DefinitionChecker {
       return undefined;
     }
     const action = own(own(part.definition, 'actions'), actionName);
-    return isObject(action) ? { action, ctx: definitionTypeContext(part), part: partName, name: actionName } : undefined;
+    return isObject(action) ? { action, ctx: this.types.partContext(part), part: partName, name: actionName } : undefined;
   }
 
   /** What a part exports of one kind, as a set. */
@@ -1016,29 +1317,72 @@ class DefinitionChecker {
     const target = this.write(step[kind], `${pointer}/${kind}`, ctx, kind, needList);
     if (target === undefined) return;
     const segs = target.segments;
-    // Literal values are checked against the declared type at the target. A
-    // computed value written here is compared with `target.static` by static
-    // types (expression.typeMismatch), which this checker does not infer.
+    // Literal values are checked against the declared type at the target, and
+    // where that type cannot be followed, against its static type. A computed
+    // value is compared with the static type when the walk reaches it.
     const atTarget = target.declared;
+    const path = String(step[kind]);
     switch (kind) {
-      case 'set':
-        this.literal(atTarget, step['to'], `${pointer}/to`, `the value written to ${String(step['set'])}`);
+      case 'set': {
+        const what = `the value written to ${path}`;
+        this.places.set(`${pointer}/to`, { kind: 'whole', type: () => target.static, what });
+        this.writtenLiteral(atTarget, target.static, step['to'], `${pointer}/to`, what);
         break;
-      case 'append':
-        this.literal(elementTypeOf(atTarget), step['value'], `${pointer}/value`, `the value appended to ${String(step['append'])}`);
+      }
+      case 'append': {
+        const what = `the value appended to ${path}`;
+        const element = elementOf(target.static);
+        this.places.set(`${pointer}/value`, { kind: 'whole', type: () => element, what });
+        this.writtenLiteral(elementTypeOf(atTarget), element, step['value'], `${pointer}/value`, what);
         break;
+      }
       case 'patch': {
-        const elementOf = hasWhere ? elementTypeOf(atTarget) : atTarget;
-        const s = staticValue(step['with']);
-        if (elementOf !== undefined && s !== undefined && isObject(s.value)) {
-          reportValueIssues(checkPartial(elementOf, s.value, this.patterns), `${pointer}/with`, this.diags, `the value patched into ${String(step['patch'])}`);
-        } else if (elementOf !== undefined) this.literal(elementOf, step['with'], `${pointer}/with`, `the value patched into ${String(step['patch'])}`);
+        const what = `the value patched into ${path}`;
+        const declared = hasWhere ? elementTypeOf(atTarget) : atTarget;
+        const element = hasWhere ? elementOf(target.static) : target.static;
+        this.places.set(`${pointer}/with`, { kind: 'partial', type: () => element, what });
+        const w = step['with'];
+        const s = staticValue(w);
+        if (s !== undefined && !isObject(s.value)) {
+          this.writtenLiteral(declared, element, w, `${pointer}/with`, what);
+        } else if (isObject(w)) {
+          // The literal members of a patch are checked member by member; its computed members are compared when the walk reaches them.
+          const literal: Obj = {};
+          for (const key of Object.keys(w)) {
+            const m = staticValue(w[key]);
+            if (m !== undefined) Object.defineProperty(literal, key, { value: m.value, enumerable: true, writable: true, configurable: true });
+          }
+          if (Object.keys(literal).length === 0) break;
+          if (declared !== undefined) reportValueIssues(checkPartial(declared, literal, this.patterns), `${pointer}/with`, this.diags, what);
+          else this.literalAgainstStatic(element, literal, `${pointer}/with`, what);
+        }
         break;
       }
       default:
         break;
     }
     this.fieldWrite(kind, segs, step, pointer, ctx);
+  }
+
+  /**
+   * Checks a literal written to a place: against the declared type at the
+   * place when the path can be followed through the declared types, and
+   * otherwise against the static type of the place, which catches a value of
+   * the wrong kind.
+   */
+  private writtenLiteral(declared: ResolvedType | undefined, place: StaticType, value: unknown, pointer: string, what: string): void {
+    if (declared !== undefined) {
+      this.literal(declared, value, pointer, what);
+      return;
+    }
+    const s = staticValue(value);
+    if (s !== undefined) this.literalAgainstStatic(place, s.value, pointer, what);
+  }
+
+  /** Reports `value.typeMismatch` when a literal's static type is incompatible with the static type of its place. */
+  private literalAgainstStatic(place: StaticType, value: unknown, pointer: string, what: string): void {
+    const t = jsonType(value);
+    if (this.types.comparer.compare(t, place) === 'incompatible') this.add('value.typeMismatch', pointer, `${what}: ${typeName(t)} does not conform to ${typeName(place)}`);
   }
 
   /**
@@ -1078,6 +1422,8 @@ class DefinitionChecker {
       return undefined;
     }
     const target = targetTypeOf(this.def, segs, place, this.tctx, this.stypes) ?? { segments: segs, start: root === 'item' ? 1 : 2, rootStatic: ANY, static: ANY };
+    this.targets.set(pointer, target);
+    this.types.record(pointer, target.static);
     // The value before each selector, and the target of a list step, must be a list wherever the type is known.
     if (target.notListAt !== undefined) {
       const seg = segs[target.notListAt] as { field: string };
@@ -1163,11 +1509,15 @@ class DefinitionChecker {
     if (ctx.action === undefined || ctx.handler) return;
     const output = own(own(this.actions, ctx.action), 'output');
     if (output === undefined) return;
+    const action = ctx.action;
+    this.places.set(`${pointer}/return`, { kind: 'whole', type: () => this.types.actionOutput(action), what: `the value returned by ${action}` });
     this.literal(this.resolved(output), step['return'], `${pointer}/return`, `the value returned by ${ctx.action}`);
   }
 
   /** Checks a literal input object against a field map. */
   private fields(fields: unknown, value: unknown, stepPointer: string, key: string, ctx: TypeContext, target: string, requireAll = true): void {
+    // A computed member, or a computed `with` as a whole, is compared with the field map when the walk reaches it.
+    this.places.set(`${stepPointer}/${key}`, { kind: 'fields', fields: this.types.fieldMap(fields, ctx), what: `the ${key} of ${target}`, whole: key === 'with' });
     if (isExpressionString(value)) return;
     if (value !== undefined && !isObject(value)) return;
     const supplied = isObject(value) ? value : {};
@@ -1193,6 +1543,7 @@ class DefinitionChecker {
     if (ref === undefined) return;
     const op = this.useOperation(ref, `${pointer}/call`, (o, catCtx) => this.fields(own(o, 'input'), step['with'], pointer, 'with', catCtx, `operation ${ref}`));
     if (!Object.hasOwn(step, 'once')) return;
+    this.places.set(`${pointer}/once`, { kind: 'whole', type: () => STRING, what: 'once' });
     const once = staticValue(step['once']);
     if (once !== undefined && !(typeof once.value === 'string' && codePoints(once.value) >= 1 && codePoints(once.value) <= 200)) {
       this.add('value.typeMismatch', `${pointer}/once`, 'once must be a string of 1 to 200 characters naming the effect');
@@ -1359,9 +1710,11 @@ class DefinitionChecker {
       const p = joinPointer(`${pointer}/props`, name);
       const decl = own(declaredProps, name);
       if (isObject(decl)) {
+        this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(decl['type'], catCtx), what: `the value of prop ${name}` });
         checkLiteral(catCtx, decl['type'], value, p, this.diags, `prop ${name}`, this.patterns);
         if (decl['remote'] === true) this.remoteUses.push({ pointer: p, value, prop: name });
       } else if (Object.hasOwn(COMMON_PROPS, name)) {
+        this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(COMMON_PROPS[name]), what: `the value of prop ${name}` });
         checkLiteral(catCtx, COMMON_PROPS[name], value, p, this.diags, `prop ${name}`, this.patterns);
       } else {
         this.add('prop.unknown', p, `${ref} has no prop ${name}`);
@@ -1379,7 +1732,17 @@ class DefinitionChecker {
         continue;
       }
       const target = this.write(path, p, derived(ctx, { collectionFlow: false, handler: false }), 'bind', false);
-      if (target !== undefined) this.fieldWrite('bind', target.segments, undefined, p, ctx);
+      if (target === undefined) continue;
+      this.fieldWrite('bind', target.segments, undefined, p, ctx);
+      // A bindable prop is read and written, so its type and the target's must each be compatible with the other; an output is only written, so only its type is compared with the target's.
+      const prop = isObject(decl) && decl['bindable'] === true;
+      const bound = this.types.fromRef(prop ? decl['type'] : own(own(outputs, name), 'type'), catCtx);
+      const written = this.types.comparer.compare(bound, target.static) === 'incompatible';
+      const read = prop && !written && this.types.comparer.compare(target.static, bound) === 'incompatible';
+      if (written || read) {
+        const how = prop ? 'a binding of a prop needs compatible types both ways' : 'the output is written to the target';
+        this.add('expression.typeMismatch', p, `${name} of ${ref} is ${typeName(bound)}, but ${String(path)} is ${typeName(target.static)}; ${how}`);
+      }
     }
     const events = asObject(iface['events']);
     for (const name of keysOf(node['on'])) {
@@ -1463,6 +1826,9 @@ class DefinitionChecker {
       const call = asString(source['call']);
       if (call !== undefined) {
         const op = this.useOperation(call, `${p}/source/call`, (o, catCtx) => this.fields(own(o, 'input'), source['with'], `${p}/source`, 'with', catCtx, `operation ${call}`));
+        // What the operation returns is what the entry holds.
+        const typed = op === undefined ? undefined : this.types.operation(call);
+        if (typed !== undefined) this.compareAt(typed.output, this.types.fromRef(own(entry, 'type')), `${p}/source`, `the output of ${call}`);
         if (op !== undefined && (op['effect'] !== 'read' || op['interactive'] === true)) {
           const why = op['effect'] !== 'read' ? `its effect is ${String(op['effect'])}` : 'it is interactive';
           this.add('state.sourceNotRead', `${p}/source/call`, `${call} cannot be a state source because ${why}`);
@@ -1914,7 +2280,7 @@ class DefinitionChecker {
         } else if (stateKind(this.state[segs[1]!]) !== 'stored') {
           this.add('flow.invalidCollection', cp, `${String(collection)} is not stored state`);
         } else {
-          const t = staticAt(this.stypes.fromRef(own(this.state[segs[1]!], 'type')), segs.slice(2));
+          const t = typeAtNames(this.stypes.fromRef(own(this.state[segs[1]!], 'type')), segs.slice(2));
           if (isKnown(t) && t.kind !== 'list') this.add('flow.invalidCollection', cp, `${String(collection)} is not a list`);
         }
       }
@@ -1936,7 +2302,7 @@ class DefinitionChecker {
       if (linkedPart === undefined) continue;
       const pdef = linkedPart.definition as unknown as Obj;
       const inputs = asObject(own(own(pdef, 'exports'), 'inputs'));
-      const partCtx = definitionTypeContext(linkedPart);
+      const partCtx = this.types.partContext(linkedPart);
       for (const [key, value] of entriesOf(own(part, 'with'))) {
         const wp = joinPointer(`${p}/with`, key);
         if (!Object.hasOwn(inputs, key)) {
@@ -1948,7 +2314,13 @@ class DefinitionChecker {
         if (segs === undefined || segs[0] !== 'state' || segs.length < 2) continue;
         const entryType = own(own(own(pdef, 'state'), segs[1]!), 'type');
         const at = typeAtPath(this.resolved(entryType, partCtx), segs.slice(2));
-        this.literal(at, value, wp, `the value driven into input ${key} of part ${name}`);
+        const what = `the value driven into input ${key} of part ${name}`;
+        if (at !== undefined) this.literal(at, value, wp, what);
+        else {
+          // Where the declared types cannot be followed, a literal of the wrong kind is still certain to fail.
+          const s = staticValue(value);
+          if (s !== undefined) this.literalAgainstStatic(typeAtNames(this.types.fromRef(entryType, this.types.partContext(linkedPart)), segs.slice(2)), s.value, wp, what);
+        }
       }
       const partCaps = asObject(own(pdef, 'capabilities'));
       for (const [childAlias, parentAlias] of entriesOf(own(part, 'capabilities'))) {

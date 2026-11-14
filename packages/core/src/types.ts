@@ -914,6 +914,26 @@ export interface StaticTypes {
 
 const QUALIFIED = /^@(\d+):([\s\S]*)$/;
 
+/** Members of one `oneOf` the engine builds a union from at once; larger lists are grouped. */
+const ONE_OF_GROUP = 32;
+
+/** An `enum` with more values than one union is built from, in a schema whose static type the enum gives. */
+function largeEnum(schema: Record<string, unknown>): boolean {
+  const values = schema['enum'];
+  return Array.isArray(values) && values.length > ONE_OF_GROUP && schema['$ref'] === undefined && schema['type'] === undefined;
+}
+
+/** A `oneOf` list split into nested groups of at most `ONE_OF_GROUP` members, which give the same union. */
+function groupOneOf(members: unknown[]): unknown[] {
+  let level = members;
+  while (level.length > ONE_OF_GROUP) {
+    const next: unknown[] = [];
+    for (let i = 0; i < level.length; i += ONE_OF_GROUP) next.push({ oneOf: level.slice(i, i + ONE_OF_GROUP) });
+    level = next;
+  }
+  return level;
+}
+
 export function staticTypes(root: TypeContext): StaticTypes {
   const contexts: TypeContext[] = [root];
   const byKey = new Map<object, number>();
@@ -933,24 +953,57 @@ export function staticTypes(root: TypeContext): StaticTypes {
     return n;
   };
 
-  /** A copy of a schema whose `$ref`s name the context they were written in. */
+  /** Whether a schema holds, at any depth, a `oneOf` with more members than one union is built from. */
+  const largeOneOf = new WeakMap<object, boolean>();
+  const hasLargeOneOf = (schema: unknown, depth = 0): boolean => {
+    if (!isObject(schema) || depth > 256) return false;
+    const hit = largeOneOf.get(schema);
+    if (hit !== undefined) return hit;
+    largeOneOf.set(schema, false);
+    const nested = (v: unknown): boolean => hasLargeOneOf(v, depth + 1);
+    const oneOf = schema['oneOf'];
+    const props = schema['properties'];
+    const found =
+      largeEnum(schema) ||
+      (Array.isArray(oneOf) && (oneOf.length > ONE_OF_GROUP || oneOf.some(nested))) ||
+      (isObject(props) && Object.keys(props).some((k) => nested(props[k]))) ||
+      nested(schema['items']) ||
+      nested(schema['additionalProperties']);
+    largeOneOf.set(schema, found);
+    return found;
+  };
+
+  /**
+   * A copy of a schema whose `$ref`s name the context they were written in,
+   * and whose large `oneOf` lists are split into nested groups. The union of
+   * the members is the same however they are grouped, and a group that does
+   * not name a member is passed over at once, so reading the members of a
+   * union of thousands of types costs time in proportion to its size. A
+   * schema of the root context that needs neither is used as it is.
+   */
   const qualify = (schema: unknown, n: number, depth = 0): unknown => {
     // A checked document is at most 256 levels deep, so a schema in it is qualified all the way down.
-    if (n === 0 || !isObject(schema) || depth > 256) return schema;
+    if (!isObject(schema) || depth > 256) return schema;
+    if (n === 0 && !hasLargeOneOf(schema)) return schema;
     const cache = qualifiedSchemas[n]!;
     const hit = cache.get(schema);
     if (hit !== undefined) return hit;
     const out: Record<string, unknown> = {};
     cache.set(schema, out);
+    if (largeEnum(schema)) {
+      // A large enum gives the union of the types of its values, which the same values as constants give in groups.
+      setOwn(out, 'oneOf', groupOneOf((schema['enum'] as unknown[]).map((value) => ({ const: value }))));
+      return out;
+    }
     for (const key of Object.keys(schema)) {
       const v = schema[key];
-      if (key === '$ref' && typeof v === 'string') setOwn(out, key, `@${n}:${v}`);
+      if (key === '$ref' && typeof v === 'string' && n > 0) setOwn(out, key, `@${n}:${v}`);
       else if (key === 'properties' && isObject(v)) {
         const props: Record<string, unknown> = {};
         for (const name of Object.keys(v)) setOwn(props, name, qualify(v[name], n, depth + 1));
         setOwn(out, key, props);
       } else if ((key === 'items' || key === 'additionalProperties') && isObject(v)) setOwn(out, key, qualify(v, n, depth + 1));
-      else if (key === 'oneOf' && Array.isArray(v)) setOwn(out, key, v.map((m) => qualify(m, n, depth + 1)));
+      else if (key === 'oneOf' && Array.isArray(v)) setOwn(out, key, groupOneOf(v.map((m) => qualify(m, n, depth + 1))));
       else setOwn(out, key, v);
     }
     return out;
@@ -958,7 +1011,7 @@ export function staticTypes(root: TypeContext): StaticTypes {
 
   const qualifyRef = (ref: unknown, ctx: TypeContext): unknown => {
     const n = indexOf(ctx);
-    if (n === 0) return ref;
+    if (n === 0) return qualify(ref, 0);
     if (typeof ref === 'string') {
       const parsed = parseTypeRef(ref);
       if (parsed === undefined || (parsed.alias === undefined && (PRIMITIVES as readonly string[]).includes(parsed.base))) return ref;
@@ -999,9 +1052,17 @@ export function staticTypes(root: TypeContext): StaticTypes {
       }
     },
     fieldMap: (fields, ctx = root) => {
-      if (ctx === root) return engine.fieldMap(fields);
       const members = new Map<string, () => StaticType>();
-      for (const [name, field] of entriesOf(fields)) members.set(name, () => (isObject(field) ? engine.fromRef(qualifyRef(field['type'], ctx)) : ANY));
+      for (const [name, field] of entriesOf(fields)) {
+        members.set(name, () => {
+          if (!isObject(field)) return ANY;
+          try {
+            return engine.fromRef(qualifyRef(field['type'], ctx));
+          } catch {
+            return ANY;
+          }
+        });
+      }
       return mapOf(members);
     },
   };

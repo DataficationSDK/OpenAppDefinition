@@ -72,11 +72,15 @@ export interface LocalBinding {
   slot?: { control: string; slot: string; type: unknown };
 }
 
-/** What `item` and `index` stand for where they are roots. */
+/**
+ * What `item` stands for where it is a root. An `each` that names its element
+ * with `as` but not its position adds only `index`, and `item` keeps
+ * standing for what it stood for outside.
+ */
 export interface ElementSource {
   /**
-   * `each`: an `each` step without `as` (or without `indexAs`, for `index`);
-   * `nodeEach`: a node's `each`; `remove` and `patch`: the element under test
+   * `each`: an `each` step without `as`; `nodeEach`: a node's `each` without
+   * `as`; `remove` and `patch`: the element under test
    * in `where` and, for `patch`, in `with`; `flow`: the element of a
    * collection flow.
    */
@@ -151,7 +155,7 @@ export interface SiteContext {
   effects: boolean;
   /** Whether `can()` and `canSend()` may be called. */
   questions: boolean;
-  /** What `item` and `index` stand for, when they are roots. */
+  /** What `item` stands for, when it is a root. */
   element?: ElementSource;
   /** The action whose guard, requirement, confirmation or steps this is. */
   action?: string;
@@ -515,7 +519,8 @@ class Walker {
         if (indexAs !== undefined) bind.push(this.bindLocal({ name: indexAs, kind: 'eachIndex', pointer: `${p}/indexAs`, owner: p, source: `${p}/each` }));
         const addRoots = [...(as === undefined ? ['item'] : []), ...(indexAs === undefined ? ['index'] : [])];
         const change: Change = { addRoots };
-        if (addRoots.length > 0) change.element = { kind: 'each', pointer: `${p}/each` };
+        // item stands for this element only when as does not name it; index is always a position.
+        if (as === undefined) change.element = { kind: 'each', pointer: `${p}/each` };
         this.steps(step['do'], `${p}/do`, this.push(ctx, bind, change), depth + 1);
         this.pop(bind.length);
         return undefined;
@@ -554,7 +559,7 @@ class Walker {
       if (indexAs !== undefined) bind.push(this.bindLocal({ name: indexAs, kind: 'nodeEachIndex', pointer: `${p}/each/indexAs`, owner: p, source: `${p}/each/in` }));
       const addRoots = [...(as === undefined ? ['item'] : []), ...(indexAs === undefined ? ['index'] : [])];
       const change: Change = { addRoots };
-      if (addRoots.length > 0) change.element = { kind: 'nodeEach', pointer: `${p}/each/in` };
+      if (as === undefined) change.element = { kind: 'nodeEach', pointer: `${p}/each/in` };
       inner = this.push(here, bind, change);
       bound = bind.length;
       this.emit('expression', each['key'], `${p}/each/key`, inner);

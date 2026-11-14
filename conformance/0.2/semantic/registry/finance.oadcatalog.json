@@ -1,0 +1,184 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-finance",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic finance catalog",
+    "description": "Closed types, a bank and a meter, for the fixtures of static types."
+  },
+  "types": {
+    "Transaction": {
+      "type": "object",
+      "required": [
+        "id",
+        "amount",
+        "date"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "memo": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Policy": {
+      "type": "object",
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Summary": {
+      "type": "object",
+      "required": [
+        "total",
+        "count"
+      ],
+      "properties": {
+        "total": {
+          "type": "number"
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Pick": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "contracts": {
+    "bank": {
+      "kind": "capability",
+      "intent": "Read your bank account.",
+      "interface": {
+        "operations": {
+          "listTransactions": {
+            "description": "List transactions since a date.",
+            "input": {
+              "since": {
+                "type": "date",
+                "required": false
+              }
+            },
+            "output": "Transaction[]",
+            "scope": "bank.read",
+            "effect": "read"
+          },
+          "summary": {
+            "description": "Sum up the account.",
+            "output": "Summary",
+            "scope": "bank.read",
+            "effect": "read"
+          }
+        },
+        "events": {
+          "posted": {
+            "description": "A transaction was posted.",
+            "payload": {
+              "id": {
+                "type": "string"
+              },
+              "amount": {
+                "type": "number"
+              }
+            },
+            "scope": "bank.read"
+          }
+        },
+        "scopes": {
+          "bank.read": {
+            "description": "Read your transactions.",
+            "sensitivity": "low"
+          }
+        }
+      }
+    },
+    "meter": {
+      "kind": "control",
+      "intent": "Show how far a number has come.",
+      "interface": {
+        "props": {
+          "value": {
+            "type": "number",
+            "description": "How far."
+          },
+          "label": {
+            "type": "string",
+            "description": "Accessible name."
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "full"
+        }
+      },
+      "accessibility": {
+        "role": "meter",
+        "labelProp": "label"
+      }
+    },
+    "picker": {
+      "kind": "control",
+      "intent": "Pick a transaction.",
+      "interface": {
+        "props": {
+          "label": {
+            "type": "string",
+            "description": "Accessible name."
+          }
+        },
+        "outputs": {
+          "picked": {
+            "type": "Pick?",
+            "description": "What was picked last."
+          }
+        }
+      },
+      "surfaces": {
+        "visual": {
+          "support": "full"
+        },
+        "voice": {
+          "support": "full"
+        }
+      },
+      "accessibility": {
+        "role": "listbox",
+        "labelProp": "label"
+      }
+    }
+  }
+}

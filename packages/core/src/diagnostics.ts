@@ -21,8 +21,6 @@ export interface CodeInfo {
   rule: string;
   /** True when the JSON Schema also rejects every violation, so no schema-valid document can trigger the code. */
   schemaEnforced?: boolean;
-  /** True when this implementation knows the code but does not report it yet. */
-  unchecked?: boolean;
 }
 
 export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freeze({
@@ -63,8 +61,8 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'expression.unknownRoot': { severity: 'error', applies: 'definition', rule: 'Every free identifier of an expression is a root present at its position, or a local name in scope there.' },
   'expression.effectNotAllowed': { severity: 'error', applies: 'definition', rule: 'random() and uuid() appear only in step expressions, and can() and canSend() only where they are allowed.' },
   'expression.unknownFunction': { severity: 'warning', applies: 'definition', rule: 'Every function an expression calls exists.' },
-  'expression.unknownMember': { severity: 'error', applies: 'definition', rule: 'A member access, or an index with a string literal, names a member that the closed map type of its target names.', unchecked: true },
-  'expression.typeMismatch': { severity: 'error', applies: 'definition', rule: 'Operators, functions and macros get operands of types they accept, and a computed value has a static type compatible with its place.', unchecked: true },
+  'expression.unknownMember': { severity: 'error', applies: 'definition', rule: 'A member access, or an index with a string literal, names a member that the closed map type of its target names.'},
+  'expression.typeMismatch': { severity: 'error', applies: 'definition', rule: 'Operators, functions and macros get operands of types they accept, and a computed value has a static type compatible with its place.'},
   'reference.unknownState': { severity: 'error', applies: 'definition', rule: 'state.<name>, the path of a changes trigger and the path of a refresh step name declared state entries.' },
   'reference.notSourced': { severity: 'error', applies: 'definition', rule: 'sources.<name> names a sourced state entry.' },
   'reference.unknownFlow': { severity: 'error', applies: 'definition', rule: 'flows.<name> names a singleton flow.' },

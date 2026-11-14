@@ -153,7 +153,7 @@ A validator infers the static type of every expression, dynamic value and path i
 | `user` | `{ id: string, kind: string, name: string, roles: list<string>, onBehalfOf: U, person: { id: string, name: string } }`, with `U` this same type. |
 | `env` | `{ now, today, timezone, locale, currency, surface, invocation: string, online: boolean, host: { name: string, version: string } }`. |
 | `input` | In an action's guards and steps and a voice `reply`, the action's input field map. In a grant `where`, the union (`expressions.md`, section "Union") of the input field maps of the operations, and the payload field maps of the events, the request covers. In a part grant `where`, the same for the part's request. |
-| `output` | The action's `output` type, or `null` when it declares none. |
+| `output` | The action's `output` type. When it declares none: `null` if no step of the action is a `return`, at any depth, and unknown (`any`) otherwise, since such a `return` is not checked. |
 | `view` | A member for each input field and state entry of the view, typed by its `type`. |
 | `item`, `index` | The element type of the list concerned (the target of `remove` or `patch`, a collection flow's collection, or the list an `each` iterates), and `number`. |
 | `error` | `{ code: string, message: string }`. |
@@ -163,7 +163,7 @@ A validator infers the static type of every expression, dynamic value and path i
 | --- | --- |
 | A rule with a `changes` trigger | `{ previous: T, current: T }`, with `T` the type at the trigger's path. |
 | A rule triggered by a capability event `alias.event` | The event's payload field map. |
-| A rule triggered by `action:<name>` | `{ input: I, output: O }`, with `I` the action's input field map and `O` its `output` type (`null` when none). |
+| A rule triggered by `action:<name>` | `{ input: I, output: O }`, with `I` the action's input field map and `O` what the root `output` is for that action (the first table). |
 | A rule triggered by `flow:<name>`, or a voice `announce` of `flow:<name>` | `{ from: string, to: string, event: string, key: any }`. |
 | A visual event handler | The control event's payload field map. |
 | Anywhere else (an emitted app event, a part's event, `becomes`, `every` and `lifecycle` triggers, flow transitions, `enter` and `exit`) | `any` |
@@ -173,8 +173,8 @@ A validator infers the static type of every expression, dynamic value and path i
 | Local name | Static type |
 | --- | --- |
 | `as` on `call` | The operation's `output` type, or `null` when it declares none. |
-| `as` on `run` | The action's `output` type (for `part.action`, as declared in the part), or `null`. |
-| `as` on `code` | The module's `output` type. |
+| `as` on `run` | The action's `output` type (for `part.action`, as declared in the part). When it declares none: `null` if no step of the action is a `return`, at any depth, and unknown (`any`) otherwise. |
+| `as` on `code` | The module's `output` type, or unknown (`any`) when it declares none: a module's result is checked only against a declared type. |
 | `as` on a step that has `orElse` | The union of the type above and the type of `orElse`. |
 | `as` on an `each` step or a node's `each` | The element type of the list it iterates. |
 | `indexAs` | `number` |
@@ -198,7 +198,7 @@ A validator infers the static type of every expression, dynamic value and path i
 | Each computed member of a capability `config` | The config field's type. |
 | `return` | The action's `output`, when it declares one. |
 | Each node prop | The prop's type; `boolean` for `hidden` and `disabled`, `string` for `variant`. |
-| Each `bind` | The bound prop's or output's type and the type at the target path MUST be compatible. |
+| Each `bind` | For a bindable prop, which the binding both reads and writes, the type at the target path MUST be compatible with the prop's type and the prop's type with the type at the target path. For an output, which the control only writes, the output's type MUST be compatible with the type at the target path. |
 | `once` | `string` |
 | `allow`, `if`, `when`, `where`, `becomes`, `source.when`, a `require` entry's `that`, and transition `if` and `allow` | `boolean` |
 | An `each` step's expression and a node's `each.in` | `list<any>` |

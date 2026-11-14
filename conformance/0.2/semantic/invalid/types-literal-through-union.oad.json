@@ -1,0 +1,84 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A literal written through a type of alternatives is a number, but every alternative that names the member makes it a string."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      },
+      "finance": {
+        "id": "com.example.semantic-finance",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 1000
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "initial": []
+    },
+    "policy": {
+      "type": "finance:Policy",
+      "initial": {
+        "version": 1
+      }
+    },
+    "payment": {
+      "type": "Payment?",
+      "initial": null
+    }
+  },
+  "types": {
+    "Payment": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "card"
+            },
+            "last4": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "cash"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "actions": {
+    "act": {
+      "description": "Act.",
+      "input": {
+        "label": {
+          "type": "string"
+        }
+      },
+      "steps": [
+        {
+          "set": "state.payment.last4",
+          "to": 4242
+        }
+      ]
+    }
+  }
+}
