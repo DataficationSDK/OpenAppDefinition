@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { GrantError } from '../src/index.ts';
-import { APP, CONTRACT, HTTP, OTHER_APP, READ_SAVINGS, SCORING, START, agent, alice, bob, ctx, harness, installed, op, person, plus } from './helpers.ts';
+import { APP, BASIS, CONTRACT, DIGEST, HTTP, OTHER_APP, READ_SAVINGS, SCORING, START, agent, alice, bob, codeCtx, ctx, harness, installed, op, person, plus } from './helpers.ts';
 
 function throwsReason(fn: () => unknown, reason: string, code = 'grant.denied'): void {
   assert.throws(fn, (e: unknown) => e instanceof GrantError && e.reason === reason && e.code === code, `expected ${reason}`);
@@ -24,7 +24,27 @@ describe('issue', () => {
     assert.equal(g.issuedAt, START);
     assert.equal(g.expiresAt, plus(START, 'P90D'));
     assert.equal(g.parent, undefined);
+    assert.equal(g.basis, BASIS);
+    assert.equal(g.person, undefined);
     assert.ok(Object.isFrozen(g) && Object.isFrozen(g.scopes));
+  });
+
+  it('takes the basis and whether the request is personal from the declaration', () => {
+    const h = installed();
+    assert.equal(h.store.issue(READ_SAVINGS, {}, ctx()).basis, BASIS);
+    const h2 = installed();
+    throwsReason(() => h2.store.issue(READ_SAVINGS, {}, ctx({ basis: 'b0' })), 'forbidden');
+    throwsReason(() => h2.store.issue(READ_SAVINGS, {}, ctx({ personal: true })), 'invalid');
+    throwsReason(() => h2.store.issue(READ_SAVINGS, {}, ctx({ personal: 'yes' as never })), 'invalid');
+    throwsReason(() => h2.store.issue(READ_SAVINGS, {}, ctx({ request: 'undeclared' })), 'forbidden');
+    throwsReason(() => h2.store.issue(READ_SAVINGS, {}, ctx({ request: 'scoring' })), 'invalid');
+    throwsReason(() => h2.store.issue(READ_SAVINGS, {}, ctx({ part: ['elsewhere'] })), 'forbidden');
+    assert.equal(h2.store.issue(READ_SAVINGS, {}, ctx({ basis: BASIS, personal: false })).basis, BASIS);
+    const h3 = harness();
+    h3.store.install(APP, alice);
+    throwsReason(() => h3.store.issue(READ_SAVINGS, {}, ctx()), 'forbidden');
+    throwsReason(() => h3.store.issue(SCORING, {}, codeCtx()), 'forbidden');
+    assert.equal(h3.store.list({ kind: 'capability' }).length, 0);
   });
 
   it('computes the expiry with calendar arithmetic', () => {
@@ -48,13 +68,13 @@ describe('issue', () => {
     assert.deepEqual(g?.where, ["input.kind == 'savings'", 'input.amount < 10']);
   });
 
-  it('declines with false and records it', () => {
+  it('refuses false: a decline is recorded with decline()', () => {
     const h = installed();
-    assert.equal(h.store.issue(READ_SAVINGS, false, ctx()), null);
+    throwsReason(() => h.store.issue(READ_SAVINGS, false, ctx()), 'invalid');
     assert.equal(h.store.list({ kind: 'capability' }).length, 0);
     const denied = h.log.query({ kind: 'grant.deny' });
     assert.equal(denied.length, 1);
-    assert.equal(denied[0]?.outcome, 'ok');
+    assert.equal(denied[0]?.outcome, 'error');
   });
 
   it('refuses a decision that widens', () => {
@@ -73,13 +93,25 @@ describe('issue', () => {
     throwsReason(() => h.store.issue(READ_SAVINGS, true, ctx()), 'invalid');
   });
 
-  it('issues a code grant and refuses contract or origin on it', () => {
+  it('issues a code grant for the digest of the module text, and refuses contract or origin on it', () => {
     const h = installed();
-    const g = h.store.issue(SCORING, {}, { app: APP, request: 'scoring', issuer: alice });
+    const g = h.store.issue(SCORING, {}, codeCtx());
     assert.equal(g?.kind, 'code');
     assert.equal(g?.code, 'scoreWord');
+    assert.equal(g?.digest, DIGEST);
     assert.deepEqual(g?.where, []);
-    throwsReason(() => h.store.issue(SCORING, {}, { app: APP, request: 'scoring', issuer: alice, contract: CONTRACT }), 'invalid');
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ contract: CONTRACT })), 'invalid');
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ origin: 'https://example.com' })), 'invalid');
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ personal: true })), 'invalid');
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ digest: DIGEST })), 'invalid');
+  });
+
+  it('refuses a code request without the digest of its text, or with a malformed one', () => {
+    const h = installed();
+    for (const digest of [undefined, '', 'sha256-short', `sha512-${DIGEST.slice(7)}`, `${DIGEST}=`, DIGEST.toUpperCase(), 42]) {
+      throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ digest: digest as string })), 'invalid');
+    }
+    assert.equal(h.store.list({ kind: 'code' }).length, 0);
   });
 
   it('records the part path and the origin', () => {
@@ -94,12 +126,17 @@ describe('issue', () => {
     throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ contract: 'finance:accounts' })), 'invalid');
   });
 
-  it('requires the approving person to hold full access to the app', () => {
+  it('lets only the owner answer a request for the instance', () => {
     const h = installed();
     throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ issuer: bob })), 'forbidden');
     throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ app: OTHER_APP })), 'forbidden');
-    h.store.grantAccess(APP, bob, { actions: ['setGoal'], resources: '*' }, alice);
+    // A member with every action is still not the owner.
+    h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
     throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ issuer: bob })), 'forbidden');
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ issuer: bob })), 'forbidden');
+    // The owner who no longer holds access answers nothing.
+    h.store.revoke('g1', alice);
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx()), 'forbidden');
   });
 
   it('refuses an app principal as approver and an authority from a person', () => {
@@ -158,7 +195,8 @@ describe('issue by an agent', () => {
     throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ issuer: bot, authority: auth.id })), 'inactive', 'grant.expired');
     const h2 = withAuthority();
     h2.h.store.revoke(h2.auth.id, alice);
-    throwsReason(() => h2.h.store.issue(READ_SAVINGS, {}, ctx({ issuer: h2.bot, authority: h2.auth.id })), 'inactive');
+    // A revoked authority is purged.
+    throwsReason(() => h2.h.store.issue(READ_SAVINGS, {}, ctx({ issuer: h2.bot, authority: h2.auth.id })), 'unknown');
   });
 
   it('refuses authority held by someone else, and grants of other kinds', () => {
@@ -184,61 +222,88 @@ describe('issue by an agent', () => {
 
   it('refuses code requests from agents', () => {
     const { h, bot, auth } = withAuthority();
-    throwsReason(() => h.store.issue(SCORING, {}, { app: APP, request: 'scoring', issuer: bot, authority: auth.id }), 'forbidden');
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ issuer: bot, authority: auth.id })), 'forbidden');
   });
 
   it('lets agents receive authority only by delegation', () => {
     const h = installed();
     throwsReason(() => h.store.grantAuthority(agent('a'), { contract: CONTRACT, scopes: ['x'] }, agent('b')), 'forbidden');
-    const auth = h.store.grantAuthority(agent('a'), { contract: CONTRACT, scopes: ['transactions.read'] }, alice);
-    const sub = h.store.delegate(auth.id, agent('b'), {}, agent('a'));
+    const auth = h.store.grantAuthority(agent('a', alice), { contract: CONTRACT, scopes: ['transactions.read'] }, alice);
+    const sub = h.store.delegate(auth.id, agent('b', alice), {}, agent('a', alice));
     assert.equal(sub.parent, auth.id);
   });
 });
 
-describe('grantAccess', () => {
-  it('gives the installing person a root grant over everything', () => {
+describe('install', () => {
+  it('gives the owner a root grant over every action, resource and role', () => {
     const h = harness();
-    const g = h.store.grantAccess(APP, alice, { actions: '*', resources: '*' }, alice);
+    const g = h.store.install(APP, alice);
     assert.equal(g.kind, 'access');
     assert.equal(g.actions, '*');
     assert.equal(g.resources, '*');
+    assert.equal(g.roles, '*');
     assert.equal(g.parent, undefined);
+    assert.deepEqual(h.store.owner(APP), { id: 'alice', kind: 'person' });
+    assert.deepEqual(h.store.instance(APP), { app: APP, owner: { id: 'alice', kind: 'person' }, installedAt: START });
+    assert.equal(h.store.owner(OTHER_APP), undefined);
   });
 
-  it('refuses a root grant for someone else, and from a non-person', () => {
+  it('takes the owner roles from policy when given', () => {
+    const h = harness();
+    const g = h.store.install(APP, alice, { roles: ['finance'] });
+    assert.deepEqual(g.roles, ['finance']);
+  });
+
+  it('is done by a person only, once', () => {
+    const h = harness();
+    throwsReason(() => h.store.install(APP, agent('a')), 'forbidden');
+    throwsReason(() => h.store.install(APP, { id: 'x', kind: 'app' }), 'forbidden');
+    h.store.install(APP, alice);
+    throwsReason(() => h.store.install(APP, bob), 'forbidden');
+    throwsReason(() => h.store.install(APP, alice), 'invalid');
+  });
+
+  it('lets the owner renew a root grant that is no longer valid, and nobody else', () => {
+    const h = harness();
+    const first = h.store.install(APP, alice);
+    h.store.revoke(first.id, alice);
+    throwsReason(() => h.store.install(APP, bob), 'forbidden');
+    const again = h.store.install(APP, alice);
+    assert.equal(again.parent, undefined);
+    assert.equal(h.store.validity(again.id).valid, true);
+  });
+});
+
+describe('grantAccess', () => {
+  it('refuses on an instance that is not installed', () => {
     const h = harness();
     throwsReason(() => h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice), 'forbidden');
-    throwsReason(() => h.store.grantAccess(APP, agent('a'), { actions: '*', resources: '*' }, agent('a')), 'forbidden');
+    throwsReason(() => h.store.grantAccess(APP, alice, { actions: '*', resources: '*' }, alice), 'forbidden');
   });
 
-  it('refuses a second person self-installing an instance someone owns', () => {
+  it('is given only by the owner', () => {
     const h = installed();
+    h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
+    throwsReason(() => h.store.grantAccess(APP, person('carol'), { actions: ['setGoal'], resources: [] }, bob), 'forbidden');
     throwsReason(() => h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, bob), 'forbidden');
+    throwsReason(() => h.store.grantAccess(APP, { id: 'x', kind: 'app' }, { actions: [], resources: [] }, alice), 'forbidden');
   });
 
-  it('derives later access from the issuer access', () => {
+  it('derives member access from the owner access', () => {
     const h = installed();
     const g = h.store.grantAccess(APP, bob, { actions: ['setGoal'], resources: ['goal'], expiresAt: plus(START, 'P1D') }, alice);
     assert.equal(g.parent, 'g1');
-    throwsReason(() => h.store.grantAccess(APP, person('carol'), { actions: ['logDeposit'], resources: [] }, bob), 'forbidden');
-    const narrower = h.store.grantAccess(APP, person('carol'), { actions: ['setGoal'], resources: [] }, bob);
-    assert.equal(narrower.expiresAt, plus(START, 'P1D'));
-  });
-
-  it('lets the installer renew after their root grant expired', () => {
-    const h = harness();
-    h.store.grantAccess(APP, alice, { actions: '*', resources: '*', expiresAt: plus(START, 'P1D') }, alice);
-    h.advance('P2D');
-    const again = h.store.grantAccess(APP, alice, { actions: '*', resources: '*' }, alice);
-    assert.equal(again.parent, undefined);
-    throwsReason(() => h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, bob), 'forbidden');
+    assert.equal(g.expiresAt, plus(START, 'P1D'));
+    assert.deepEqual(g.roles, []);
+    h.store.revoke('g1', alice);
+    assert.equal(h.store.validity(g.id).valid, false);
   });
 
   it('validates names and expiry', () => {
     const h = installed();
     throwsReason(() => h.store.grantAccess(APP, bob, { actions: ['*'], resources: [] }, alice), 'invalid');
     throwsReason(() => h.store.grantAccess(APP, bob, { actions: ['a', 'a'], resources: [] }, alice), 'invalid');
+    throwsReason(() => h.store.grantAccess(APP, bob, { actions: [], resources: [], roles: ['Finance'] }, alice), 'invalid');
     throwsReason(() => h.store.grantAccess(APP, bob, { actions: [], resources: [], expiresAt: START }, alice), 'invalid');
   });
 });

@@ -1,6 +1,6 @@
 import { evaluate } from '@openappdefinition/expr';
 import { AuditLog, GrantStore } from '../src/index.ts';
-import type { AppRef, GrantRequest, IssueContext, Principal } from '../src/index.ts';
+import type { AppRef, DeclaredRequest, GrantRequest, IssueContext, Principal } from '../src/index.ts';
 
 export const START = '2026-01-01T00:00:00Z';
 
@@ -23,6 +23,13 @@ export const HTTP = 'org.openappdefinition.core:http';
 
 export const alice = person('alice');
 export const bob = person('bob');
+export const carol = person('carol');
+
+/** The basis a host would compute for a request; opaque to the store. */
+export const BASIS = 'b1';
+/** Digests of two module texts. */
+export const DIGEST = 'sha256-RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o';
+export const OTHER_DIGEST = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 export const READ_SAVINGS: GrantRequest = {
   capability: 'bank',
@@ -36,6 +43,37 @@ export const SCORING: GrantRequest = { code: 'scoreWord', reason: 'Runs a small 
 
 export function ctx(extra: Partial<IssueContext> = {}): IssueContext {
   return { app: APP, request: 'readSavings', contract: CONTRACT, issuer: alice, ...extra };
+}
+
+/** The context of the personal request `mine` on the bank capability, answered by `who`. */
+export function personalCtx(who: Principal, extra: Partial<IssueContext> = {}): IssueContext {
+  return ctx({ request: 'mine', issuer: who, ...extra });
+}
+
+/** The context of the code request SCORING. */
+export function codeCtx(extra: Partial<IssueContext> = {}): IssueContext {
+  return { app: APP, request: 'scoring', digest: DIGEST, issuer: alice, ...extra };
+}
+
+const INSTANCE_REQUESTS = ['readSavings', 'tiles', 'web', 'lookUpManagers', 'search', 'other', 'x', 'kept', 'changed', 'removed', 'later', 'shared'];
+const PERSONAL_REQUESTS = ['mine', 'mineToo', 'gone', ...Array.from({ length: 40 }, (_, i) => `r${i}`)];
+const PARTS: string[][] = [[], ['budget'], ['a'], ['map'], ['budget', 'savings'], ['game'], ['a', 'b']];
+
+/** The requests the test instances declare: every name the tests use, at every part path they use. */
+export function declared(basis = BASIS): DeclaredRequest[] {
+  const out: DeclaredRequest[] = [];
+  for (const part of PARTS) {
+    const at = part.length === 0 ? {} : { part };
+    for (const request of INSTANCE_REQUESTS) out.push({ request, ...at, kind: 'capability', basis, personal: false });
+    for (const request of PERSONAL_REQUESTS) out.push({ request, ...at, kind: 'capability', basis, personal: true });
+    out.push({ request: 'scoring', ...at, kind: 'code', basis, personal: false });
+  }
+  return out;
+}
+
+/** Declares `declared()` for `app`, by its owner alice. */
+export function declare(h: Harness, app: AppRef = APP, requests: DeclaredRequest[] = declared()): void {
+  h.store.declareRequests(app, requests, { by: alice });
 }
 
 export interface Harness {
@@ -66,15 +104,36 @@ export function harness(start = START, opts: { newId?: () => string; maxRecords?
   };
 }
 
-/** Installs APP for alice and returns the harness. */
+/** Installs APP with alice as its owner and returns the harness. */
 export function installed(start = START): Harness {
   const h = harness(start);
-  h.store.grantAccess(APP, alice, { actions: '*', resources: '*' }, alice);
+  h.store.install(APP, alice);
+  declare(h);
   return h;
 }
 
+/** Gives `bot`, an agent acting for `who`, access `who` delegates from the access they hold, so that its claim counts. */
+export function backed(h: Harness, who: Principal, bot: Principal, actions: string[] | '*' = []): void {
+  const g = h.store.list({ kind: 'access', holder: who.id, valid: true })[0];
+  if (g === undefined) throw new Error(`${who.id} holds no access`);
+  h.store.delegate(g.id, bot, { actions, resources: [] }, who);
+}
+
+/** The operation of the bank contract under each scope used in tests. */
+export const OPERATION: Record<string, string> = {
+  'transactions.read': 'listTransactions',
+  'balances.read': 'getBalance',
+  'transfers.create': 'transfer',
+};
+
+/** An operation check on the bank capability, done by alice unless `extra` says otherwise. */
 export function op(scope = 'transactions.read', extra: Record<string, unknown> = {}) {
-  return { app: APP, capability: 'bank', scope, input: {}, env: {}, ...extra };
+  return { app: APP, principal: alice, capability: 'bank', operation: OPERATION[scope] ?? 'listTransactions', scope, contract: CONTRACT, input: {}, env: {}, ...extra };
+}
+
+/** A code check for SCORING with the digest it was approved with. */
+export function codeCheck(extra: Record<string, unknown> = {}) {
+  return { app: APP, module: 'scoreWord', digest: DIGEST, ...extra };
 }
 
 /** A small deterministic pseudo-random generator (mulberry32). */

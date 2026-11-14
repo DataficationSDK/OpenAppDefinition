@@ -19,6 +19,9 @@ export const ORIGIN_RE = /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|
 /** An opaque basis a host attaches to a capability or code grant: 1 to 128 characters of a safe set. */
 export const BASIS_RE = /^[A-Za-z0-9:_=+/.-]{1,128}$/;
 
+/** The digest of a resource's bytes: `sha256-` and the base64url SHA-256, without padding. */
+export const DIGEST_RE = /^sha256-[A-Za-z0-9_-]{43}$/;
+
 /** Longest id, name or text accepted from callers. */
 export const MAX_ID_LENGTH = 256;
 export const MAX_TEXT_LENGTH = 4096;
@@ -35,6 +38,20 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 export function own(o: object, key: string): unknown {
   return hasOwn.call(o, key) ? (o as Record<string, unknown>)[key] : undefined;
+}
+
+/** Marks a member that is an accessor rather than a data property. */
+export const ACCESSOR: unique symbol = Symbol('accessor');
+
+/**
+ * The value of an own data property, `undefined` when there is none, or
+ * `ACCESSOR` when the member is an accessor: an accessor could answer
+ * differently each time it is read, so callers refuse it.
+ */
+export function ownData(o: object, key: string): unknown {
+  const desc = Object.getOwnPropertyDescriptor(o, key);
+  if (desc === undefined) return undefined;
+  return 'value' in desc ? desc.value : ACCESSOR;
 }
 
 export function hasOwnKey(o: Record<string, unknown>, key: string): boolean {
@@ -60,6 +77,10 @@ export function isName(v: unknown): v is string {
 
 export function isBasis(v: unknown): v is string {
   return typeof v === 'string' && BASIS_RE.test(v);
+}
+
+export function isDigest(v: unknown): v is string {
+  return typeof v === 'string' && DIGEST_RE.test(v);
 }
 
 export function isScope(v: unknown): v is string {
@@ -94,11 +115,11 @@ export function readPrincipalRef(v: unknown, what: string, reason: GrantErrorRea
   return ref;
 }
 
-/** `{ id, kind }` of a principal, reading each member once, or `undefined` when malformed. */
+/** `{ id, kind }` of a principal, reading each member once, or `undefined` when malformed or when either is an accessor. */
 export function principalRefOf(v: unknown): PrincipalRef | undefined {
   if (!isPlainObject(v)) return undefined;
-  const id = own(v, 'id');
-  const kind = own(v, 'kind');
+  const id = ownData(v, 'id');
+  const kind = ownData(v, 'kind');
   if (!isId(id) || !PRINCIPAL_KINDS.includes(kind as PrincipalKind)) return undefined;
   return { id, kind: kind as PrincipalKind };
 }
@@ -148,11 +169,13 @@ export function readUniqueList(v: unknown, check: (x: unknown) => boolean, what:
   if (!Array.isArray(v)) fail(reason, `${what} must be an array`);
   if (opts.nonEmpty && v.length === 0) fail(reason, `${what} must not be empty`);
   const out: string[] = [];
+  const seen = new Set<string>();
   for (let i = 0; i < v.length; i++) {
     if (!hasOwn.call(v, i)) fail(reason, `${what} has a hole`);
     const x: unknown = v[i];
     if (!check(x)) fail(reason, `${what} has an invalid entry ${JSON.stringify(x)}`);
-    if (out.includes(x as string)) fail(reason, `${what} lists ${JSON.stringify(x)} twice`);
+    if (seen.has(x as string)) fail(reason, `${what} lists ${JSON.stringify(x)} twice`);
+    seen.add(x as string);
     out.push(x as string);
   }
   return out;

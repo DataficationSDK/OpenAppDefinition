@@ -44,34 +44,46 @@ describe('delegate', () => {
 
   it('inherits the parent rate and expiry, and adds conditions', () => {
     const h = installed();
-    const g = h.store.issue({ ...READ_SAVINGS, where: 'input.a == 1' }, {}, ctx());
-    assert.ok(g);
-    const child = h.store.delegate(g.id, appPrincipal, { where: 'input.b == 2', scopes: ['transactions.read'] }, appPrincipal);
+    const g = h.store.grantAuthority(agent('bot', alice), { contract: CONTRACT, scopes: ['transactions.read', 'balances.read'], where: 'input.a == 1', rate: { count: 5, per: 'P1D' }, expiresAt: plus(START, 'P2D') }, alice);
+    const child = h.store.delegate(g.id, agent('sub', alice), { where: 'input.b == 2', scopes: ['transactions.read'] }, agent('bot', alice));
     assert.deepEqual(child.where, ['input.a == 1', 'input.b == 2']);
     assert.deepEqual(child.rate, g.rate);
     assert.equal(child.expiresAt, g.expiresAt);
-    assert.equal(child.capability, 'bank');
     assert.equal(child.contract, CONTRACT);
-    throwsReason(() => h.store.delegate(g.id, appPrincipal, { scopes: ['transactions.write'] }, appPrincipal), 'widen');
+    throwsReason(() => h.store.delegate(g.id, agent('sub', alice), { scopes: ['transactions.write'] }, agent('bot', alice)), 'widen');
   });
 
-  it('keeps capability and code grants with their app instance', () => {
+  it('never delegates capability or code grants, nor any grant to its own holder', () => {
     const h = installed();
     const g = h.store.issue(READ_SAVINGS, {}, ctx());
-    assert.ok(g);
     throwsReason(() => h.store.delegate(g.id, agent('bot'), {}, appPrincipal), 'forbidden');
+    throwsReason(() => h.store.delegate(g.id, appPrincipal, {}, appPrincipal), 'forbidden');
     throwsReason(() => h.store.delegate(g.id, appPrincipal, {}, alice), 'forbidden');
+    throwsReason(() => h.store.delegate('g1', alice, {}, alice), 'forbidden');
+    const bot = agent('bot', alice);
+    const access = h.store.delegate('g1', bot, {}, alice);
+    throwsReason(() => h.store.delegate(access.id, bot, {}, bot), 'forbidden');
+    const auth = h.store.grantAuthority(bot, { contract: CONTRACT, scopes: ['transactions.read'] }, alice);
+    throwsReason(() => h.store.delegate(auth.id, bot, {}, bot), 'forbidden');
+    throwsReason(() => h.store.grantAuthority(alice, { contract: CONTRACT, scopes: ['transactions.read'] }, alice), 'forbidden');
   });
 
   it('refuses to delegate an expired or revoked grant', () => {
     const h = installed();
     const child = h.store.delegate('g1', bob, { duration: 'P1D' }, alice);
     h.advance('P1D');
-    throwsReason(() => h.store.delegate(child.id, agent('x'), {}, bob), 'inactive');
+    // An expired or revoked grant is purged, so it is no longer there to delegate.
+    throwsReason(() => h.store.delegate(child.id, agent('x'), {}, bob), 'unknown');
     const h2 = installed();
     const c2 = h2.store.delegate('g1', bob, {}, alice);
     h2.store.revoke('g1', alice);
-    throwsReason(() => h2.store.delegate(c2.id, agent('x'), {}, bob), 'inactive');
+    throwsReason(() => h2.store.delegate(c2.id, agent('x'), {}, bob), 'unknown');
+    // A grant not valid yet (the clock went back) is not purged, and is refused as inactive.
+    const h3 = installed();
+    h3.advance('PT1H');
+    const later = h3.store.delegate('g1', bob, {}, alice);
+    h3.set(START);
+    throwsReason(() => h3.store.delegate(later.id, agent('x'), {}, bob), 'inactive');
   });
 
   it('refuses a child that would expire immediately', () => {
@@ -79,22 +91,25 @@ describe('delegate', () => {
     throwsReason(() => h.store.delegate('g1', bob, { expiresAt: START }, alice), 'invalid');
   });
 
-  it('supports chains of any depth, each valid only while every ancestor is', () => {
+  it('supports chains 16 deep below the root, each valid only while every ancestor is', () => {
     const h = installed();
     let id = 'g1';
     let holder = alice;
     const ids = [id];
-    for (let i = 0; i < 40; i++) {
-      const next = agent(`a${i}`);
+    for (let i = 0; i < 16; i++) {
+      const next = agent(`a${i}`, alice);
       id = h.store.delegate(id, next, { actions: ['setGoal'] }, holder).id;
       holder = next;
       ids.push(id);
     }
+    throwsReason(() => h.store.delegate(id, agent('a16', alice), { actions: ['setGoal'] }, holder), 'limit');
     assert.deepEqual(h.store.chain(id).map((g) => g.id), ids);
     assert.equal(h.store.authorizeAction({ app: APP, principal: holder, action: 'setGoal' }).allowed, true);
-    h.store.revoke(ids[20] as string, agent('a18'));
+    const purged = h.store.revoke(ids[10] as string, agent('a8', alice));
+    assert.deepEqual(purged, ids.slice(10));
     assert.equal(h.store.authorizeAction({ app: APP, principal: holder, action: 'setGoal' }).allowed, false);
-    assert.deepEqual(h.store.validity(id), { valid: false, reason: 'ancestorRevoked', grant: ids[20] });
+    assert.deepEqual(h.store.validity(id), { valid: false, reason: 'unknown' });
+    assert.equal(h.store.validity(ids[9] as string).valid, true);
   });
 });
 
@@ -105,19 +120,20 @@ describe('revoke', () => {
     const b = h.store.delegate(a.id, agent('bot'), {}, bob);
     const ids = h.store.revoke(a.id, bob);
     assert.deepEqual(ids, [a.id, b.id]);
-    assert.equal(h.store.get(a.id)?.revokedAt, START);
-    assert.equal(h.store.get(b.id)?.revokedAt, undefined);
-    assert.deepEqual(h.store.validity(b.id), { valid: false, reason: 'ancestorRevoked', grant: a.id });
+    // Both are purged; the revocation record names both.
+    assert.equal(h.store.get(a.id), undefined);
+    assert.equal(h.store.get(b.id), undefined);
+    assert.deepEqual((h.log.query({ kind: 'grant.revoke' })[0]?.data as { descendants: string[] }).descendants, [b.id]);
     assert.equal(h.store.authorizeAction({ app: APP, principal: agent('bot'), action: 'x' }).allowed, false);
     assert.equal(h.log.query({ kind: 'grant.revoke' }).length, 1);
   });
 
   it('is permitted for the holder, the issuer, and any ancestor holder or issuer', () => {
     const h = installed();
-    const a = h.store.delegate('g1', bob, {}, alice);
-    const b = h.store.delegate(a.id, agent('bot'), {}, bob);
-    const c = h.store.delegate(b.id, agent('sub'), {}, agent('bot'));
-    for (const who of [agent('sub'), agent('bot'), bob, alice]) {
+    for (const who of [agent('sub', bob), agent('bot', bob), bob, alice]) {
+      const a = h.store.list({ kind: 'access', holder: 'bob' })[0] ?? h.store.delegate('g1', bob, {}, alice);
+      const b = h.store.list({ kind: 'access', holder: 'bot' })[0] ?? h.store.delegate(a.id, agent('bot', bob), {}, bob);
+      const c = h.store.delegate(b.id, agent('sub', bob), {}, agent('bot', bob));
       assert.doesNotThrow(() => h.store.revoke(c.id, who));
     }
   });
@@ -134,12 +150,12 @@ describe('revoke', () => {
     assert.equal(h.store.validity(a.id).valid, true);
   });
 
-  it('is idempotent', () => {
+  it('purges the grant, so revoking it again finds nothing and records nothing more', () => {
     const h = installed();
     h.store.revoke('g1', alice);
     h.advance('PT1H');
-    h.store.revoke('g1', alice);
-    assert.equal(h.store.get('g1')?.revokedAt, START);
+    throwsReason(() => h.store.revoke('g1', alice), 'unknown');
+    assert.equal(h.store.get('g1'), undefined);
     assert.equal(h.log.query({ kind: 'grant.revoke' }).length, 1);
   });
 
@@ -177,8 +193,10 @@ describe('inspection', () => {
     assert.deepEqual(h.store.chain(b.id).map((g) => g.id), ['g1', a.id, b.id]);
     assert.deepEqual(h.store.chain('nope'), []);
     h.store.revoke(a.id, alice);
+    // A revoked grant and those below it are purged.
     assert.deepEqual(h.store.list({ valid: true }).map((g) => g.id), ['g1', c.id]);
-    assert.deepEqual(h.store.list({ valid: false }).map((g) => g.id), [a.id, b.id]);
+    assert.deepEqual(h.store.list({ valid: false }).map((g) => g.id), []);
+    assert.deepEqual(h.store.list().map((g) => g.id), ['g1', c.id]);
     assert.deepEqual(h.store.list({ app: { instance: 'other' } }), []);
   });
 
@@ -192,9 +210,14 @@ describe('inspection', () => {
     h.advance('P1D');
     assert.deepEqual(h.store.validity(b.id), { valid: false, reason: 'expired', grant: b.id });
     const c = h.store.delegate('g1', person('carol'), {}, alice);
+    // The expired grants were purged by that change.
+    assert.deepEqual(h.store.validity(b.id), { valid: false, reason: 'unknown' });
     const d = h.store.delegate(c.id, agent('x'), {}, person('carol'));
+    h.set(plus(START, 'PT1H'));
+    assert.deepEqual(h.store.validity(d.id), { valid: false, reason: 'notYetValid', grant: d.id });
+    h.advance('P1DT1H');
     h.store.revoke(c.id, alice);
-    assert.deepEqual(h.store.validity(d.id), { valid: false, reason: 'ancestorRevoked', grant: c.id });
+    assert.deepEqual(h.store.validity(d.id), { valid: false, reason: 'unknown' });
     assert.deepEqual(h.store.validity('none'), { valid: false, reason: 'unknown' });
   });
 

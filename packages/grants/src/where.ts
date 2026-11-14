@@ -1,14 +1,24 @@
 /**
  * Grant `where` conditions: expressions over `input` and `env` that must
  * evaluate to exactly `true` for a use to be permitted.
+ *
+ * No message produced here quotes the text of a condition: a refusal may
+ * reach a person or an agent who must not learn how a permission is
+ * narrowed.
  */
 
-import { evaluate, freeIdentifiers, functionsUsed, parse } from '@openappdefinition/expr';
+import { MAX_SOURCE_LENGTH, evaluate, freeIdentifiers, functionsUsed, parse } from '@openappdefinition/expr';
 import { fail } from './errors.ts';
 import type { GrantErrorReason } from './errors.ts';
 
 /** The only roots a `where` may read. */
 export const WHERE_ROOTS: readonly string[] = ['input', 'env'];
+
+/** Most conditions one grant carries, its ancestors' included. */
+export const MAX_CONDITIONS = 32;
+
+/** Longest condition, in Unicode code points: the expression package's own limit. */
+export const MAX_CONDITION_LENGTH = MAX_SOURCE_LENGTH;
 const EFFECTFUL: readonly string[] = ['random', 'uuid'];
 
 /**
@@ -19,11 +29,12 @@ const EFFECTFUL: readonly string[] = ['random', 'uuid'];
 export function checkWhere(source: unknown, what: string, reason: GrantErrorReason = 'invalid'): string {
   if (typeof source !== 'string' || source.length === 0) fail(reason, `${what} must be a non-empty expression`);
   if (source.startsWith('=')) fail(reason, `${what} is always an expression and must not start with '='`);
+  if (source.length > MAX_CONDITION_LENGTH && [...source].length > MAX_CONDITION_LENGTH) fail(reason, `${what} is longer than ${MAX_CONDITION_LENGTH} characters`);
   let tree;
   try {
     tree = parse(source);
-  } catch (e) {
-    fail(reason, `${what} does not parse: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    fail(reason, `${what} is not a valid expression`);
   }
   for (const id of freeIdentifiers(tree)) {
     if (!WHERE_ROOTS.includes(id)) fail(reason, `${what} reads ${JSON.stringify(id)}; a grant condition may read only input and env`);
@@ -49,8 +60,8 @@ export function combineWhere(a: string | undefined, b: string | undefined, what:
   let tree;
   try {
     tree = parse(combined);
-  } catch (e) {
-    fail('invalid', `${what}: the combined condition exceeds the expression limits (${e instanceof Error ? e.message : String(e)})`);
+  } catch {
+    fail('invalid', `${what}: the combined condition exceeds the expression limits`);
   }
   if (tree.kind !== 'binary' || tree.op !== '&&') fail('invalid', `${what}: the combined condition did not parse as a conjunction`);
   return combined;
@@ -61,7 +72,8 @@ export type WhereOutcome = { ok: true } | { ok: false; reason: string };
 /**
  * Evaluates every condition with `{ input, env }` in scope, the default
  * budget and no effects provider. Anything other than exactly `true`,
- * including any error, is a refusal.
+ * including any error, is a refusal. `input` is evaluated as given: callers
+ * pass the operation input after the contract's defaults are applied.
  */
 export function whereHolds(sources: readonly string[], input: unknown, env: unknown): WhereOutcome {
   for (const source of sources) {

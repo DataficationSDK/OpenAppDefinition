@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { GrantError } from '../src/index.ts';
-import type { AuthorizationResult } from '../src/index.ts';
-import { APP, CONTRACT, READ_SAVINGS, SCORING, agent, alice, ctx, harness, installed, op } from './helpers.ts';
-
-const BASIS = 'sha256-AbC_dEf-123';
-const appPrincipal = { id: APP.instance, kind: 'app' as const };
+import { GrantError, keptForLife } from '../src/index.ts';
+import type { AuthorizationResult, DeclaredRequest } from '../src/index.ts';
+import { APP, BASIS, CONTRACT, READ_SAVINGS, SCORING, START, agent, alice, backed, bob, codeCtx, ctx, declare, declared, harness, installed, op, personalCtx } from './helpers.ts';
 
 function throwsReason(fn: () => unknown, reason: string): void {
   assert.throws(fn, (e: unknown) => e instanceof GrantError && e.reason === reason, `expected ${reason}`);
@@ -15,109 +12,178 @@ function refused(r: AuthorizationResult): void {
   assert.equal(r.allowed, false, 'expected a refusal');
 }
 
-describe('grant basis', () => {
-  it('is stored on capability and code grants and listed with them', () => {
-    const h = installed();
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx({ basis: BASIS }));
-    const code = h.store.issue(SCORING, {}, { app: APP, request: 'scoring', issuer: alice, basis: 'v1:code/x=+.' });
-    assert.equal(cap?.basis, BASIS);
-    assert.equal(code?.basis, 'v1:code/x=+.');
-    assert.equal(h.store.get(cap!.id)?.basis, BASIS);
-    assert.deepEqual(h.store.list({ kind: 'capability' }).map((g) => g.basis), [BASIS]);
-    assert.deepEqual(h.store.list({ kind: 'code' }).map((g) => g.basis), ['v1:code/x=+.']);
-    const issued = h.log.query({ kind: 'grant.issue' }).map((r) => (r.data as { grant: { basis?: string } }).grant.basis);
-    assert.deepEqual(issued.filter((b) => b !== undefined), [BASIS, 'v1:code/x=+.']);
-  });
+/** alice owns APP; bob is a member. */
+function members() {
+  const h = installed();
+  h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
+  return h;
+}
 
-  it('is absent when not given', () => {
-    const h = installed();
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx());
-    assert.equal(cap?.basis, undefined);
-    assert.equal(Object.prototype.hasOwnProperty.call(cap, 'basis'), false);
-  });
+/** The test declaration with one request changed by `edit`. */
+function changed(request: string, edit: Partial<DeclaredRequest>, part: string[] = []): DeclaredRequest[] {
+  return declared().map((d) => (d.request === request && (d.part ?? []).join('.') === part.join('.') ? { ...d, ...edit } : d));
+}
 
-  it('refuses a basis that is not a short safe string', () => {
-    for (const bad of ['', 'x'.repeat(129), 'has space', 'semi;colon', 'new\nline', 'quote"', 7, null, ['a'], { a: 1 }]) {
-      const h = installed();
-      throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ basis: bad as string })), 'invalid');
-      assert.deepEqual(h.store.list({ kind: 'capability' }), []);
-    }
+describe('declared requests', () => {
+  it('are recorded with the instance and are part of the snapshot', () => {
     const h = installed();
-    assert.equal(h.store.issue(READ_SAVINGS, {}, ctx({ basis: 'x'.repeat(128) }))?.basis, 'x'.repeat(128));
-  });
-
-  it('survives a snapshot and a restore', () => {
-    const h = installed();
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx({ basis: BASIS }));
+    assert.equal(h.store.instance(APP)?.requests?.length, declared().length);
+    assert.deepEqual(h.store.instance(APP)?.requests?.find((d) => d.request === 'mine' && d.part === undefined), { request: 'mine', kind: 'capability', basis: BASIS, personal: true });
     const snap = JSON.parse(JSON.stringify(h.store.snapshot()));
-    assert.equal(snap.grants.find((g: { id: string }) => g.id === cap?.id).basis, BASIS);
     const h2 = harness();
     h2.store.restore(snap);
-    assert.equal(h2.store.get(cap!.id)?.basis, BASIS);
-    assert.deepEqual(h2.store.snapshot(), h.store.snapshot());
+    assert.deepEqual(h2.store.instance(APP), h.store.instance(APP));
+    assert.deepEqual(h2.store.snapshot(), snap);
   });
 
-  it('restores a snapshot without a basis as before', () => {
-    const h = installed();
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx());
-    const h2 = harness();
-    h2.store.restore(JSON.parse(JSON.stringify(h.store.snapshot())));
-    assert.equal(h2.store.get(cap!.id)?.basis, undefined);
-    assert.equal(h2.store.authorizeOperation(op()).allowed, true);
+  it('a declaration equal to the recorded one changes nothing, whoever makes it', () => {
+    const h = members();
+    const g = h.store.issue(READ_SAVINGS, {}, ctx());
+    for (const by of [bob, agent('stranger'), alice]) {
+      assert.deepEqual(h.store.declareRequests(APP, declared(), { by }), { changed: false, withdrawn: [], forgotten: [] });
+    }
+    assert.equal(h.store.validity(g.id).valid, true);
+    assert.equal(h.log.query({ kind: 'update' }).length, 1, 'only the first declaration was recorded');
   });
 
-  it('refuses a snapshot with a malformed basis or a basis on another kind of grant', () => {
+  it('a declaration that changes anything is refused to anyone but the owner, and changes nothing', () => {
+    const h = members();
+    const g = h.store.issue(READ_SAVINGS, {}, ctx());
+    h.store.decline(READ_SAVINGS, { ...ctx({ request: 'other' }), answered: true });
+    for (const next of [[], changed('readSavings', { basis: 'b2' }), changed('other', { basis: 'b2' }), [...declared(), { request: 'added', kind: 'capability', basis: 'b1', personal: false } as DeclaredRequest]]) {
+      throwsReason(() => h.store.declareRequests(APP, next, { by: bob }), 'forbidden');
+      throwsReason(() => h.store.declareRequests(APP, next, { by: agent('aliceBot', alice) }), 'forbidden');
+    }
+    assert.equal(h.store.validity(g.id).valid, true);
+    assert.ok(h.store.declined({ app: APP, request: 'other', principal: alice }));
+    assert.equal(h.store.instance(APP)?.requests?.length, declared().length);
+  });
+
+  it('a change by the owner withdraws every grant that no longer answers, whatever its validity, and forgets stale declines', () => {
+    const h = members();
+    h.advance('PT1H');
+    const ahead = h.store.issue(READ_SAVINGS, {}, ctx());
+    const same = h.store.issue(READ_SAVINGS, { scopes: ['transactions.read'] }, ctx({ request: 'other' }));
+    const expiring = h.store.issue({ ...READ_SAVINGS, duration: 'PT1H' }, {}, ctx({ request: 'kept' }));
+    const personal = h.store.issue(READ_SAVINGS, {}, personalCtx(bob));
+    const code = h.store.issue(SCORING, {}, codeCtx());
+    h.store.decline(READ_SAVINGS, { ...ctx({ request: 'later' }), answered: true });
+    h.store.decline(READ_SAVINGS, { ...ctx({ request: 'x' }), answered: true });
+    // The clock steps back, so one grant is not valid yet, and another expires unpurged.
+    h.set(START);
+    let next = changed('readSavings', { basis: 'b2' });
+    next = next.filter((d) => !(d.request === 'kept' && d.part === undefined));
+    next = next.map((d) => (d.request === 'mine' && d.part === undefined ? { ...d, personal: false } : d));
+    next = next.map((d) => (d.request === 'scoring' && d.part === undefined ? { ...d, kind: 'capability' } : d));
+    next = next.map((d) => (d.request === 'later' && d.part === undefined ? { ...d, basis: 'b2' } : d));
+    const result = h.store.declareRequests(APP, next, { by: alice });
+    assert.equal(result.changed, true);
+    assert.deepEqual(result.withdrawn.map((w) => [w.grant, w.reason]).sort(), [[ahead.id, 'changed'], [code.id, 'changed'], [expiring.id, 'removed'], [personal.id, 'changed']].sort());
+    assert.deepEqual(result.forgotten, [{ request: 'later', part: [], reason: 'changed' }]);
+    assert.equal(h.store.validity(same.id).valid, false, 'not valid yet');
+    assert.equal(h.store.get(same.id)?.revokedAt, undefined, 'answers its request as declared, so it stays');
+    for (const w of result.withdrawn) assert.equal(h.store.get(w.grant), undefined, 'withdrawn grants are purged');
+    h.advance('PT2H');
+    const r = h.store.authorizeOperation(op());
+    assert.equal(r.allowed && r.grant.id, same.id, 'only the grant that answers as declared is used');
+    assert.ok(h.store.declined({ app: APP, request: 'x', principal: alice }));
+    const update = h.log.get(result.record as string);
+    assert.equal(update?.kind, 'update');
+    assert.deepEqual((update as { data: unknown }).data, { check: 'declare', requests: next.length });
+    const revokes = h.log.query({ kind: 'grant.revoke', cause: result.record as string });
+    assert.equal(revokes.length, 5);
+    for (const rec of revokes) assert.equal(keptForLife(rec), true);
+  });
+
+  it('host policy may make a change, which every record of it states', () => {
+    const h = members();
+    const g = h.store.issue(READ_SAVINGS, {}, ctx());
+    const result = h.store.declareRequests(APP, changed('readSavings', { basis: 'b2' }), { by: bob, hostPolicy: 'the bank configuration the host supplies changed' });
+    assert.deepEqual(result.withdrawn.map((w) => w.grant), [g.id]);
+    assert.equal((h.log.get(result.record as string) as { data: { hostPolicy?: string } }).data.hostPolicy, 'the bank configuration the host supplies changed');
+    assert.equal((h.log.query({ kind: 'grant.revoke' })[0]?.data as { hostPolicy?: string }).hostPolicy, 'the bank configuration the host supplies changed');
+    for (const hostPolicy of ['', 'x'.repeat(257), 7, true]) {
+      throwsReason(() => h.store.declareRequests(APP, declared('b3'), { by: alice, hostPolicy: hostPolicy as string }), 'invalid');
+    }
+  });
+
+  it('is refused when malformed, for an instance not installed, or without who makes it', () => {
     const h = installed();
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx({ basis: BASIS }));
+    const bad: unknown[] = [
+      null,
+      [{ request: 'a', kind: 'capability', basis: 'b1' }],
+      [{ request: 'a', kind: 'code', basis: 'b1', personal: true }],
+      [{ request: 'a', kind: 'thing', basis: 'b1', personal: false }],
+      [{ request: 'a', kind: 'capability', basis: 'not a basis', personal: false }],
+      [{ request: 'a', kind: 'capability', basis: 'b1', personal: false }, { request: 'a', kind: 'code', basis: 'b2', personal: false }],
+      [{ request: 'a', kind: 'capability', basis: 'b1', personal: false, extra: 1 }],
+    ];
+    for (const requests of bad) throwsReason(() => h.store.declareRequests(APP, requests as never, { by: alice }), 'invalid');
+    throwsReason(() => h.store.declareRequests(APP, [], {} as never), 'invalid');
+    throwsReason(() => h.store.declareRequests({ ...APP, instance: 'nowhere' }, [], { by: alice }), 'forbidden');
+    assert.equal(h.store.instance(APP)?.requests?.length, declared().length);
+  });
+
+  it('decides whether a request is personal for issue and decline; an answer to an earlier form is refused', () => {
+    const h = members();
+    throwsReason(() => h.store.decline(READ_SAVINGS, { ...ctx({ basis: 'b0' }), answered: true }), 'forbidden');
+    throwsReason(() => h.store.decline(READ_SAVINGS, { ...ctx({ request: 'undeclared' }), answered: false }), 'forbidden');
+    throwsReason(() => h.store.decline(READ_SAVINGS, { ...ctx({ request: 'mine', personal: false }), answered: true }), 'invalid');
+    // An instance decline of a personal request cannot be recorded: the declaration says personal.
+    const d = h.store.decline(READ_SAVINGS, { ...personalCtx(alice), answered: true });
+    assert.equal(d.remembered, true);
+    assert.equal(h.store.declined({ app: APP, request: 'mine', principal: bob }), null, 'the owner\'s own decline is the owner\'s alone');
+    assert.equal(h.store.issue(READ_SAVINGS, {}, personalCtx(bob)).person?.id, 'bob');
+  });
+
+  it('a snapshot is refused when a grant or decline does not answer its declared request', () => {
+    const h = members();
+    const own = h.store.issue(READ_SAVINGS, {}, personalCtx(alice));
+    const inst = h.store.issue(READ_SAVINGS, {}, ctx());
+    h.store.decline(READ_SAVINGS, { ...ctx({ request: 'other' }), answered: true });
     const snap = h.store.snapshot();
-    const tampered = (edit: (grants: Record<string, unknown>[]) => void): void => {
+    const tampered = (edit: (s: Record<string, any>) => void): void => {
       const copy = JSON.parse(JSON.stringify(snap));
-      edit(copy.grants);
-      const h2 = harness();
-      throwsReason(() => h2.store.restore(copy), 'tampered');
-      assert.deepEqual(h2.store.list(), []);
-    };
-    tampered((gs) => {
-      (gs.find((g) => g.id === cap?.id) as Record<string, unknown>).basis = 'not a basis';
-    });
-    tampered((gs) => {
-      (gs.find((g) => g.id === cap?.id) as Record<string, unknown>).basis = 12;
-    });
-    tampered((gs) => {
-      (gs.find((g) => g.kind === 'access') as Record<string, unknown>).basis = BASIS;
-    });
-  });
-
-  it('is inherited down a chain and cannot be changed by a child', () => {
-    const h = installed();
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx({ basis: BASIS }));
-    const child = h.store.delegate(cap!.id, appPrincipal, { scopes: ['transactions.read'] }, appPrincipal);
-    const grandchild = h.store.delegate(child.id, appPrincipal, { rate: { count: 1, per: 'P1D' } }, appPrincipal);
-    assert.equal(child.basis, BASIS);
-    assert.equal(grandchild.basis, BASIS);
-    throwsReason(() => h.store.delegate(cap!.id, appPrincipal, { basis: 'other' } as never, appPrincipal), 'widen');
-
-    const snap = JSON.parse(JSON.stringify(h.store.snapshot()));
-    const h2 = harness();
-    h2.store.restore(snap);
-    assert.equal(h2.store.get(grandchild.id)?.basis, BASIS);
-    for (const edit of [(g: Record<string, unknown>) => (g.basis = 'other'), (g: Record<string, unknown>) => delete g.basis]) {
-      const copy = JSON.parse(JSON.stringify(snap));
-      edit(copy.grants.find((g: { id: string }) => g.id === child.id));
+      edit(copy);
       throwsReason(() => harness().store.restore(copy), 'tampered');
-    }
+    };
+    const grant = (s: Record<string, any>, id: string) => s.grants.find((x: { id: string }) => x.id === id);
+    // The owner's personal grant with its person removed would cover every member.
+    tampered((s) => delete grant(s, own.id).person);
+    tampered((s) => (grant(s, inst.id).person = { id: 'alice', kind: 'person' }));
+    tampered((s) => (grant(s, inst.id).basis = 'b0'));
+    tampered((s) => (grant(s, inst.id).request = 'undeclared'));
+    tampered((s) => (s.instances[0].requests = s.instances[0].requests.filter((d: DeclaredRequest) => !(d.request === 'readSavings' && d.part === undefined))));
+    tampered((s) => delete s.instances[0].requests);
+    tampered((s) => (s.instances[0].requests[0].personal = 'yes'));
+    tampered((s) => (s.declines[0].basis = 'b0'));
+    tampered((s) => (s.declines[0].person = { id: 'alice', kind: 'person' }));
+    // A second answer in force for one request.
+    tampered((s) => s.grants.push({ ...grant(s, inst.id), id: 'twin' }));
+    const h2 = harness();
+    h2.store.restore(JSON.parse(JSON.stringify(snap)));
+    assert.equal(h2.store.get(own.id)?.person?.id, 'alice');
   });
 
-  it('is set on a capability grant an agent approves under authority', () => {
+  it('checks at use that a grant answers its request as declared now', () => {
+    const h = members();
+    const bot = agent('bobBot', bob);
+    backed(h, bob, bot);
+    h.store.issue(READ_SAVINGS, {}, personalCtx(bob));
+    assert.equal(h.store.held({ app: APP, request: 'mine', principal: bob }), true);
+    h.store.declareRequests(APP, changed('mine', { basis: 'b2' }), { by: alice });
+    assert.equal(h.store.held({ app: APP, request: 'mine', principal: bob }), false);
+    refused(h.store.authorizeOperation(op('transactions.read', { principal: bob })));
+    refused(h.store.authorizeOperation(op('transactions.read', { principal: bot })));
+  });
+
+  it('withdraws nothing that answers as declared, so a grant the approver narrowed stays', () => {
     const h = installed();
-    const bot = agent('bot', alice);
-    const auth = h.store.grantAuthority(bot, { contract: CONTRACT, scopes: ['transactions.read', 'balances.read'] }, alice);
-    const cap = h.store.issue(READ_SAVINGS, {}, ctx({ issuer: bot, authority: auth.id, basis: BASIS }));
-    assert.equal(cap?.basis, BASIS);
-    assert.equal(auth.basis, undefined);
-    const h2 = harness();
-    h2.store.restore(JSON.parse(JSON.stringify(h.store.snapshot())));
-    assert.equal(h2.store.get(cap!.id)?.basis, BASIS);
+    const g = h.store.issue(READ_SAVINGS, { scopes: ['transactions.read'], rate: { count: 1, per: 'P1D' } }, ctx());
+    assert.equal(h.store.declareRequests(APP, changed('other', { basis: 'b2' }), { by: alice }).withdrawn.length, 0);
+    assert.equal(h.store.validity(g.id).valid, true);
+    declare(h, APP, declared());
+    assert.equal(h.store.validity(g.id).valid, true);
   });
 });
 
@@ -128,7 +194,8 @@ describe('contract in operation and event checks', () => {
     const h = installed();
     h.store.issue(READ_SAVINGS, {}, ctx());
     assert.equal(h.store.authorizeOperation(op('transactions.read', { contract: CONTRACT })).allowed, true);
-    assert.equal(h.store.authorizeOperation(op()).allowed, true, 'a check without a contract behaves as before');
+    const { contract: _c, ...noContract } = op();
+    refused(h.store.authorizeOperation(noContract as never));
     refused(h.store.authorizeOperation(op('transactions.read', { contract: OTHER })));
     const denial = h.log.query({ kind: 'grant.deny' }).at(-1);
     assert.equal((denial?.data as { contract?: string }).contract, OTHER);
@@ -136,7 +203,8 @@ describe('contract in operation and event checks', () => {
 
   it('picks the grant whose contract matches when the alias has several', () => {
     const h = installed();
-    const old = h.store.issue(READ_SAVINGS, {}, ctx({ contract: OTHER }));
+    // Two requests on one alias, bound to different contracts.
+    const old = h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other', contract: OTHER }));
     const current = h.store.issue(READ_SAVINGS, {}, ctx());
     const r = h.store.authorizeOperation(op('transactions.read', { contract: CONTRACT }));
     assert.equal(r.allowed && r.grant.id, current?.id);
@@ -147,9 +215,9 @@ describe('contract in operation and event checks', () => {
   it('excludes a grant for another contract from an event', () => {
     const h = installed();
     h.store.issue(READ_SAVINGS, {}, ctx());
-    const event = (extra: Record<string, unknown>) => ({ app: APP, capability: 'bank', scope: 'transactions.read', payload: {}, env: {}, ...extra });
+    const event = (extra: Record<string, unknown>) => ({ app: APP, principal: alice, capability: 'bank', event: 'deposited', scope: 'transactions.read', payload: {}, env: {}, ...extra }) as never;
     assert.equal(h.store.authorizeEvent(event({ contract: CONTRACT })).allowed, true);
-    assert.equal(h.store.authorizeEvent(event({})).allowed, true);
+    refused(h.store.authorizeEvent(event({})));
     refused(h.store.authorizeEvent(event({ contract: OTHER })));
   });
 
@@ -158,7 +226,7 @@ describe('contract in operation and event checks', () => {
     h.store.issue(READ_SAVINGS, {}, ctx());
     for (const bad of ['accounts', 'com.example.finance', 42, '']) {
       refused(h.store.authorizeOperation(op('transactions.read', { contract: bad })));
-      refused(h.store.authorizeEvent({ app: APP, capability: 'bank', scope: 'transactions.read', payload: {}, contract: bad as string }));
+      refused(h.store.authorizeEvent({ app: APP, principal: alice, capability: 'bank', event: 'deposited', scope: 'transactions.read', payload: {}, contract: bad as string }));
     }
   });
 

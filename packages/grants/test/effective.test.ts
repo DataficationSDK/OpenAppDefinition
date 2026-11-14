@@ -26,7 +26,8 @@ function agrees(store: GrantStore, log: { size: number }, app: AppRef, principal
   const e = store.effectiveAccess(app, principal);
   assert.equal(log.size, before, 'effectiveAccess must not write to the audit log');
   assert.deepEqual(expand(e), probed(store, app, principal));
-  return e;
+  // Roles are checked on their own; here only what the authorization calls can confirm.
+  return { actions: e.actions, resources: e.resources } as EffectiveAccess;
 }
 
 describe('effectiveAccess', () => {
@@ -85,20 +86,21 @@ describe('effectiveAccess', () => {
     assert.deepEqual(agrees(h.store, h.log, APP, bob), { actions: [], resources: [] });
   });
 
-  it('requires the chain to pass through every principal acted for, in order', () => {
+  it('gives an agent only the access of the person it uses it for', () => {
     const h = installed();
     h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
-    h.store.delegate('g2', agent('bot'), { actions: ['x'] }, bob);
-    assert.deepEqual(agrees(h.store, h.log, APP, agent('bot', alice)).actions, ['x']);
+    h.store.delegate('g2', agent('bot', bob), { actions: ['x'] }, bob);
     assert.deepEqual(agrees(h.store, h.log, APP, agent('bot', bob)).actions, ['x']);
+    assert.deepEqual(agrees(h.store, h.log, APP, agent('bot', alice)), { actions: [], resources: [] });
+    assert.deepEqual(agrees(h.store, h.log, APP, agent('bot')), { actions: ['x'], resources: '*' }, 'acting for nobody, it has exactly what was delegated to it');
     assert.deepEqual(agrees(h.store, h.log, APP, agent('bot', { ...bob, id: 'carol' })), { actions: [], resources: [] });
-    assert.deepEqual(agrees(h.store, h.log, APP, agent('bot', { ...bob, onBehalfOf: alice })).actions, ['x']);
-    assert.deepEqual(agrees(h.store, h.log, APP, agent('bot', { ...alice, onBehalfOf: bob })), { actions: [], resources: [] });
+    assert.deepEqual(h.store.effectiveAccess(APP, agent('bot', { ...bob, onBehalfOf: alice })), { actions: [], resources: [], roles: [] });
+    assert.deepEqual(h.store.effectiveAccess(APP, agent('bot', { ...alice, onBehalfOf: bob })), { actions: [], resources: [], roles: [] });
   });
 
   it('is empty for grants of another instance', () => {
     const h = installed();
-    h.store.grantAccess(OTHER_APP, alice, { actions: '*', resources: '*' }, alice);
+    h.store.install(OTHER_APP, alice);
     const bot = agent('bot', alice);
     h.store.delegate('g2', bot, { actions: ['x'], resources: ['goal'] }, alice);
     assert.deepEqual(agrees(h.store, h.log, APP, bot), { actions: [], resources: [] });
@@ -111,7 +113,7 @@ describe('effectiveAccess', () => {
     assert.deepEqual(agrees(h.store, h.log, APP, alice), { actions: [], resources: [] });
     for (const bad of ['yesterday', '', '2026-13-01T00:00:00Z']) {
       h.set(bad);
-      assert.deepEqual(h.store.effectiveAccess(APP, alice), { actions: [], resources: [] });
+      assert.deepEqual(h.store.effectiveAccess(APP, alice), { actions: [], resources: [], roles: [] });
     }
   });
 
@@ -134,13 +136,13 @@ describe('effectiveAccess', () => {
       [APP, Object.defineProperty({}, 'id', { get: () => { throw new Error('boom'); } })],
     ];
     for (const [app, principal] of bad) {
-      assert.deepEqual(h.store.effectiveAccess(app as AppRef, principal as Principal), { actions: [], resources: [] });
+      assert.deepEqual(h.store.effectiveAccess(app as AppRef, principal as Principal), { actions: [], resources: [], roles: [] });
     }
   });
 
   it('does not consume rate windows, and still lists a grant whose window is full', () => {
     const h = harness();
-    h.store.grantAccess(APP, alice, { actions: '*', resources: '*' }, alice);
+    h.store.install(APP, alice);
     const bot = agent('bot', alice);
     h.store.delegate('g1', bot, { actions: ['x'], rate: { count: 1, per: 'P1D' } }, alice);
     for (let i = 0; i < 5; i++) assert.deepEqual(h.store.effectiveAccess(APP, bot).actions, ['x']);
@@ -156,7 +158,7 @@ describe('effectiveAccess', () => {
     const bot = agent('bot', alice);
     h.store.delegate('g1', bot, { actions: ['y', 'x', 'setGoal'], resources: ['saved', 'goal'] }, alice);
     const e = h.store.effectiveAccess(APP, bot);
-    assert.deepEqual(e, { actions: ['setGoal', 'x', 'y'], resources: ['goal', 'saved'] });
+    assert.deepEqual(e, { actions: ['setGoal', 'x', 'y'], resources: ['goal', 'saved'], roles: [] });
     (e.actions as string[]).push('logDeposit');
     assert.deepEqual(h.store.effectiveAccess(APP, bot).actions, ['setGoal', 'x', 'y']);
   });

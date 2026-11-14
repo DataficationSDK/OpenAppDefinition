@@ -1,19 +1,30 @@
 /**
- * The audit trail behind "inspectable by any user": an append-only log of
- * what an app did, who caused it and what it led to.
+ * The audit trail of core section 15: an append-only log of what an app
+ * instance did, who caused it and what it led to.
  *
- * Retention is bounded. When the log is full the oldest record is evicted.
- * A record that some retained record still names as its `cause` is replaced
- * by a tombstone that keeps its identity, time, app, kind, principal and
- * outcome but drops its `data` and `error`. Tombstone chains are collapsed
- * so that a retained record reaches the oldest known cause in at most two
- * tombstone steps; a tombstone's `omitted` counts the evicted records that
- * were skipped. The number of tombstones is therefore at most twice the
- * maximum record count.
+ * Retention is bounded. Records of grants (issue, delegation, revocation,
+ * access given, and declines a person answered) and of updates are kept
+ * for the life of the log; see `keptForLife`. Every other record is
+ * ordinary: when more than `maxRecords` ordinary records are held, the
+ * oldest is evicted, so a principal that provokes refusals in a loop can
+ * never make the log grow without bound. An evicted record that some
+ * retained record still names as its `cause` is replaced by a tombstone
+ * that keeps its identity, time, app, kind, principal and outcome but drops
+ * its `data` and `error`. Tombstone chains are collapsed so that a retained
+ * record reaches the oldest known cause in at most two tombstone steps; a
+ * tombstone's `omitted` counts the evicted records that were skipped.
+ *
+ * Records can be coalesced as they are appended (`append` with
+ * `coalesce`): `every` firings under a minute apart become one `timer`
+ * record per minute with a `count`, and successive writes from one binding
+ * become one `state` record. The caller decides when to coalesce.
+ *
+ * `readFor` gives a reader the records it may see, already reduced: in full
+ * or in outline, as decided by `OUTLINE_FIELDS`.
  */
 
 import type { AppRef, PrincipalKind } from './model.ts';
-import { canonicalDateTime, toMs } from './time.ts';
+import { addDuration, canonicalDateTime, isPositiveDuration, parseDuration, toMs } from './time.ts';
 import {
   PRINCIPAL_KINDS,
   cloneJson,
@@ -26,20 +37,25 @@ import {
   sameApp,
 } from './validate.ts';
 
+/** Every record kind of core section 15. The list is closed. */
 export const AUDIT_KINDS = [
   'action',
   'operation',
+  'event',
   'egress',
   'code',
   'rule',
   'flow',
+  'handler',
+  'timer',
   'state',
+  'lifecycle',
+  'update',
+  'access',
   'grant.issue',
   'grant.delegate',
   'grant.deny',
   'grant.revoke',
-  'access',
-  'lifecycle',
 ] as const;
 
 export type AuditKind = (typeof AUDIT_KINDS)[number];
@@ -80,6 +96,64 @@ export interface AuditRecord {
   data: unknown;
   outcome: AuditOutcome;
   error?: { code: string; message: string };
+  /** For a coalesced record: how many occurrences it stands for (1 or more). */
+  count?: number;
+  /** For a coalesced record that stands for more than one occurrence: when the last happened. */
+  until?: string;
+}
+
+/**
+ * A record given in outline (core section 15): what happened, when, and to
+ * which action, rule, flow or operation, without inputs, outputs, messages
+ * or who acted. `data` holds only the members `OUTLINE_FIELDS` names for
+ * the record's kind.
+ */
+export interface AuditOutline {
+  id: string;
+  outline: true;
+  at: string;
+  app: AppRef | null;
+  kind: AuditKind;
+  cause?: string;
+  data: Record<string, unknown>;
+  outcome: AuditOutcome;
+  /** The error's code, without its message. */
+  error?: { code: string };
+  count?: number;
+  until?: string;
+}
+
+/** What `readFor` gives: a record in full, or in outline. */
+export type AuditView = AuditRecord | AuditOutline;
+
+/**
+ * Who reads the audit log of an instance, as `GrantStore.auditReader`
+ * determines it: the owner, a member (any other person who holds access)
+ * or an agent, and whether it holds access to every action.
+ */
+export interface AuditReader {
+  /** The one instance whose log this reader reads. */
+  app: AppRef;
+  id: string;
+  kind: PrincipalKind;
+  standing: 'owner' | 'member' | 'agent';
+  fullAccess: boolean;
+}
+
+/** Options of `append`. */
+export interface AppendOptions {
+  /**
+   * Coalesce this record into the open record of the same `key` when that
+   * record is still retained, has the same app, kind, principal, surface,
+   * cause, outcome and error, and was first appended less than `within` (an
+   * ISO 8601 duration) before now. The open record then takes this record's
+   * data, its `count` grows by one and `until` becomes now; its id stays the
+   * same. Otherwise a new record is appended with `count: 1` and becomes the
+   * open record for `key`. Use one key per `every` rule and session with
+   * `within: "PT1M"` for timer firings under a minute apart, and one key per
+   * binding while a person types for `state` writes.
+   */
+  coalesce?: { key: string; within: string };
 }
 
 /** What remains of an evicted record that a retained record still depends on. */
@@ -114,7 +188,7 @@ export interface AuditFilter {
 
 export interface AuditSnapshot {
   format: 'oad-audit';
-  version: 1;
+  version: 2;
   entries: AuditEntry[];
 }
 
@@ -123,13 +197,90 @@ export interface AuditLogOptions {
   now(): string;
   /** Returns a new, unique record id. */
   newId(): string;
-  /** Records retained before the oldest is evicted. Default 10000. */
+  /**
+   * Ordinary records retained before the oldest is evicted. Default 10000.
+   * Records kept for the life of the instance do not count. A host that
+   * keeps 90 days of records sizes this to its traffic.
+   */
   maxRecords?: number;
 }
 
 /** Where the grant store writes its own records. `AuditLog` implements it. */
 export interface AuditSink {
   append(input: AuditInput): unknown;
+}
+
+const LIFE_KINDS: readonly AuditKind[] = ['update', 'access', 'grant.issue', 'grant.delegate', 'grant.revoke'];
+
+/**
+ * Whether a record is kept for the life of its instance (core section 15):
+ * an instance's records of updates and of grants (access given, issue,
+ * delegation, revocation), and among `grant.deny` records only decisions
+ * on requests, that is declines a person entitled to answer gave
+ * (`decision: "declined"` without `answered: false`). Refused operations,
+ * refused attempts to issue or delegate, declines recorded because nobody
+ * entitled was present, and every record that belongs to no instance
+ * (`app: null`, such as giving authority) are ordinary records.
+ */
+export function keptForLife(record: { app: AppRef | null; kind: AuditKind; data: unknown }): boolean {
+  if (record.app === null) return false;
+  if (LIFE_KINDS.includes(record.kind)) return true;
+  if (record.kind !== 'grant.deny' || !isPlainObject(record.data)) return false;
+  return own(record.data, 'decision') === 'declined' && own(record.data, 'answered') !== false;
+}
+
+/**
+ * Which members of a record's `data` an outline keeps, per kind. Only
+ * values that are short strings, numbers, booleans, `null` or short lists
+ * of short strings are kept, so no input, output or message can pass
+ * through a name listed here.
+ */
+export const OUTLINE_FIELDS: Readonly<Record<AuditKind, readonly string[]>> = {
+  action: ['action', 'part', 'phase'],
+  operation: ['capability', 'operation', 'part', 'phase', 'repeated'],
+  event: ['capability', 'event', 'part'],
+  egress: ['origin', 'part'],
+  code: ['module', 'part'],
+  rule: ['rule', 'part', 'phase', 'depth'],
+  flow: ['flow', 'part', 'from', 'to', 'transition', 'after'],
+  handler: ['handler', 'part'],
+  timer: ['rule', 'flow', 'source', 'part', 'every', 'after'],
+  state: ['bind', 'entry', 'part'],
+  lifecycle: ['event', 'phase', 'definition', 'version', 'request', 'part'],
+  update: ['check', 'requests', 'fromVersion', 'fromDigest', 'toVersion', 'toDigest'],
+  access: ['check'],
+  'grant.issue': ['check', 'request', 'part', 'personal', 'capability', 'module'],
+  'grant.delegate': ['check', 'request', 'part'],
+  'grant.deny': ['check', 'request', 'part', 'personal', 'capability', 'operation', 'scope', 'module', 'action', 'resource', 'decision', 'answered'],
+  'grant.revoke': ['request', 'part', 'withdrawn', 'forgotten', 'replaced'],
+};
+
+const OUTLINE_STRING = 256;
+const OUTLINE_LIST = 32;
+const MAX_COALESCE_KEY = 512;
+
+function outlineValue(v: unknown): boolean {
+  if (v === null || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (typeof v === 'string') return v.length <= OUTLINE_STRING;
+  return Array.isArray(v) && v.length <= OUTLINE_LIST && v.every((x) => typeof x === 'string' && x.length <= OUTLINE_STRING);
+}
+
+/** The outline of a record (core section 15). */
+export function outline(r: AuditRecord): AuditOutline {
+  const data: Record<string, unknown> = {};
+  if (isPlainObject(r.data)) {
+    for (const key of OUTLINE_FIELDS[r.kind]) {
+      const v = own(r.data, key);
+      if (v !== undefined && outlineValue(v)) data[key] = Array.isArray(v) ? [...v] : v;
+    }
+  }
+  const out: AuditOutline = { id: r.id, outline: true, at: r.at, app: r.app, kind: r.kind, data, outcome: r.outcome };
+  if (r.cause !== undefined) out.cause = r.cause;
+  if (r.error !== undefined) out.error = { code: r.error.code };
+  if (r.count !== undefined) out.count = r.count;
+  if (r.until !== undefined) out.until = r.until;
+  return deepFreeze(out);
 }
 
 const MAX_PRINCIPAL_DEPTH = 16;
@@ -227,17 +378,47 @@ function principalMatches(p: AuditPrincipal | undefined, id: string): boolean {
   return false;
 }
 
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function readReader(v: unknown): AuditReader {
+  if (!isPlainObject(v)) auditFail('a reader must be an object');
+  onlyKeysAudit(v, ['app', 'id', 'kind', 'standing', 'fullAccess'], 'reader');
+  const app = readApp(own(v, 'app'));
+  if (app === null) auditFail('a reader is made for one app instance');
+  const id = own(v, 'id');
+  const kind = own(v, 'kind');
+  const standing = own(v, 'standing');
+  const fullAccess = own(v, 'fullAccess');
+  if (!isId(id)) auditFail('a reader needs an id');
+  if (kind !== 'person' && kind !== 'agent') auditFail('a reader is a person or an agent');
+  if (standing !== 'owner' && standing !== 'member' && standing !== 'agent') auditFail('a reader is the owner, a member or an agent');
+  if ((standing === 'agent') !== (kind === 'agent')) auditFail('a reader is an agent exactly when its standing is agent');
+  if (typeof fullAccess !== 'boolean') auditFail('a reader says whether it holds full access');
+  return { app, id, kind, standing, fullAccess };
+}
+
+function isOwnRecord(e: AuditEntry, reader: AuditReader): boolean {
+  return e.principal !== undefined && e.principal.id === reader.id && e.principal.kind === reader.kind;
+}
+
 /** An append-only, bounded audit log. */
 export class AuditLog implements AuditSink {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly maxRecords: number;
+  /** Every record and tombstone, in append order (a tombstone takes its record's place). */
   private slots = new Map<string, Slot>();
   private children = new Map<string, Set<string>>();
-  /** Ids of retained records, oldest first, from `head`. */
+  /** Ids of retained ordinary records, oldest first, from `head`. */
   private order: string[] = [];
   private head = 0;
+  private lifeCount = 0;
   private seq = 0;
+  /** Coalescing key to the open record and when it was first appended. */
+  private open = new Map<string, { id: string; firstAt: string }>();
+  private openKeyOf = new Map<string, string>();
 
   constructor(options: AuditLogOptions) {
     if (!isPlainObject(options) || typeof options.now !== 'function' || typeof options.newId !== 'function') {
@@ -250,9 +431,14 @@ export class AuditLog implements AuditSink {
     this.maxRecords = max;
   }
 
-  /** Number of retained records (tombstones excluded). */
+  /** Number of retained records (tombstones excluded), those kept for life included. */
   get size(): number {
-    return this.order.length - this.head;
+    return this.order.length - this.head + this.lifeCount;
+  }
+
+  /** Number of retained records kept for the life of the instance. */
+  get keptSize(): number {
+    return this.lifeCount;
   }
 
   /** Number of tombstones kept for retained records' cause chains. */
@@ -260,8 +446,16 @@ export class AuditLog implements AuditSink {
     return this.slots.size - this.size;
   }
 
-  /** Appends a record and returns it. Throws `AuditError` for a malformed record. */
-  append(input: AuditInput): AuditRecord {
+  private get ordinary(): number {
+    return this.order.length - this.head;
+  }
+
+  /**
+   * Appends a record and returns it, or, when `options.coalesce` applies,
+   * the open record it was folded into. Throws `AuditError` for a
+   * malformed record.
+   */
+  append(input: AuditInput, options?: AppendOptions): AuditRecord {
     if (!isPlainObject(input)) auditFail('an audit record must be an object');
     onlyKeysAudit(input, ['app', 'kind', 'principal', 'surface', 'cause', 'data', 'outcome', 'error'], 'audit record');
     const app = readApp(own(input, 'app'));
@@ -292,9 +486,18 @@ export class AuditLog implements AuditSink {
     } catch (e) {
       auditFail(`data is not JSON: ${e instanceof Error ? e.message : String(e)}`);
     }
+    const coalesce = readCoalesce(options);
     const at = canonicalDateTime(this.now());
     if (at === undefined) auditFail('the clock did not return a UTC datetime');
     record.at = at;
+
+    // A record kept for life is never folded into another, nor another into it.
+    if (coalesce !== undefined && !keptForLife(record)) {
+      const merged = this.tryCoalesce(coalesce, record);
+      if (merged !== undefined) return merged;
+      record.count = 1;
+    }
+
     let id: unknown;
     try {
       id = this.newId();
@@ -306,13 +509,60 @@ export class AuditLog implements AuditSink {
     record.id = id;
     deepFreeze(record);
     this.insert(record);
-    while (this.size > this.maxRecords) this.evictOldest();
+    if (coalesce !== undefined && !keptForLife(record)) this.setOpen(coalesce.key, id, at);
+    while (this.ordinary > this.maxRecords) this.evictOldest();
     return record;
+  }
+
+  private setOpen(key: string, id: string, firstAt: string): void {
+    const previous = this.open.get(key);
+    if (previous !== undefined) this.openKeyOf.delete(previous.id);
+    const before = this.openKeyOf.get(id);
+    if (before !== undefined) this.open.delete(before);
+    this.open.set(key, { id, firstAt });
+    this.openKeyOf.set(id, key);
+  }
+
+  private closeOpen(id: string): void {
+    const key = this.openKeyOf.get(id);
+    if (key === undefined) return;
+    this.openKeyOf.delete(id);
+    this.open.delete(key);
+  }
+
+  private tryCoalesce(c: { key: string; within: string }, record: AuditRecord): AuditRecord | undefined {
+    const open = this.open.get(c.key);
+    if (open === undefined) return undefined;
+    const slot = this.slots.get(open.id);
+    if (slot === undefined || isTombstone(slot.entry)) return undefined;
+    const prev = slot.entry;
+    const end = addDuration(open.firstAt, c.within);
+    if (end === undefined || toMs(record.at) >= toMs(end) || toMs(record.at) < toMs(open.firstAt)) return undefined;
+    if (
+      keptForLife(prev) ||
+      keptForLife(prev) !== keptForLife(record) ||
+      !sameApp(prev.app ?? undefined, record.app ?? undefined) ||
+      prev.kind !== record.kind ||
+      prev.outcome !== record.outcome ||
+      prev.cause !== record.cause ||
+      (prev.surface ?? null) !== (record.surface ?? null) ||
+      !sameJson(prev.principal, record.principal) ||
+      !sameJson(prev.error, record.error)
+    ) {
+      return undefined;
+    }
+    const merged: AuditRecord = { ...prev, data: record.data, count: (prev.count ?? 1) + 1, until: record.at };
+    deepFreeze(merged);
+    this.slots.set(prev.id, { entry: merged, seq: slot.seq });
+    return merged;
   }
 
   private insert(entry: AuditEntry): void {
     this.slots.set(entry.id, { entry, seq: this.seq++ });
-    if (!isTombstone(entry)) this.order.push(entry.id);
+    if (!isTombstone(entry)) {
+      if (keptForLife(entry)) this.lifeCount++;
+      else this.order.push(entry.id);
+    }
     if (entry.cause !== undefined) this.link(entry.cause, entry.id);
   }
 
@@ -353,6 +603,7 @@ export class AuditLog implements AuditSink {
       this.order = this.order.slice(this.head);
       this.head = 0;
     }
+    this.closeOpen(id);
     const slot = this.slots.get(id);
     if (slot === undefined || isTombstone(slot.entry)) return;
     const record = slot.entry;
@@ -389,6 +640,16 @@ export class AuditLog implements AuditSink {
 
   /** Retained records matching the filter, oldest first. Tombstones are never returned. */
   query(filter: AuditFilter = {}): AuditRecord[] {
+    const match = this.matcher(filter);
+    const out: AuditRecord[] = [];
+    for (const slot of this.slots.values()) {
+      if (isTombstone(slot.entry)) continue;
+      if (match(slot.entry)) out.push(slot.entry);
+    }
+    return out;
+  }
+
+  private matcher(filter: AuditFilter): (r: AuditRecord) => boolean {
     const kinds = filter.kind === undefined ? undefined : typeof filter.kind === 'string' ? [filter.kind] : filter.kind;
     const fromAt = filter.from === undefined ? undefined : canonicalDateTime(filter.from);
     const toAt = filter.to === undefined ? undefined : canonicalDateTime(filter.to);
@@ -397,28 +658,134 @@ export class AuditLog implements AuditSink {
     }
     const fromMs = fromAt === undefined ? undefined : toMs(fromAt);
     const toMsBound = toAt === undefined ? undefined : toMs(toAt);
-    const out: AuditRecord[] = [];
-    for (let i = this.head; i < this.order.length; i++) {
-      const slot = this.slots.get(this.order[i] as string);
-      if (slot === undefined || isTombstone(slot.entry)) continue;
-      const r = slot.entry;
+    return (r) => {
       if (filter.app !== undefined) {
-        if (r.app === null) continue;
-        if (filter.app.id !== undefined && r.app.id !== filter.app.id) continue;
-        if (filter.app.instance !== undefined && r.app.instance !== filter.app.instance) continue;
+        if (r.app === null) return false;
+        if (filter.app.id !== undefined && r.app.id !== filter.app.id) return false;
+        if (filter.app.instance !== undefined && r.app.instance !== filter.app.instance) return false;
       }
-      if (kinds !== undefined && !kinds.includes(r.kind)) continue;
-      if (filter.principal !== undefined && !principalMatches(r.principal, filter.principal)) continue;
-      if (filter.outcome !== undefined && r.outcome !== filter.outcome) continue;
-      if (filter.cause !== undefined && r.cause !== filter.cause) continue;
+      if (kinds !== undefined && !kinds.includes(r.kind)) return false;
+      if (filter.principal !== undefined && !principalMatches(r.principal, filter.principal)) return false;
+      if (filter.outcome !== undefined && r.outcome !== filter.outcome) return false;
+      if (filter.cause !== undefined && r.cause !== filter.cause) return false;
       if (fromMs !== undefined || toMsBound !== undefined) {
         const ms = toMs(r.at);
-        if (fromMs !== undefined && ms < fromMs) continue;
-        if (toMsBound !== undefined && ms >= toMsBound) continue;
+        if (fromMs !== undefined && ms < fromMs) return false;
+        if (toMsBound !== undefined && ms >= toMsBound) return false;
       }
-      out.push(r);
+      return true;
+    };
+  }
+
+  /**
+   * How `reader` sees an entry (core section 15): `full`, `outline` or
+   * `hidden`. The owner reads everything in full. A member reads in full
+   * the records of their own invocations and of what those caused, and
+   * every other record in outline. An agent reads in full only the records
+   * of its own invocations; it reads in outline what those caused and, with
+   * full access, every other record; it does not see the rest. "Caused" is
+   * decided by walking the cause chain, tombstones included. A record is a
+   * reader's own when its principal is exactly the reader, not when the
+   * principal merely acts on the reader's behalf.
+   */
+  private visibility(e: AuditEntry, reader: AuditReader, memo: Map<string, boolean>): 'full' | 'outline' | 'hidden' {
+    if (reader.standing === 'owner') return 'full';
+    if (isOwnRecord(e, reader)) return 'full';
+    const caused = this.causedByOwn(e, reader, memo);
+    if (reader.standing === 'member') return caused ? 'full' : 'outline';
+    return caused || reader.fullAccess ? 'outline' : 'hidden';
+  }
+
+  private causedByOwn(e: AuditEntry, reader: AuditReader, memo: Map<string, boolean>): boolean {
+    const walked: string[] = [];
+    let result = false;
+    const seen = new Set<string>([e.id]);
+    let cur = e.cause;
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur);
+      const hit = memo.get(cur);
+      if (hit !== undefined) {
+        result = hit;
+        break;
+      }
+      const slot = this.slots.get(cur);
+      // A cause chain is never followed into another instance.
+      if (slot === undefined || !sameApp(slot.entry.app ?? undefined, reader.app)) break;
+      walked.push(cur);
+      if (isOwnRecord(slot.entry, reader)) {
+        result = true;
+        break;
+      }
+      cur = slot.entry.cause;
+    }
+    // Every record walked through has the same answer for its own descendants.
+    for (const id of walked) {
+      const slot = this.slots.get(id) as Slot;
+      memo.set(id, result || isOwnRecord(slot.entry, reader));
+    }
+    return result;
+  }
+
+  private reduce(e: AuditEntry, how: 'full' | 'outline'): AuditView | AuditTombstone {
+    if (isTombstone(e)) {
+      if (how === 'full' || e.principal === undefined) return e;
+      const { principal: _drop, ...rest } = e;
+      return deepFreeze(rest);
+    }
+    return how === 'full' ? e : outline(e);
+  }
+
+  /**
+   * The retained records of one instance that `reader` may see, oldest
+   * first, each in full or in outline as `visibility` decides. Build the
+   * reader with `GrantStore.auditReader`; a principal without access to the
+   * instance reads nothing. A `principal` filter matches only records given
+   * in full, so an outline never reveals who acted. Throws `AuditError` for
+   * a malformed reader or filter.
+   */
+  readFor(app: AppRef, reader: AuditReader, filter: Omit<AuditFilter, 'app'> = {}): AuditView[] {
+    const appRef = readApp(app);
+    if (appRef === null) auditFail('readFor needs an app instance');
+    const who = readReader(reader);
+    if (!sameApp(who.app, appRef)) auditFail('this reader was made for another app instance');
+    const { principal, ...rest } = isPlainObject(filter) ? (filter as AuditFilter) : auditFail('filter must be an object');
+    const match = this.matcher({ ...rest, app: appRef });
+    const memo = new Map<string, boolean>();
+    const out: AuditView[] = [];
+    for (const slot of this.slots.values()) {
+      const e = slot.entry;
+      if (isTombstone(e) || !match(e)) continue;
+      const how = this.visibility(e, who, memo);
+      if (how === 'hidden') continue;
+      if (principal !== undefined && (how !== 'full' || !principalMatches(e.principal, principal))) continue;
+      out.push(this.reduce(e, how) as AuditView);
     }
     return out;
+  }
+
+  /**
+   * The cause chain of a record as `reader` may see it, root first, ending
+   * with the record itself; each entry in full or in outline, tombstones
+   * without their principal when in outline. Empty when the record is not
+   * in this instance's log or the reader may not see it.
+   */
+  whyFor(app: AppRef, id: string, reader: AuditReader): (AuditView | AuditTombstone)[] {
+    const appRef = readApp(app);
+    if (appRef === null) auditFail('whyFor needs an app instance');
+    const who = readReader(reader);
+    if (!sameApp(who.app, appRef)) auditFail('this reader was made for another app instance');
+    const chain = this.why(id);
+    const last = chain[chain.length - 1];
+    if (last === undefined || !sameApp(last.app ?? undefined, appRef)) return [];
+    const memo = new Map<string, boolean>();
+    let out: (AuditView | AuditTombstone)[] = [];
+    for (const e of chain) {
+      const how = this.visibility(e, who, memo);
+      // A link the reader may not see ends what it is shown of the chain above it.
+      if (how === 'hidden') out = [];
+      else out.push(this.reduce(e, how));
+    }
+    return this.visibility(last, who, memo) === 'hidden' ? [] : out;
   }
 
   /**
@@ -460,34 +827,42 @@ export class AuditLog implements AuditSink {
   /** A JSON copy of the log, tombstones included, in append order. */
   snapshot(): AuditSnapshot {
     const entries = [...this.slots.values()].sort((a, b) => a.seq - b.seq).map((s) => cloneJson(s.entry) as AuditEntry);
-    return { format: 'oad-audit', version: 1, entries };
+    return { format: 'oad-audit', version: 2, entries };
   }
 
   /**
    * Replaces the log's contents with a snapshot after checking it: known
    * shapes only, unique ids, every cause earlier in the log and in the same
-   * app, tombstones only before retained records and only where something
-   * refers to them, and collapsed tombstone chains. Throws `AuditError` and
-   * leaves the log unchanged if any check fails. Records beyond this log's
-   * `maxRecords` are evicted after loading.
+   * app, tombstones only before every retained ordinary record and only
+   * where something refers to them, and collapsed tombstone chains. Only
+   * `oad-audit` version 2 is read; an earlier version is refused, not
+   * converted. Throws `AuditError` and leaves the log unchanged if any check
+   * fails. Ordinary records beyond this log's `maxRecords` are evicted
+   * after loading. Coalescing starts afresh.
    */
   restore(snapshot: unknown): void {
     if (!isPlainObject(snapshot)) auditFail('an audit snapshot must be an object');
+    if (own(snapshot, 'format') !== 'oad-audit') auditFail('not an oad-audit snapshot');
+    const version = own(snapshot, 'version');
+    if (version !== 2) {
+      auditFail(version === 1
+        ? 'this is an oad-audit version 1 snapshot, written for OAD 0.1; this log reads version 2 only'
+        : 'this log reads oad-audit version 2 snapshots only');
+    }
     onlyKeysAudit(snapshot, ['format', 'version', 'entries'], 'audit snapshot');
-    if (own(snapshot, 'format') !== 'oad-audit' || own(snapshot, 'version') !== 1) auditFail('not an oad-audit version 1 snapshot');
     const raw = own(snapshot, 'entries');
     if (!Array.isArray(raw)) auditFail('entries must be an array');
     const entries: AuditEntry[] = [];
     const byId = new Map<string, AuditEntry>();
     const referenced = new Set<string>();
-    let seenRecord = false;
+    let seenOrdinary = false;
     for (const item of raw) {
       const entry = readEntry(item);
       if (byId.has(entry.id)) auditFail(`duplicate id ${JSON.stringify(entry.id)}`);
       if (isTombstone(entry)) {
-        if (seenRecord) auditFail('a tombstone appears after a retained record');
-      } else {
-        seenRecord = true;
+        if (seenOrdinary) auditFail('a tombstone appears after a retained record');
+      } else if (!keptForLife(entry)) {
+        seenOrdinary = true;
       }
       if (entry.cause !== undefined) {
         const c = byId.get(entry.cause);
@@ -506,10 +881,29 @@ export class AuditLog implements AuditSink {
     this.children = new Map();
     this.order = [];
     this.head = 0;
+    this.lifeCount = 0;
     this.seq = 0;
+    this.open = new Map();
+    this.openKeyOf = new Map();
     for (const e of entries) this.insert(deepFreeze(e));
-    while (this.size > this.maxRecords) this.evictOldest();
+    while (this.ordinary > this.maxRecords) this.evictOldest();
   }
+}
+
+function readCoalesce(options: unknown): { key: string; within: string } | undefined {
+  if (options === undefined) return undefined;
+  if (!isPlainObject(options)) auditFail('append options must be an object');
+  onlyKeysAudit(options, ['coalesce'], 'append options');
+  const c = own(options, 'coalesce');
+  if (c === undefined) return undefined;
+  if (!isPlainObject(c)) auditFail('coalesce must be an object');
+  onlyKeysAudit(c, ['key', 'within'], 'coalesce');
+  const key = own(c, 'key');
+  const within = own(c, 'within');
+  if (typeof key !== 'string' || key.length === 0 || key.length > MAX_COALESCE_KEY) auditFail('coalesce.key must be a string of 1 to 512 characters');
+  const parsed = parseDuration(within);
+  if (parsed === undefined || !isPositiveDuration(parsed)) auditFail('coalesce.within must be a positive ISO 8601 duration');
+  return { key, within: within as string };
 }
 
 function readEntry(v: unknown): AuditEntry {
@@ -536,7 +930,7 @@ function readEntry(v: unknown): AuditEntry {
     }
     return t;
   }
-  onlyKeysAudit(v, ['id', 'at', 'app', 'kind', 'principal', 'surface', 'cause', 'data', 'outcome', 'error'], 'audit record');
+  onlyKeysAudit(v, ['id', 'at', 'app', 'kind', 'principal', 'surface', 'cause', 'data', 'outcome', 'error', 'count', 'until'], 'audit record');
   const r: AuditRecord = { id, at, app, kind, data: null, outcome };
   if (principal !== undefined) r.principal = readAuditPrincipal(principal, true);
   const surface = own(v, 'surface');
@@ -553,6 +947,17 @@ function readEntry(v: unknown): AuditEntry {
     r.error = readError(error);
   } else if (error !== undefined) {
     auditFail('an ok outcome must not carry an error');
+  }
+  const count = own(v, 'count');
+  if (count !== undefined) {
+    if (!Number.isSafeInteger(count) || (count as number) < 1) auditFail('count must be a positive integer');
+    r.count = count as number;
+  }
+  const until = own(v, 'until');
+  if (until !== undefined) {
+    const u = readAt(until);
+    if (r.count === undefined || r.count < 2 || toMs(u) < toMs(at)) auditFail('until belongs to a coalesced record and is not before at');
+    r.until = u;
   }
   return r;
 }

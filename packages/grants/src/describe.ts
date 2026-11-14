@@ -11,6 +11,8 @@ export interface DescribeOptions {
   scopeDescriptions?: Record<string, string>;
   /** The app's display name, used for access grants. */
   appName?: string;
+  /** How to name the person a personal grant is for, such as `"you"` or their name. Default `"one person"`. */
+  personName?: string;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -87,7 +89,9 @@ export function describeGrant(grant: IssuedGrant, options: DescribeOptions = {})
   switch (grant.kind) {
     case 'capability': {
       head = `May ${list(scopes)} through ${grant.capability ?? 'a capability'}`;
+      if (grant.operations !== undefined && grant.operations.length > 0) head += `, limited to ${list(grant.operations)}`;
       if (grant.origin !== undefined) head += ` at ${grant.origin}`;
+      if (grant.person !== undefined) head += `, for ${options.personName ?? 'one person'}`;
       break;
     }
     case 'code':
@@ -96,16 +100,15 @@ export function describeGrant(grant: IssuedGrant, options: DescribeOptions = {})
     case 'access': {
       const actions = grant.actions;
       const resources = grant.resources;
-      if (actions === '*' && resources === '*') {
-        head = `May use every action and read everything in ${appName}`;
-        break;
-      }
       const doing: string[] = [];
       if (actions === '*') doing.push('use every action');
       else if (actions !== undefined && actions.length > 0) doing.push(`use ${list(actions)}`);
       if (resources === '*') doing.push('read everything');
       else if (resources !== undefined && resources.length > 0) doing.push(`read ${list(resources)}`);
       head = doing.length === 0 ? `May not use or read anything in ${appName}` : `May ${doing.join(' and ')} in ${appName}`;
+      const roles = grant.roles;
+      if (roles === '*') head += ', with every role';
+      else if (roles !== undefined && roles.length > 0) head += `, with the role${roles.length === 1 ? '' : 's'} ${list(roles)}`;
       break;
     }
     case 'authority':

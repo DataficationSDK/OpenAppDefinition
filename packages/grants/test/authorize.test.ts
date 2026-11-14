@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AuthorizationResult } from '../src/index.ts';
-import { APP, HTTP, OTHER_APP, READ_SAVINGS, SCORING, START, agent, alice, bob, ctx, installed, op, plus } from './helpers.ts';
+import { APP, CONTRACT, HTTP, OTHER_APP, OTHER_DIGEST, READ_SAVINGS, SCORING, START, agent, alice, bob, codeCheck, codeCtx, ctx, installed, op, plus } from './helpers.ts';
 
 function denied(r: AuthorizationResult, code = 'grant.denied'): void {
   assert.equal(r.allowed, false, 'expected a refusal');
@@ -51,9 +51,10 @@ describe('authorizeOperation', () => {
 
   it('prefers the grant that expires first, deterministically', () => {
     const h = installed();
+    // Three requests on one capability, each answered once.
     const long = h.store.issue(READ_SAVINGS, {}, ctx());
-    const short = h.store.issue(READ_SAVINGS, { duration: 'P1D' }, ctx());
-    const none = h.store.issue({ ...READ_SAVINGS, duration: undefined }, {}, ctx());
+    const short = h.store.issue(READ_SAVINGS, { duration: 'P1D' }, ctx({ request: 'other' }));
+    const none = h.store.issue({ ...READ_SAVINGS, duration: undefined }, {}, ctx({ request: 'kept' }));
     const r = h.store.authorizeOperation(op());
     assert.equal(r.allowed && r.grant.id, short?.id);
     h.advance('P1D');
@@ -67,7 +68,7 @@ describe('authorizeOperation', () => {
   it('falls through to another grant when one fails its condition', () => {
     const h = installed();
     h.store.issue({ ...READ_SAVINGS, where: 'input.n < 5' }, { duration: 'P1D' }, ctx());
-    const wide = h.store.issue(READ_SAVINGS, {}, ctx());
+    const wide = h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other' }));
     const r = h.store.authorizeOperation(op('transactions.read', { input: { n: 9 } }));
     assert.equal(r.allowed && r.grant.id, wide?.id);
   });
@@ -105,12 +106,12 @@ describe('rate limits', () => {
     assert.equal(h.store.authorizeOperation(op('transactions.read', { input: { ok: true } })).allowed, true);
   });
 
-  it('shares an ancestor window across delegated grants', () => {
+  it('shares an authority window across the grants answered under it', () => {
     const h2 = installed();
-    const root = h2.store.issue({ ...READ_SAVINGS, rate: { count: 3, per: 'P1D' }, where: 'input.k > 0' }, {}, ctx());
-    assert.ok(root);
-    const c1 = h2.store.delegate(root.id, appPrincipal, { where: 'input.k == 1', rate: { count: 2, per: 'P1D' }, duration: 'P1D' }, appPrincipal);
-    const c2 = h2.store.delegate(root.id, appPrincipal, { where: 'input.k == 2', rate: { count: 2, per: 'P1D' }, duration: 'P1D' }, appPrincipal);
+    const bot = agent('bot', alice);
+    const root = h2.store.grantAuthority(bot, { contract: CONTRACT, scopes: ['transactions.read', 'balances.read'], rate: { count: 3, per: 'P1D' }, where: 'input.k > 0' }, alice);
+    const c1 = h2.store.issue({ ...READ_SAVINGS, where: 'input.k == 1', rate: { count: 2, per: 'P1D' } }, {}, ctx({ issuer: bot, authority: root.id }));
+    const c2 = h2.store.issue({ ...READ_SAVINGS, where: 'input.k == 2', rate: { count: 2, per: 'P1D' } }, {}, ctx({ request: 'other', issuer: bot, authority: root.id }));
     const use = (k: number) => h2.store.authorizeOperation(op('transactions.read', { input: { k } }));
     let r = use(1);
     assert.equal(r.allowed && r.grant.id, c1.id);
@@ -118,7 +119,7 @@ describe('rate limits', () => {
     assert.equal(r.allowed && r.grant.id, c1.id);
     r = use(2);
     assert.equal(r.allowed && r.grant.id, c2.id);
-    // The root has seen three uses: neither child nor the root itself may be used again today.
+    // The authority has seen three uses: neither grant answered under it may be used again today.
     denied(use(2), 'grant.rateLimited');
     denied(use(1), 'grant.rateLimited');
     h2.advance('P1D');
@@ -146,7 +147,8 @@ describe('authorizeEgress', () => {
     );
     return h;
   }
-  const egress = (extra: Record<string, unknown> = {}) => ({ app: APP, origin: 'https://tiles.example.com', path: '/v1/tiles/1/2/3.png', scope: 'http.read', env: {}, ...extra });
+  const READS = [{ operation: 'get', scope: 'http.read' }];
+  const egress = (extra: Record<string, unknown> = {}) => ({ app: APP, principal: alice, origin: 'https://tiles.example.com', path: '/v1/tiles/1/2/3.png', reads: READS, env: {}, ...extra });
 
   it('permits requests to the granted origin that satisfy where', () => {
     const h = setup();
@@ -162,8 +164,8 @@ describe('authorizeEgress', () => {
     denied(h.store.authorizeEgress(egress({ origin: 'https://tiles.example.com:443' })));
     denied(h.store.authorizeEgress(egress({ origin: 'https://TILES.example.com' })));
     denied(h.store.authorizeEgress(egress({ origin: 'https://tiles.example.com/' })));
-    denied(h.store.authorizeEgress(egress({ scope: 'http.readAll' })));
-    denied(h.store.authorizeEgress(egress({ scope: 'http' })));
+    denied(h.store.authorizeEgress(egress({ reads: [{ operation: 'get', scope: 'http.readAll' }] })));
+    denied(h.store.authorizeEgress(egress({ reads: [{ operation: 'get', scope: 'http' }] })));
     denied(h.store.authorizeEgress(egress({ app: OTHER_APP })));
     denied(h.store.authorizeEgress(egress({ part: ['map'] })));
   });
@@ -178,18 +180,19 @@ describe('authorizeEgress', () => {
 describe('authorizeCode', () => {
   it('needs a grant naming the module, app and part', () => {
     const h = installed();
-    h.store.issue(SCORING, {}, { app: APP, request: 'scoring', issuer: alice, part: ['game'] });
-    assert.equal(h.store.authorizeCode({ app: APP, module: 'scoreWord', part: ['game'] }).allowed, true);
-    denied(h.store.authorizeCode({ app: APP, module: 'scoreWord' }));
-    denied(h.store.authorizeCode({ app: APP, module: 'scoreWords', part: ['game'] }));
-    denied(h.store.authorizeCode({ app: OTHER_APP, module: 'scoreWord', part: ['game'] }));
+    h.store.issue(SCORING, {}, codeCtx({ part: ['game'] }));
+    assert.equal(h.store.authorizeCode(codeCheck({ part: ['game'] })).allowed, true);
+    denied(h.store.authorizeCode(codeCheck()));
+    denied(h.store.authorizeCode(codeCheck({ module: 'scoreWords', part: ['game'] })));
+    denied(h.store.authorizeCode(codeCheck({ app: OTHER_APP, part: ['game'] })));
+    denied(h.store.authorizeCode(codeCheck({ part: ['game'], digest: OTHER_DIGEST })));
   });
 
   it('applies the code grant rate', () => {
     const h = installed();
-    h.store.issue({ ...SCORING, rate: { count: 1, per: 'PT1M' } }, {}, { app: APP, request: 'scoring', issuer: alice });
-    assert.equal(h.store.authorizeCode({ app: APP, module: 'scoreWord' }).allowed, true);
-    denied(h.store.authorizeCode({ app: APP, module: 'scoreWord' }), 'grant.rateLimited');
+    h.store.issue({ ...SCORING, rate: { count: 1, per: 'PT1M' } }, {}, codeCtx());
+    assert.equal(h.store.authorizeCode(codeCheck()).allowed, true);
+    denied(h.store.authorizeCode(codeCheck()), 'grant.rateLimited');
   });
 });
 
@@ -213,19 +216,24 @@ describe('authorizeAction and authorizeResource', () => {
     denied(h.store.authorizeAction({ app: APP, principal: bot, action: 'saved' }));
   });
 
-  it('requires the chain to pass through every principal acted for', () => {
+  it('lets an agent act only for the person whose access it uses', () => {
     const h = installed();
     h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
-    const viaBob = h.store.delegate('g2', agent('bot'), { actions: ['x'] }, bob);
+    const viaBob = h.store.delegate('g2', agent('bot', bob), { actions: ['x'] }, bob);
     assert.equal(viaBob.parent, 'g2');
-    // Acting for alice: bob's grant derives from alice's, so the chain passes through alice.
-    assert.equal(h.store.authorizeAction({ app: APP, principal: agent('bot', alice), action: 'x' }).allowed, true);
     assert.equal(h.store.authorizeAction({ app: APP, principal: agent('bot', bob), action: 'x' }).allowed, true);
-    // Acting for someone who never delegated.
+    // bob's access derives from the owner's, but that does not let the agent act for the owner.
+    denied(h.store.authorizeAction({ app: APP, principal: agent('bot', alice), action: 'x' }));
+    // Acting for someone who never delegated is refused; acting for nobody uses the access delegated to it.
     denied(h.store.authorizeAction({ app: APP, principal: agent('bot', { ...bob, id: 'carol' }), action: 'x' }));
-    // Order matters: bot for bob for alice is fine; bot for alice for bob is not.
-    assert.equal(h.store.authorizeAction({ app: APP, principal: agent('bot', { ...bob, onBehalfOf: alice }), action: 'x' }).allowed, true);
+    assert.equal(h.store.authorizeAction({ app: APP, principal: agent('bot'), action: 'x' }).allowed, true);
+    denied(h.store.authorizeAction({ app: APP, principal: agent('bot'), action: 'y' }));
+    // A chain in which a person acts on behalf of someone is malformed, in either order.
+    denied(h.store.authorizeAction({ app: APP, principal: agent('bot', { ...bob, onBehalfOf: alice }), action: 'x' }));
     denied(h.store.authorizeAction({ app: APP, principal: agent('bot', { ...alice, onBehalfOf: bob }), action: 'x' }));
+    // Agents in the middle of the chain lend nothing and change nothing.
+    assert.equal(h.store.authorizeAction({ app: APP, principal: agent('bot', agent('middle', bob)), action: 'x' }).allowed, true);
+    denied(h.store.authorizeAction({ app: APP, principal: agent('bot', agent('middle', alice)), action: 'x' }));
   });
 
   it('refuses a malformed or cyclic onBehalfOf chain', () => {

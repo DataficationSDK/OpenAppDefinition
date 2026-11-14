@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AuthorizationResult } from '../src/index.ts';
-import { APP, OTHER_APP, READ_SAVINGS, START, alice, ctx, installed, op, plus } from './helpers.ts';
+import { APP, CONTRACT, OTHER_APP, READ_SAVINGS, START, alice, ctx, installed, op, plus } from './helpers.ts';
 
 function withheld(r: AuthorizationResult, code = 'grant.denied'): void {
   assert.equal(r.allowed, false, 'expected the event to be withheld');
@@ -9,7 +9,7 @@ function withheld(r: AuthorizationResult, code = 'grant.denied'): void {
 }
 
 function event(payload: unknown = {}, extra: Record<string, unknown> = {}) {
-  return { app: APP, capability: 'bank', scope: 'transactions.read', payload, env: {}, ...extra };
+  return { app: APP, principal: alice, capability: 'bank', event: 'deposited', scope: 'transactions.read', contract: CONTRACT, payload, env: {}, ...extra };
 }
 
 describe('authorizeEvent', () => {
@@ -90,5 +90,11 @@ describe('authorizeEvent', () => {
     withheld(h.store.authorizeEvent({ ...event(), extra: 1 } as never));
     withheld(h.store.authorizeEvent({ app: APP, capability: 'bank' } as never));
     withheld(h.store.authorizeEvent(null as never));
+    const { principal: _p, ...noPrincipal } = event();
+    withheld(h.store.authorizeEvent(noPrincipal as never));
+    const { event: _e, ...noName } = event();
+    withheld(h.store.authorizeEvent(noName as never));
+    const { contract: _c, ...noContract } = event();
+    withheld(h.store.authorizeEvent(noContract as never));
   });
 });

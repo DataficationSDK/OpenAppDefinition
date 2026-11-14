@@ -7,13 +7,24 @@
 
 export type PrincipalKind = 'person' | 'agent' | 'app';
 
-/** A person, agent or app, as expressions see it in `user`. */
+/** The person behind a principal, as expressions see it in `user.person`. */
+export interface PersonRef {
+  id: string;
+  name: string;
+}
+
+/**
+ * A person, agent or app, as expressions see it in `user`. `person` is
+ * optional on input: the grant store derives it with `personOf` and refuses
+ * a principal whose `person` disagrees with what it derives.
+ */
 export interface Principal {
   id: string;
   kind: PrincipalKind;
   name?: string;
   roles: string[];
   onBehalfOf: Principal | null;
+  person?: PersonRef | null;
 }
 
 /** A principal named by identity only. */
@@ -39,6 +50,8 @@ export interface GrantRequest {
   capability?: string;
   code?: string;
   scopes?: string[];
+  /** Names of operations and events of the capability. When given, the grant covers only these. */
+  operations?: string[];
   reason: string;
   where?: string;
   rate?: Rate;
@@ -54,6 +67,7 @@ export type Attenuation =
   | false
   | {
       scopes?: string[];
+      operations?: string[];
       where?: string;
       rate?: Rate;
       duration?: string;
@@ -63,11 +77,11 @@ export type Attenuation =
 export type Decision = Attenuation;
 
 export type GrantKind =
-  /** An app may call operations of one bound capability. */
+  /** An app may call operations of one bound capability, for the instance or for one person. */
   | 'capability'
-  /** An app may run one of its code modules. */
+  /** An app may run one of its code modules, as the text it was approved with. */
   | 'code'
-  /** A principal may use an app: invoke actions, read resources. */
+  /** A principal may use an app: invoke actions, read resources, hold roles. */
   | 'access'
   /** A principal may approve capability requests on someone's behalf, within bounds. */
   | 'authority';
@@ -83,10 +97,16 @@ export interface IssuedGrant {
   part?: string[];
   /**
    * What the request was when it was approved, as an opaque string the host
-   * chose (capability, code). The store never interprets it; a derived grant
-   * carries its parent's unchanged.
+   * chose (capability, code; required on both). The store never interprets
+   * it; it compares it exactly to withdraw kept grants whose request changed.
    */
   basis?: string;
+  /**
+   * The person a personal grant is for (capability). Absent on a grant for
+   * the instance. A personal grant covers only work done on that person's
+   * behalf.
+   */
+  person?: PrincipalRef;
   /** Alias of the capability in the app (capability). */
   capability?: string;
   /** `catalogId:contractName` (capability, authority). */
@@ -95,12 +115,18 @@ export interface IssuedGrant {
   origin?: string;
   /** Scope names (capability, authority). */
   scopes?: string[];
+  /** Operation and event names the grant is limited to, within its scopes (capability). */
+  operations?: string[];
   /** Code module name (code). */
   code?: string;
+  /** Digest of the module text the grant was issued for, `sha256-` and base64url (code). */
+  digest?: string;
   /** Actions the holder may invoke (access). */
   actions?: string[] | '*';
   /** State entries the holder may read (access). */
   resources?: string[] | '*';
+  /** Roles the holder has in the instance; `'*'` is every declared role (access). */
+  roles?: string[] | '*';
   /** Conjunction: every entry must evaluate to exactly `true`. */
   where: string[];
   rate?: Rate;
@@ -118,8 +144,9 @@ export type DenialCode = 'grant.denied' | 'grant.expired' | 'grant.rateLimited';
 
 /**
  * The outcome of an authorization. A refusal's `reason` is meant to be shown
- * and never names a grant id; `grantId`, when present, is the grant that
- * came closest to allowing the use, for audit records.
+ * and never names a grant id or the text of a condition; `grantId`, when
+ * present, is the grant that came closest to allowing the use, for audit
+ * records.
  */
 export type AuthorizationResult =
   | { allowed: true; grant: IssuedGrant }

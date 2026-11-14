@@ -32,7 +32,8 @@ describe('the grant store records its own audit trail', () => {
     const deny = h.log.query({ kind: 'grant.deny' })[0];
     assert.equal(deny?.error?.code, 'grant.rateLimited');
     assert.ok(!JSON.stringify(deny).includes('pin-1234'));
-    assert.deepEqual(deny?.principal, { id: APP.instance, kind: 'app' });
+    assert.deepEqual(deny?.principal, { id: 'alice', kind: 'person' });
+    assert.deepEqual(deny?.data, { check: 'operation', capability: 'bank', operation: 'listTransactions', contract: 'com.example.finance:accounts', scope: 'transactions.read', grant: 'g2' });
   });
 
   it('still records a refusal whose cause is unknown, without the cause', () => {
