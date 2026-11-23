@@ -5,7 +5,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ManualScheduler, alice, code, find, open, state, viewDef } from './helpers.ts';
+import { ManualScheduler, code, def, find, flush, nodes, open, state, viewDef } from './helpers.ts';
+import { DEFAULT_LIMITS } from '../src/session.ts';
 
 const definition = viewDef(
   {
@@ -163,7 +164,7 @@ test('hidden and disabled inputs cannot be changed by a painter, by event or by 
   const live = find(t, 'live').key;
   const gone = find(t, 'gone').key;
   // The app disables one input and removes another; the painter has not seen a new tree yet.
-  assert.equal(code(await app.invoke('lock', {}, { principal: alice, surface: null })), 'ok');
+  assert.equal(code(await app.invoke('lock', {}, { surface: null })), 'ok');
   await app.settled();
   assert.ok(scheduler.size > 0, 'a resolve is waiting');
   assert.equal(session.current().revision, t.revision, 'the painter still holds the old tree');
@@ -171,9 +172,105 @@ test('hidden and disabled inputs cannot be changed by a painter, by event or by 
   assert.equal(code(await session.input(gone, 'value', 5)), 'action.forbidden', 'a node no longer in the tree takes no write');
   assert.equal(code(await session.event(gone, 'change', { value: 5 })), 'action.forbidden', 'nor an event');
   // Then hides it.
-  assert.equal(code(await app.invoke('veil', {}, { principal: alice, surface: null })), 'ok');
+  assert.equal(code(await app.invoke('veil', {}, { surface: null })), 'ok');
   await app.settled();
   assert.equal(code(await session.event(live, 'change', { value: 'sneaked' })), 'action.forbidden');
   assert.equal(state(app)['name'], null);
   assert.equal(state(app)['level'], 0);
+});
+
+const sections = def({
+  state: { n: { type: 'integer', initial: 0 } },
+  actions: { careful: { description: 'Needs a confirmation.', confirm: true, steps: [{ set: 'state.n', to: 100 }] } },
+  surfaces: {
+    visual: {
+      start: 'home',
+      navigation: [{ view: 'home', label: 'Home' }, { view: 'hidden', label: 'Hidden', when: 'false' }],
+      views: {
+        home: { body: { control: 'core:stack', children: [{ control: 'core:button', id: 'careful', props: { label: 'Careful' }, on: { press: { run: 'careful' } } }, { control: 'core:button', id: 'deeper', props: { label: 'Deeper' }, on: { press: { navigate: 'item', with: { id: '=`i${state.n}`' } } } }] } },
+        hidden: { body: { control: 'core:text', props: { value: 'Not offered' } } },
+        item: { input: { id: { type: 'string', description: 'Which.' } }, body: { control: 'core:text', id: 'item', props: { value: '=view.id' } } },
+      },
+    },
+  },
+});
+
+test('a painter chooses only offered sections, answers only the waiting question, and asks for 1 to 3 views; anything else changes nothing', async () => {
+  const { app, session } = await open(sections);
+  for (const view of ['hidden', 'item', 'nope', '', '__proto__', 'constructor', 'x'.repeat(1000), 7, null, {}, ['home']]) {
+    assert.equal(code(await session.chooseSection(view as never)), 'action.forbidden', JSON.stringify(view)?.slice(0, 30));
+  }
+  assert.equal(session.current().depth, 1);
+  for (const q of ['q1', '', '__proto__', 'x'.repeat(1000), 1, null, {}]) assert.equal(code(await session.answer(q as never, true)), 'action.forbidden', JSON.stringify(q)?.slice(0, 30));
+  for (const count of [0, -1, 4, 1.5, NaN, Infinity, '2', null, [2], {}]) assert.equal(code(await session.setShown(count as never)), 'action.invalidInput', String(count));
+  assert.equal(session.current().shown, 1);
+  // A question of an event is answered only by its id, only once, and with a boolean.
+  const pending = session.event(find(session.current(), 'careful').key, 'press', {});
+  for (let i = 0; i < 50 && session.current().questions.length === 0; i++) await flush();
+  const id = session.current().questions[0]!.id;
+  for (const yes of ['yes', 1, null, {}]) assert.equal(code(await session.answer(id, yes as never)), 'action.invalidInput');
+  assert.equal(code(await session.answer(`${id}x`, true)), 'action.forbidden');
+  assert.equal(code(await session.chooseSection('home')), 'action.forbidden', 'nothing else happens while a question waits');
+  assert.equal(code(await session.answer(id, false)), 'ok');
+  assert.equal(code(await pending), 'action.declined');
+  assert.equal(state(app)['n'], 0);
+});
+
+test('shown views are bounded together: their nodes count against one maxNodes', async () => {
+  const many = viewDef(
+    { control: 'core:stack', children: [{ control: 'core:text', each: { in: 'state.items' }, props: { value: '=item' } }, { control: 'core:button', id: 'go', props: { label: 'Go' }, on: { press: { navigate: 'home2' } } }] },
+    { state: { items: { type: 'string[]', initial: Array.from({ length: 30 }, (_, i) => `t${i}`) } } },
+    { home2: { body: { control: 'core:stack', children: [{ control: 'core:text', each: { in: 'state.items' }, props: { value: '=item' } }] } } },
+  );
+  const { session } = await open(many, { shown: 3, limits: { maxNodes: 40 } });
+  assert.equal(code(await session.event(find(session.current(), 'go').key, 'press', {})), 'ok');
+  const t = session.current();
+  assert.equal(t.views.length, 2);
+  assert.ok(nodes(t).length <= 40, `${nodes(t).length} nodes`);
+  assert.equal(nodes(t.views[1]!).length, 31, 'the top view is resolved first, so it is shown whole');
+  assert.ok(t.diagnostics.some((x) => x.code === 'view.limit'));
+});
+
+test('one resolve does bounded work: elements an each looks at and leaves out, and every expression evaluated, count against maxWork', async () => {
+  // A nested each whose every element its when leaves out: no node is shown, yet each element costs work.
+  const nested = (n: number): unknown => ({
+    control: 'core:stack',
+    children: [
+      {
+        control: 'core:stack',
+        each: { in: `range(${n})`, as: 'a' },
+        children: [{ control: 'core:text', each: { in: `range(${n})`, as: 'b', key: 'b' }, when: 'false', props: { value: 'x' } }],
+      },
+    ],
+  });
+  const measure = async (n: number, limits: Record<string, number> = {}): Promise<{ evaluations: number; limited: boolean }> => {
+    const { app, session } = await open(viewDef(nested(n)), { limits });
+    let evaluations = 0;
+    const evaluate = app.tryEvaluate.bind(app);
+    const read = app.readBinding.bind(app);
+    (app as { tryEvaluate: typeof app.tryEvaluate }).tryEvaluate = (v, s) => {
+      evaluations++;
+      return evaluate(v, s);
+    };
+    (app as { readBinding: typeof app.readBinding }).readBinding = (p, c) => {
+      evaluations++;
+      return read(p, c);
+    };
+    assert.equal(code(await session.setMode('dark')), 'ok', 'a change of mode resolves again');
+    const limited = session.current().diagnostics.some((d) => d.code === 'view.limit');
+    await session.dispose();
+    return { evaluations, limited };
+  };
+  // A small view stays well inside the budget and says nothing.
+  const small = await measure(10);
+  assert.equal(small.limited, false);
+  assert.ok(small.evaluations < 300, `${small.evaluations} evaluations`);
+  // A tight budget stops the resolve early and says so.
+  const tight = await measure(100, { maxWork: 500 });
+  assert.equal(tight.limited, true);
+  assert.ok(tight.evaluations <= 500 + 40, `${tight.evaluations} evaluations`);
+  // 2000 by 2000 elements (four million whens and keys unbounded) stay within the default budget.
+  const large = await measure(2000);
+  assert.equal(large.limited, true);
+  assert.ok(large.evaluations <= DEFAULT_LIMITS.maxWork + 40, `${large.evaluations} evaluations`);
 });

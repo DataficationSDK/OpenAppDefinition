@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CORE, ManualScheduler, alice, code, def, find, findAll, open, state } from './helpers.ts';
+import { CORE, ManualScheduler, code, def, find, findAll, open, state, viewName } from './helpers.ts';
 
 const parent = def({
   uses: { catalogs: { core: CORE }, definitions: { counter: { id: 'com.example.counter', version: '^1.0.0' } } },
@@ -38,7 +38,7 @@ test('a part node embeds the exported view of a part, with pointers relative to 
     bumps.map((b) => b.pointer),
     ['/surfaces/visual/views/panel/body/children/1', '/surfaces/visual/views/panel/body/children/1'],
   );
-  assert.equal(bumps[0]!.key, '/surfaces/visual/views/home/body/children/0|left/surfaces/visual/views/panel/body/children/1');
+  assert.equal(bumps[0]!.key, '1:/surfaces/visual/views/home/body/children/0|left/surfaces/visual/views/panel/body/children/1');
   assert.notEqual(bumps[0]!.key, bumps[1]!.key);
   assert.equal(find(t, 'sum').props['value'], '0+0');
 });
@@ -63,7 +63,7 @@ test('an embedded view cannot change the app\'s view, and its nodes disappear wi
   const { session } = await open(parent);
   const leave = findAll(session.current(), (n) => n.accessibility.label === 'Leave')[0]!;
   assert.equal(code(await session.event(leave.key, 'press', {})), 'ok');
-  assert.equal(session.current().view, 'home');
+  assert.equal(viewName(session.current()), 'home');
   assert.ok(session.current().diagnostics.some((x) => x.code === 'view.navigate' && x.message.includes('left')));
   const rightKey = findAll(session.current(), (n) => n.accessibility.label === 'Bump')[1]!.key;
   await session.event(find(session.current(), 'hideRight').key, 'press', {});
@@ -71,10 +71,23 @@ test('an embedded view cannot change the app\'s view, and its nodes disappear wi
   assert.equal(code(await session.event(rightKey, 'press', {})), 'action.forbidden', 'the right part\'s nodes are gone');
 });
 
+test('a navigate the runtime ignored in an embedded view is reported from the handler\'s own result, not from the runtime\'s log', async () => {
+  const { app, session } = await open(parent);
+  // The runtime's own diagnostics say nothing: the report comes from what dispatch returned.
+  (app.parts['left'] as { diagnostics: () => unknown[] }).diagnostics = () => [];
+  const leave = findAll(session.current(), (n) => n.accessibility.label === 'Leave')[0]!;
+  assert.equal(code(await session.event(leave.key, 'press', {})), 'ok');
+  assert.equal(viewName(session.current()), 'home');
+  assert.equal(session.current().diagnostics.filter((x) => x.code === 'view.navigate' && x.message.includes('left')).length, 1);
+  // A handler of the same part that does not navigate reports nothing more.
+  assert.equal(code(await session.event(findAll(session.current(), (n) => n.accessibility.label === 'Bump')[0]!.key, 'press', {})), 'ok');
+  assert.equal(session.current().diagnostics.filter((x) => x.code === 'view.navigate').length, 1);
+});
+
 test('a change inside a part, made by anything, updates the embedded view', async () => {
   const scheduler = new ManualScheduler();
   const { app, session } = await open(parent, { schedule: scheduler.schedule });
-  assert.equal(code(await app.invoke('bumpLeft', {}, { principal: alice, surface: null })), 'ok');
+  assert.equal(code(await app.invoke('bumpLeft', {}, { surface: null })), 'ok');
   await app.settled();
   assert.equal(scheduler.size, 1, 'the part\'s change scheduled a resolve');
   scheduler.flush();

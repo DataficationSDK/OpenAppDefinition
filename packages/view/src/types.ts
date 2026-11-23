@@ -1,18 +1,18 @@
 /**
- * Public types of the view presenter: the resolved tree a painter draws, the
- * session a painter drives, and the results it gets back. Everything in a
- * tree, a request and a result is plain JSON, so the same shapes travel over
- * a wire unchanged.
+ * Public types of the view presenter: the resolved surface a painter draws,
+ * the session a painter drives, and the results it gets back. Everything in
+ * a surface, a request and a result is plain JSON, so the same shapes travel
+ * over a wire unchanged.
  */
 import type { Registry } from '@openappdefinition/core';
-import type { InvokeContext, Principal } from '@openappdefinition/runtime';
+import type { InvokeContext } from '@openappdefinition/runtime';
 import type { ControlModel } from './model.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 /** A problem with an input's current value, in plain language. */
 export interface ViewProblem {
-  /** `required`, `min`, `max`, `maxLength`, `kind`, `format`, `options`, `accept`, `multiple` or `error`. */
+  /** `required`, `min`, `max`, `step`, `maxLength`, `kind`, `format`, `options`, `accept`, `multiple` or `error`. */
   code: string;
   message: string;
 }
@@ -27,10 +27,19 @@ export interface Replacement {
 }
 
 export interface NodeAccessibility {
-  /** The WAI-ARIA role from the contract (`note` for a placeholder). */
+  /**
+   * The WAI-ARIA role to present (`note` for a placeholder). It is the
+   * contract's role, or one of its alternate roles where the props decide
+   * (an image with an empty `alt` and an icon without a label are `none`, a
+   * warning or danger alert is `alert`, a table whose rows can be picked is
+   * `grid`).
+   */
   role: string;
+  /** The contract's other roles, which a painter may use when it picks a different presentation. */
+  alternateRoles: string[];
   /** The accessible name, taken from the contract's `labelProp`. */
   label: string | null;
+  /** The contract's keyboard, for the contract's role. A painter presenting the control in another role follows that role's conventions. */
   keyboard: { key: string; does: string }[];
 }
 
@@ -50,8 +59,20 @@ export interface SlotInstance {
   nodes: ViewNode[];
 }
 
+/**
+ * The failure of the last handler a node's event ran, for the painter to
+ * show at the node (a form shows its `submit` failure in the form). It stays
+ * until the node's next event or a change of view.
+ */
+export interface NodeError {
+  code: string;
+  message: string;
+  /** `app`: the app's own words (a `fail` step, a `require` entry), shown marked as such. `host`: the host's words. */
+  by: 'app' | 'host';
+}
+
 export interface ViewNode {
-  /** Stable across updates and unique in the tree. The only way a painter names a node. */
+  /** Stable across updates and unique across everything shown. The only way a painter names a node. */
   key: string;
   /** JSON Pointer of the definition node that produced this one, relative to the definition named by `part`. */
   pointer: string;
@@ -73,20 +94,22 @@ export interface ViewNode {
   accessibility: NodeAccessibility;
   /** The design variant applied, when one was selected and found. */
   variant: string | null;
-  /** Evaluated props: contract defaults, then the variant's preset, then the node's own props, then bound or local values. */
+  /** Evaluated props: contract defaults, then the variant's preset, then the node's own props, then bound values or what the presenter keeps. */
   props: Record<string, Json>;
   hidden: boolean;
-  /** True when the node or any enclosing node is disabled. */
+  /** True when the node or any enclosing node is disabled, or a binding of the node cannot be read. */
   disabled: boolean;
   /** Events a painter may raise on this node. */
   events: string[];
   /** Events that have an author's handler. */
   handled: string[];
-  /** Props a painter may write: `bound` to app state, or `local` view state the presenter keeps. */
+  /** Props a painter may write: `bound` through a binding, or `local` values the presenter keeps. */
   writable: Record<string, 'bound' | 'local'>;
   /** Problems with the current value of an input, for the painter to show. */
   problems: ViewProblem[];
   blocked: BlockedAddress[];
+  /** The failure of the last handler this node's event ran, or `null`. */
+  error: NodeError | null;
   /** Data the control model derived for drawing, such as a table's shown rows. `null` when there is none. */
   display: Json;
   children: ViewNode[];
@@ -117,6 +140,10 @@ export interface ResolvedDesign {
   tokens: DesignTokens;
 }
 
+/**
+ * Something the presenter contained or replaced. The message is in the presenter's own words and
+ * never includes a value of the app's state: a painter may show it to anyone.
+ */
 export interface ViewDiagnostic {
   code: string;
   message: string;
@@ -125,16 +152,101 @@ export interface ViewDiagnostic {
   part?: string[];
 }
 
-/** One resolved view: everything a painter needs to draw it, and nothing it could run. */
-export interface ResolvedView {
-  /** Increases by one each time the tree changes. `0` before the first resolve. */
-  revision: number;
-  /** The view's name, or `null` when there is no view to show. */
-  view: string | null;
+/**
+ * A diagnostic as the host sees it through `LocalSession.hostDiagnostics()`: with `detail`, the
+ * runtime's or a control model's own message, which may name values. It never reaches a painter.
+ */
+export interface HostDiagnostic extends ViewDiagnostic {
+  detail?: string;
+}
+
+/** One main section of the app, as the definition's `navigation` lists it, while it is offered. */
+export interface Section {
+  view: string;
+  /** The evaluated label, or the view's name when it cannot be evaluated. */
+  label: string;
+  /** A semantic icon name, or `null`. */
+  icon: string | null;
+  /** Whether the section's view is at the bottom of the navigation stack. */
+  current: boolean;
+}
+
+/** One view of the navigation stack that is shown. */
+export interface ShownView {
+  /** The identity of this visit of the view: every key of its nodes starts with it and a colon. */
+  visit: number;
+  /** The view's place on the navigation stack, `0` at the bottom. */
+  position: number;
+  view: string;
   title: string | null;
+  root: ViewNode | null;
+  /** The key of the open dialog that makes the rest of this view unavailable, or `null`. */
+  modal: string | null;
+}
+
+/**
+ * A confirmation the runtime asked of this person, waiting for an answer.
+ * `event`: asked during an event of this session, shown at the control that
+ * raised it. `agent`: asked for work an agent of the person does elsewhere,
+ * shown as a dialog of the host.
+ */
+export interface Question {
+  /** What an answer names. */
+  id: string;
+  kind: 'event' | 'agent';
+  /** The node whose event asked (`event`), or `null`. */
+  key: string | null;
+  action: string;
+  /** Part path of the definition whose action it is; `[]` for the root. */
+  part: string[];
+  description: string;
+  /** The action's `confirm` message: `app` for the app's own words, `host` when it could not be evaluated. */
+  message: { text: string; by: 'app' | 'host' } | null;
+  /**
+   * The action's input after defaults, for both kinds, with every field and element. Text values too
+   * long to carry are shortened to their beginning and listed in `cut`; a question whose input cannot
+   * be carried even so is never asked.
+   */
+  input: Json;
+  /** Each text value of `input` that was shortened: its JSON Pointer within `input` and its full length. Empty when nothing was cut. */
+  cut: { pointer: string; length: number }[];
+  /** The agent asking (`agent` only). */
+  agent: { id: string; name: string | null } | null;
+}
+
+/**
+ * Why a session ended, as the runtime says: `disposed` (the host closed the
+ * app's session), `access` (the person's access was taken away or ran out),
+ * `dismissed` (the person was dismissed from the app), `updated` (the app was
+ * updated and must be opened again) or `stopped` (the app stopped).
+ */
+export type ViewEndReason = 'disposed' | 'access' | 'dismissed' | 'updated' | 'stopped';
+
+/** The end of a session, for the painter to say why in its own words. */
+export interface ViewEnd {
+  reason: ViewEndReason;
+}
+
+/** The resolved visual surface: everything a painter needs to draw, and nothing it could run. */
+export interface ResolvedSurface {
+  /** Increases by one each time the surface changes. `0` before the first resolve. */
+  revision: number;
+  /** True once the session has ended. Nothing more happens after. */
+  ended: boolean;
+  /** Why the session ended, once it has; `null` while it goes on. */
+  end: ViewEnd | null;
+  /** The app's main sections that are offered, in order, or `null` when the app declares no `navigation`. */
+  sections: Section[] | null;
+  /** The views shown, bottom first; the last is the top of the navigation stack. */
+  views: ShownView[];
+  /** How many views the navigation stack holds. */
+  depth: number;
   /** Whether there is a view to go back to. */
   canGoBack: boolean;
-  root: ViewNode | null;
+  /** How many views the painter asked to be shown (1 to 3). */
+  shown: number;
+  /** Confirmations waiting for an answer, oldest first. */
+  questions: Question[];
   design: ResolvedDesign;
   diagnostics: ViewDiagnostic[];
 }
@@ -153,16 +265,22 @@ export type SessionResult = { ok: true } | { ok: false; error: ViewError };
  * implemented locally by `createSession` and remotely by `connectSession`.
  */
 export interface ViewSession {
-  /** The current tree. */
-  current(): ResolvedView;
-  /** Called after the tree changes. Returns a function that stops listening. */
-  subscribe(listener: (view: ResolvedView) => void): () => void;
+  /** The current surface. */
+  current(): ResolvedSurface;
+  /** Called after the surface changes. Returns a function that stops listening. */
+  subscribe(listener: (surface: ResolvedSurface) => void): () => void;
   /** The person triggered an event of a control. */
   event(key: string, name: string, payload?: unknown): Promise<SessionResult>;
   /** The person changed a writable prop. */
   input(key: string, prop: string, value: unknown): Promise<SessionResult>;
   /** The person asked to go back to the previous view. */
   back(): Promise<SessionResult>;
+  /** The person chose one of the offered sections: the navigation stack is replaced by its view. */
+  chooseSection(view: string): Promise<SessionResult>;
+  /** The person answered a pending question. */
+  answer(question: string, yes: boolean): Promise<SessionResult>;
+  /** The painter shows this many views of the stack at a time, 1 to 3. */
+  setShown(count: number): Promise<SessionResult>;
   /** The host chose another design mode, such as `dark`, or `null` for the base tokens. */
   setMode(mode: string | null): Promise<SessionResult>;
   dispose(): Promise<void>;
@@ -178,7 +296,7 @@ export interface FileRefLike {
 }
 
 export interface SessionLimits {
-  /** Most nodes in one tree. Default 10000. */
+  /** Most nodes resolved at once, across every shown view. Default 10000. */
   maxNodes?: number;
   /** Most instances one `each` or one slot produces. Default 2000. */
   maxInstances?: number;
@@ -188,15 +306,21 @@ export interface SessionLimits {
   maxStack?: number;
   /** Deepest nesting of nodes. Default 128. */
   maxDepth?: number;
+  /**
+   * Most work one resolve does, across every shown view, counted in units: one expression evaluated
+   * (a `when`, an `each.in`, a `key`, a node's props, a title), one binding read, one element an
+   * `each` looks at and one slot instance. Default 50000.
+   */
+  maxWork?: number;
 }
 
 export interface SessionOptions {
-  /** The person using the surface. */
-  principal: Principal;
   /** The design mode the host starts in. */
   mode?: string | null;
   /** A view to open instead of the surface's `start`. */
   start?: { view: string; input?: Record<string, unknown> };
+  /** How many views of the stack are shown at first, 1 to 3. Default 1. */
+  shown?: number;
   /** Control models for controls of other catalogs (or replacements for core ones), by fully qualified control name. */
   models?: Record<string, ControlModel>;
   /** Where to find the default design system. A built-in copy is used when absent. */
@@ -207,7 +331,13 @@ export interface SessionOptions {
    * embedded part views count every control as drawable.
    */
   controls?: (catalogId: string, contract: string) => 'full' | 'degraded' | 'none';
-  /** Asks the person to confirm an action marked `confirm`. Without it such actions are refused. */
+  /**
+   * For a host that asks the person in its own way: asks the person to
+   * confirm an action marked `confirm` that their own event runs. Without it
+   * the question is carried in the surface (`questions`) for the painter to
+   * show, and the presenter also registers with `App.onConfirm` to carry
+   * questions about work the person's agents do elsewhere.
+   */
   confirm?: InvokeContext['confirm'];
   /**
    * Whether file references a painter reports as chosen were issued by this

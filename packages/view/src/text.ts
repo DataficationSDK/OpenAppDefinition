@@ -4,7 +4,7 @@
  * a browser. The output depends only on the tree, so it is deterministic.
  */
 import { isObject } from './json.ts';
-import type { Json, ResolvedView, ViewNode } from './types.ts';
+import type { Json, Question, ResolvedSurface, ViewNode } from './types.ts';
 
 const CORE = 'org.openappdefinition.core:';
 
@@ -113,7 +113,7 @@ function facts(node: ViewNode): string[] {
       break;
     case 'table':
       out.push(`${q(d['count'] ?? 0)} row(s)`);
-      if (d['pageCount'] !== 1) out.push(`page ${q(d['page'])} of ${d['pageCount'] === null ? 'unknown' : q(d['pageCount'])}`);
+      if (d['pageCount'] !== 1) out.push(`page ${q(d['page'])} of ${d['pageCount'] === null ? `unknown${d['hasNext'] === true ? ', more' : ''}` : q(d['pageCount'])}`);
       if (isObject(d['sort'])) out.push(`sorted by ${q(d['sort']['field'])} ${String(d['sort']['direction'])}`);
       if (d['count'] === 0 && typeof p['empty'] === 'string') out.push(`empty ${q(p['empty'])}`);
       break;
@@ -157,6 +157,7 @@ function flags(node: ViewNode): string[] {
   for (const p of node.problems) out.push(`problem: ${p.message}`);
   for (const b of node.blocked) out.push(`blocked ${b.prop}${b.path} (${b.code})`);
   for (const d of node.degraded) out.push(`degraded: ${d}`);
+  if (node.error !== null) out.push(`error (${node.error.by === 'app' ? "app's words" : "host's words"}): ${node.error.message}`);
   if (node.handled.length > 0) out.push(`on ${node.handled.join(', ')}`);
   const bound = Object.entries(node.writable).filter(([, m]) => m === 'bound').map(([k]) => k);
   if (bound.length > 0) out.push(`bound ${bound.join(', ')}`);
@@ -223,16 +224,50 @@ function walk(node: ViewNode, depth: number, out: string[]): void {
   for (const c of node.children) walk(c, depth + 1, out);
 }
 
-/** Renders a resolved view as an indented plain-text outline. */
-export function renderText(view: ResolvedView): string {
+/** Where a question waits: the node that asked, by role and label, or the host itself. */
+function questionLine(question: Question, byKey: ReadonlyMap<string, ViewNode>): string {
+  const at = question.key === null ? undefined : byKey.get(question.key);
+  const where = question.kind === 'agent' ? `asked by agent ${q(question.agent?.name ?? question.agent?.id ?? '')}` : `at ${at === undefined ? 'a node no longer shown' : `${at.accessibility.role} (${shortName(at.control)})${at.accessibility.label === null ? '' : ` ${q(at.accessibility.label)}`}`}`;
+  const message = question.message === null ? '' : ` ${q(question.message.text)} (${question.message.by === 'app' ? "app's words" : "host's words"})`;
+  const cut = Array.isArray(question.cut) && question.cut.length > 0 ? ` [cut: ${question.cut.map((c) => `${c.pointer === '' ? 'the whole input' : c.pointer} of ${c.length} characters`).join(', ')}]` : '';
+  // The input is printed whole: it is already bounded, and every field of it is part of what is confirmed.
+  const input = ` input ${JSON.stringify(question.input)}${cut}`;
+  return `question ${question.id}: confirm ${question.part.length > 0 ? `${question.part.join('.')}.` : ''}${question.action} ${where}${message}${input}`;
+}
+
+function index(node: ViewNode, byKey: Map<string, ViewNode>): void {
+  byKey.set(node.key, node);
+  for (const instances of Object.values(node.slots)) for (const i of instances) for (const n of i.nodes) index(n, byKey);
+  for (const c of node.children) index(c, byKey);
+}
+
+/** Renders a resolved surface as an indented plain-text outline: the sections, every shown view, waiting questions and diagnostics. */
+export function renderText(surface: ResolvedSurface): string {
   const out: string[] = [];
-  out.push(`view ${view.view ?? '(none)'}${view.title === null ? '' : ` ${q(view.title)}`}${view.canGoBack ? ' [can go back]' : ''}`);
-  out.push(`design ${view.design.id} ${view.design.version}${view.design.mode === null ? '' : ` mode ${view.design.mode}`}`);
-  if (view.root !== null) walk(view.root, 0, out);
-  else out.push('(nothing to show)');
-  if (view.diagnostics.length > 0) {
+  if (surface.ended) out.push(surface.end === null ? 'session ended' : `session ended (${surface.end.reason})`);
+  if (surface.sections !== null) out.push(`sections: ${surface.sections.length === 0 ? '(none offered)' : surface.sections.map((s) => `${s.current ? '*' : ''}${q(s.label)} (${s.view}${s.icon === null ? '' : `, icon ${s.icon}`})`).join(', ')}`);
+  const views = surface.views;
+  const header = (i: number): string => {
+    const v = views[i]!;
+    const top = i === views.length - 1;
+    const place = surface.depth > 1 ? ` [${v.position + 1} of ${surface.depth}]` : '';
+    return `view ${v.view}${v.title === null ? '' : ` ${q(v.title)}`}${place}${top && surface.canGoBack ? ' [can go back]' : ''}${v.modal === null ? '' : ' [dialog open]'}`;
+  };
+  out.push(views.length === 0 ? 'view (none)' : header(0));
+  out.push(`design ${surface.design.id} ${surface.design.version}${surface.design.mode === null ? '' : ` mode ${surface.design.mode}`}`);
+  const byKey = new Map<string, ViewNode>();
+  views.forEach((v, i) => {
+    if (i > 0) out.push(header(i));
+    if (v.root !== null) {
+      walk(v.root, 0, out);
+      index(v.root, byKey);
+    } else out.push('(nothing to show)');
+  });
+  if (views.length === 0) out.push('(nothing to show)');
+  for (const question of surface.questions) out.push(questionLine(question, byKey));
+  if (surface.diagnostics.length > 0) {
     out.push('diagnostics:');
-    for (const d of view.diagnostics) out.push(`  ${d.code}: ${d.message}${d.pointer === undefined ? '' : ` at ${d.part !== undefined && d.part.length > 0 ? `${d.part.join('.')}:` : ''}${d.pointer}`}`);
+    for (const d of surface.diagnostics) out.push(`  ${d.code}: ${d.message}${d.pointer === undefined ? '' : ` at ${d.part !== undefined && d.part.length > 0 ? `${d.part.join('.')}:` : ''}${d.pointer}`}`);
   }
   return `${out.join('\n')}\n`;
 }

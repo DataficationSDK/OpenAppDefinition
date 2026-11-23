@@ -8,8 +8,8 @@ design org.openappdefinition.design.default 0.2.0
     - button (button) "Add cash savings" icon add [on press]
   - group (group) "Costs"
     - generic (grid) 2 columns
-      - group (stat) "Total cost" value 0 currency
-      - group (stat) "Not booked yet" value 0 currency
+      - group (stat) "Total cost" value 0
+      - group (stat) "Not booked yet" value 0
     - table (table) "Trip costs" 0 row(s) empty "No costs yet. Add flights, a place to stay and anything else the trip needs."
       columns: "Cost" | "Category" | "Amount" | "Booked" | "Remove"
   - group (group) "Before you go"

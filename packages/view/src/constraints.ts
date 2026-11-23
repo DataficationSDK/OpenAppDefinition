@@ -12,7 +12,9 @@ type Props = Readonly<Record<string, Json>>;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const URL_TEXT = /^https?:\/\/[^\s/?#]+[^\s]*$/i;
 const PHONE = /^\+?[0-9 ().-]{3,32}$/;
-const TIME = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 function problem(code: string, message: string): ViewProblem {
   return { code, message };
@@ -102,14 +104,19 @@ export function numberProblems(props: Props): ViewProblem[] {
   return out;
 }
 
-function dateOk(mode: Json | undefined, v: string): boolean {
-  if (mode === 'datetime') return isDateTime(v);
+/**
+ * Whether a date input value has the form its mode sets: `YYYY-MM-DD` for
+ * `date`, the canonical UTC datetime `YYYY-MM-DDTHH:MM:SSZ` for `datetime`,
+ * and `HH:MM` on a 24-hour clock for `time`.
+ */
+export function dateForm(mode: Json | undefined, v: string): boolean {
+  if (mode === 'datetime') return DATETIME.test(v) && isDateTime(v);
   if (mode === 'time') return TIME.test(v);
-  return isDate(v);
+  return DATE.test(v) && isDate(v);
 }
 
-function compareDates(mode: Json | undefined, a: string, b: string): number {
-  if (mode === 'datetime') return Date.parse(a) - Date.parse(b);
+/** Values of one form compare as text: each form is fixed-width with its largest unit first. */
+function compareDates(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
@@ -119,22 +126,30 @@ export function dateProblems(props: Props): ViewProblem[] {
   const mode = props['mode'];
   if (typeof v !== 'string' || v === '') {
     if (isTrue(props['required'])) out.push(problem('required', mode === 'time' ? 'Choose a time.' : 'Choose a date.'));
-  } else if (!dateOk(mode, v)) {
+  } else if (!dateForm(mode, v)) {
     out.push(problem('format', mode === 'time' ? 'Enter a time such as 09:30.' : mode === 'datetime' ? 'Enter a date and time.' : 'Enter a date such as 2026-03-01.'));
   } else {
     const min = props['min'];
     const max = props['max'];
-    if (typeof min === 'string' && dateOk(mode, min) && compareDates(mode, v, min) < 0) out.push(problem('min', `Choose ${min} or later.`));
-    if (typeof max === 'string' && dateOk(mode, max) && compareDates(mode, v, max) > 0) out.push(problem('max', `Choose ${max} or earlier.`));
+    if (typeof min === 'string' && dateForm(mode, min) && compareDates(v, min) < 0) out.push(problem('min', `Choose ${min} or later.`));
+    if (typeof max === 'string' && dateForm(mode, max) && compareDates(v, max) > 0) out.push(problem('max', `Choose ${max} or earlier.`));
   }
   authorError(props, out);
   return out;
 }
 
-export function optionValues(props: Props): string[] {
+/** A choice option's value: a string, a number or a boolean. */
+export type OptionValue = string | number | boolean;
+
+/** The values of the options, each with its own type. Two values are the same option only when `==` holds, so `1` and `"1"` differ. */
+export function optionValues(props: Props): OptionValue[] {
   const options = props['options'];
   if (!Array.isArray(options)) return [];
-  return options.map((o) => (isObject(o) ? o['value'] : undefined)).filter((v): v is string => typeof v === 'string');
+  return options.map((o) => (isObject(o) ? o['value'] : undefined)).filter((v): v is OptionValue => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)));
+}
+
+function isOption(props: Props, v: Json | undefined): boolean {
+  return (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') && optionValues(props).includes(v);
 }
 
 export function choiceProblems(props: Props): ViewProblem[] {
@@ -142,7 +157,7 @@ export function choiceProblems(props: Props): ViewProblem[] {
   const v = props['value'];
   if (v === null || v === undefined) {
     if (isTrue(props['required'])) out.push(problem('required', 'Pick an option.'));
-  } else if (typeof v !== 'string' || !optionValues(props).includes(v)) {
+  } else if (!isOption(props, v)) {
     out.push(problem('options', 'Pick one of the options.'));
   }
   authorError(props, out);
@@ -153,8 +168,7 @@ export function multiChoiceProblems(props: Props): ViewProblem[] {
   const out: ViewProblem[] = [];
   const v = Array.isArray(props['value']) ? props['value'] : [];
   if (v.length === 0 && isTrue(props['required'])) out.push(problem('required', 'Pick at least one option.'));
-  const allowed = optionValues(props);
-  if (v.some((x) => typeof x !== 'string' || !allowed.includes(x))) out.push(problem('options', 'Pick only from the options.'));
+  if (v.some((x) => !isOption(props, x))) out.push(problem('options', 'Pick only from the options.'));
   authorError(props, out);
   return out;
 }

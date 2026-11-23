@@ -79,6 +79,60 @@ export function jsonEqual(a: unknown, b: unknown, depth = 0): boolean {
   return true;
 }
 
+/** A text value that was shortened: where it is in the value, as a JSON Pointer, and its full length. */
+export interface CutMark {
+  pointer: string;
+  length: number;
+}
+
+const TOO_DEEP = Symbol('too deep');
+/** How much of each long text is kept, tried in turn until the whole value fits. */
+const KEEP = [Infinity, 1024, 256, 64, 16];
+
+function escapePointer(name: string): string {
+  return name.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+function shorten(value: Json, keep: number, pointer: string, cut: CutMark[], depth: number): Json {
+  if (typeof value === 'string') {
+    if (value.length <= keep) return value;
+    let end = keep;
+    // Never split a surrogate pair.
+    const last = value.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end--;
+    cut.push({ pointer, length: value.length });
+    return value.slice(0, end);
+  }
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_DEPTH - 1) throw TOO_DEEP;
+  if (Array.isArray(value)) return value.map((v, i) => shorten(v, keep, `${pointer}/${i}`, cut, depth + 1));
+  const out: Record<string, Json> = {};
+  for (const [k, v] of Object.entries(value)) define(out, k, shorten(v, keep, `${pointer}/${escapePointer(k)}`, cut, depth + 1));
+  return out;
+}
+
+/**
+ * Makes a value fit in `max` characters of JSON text by shortening only its
+ * long text values: every field and element is kept, and each text value
+ * that was shortened keeps its beginning and is listed with its JSON
+ * Pointer and full length. Gives `undefined` when the value cannot fit even
+ * so, or nests too deeply to be carried whole.
+ */
+export function cutToFit(value: unknown, max: number): { value: Json; cut: CutMark[] } | undefined {
+  const whole = toJson(value);
+  for (const keep of KEEP) {
+    const cut: CutMark[] = [];
+    let v: Json;
+    try {
+      v = shorten(whole, keep, '', cut, 0);
+    } catch {
+      return undefined;
+    }
+    if (JSON.stringify(v).length + JSON.stringify(cut).length <= max) return { value: v, cut };
+  }
+  return undefined;
+}
+
 /** JSON text with object keys in sorted order, so equal values give equal text. */
 export function stableText(value: unknown, depth = 0): string {
   if (value === null || value === undefined || depth > MAX_DEPTH) return 'null';

@@ -19,7 +19,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { alice, code, flush, here, loopback, nodes } from './helpers.ts';
+import { code, flush, here, loopback, nodes, viewName as topView } from './helpers.ts';
 import { codeRunner, loadExample, visualExamples } from './examples.ts';
 import { connectSession, coreModels, createSession, renderText, serveSession } from '../src/index.ts';
 import type { Json, ViewNode, ViewSession } from '../src/index.ts';
@@ -118,7 +118,7 @@ function describe(n: ViewNode): string {
 async function fill(s: ViewSession, settle: () => Promise<void>, form: ViewNode, log: string[]): Promise<void> {
   for (const n of nodes(form)) {
     if (n === form || !Object.hasOwn(n.writable, 'value') || n.disabled || n.hidden) continue;
-    const now = nodes(s.current().root).find((x) => x.key === n.key);
+    const now = nodes(s.current()).find((x) => x.key === n.key);
     if (now === undefined) continue;
     const v = plausibleValue(now);
     if (v === undefined) continue;
@@ -141,22 +141,22 @@ const PRESENTER_FAILURES = ['the control could not handle the event', 'the contr
  * when one of its handlers left it for a view it cannot go back from.
  */
 async function walk(s: ViewSession, settle: () => Promise<void>, log: string[], visited: Set<string>, depth: number, enter?: () => Promise<boolean>): Promise<void> {
-  const viewName = s.current().view;
+  const viewName = topView(s.current());
   const done = new Set<string>();
   // Handlers that appear because of earlier ones (a row added by a form) are walked in a later pass.
   for (let pass = 0; pass < 3; pass++) {
-    if (s.current().view !== viewName) break;
-    const targets = nodes(s.current().root)
+    if (topView(s.current()) !== viewName) break;
+    const targets = nodes(s.current())
       .flatMap((n) => n.handled.map((event) => ({ key: n.key, event })))
       .filter((t) => !done.has(`${t.key} ${t.event}`));
     if (targets.length === 0) break;
     for (const target of targets) {
       done.add(`${target.key} ${target.event}`);
-      if (s.current().view !== viewName && (enter === undefined || !(await enter()))) {
+      if (topView(s.current()) !== viewName && (enter === undefined || !(await enter()))) {
         log.push(`  left ${viewName}; its remaining handlers were not triggered`);
         return;
       }
-      const node = nodes(s.current().root).find((n) => n.key === target.key);
+      const node = nodes(s.current()).find((n) => n.key === target.key);
       if (node === undefined) {
         log.push(`${viewName}: ${target.event} on ${target.key.slice(-60)}: skipped, the node is gone`);
         continue;
@@ -174,26 +174,26 @@ async function walk(s: ViewSession, settle: () => Promise<void>, log: string[], 
       const r = await s.event(node.key, target.event, payload);
       await settle();
       log.push(`${viewName}: ${describe(node)} ${target.event}: ${code(r)}${r.ok ? '' : ` (${r.error.message})`}`);
-      const reached = s.current().view;
+      const reached = topView(s.current());
       if (reached === viewName) continue;
       log.push(`  -> ${reached}`);
       if (depth < 2 && reached !== null && !visited.has(reached)) {
         visited.add(reached);
         const reenter = async (): Promise<boolean> => {
-          while (s.current().view !== viewName && s.current().canGoBack) {
+          while (topView(s.current()) !== viewName && s.current().canGoBack) {
             await s.back();
             await settle();
           }
-          if (s.current().view !== viewName) return false;
-          const again = nodes(s.current().root).find((n) => n.key === target.key);
+          if (topView(s.current()) !== viewName) return false;
+          const again = nodes(s.current()).find((n) => n.key === target.key);
           if (again === undefined) return false;
           await s.event(again.key, target.event, plausiblePayload(again, target.event) ?? {});
           await settle();
-          return s.current().view === reached;
+          return topView(s.current()) === reached;
         };
         await walk(s, settle, log, visited, depth + 1, reenter);
       }
-      while (s.current().view !== viewName && s.current().canGoBack) {
+      while (topView(s.current()) !== viewName && s.current().canGoBack) {
         await s.back();
         await settle();
       }
@@ -211,16 +211,16 @@ for (const name of examples) {
   test(`example ${name}: golden start view, then every reachable handler, locally and through the protocol`, async (t) => {
     // Local session.
     const a = await loadExample(name);
-    const local = createSession(a.app, { principal: alice, confirm: async () => true, acceptFiles: () => true, models });
+    const local = createSession(a.app, { confirm: async () => true, acceptFiles: () => true, models });
     await local.settled();
     compare(`${name}.txt`, renderText(local.current()));
     const localLog: string[] = [];
-    await walk(local, () => local.settled(), localLog, new Set([local.current().view ?? '']), 0);
+    await walk(local, () => local.settled(), localLog, new Set([topView(local.current()) ?? '']), 0);
     const localEnd = renderText(local.current());
 
     // The same walk through the session protocol, on a second instance loaded the same way.
     const b = await loadExample(name);
-    const served = createSession(b.app, { principal: alice, confirm: async () => true, acceptFiles: () => true, models });
+    const served = createSession(b.app, { confirm: async () => true, acceptFiles: () => true, models });
     await served.settled();
     const wire = loopback();
     const server = serveSession(served, wire.server, { maxMessageLength: 1 << 20 });
@@ -232,7 +232,7 @@ for (const name of examples) {
       await flush();
       await client.settled();
     };
-    await walk(client, settleRemote, remoteLog, new Set([client.current().view ?? '']), 0);
+    await walk(client, settleRemote, remoteLog, new Set([topView(client.current()) ?? '']), 0);
     const remoteEnd = renderText(client.current());
 
     const problems = localLog.filter((l) => !/: ok$/.test(l) && !l.includes(': skipped,') && !l.startsWith('  -> ') && !l.startsWith('  left '));
@@ -257,9 +257,9 @@ for (const name of examples) {
 
 test('the premium chart is drawn by its fallback when the painter draws only core controls', async () => {
   const ex = await loadExample('support-dashboard-premium', { controls: (catalogId: string) => (catalogId === 'org.openappdefinition.core' ? 'full' : 'none') });
-  const s = createSession(ex.app, { principal: alice });
+  const s = createSession(ex.app);
   await s.settled();
-  const chart = nodes(s.current().root).find((n) => n.id === 'byPriorityBasic');
+  const chart = nodes(s.current()).find((n) => n.id === 'byPriorityBasic');
   assert.ok(chart !== undefined);
   assert.equal(chart.control, 'org.openappdefinition.core:chart');
   assert.equal(chart.replaced?.requested, 'com.example.premium-charts:breakdownChart');

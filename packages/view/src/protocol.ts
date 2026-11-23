@@ -4,13 +4,16 @@
  * message as hostile; the client half implements the same interface over
  * the messages, so a painter cannot tell a remote session from a local one.
  *
- * Messages are JSON objects with `v: 1`.
+ * Messages are JSON objects with `v: 2`.
  *
  * Client to server:
- *   { v, type: 'hello' }                                   asks for the current tree
+ *   { v, type: 'hello' }                                   asks for the current surface
  *   { v, type: 'event', id, key, name, payload? }
  *   { v, type: 'input', id, key, prop, value }
  *   { v, type: 'back', id }
+ *   { v, type: 'section', id, view }
+ *   { v, type: 'answer', id, question, yes }
+ *   { v, type: 'shown', id, count }
  *   { v, type: 'mode', id, mode }
  *
  * Server to client:
@@ -19,9 +22,10 @@
  *   { v, type: 'closed' }
  */
 import { deepFreeze, isObject, toJson } from './json.ts';
-import type { ResolvedView, SessionResult, ViewSession } from './types.ts';
+import { END_REASONS } from './session.ts';
+import type { ResolvedSurface, SessionResult, ViewSession } from './types.ts';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** A transport that carries text messages in both directions. */
 export interface ViewTransport {
@@ -31,20 +35,30 @@ export interface ViewTransport {
 }
 
 export type ClientMessage =
-  | { v: 1; type: 'hello' }
-  | { v: 1; type: 'event'; id: number; key: string; name: string; payload?: unknown }
-  | { v: 1; type: 'input'; id: number; key: string; prop: string; value: unknown }
-  | { v: 1; type: 'back'; id: number }
-  | { v: 1; type: 'mode'; id: number; mode: string | null };
+  | { v: 2; type: 'hello' }
+  | { v: 2; type: 'event'; id: number; key: string; name: string; payload?: unknown }
+  | { v: 2; type: 'input'; id: number; key: string; prop: string; value: unknown }
+  | { v: 2; type: 'back'; id: number }
+  | { v: 2; type: 'section'; id: number; view: string }
+  | { v: 2; type: 'answer'; id: number; question: string; yes: boolean }
+  | { v: 2; type: 'shown'; id: number; count: number }
+  | { v: 2; type: 'mode'; id: number; mode: string | null };
 
-export type ServerMessage = { v: 1; type: 'tree'; tree: ResolvedView } | { v: 1; type: 'result'; id: number; result: SessionResult } | { v: 1; type: 'closed' };
+export type ServerMessage = { v: 2; type: 'tree'; tree: ResolvedSurface } | { v: 2; type: 'result'; id: number; result: SessionResult } | { v: 2; type: 'closed' };
 
 export interface ServeOptions {
   /** Longest incoming message, in UTF-16 code units. Longer ones are ignored. Default 65536. */
   maxMessageLength?: number;
-  /** Most requests one client may have unanswered. Further ones are refused at once. Default 64. */
+  /**
+   * Most requests one client may have unanswered. Further ones are refused at once. Default 64.
+   * Answers, shown-view counts and modes do not count against it: they have an allowance of their own
+   * (`MAX_PROMPT_PENDING`), so requests queued behind a question never block its answer.
+   */
   maxPending?: number;
 }
+
+/** Most answers, shown-view counts and modes one client may have unanswered at once. */
+export const MAX_PROMPT_PENDING = 8;
 
 export interface SessionServer {
   /** Stops serving and tells the client. The session itself stays open. */
@@ -62,6 +76,8 @@ function boundedString(v: unknown, max: number): v is string {
   return typeof v === 'string' && v.length <= max;
 }
 
+const FAILED: SessionResult = { ok: false, error: { code: 'action.failed', message: 'the request failed' } };
+
 /**
  * Serves a session over a transport. Incoming messages are size-capped,
  * parsed defensively and checked field by field; only the fields the
@@ -73,43 +89,49 @@ export function serveSession(session: ViewSession, transport: ViewTransport, opt
   const maxPending = typeof options.maxPending === 'number' && options.maxPending > 0 ? options.maxPending : 64;
   let closed = false;
   let pending = 0;
+  let promptPending = 0;
   let lastSent = -1;
+  /** The revision a `hello` last had sent again although this client had been sent it already. */
+  let resent = -1;
 
   const send = (message: ServerMessage): void => {
     if (closed && message.type !== 'closed') return;
     try {
       transport.send(JSON.stringify(message));
     } catch {
-      // A transport that fails to send drops the message; the next tree replaces it.
+      // A transport that fails to send drops the message; the next surface replaces it.
     }
   };
 
-  const sendTree = (tree: ResolvedView, force: boolean): void => {
+  const sendTree = (tree: ResolvedSurface, force: boolean): void => {
     if (!force && tree.revision === lastSent) return;
     lastSent = tree.revision;
-    send({ v: 1, type: 'tree', tree });
+    send({ v: 2, type: 'tree', tree });
   };
 
-  const answer = (id: number, work: () => Promise<SessionResult>): void => {
-    if (pending >= maxPending) {
-      send({ v: 1, type: 'result', id, result: { ok: false, error: { code: 'action.forbidden', message: 'too many requests are waiting for an answer' } } });
+  /** Runs a request and sends its result. `prompt` requests take effect at once and are counted apart. */
+  const answer = (id: number, work: () => Promise<SessionResult>, prompt = false): void => {
+    if (prompt ? promptPending >= MAX_PROMPT_PENDING : pending >= maxPending) {
+      send({ v: 2, type: 'result', id, result: { ok: false, error: { code: 'action.forbidden', message: 'too many requests are waiting for an answer' } } });
       return;
     }
-    pending++;
+    if (prompt) promptPending++;
+    else pending++;
     let p: Promise<SessionResult>;
     try {
       p = work();
     } catch {
-      p = Promise.resolve({ ok: false, error: { code: 'action.failed', message: 'the request failed' } });
+      p = Promise.resolve(FAILED);
     }
     Promise.resolve(p)
       .then(
-        (result) => (isObject(result) && typeof result.ok === 'boolean' ? (toJson(result) as unknown as SessionResult) : { ok: false as const, error: { code: 'action.failed', message: 'the request failed' } }),
-        () => ({ ok: false as const, error: { code: 'action.failed', message: 'the request failed' } }),
+        (result) => (isObject(result) && typeof result.ok === 'boolean' ? (toJson(result) as unknown as SessionResult) : FAILED),
+        () => FAILED,
       )
       .then((result) => {
-        pending--;
-        send({ v: 1, type: 'result', id, result });
+        if (prompt) promptPending--;
+        else pending--;
+        send({ v: 2, type: 'result', id, result });
       });
   };
 
@@ -124,13 +146,20 @@ export function serveSession(session: ViewSession, transport: ViewTransport, opt
     if (!isObject(msg) || msg['v'] !== PROTOCOL_VERSION || typeof msg['type'] !== 'string') return;
     const type = msg['type'];
     if (type === 'hello') {
-      sendTree(session.current(), true);
+      // A hello gets the surface when this client has not been sent the current revision, and one resend
+      // of a revision it has been sent; further hellos for the same revision are ignored.
+      const tree = session.current();
+      if (tree.revision === lastSent) {
+        if (resent === tree.revision) return;
+        resent = tree.revision;
+      }
+      sendTree(tree, true);
       return;
     }
     const id = msg['id'];
     if (!isId(id)) return;
     // A request the server understands but whose fields are malformed is answered, so a client never waits forever.
-    const malformed = (): void => send({ v: 1, type: 'result', id, result: { ok: false, error: { code: 'action.forbidden', message: 'the request is malformed' } } });
+    const malformed = (): void => send({ v: 2, type: 'result', id, result: { ok: false, error: { code: 'action.forbidden', message: 'the request is malformed' } } });
     switch (type) {
       case 'event': {
         const key = msg['key'];
@@ -151,10 +180,29 @@ export function serveSession(session: ViewSession, transport: ViewTransport, opt
       case 'back':
         answer(id, () => session.back());
         return;
+      case 'section': {
+        const view = msg['view'];
+        if (!boundedString(view, MAX_NAME)) return malformed();
+        answer(id, () => session.chooseSection(view));
+        return;
+      }
+      case 'answer': {
+        const question = msg['question'];
+        const yes = msg['yes'];
+        if (!boundedString(question, MAX_NAME) || typeof yes !== 'boolean') return malformed();
+        answer(id, () => session.answer(question, yes), true);
+        return;
+      }
+      case 'shown': {
+        const count = msg['count'];
+        if (typeof count !== 'number' || !Number.isSafeInteger(count)) return malformed();
+        answer(id, () => session.setShown(count), true);
+        return;
+      }
       case 'mode': {
         const mode = msg['mode'];
         if (mode !== null && !boundedString(mode, 64)) return malformed();
-        answer(id, () => session.setMode(mode));
+        answer(id, () => session.setMode(mode), true);
         return;
       }
       default:
@@ -192,7 +240,7 @@ export function serveSession(session: ViewSession, transport: ViewTransport, opt
       } catch {
         // Already stopped.
       }
-      send({ v: 1, type: 'closed' });
+      send({ v: 2, type: 'closed' });
     },
   };
 }
@@ -204,32 +252,48 @@ export interface ConnectOptions {
   maxRequestLength?: number;
 }
 
-function emptyView(): ResolvedView {
+/** The surface before the first one arrives. */
+export function emptySurface(): ResolvedSurface {
   return deepFreeze({
     revision: 0,
-    view: null,
-    title: null,
+    ended: false,
+    end: null,
+    sections: null,
+    views: [],
+    depth: 0,
     canGoBack: false,
-    root: null,
+    shown: 1,
+    questions: [],
     design: { id: '', version: '', mode: null, tokens: { color: {}, space: {}, type: {}, radius: {}, motion: {} } },
     diagnostics: [],
   });
 }
 
-function isTree(v: unknown): v is ResolvedView {
-  return isObject(v) && typeof v['revision'] === 'number' && (v['root'] === null || isObject(v['root'])) && isObject(v['design']) && Array.isArray(v['diagnostics']);
+function isSurface(v: unknown): v is ResolvedSurface {
+  return (
+    isObject(v) &&
+    typeof v['revision'] === 'number' &&
+    typeof v['ended'] === 'boolean' &&
+    (v['end'] === null || (isObject(v['end']) && END_REASONS.includes(v['end']['reason'] as never))) &&
+    (v['sections'] === null || Array.isArray(v['sections'])) &&
+    Array.isArray(v['views']) &&
+    v['views'].every((x) => isObject(x) && (x['root'] === null || isObject(x['root']))) &&
+    Array.isArray(v['questions']) &&
+    isObject(v['design']) &&
+    Array.isArray(v['diagnostics'])
+  );
 }
 
-/** The client half: a `ViewSession` whose requests and trees travel over a transport. */
+/** The client half: a `ViewSession` whose requests and surfaces travel over a transport. */
 export class RemoteSession implements ViewSession {
   private readonly transport: ViewTransport;
   private readonly maxLength: number;
   private readonly maxRequest: number;
-  private readonly listeners = new Set<(view: ResolvedView) => void>();
+  private readonly listeners = new Set<(surface: ResolvedSurface) => void>();
   private readonly waiting = new Map<number, (result: SessionResult) => void>();
   private readonly inFlight = new Set<Promise<SessionResult>>();
   private readonly stop: () => void;
-  private tree: ResolvedView = emptyView();
+  private tree: ResolvedSurface = emptySurface();
   private nextId = 1;
   private closed = false;
 
@@ -250,14 +314,14 @@ export class RemoteSession implements ViewSession {
       stop = () => {};
     }
     this.stop = stop;
-    this.post({ v: 1, type: 'hello' });
+    this.post({ v: 2, type: 'hello' });
   }
 
-  current(): ResolvedView {
+  current(): ResolvedSurface {
     return this.tree;
   }
 
-  subscribe(listener: (view: ResolvedView) => void): () => void {
+  subscribe(listener: (surface: ResolvedSurface) => void): () => void {
     if (typeof listener !== 'function' || this.closed) return () => {};
     this.listeners.add(listener);
     return () => {
@@ -271,19 +335,31 @@ export class RemoteSession implements ViewSession {
   }
 
   event(key: string, name: string, payload?: unknown): Promise<SessionResult> {
-    return this.request((id) => ({ v: 1, type: 'event', id, key, name, ...(payload === undefined ? {} : { payload }) }));
+    return this.request((id) => ({ v: 2, type: 'event', id, key, name, ...(payload === undefined ? {} : { payload }) }));
   }
 
   input(key: string, prop: string, value: unknown): Promise<SessionResult> {
-    return this.request((id) => ({ v: 1, type: 'input', id, key, prop, value: value === undefined ? null : value }));
+    return this.request((id) => ({ v: 2, type: 'input', id, key, prop, value: value === undefined ? null : value }));
   }
 
   back(): Promise<SessionResult> {
-    return this.request((id) => ({ v: 1, type: 'back', id }));
+    return this.request((id) => ({ v: 2, type: 'back', id }));
+  }
+
+  chooseSection(view: string): Promise<SessionResult> {
+    return this.request((id) => ({ v: 2, type: 'section', id, view }));
+  }
+
+  answer(question: string, yes: boolean): Promise<SessionResult> {
+    return this.request((id) => ({ v: 2, type: 'answer', id, question, yes }));
+  }
+
+  setShown(count: number): Promise<SessionResult> {
+    return this.request((id) => ({ v: 2, type: 'shown', id, count }));
   }
 
   setMode(mode: string | null): Promise<SessionResult> {
-    return this.request((id) => ({ v: 1, type: 'mode', id, mode }));
+    return this.request((id) => ({ v: 2, type: 'mode', id, mode }));
   }
 
   async dispose(): Promise<void> {
@@ -337,7 +413,7 @@ export class RemoteSession implements ViewSession {
     switch (msg['type']) {
       case 'tree': {
         const tree = msg['tree'];
-        if (!isTree(tree) || tree.revision <= this.tree.revision) return;
+        if (!isSurface(tree) || tree.revision <= this.tree.revision) return;
         this.tree = deepFreeze(tree);
         for (const l of [...this.listeners]) {
           try {

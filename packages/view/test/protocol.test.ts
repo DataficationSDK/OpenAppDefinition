@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { code, find, flush, loopback, open, state, viewDef } from './helpers.ts';
-import { connectSession, renderText, serveSession } from '../src/index.ts';
-import type { ResolvedView, ViewSession, ViewTransport } from '../src/index.ts';
+import { code, find, flush, loopback, open, state, viewDef, viewName } from './helpers.ts';
+import { connectSession, emptySurface, renderText, serveSession } from '../src/index.ts';
+import type { ResolvedSurface, ViewSession, ViewTransport } from '../src/index.ts';
 
 const definition = viewDef(
   {
@@ -30,7 +30,7 @@ async function remote(options: Parameters<typeof open>[1] = {}) {
 test('a remote session carries the tree, events, inputs, back and mode changes', async () => {
   const { app, session, client } = await remote();
   assert.equal(renderText(client.current()), renderText(session.current()));
-  const trees: ResolvedView[] = [];
+  const trees: ResolvedSurface[] = [];
   client.subscribe((t) => trees.push(t));
   assert.equal(code(await client.event(find(client.current(), 'press').key, 'press', {})), 'ok');
   await flush();
@@ -42,13 +42,13 @@ test('a remote session carries the tree, events, inputs, back and mode changes',
   assert.equal(code(await client.input(find(client.current(), 'name').key, 'label', 'x')), 'action.forbidden');
   assert.equal(code(await client.event(find(client.current(), 'go').key, 'press', {})), 'ok');
   await flush();
-  assert.equal(client.current().view, 'other');
+  assert.equal(viewName(client.current()), 'other');
   assert.equal(code(await client.setMode('dark')), 'ok');
   await flush();
   assert.equal(client.current().design.mode, 'dark');
   assert.equal(code(await client.back()), 'ok');
   await flush();
-  assert.equal(client.current().view, 'home');
+  assert.equal(viewName(client.current()), 'home');
   assert.ok(trees.length >= 3);
   assert.equal(renderText(client.current()), renderText(session.current()));
   assert.ok(Object.isFrozen(client.current()));
@@ -102,30 +102,30 @@ test('the server ignores malformed, oversized, unknown and versionless messages,
     '[]',
     'null',
     JSON.stringify({ type: 'event', id: 1, key: pressKey, name: 'press' }),
-    JSON.stringify({ v: 2, type: 'event', id: 1, key: pressKey, name: 'press' }),
-    JSON.stringify({ v: 1, type: 'event', key: pressKey, name: 'press' }),
-    JSON.stringify({ v: 1, type: 'event', id: -1, key: pressKey, name: 'press' }),
-    JSON.stringify({ v: 1, type: 'event', id: 1.5, key: pressKey, name: 'press' }),
-    JSON.stringify({ v: 1, type: 'event', id: 1, key: 5, name: 'press' }),
-    JSON.stringify({ v: 1, type: 'dispatch', id: 1, pointer: '/surfaces/visual/views/home/body/children/0/on/press' }),
-    JSON.stringify({ v: 1, type: 'write', id: 1, path: 'state.n', value: 99 }),
-    JSON.stringify({ v: 1, type: 'event', id: 1, key: pressKey, name: 'press', payload: {}, pad: 'x'.repeat(5000) }),
+    JSON.stringify({ v: 1, type: 'event', id: 1, key: pressKey, name: 'press' }),
+    JSON.stringify({ v: 2, type: 'event', key: pressKey, name: 'press' }),
+    JSON.stringify({ v: 2, type: 'event', id: -1, key: pressKey, name: 'press' }),
+    JSON.stringify({ v: 2, type: 'event', id: 1.5, key: pressKey, name: 'press' }),
+    JSON.stringify({ v: 2, type: 'event', id: 1, key: 5, name: 'press' }),
+    JSON.stringify({ v: 2, type: 'dispatch', id: 1, pointer: '/surfaces/visual/views/home/body/children/0/on/press' }),
+    JSON.stringify({ v: 2, type: 'write', id: 1, path: 'state.n', value: 99 }),
+    JSON.stringify({ v: 2, type: 'event', id: 1, key: pressKey, name: 'press', payload: {}, pad: 'x'.repeat(5000) }),
     42,
-    { v: 1, type: 'event' },
+    { v: 2, type: 'event' },
   ];
   for (const m of hostile) deliver(m as string);
   await flush();
   assert.equal(state(local.app)['n'], 0);
   const answers = out.slice(1).map((t) => JSON.parse(t));
-  assert.deepEqual(answers, [{ v: 1, type: 'result', id: 1, result: { ok: false, error: { code: 'action.forbidden', message: 'the request is malformed' } } }], 'only the request with a valid id and a bad key is answered, with a refusal');
+  assert.deepEqual(answers, [{ v: 2, type: 'result', id: 1, result: { ok: false, error: { code: 'action.forbidden', message: 'the request is malformed' } } }], 'only the request with a valid id and a bad key is answered, with a refusal');
   out.length = 1;
   // Fields a client adds are never read: locals, pointer and path have no effect.
-  deliver(JSON.stringify({ v: 1, type: 'event', id: 7, key: firstKey, name: 'press', locals: { it: 'forged' }, pointer: '/surfaces/visual/views/home/body/children/0/on/press', path: 'state.n' }));
+  deliver(JSON.stringify({ v: 2, type: 'event', id: 7, key: firstKey, name: 'press', locals: { it: 'forged' }, pointer: '/surfaces/visual/views/home/body/children/0/on/press', path: 'state.n' }));
   await flush();
   assert.equal(state(local.app)['picked'], 'first');
   assert.equal(state(local.app)['n'], 0);
   const answer = out.map((t) => JSON.parse(t)).find((m) => m.type === 'result');
-  assert.deepEqual(answer, { v: 1, type: 'result', id: 7, result: { ok: true } });
+  assert.deepEqual(answer, { v: 2, type: 'result', id: 7, result: { ok: true } });
 });
 
 test('the server bounds unanswered requests per client, and a closed server tells the client', async () => {
@@ -154,12 +154,100 @@ test('a client refuses to send a request larger than a server would take', async
 test('a client never throws on a bad server and drops trees older than the one it has', async () => {
   let deliver: (t: string) => void = () => {};
   const client = connectSession({ send: () => {}, listen: (h) => ((deliver = h), () => {}) });
-  for (const m of ['nonsense', '{}', JSON.stringify({ v: 1, type: 'tree', tree: { revision: 'x' } }), JSON.stringify({ v: 1, type: 'result', id: 99, result: {} })]) deliver(m);
+  for (const m of ['nonsense', '{}', JSON.stringify({ v: 2, type: 'tree', tree: { revision: 'x' } }), JSON.stringify({ v: 2, type: 'result', id: 99, result: {} })]) deliver(m);
   assert.equal(client.current().revision, 0);
-  const tree = (revision: number) => JSON.stringify({ v: 1, type: 'tree', tree: { revision, view: 'v', title: null, canGoBack: false, root: null, design: { id: '', version: '', mode: null, tokens: {} }, diagnostics: [] } });
+  const tree = (revision: number) => JSON.stringify({ v: 2, type: 'tree', tree: { ...emptySurface(), revision } });
+  deliver(JSON.stringify({ v: 2, type: 'tree', tree: { ...emptySurface(), revision: 5, views: [{ root: 'not a node' }] } }));
+  deliver(JSON.stringify({ v: 1, type: 'tree', tree: { ...emptySurface(), revision: 6 } }));
+  assert.equal(client.current().revision, 0, 'a malformed surface and one of another version are dropped');
   deliver(tree(3));
   deliver(tree(2));
   assert.equal(client.current().revision, 3);
   await client.dispose();
   assert.equal(code(await client.back()), 'action.failed');
+});
+
+test('the new requests are checked like the others: malformed ones are refused, and the session decides the rest', async () => {
+  const local = await open(definition);
+  const out: string[] = [];
+  let deliver: (t: string) => void = () => {};
+  serveSession(local.session, { send: (t) => out.push(t), listen: (h) => ((deliver = h), () => {}) });
+  out.length = 0;
+  const requests: unknown[] = [
+    { v: 2, type: 'section', id: 1 },
+    { v: 2, type: 'section', id: 2, view: 7 },
+    { v: 2, type: 'section', id: 3, view: 'x'.repeat(500) },
+    { v: 2, type: 'answer', id: 4, question: 'q1' },
+    { v: 2, type: 'answer', id: 5, question: 'q1', yes: 'yes' },
+    { v: 2, type: 'answer', id: 6, question: { id: 'q1' }, yes: true },
+    { v: 2, type: 'shown', id: 7, count: '2' },
+    { v: 2, type: 'shown', id: 8, count: 1.5 },
+    { v: 2, type: 'section', id: 9, view: 'other' },
+    { v: 2, type: 'answer', id: 10, question: 'q1', yes: true },
+    { v: 2, type: 'shown', id: 11, count: 4 },
+    { v: 2, type: 'shown', id: 12, count: 2 },
+  ];
+  for (const r of requests) deliver(JSON.stringify(r));
+  await flush();
+  const results = new Map(out.map((t) => JSON.parse(t)).filter((m) => m.type === 'result').map((m) => [m.id, m.result]));
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) assert.deepEqual(results.get(id), { ok: false, error: { code: 'action.forbidden', message: 'the request is malformed' } }, `request ${id}`);
+  assert.equal(code(results.get(9)), 'action.forbidden', 'the app declares no sections');
+  assert.equal(code(results.get(10)), 'action.forbidden', 'no question is waiting');
+  assert.equal(code(results.get(11)), 'action.invalidInput', 'at most three views are shown');
+  assert.equal(code(results.get(12)), 'ok');
+  assert.equal(local.session.current().shown, 2);
+  assert.equal(viewName(local.session.current()), 'home');
+});
+
+test('a hello gets the surface only when the client has not been sent the current revision, with one resend per revision', async () => {
+  const { session, wire } = await remote();
+  const trees = (): number => wire.sent.toClient.filter((t) => (JSON.parse(t) as { type: string }).type === 'tree').length;
+  const hello = JSON.stringify({ v: 2, type: 'hello' });
+  // The server sent the surface when it started, and the client's hello on connecting had it sent once more.
+  const before = trees();
+  assert.equal(before, 2);
+  // A flood of hellos for the same revision sends nothing more.
+  for (let i = 0; i < 100; i++) wire.client.send(hello);
+  await flush();
+  assert.equal(trees(), before);
+  // A new revision is pushed, and a hello after it may have it resent once.
+  assert.equal(code(await session.setMode('dark')), 'ok');
+  await flush();
+  const after = trees();
+  assert.equal(after, before + 1);
+  for (let i = 0; i < 10; i++) wire.client.send(hello);
+  await flush();
+  assert.equal(trees(), after + 1);
+});
+
+test('answers, shown views and modes have their own allowance: requests queued behind a waiting question never block its answer', async () => {
+  const asking = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:button', id: 'wipe', props: { label: 'Wipe' }, on: { press: { run: 'wipe' } } },
+        { control: 'core:button', id: 'count', props: { label: 'Count' }, on: { press: { set: 'state.n', to: '=state.n + 1' } } },
+      ],
+    },
+    { state: { n: { type: 'integer', initial: 0 }, wiped: { type: 'boolean', initial: false } }, actions: { wipe: { description: 'Wipe.', confirm: true, steps: [{ set: 'state.wiped', to: true }] } } },
+  );
+  const local = await open(asking);
+  const wire = loopback();
+  serveSession(local.session, wire.server, { maxPending: 4 });
+  const client = connectSession(wire.client);
+  await flush();
+  const wiping = client.event(find(client.current(), 'wipe').key, 'press', {});
+  for (let i = 0; i < 50 && client.current().questions.length === 0; i++) await flush();
+  const q = client.current().questions[0];
+  assert.ok(q !== undefined);
+  // The painter keeps sending until every ordinary slot is taken.
+  const queued = Array.from({ length: 10 }, () => client.event(find(client.current(), 'count').key, 'press', {}));
+  await flush();
+  assert.equal(code(await client.setMode('dark')), 'ok');
+  assert.equal(code(await client.setShown(2)), 'ok');
+  assert.equal(code(await client.answer(q!.id, true)), 'ok', 'the answer is not refused for want of a slot');
+  assert.equal(code(await wiping), 'ok');
+  assert.equal(state(local.app)['wiped'], true);
+  const results = await Promise.all(queued);
+  assert.ok(results.every((r) => code(r) === 'action.forbidden'), 'requests sent while the question waited were refused or queued past the bound');
 });

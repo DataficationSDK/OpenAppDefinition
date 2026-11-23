@@ -3,9 +3,9 @@ design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - progressbar (progress) "Saved toward your trip" 2039.52 of 5000
   - generic (grid) 2 columns
-    - group (stat) "Saved so far" value 2039.52 currency
-    - group (stat) "Still to save" value 2960.48 currency
-    - group (stat) "Put aside each week" value 93.77 currency trend "flat" "On track"
+    - group (stat) "Saved so far" value 2039.52
+    - group (stat) "Still to save" value 2960.48
+    - group (stat) "Put aside each week" value 93.77 trend "flat" "On track"
     - group (stat) "Days to go" value 221
   - generic (stack) horizontal [variant toolbar]
     - button (button) "Change goal" icon edit [on press]

@@ -1,23 +1,35 @@
 /**
- * A visual session for one person: the current tree, a subscription that
+ * A visual session for one person: the current surface, a subscription that
  * fires after it changes, and the things a person can do. Every request
- * names a node by key and is checked against what the presenter itself
- * recorded for that node; the painter never supplies locals, pointers,
- * steps or state paths. Requests run one at a time, in order, and each
- * returns a plain result.
+ * names a node by key, a section by its view, or a question by its id, and
+ * is checked against what the presenter itself recorded; the painter never
+ * supplies locals, pointers, steps or state paths. Requests run one at a
+ * time, in order, and each returns a plain result.
  */
-import type { App, Principal } from '@openappdefinition/runtime';
+import type { App, ConfirmPrompt } from '@openappdefinition/runtime';
 import { coreModels } from './core-models.ts';
 import { DesignContext } from './design.ts';
 import { checkFields, typeProblem } from './fields.ts';
-import { deepFreeze, isObject, messageOf, own, toJson } from './json.ts';
+import { cutToFit, deepFreeze, isObject, messageOf, own, toJson } from './json.ts';
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelServices } from './model.ts';
-import { Evaluator, ViewStores, inputDefaults, resolveView } from './resolver.ts';
+import { Evaluator, bindingContext, errorText, inputDefaults, resolveView } from './resolver.ts';
 import type { NodeRecord, OutputWrite } from './resolver.ts';
+import { NavigationStack } from './stack.ts';
+import type { StackEntry } from './stack.ts';
 import { SupportDecider } from './support.ts';
-import type { FileRefLike, Json, ResolvedView, SessionLimits, SessionOptions, SessionResult, ViewDiagnostic, ViewError, ViewSession } from './types.ts';
+import type { FileRefLike, HostDiagnostic, Json, NodeError, Question, ResolvedSurface, Section, SessionLimits, SessionOptions, SessionResult, ShownView, ViewDiagnostic, ViewEndReason, ViewError, ViewSession } from './types.ts';
 
-export const DEFAULT_LIMITS: Required<SessionLimits> = { maxNodes: 10000, maxInstances: 2000, maxPending: 256, maxStack: 64, maxDepth: 128 };
+export const DEFAULT_LIMITS: Required<SessionLimits> = { maxNodes: 10000, maxInstances: 2000, maxPending: 256, maxStack: 64, maxDepth: 128, maxWork: 50000 };
+
+/** Most views a painter may show at once. */
+export const MAX_SHOWN = 3;
+/** Most confirmations waiting for an answer at once; a further one is declined. */
+export const MAX_QUESTIONS = 4;
+/** Most main sections read from `navigation`. */
+const MAX_SECTIONS = 12;
+/** Longest action input carried with a question, as JSON text with its cut marks. Long texts are cut to fit; an input that does not fit even so is declined. */
+const MAX_QUESTION_INPUT = 16384;
+const MAX_QUESTION_TEXT = 2048;
 
 const MODE = /^[a-z][a-zA-Z0-9]*$/;
 const MAX_KEY = 16384;
@@ -28,9 +40,41 @@ function refuse(message: string, code = 'action.forbidden'): SessionResult {
   return { ok: false, error: { code, message } };
 }
 
+const ENDED: SessionResult = refuse('the session has ended', 'action.failed');
+const CLOSED: SessionResult = refuse('the session is closed', 'action.failed');
+const WAITING: SessionResult = refuse('a question is waiting for an answer');
+
 function errorOf(e: unknown): ViewError {
   if (isObject(e) && typeof e['code'] === 'string' && typeof e['message'] === 'string') return { code: e['code'].slice(0, 128), message: e['message'].slice(0, 2048) };
   return { code: 'action.failed', message: 'the request failed' };
+}
+
+/**
+ * A failure the runtime returned, as shown at a node: whose words it is
+ * comes from the runtime (`by`), and is the host's when the runtime does
+ * not say.
+ */
+function nodeError(e: unknown): NodeError {
+  const { code, message } = errorOf(e);
+  return { code, message, by: isObject(e) && e['by'] === 'app' ? 'app' : 'host' };
+}
+
+/** A diagnostic as a painter receives it: without the host's detail. */
+function publicDiagnostic(d: HostDiagnostic): ViewDiagnostic {
+  const out: ViewDiagnostic = { code: d.code, message: d.message };
+  if (d.key !== undefined) out.key = d.key;
+  if (d.pointer !== undefined) out.pointer = d.pointer;
+  if (d.part !== undefined) out.part = d.part;
+  return out;
+}
+
+/** Every reason the runtime gives for the end of a session. */
+export const END_REASONS: readonly ViewEndReason[] = ['disposed', 'access', 'dismissed', 'updated', 'stopped'];
+
+/** The reason the runtime gave for the end of a session, or undefined when it gave none that is known. */
+function endReason(end: unknown): ViewEndReason | undefined {
+  const reason = isObject(end) ? end['reason'] : undefined;
+  return END_REASONS.find((r) => r === reason);
 }
 
 function positiveInt(v: unknown, fallback: number): number {
@@ -44,101 +88,128 @@ const defaultSchedule = (run: () => void): void => {
 /** Local values an event wrote, with what each held before, so a refused event can be undone. */
 type Journal = Map<string, Map<string, { seed: string; value: Json } | undefined>>;
 
-interface StackEntry {
-  view: string;
-  input: Record<string, Json>;
+interface Pending {
+  question: Question;
+  /** Gives the answer to the runtime and stops listening for the runtime to stop waiting. */
+  resolve: (yes: boolean) => void;
 }
 
 export class LocalSession implements ViewSession {
   private readonly app: App;
-  private readonly principal: Principal;
   private readonly options: SessionOptions;
   private readonly limits: Required<SessionLimits>;
   private readonly models = new Map<string, ControlModel>();
-  private readonly stores = new ViewStores();
   private readonly evaluator = new Evaluator();
   private readonly support: SupportDecider;
-  private readonly listeners = new Set<(view: ResolvedView) => void>();
+  private readonly listeners = new Set<(surface: ResolvedSurface) => void>();
   private readonly writing = new Set<Promise<void>>();
-  private readonly unsubscribe: () => void;
+  private readonly stops: (() => void)[] = [];
   private readonly services: ModelServices;
+  private readonly stack: NavigationStack;
+  /** Handler failures shown at nodes, until the node's next event or a change of view. */
+  private readonly errors = new Map<string, NodeError>();
+  private readonly questions = new Map<string, Pending>();
   private design: DesignContext;
   private mode: string | null;
-  private stack: StackEntry[] = [];
+  private shown: number;
   private records = new Map<string, NodeRecord>();
-  private tree: ResolvedView;
+  private tree: ResolvedSurface;
   private text = '';
   private revision = 0;
   private dirty = true;
   private scheduled = false;
   private disposed = false;
+  private ended = false;
   private chain: Promise<unknown> = Promise.resolve();
   private pending = 0;
-  private notes: ViewDiagnostic[] = [];
-  private shown: StackEntry | undefined;
+  private asked = 0;
+  private notes: HostDiagnostic[] = [];
+  /** The current surface's diagnostics with the runtime's own messages, for the host only. */
+  private hostDiags: HostDiagnostic[] = [];
 
-  constructor(app: App, options: SessionOptions) {
+  constructor(app: App, options: SessionOptions = {}) {
     this.app = app;
-    this.options = options;
-    this.principal = options.principal;
-    const l = options.limits ?? {};
+    this.options = isObject(options) ? options : {};
+    const l = this.options.limits ?? {};
     this.limits = {
       maxNodes: positiveInt(l.maxNodes, DEFAULT_LIMITS.maxNodes),
       maxInstances: positiveInt(l.maxInstances, DEFAULT_LIMITS.maxInstances),
       maxPending: positiveInt(l.maxPending, DEFAULT_LIMITS.maxPending),
       maxStack: positiveInt(l.maxStack, DEFAULT_LIMITS.maxStack),
       maxDepth: positiveInt(l.maxDepth, DEFAULT_LIMITS.maxDepth),
+      maxWork: positiveInt(l.maxWork, DEFAULT_LIMITS.maxWork),
     };
     for (const [name, model] of Object.entries(coreModels())) this.models.set(name, model);
-    for (const [name, model] of Object.entries(options.models ?? {})) if (isObject(model)) this.models.set(name, model as ControlModel);
-    this.support = new SupportDecider(options.controls);
-    this.mode = typeof options.mode === 'string' && MODE.test(options.mode) ? options.mode : null;
-    this.design = new DesignContext(app.linked, options.registry, this.mode);
+    for (const [name, model] of Object.entries(this.options.models ?? {})) if (isObject(model)) this.models.set(name, model as ControlModel);
+    this.support = new SupportDecider(this.options.controls);
+    this.mode = typeof this.options.mode === 'string' && MODE.test(this.options.mode) ? this.options.mode : null;
+    this.shown = Math.min(MAX_SHOWN, positiveInt(this.options.shown, 1));
+    this.design = new DesignContext(app.linked, this.options.registry, this.mode);
     this.services = { acceptFiles: (files) => this.acceptFiles(files) };
-    this.tree = deepFreeze({ revision: 0, view: null, title: null, canGoBack: false, root: null, design: this.design.resolved, diagnostics: [] });
+    this.stack = new NavigationStack(app, this.limits.maxStack);
+    this.tree = deepFreeze(this.body(0, []));
     const visual = own(own(app.definition, 'surfaces'), 'visual');
-    const start = options.start ?? (isObject(visual) && typeof visual['start'] === 'string' ? { view: visual['start'] } : undefined);
+    const start = this.options.start ?? (isObject(visual) && typeof visual['start'] === 'string' ? { view: visual['start'] } : undefined);
     if (start !== undefined) {
       const checked = this.checkInput(start.view, start.input ?? {});
-      if (checked.ok) this.stack.push({ view: start.view, input: checked.input });
-      else this.note('view.navigate', checked.message);
+      if (checked.ok) this.stack.go(start.view, checked.input);
+      else this.note('view.navigate', checked.message, checked.detail);
     } else {
       this.note('view.missing', 'the app has no visual surface');
     }
     // The runtime tells each part's listeners about that part's changes only, and embedded part views read them.
-    const stops: (() => void)[] = [];
     const watch = (a: App, depth: number): void => {
       try {
-        stops.push(a.subscribe(() => this.invalidate()));
+        this.stops.push(a.subscribe(() => this.invalidate()));
       } catch {
         // An app that cannot be subscribed to is still shown when something else changes.
       }
       if (depth < 16) for (const part of Object.values(a.parts ?? {})) watch(part, depth + 1);
     };
     watch(app, 0);
-    this.unsubscribe = () => {
-      for (const stop of stops) stop();
-    };
+    // Confirmations of work this person's agents do elsewhere are carried in the surface, unless the host asks in its own way.
+    if (typeof this.options.confirm !== 'function') {
+      try {
+        this.stops.push(app.onConfirm((prompt, signal) => this.ask('agent', prompt, null, signal)));
+      } catch {
+        // A session that holds as many listeners as it may is asked through the host instead.
+      }
+    }
+    // The runtime says when the session ends, and why; registered on a session that has ended, it says so at once.
+    try {
+      this.stops.push(app.onEnd((end) => this.end(endReason(end))));
+    } catch {
+      // A session that holds as many listeners as it may still notices its end at its next request or resolve.
+    }
     this.resolveNow();
   }
 
   // Reading
 
-  current(): ResolvedView {
+  current(): ResolvedSurface {
     return this.tree;
   }
 
-  subscribe(listener: (view: ResolvedView) => void): () => void {
-    if (typeof listener !== 'function' || this.disposed) return () => {};
+  subscribe(listener: (surface: ResolvedSurface) => void): () => void {
+    if (typeof listener !== 'function' || this.disposed || this.ended) return () => {};
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
   }
 
-  /** Resolves once the app is idle, every write the presenter made is done and the tree is current. */
+  /** Resolves once the app is idle, every write the presenter made is done and the surface is current. */
+  /**
+   * The current surface's diagnostics as the host sees them: each with `detail`, the runtime's or a
+   * control model's own message, where there is one. It may name values of the app's state, so it is
+   * for the host's logs only; the protocol never sends it and a painter never sees it.
+   */
+  hostDiagnostics(): HostDiagnostic[] {
+    return this.hostDiags.map((d) => ({ ...d }));
+  }
+
   async settled(): Promise<void> {
-    for (let i = 0; i < 64 && !this.disposed; i++) {
+    for (let i = 0; i < 64 && !this.disposed && !this.ended; i++) {
       await this.app.settled();
       await this.chain;
       if (this.writing.size > 0) {
@@ -156,7 +227,7 @@ export class LocalSession implements ViewSession {
   // Requests
 
   event(key: string, name: string, payload?: unknown): Promise<SessionResult> {
-    return this.serialize(async () => {
+    return this.serialize(true, async () => {
       const rec = this.find(key);
       if ('error' in rec) return rec.error;
       if (typeof name !== 'string' || name.length > MAX_NAME || !rec.events.has(name)) return refuse(`${rec.control ?? 'this node'} has no such event`);
@@ -165,10 +236,12 @@ export class LocalSession implements ViewSession {
   }
 
   input(key: string, prop: string, value: unknown): Promise<SessionResult> {
-    return this.serialize(async () => {
+    return this.serialize(true, async () => {
       const rec = this.find(key);
       if ('error' in rec) return rec.error;
       if (typeof prop !== 'string' || prop.length > MAX_NAME || !Object.hasOwn(rec.writable, prop)) return refuse('that prop cannot be written');
+      // A prop only the control's own events change (a table's selection) is changed by raising that event.
+      if (Array.isArray(rec.model?.eventOnly) && rec.model.eventOnly.includes(prop)) return refuse('that prop changes only through the control\'s events');
       const field = own(own(rec.match?.contract.interface, 'props'), prop);
       if (!isObject(field) || rec.typeCtx === undefined) return refuse('that prop cannot be written');
       const problem = typeProblem(rec.typeCtx, field['type'] as never, value);
@@ -182,6 +255,8 @@ export class LocalSession implements ViewSession {
         message = 'the value could not be checked';
       }
       if (message !== undefined) return refuse(typeof message === 'string' ? message.slice(0, 512) : 'the value is not acceptable', 'action.invalidInput');
+      // The node's next write clears the failure shown at it, as its next event does.
+      if (this.errors.delete(rec.key)) this.dirty = true;
       const mapping = own(rec.model?.inputs, prop);
       const mapped = typeof mapping === 'function' ? (mapping as (value: Json, node: EventNode) => { event: string; payload: Record<string, Json> } | undefined)(v, node) : undefined;
       if (mapped !== undefined && rec.events.has(mapped.event)) return this.runEvent(rec, mapped.event, mapped.payload);
@@ -192,52 +267,182 @@ export class LocalSession implements ViewSession {
   }
 
   back(): Promise<SessionResult> {
-    return this.serialize(async () => {
-      if (this.stack.length <= 1) return refuse('there is no view to go back to');
-      this.stack.pop();
-      this.notes = [];
+    return this.serialize(true, async () => {
+      if (!this.stack.back()) return refuse('there is no view to go back to');
+      this.viewChanged();
       this.resolveNow();
       return { ok: true };
     });
   }
 
-  setMode(mode: string | null): Promise<SessionResult> {
-    return this.serialize(async () => {
-      if (mode !== null && (typeof mode !== 'string' || mode.length > 64 || !MODE.test(mode))) return refuse('a mode is a name such as dark, or null', 'action.invalidInput');
-      this.mode = mode;
-      this.design = new DesignContext(this.app.linked, this.options.registry, mode);
+  chooseSection(view: string): Promise<SessionResult> {
+    return this.serialize(true, async () => {
+      if (typeof view !== 'string' || view.length > MAX_NAME) return refuse('a section is named by its view');
+      // `when` decides what is offered: only an offered section can be chosen.
+      if (!(this.sections() ?? []).some((s) => s.view === view)) return refuse('that is not a section the app offers now');
+      const checked = this.checkInput(view, {});
+      if (!checked.ok) return refuse(checked.message, 'action.invalidInput');
+      this.stack.choose(view, checked.input);
+      this.viewChanged();
       this.resolveNow();
       return { ok: true };
     });
+  }
+
+  /**
+   * Answers a pending question. It does not wait behind other requests: the
+   * event that asked is itself waiting for this answer.
+   */
+  async answer(question: string, yes: boolean): Promise<SessionResult> {
+    const closed = this.over();
+    if (closed !== undefined) return closed;
+    if (typeof question !== 'string' || question.length > MAX_NAME) return refuse('a question is named by its id');
+    if (typeof yes !== 'boolean') return refuse('an answer is yes or no', 'action.invalidInput');
+    const p = this.questions.get(question);
+    if (p === undefined) return refuse('no such question is waiting for an answer');
+    this.questions.delete(question);
+    p.resolve(yes);
+    this.dirty = true;
+    this.resolveNow();
+    return { ok: true };
+  }
+
+  /** Takes effect at once, also while a request waits for an answer: it changes only how the surface is presented. */
+  async setShown(count: number): Promise<SessionResult> {
+    const closed = this.over();
+    if (closed !== undefined) return closed;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > MAX_SHOWN) return refuse(`a painter shows from 1 to ${MAX_SHOWN} views`, 'action.invalidInput');
+    this.shown = count;
+    this.resolveNow();
+    return { ok: true };
+  }
+
+  /** Takes effect at once, also while a request waits for an answer: it changes only how the surface is presented. */
+  async setMode(mode: string | null): Promise<SessionResult> {
+    const closed = this.over();
+    if (closed !== undefined) return closed;
+    if (mode !== null && (typeof mode !== 'string' || mode.length > 64 || !MODE.test(mode))) return refuse('a mode is a name such as dark, or null', 'action.invalidInput');
+    this.mode = mode;
+    this.design = new DesignContext(this.app.linked, this.options.registry, mode);
+    this.resolveNow();
+    return { ok: true };
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    try {
-      this.unsubscribe();
-    } catch {
-      // Nothing more to stop.
-    }
+    this.release();
     this.listeners.clear();
-    this.stores.clear();
     this.records.clear();
+    this.stack.clear();
   }
 
   // Internals
 
-  private serialize(fn: () => Promise<SessionResult>): Promise<SessionResult> {
-    if (this.disposed) return Promise.resolve(refuse('the session is closed', 'action.failed'));
+  /** The refusal of a request made once the session is over, or undefined while it goes on. */
+  private over(): SessionResult | undefined {
+    if (this.disposed) return CLOSED;
+    if (this.ended || this.runtimeEnded()) {
+      this.end();
+      return ENDED;
+    }
+    return undefined;
+  }
+
+  /** Stops listening to the app and declines every question still waiting. */
+  private release(): void {
+    for (const stop of this.stops.splice(0)) {
+      try {
+        stop();
+      } catch {
+        // Nothing more to stop.
+      }
+    }
+    for (const p of this.questions.values()) p.resolve(false);
+    this.questions.clear();
+  }
+
+  /**
+   * Whether the runtime's session has ended. Reading it notices access that
+   * ran out, which the runtime then reports to the end listener.
+   */
+  private runtimeEnded(): boolean {
+    try {
+      return this.app.ended !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * The runtime ended the session: the presenter session ends too, publishes
+   * one last surface that says why, tells its listeners once, and refuses
+   * everything after. Without a reason (the end listener could not be
+   * registered), the runtime is asked for it, which it tells at once.
+   */
+  private end(reason?: ViewEndReason): void {
+    if (this.ended || this.disposed) return;
+    let why = reason;
+    if (why === undefined) {
+      try {
+        this.app.onEnd((end) => {
+          why = endReason(end);
+        });
+      } catch {
+        // No reason to be had: the app is taken to have stopped.
+      }
+    }
+    this.ended = true;
+    this.release();
+    this.records.clear();
+    this.stack.clear();
+    this.errors.clear();
+    this.notes = [{ code: 'view.ended', message: 'the session has ended' }];
+    this.revision++;
+    this.tree = deepFreeze({ ...this.body(this.revision, []), ended: true, end: { reason: why ?? 'stopped' } });
+    const listeners = [...this.listeners];
+    this.listeners.clear();
+    for (const l of listeners) {
+      try {
+        l(this.tree);
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+  }
+
+  /**
+   * Runs a request after the ones before it. A request that would act on
+   * the view (`acts`) is refused while a question of this session's own
+   * event waits for an answer, so nothing changes behind it.
+   */
+  private serialize(acts: boolean, fn: () => Promise<SessionResult>): Promise<SessionResult> {
+    if (this.disposed) return Promise.resolve(CLOSED);
+    if (this.ended) return Promise.resolve(ENDED);
     if (this.pending >= this.limits.maxPending) return Promise.resolve(refuse('too many requests are waiting'));
+    if (acts && this.waitingOnEvent()) return Promise.resolve(WAITING);
     this.pending++;
     const p = this.chain
-      .then(() => (this.disposed ? refuse('the session is closed', 'action.failed') : fn()))
+      .then(async (): Promise<SessionResult> => {
+        if (this.disposed) return CLOSED;
+        if (this.ended || this.runtimeEnded()) {
+          this.end();
+          return ENDED;
+        }
+        if (acts && this.waitingOnEvent()) return WAITING;
+        return fn();
+      })
       .catch((e: unknown): SessionResult => ({ ok: false, error: errorOf(e) }))
       .finally(() => {
         this.pending--;
       });
     this.chain = p;
     return p;
+  }
+
+  private waitingOnEvent(): boolean {
+    for (const p of this.questions.values()) if (p.question.kind === 'event') return true;
+    return false;
   }
 
   private find(key: unknown): NodeRecord | { error: SessionResult } {
@@ -247,6 +452,7 @@ export class LocalSession implements ViewSession {
     if (rec === undefined) return { error: refuse('there is no node with that key in the current view') };
     if (rec.hidden) return { error: refuse('the node is hidden') };
     if (rec.disabled) return { error: refuse('the node is disabled') };
+    if (rec.inert) return { error: refuse('a dialog is open; the rest of the view is unavailable') };
     return rec;
   }
 
@@ -264,6 +470,68 @@ export class LocalSession implements ViewSession {
     }
   }
 
+  /**
+   * Puts a confirmation the runtime asked for into the surface and waits
+   * for the person's answer. Beyond `MAX_QUESTIONS` waiting at once, and
+   * once the session is over, the answer is no. `signal` fires when the
+   * runtime stops waiting for the answer: the question then leaves the
+   * surface at once. A question asked without one is declined unasked, since
+   * nothing would say when to withdraw it.
+   */
+  private ask(kind: Question['kind'], prompt: ConfirmPrompt, key: string | null, signal: unknown): Promise<boolean> {
+    if (!(signal instanceof AbortSignal) || signal.aborted) return Promise.resolve(false);
+    if (this.disposed || this.ended || this.questions.size >= MAX_QUESTIONS || !isObject(prompt)) return Promise.resolve(false);
+    // Agents' questions take at most all slots but one, so a question about the person's own event always has a place.
+    if (kind === 'agent' && [...this.questions.values()].filter((p) => p.question.kind === 'agent').length >= MAX_QUESTIONS - 1) return Promise.resolve(false);
+    // The person sees the input of what they confirm. An input that cannot be carried, even with long texts cut, is declined unasked.
+    const carried = cutToFit(prompt.input, MAX_QUESTION_INPUT);
+    if (carried === undefined) return Promise.resolve(false);
+    this.asked++;
+    const id = `q${this.asked}`;
+    const message = isObject(prompt.message) && typeof prompt.message.text === 'string' ? { text: prompt.message.text.slice(0, MAX_QUESTION_TEXT), by: prompt.message.by === 'app' ? ('app' as const) : ('host' as const) } : null;
+    const who = isObject(prompt.principal) ? prompt.principal : undefined;
+    const question: Question = {
+      id,
+      kind,
+      key,
+      action: String(prompt.action ?? '').slice(0, MAX_NAME),
+      part: Array.isArray(prompt.part) ? prompt.part.map((p) => String(p).slice(0, MAX_NAME)) : [],
+      description: String(prompt.description ?? '').slice(0, MAX_QUESTION_TEXT),
+      message,
+      input: carried.value,
+      cut: carried.cut,
+      agent: kind === 'agent' && who !== undefined ? { id: String(who.id).slice(0, MAX_NAME), name: typeof who.name === 'string' ? who.name.slice(0, MAX_NAME) : null } : null,
+    };
+    return new Promise<boolean>((done) => {
+      const withdraw = (): void => this.withdraw(id);
+      signal.addEventListener('abort', withdraw, { once: true });
+      const resolve = (yes: boolean): void => {
+        signal.removeEventListener('abort', withdraw);
+        done(yes);
+      };
+      this.questions.set(id, { question, resolve });
+      this.dirty = true;
+      this.resolveNow();
+    });
+  }
+
+  /**
+   * The runtime stopped waiting for a question (its time ran out, the work
+   * ended, a session ended, the app stopped): it leaves the surface at once,
+   * its slot is free, and an answer that comes later is refused. The surface
+   * is resolved again just after, outside the runtime's own call.
+   */
+  private withdraw(id: string): void {
+    const p = this.questions.get(id);
+    if (p === undefined) return;
+    this.questions.delete(id);
+    p.resolve(false);
+    this.dirty = true;
+    queueMicrotask(() => {
+      if (this.dirty) this.resolveNow();
+    });
+  }
+
   private async runEvent(rec: NodeRecord, name: string, payload: unknown): Promise<SessionResult> {
     if (rec.match === undefined || rec.typeCtx === undefined) return refuse('this node has no events');
     const declared = own(own(rec.match.contract.interface, 'events'), name);
@@ -273,6 +541,8 @@ export class LocalSession implements ViewSession {
     const supplied = new Set(Object.keys(contractFields).filter((k) => !Object.hasOwn(request, k)));
     const checked = checkFields(rec.typeCtx, request, payload, supplied);
     if (!checked.ok) return refuse(checked.message, 'action.invalidInput');
+    // The node's next event clears the failure shown at it.
+    if (this.errors.delete(rec.key)) this.dirty = true;
     const navigations: { view: string; input: Json }[] = [];
     // The control writes its local values before the handler runs, so a change the handler accepts shows at once.
     // When the event is refused or fails, those writes are undone, so the view goes back to what the app's state says.
@@ -300,37 +570,42 @@ export class LocalSession implements ViewSession {
       }
       event = final.value;
     }
-    const handler = rec.handlers.get(name);
-    if (handler !== undefined && outcome.handler !== false) {
-      const requested: { target: string; input: unknown }[] = [];
+    const handler = outcome.handler === false ? undefined : rec.handlers.get(name);
+    const steps: { target: string; input: unknown }[] = [];
+    if (handler !== undefined) {
+      const hostConfirm = this.options.confirm;
+      const confirm = typeof hostConfirm === 'function' ? hostConfirm : (prompt: ConfirmPrompt, signal: AbortSignal): Promise<boolean> => this.ask('event', prompt, rec.key, signal);
       let r: Awaited<ReturnType<App['dispatch']>>;
       try {
-        r = await rec.app.dispatch(handler, {
-          principal: this.principal,
-          surface: 'visual',
-          locals: rec.locals,
-          view: rec.view,
-          event,
-          navigate: (target, input) => {
-            requested.push({ target, input });
-          },
-          ...(typeof this.options.confirm === 'function' ? { confirm: this.options.confirm } : {}),
-        });
+        r = await rec.app.dispatch(handler, { ...bindingContext(rec.holder, rec.locals), event, confirm });
       } catch (e) {
-        r = { ok: false, error: { code: 'action.failed', message: messageOf(e) }, record: '' };
+        r = { ok: false, error: { code: 'action.failed', message: messageOf(e), by: 'host' }, record: '' };
       }
       if (!r.ok) {
+        // The failure is shown at the node that raised the event, until its next event or a change of view.
+        this.errors.set(rec.key, nodeError(r.error));
         this.undo(journal);
         this.resolveNow();
         return { ok: false, error: errorOf(r.error) };
       }
-      if (requested.length > 0 && rec.part.length > 0) {
-        this.note('view.navigate', `a handler of the part ${rec.part.join('.')} asked to navigate; an embedded view cannot change the app's view`);
+      if (r.viewState !== undefined) rec.holder.state = r.viewState;
+      this.dirty = true;
+      const requested = Array.isArray(r.navigations) ? r.navigations : [];
+      // The runtime lists the navigate steps of an embedded part view's handler, which it ignored, apart.
+      const ignored = Array.isArray(r.ignoredNavigations) ? r.ignoredNavigations : [];
+      if (rec.part.length > 0) {
+        if (requested.length > 0 || ignored.length > 0) this.note('view.navigate', `a handler of the part ${rec.part.join('.')} asked to navigate; an embedded view cannot change the app's view`);
       } else {
-        for (const n of requested) this.navigate(n.target, n.input);
+        steps.push(...requested);
       }
     }
-    for (const n of navigations) this.navigate(n.view, n.input);
+    if (steps.length > 0 || navigations.length > 0) {
+      // Navigating from a view below the top first closes the views above it. A handler that does not
+      // navigate, and a control's own behaviour (a table's sort, a tab), close nothing.
+      if (this.stack.closeAbove(rec.entry)) this.viewChanged();
+      if (steps.length > 0) this.applyNavigations(steps);
+      if (navigations.length > 0) this.applyNavigations(navigations.map((n) => ({ target: n.view, input: n.input })));
+    }
     this.resolveNow();
     return { ok: true };
   }
@@ -353,19 +628,26 @@ export class LocalSession implements ViewSession {
       if (pointer === undefined) return refuse('that prop cannot be written');
       let r: Awaited<ReturnType<App['write']>>;
       try {
-        r = await rec.app.write(pointer, value, { principal: this.principal, surface: 'visual' });
+        r = await rec.app.write(pointer, value, bindingContext(rec.holder, rec.locals));
       } catch (e) {
-        return { ok: false, error: { code: 'action.failed', message: messageOf(e) } };
+        r = { ok: false, error: { code: 'action.failed', message: messageOf(e), by: 'host' } } as Awaited<ReturnType<App['write']>>;
       }
       this.dirty = true;
-      return r.ok ? { ok: true } : { ok: false, error: errorOf(r.error) };
+      if (!r.ok) {
+        // A write the runtime refused is shown at the node until its next event or write.
+        this.errors.set(rec.key, nodeError(r.error));
+        return { ok: false, error: errorOf(r.error) };
+      }
+      if (r.viewState !== undefined) rec.holder.state = r.viewState;
+      return { ok: true };
     }
     if (mode === 'local') {
-      if (this.disposed) return refuse('the session is closed', 'action.failed');
-      let m = this.stores.local.get(rec.key);
+      if (this.disposed) return CLOSED;
+      const stores = rec.entry.stores;
+      let m = stores.local.get(rec.key);
       if (m === undefined) {
         m = new Map();
-        this.stores.local.set(rec.key, m);
+        stores.local.set(rec.key, m);
       }
       if (journal !== undefined) {
         let before = journal.get(rec.key);
@@ -383,15 +665,18 @@ export class LocalSession implements ViewSession {
   }
 
   /**
-   * Puts back the local values an event wrote. Only local view state is
-   * undone: a bound prop was written through the app, so its value already is
-   * the app's state. Nothing is written to the app, so undoing cannot start
-   * another round of writes.
+   * Puts back the local values an event wrote. Only values the presenter
+   * keeps are undone: a bound prop was written through the app, so its value
+   * already is the app's state. Nothing is written to the app, so undoing
+   * cannot start another round of writes.
    */
   private undo(journal: Journal): void {
     if (journal.size === 0 || this.disposed) return;
     for (const [key, props] of journal) {
-      let m = this.stores.local.get(key);
+      const rec = this.records.get(key);
+      if (rec === undefined) continue;
+      const stores = rec.entry.stores;
+      let m = stores.local.get(key);
       for (const [prop, before] of props) {
         if (before === undefined) {
           m?.delete(prop);
@@ -399,7 +684,7 @@ export class LocalSession implements ViewSession {
         }
         if (m === undefined) {
           m = new Map();
-          this.stores.local.set(key, m);
+          stores.local.set(key, m);
         }
         m.set(prop, before);
       }
@@ -407,44 +692,69 @@ export class LocalSession implements ViewSession {
     this.dirty = true;
   }
 
-  private checkInput(view: string, input: unknown): { ok: true; input: Record<string, Json> } | { ok: false; message: string } {
+  /**
+   * Checks a view's input against its field map. A failure's `message` names the view only when it is one
+   * of the app's views; `detail`, which may name values, goes to the host only.
+   */
+  private checkInput(view: string, input: unknown): { ok: true; input: Record<string, Json> } | { ok: false; message: string; detail: string } {
     const v = own(own(own(own(this.app.definition, 'surfaces'), 'visual'), 'views'), view);
-    if (typeof view !== 'string' || !isObject(v)) return { ok: false, message: `the app has no view ${String(view).slice(0, 64)}` };
+    if (typeof view !== 'string' || !isObject(v)) return { ok: false, message: 'the app has no such view', detail: `view: ${String(view).slice(0, 64)}` };
     const fields = isObject(v['input']) ? v['input'] : {};
     const given = input === undefined || input === null ? {} : input;
-    if (!isObject(given)) return { ok: false, message: `the input of ${view} must be an object` };
+    if (!isObject(given)) return { ok: false, message: `the input of ${view} must be an object`, detail: `the input of ${view} must be an object` };
     const extra = new Set(Object.keys(given).filter((k) => !Object.hasOwn(fields, k)));
-    if (extra.size > 0) this.note('view.navigate', `${view} takes no input named ${[...extra].join(', ').slice(0, 128)}; it is dropped`);
+    if (extra.size > 0) this.note('view.navigate', `${view} was given input it does not take; it is dropped`, `fields: ${[...extra].join(', ').slice(0, 128)}`);
     const checked = checkFields(this.app.linked, fields as Record<string, never>, given, extra);
-    if (!checked.ok) return { ok: false, message: `${view} cannot open: ${checked.message}` };
+    if (!checked.ok) return { ok: false, message: `${view} cannot open: its input does not fit`, detail: `${view} cannot open: ${checked.message}` };
     return { ok: true, input: { ...inputDefaults(fields), ...checked.value } };
   }
 
-  private navigate(target: string, input: unknown): void {
-    if (target === 'back') {
-      if (this.stack.length > 1) this.stack.pop();
-      this.notes = [];
-      return;
-    }
+  /**
+   * The navigation one handler asked for, in order. A named view returns to
+   * the visit on the stack with that view and equal input, or is pushed;
+   * `back` closes the current view; `back` and then a named view replaces
+   * the current one, also when it is the only one.
+   */
+  private applyNavigations(list: readonly { target: string; input: unknown }[]): void {
     const kept = this.notes;
     this.notes = [];
-    const checked = this.checkInput(target, input);
-    if (!checked.ok) {
-      this.notes = kept;
-      this.note('view.navigate', checked.message);
-      return;
+    let backAtBottom = false;
+    let changed = false;
+    for (const n of list) {
+      if (!isObject(n) || typeof n.target !== 'string') continue;
+      if (n.target === 'back') {
+        if (this.stack.back()) changed = true;
+        else backAtBottom = true;
+        continue;
+      }
+      const checked = this.checkInput(n.target, n.input);
+      if (!checked.ok) {
+        this.note('view.navigate', checked.message, checked.detail);
+        continue;
+      }
+      if (backAtBottom) this.stack.replaceBottom(n.target, checked.input);
+      else this.stack.go(n.target, checked.input);
+      backAtBottom = false;
+      changed = true;
     }
-    this.stack.push({ view: target, input: checked.input });
-    if (this.stack.length > this.limits.maxStack) this.stack.splice(0, this.stack.length - this.limits.maxStack);
+    if (changed) this.viewChanged(this.notes);
+    else this.notes = [...kept, ...this.notes].slice(-MAX_NOTES);
   }
 
-  private note(code: string, message: string): void {
-    this.notes.push({ code, message });
+  /** The stack changed: failures shown at nodes and notes about the previous view go. */
+  private viewChanged(keep: HostDiagnostic[] = []): void {
+    this.errors.clear();
+    this.notes = keep;
+    this.dirty = true;
+  }
+
+  private note(code: string, message: string, detail?: string): void {
+    this.notes.push(detail === undefined ? { code, message } : { code, message, detail: detail.slice(0, 2048) });
     if (this.notes.length > MAX_NOTES) this.notes.splice(0, this.notes.length - MAX_NOTES);
   }
 
   private invalidate(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.ended) return;
     this.dirty = true;
     if (this.scheduled) return;
     this.scheduled = true;
@@ -459,50 +769,108 @@ export class LocalSession implements ViewSession {
     }
   }
 
-  private resolveNow(): void {
-    if (this.disposed) return;
-    this.dirty = false;
-    const top = this.stack[this.stack.length - 1];
-    // A view opened again is a new instance: nothing kept for the previous one carries over.
-    if (top !== this.shown) {
-      this.stores.clear();
-      this.shown = top;
+  /** The offered main sections, or `null` when the app declares no navigation. */
+  private sections(): Section[] | null {
+    const nav = own(own(own(this.app.definition, 'surfaces'), 'visual'), 'navigation');
+    if (!Array.isArray(nav)) return null;
+    const views = own(own(own(this.app.definition, 'surfaces'), 'visual'), 'views');
+    const bottom = this.stack.bottom()?.view;
+    const scope = { surface: 'visual' as const };
+    const out: Section[] = [];
+    for (const item of nav.slice(0, MAX_SECTIONS)) {
+      if (!isObject(item) || typeof item['view'] !== 'string' || !isObject(own(views, item['view']))) continue;
+      const view = item['view'];
+      // A when that cannot be evaluated counts as not true; a label that cannot be evaluated is the view's name.
+      if (Object.hasOwn(item, 'when')) {
+        const w = this.evaluator.expression(this.app, item, 'when', scope);
+        if (!w.ok || w.value !== true) continue;
+      }
+      const l = Object.hasOwn(item, 'label') ? this.evaluator.value(this.app, item, 'label', scope) : undefined;
+      const label = l?.ok === true && (typeof l.value === 'string' || typeof l.value === 'number' || typeof l.value === 'boolean') ? String(l.value) : view;
+      out.push({ view, label: label.slice(0, 256), icon: typeof item['icon'] === 'string' ? item['icon'].slice(0, 64) : null, current: view === bottom });
     }
-    let out: ReturnType<typeof resolveView> | undefined;
-    if (top !== undefined) {
+    return out;
+  }
+
+  private currency(): string | null {
+    const r = this.evaluator.value(this.app, { c: '=env.currency' }, 'c', { surface: 'visual' });
+    return r.ok && typeof r.value === 'string' ? r.value : null;
+  }
+
+  private body(revision: number, views: ShownView[], diagnostics: HostDiagnostic[] = []): ResolvedSurface {
+    const all = [...this.design.diagnostics, ...this.notes, ...diagnostics].slice(0, 250);
+    this.hostDiags = all;
+    return {
+      revision,
+      ended: false,
+      end: null,
+      sections: null,
+      views,
+      depth: this.stack?.depth ?? 0,
+      canGoBack: (this.stack?.depth ?? 0) > 1,
+      shown: this.shown,
+      questions: [...this.questions.values()].map((p) => p.question),
+      design: this.design.resolved,
+      // What reaches a painter: the presenter's own words, never the runtime's message or a value it names.
+      diagnostics: all.map(publicDiagnostic),
+    };
+  }
+
+  private resolveNow(): void {
+    if (this.disposed || this.ended) return;
+    if (this.runtimeEnded()) {
+      this.end();
+      return;
+    }
+    this.dirty = false;
+    const entries = this.stack.entries;
+    const shownEntries = entries.slice(Math.max(0, entries.length - this.shown));
+    const budget = { nodes: 0, work: 0 };
+    // Every expression and binding the resolve evaluates is charged to the same budget as the elements it looks at.
+    this.evaluator.meter = budget;
+    const currency = this.currency();
+    const records = new Map<string, NodeRecord>();
+    const views: ShownView[] = [];
+    const diagnostics: HostDiagnostic[] = [];
+    const writes: OutputWrite[] = [];
+    // The top view is resolved first, so it is the last to be cut short when the shown views hold more than maxNodes.
+    const resolved: ShownView[] = [];
+    [...shownEntries].reverse().forEach((entry: StackEntry) => {
       try {
-        out = resolveView({
+        const out = resolveView({
           app: this.app,
-          principal: this.principal,
-          view: top.view,
-          input: top.input,
+          entry,
+          position: entries.indexOf(entry),
           design: this.design,
           models: this.models,
-          stores: this.stores,
           support: this.support,
           limits: this.limits,
           evaluator: this.evaluator,
+          budget,
+          currency,
+          errors: this.errors,
         });
+        for (const [k, r] of out.records) records.set(k, r);
+        entry.stores.prune(new Set(out.records.keys()), out.used);
+        for (const k of [...entry.parts.keys()]) if (!out.partKeys.has(k)) entry.parts.delete(k);
+        resolved.push(out.view);
+        diagnostics.push(...out.diagnostics);
+        writes.push(...out.writes);
       } catch (e) {
-        this.note('view.failed', `the view could not be resolved: ${messageOf(e).slice(0, 256)}`);
-        out = undefined;
+        this.note('view.failed', 'the view could not be resolved', messageOf(e));
+        resolved.push({ visit: entry.visit, position: entries.indexOf(entry), view: entry.view, title: null, root: null, modal: null });
       }
-    }
-    this.records = out?.records ?? new Map();
-    this.stores.prune(new Set(this.records.keys()), out?.used ?? new Map());
-    const body = {
-      view: top?.view ?? null,
-      title: out?.title ?? null,
-      canGoBack: this.stack.length > 1,
-      root: out?.root ?? null,
-      design: this.design.resolved,
-      diagnostics: [...this.design.diagnostics, ...this.notes, ...(out?.diagnostics ?? [])].slice(0, 250),
-    };
+    });
+    this.evaluator.meter = null;
+    views.push(...resolved.reverse());
+    this.records = records;
+    for (const k of [...this.errors.keys()]) if (!records.has(k)) this.errors.delete(k);
+    const body = { ...this.body(0, views, diagnostics), sections: this.sections() };
     const text = JSON.stringify(body);
     if (text !== this.text) {
       this.text = text;
       this.revision++;
-      this.tree = deepFreeze({ revision: this.revision, ...body });
+      this.tree = deepFreeze({ ...body, revision: this.revision });
       for (const l of [...this.listeners]) {
         try {
           l(this.tree);
@@ -511,27 +879,35 @@ export class LocalSession implements ViewSession {
         }
       }
     }
-    for (const w of out?.writes ?? []) this.writeOutput(w);
+    for (const w of writes) this.writeOutput(w);
   }
 
+  /** Writes an output through its binding after the requests before it, so it never races a handler for the view state. */
   private writeOutput(w: OutputWrite): void {
-    const p: Promise<void> = w.app
-      .write(w.pointer, w.value, { principal: this.principal, surface: 'visual' })
-      .then((r) => {
+    const p: Promise<void> = this.chain
+      .then(async () => {
+        if (this.disposed || this.ended) return;
+        const r = await w.app.write(w.pointer, w.value, bindingContext(w.holder, w.locals));
         if (!r.ok) {
-          this.note('view.output', `an output could not be written (${r.error.code}): ${r.error.message.slice(0, 256)}`);
-          this.invalidate();
+          this.note('view.output', 'an output could not be written', errorText(r));
+        } else if (r.viewState !== undefined) {
+          w.holder.state = r.viewState;
         }
+        this.invalidate();
       })
       .catch(() => {})
       .finally(() => {
         this.writing.delete(p);
       });
+    this.chain = p;
     this.writing.add(p);
   }
 }
 
-/** Opens the visual surface of a running app for one person. The host opens and closes the surface itself. */
-export function createSession(app: App, options: SessionOptions): LocalSession {
+/**
+ * Opens the visual surface of a running app for the person whose session
+ * `app` is. The host opens and closes the surface itself.
+ */
+export function createSession(app: App, options: SessionOptions = {}): LocalSession {
   return new LocalSession(app, options);
 }

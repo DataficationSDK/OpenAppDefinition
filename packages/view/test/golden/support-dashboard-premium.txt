@@ -15,7 +15,7 @@ design org.openappdefinition.design.default 0.2.0
       - listbox (choice) "Status" value "Not solved yet" options "Not solved yet", "New", "Open", "Waiting on customer", "Solved", "Closed", "Any status" [on change]
       - form (form) "Search tickets" valid submit "Search" [on submit]
         - textbox (textInput) "Words in the subject" value null [bound value]
-    - table (table) "Support tickets" 60 row(s) page 1 of 57 sorted by "updatedAt" desc [on sort, page, select]
+    - grid (table) "Support tickets" 60 row(s) page 1 of 57 sorted by "updatedAt" desc [on sort, page, select]
       columns: "Subject" | "Priority" | "Status" | "Requester" | "Assignee" | "Last activity"
       row: "Need to change account owner" | (note (badge) "Normal") | "open" | "Chloe Martin" | "Jordan" | "2026-11-12T11:57:00Z"
       row: "Accessibility issue with date picker" | (note (badge) "Normal") | "open" | "Gus Lindqvist" | null | "2026-11-12T10:50:00Z"

@@ -23,7 +23,11 @@ export interface ModelNode {
 
 /** One child of a node, before it is resolved. */
 export interface PanelInfo {
-  /** The child's accessible name, when it has one. */
+  /**
+   * The child's caption as a tab: its accessible label (the value of its
+   * control's label prop), otherwise an embedded part view's title, and
+   * otherwise `Tab` followed by its position counted from 1.
+   */
   readonly label: string | null;
 }
 
@@ -35,7 +39,12 @@ export interface PrepareContext {
   readonly views: readonly string[];
   /** Names of the slot templates the node defines. */
   readonly slots: readonly string[];
-  diagnose(code: string, message: string): void;
+  /** Events of the node that have an author's handler. */
+  readonly handled: readonly string[];
+  /** `env.currency` of the session, the currency a `currency` format uses when the props name none. */
+  readonly currency: string | null;
+  /** Reports a diagnostic in words that name no value; `detail` may name values and goes to the host only. */
+  diagnose(code: string, message: string, detail?: string): void;
 }
 
 /** One slot instance a model asks for. */
@@ -53,11 +62,19 @@ export interface Prepared {
   /** Data for the painter. */
   display?: Json;
   slots?: SlotRequest[];
-  /** Positions of the children to resolve. Default: all of them. */
+  /**
+   * Positions of the children shown. Default: all of them. The others are still resolved, so what is held
+   * for them is kept and their inputs count toward the enclosing form, but they are left out of the tree,
+   * take no events and load nothing.
+   */
   panels?: number[];
   /** Kept with the node for its events; never sent to a painter. */
   data?: unknown;
   degraded?: string[];
+  /** One of the contract's `alternateRoles` that the props make the correct role. */
+  role?: string;
+  /** Declared events the control does not offer in its current state. */
+  unavailable?: string[];
 }
 
 /** An input inside a form, as the form's model sees it. */
@@ -124,6 +141,11 @@ export interface ControlModel {
   events?: Record<string, EventSpec>;
   /** Props whose change by a person is reported as an event. `undefined` means a plain write. */
   inputs?: Record<string, (value: Json, node: ModelNode) => { event: string; payload: Record<string, Json> } | undefined>;
+  /**
+   * Bindable props only the control's own events change (a table's `selected`, which picking a row
+   * changes): a painter cannot write them through `input`, and they are not listed in the node's `writable`.
+   */
+  eventOnly?: readonly string[];
   /** Refuses a value a painter sent for a prop, with a message, beyond its type. */
   check?(node: EventNode, prop: string, value: Json, services: ModelServices): string | undefined;
   /** Problems with the current value. A model with `problems` makes its control a form input. */

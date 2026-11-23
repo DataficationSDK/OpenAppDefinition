@@ -41,7 +41,8 @@ test('a named design system: its tokens win, invalid ones are dropped, tokens it
   assert.ok(!JSON.stringify(t).includes('evil.example'));
   const diags = t.diagnostics.filter((x) => x.code === 'view.design').map((x) => x.message);
   assert.ok(diags.some((m) => m.includes('broken')));
-  assert.ok(diags.some((m) => m.includes('surfaceRaised') && m.includes('default')));
+  assert.ok(diags.some((m) => m.includes('default design system')));
+  assert.ok(session.hostDiagnostics().some((x) => x.code === 'view.design' && x.detail === 'token: surfaceRaised'), 'the host sees which token');
 });
 
 test('variants come from the named design system, or from the default one when it has none, and set only declared props', async () => {

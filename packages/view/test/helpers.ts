@@ -7,7 +7,7 @@ import type { Definition } from '@openappdefinition/core';
 import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
 import type { App, ApprovalRequest, Approver, CapabilityProvider, Decision, HostConfig, Principal, ProviderInstance } from '@openappdefinition/runtime';
 import { createSession } from '../src/index.ts';
-import type { LocalSession, ResolvedView, SessionOptions, ViewNode, ViewTransport } from '../src/index.ts';
+import type { LocalSession, ResolvedSurface, SessionOptions, ShownView, ViewNode, ViewTransport } from '../src/index.ts';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = resolve(here, '../../..');
@@ -51,6 +51,7 @@ export function viewDef(body: unknown, rest: Record<string, unknown> = {}, views
 }
 
 export const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice', roles: [], onBehalfOf: null };
+export const bob: Principal = { id: 'bob', kind: 'person', name: 'Bob', roles: [], onBehalfOf: null };
 
 export type Handler = (input: Record<string, unknown>) => unknown;
 
@@ -100,8 +101,8 @@ export function makeHost(config: Partial<HostConfig> = {}): TestHost {
   return { host, clock };
 }
 
-export async function loadOk(host: Host, definition: unknown, principal: Principal = alice): Promise<App> {
-  const r = await host.load(definition, { principal });
+export async function loadOk(host: Host, definition: unknown, principal: Principal = alice, instance?: string): Promise<App> {
+  const r = await host.load(definition, { principal, ...(instance === undefined ? {} : { instance }) });
   if (!r.ok) throw new Error(`load failed: ${r.error.message}\n${JSON.stringify(r.diagnostics, null, 1)}`);
   await r.app.settled();
   return r.app;
@@ -129,33 +130,49 @@ export async function open(definition: unknown, options: Partial<SessionOptions>
   const app = await loadOk(host, definition);
   await app.open('visual');
   await app.settled();
-  const session = createSession(app, { principal: alice, ...options });
+  const session = createSession(app, options);
   await session.settled();
   return { app, host, clock, session };
 }
 
-/** Every node of a tree, depth first, slots before children. */
-export function nodes(view: ResolvedView | ViewNode | null): ViewNode[] {
+/** The view at the top of the navigation stack, as shown. */
+export function top(surface: ResolvedSurface): ShownView {
+  const v = surface.views[surface.views.length - 1];
+  if (v === undefined) throw new Error('no view is shown');
+  return v;
+}
+
+/** The name of the view at the top of the stack, or null. */
+export function viewName(surface: ResolvedSurface): string | null {
+  return surface.views[surface.views.length - 1]?.view ?? null;
+}
+
+/** Every node of every shown view (or of one node), depth first, slots before children. */
+export function nodes(view: ResolvedSurface | ShownView | ViewNode | null): ViewNode[] {
   const out: ViewNode[] = [];
   const visit = (n: ViewNode): void => {
     out.push(n);
     for (const instances of Object.values(n.slots)) for (const i of instances) for (const c of i.nodes) visit(c);
     for (const c of n.children) visit(c);
   };
-  const root = view === null ? null : 'revision' in view ? view.root : view;
-  if (root !== null) visit(root);
+  if (view === null) return out;
+  if ('revision' in view) {
+    for (const v of view.views) if (v.root !== null) visit(v.root);
+  } else if ('visit' in view) {
+    if (view.root !== null) visit(view.root);
+  } else visit(view);
   return out;
 }
 
 /** The first node whose author id, label or control name matches. */
-export function find(view: ResolvedView, match: string | ((n: ViewNode) => boolean)): ViewNode {
+export function find(view: ResolvedSurface | ShownView, match: string | ((n: ViewNode) => boolean)): ViewNode {
   const test = typeof match === 'function' ? match : (n: ViewNode) => n.id === match || n.accessibility.label === match;
   const found = nodes(view).find(test);
   if (found === undefined) throw new Error(`no node matches ${String(match)}`);
   return found;
 }
 
-export function findAll(view: ResolvedView, test: (n: ViewNode) => boolean): ViewNode[] {
+export function findAll(view: ResolvedSurface | ShownView, test: (n: ViewNode) => boolean): ViewNode[] {
   return nodes(view).filter(test);
 }
 

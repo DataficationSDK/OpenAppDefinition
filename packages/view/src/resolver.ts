@@ -1,31 +1,38 @@
 /**
- * Resolution: turns the current view of a running app into a tree of plain
- * JSON nodes. Conditions, repetition, slot templates, bindings, variants,
- * fallbacks, remote addresses and outputs are all decided here; a painter
- * only draws the result.
+ * Resolution: turns one visit of a view of a running app into a tree of
+ * plain JSON nodes. Conditions, repetition, slot templates, bindings,
+ * variants, fallbacks, remote addresses and outputs are all decided here; a
+ * painter only draws the result.
  *
  * Alongside the tree the resolver keeps a record per node, which never
  * leaves the host: the app the node belongs to, the definition pointers of
- * its handlers and bindings, and the locals of its instance. Requests from a
- * painter are checked against these records, so a painter names a node by
- * key and never supplies a pointer, a path or a local.
+ * its handlers and bindings, the locals of its instance and the view state
+ * it reads. Requests from a painter are checked against these records, so a
+ * painter names a node by key and never supplies a pointer, a path or a
+ * local.
  */
 import { catalogTypeContext, controlContract, isRequiredField, joinPointer, parsePointer } from '@openappdefinition/core';
 import type { Catalog, ContractMatch, ControlContract, FieldMap, PropField, TypeContext, TypeRef } from '@openappdefinition/core';
-import type { App, EvalResult, EvalScope, Principal } from '@openappdefinition/runtime';
+import type { App, EvalResult, EvalScope, WriteContext } from '@openappdefinition/runtime';
 import { CORE_CATALOG_ID } from './core-models.ts';
 import type { DesignContext } from './design.ts';
 import { typeProblem } from './fields.ts';
 import { define, entries, isObject, jsonEqual, own, stableText, toJson } from './json.ts';
 import type { ControlModel, FormInput, ModelNode, PanelInfo, Prepared, TokenRef } from './model.ts';
+import { ViewStateHolder } from './stack.ts';
+import type { StackEntry } from './stack.ts';
 import type { SupportDecider } from './support.ts';
-import type { BlockedAddress, Json, Replacement, SessionLimits, ViewDiagnostic, ViewNode, ViewProblem } from './types.ts';
+import type { BlockedAddress, HostDiagnostic, Json, NodeError, Replacement, SessionLimits, ShownView, ViewNode, ViewProblem } from './types.ts';
 
-/** What the presenter keeps about one node of the current tree. Never sent to a painter. */
+/** What the presenter keeps about one node of the current surface. Never sent to a painter. */
 export interface NodeRecord {
   key: string;
   app: App;
   part: string[];
+  /** The visit the node belongs to. */
+  entry: StackEntry;
+  /** The view state the node reads and its handlers and bindings write. */
+  holder: ViewStateHolder;
   /** Pointer of the definition node drawn; the base of its `on` and `bind` pointers. */
   pointer: string;
   control: string | null;
@@ -33,7 +40,6 @@ export interface NodeRecord {
   model?: ControlModel;
   typeCtx?: TypeContext;
   locals: Record<string, Json>;
-  view: Record<string, Json>;
   props: Record<string, Json>;
   writable: Record<string, 'bound' | 'local'>;
   /** Pointer of each `bind` entry, by prop or output name. */
@@ -45,6 +51,10 @@ export interface NodeRecord {
   handlers: Map<string, string>;
   hidden: boolean;
   disabled: boolean;
+  /** Keys of the open dialogs the node is inside. */
+  within: string[];
+  /** True while an open dialog elsewhere in the view makes the node unavailable. */
+  inert: boolean;
   memory: Record<string, Json>;
   data: unknown;
   display: Json;
@@ -52,75 +62,61 @@ export interface NodeRecord {
   views: string[];
 }
 
-/** State the presenter keeps per node key across resolves, dropped when the node disappears. */
-export class ViewStores {
-  readonly local = new Map<string, Map<string, { seed: string; value: Json }>>();
-  readonly memory = new Map<string, Record<string, Json>>();
-  readonly egress = new Map<string, Map<string, { allowed: boolean; code: string }>>();
-  readonly outputs = new Map<string, Map<string, string>>();
-
-  prune(live: ReadonlySet<string>, usedAddresses: ReadonlyMap<string, ReadonlySet<string>>): void {
-    for (const store of [this.local, this.memory, this.outputs] as Map<string, unknown>[]) {
-      for (const key of [...store.keys()]) if (!live.has(key)) store.delete(key);
-    }
-    for (const [key, decisions] of [...this.egress]) {
-      const used = usedAddresses.get(key);
-      if (!live.has(key) || used === undefined) {
-        this.egress.delete(key);
-        continue;
-      }
-      for (const address of [...decisions.keys()]) if (!used.has(address)) decisions.delete(address);
-    }
-  }
-
-  clear(): void {
-    this.local.clear();
-    this.memory.clear();
-    this.egress.clear();
-    this.outputs.clear();
-  }
-}
-
 export interface OutputWrite {
   app: App;
   key: string;
   pointer: string;
   value: Json;
+  locals: Record<string, Json>;
+  holder: ViewStateHolder;
 }
 
 export interface ResolveInput {
   app: App;
-  principal: Principal;
-  view: string;
-  input: Record<string, Json>;
+  entry: StackEntry;
+  /** The visit's place on the stack, `0` at the bottom. */
+  position: number;
   design: DesignContext;
   models: ReadonlyMap<string, ControlModel>;
-  stores: ViewStores;
   support: SupportDecider;
   limits: Required<SessionLimits>;
   evaluator: Evaluator;
+  /**
+   * Nodes resolved and units of work spent so far across every shown view; shared so that `maxNodes`
+   * and `maxWork` bound them together. The evaluator charges each evaluation to `work` itself.
+   */
+  budget: { nodes: number; work: number };
+  /** `env.currency` of the session. */
+  currency: string | null;
+  /** Handler failures to show, by node key. */
+  errors: ReadonlyMap<string, NodeError>;
 }
 
 export interface ResolveOutput {
-  title: string | null;
-  root: ViewNode | null;
-  diagnostics: ViewDiagnostic[];
+  view: ShownView;
+  diagnostics: HostDiagnostic[];
   records: Map<string, NodeRecord>;
   writes: OutputWrite[];
+  /** Remote addresses each node used in this resolve, for pruning egress decisions. */
+  used: Map<string, Set<string>>;
+  /** Keys of the part nodes resolved, for pruning their view state. */
+  partKeys: Set<string>;
 }
 
 const COMMON_PROPS = new Set(['variant', 'hidden', 'disabled']);
 const MAX_DIAGNOSTICS = 200;
 const MAX_EGRESS_PER_RESOLVE = 256;
 const MAX_KEY_TEXT = 200;
+const CORE_DIALOG = `${CORE_CATALOG_ID}:dialog`;
+const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 export type Evaluated = { ok: true; value: Json } | { ok: false; error: { code: string; message: string } };
 
 const MAX_ERROR_TEXT = 300;
 
 /** The runtime's error for a failed expression, bounded in length for a diagnostic. */
-export function errorText(r: Evaluated): string {
-  if (r.ok) return '';
+export function errorText(r: { ok: boolean; error?: { code: string; message: string } }): string {
+  if (r.ok || r.error === undefined) return '';
   const text = `${r.error.code}: ${r.error.message}`;
   return text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}...` : text;
 }
@@ -131,7 +127,11 @@ export function errorText(r: Evaluated): string {
  * ever evaluated, never anything a painter sent.
  */
 export class Evaluator {
+  /** Where each evaluation is charged while a resolve runs. */
+  meter: { work: number } | null = null;
+
   private run(app: App, value: unknown, scope: EvalScope): Evaluated {
+    if (this.meter !== null) this.meter.work++;
     let r: EvalResult;
     try {
       r = app.tryEvaluate(value, scope);
@@ -165,11 +165,41 @@ export class Evaluator {
     return r.ok && isObject(r.value) ? (r.value as Record<string, Json>) : undefined;
   }
 
-  /** The current value at a state path the definition names, or `null` when it cannot be read. */
-  path(app: App, path: string): Json {
-    const r = this.run(app, `=${path}`, { surface: 'visual' });
-    return r.ok ? r.value : null;
+  /** The value a binding shows, through its path's selectors. */
+  binding(app: App, pointer: string, ctx: WriteContext): Evaluated {
+    if (this.meter !== null) this.meter.work++;
+    let r: EvalResult;
+    try {
+      r = app.readBinding(pointer, ctx);
+    } catch (e) {
+      return { ok: false, error: { code: 'expression.error', message: e instanceof Error ? e.message : String(e) } };
+    }
+    if (!isObject(r) || r.ok !== true) {
+      const error = isObject(r) && isObject(r.error) ? r.error : undefined;
+      return { ok: false, error: { code: String(error?.code ?? 'expression.error'), message: String(error?.message ?? 'the binding could not be read') } };
+    }
+    return { ok: true, value: toJson(r.value) };
   }
+}
+
+/** The context a binding of a node is read and written in: never a path, only data for its selectors. */
+export function bindingContext(holder: ViewStateHolder, locals: Record<string, Json>): WriteContext {
+  return { surface: 'visual', locals, view: holder.inputs, viewState: holder.state };
+}
+
+/**
+ * Whether a binding path names a place a binding may write: a view state
+ * entry, or a stored entry that is neither `shared`, derived nor sourced. A
+ * binding never writes `shared` state; the runtime refuses it too.
+ */
+export function writableTarget(app: App, holder: ViewStateHolder, path: string): boolean {
+  const [root, name] = path.split(/[.[]/, 2);
+  if (name === undefined || !IDENT.test(name)) return false;
+  if (root === 'view') return holder.names.has(name);
+  if (root !== 'state') return false;
+  const entry = own(own(app.definition, 'state'), name);
+  if (!isObject(entry)) return false;
+  return entry['scope'] !== 'shared' && !Object.hasOwn(entry, 'derive') && !Object.hasOwn(entry, 'source');
 }
 
 interface Instance {
@@ -183,13 +213,33 @@ interface Instance {
 interface Ctx {
   app: App;
   part: string[];
+  holder: ViewStateHolder;
+  /** `view` as expressions read it: inputs and view state. */
   view: Record<string, Json>;
   disabled: boolean;
+  /** Inside a node whose `hidden` is true: not drawn, no events, loads nothing, counts toward no form. */
+  hidden: boolean;
+  /**
+   * Inside a tab panel that is not selected or a dialog that is not open: present, so what is held for it
+   * is kept and its inputs count toward the enclosing form, but not drawn, taking no events and loading nothing.
+   */
+  concealed: boolean;
   form: FormInput[] | null;
   views: string[];
   depth: number;
   /** What the ids of nodes in this context start with: empty in the app's own views, the part path and a dot inside an embedded part view. */
   idPrefix: string;
+  /** Keys of the open dialogs enclosing this context. */
+  dialogs: string[];
+}
+
+/** The props a painter may write: every writable prop but those only the control's own events change. */
+function painterWritable(writable: Record<string, 'bound' | 'local'>, model: ControlModel | undefined): Record<string, 'bound' | 'local'> {
+  const only = Array.isArray(model?.eventOnly) ? model.eventOnly : [];
+  if (only.length === 0) return writable;
+  const out: Record<string, 'bound' | 'local'> = {};
+  for (const [k, v] of Object.entries(writable)) if (!only.includes(k)) out[k] = v;
+  return out;
 }
 
 /** Defaults of a view's input field map. */
@@ -221,14 +271,28 @@ function setAt(value: Json, path: string, next: Json): void {
   else if (isObject(cur) && Object.hasOwn(cur, last)) define(cur as Record<string, unknown>, last, next);
 }
 
+/** The role to present: the contract's, or an alternate one the props make correct. */
+function presentedRole(control: string, contract: ControlContract, props: Record<string, Json>, prepared: string | undefined): string {
+  const role = String(contract.accessibility?.role ?? 'generic');
+  const alternates = Array.isArray(contract.accessibility?.alternateRoles) ? contract.accessibility.alternateRoles : [];
+  const pick = (r: string): string => (alternates.includes(r) ? r : role);
+  if (prepared !== undefined) return pick(prepared);
+  if (control === `${CORE_CATALOG_ID}:image` && props['alt'] === '') return pick('none');
+  if (control === `${CORE_CATALOG_ID}:icon` && (typeof props['label'] !== 'string' || props['label'] === '')) return pick('none');
+  if (control === `${CORE_CATALOG_ID}:alert` && (props['tone'] === 'warning' || props['tone'] === 'danger')) return pick('alert');
+  return role;
+}
+
 class Run {
   private readonly in: ResolveInput;
-  private readonly diags: ViewDiagnostic[] = [];
+  private readonly diags: HostDiagnostic[] = [];
   private readonly seen = new Set<string>();
   readonly records = new Map<string, NodeRecord>();
   readonly writes: OutputWrite[] = [];
   readonly used = new Map<string, Set<string>>();
-  private count = 0;
+  readonly partKeys = new Set<string>();
+  /** Open dialogs in document order: the last one is the one the person deals with. */
+  private readonly openDialogs: string[] = [];
   private egressCalls = 0;
   private readonly typeContexts = new Map<Catalog, TypeContext>();
 
@@ -236,7 +300,7 @@ class Run {
     this.in = input;
   }
 
-  diag(d: ViewDiagnostic): void {
+  diag(d: HostDiagnostic): void {
     if (this.diags.length >= MAX_DIAGNOSTICS) return;
     const id = `${d.code}|${d.key ?? ''}|${d.pointer ?? ''}|${d.message}`;
     if (this.seen.has(id)) return;
@@ -244,39 +308,70 @@ class Run {
     this.diags.push(d);
   }
 
-  private at(inst: { key: string; pointer: string }, ctx: Ctx, code: string, message: string): void {
-    this.diag({ code, message, key: inst.key, pointer: inst.pointer, ...(ctx.part.length > 0 ? { part: [...ctx.part] } : {}) });
+  private at(inst: { key: string; pointer: string }, ctx: Ctx, code: string, message: string, detail?: string): void {
+    this.diag({ code, message, key: inst.key, pointer: inst.pointer, ...(ctx.part.length > 0 ? { part: [...ctx.part] } : {}), ...(detail === undefined ? {} : { detail }) });
+  }
+
+  /**
+   * Whether the resolve has spent its work budget. Once it has, nothing more is expanded or resolved,
+   * and the surface says so once.
+   */
+  private exhausted(): boolean {
+    if (this.in.budget.work < this.in.limits.maxWork) return false;
+    this.diag({ code: 'view.limit', message: 'the views shown need more work than one update may do; the rest is left out' });
+    return true;
   }
 
   private scope(ctx: Ctx, locals: Record<string, Json>): EvalScope {
-    return { locals, view: ctx.view, principal: this.in.principal, surface: 'visual' };
+    return { locals, view: ctx.view, surface: 'visual' };
   }
 
   run(): ResolveOutput {
     const app = this.in.app;
+    const entry = this.in.entry;
     const visual = own(own(app.definition, 'surfaces'), 'visual');
     const views = own(visual, 'views');
-    const viewDef = own(views, this.in.view);
+    const viewDef = own(views, entry.view);
+    const shown: ShownView = { visit: entry.visit, position: this.in.position, view: entry.view, title: null, root: null, modal: null };
     if (!isObject(viewDef)) {
-      this.diag({ code: 'view.missing', message: `the app has no view ${this.in.view.slice(0, 64)}` });
-      return this.output(null, null);
+      this.diag({ code: 'view.missing', message: `the app has no view ${entry.view.slice(0, 64)}` });
+      return this.output(shown);
     }
-    const ctx: Ctx = { app, part: [], view: this.in.input, disabled: false, form: null, views: Object.keys(isObject(views) ? views : {}), depth: 0, idPrefix: '' };
-    let title: string | null = null;
+    const ctx: Ctx = {
+      app,
+      part: [],
+      holder: entry.holder,
+      view: entry.holder.merged(),
+      disabled: false,
+      hidden: false,
+      concealed: false,
+      form: null,
+      views: Object.keys(isObject(views) ? views : {}),
+      depth: 0,
+      idPrefix: '',
+      dialogs: [],
+    };
     if (Object.hasOwn(viewDef, 'title')) {
       const t = this.in.evaluator.value(app, viewDef, 'title', this.scope(ctx, {}));
-      if (!t.ok) this.diag({ code: 'view.expression', message: `the view title could not be evaluated (${errorText(t)})`, pointer: joinPointer('/surfaces/visual/views', this.in.view, 'title') });
-      else if (typeof t.value === 'string') title = t.value;
-      else if (typeof t.value === 'number' || typeof t.value === 'boolean') title = String(t.value);
+      if (!t.ok) this.diag({ code: 'view.expression', message: 'the view title could not be evaluated', pointer: joinPointer('/surfaces/visual/views', entry.view, 'title'), detail: errorText(t) });
+      else if (typeof t.value === 'string') shown.title = t.value;
+      else if (typeof t.value === 'number' || typeof t.value === 'boolean') shown.title = String(t.value);
     }
-    const body = joinPointer('/surfaces/visual/views', this.in.view, 'body');
-    const nodes = this.resolveAll(own(viewDef, 'body'), body, body, {}, ctx);
+    const body = joinPointer('/surfaces/visual/views', entry.view, 'body');
+    const nodes = this.resolveAll(own(viewDef, 'body'), body, `${entry.visit}:${body}`, {}, ctx);
     if (nodes.length > 1) this.diag({ code: 'view.each', message: 'the view body repeats; only its first instance is shown', pointer: body });
-    return this.output(title, nodes[0] ?? null);
+    shown.root = nodes[0] ?? null;
+    // While a dialog is open the rest of its view is unavailable: only the dialog and what is inside it take requests.
+    const modal = this.openDialogs[this.openDialogs.length - 1];
+    if (modal !== undefined) {
+      shown.modal = modal;
+      for (const rec of this.records.values()) rec.inert = rec.key !== modal && !rec.within.includes(modal);
+    }
+    return this.output(shown);
   }
 
-  private output(title: string | null, root: ViewNode | null): ResolveOutput {
-    return { title, root, diagnostics: this.diags, records: this.records, writes: this.writes };
+  private output(view: ShownView): ResolveOutput {
+    return { view, diagnostics: this.diags, records: this.records, writes: this.writes, used: this.used, partKeys: this.partKeys };
   }
 
   // Instances
@@ -285,7 +380,7 @@ class Run {
     if (!Object.hasOwn(inst.def, 'when')) return true;
     const r = this.in.evaluator.expression(ctx.app, inst.def, 'when', this.scope(ctx, inst.locals));
     if (!r.ok) {
-      this.at(inst, ctx, 'view.expression', `the node's when could not be evaluated (${errorText(r)}); the node is left out`);
+      this.at(inst, ctx, 'view.expression', 'the node\'s when could not be evaluated; the node is left out', errorText(r));
       return false;
     }
     if (typeof r.value !== 'boolean') this.at(inst, ctx, 'view.expression', 'the node\'s when is not a boolean; the node is left out');
@@ -293,7 +388,7 @@ class Run {
   }
 
   private expand(def: unknown, pointer: string, keyBase: string, locals: Record<string, Json>, ctx: Ctx): Instance[] {
-    if (!isObject(def)) return [];
+    if (!isObject(def) || this.exhausted()) return [];
     const each = own(def, 'each');
     if (!isObject(each) || Object.hasOwn(def, 'part')) {
       const inst = { def, pointer, key: keyBase, locals };
@@ -302,10 +397,11 @@ class Run {
     const where = { key: keyBase, pointer };
     const listed = this.in.evaluator.expression(ctx.app, each, 'in', this.scope(ctx, locals));
     if (!listed.ok || !Array.isArray(listed.value)) {
-      this.at(where, ctx, 'view.each', listed.ok ? 'each.in is not a list; nothing is repeated' : `each.in could not be evaluated (${errorText(listed)}); nothing is repeated`);
+      this.at(where, ctx, 'view.each', listed.ok ? 'each.in is not a list; nothing is repeated' : 'each.in could not be evaluated; nothing is repeated', listed.ok ? undefined : errorText(listed));
       return [];
     }
     const as = typeof each['as'] === 'string' ? each['as'] : 'item';
+    const indexAs = typeof each['indexAs'] === 'string' ? each['indexAs'] : 'index';
     const hasKey = typeof each['key'] === 'string';
     const max = this.in.limits.maxInstances;
     if (listed.value.length > max) this.at(where, ctx, 'view.limit', `each produced ${listed.value.length} elements; only the first ${max} are shown`);
@@ -313,10 +409,15 @@ class Run {
     let missing = 0;
     let repeated = 0;
     const out: Instance[] = [];
-    listed.value.slice(0, max).forEach((element, index) => {
+    const elements = listed.value.slice(0, max);
+    for (let index = 0; index < elements.length; index++) {
+      // Every element looked at costs work, also one its when then leaves out.
+      if (this.exhausted()) break;
+      this.in.budget.work++;
+      const element = elements[index] as Json;
       const l: Record<string, Json> = { ...locals };
       define(l, as, element);
-      define(l, 'index', index);
+      define(l, indexAs, index);
       let id = `#${index}`;
       if (hasKey) {
         const k = this.in.evaluator.expression(ctx.app, each, 'key', this.scope(ctx, l));
@@ -330,7 +431,7 @@ class Run {
       }
       const inst = { def, pointer, key: `${keyBase}[${id}]`, locals: l };
       if (this.test(ctx, inst)) out.push(inst);
-    });
+    }
     if (missing > 0) this.at(where, ctx, 'view.key', `${missing} element(s) have no usable key; they are identified by position`);
     if (repeated > 0) this.at(where, ctx, 'view.key', `${repeated} element(s) repeat the key of an earlier element; they are identified by position`);
     return out;
@@ -343,8 +444,9 @@ class Run {
   }
 
   private resolveInstance(inst: Instance, ctx: Ctx): ViewNode[] {
-    if (this.count >= this.in.limits.maxNodes) {
-      this.diag({ code: 'view.limit', message: `the view has more than ${this.in.limits.maxNodes} nodes; the rest are left out` });
+    if (this.exhausted()) return [];
+    if (this.in.budget.nodes >= this.in.limits.maxNodes) {
+      this.diag({ code: 'view.limit', message: `more than ${this.in.limits.maxNodes} nodes are shown; the rest are left out` });
       return [];
     }
     if (ctx.depth > this.in.limits.maxDepth) {
@@ -362,53 +464,85 @@ class Run {
       return [];
     }
     const match = controlContract(ctx.app.linked, def['control']);
-    if (match === undefined) return [this.placeholder(inst, ctx, def['control'].slice(0, 128), undefined, 'the control is not in any catalog the app uses')];
+    if (match === undefined) {
+      // A control of a catalog the host cannot find: the node's fallback when it has one, otherwise a placeholder.
+      const missing = def['control'].slice(0, 128);
+      const note = 'the control is not in any catalog the app uses';
+      return isObject(own(def, 'fallback')) ? this.fallback(inst, ctx, missing, note) : [this.placeholder(inst, ctx, missing, undefined, note)];
+    }
     const requested = `${match.catalog.id}:${match.name}`;
     const decision = this.in.support.decide(ctx.app, inst.pointer, match, def);
     switch (decision.use) {
       case 'control':
         return [this.resolveControl(inst, ctx, match, inst.replaced ?? null, decision.note)];
       case 'degrade': {
-        const replacement = own(match.catalog.contracts, decision.to);
-        if (!isObject(replacement) || replacement['kind'] !== 'control') return [this.placeholder(inst, ctx, requested, match, decision.note)];
-        const rmatch = { ...match, contract: replacement as unknown as ControlContract, name: decision.to };
+        // The replacement may be a control of another catalog, one the control's catalog uses; it is built from that catalog.
+        const rmatch = decision.to;
         return [this.resolveControl(inst, ctx, rmatch, inst.replaced ?? { requested, by: 'degradeTo', note: decision.note }, undefined)];
       }
-      case 'fallback': {
-        const fb = own(def, 'fallback');
-        if (!isObject(fb)) return [this.placeholder(inst, ctx, requested, match, decision.note)];
-        const next: Instance = { def: fb, pointer: `${inst.pointer}/fallback`, key: `${inst.key}/fallback`, locals: inst.locals, replaced: inst.replaced ?? { requested, by: 'fallback', note: decision.note } };
-        if (Object.hasOwn(fb, 'each')) this.at(next, ctx, 'view.each', 'a fallback node does not repeat; its each is ignored');
-        if (!this.test(ctx, next)) return [];
-        return this.resolveInstance(next, ctx);
-      }
+      case 'fallback':
+        if (!isObject(own(def, 'fallback'))) return [this.placeholder(inst, ctx, requested, match, decision.note)];
+        return this.fallback(inst, ctx, requested, decision.note);
       case 'placeholder':
         return [this.placeholder(inst, ctx, requested, match, decision.note)];
     }
   }
 
+  /** The node's fallback drawn in its place: a complete node of its own; only the outer node's when and each apply to it as well. */
+  private fallback(inst: Instance, ctx: Ctx, requested: string, note: string): ViewNode[] {
+    const fb = own(inst.def, 'fallback') as Record<string, unknown>;
+    const next: Instance = { def: fb, pointer: `${inst.pointer}/fallback`, key: `${inst.key}/fallback`, locals: inst.locals, replaced: inst.replaced ?? { requested, by: 'fallback', note } };
+    if (Object.hasOwn(fb, 'each')) this.at(next, ctx, 'view.each', 'a fallback node does not repeat; its each is ignored');
+    if (!this.test(ctx, next)) return [];
+    return this.resolveInstance(next, ctx);
+  }
+
+  /** The view state of the part view a part node embeds, kept with the visit for as long as the node is there. */
+  private partHolder(key: string, partApp: App, viewName: string, v: Record<string, unknown>): ViewStateHolder {
+    this.partKeys.add(key);
+    const kept = this.in.entry.parts.get(key);
+    if (kept !== undefined && kept.app === partApp && kept.view === viewName) return kept;
+    const holder = ViewStateHolder.open(partApp, viewName, inputDefaults(own(v, 'input')));
+    this.in.entry.parts.set(key, holder);
+    return holder;
+  }
+
+  private partView(name: string, viewName: unknown, ctx: Ctx): { app: App; view: string; def: Record<string, unknown> } | string {
+    const partApp = own(ctx.app.parts, name) as App | undefined;
+    if (partApp === undefined) return `the part ${name.slice(0, 64)} is not available`;
+    const exported = own(own(partApp.definition, 'exports'), 'views');
+    if (typeof viewName !== 'string' || !Array.isArray(exported) || !exported.includes(viewName)) return `the part ${name} does not export a view ${String(viewName).slice(0, 64)}`;
+    const v = own(own(own(own(partApp.definition, 'surfaces'), 'visual'), 'views'), viewName);
+    if (!isObject(v)) return `the part ${name} has no view ${viewName}`;
+    return { app: partApp, view: viewName, def: v };
+  }
+
   private resolvePart(inst: Instance, ctx: Ctx): ViewNode[] {
     const name = inst.def['part'] as string;
-    const viewName = inst.def['view'];
-    const partApp = own(ctx.app.parts, name) as App | undefined;
-    if (partApp === undefined) {
-      this.at(inst, ctx, 'view.part', `the part ${name.slice(0, 64)} is not available`);
+    const found = this.partView(name, inst.def['view'], ctx);
+    if (typeof found === 'string') {
+      this.at(inst, ctx, 'view.part', found);
       return [];
     }
-    const exported = own(own(partApp.definition, 'exports'), 'views');
-    if (typeof viewName !== 'string' || !Array.isArray(exported) || !exported.includes(viewName)) {
-      this.at(inst, ctx, 'view.part', `the part ${name} does not export a view ${String(viewName).slice(0, 64)}`);
-      return [];
-    }
-    const v = own(own(own(own(partApp.definition, 'surfaces'), 'visual'), 'views'), viewName);
-    if (!isObject(v)) {
-      this.at(inst, ctx, 'view.part', `the part ${name} has no view ${viewName}`);
-      return [];
-    }
-    const body = joinPointer('/surfaces/visual/views', viewName, 'body');
+    const body = joinPointer('/surfaces/visual/views', found.view, 'body');
+    const holder = this.partHolder(inst.key, found.app, found.view, found.def);
     // Ids are unique only within one view, so ids inside the part's view are qualified by the part path, which no author id can contain.
-    const partCtx: Ctx = { app: partApp, part: [...ctx.part, name], view: inputDefaults(own(v, 'input')), disabled: ctx.disabled, form: ctx.form, views: [], depth: ctx.depth + 1, idPrefix: `${ctx.idPrefix}${name}.` };
-    const nodes = this.resolveAll(own(v, 'body'), body, `${inst.key}|${name}${body}`, {}, partCtx);
+    // Inputs inside an embedded part view do not count toward the parent's forms.
+    const partCtx: Ctx = {
+      app: found.app,
+      part: [...ctx.part, name],
+      holder,
+      view: holder.merged(),
+      disabled: ctx.disabled,
+      hidden: ctx.hidden,
+      concealed: ctx.concealed,
+      form: null,
+      views: [],
+      depth: ctx.depth + 1,
+      idPrefix: `${ctx.idPrefix}${name}.`,
+      dialogs: ctx.dialogs,
+    };
+    const nodes = this.resolveAll(own(found.def, 'body'), body, `${inst.key}|${name}${body}`, {}, partCtx);
     // The root of the embedded view stands for the part node, so it answers to the part node's id.
     const id = this.nodeId(inst.def, ctx);
     if (id !== null && nodes[0] !== undefined) nodes[0].id = id;
@@ -440,42 +574,59 @@ class Run {
     for (const name of Object.keys(props)) {
       const r = ev.value(ctx.app, props, name, scope);
       if (r.ok) define(out, name, r.value);
-      else this.at(inst, ctx, 'view.expression', `the prop ${name} could not be evaluated (${errorText(r)}); it is left out`);
+      else this.at(inst, ctx, 'view.expression', `the prop ${name.slice(0, 64)} could not be evaluated; it is left out`, errorText(r));
     }
     return out;
   }
 
-  private placeholder(inst: Instance, ctx: Ctx, requested: string, match: ContractMatch<ControlContract> | undefined, note: string): ViewNode {
-    this.count++;
-    const authored = match === undefined ? {} : this.authored(inst, ctx);
+  private placeholder(inst: Instance, ctx: Ctx, requested: string, match: ContractMatch<ControlContract> | undefined, note: string, given?: Record<string, Json>): ViewNode {
+    this.in.budget.nodes++;
+    const authored = given ?? (match === undefined ? {} : this.authored(inst, ctx));
     const labelProp = match?.contract.accessibility?.labelProp;
     const label = labelProp !== undefined && typeof authored[labelProp] === 'string' ? (authored[labelProp] as string) : null;
-    const hidden = authored['hidden'] === true;
+    const hidden = ctx.hidden || authored['hidden'] === true;
     const disabled = ctx.disabled || authored['disabled'] === true;
     const replaced: Replacement = { requested: inst.replaced?.requested ?? requested, by: 'placeholder', note };
     this.records.set(inst.key, {
-      key: inst.key, app: ctx.app, part: ctx.part, pointer: inst.pointer, control: null, locals: inst.locals, view: ctx.view,
-      props: {}, writable: {}, binds: {}, seeds: {}, events: new Set(), handlers: new Map(), hidden, disabled, memory: {}, data: undefined, display: null, views: ctx.views,
+      key: inst.key, app: ctx.app, part: ctx.part, entry: this.in.entry, holder: ctx.holder, pointer: inst.pointer, control: null, locals: inst.locals,
+      props: {}, writable: {}, binds: {}, seeds: {}, events: new Set(), handlers: new Map(), hidden: hidden || ctx.concealed, disabled, within: ctx.dialogs, inert: false, memory: {}, data: undefined, display: null, views: ctx.views,
     });
     return {
       key: inst.key, pointer: inst.pointer, part: [...ctx.part], id: this.nodeId(inst.def, ctx), control: null, replaced, degraded: [],
-      accessibility: { role: 'note', label, keyboard: [] }, variant: null, props: {}, hidden, disabled, events: [], handled: [], writable: {}, problems: [], blocked: [], display: null, children: [], slots: {},
+      accessibility: { role: 'note', alternateRoles: [], label, keyboard: [] }, variant: null, props: {}, hidden, disabled, events: [], handled: [], writable: {}, problems: [], blocked: [], error: null, display: null, children: [], slots: {},
     };
   }
 
-  private panelLabel(inst: Instance, ctx: Ctx): string | null {
+  /**
+   * A panel's caption as a tab: its accessible label (the value of its control's label prop), otherwise an
+   * embedded part view's title, otherwise Tab and its position counted from 1.
+   */
+  private panelLabel(inst: Instance, ctx: Ctx, position: number): string {
     const def = inst.def;
-    if (typeof def['control'] !== 'string') return null;
+    const fallback = `Tab ${position + 1}`;
+    if (typeof def['part'] === 'string' && !Object.hasOwn(def, 'control')) {
+      const found = this.partView(def['part'], def['view'], ctx);
+      if (typeof found === 'string' || !Object.hasOwn(found.def, 'title')) return fallback;
+      const holder = this.partHolder(inst.key, found.app, found.view, found.def);
+      const r = this.in.evaluator.value(found.app, found.def, 'title', { locals: {}, view: holder.merged(), surface: 'visual' });
+      return r.ok && typeof r.value === 'string' ? r.value : fallback;
+    }
+    if (typeof def['control'] !== 'string') return fallback;
     const m = controlContract(ctx.app.linked, def['control']);
-    const lp = m?.contract.accessibility?.labelProp;
+    const labelProp = m?.contract.accessibility?.labelProp;
+    if (m === undefined || typeof labelProp !== 'string') return fallback;
     const props = own(def, 'props');
-    if (lp === undefined || !isObject(props) || !Object.hasOwn(props, lp)) return null;
-    const r = this.in.evaluator.value(ctx.app, props, lp, this.scope(ctx, inst.locals));
-    return r.ok && typeof r.value === 'string' ? r.value : null;
+    let value: unknown;
+    if (isObject(props) && Object.hasOwn(props, labelProp)) {
+      const r = this.in.evaluator.value(ctx.app, props, labelProp, this.scope(ctx, inst.locals));
+      value = r.ok ? r.value : undefined;
+    } else {
+      value = own(own(own(m.contract.interface, 'props'), labelProp), 'default');
+    }
+    return typeof value === 'string' && value !== '' ? value : fallback;
   }
 
   private resolveControl(inst: Instance, ctx: Ctx, match: ContractMatch<ControlContract>, replaced: Replacement | null, note: string | undefined): ViewNode {
-    this.count++;
     const { def, key, pointer } = inst;
     const contract = match.contract;
     const control = `${match.catalog.id}:${match.name}`;
@@ -485,11 +636,13 @@ class Run {
     const typeCtx = this.typeContext(match.catalog);
     const model = this.in.models.get(control);
     const degraded: string[] = note === undefined ? [] : [note];
-    const diagnose = (code: string, message: string): void => this.at(inst, ctx, code, message);
+    const diagnose = (code: string, message: string, detail?: string): void => this.at(inst, ctx, code, message, typeof detail === 'string' ? detail.slice(0, 2048) : undefined);
+    const stores = this.in.entry.stores;
 
     const authored = this.authored(inst, ctx);
-    const hidden = authored['hidden'] === true;
-    const disabled = ctx.disabled || authored['disabled'] === true;
+    const hidden = ctx.hidden || authored['hidden'] === true;
+    // Not shown, whether hidden or concealed: no events and nothing loaded.
+    const unseen = hidden || ctx.concealed;
     const props: Record<string, Json> = {};
     for (const [name, f] of Object.entries(declared)) if (isObject(f) && Object.hasOwn(f, 'default')) define(props, name, toJson(f.default));
 
@@ -520,28 +673,44 @@ class Run {
       else if (val !== null || isRequiredField(f)) diagnose('view.prop', `the prop ${k} has a value of the wrong type; it is left out`);
     }
 
+    // Bindings: a bound prop shows what the binding reads through its selectors. One that cannot be read shows an
+    // empty, disabled control and writes nothing; one whose target a binding may not write is shown read-only.
     const binds: Record<string, string> = {};
     const bindPaths: Record<string, string> = {};
     const writable: Record<string, 'bound' | 'local'> = {};
     const seeds: Record<string, string> = {};
+    const bctx = bindingContext(ctx.holder, inst.locals);
+    let bindingFailed = false;
     for (const [k, path] of entries(own(def, 'bind'))) {
       if (typeof path !== 'string') continue;
       const f = own(declared, k) as PropField | undefined;
+      const bp = joinPointer(pointer, 'bind', k);
       if (isObject(f) && f.bindable === true) {
-        binds[k] = joinPointer(pointer, 'bind', k);
+        binds[k] = bp;
         bindPaths[k] = path;
-        writable[k] = 'bound';
-        const v = this.in.evaluator.path(ctx.app, path);
-        if (typeProblem(typeCtx, f.type, v) === undefined) define(props, k, v);
-        else if (v !== null) diagnose('view.prop', `the state bound to ${k} has a value of the wrong type; it is not shown`);
+        const r = this.in.evaluator.binding(ctx.app, bp, bctx);
+        if (!r.ok) {
+          bindingFailed = true;
+          delete props[k];
+          if (r.error.code !== 'state.noElement') diagnose('view.bind', `the binding of ${k} could not be read; the control is shown empty and disabled`, errorText(r));
+          continue;
+        }
+        if (typeProblem(typeCtx, f.type, r.value) === undefined) define(props, k, r.value);
+        else if (r.value !== null) diagnose('view.prop', `the state bound to ${k} has a value of the wrong type; it is not shown`);
+        if (writableTarget(ctx.app, ctx.holder, path)) writable[k] = 'bound';
+        else {
+          bindingFailed = true;
+          diagnose('view.bind', `${k} is bound to ${path.slice(0, 128)}, which a binding cannot write; the control is shown read-only`);
+        }
       } else if (Object.hasOwn(outputs, k)) {
-        binds[k] = joinPointer(pointer, 'bind', k);
+        binds[k] = bp;
         bindPaths[k] = path;
       }
     }
-    const localStore = this.in.stores.local.get(key);
+    const disabled = ctx.disabled || authored['disabled'] === true || bindingFailed;
+    const localStore = stores.local.get(key);
     for (const [k, f] of Object.entries(declared)) {
-      if (!isObject(f) || f.bindable !== true || writable[k] !== undefined) continue;
+      if (!isObject(f) || f.bindable !== true || binds[k] !== undefined) continue;
       writable[k] = 'local';
       const seed = stableText(own(props, k) ?? null);
       seeds[k] = seed;
@@ -551,52 +720,34 @@ class Run {
       else localStore!.delete(k);
     }
 
+    // A required prop with no value (its expression failed, or its value does not fit) gives the node's placeholder.
+    for (const [k, f] of Object.entries(declared)) {
+      if (!isObject(f) || Object.hasOwn(f, 'default') || !isRequiredField(f) || Object.hasOwn(props, k) || binds[k] !== undefined) continue;
+      diagnose('view.prop', `the required prop ${k} has no value; a placeholder is shown`);
+      return this.placeholder(inst, ctx, replaced?.requested ?? control, match, `the required prop ${k} has no value`, authored);
+    }
+    this.in.budget.nodes++;
+
+    // A currency format with no currency takes env.currency; with neither, the number is shown plainly.
+    if (match.catalog.id === CORE_CATALOG_ID && isObject(declared['format']) && isObject(declared['currency']) && props['format'] === 'currency' && typeof props['currency'] !== 'string') {
+      if (this.in.currency !== null) define(props, 'currency', this.in.currency);
+      else define(props, 'format', 'plain');
+    }
+
     const childMode = iface.children ?? 'none';
     const childDefs = Array.isArray(def['children']) ? def['children'] : [];
     const childInsts: Instance[] = [];
-    if (childMode !== 'none' && !hidden) {
+    if (childMode !== 'none') {
       if (childMode === 'one' && childDefs.length > 1) diagnose('view.children', `${control} takes one child; the others are left out`);
       const usable = childMode === 'one' ? childDefs.slice(0, 1) : childDefs;
       usable.forEach((c, i) => childInsts.push(...this.expand(c, `${pointer}/children/${i}`, `${key}/children/${i}`, inst.locals, ctx)));
     }
 
-    let memory = this.in.stores.memory.get(key);
+    let memory = stores.memory.get(key);
     if (memory === undefined) {
       memory = {};
-      if (model !== undefined) this.in.stores.memory.set(key, memory);
+      if (model !== undefined) stores.memory.set(key, memory);
     }
-    const modelNode: ModelNode = { key, control, contract, props, writable, memory };
-    const slotNames = Object.keys(isObject(def['slots']) ? def['slots'] : {});
-    let prepared: Prepared = {};
-    if (model?.prepare !== undefined) {
-      const labelOf = (c: Instance): string | null => this.panelLabel(c, ctx);
-      const panels: PanelInfo[] = childInsts.map((c) => {
-        let cached: string | null | undefined;
-        return {
-          get label(): string | null {
-            if (cached === undefined) cached = labelOf(c);
-            return cached;
-          },
-        };
-      });
-      try {
-        prepared = model.prepare({ node: modelNode, panels, views: ctx.views, slots: slotNames, diagnose }) ?? {};
-      } catch (e) {
-        diagnose('view.model', `the model of ${control} failed: ${e instanceof Error ? e.message : String(e)}`);
-        prepared = {};
-      }
-    }
-    for (const [k, v] of Object.entries(prepared.props ?? {})) {
-      if (v === undefined) delete props[k];
-      else define(props, k, toJson(v));
-    }
-    if (Array.isArray(prepared.degraded)) degraded.push(...prepared.degraded.filter((d) => typeof d === 'string'));
-
-    this.tokens(model, modelNode, declared, match, props, degraded, diagnose);
-    const blocked = this.remote(model, declared, props, hidden, inst, ctx);
-
-    const labelProp = contract.accessibility?.labelProp;
-    const label = labelProp !== undefined && typeof props[labelProp] === 'string' ? (props[labelProp] as string) : null;
     const events = Object.keys(isObject(iface.events) ? iface.events : {});
     for (const [name, spec] of Object.entries(model?.events ?? {})) if (!events.includes(name) && isObject(spec) && isObject(spec.request)) events.push(name);
     const handlers = new Map<string, string>();
@@ -605,27 +756,71 @@ class Run {
       else if (replaced?.by === 'degradeTo') diagnose('view.control', `${control} has no ${name.slice(0, 64)} event; its handler is not reachable while the control is replaced`);
     }
 
+    const modelNode: ModelNode = { key, control, contract, props, writable, memory };
+    const slotNames = Object.keys(isObject(def['slots']) ? def['slots'] : {});
+    let prepared: Prepared = {};
+    if (model?.prepare !== undefined) {
+      const panels: PanelInfo[] = childInsts.map((c, i) => {
+        let cached: string | undefined;
+        const labelOf = (): string => this.panelLabel(c, ctx, i);
+        return {
+          get label(): string {
+            if (cached === undefined) cached = labelOf();
+            return cached;
+          },
+        };
+      });
+      try {
+        prepared = model.prepare({ node: modelNode, panels, views: ctx.views, slots: slotNames, handled: [...handlers.keys()], currency: this.in.currency, diagnose }) ?? {};
+      } catch (e) {
+        diagnose('view.model', `the model of ${control} failed`, e instanceof Error ? e.message : String(e));
+        prepared = {};
+      }
+    }
+    for (const [k, v] of Object.entries(prepared.props ?? {})) {
+      if (v === undefined) delete props[k];
+      else define(props, k, toJson(v));
+    }
+    if (Array.isArray(prepared.degraded)) degraded.push(...prepared.degraded.filter((d) => typeof d === 'string'));
+    if (Array.isArray(prepared.unavailable)) {
+      for (const name of prepared.unavailable) {
+        const at = events.indexOf(name);
+        if (at >= 0) events.splice(at, 1);
+        handlers.delete(name);
+      }
+    }
+
+    this.tokens(model, modelNode, declared, match, props, degraded, diagnose);
+    const blocked = this.remote(model, declared, props, unseen, inst, ctx);
+
+    const labelProp = contract.accessibility?.labelProp;
+    const label = labelProp !== undefined && typeof props[labelProp] === 'string' ? (props[labelProp] as string) : null;
+
     let problems: ViewProblem[] = [];
     if (model?.problems !== undefined) {
       try {
         problems = model.problems(modelNode).map((p) => ({ code: String(p.code), message: String(p.message) }));
       } catch (e) {
-        diagnose('view.model', `the model of ${control} failed: ${e instanceof Error ? e.message : String(e)}`);
+        diagnose('view.model', `the model of ${control} failed`, e instanceof Error ? e.message : String(e));
       }
       if (ctx.form !== null && !hidden && !disabled) ctx.form.push({ key, label, problems });
     }
 
-    const childCtx: Ctx = { ...ctx, disabled, depth: ctx.depth + 1, form: model?.collectsInputs === true ? [] : ctx.form };
+    const open = control === CORE_DIALOG && props['open'] === true && !unseen;
+    if (open) this.openDialogs.push(key);
+    const childCtx: Ctx = { ...ctx, disabled, hidden, depth: ctx.depth + 1, form: model?.collectsInputs === true ? [] : ctx.form, dialogs: open ? [...ctx.dialogs, key] : ctx.dialogs };
+    // A hidden node keeps what the host holds for what is inside it: its children and slots are resolved, but not drawn.
+    // Every child is resolved; one the model does not show (a tab panel not selected, the contents of a closed dialog)
+    // is resolved concealed and left out of the tree, so it keeps what is held for it and its inputs still count toward the form.
     const children: ViewNode[] = [];
-    if (!hidden) {
-      const picks = Array.isArray(prepared.panels) ? prepared.panels : childInsts.map((_, i) => i);
-      for (const i of picks) {
-        const c = childInsts[i];
-        if (c !== undefined) children.push(...this.resolveInstance(c, childCtx));
-      }
-    }
+    const picks = new Set(Array.isArray(prepared.panels) ? prepared.panels : childInsts.map((_, i) => i));
+    const concealedCtx: Ctx = { ...childCtx, concealed: true };
+    childInsts.forEach((c, i) => {
+      if (picks.has(i)) children.push(...this.resolveInstance(c, childCtx));
+      else this.resolveInstance(c, concealedCtx);
+    });
     const slots: Record<string, ViewNode['slots'][string]> = {};
-    if (!hidden && slotNames.length > 0) {
+    if (slotNames.length > 0) {
       if (model?.prepare === undefined) diagnose('view.slot', `no control model knows how to fill the slots of ${control}; they are left empty`);
       const counts = new Map<string, number>();
       for (const req of Array.isArray(prepared.slots) ? prepared.slots : []) {
@@ -638,6 +833,8 @@ class Run {
           if (n === this.in.limits.maxInstances + 1) diagnose('view.limit', `the ${req.slot} slot has more than ${this.in.limits.maxInstances} instances; the rest are left out`);
           continue;
         }
+        if (this.exhausted()) break;
+        this.in.budget.work++;
         const locals: Record<string, Json> = { ...inst.locals };
         for (const [k, v] of Object.entries(isObject(req.locals) ? req.locals : {})) define(locals, k, toJson(v));
         const slotPointer = joinPointer(pointer, 'slots', req.slot);
@@ -653,17 +850,18 @@ class Run {
         const f = model.finish({ node: modelNode, inputs: childCtx.form ?? [] });
         if (f?.display !== undefined) display = toJson(f.display);
         for (const [name, value] of Object.entries(f?.outputs ?? {})) {
-          if (Object.hasOwn(binds, name) && Object.hasOwn(outputs, name)) this.writeOutput(ctx.app, key, name, binds[name]!, bindPaths[name]!, toJson(value), outputs[name]!.type, typeCtx, diagnose);
+          if (Object.hasOwn(binds, name) && Object.hasOwn(outputs, name)) this.writeOutput(ctx, inst, name, binds[name]!, toJson(value), outputs[name]!.type, typeCtx, diagnose);
         }
       } catch (e) {
-        diagnose('view.model', `the model of ${control} failed: ${e instanceof Error ? e.message : String(e)}`);
+        diagnose('view.model', `the model of ${control} failed`, e instanceof Error ? e.message : String(e));
       }
     }
 
     this.records.set(key, {
-      key, app: ctx.app, part: ctx.part, pointer, control, match, ...(model === undefined ? {} : { model }), typeCtx, locals: inst.locals, view: ctx.view,
-      props, writable, binds, seeds, events: new Set(events), handlers, hidden, disabled, memory, data: prepared.data, display, views: ctx.views,
+      key, app: ctx.app, part: ctx.part, entry: this.in.entry, holder: ctx.holder, pointer, control, match, ...(model === undefined ? {} : { model }), typeCtx, locals: inst.locals,
+      props, writable, binds, seeds, events: new Set(events), handlers, hidden: unseen, disabled, within: ctx.dialogs, inert: false, memory, data: prepared.data, display, views: ctx.views,
     });
+    const alternates = Array.isArray(contract.accessibility?.alternateRoles) ? contract.accessibility.alternateRoles.filter((r): r is string => typeof r === 'string') : [];
     return {
       key,
       pointer,
@@ -672,23 +870,24 @@ class Run {
       control,
       replaced,
       degraded,
-      accessibility: { role: String(contract.accessibility?.role ?? 'generic'), label, keyboard: toJson(contract.accessibility?.keyboard ?? []) as NodeKeyboard },
+      accessibility: { role: presentedRole(control, contract, props, prepared.role), alternateRoles: alternates, label, keyboard: toJson(contract.accessibility?.keyboard ?? []) as NodeKeyboard },
       variant,
       props,
       hidden,
       disabled,
       events,
       handled: [...handlers.keys()],
-      writable,
+      writable: painterWritable(writable, model),
       problems,
       blocked,
+      error: this.in.errors.get(key) ?? null,
       display,
-      children,
-      slots,
+      children: hidden ? [] : children,
+      slots: hidden ? {} : slots,
     };
   }
 
-  private tokens(model: ControlModel | undefined, node: ModelNode, declared: Record<string, PropField>, match: ContractMatch<ControlContract>, props: Record<string, Json>, degraded: string[], diagnose: (c: string, m: string) => void): void {
+  private tokens(model: ControlModel | undefined, node: ModelNode, declared: Record<string, PropField>, match: ContractMatch<ControlContract>, props: Record<string, Json>, degraded: string[], diagnose: (c: string, m: string, d?: string) => void): void {
     const refs: TokenRef[] = [];
     if (match.catalog.id === CORE_CATALOG_ID) {
       for (const [k, f] of Object.entries(declared)) {
@@ -702,22 +901,23 @@ class Run {
       try {
         refs.push(...model.tokens(node));
       } catch (e) {
-        diagnose('view.model', `the model failed to list its tokens: ${e instanceof Error ? e.message : String(e)}`);
+        diagnose('view.model', 'the model failed to list its tokens', e instanceof Error ? e.message : String(e));
       }
     }
     for (const ref of refs) {
       const found = this.in.design.token(ref.group, ref.name);
       if (found === 'own') continue;
       if (found === 'default') {
-        this.diag({ code: 'view.design', message: `the design system has no ${ref.group} token ${ref.name.slice(0, 64)}; the default design system's value is used` });
+        this.diag({ code: 'view.design', message: `the design system lacks a ${ref.group} token a prop names; the default design system's value is used`, detail: `token: ${ref.name.slice(0, 64)}` });
         continue;
       }
       const fallback = this.in.design.token(ref.group, ref.fallback) === 'none' ? null : ref.fallback;
       if (ref.path === '') define(props, ref.prop, fallback);
       else if (props[ref.prop] !== undefined) setAt(props[ref.prop]!, ref.path, fallback);
-      const message = `there is no ${ref.group} token ${ref.name.slice(0, 64)}; ${fallback ?? 'nothing'} is used instead`;
+      // A token name a prop holds may come from the app's state, so the words a painter gets do not repeat it.
+      const message = `a ${ref.group} token a prop names does not exist; ${fallback ?? 'nothing'} is used instead`;
       if (!degraded.includes(message)) degraded.push(message);
-      diagnose('view.design', message);
+      diagnose('view.design', message, `token: ${ref.name.slice(0, 64)}`);
     }
   }
 
@@ -727,10 +927,11 @@ class Run {
       used = new Set();
       this.used.set(key, used);
     }
-    let decisions = this.in.stores.egress.get(key);
+    const store = this.in.entry.stores.egress;
+    let decisions = store.get(key);
     if (decisions === undefined) {
       decisions = new Map();
-      this.in.stores.egress.set(key, decisions);
+      store.set(key, decisions);
     }
     const hit = decisions.get(address);
     if (hit !== undefined) {
@@ -798,29 +999,31 @@ class Run {
     return blocked;
   }
 
-  private writeOutput(app: App, key: string, name: string, pointer: string, path: string, value: Json, type: TypeRef, typeCtx: TypeContext, diagnose: (c: string, m: string) => void): void {
+  private writeOutput(ctx: Ctx, inst: Instance, name: string, pointer: string, value: Json, type: TypeRef, typeCtx: TypeContext, diagnose: (c: string, m: string, d?: string) => void): void {
     if (typeProblem(typeCtx, type, value) !== undefined) {
       diagnose('view.output', `the output ${name} computed a value of the wrong type; it is not written`);
       return;
     }
-    let last = this.in.stores.outputs.get(key);
+    const outputs = this.in.entry.stores.outputs;
+    let last = outputs.get(inst.key);
     if (last === undefined) {
       last = new Map();
-      this.in.stores.outputs.set(key, last);
+      outputs.set(inst.key, last);
     }
     const text = stableText(value);
     // Written only when the computed value changes, so a write that comes back as a state change cannot loop.
     if (last.get(name) === text) return;
     last.set(name, text);
-    if (jsonEqual(this.in.evaluator.path(app, path), value)) return;
-    this.writes.push({ app, key, pointer, value });
+    // A binding that cannot be read writes nothing.
+    const now = this.in.evaluator.binding(ctx.app, pointer, bindingContext(ctx.holder, inst.locals));
+    if (!now.ok || jsonEqual(now.value, value)) return;
+    this.writes.push({ app: ctx.app, key: inst.key, pointer, value, locals: inst.locals, holder: ctx.holder });
   }
 }
 
 type NodeKeyboard = ViewNode['accessibility']['keyboard'];
 
-export function resolveView(input: ResolveInput): ResolveOutput & { used: Map<string, Set<string>> } {
-  const run = new Run(input);
-  const out = run.run();
-  return { ...out, used: run.used };
+/** Resolves one visit of a view. */
+export function resolveView(input: ResolveInput): ResolveOutput {
+  return new Run(input).run();
 }

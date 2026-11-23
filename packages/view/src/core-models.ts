@@ -9,6 +9,7 @@
 import {
   acceptsFile,
   choiceProblems,
+  dateForm,
   dateProblems,
   fileProblems,
   multiChoiceProblems,
@@ -104,12 +105,13 @@ function inputModel(problems: Problems, check?: ValueCheck): ControlModel {
   };
 }
 
-const choiceCheck: ValueCheck = (node, v) => (v === null || (typeof v === 'string' && optionValues(node.props).includes(v)) ? undefined : 'that is not one of the options');
+/** Option values are strings, numbers or booleans, compared as `==` compares them: `1` and `"1"` are different options. */
+const choiceCheck: ValueCheck = (node, v) => (v === null || optionValues(node.props).includes(v as never) ? undefined : 'that is not one of the options');
 
 const multiChoiceCheck: ValueCheck = (node, v) => {
   if (!Array.isArray(v)) return 'the value must be a list';
   const allowed = optionValues(node.props);
-  if (v.some((x) => typeof x !== 'string' || !allowed.includes(x))) return 'every value must be one of the options';
+  if (v.some((x) => !allowed.includes(x as never))) return 'every value must be one of the options';
   if (new Set(v).size !== v.length) return 'an option is picked more than once';
   return undefined;
 };
@@ -132,8 +134,32 @@ const sliderCheck: ValueCheck = (node, v) => {
   return stepCheck(node, v);
 };
 
-/** A number input shows a value outside its range as a problem, so the person can type on, but a value between steps is refused. */
-const numberCheck: ValueCheck = (node, v) => (typeof v === 'number' ? stepCheck(node, v) : undefined);
+/** A number input refuses a number outside `min` and `max`, and one between two steps. Clearing it is always allowed. */
+const numberCheck: ValueCheck = (node, v) => {
+  if (typeof v !== 'number') return undefined;
+  const min = node.props['min'];
+  const max = node.props['max'];
+  if (typeof min === 'number' && v < min) return `the value is below ${min}`;
+  if (typeof max === 'number' && v > max) return `the value is above ${max}`;
+  return stepCheck(node, v);
+};
+
+/**
+ * A date input takes a value only in the form its mode sets, and refuses one before `min` or after
+ * `max` (each in the same form; values of one form compare as text). Clearing it is always allowed.
+ */
+const dateCheck: ValueCheck = (node, v) => {
+  if (v === null) return undefined;
+  const mode = node.props['mode'];
+  if (typeof v !== 'string' || !dateForm(mode, v)) {
+    return mode === 'time' ? 'a time is written HH:MM on a 24-hour clock' : mode === 'datetime' ? 'a date and time is written YYYY-MM-DDTHH:MM:SSZ, in UTC' : 'a date is written YYYY-MM-DD';
+  }
+  const min = node.props['min'];
+  const max = node.props['max'];
+  if (typeof min === 'string' && dateForm(mode, min) && v < min) return `the value is before ${min}`;
+  if (typeof max === 'string' && dateForm(mode, max) && v > max) return `the value is after ${max}`;
+  return undefined;
+};
 
 const fileCheck: ValueCheck = (node, v, services) => {
   if (!Array.isArray(v)) return 'the value must be a list of files';
@@ -155,7 +181,7 @@ const tabs: ControlModel = {
     if (n === 0) return { panels: [], display: { selected: null, tabs: [] }, data: { count: 0 } };
     let selected = int(ctx.node.props['selected']) ?? 0;
     if (selected < 0 || selected >= n) {
-      ctx.diagnose('view.prop', `there is no tab at position ${selected}; the first is shown`);
+      ctx.diagnose('view.prop', 'there is no tab at the selected position; the first is shown', `selected: ${selected}`);
       selected = 0;
     }
     return {
@@ -178,6 +204,11 @@ const tabs: ControlModel = {
   inputs: { selected: (v) => ({ event: 'change', payload: { value: v } }) },
 };
 
+/**
+ * Only the app opens a dialog. When the person dismisses it, `dismiss` is
+ * raised and, when `open` is bound, `false` is written; an unbound dialog
+ * stays open until the app makes `open` false.
+ */
 const dialog: ControlModel = {
   prepare(ctx) {
     const open = ctx.node.props['open'] === true;
@@ -188,7 +219,8 @@ const dialog: ControlModel = {
       run: async (ctx) => {
         if (ctx.node.props['open'] !== true) return refuse('the dialog is not open');
         if (ctx.node.props['dismissible'] === false) return refuse('this dialog cannot be dismissed');
-        return writeThen(ctx, 'open', false, {});
+        if (ctx.node.writable['open'] === 'bound') return writeThen(ctx, 'open', false, {});
+        return { ok: true, payload: {} };
       },
     },
   },
@@ -247,7 +279,7 @@ const link: ControlModel = {
       url = undefined;
     }
     if (view !== undefined && !ctx.views.includes(view)) {
-      ctx.diagnose('view.link', `there is no view ${view.slice(0, 64)} this link can open`);
+      ctx.diagnose('view.link', 'the link names no view this link can open', `view: ${view.slice(0, 64)}`);
       props['view'] = undefined;
       props['input'] = undefined;
       view = undefined;
@@ -261,15 +293,15 @@ const link: ControlModel = {
     return { props, display: { target }, data: { view: view ?? null, url: url ?? null, input: p['input'] ?? {} } };
   },
   events: {
+    // The author's activate handler runs first; a view link then opens its view as a navigate step would.
     activate: {
-      request: {},
       run: (ctx) => {
         const d = ctx.node.data;
         if (isObject(d) && typeof d['view'] === 'string') {
           ctx.navigate(d['view'], (d['input'] ?? {}) as Json);
-          return { ok: true, payload: {}, handler: false };
+          return { ok: true, payload: {} };
         }
-        if (isObject(d) && typeof d['url'] === 'string') return { ok: true, payload: {}, handler: false };
+        if (isObject(d) && typeof d['url'] === 'string') return { ok: true, payload: {} };
         return refuse('the link leads nowhere');
       },
     },
@@ -309,7 +341,7 @@ const listModel: ControlModel = {
 
 const TYPE_RANK: Record<string, number> = { number: 0, string: 1, boolean: 2, object: 3 };
 
-/** Orders two cell values: numbers by size, text without regard to case, then by type. */
+/** Orders two cell values: numbers by size, text without regard to case (text equal but for case is equal), then by type. */
 export function compareCells(a: Json, b: Json): number {
   const ta = typeof a;
   const tb = typeof b;
@@ -318,8 +350,8 @@ export function compareCells(a: Json, b: Json): number {
   if (ta === 'string') {
     const la = (a as string).toLowerCase();
     const lb = (b as string).toLowerCase();
-    if (la !== lb) return la < lb ? -1 : 1;
-    return a === b ? 0 : (a as string) < (b as string) ? -1 : 1;
+    // Text that differs only in case is equal, so such rows keep the order they were given in.
+    return la === lb ? 0 : la < lb ? -1 : 1;
   }
   if (ta === 'boolean') return (a ? 1 : 0) - (b ? 1 : 0);
   const sa = stableText(a);
@@ -337,6 +369,9 @@ interface TableData {
   columns: Record<string, Json>[];
   field: string;
   pageCount: number | null;
+  page: number;
+  /** Whether a next page is offered. */
+  hasNext: boolean;
 }
 
 function tableData(node: EventNode): TableData | undefined {
@@ -352,14 +387,22 @@ function prepareTable(ctx: PrepareContext): ReturnType<NonNullable<ControlModel[
   const items = list(p['items']);
   const field = typeof p['itemKey'] === 'string' ? p['itemKey'] : 'id';
   const ids = itemIds(items, field, ctx.diagnose);
-  const columns = list(p['columns']).filter((c): c is Record<string, Json> => isObject(c) && typeof c['field'] === 'string');
+  // A currency column with no currency takes env.currency; with neither its values are plain numbers.
+  let columnsChanged = false;
+  const columns = list(p['columns'])
+    .filter((c): c is Record<string, Json> => isObject(c) && typeof c['field'] === 'string')
+    .map((c) => {
+      if (c['format'] !== 'currency' || typeof c['currency'] === 'string') return c;
+      columnsChanged = true;
+      return ctx.currency !== null ? { ...c, currency: ctx.currency } : { ...c, format: 'number' };
+    });
   const complete = p['complete'] !== false;
   const sortKey = isObject(p['sort']) && typeof p['sort']['field'] === 'string' && (p['sort']['direction'] === 'asc' || p['sort']['direction'] === 'desc') ? p['sort'] : null;
   let order = items.map((_, i) => i);
   if (complete && sortKey !== null) {
     const sortField = sortKey['field'] as string;
     if (!columns.some((c) => c['field'] === sortField)) {
-      ctx.diagnose('view.prop', `the table has no column ${sortField.slice(0, 64)} to sort by`);
+      ctx.diagnose('view.prop', 'the table has no column of that name to sort by', `field: ${sortField.slice(0, 64)}`);
     } else {
       const dir = sortKey['direction'] === 'desc' ? -1 : 1;
       order = [...order].sort((a, b) => {
@@ -380,6 +423,10 @@ function prepareTable(ctx: PrepareContext): ReturnType<NonNullable<ControlModel[
   if (page < 1) page = 1;
   if (pageCount !== null && page > pageCount) page = pageCount;
   const shown = complete && size !== undefined ? order.slice((page - 1) * size, page * size) : order;
+  // Without a total, a partial table offers a next page while the current one is full.
+  const hasNext = pageCount !== null ? page < pageCount : size !== undefined && items.length >= size;
+  // Rows can be picked when the app handles select or keeps the selection; such a table is presented as a grid.
+  const selectable = ctx.handled.includes('select') || ctx.node.writable['selected'] === 'bound';
   const selected = new Set(list(p['selected']).map((k) => stableText(k)));
   const templates = ctx.slots.includes('cell');
   const custom = columns.filter((c) => c['format'] === 'custom');
@@ -397,10 +444,11 @@ function prepareTable(ctx: PrepareContext): ReturnType<NonNullable<ControlModel[
     return { id: ids[i]!, index: i, selected: isObject(item) && Object.hasOwn(item, field) && selected.has(stableText(item[field])), cells };
   });
   return {
-    props: { items: undefined, page },
+    props: { items: undefined, page, ...(columnsChanged ? { columns: columns as Json } : {}) },
     slots,
-    display: { rows, count: items.length, page, pageCount, pageSize: size ?? null, total, sort: sortKey, complete },
-    data: { items, shown, columns, field, pageCount } satisfies TableData,
+    display: { rows, count: items.length, page, pageCount, hasNext, pageSize: size ?? null, total, sort: sortKey, complete, selectable },
+    data: { items, shown, columns, field, pageCount, page, hasNext } satisfies TableData,
+    ...(selectable ? { role: 'grid' } : { unavailable: ['select'] }),
   };
 }
 
@@ -431,7 +479,11 @@ const table: ControlModel = {
         const sort = { field: req['field']!, direction: req['direction']! };
         const r = await ctx.write('sort', sort);
         if (!r.ok) return r;
-        if (ctx.node.writable['page'] === 'local' && ctx.node.props['complete'] !== false) await ctx.write('page', 1);
+        // A complete table returns to page 1 after sorting.
+        if (ctx.node.writable['page'] !== undefined && ctx.node.props['complete'] !== false && ctx.node.props['page'] !== 1) {
+          const back = await ctx.write('page', 1);
+          if (!back.ok) return back;
+        }
         return { ok: true, payload: sort };
       },
     },
@@ -439,7 +491,8 @@ const table: ControlModel = {
       run: async (ctx, req) => {
         const d = tableData(ctx.node);
         const page = req['page'];
-        if (typeof page !== 'number' || page < 1 || (d !== undefined && d.pageCount !== null && page > d.pageCount)) return invalid('there is no such page');
+        const last = d === undefined ? undefined : d.pageCount !== null ? d.pageCount : d.hasNext ? d.page + 1 : d.page;
+        if (typeof page !== 'number' || page < 1 || (last !== undefined && page > last)) return invalid('there is no such page');
         return writeThen(ctx, 'page', page, { page });
       },
     },
@@ -448,15 +501,8 @@ const table: ControlModel = {
     page: (v) => ({ event: 'page', payload: { page: v } }),
     sort: (v) => (isObject(v) ? { event: 'sort', payload: { field: v['field'] ?? null, direction: v['direction'] ?? null } } : undefined),
   },
-  check: (node, prop, v) => {
-    if (prop !== 'selected') return undefined;
-    if (!Array.isArray(v)) return 'the selection must be a list of keys';
-    if (node.props['selection'] !== 'multiple' && v.length > 1) return 'this table selects one row at a time';
-    const d = tableData(node);
-    const keys = new Set((d?.items ?? []).map((it) => stableText(cell(it, d!.field))));
-    if (v.some((k) => !keys.has(stableText(k)))) return 'the selection names a row that is not in the table';
-    return undefined;
-  },
+  // Picking a row is the select event; a painter never writes the selection itself.
+  eventOnly: ['selected'],
 };
 
 // Data and drawing
@@ -478,7 +524,15 @@ const chart: ControlModel = {
       for (const f of keep) if (isObject(item) && Object.hasOwn(item, f)) out[f] = item[f] ?? null;
       return out;
     });
-    return { props: { items: slim }, data: { items, fields } };
+    const props: Record<string, Json> = { items: slim };
+    // A series of its own currency format uses the chart's currency, else env.currency; with neither it is shown plainly.
+    const series = list(p['series']);
+    if (series.some((s) => isObject(s) && s['format'] === 'currency')) {
+      const currency = typeof p['currency'] === 'string' ? p['currency'] : ctx.currency;
+      if (currency !== null && typeof p['currency'] !== 'string') props['currency'] = currency;
+      if (currency === null) props['series'] = series.map((s) => (isObject(s) && s['format'] === 'currency' ? { ...s, format: 'plain' } : s));
+    }
+    return { props, data: { items, fields } };
   },
   events: {
     select: {
@@ -555,7 +609,7 @@ export function coreModels(): Record<string, ControlModel> {
   return {
     [core('textInput')]: inputModel(textProblems),
     [core('numberInput')]: inputModel(numberProblems, numberCheck),
-    [core('dateInput')]: inputModel(dateProblems),
+    [core('dateInput')]: inputModel(dateProblems, dateCheck),
     [core('toggle')]: inputModel(() => []),
     [core('choice')]: inputModel(choiceProblems, choiceCheck),
     [core('multiChoice')]: inputModel(multiChoiceProblems, multiChoiceCheck),

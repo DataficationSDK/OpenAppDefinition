@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ManualScheduler, code, find, findAll, nodes, open, state, viewDef } from './helpers.ts';
+import { ManualScheduler, code, find, findAll, nodes, open, state, top, viewDef } from './helpers.ts';
 import { renderText } from '../src/index.ts';
 
 const HOME = '/surfaces/visual/views/home/body';
+/** Keys of the first visit of the start view. */
+const KEY = `1:${HOME}`;
 
 test('when: a node exists only while its expression is exactly true', async () => {
   const d = viewDef(
@@ -47,11 +49,11 @@ test('each: one instance per element with as and index in scope, keyed by key, w
   assert.deepEqual(badges.map((b) => b.accessibility.label), ['0:A', '1:B', '2:dup', '3:nokey']);
   assert.deepEqual(
     badges.map((b) => b.key),
-    [`${HOME}/children/0["a"]`, `${HOME}/children/0["b"]`, `${HOME}/children/0[#2]`, `${HOME}/children/0[#3]`],
+    [`${KEY}/children/0["a"]`, `${KEY}/children/0["b"]`, `${KEY}/children/0[#2]`, `${KEY}/children/0[#3]`],
   );
   const texts = findAll(tree, (n) => n.id === 'plain');
   assert.deepEqual(texts.map((t) => t.props['value']), ['0=x', '1=y']);
-  assert.deepEqual(texts.map((t) => t.key), [`${HOME}/children/1[#0]`, `${HOME}/children/1[#1]`]);
+  assert.deepEqual(texts.map((t) => t.key), [`${KEY}/children/1[#0]`, `${KEY}/children/1[#1]`]);
   const keyDiags = tree.diagnostics.filter((x) => x.code === 'view.key').map((x) => x.message);
   assert.equal(keyDiags.length, 2, 'a repeated key and a missing key are both reported');
   assert.equal(new Set(nodes(tree).map((n) => n.key)).size, nodes(tree).length, 'keys are unique');
@@ -70,7 +72,7 @@ test('keys are stable across updates: an element keeps its key when others are a
   assert.equal(code(await session.event(before.key, 'press', {})), 'ok');
   const after = find(session.current(), 'B');
   assert.equal(after.key, before.key);
-  assert.equal(find(session.current(), 'A').key, `${HOME}/children/0["a"]`);
+  assert.equal(find(session.current(), 'A').key, `${KEY}/children/0["a"]`);
 });
 
 test('props: contract defaults, then the variant preset, then explicit props; the common props become node fields', async () => {
@@ -97,17 +99,63 @@ test('props: contract defaults, then the variant preset, then explicit props; th
   assert.ok(t.diagnostics.some((x) => x.code === 'view.variant' && x.message.includes('sparkly')));
 });
 
-test('an expression error in one prop is contained: the prop is left out, the others are evaluated, and a diagnostic names it', async () => {
-  const d = viewDef({ control: 'core:stat', id: 's', props: { label: 'Total', value: '=state.items[3]', format: 'currency' } }, { state: { items: { type: 'integer[]', initial: [] } } });
+test('an expression error in one prop is contained: the prop is left out so its default applies, the others are evaluated, and a diagnostic names it', async () => {
+  const d = viewDef(
+    { control: 'core:stack', children: [{ control: 'core:stat', id: 's', props: { label: 'Total', value: 3, format: '=state.formats[3]', trend: '=state.trends[3]' } }] },
+    { state: { trends: { type: 'any[]', initial: [] }, formats: { type: 'any[]', initial: [] } } },
+  );
   const { session } = await open(d);
   const s = find(session.current(), 's');
   assert.equal(s.props['label'], 'Total');
-  assert.equal(s.props['format'], 'currency');
-  assert.ok(!('value' in s.props));
-  const diag = session.current().diagnostics.find((x) => x.code === 'view.expression' && x.message.includes('value'));
+  assert.equal(s.props['format'], 'plain', 'the failing prop is absent, so its default applies');
+  assert.ok(!('trend' in s.props));
+  const diag = session.current().diagnostics.find((x) => x.code === 'view.expression' && x.message.includes('trend'));
   assert.ok(diag !== undefined);
-  assert.match(diag.message, /\(expression\.error: /, 'the runtime\'s error code and message are in the diagnostic');
-  assert.ok(diag.message.length < 500);
+  assert.doesNotMatch(diag.message, /expression\.error/, 'a painter gets the presenter\'s own words, not the runtime\'s message');
+  // The host gets the runtime's error code and message through the local session.
+  const detail = session.hostDiagnostics().find((x) => x.code === 'view.expression' && x.message.includes('trend'));
+  assert.match(detail?.detail ?? '', /^expression\.error: /);
+  assert.ok((detail?.detail ?? '').length < 500);
+});
+
+test('diagnostics a painter receives never carry a value of the app\'s state; the host still sees the runtime\'s message', async () => {
+  const d = viewDef(
+    {
+      control: 'core:stack',
+      children: [
+        { control: 'core:text', id: 't', props: { value: '=string(number(state.secret))' } },
+        { control: 'core:tabs', id: 'tabs', props: { selected: '=state.position' }, children: [{ control: 'core:group', props: { title: 'Only' } }] },
+        { control: 'core:link', id: 'l', props: { label: 'Go', view: '=state.secret' } },
+        { control: 'core:button', id: 'go', props: { label: 'Go' }, on: { press: { navigate: 'other', with: { id: '=state.secret' } } } },
+      ],
+    },
+    {
+      state: { secret: { type: 'any', initial: 'TOPSECRET-123', sensitive: true }, position: { type: 'integer', initial: 987654 } },
+    },
+    { other: { input: { id: { type: 'integer', description: 'Which.' } }, body: { control: 'core:text', props: { value: 'Other' } } } },
+  );
+  const { session } = await open(d);
+  assert.equal(code(await session.event(find(session.current(), 'go').key, 'press', {})), 'ok');
+  const surface = JSON.stringify(session.current().diagnostics);
+  assert.doesNotMatch(surface, /TOPSECRET|987654/);
+  assert.ok(session.current().diagnostics.some((x) => x.code === 'view.navigate'));
+  const host = JSON.stringify(session.hostDiagnostics());
+  assert.match(host, /TOPSECRET/, 'the host still sees what went wrong');
+  assert.match(host, /987654/);
+});
+
+test('a failing required prop gives the node\'s placeholder, with its accessible label', async () => {
+  const d = viewDef(
+    { control: 'core:stack', children: [{ control: 'core:stat', id: 's', props: { label: 'Total', value: '=state.items[3]' } }, { control: 'core:text', id: 'nothing', props: { value: '=state.missing' } }] },
+    { state: { items: { type: 'integer[]', initial: [] }, missing: { type: 'string?' } } },
+  );
+  const { session } = await open(d);
+  const s = find(session.current(), 's');
+  assert.equal(s.control, null);
+  assert.deepEqual(s.replaced, { requested: 'org.openappdefinition.core:stat', by: 'placeholder', note: 'the required prop value has no value' });
+  assert.equal(s.accessibility.label, 'Total');
+  assert.deepEqual(s.events, []);
+  assert.equal(find(session.current(), 'nothing').replaced?.by, 'placeholder', 'a required prop whose value does not fit has no value either');
 });
 
 test('a prop that is really null is kept apart from a failure, and view bindings see env.surface as visual', async () => {
@@ -203,7 +251,7 @@ test('the tree is plain, frozen JSON that shares nothing with the app state', as
   const { app, session } = await open(d);
   const tree = session.current();
   assert.deepEqual(JSON.parse(JSON.stringify(tree)), tree);
-  assert.ok(Object.isFrozen(tree) && Object.isFrozen(tree.root!) && Object.isFrozen(find(tree, 'c').props));
+  assert.ok(Object.isFrozen(tree) && Object.isFrozen(top(tree).root!) && Object.isFrozen(find(tree, 'c').props));
   assert.throws(() => {
     (find(tree, 'c').props['items'] as { v: number }[])[0]!.v = 99;
   });
@@ -221,8 +269,9 @@ test('the title is evaluated with the view input, and accessibility facts come f
   const d = viewDef({ control: 'core:numberInput', id: 'n', props: { label: 'Amount' }, bind: { value: 'state.amount' } }, { state: { amount: { type: 'number?' } } });
   const { session } = await open(d);
   const n = find(session.current(), 'n');
-  assert.equal(session.current().title, 'Home');
+  assert.equal(top(session.current()).title, 'Home');
   assert.equal(n.accessibility.role, 'spinbutton');
+  assert.deepEqual(n.accessibility.alternateRoles, ['textbox']);
   assert.equal(n.accessibility.label, 'Amount');
   assert.deepEqual(n.accessibility.keyboard.map((k) => k.key), ['ArrowUp', 'ArrowDown']);
   assert.equal(n.control, 'org.openappdefinition.core:numberInput');
@@ -239,8 +288,8 @@ test('bursts of state changes are coalesced into one resolve', async () => {
   const { app, session } = await open(d, { schedule: scheduler.schedule });
   const seen: number[] = [];
   session.subscribe((v) => seen.push(v.revision));
-  const alice = { id: 'alice', kind: 'person' as const, name: 'Alice', roles: [], onBehalfOf: null };
-  for (let i = 0; i < 5; i++) await app.invoke('inc', {}, { principal: alice, surface: null });
+  
+  for (let i = 0; i < 5; i++) await app.invoke('inc', {}, { surface: null });
   await app.settled();
   assert.equal(scheduler.size, 1, 'one resolve is scheduled for the whole burst');
   assert.equal(find(session.current(), 't').props['value'], '0', 'nothing is resolved until the scheduled run');

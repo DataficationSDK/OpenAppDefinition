@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { code, find, findAll, open, state, viewDef } from './helpers.ts';
+import { code, find, findAll, open, state, top, viewDef, viewName } from './helpers.ts';
 import { TABLE_AUTO_PAGE_SIZE } from '../src/index.ts';
 import type { Json, ViewNode } from '../src/index.ts';
 
@@ -89,7 +89,7 @@ test('file input: a painter may remove files, but adds only files the host says 
   assert.equal(code(await host.session.event(key2, 'change', { value: [{ ...fresh, id: 'forged' }] })), 'action.invalidInput');
 });
 
-test('tabs: only the selected panel is resolved, every panel has a caption, and change moves between them', async () => {
+test('tabs: only the selected panel is shown, every panel has a caption, and change moves between them', async () => {
   const d = viewDef(
     {
       control: 'core:tabs',
@@ -116,13 +116,77 @@ test('tabs: only the selected panel is resolved, every panel has a caption, and 
   assert.throws(() => find(session.current(), 'one'));
 });
 
-test('dialog: closed dialogs resolve no contents; dismiss writes open false and runs the handler; only the app opens one', async () => {
+test('tabs and dialogs inside a form: a panel not selected and a closed dialog keep what was typed in them, take no requests, and their inputs count toward the form', async () => {
+  const d = viewDef(
+    {
+      control: 'core:form',
+      id: 'f',
+      props: { label: 'Signup', submitLabel: 'Send' },
+      bind: { valid: 'state.valid' },
+      on: { submit: { set: 'state.sent', to: true } },
+      children: [
+        {
+          control: 'core:tabs',
+          id: 'tabs',
+          children: [
+            { control: 'core:group', props: { title: 'You' }, children: [{ control: 'core:textInput', id: 'name', props: { label: 'Name' } }] },
+            { control: 'core:group', props: { title: 'Address' }, children: [{ control: 'core:textInput', id: 'street', props: { label: 'Street', required: true }, bind: { value: 'state.street' } }] },
+          ],
+        },
+        { control: 'core:button', id: 'showMore', props: { label: 'More' }, on: { press: { set: 'state.more', to: true } } },
+        {
+          control: 'core:dialog',
+          id: 'more',
+          props: { title: 'More', open: '=state.more' },
+          children: [
+            { control: 'core:textInput', id: 'code', props: { label: 'Code', required: true } },
+            { control: 'core:button', id: 'done', props: { label: 'Done' }, on: { press: { set: 'state.more', to: false } } },
+          ],
+        },
+      ],
+    },
+    { state: { valid: { type: 'boolean?' }, sent: { type: 'boolean', initial: false }, street: { type: 'string?' }, more: { type: 'boolean', initial: false } } },
+  );
+  const { app, session } = await open(d);
+  const form = (): ViewNode => find(session.current(), 'f');
+  assert.equal(code(await session.input(find(session.current(), 'name').key, 'value', 'Ada')), 'ok');
+  await session.settled();
+  // The street on the second panel and the code in the closed dialog are required and empty: the form is not valid.
+  assert.equal(display(form())['valid'], false);
+  assert.equal(state(app)['valid'], false);
+  assert.equal(code(await session.event(form().key, 'submit', {})), 'action.invalidInput', 'submit is refused while a panel not shown holds a problem');
+  assert.equal(state(app)['sent'], false);
+  // Nodes of a panel not selected are not in the tree and take no requests.
+  const streetKey = find(session.current(), 'f').key.replace(/body$/, 'body/children/0/children/1/children/0');
+  assert.equal(code(await session.input(streetKey, 'value', 'Main St')), 'action.forbidden');
+  // Switching tabs keeps what was typed on the panel left.
+  assert.equal(code(await session.event(find(session.current(), 'tabs').key, 'change', { value: 1 })), 'ok');
+  assert.throws(() => find(session.current(), 'name'));
+  assert.equal(code(await session.input(find(session.current(), 'street').key, 'value', 'Main St')), 'ok');
+  assert.equal(code(await session.event(find(session.current(), 'tabs').key, 'change', { value: 0 })), 'ok');
+  assert.equal(find(session.current(), 'name').props['value'], 'Ada', 'what was typed on a panel switched away is kept');
+  assert.equal(display(form())['valid'], false, 'the closed dialog still holds a problem');
+  // Open the dialog, fill it in, close it: what was typed stays, and the form becomes valid.
+  assert.equal(code(await session.event(find(session.current(), 'showMore').key, 'press', {})), 'ok');
+  assert.equal(code(await session.input(find(session.current(), 'code').key, 'value', 'X1')), 'ok');
+  assert.equal(code(await session.event(find(session.current(), 'done').key, 'press', {})), 'ok');
+  assert.throws(() => find(session.current(), 'code'), 'a closed dialog shows no contents');
+  await session.settled();
+  assert.equal(display(form())['valid'], true);
+  assert.equal(state(app)['valid'], true);
+  assert.equal(code(await session.event(form().key, 'submit', {})), 'ok');
+  assert.equal(state(app)['sent'], true);
+  assert.equal(code(await session.event(find(session.current(), 'showMore').key, 'press', {})), 'ok');
+  assert.equal(find(session.current(), 'code').props['value'], 'X1', 'what was typed in the dialog is kept while it was closed');
+});
+
+test('dialog: closed dialogs show no contents; dismiss writes open false and runs the handler; only the app opens one', async () => {
   const d = viewDef(
     {
       control: 'core:stack',
       children: [
         { control: 'core:dialog', id: 'dlg', props: { title: 'Sure?' }, bind: { open: 'state.open' }, on: { dismiss: { set: 'state.dismissed', to: true } }, children: [{ control: 'core:text', id: 'inside', props: { value: 'Body' } }] },
-        { control: 'core:dialog', id: 'stuck', props: { title: 'Must choose', open: true, dismissible: false }, children: [] },
+        { control: 'core:dialog', id: 'stuck', props: { title: 'Must choose', open: '=state.dismissed', dismissible: false }, children: [] },
       ],
     },
     { state: { open: { type: 'boolean', initial: false }, dismissed: { type: 'boolean', initial: false } } },
@@ -133,7 +197,7 @@ test('dialog: closed dialogs resolve no contents; dismiss writes open false and 
   assert.equal(code(await session.input(find(session.current(), 'dlg').key, 'open', true)), 'action.invalidInput');
   assert.equal(state(app)['open'], false);
   // Open it the way the app would: through state.
-  const ok = await app.write('/surfaces/visual/views/home/body/children/0/bind/open', true, { principal: { id: 'alice', kind: 'person', roles: [], onBehalfOf: null }, surface: 'visual' });
+  const ok = await app.write('/surfaces/visual/views/home/body/children/0/bind/open', true, { surface: 'visual' });
   assert.equal(ok.ok, true);
   await session.settled();
   assert.ok(find(session.current(), 'inside'));
@@ -185,8 +249,8 @@ test('form: valid is computed from the inputs inside, written once per change, a
   assert.equal(code(await session.event(form().key, 'submit', {})), 'action.invalidInput');
   assert.equal(display(form())['attempted'], true);
   assert.equal(state(app)['saved'], null);
-  assert.equal(code(await session.event(find(session.current(), 'amount').key, 'change', { value: 0 })), 'ok');
-  assert.deepEqual(find(session.current(), 'amount').problems.map((p) => p.code), ['min']);
+  assert.equal(code(await session.event(find(session.current(), 'amount').key, 'change', { value: 0 })), 'action.invalidInput', 'a number below min is refused, not written');
+  assert.deepEqual(find(session.current(), 'amount').problems.map((p) => p.code), ['required']);
   assert.equal(code(await session.event(find(session.current(), 'amount').key, 'change', { value: 3 })), 'ok');
   await session.settled();
   assert.equal(display(form())['valid'], true);
@@ -231,10 +295,10 @@ test('link: a view link navigates, an unsafe address is dropped, and only http, 
   assert.deepEqual(find(t, 'go').events, ['activate']);
   assert.equal(code(await session.event(find(t, 'js').key, 'activate', {})), 'action.forbidden');
   assert.equal(code(await session.event(find(t, 'web').key, 'activate', {})), 'ok');
-  assert.equal(session.current().view, 'home', 'an outside address is left to the painter');
+  assert.equal(viewName(session.current()), 'home', 'an outside address is left to the painter');
   assert.equal(code(await session.event(find(t, 'go').key, 'activate', {})), 'ok');
-  assert.equal(session.current().view, 'details');
-  assert.equal(session.current().title, 'Request r1');
+  assert.equal(viewName(session.current()), 'details');
+  assert.equal(top(session.current()).title, 'Request r1');
   assert.equal(session.current().canGoBack, true);
 });
 
@@ -261,7 +325,7 @@ test('list: one item instance per element, keyed by itemKey, and select derives 
   assert.ok(!('items' in list.props), 'the raw items stay with the presenter');
   assert.ok(!JSON.stringify(session.current()).includes('kept back'));
   const second = list.slots['item']![1]!.nodes[0]!;
-  assert.equal(second.key, '/surfaces/visual/views/home/body/slots/item["t2"]');
+  assert.equal(second.key, '1:/surfaces/visual/views/home/body/slots/item["t2"]');
   assert.equal(code(await session.event(second.key, 'change', { value: false })), 'ok');
   assert.deepEqual(state(app)['toggled'], ['t2', 1, false], 'a slot handler runs with the slot variables the presenter recorded');
   assert.equal(code(await session.event(list.key, 'select', { index: 0 })), 'ok');
@@ -314,19 +378,30 @@ test('table: a complete table sorts and pages itself; cell instances exist only 
   assert.equal(display(tbl)['page'], 3);
   assert.equal((display(tbl)['rows'] as unknown[]).length, 2);
   assert.equal(tbl.props['page'], 3);
-  assert.deepEqual(tbl.writable, { sort: 'local', page: 'local', selected: 'local' });
+  assert.deepEqual(tbl.writable, { sort: 'local', page: 'local' }, 'the selection changes only through select');
 });
 
-test('table: selection toggles by row key, single and multiple', async () => {
+test('table sorting: text without regard to case, numbers by size before text, missing and null values last, ties in the order given, both directions', async () => {
+  const items = [{ id: 1, n: 'b' }, { id: 2, n: 'A' }, { id: 3, n: null }, { id: 4 }, { id: 5, n: 'a' }, { id: 6, n: 'B' }, { id: 7, n: 10 }, { id: 8, n: 9 }];
+  const d = viewDef({ control: 'core:table', id: 't', props: { label: 'T', items, columns: [{ field: 'id', label: 'Id' }, { field: 'n', label: 'N', sortable: true }] } });
+  const { session } = await open(d);
+  const order = (): Json[] => (display(find(session.current(), 't'))['rows'] as { cells: { value: Json }[] }[]).map((r) => r.cells[0]!.value);
+  assert.equal(code(await session.event(find(session.current(), 't').key, 'sort', { field: 'n', direction: 'asc' })), 'ok');
+  assert.deepEqual(order(), [8, 7, 2, 5, 1, 6, 3, 4]);
+  assert.equal(code(await session.event(find(session.current(), 't').key, 'sort', { field: 'n', direction: 'desc' })), 'ok');
+  assert.deepEqual(order(), [1, 6, 2, 5, 7, 8, 3, 4], 'missing values stay last and ties keep the order given');
+});
+
+test('table: selection toggles by row key, single and multiple, only through select', async () => {
   const d = viewDef(
     {
       control: 'core:stack',
       children: [
         { control: 'core:table', id: 'one', props: { label: 'One', items: '=state.rows', columns: [{ field: 'name', label: 'Name' }] }, bind: { selected: 'state.picked' }, on: { select: { set: 'state.last', to: '=event.selected' } } },
-        { control: 'core:table', id: 'many', props: { label: 'Many', items: '=state.rows', selection: 'multiple', columns: [{ field: 'name', label: 'Name' }] } },
+        { control: 'core:table', id: 'many', props: { label: 'Many', items: '=state.rows', selection: 'multiple', columns: [{ field: 'name', label: 'Name' }] }, on: { select: { set: 'state.manyLast', to: '=event.index' } } },
       ],
     },
-    { state: { rows: { type: 'any[]', initial: rows(3) }, picked: { type: 'any[]', initial: [] }, last: { type: 'any' } } },
+    { state: { rows: { type: 'any[]', initial: rows(3) }, picked: { type: 'any[]', initial: [] }, last: { type: 'any' }, manyLast: { type: 'integer?' } } },
   );
   const { app, session } = await open(d);
   const k = (id: string) => find(session.current(), id).key;
@@ -342,9 +417,18 @@ test('table: selection toggles by row key, single and multiple', async () => {
   assert.deepEqual(find(session.current(), 'many').props['selected'], ['r0', 'r2']);
   const selectedRows = (display(find(session.current(), 'many'))['rows'] as { selected: boolean }[]).map((r) => r.selected);
   assert.deepEqual(selectedRows, [true, false, true]);
-  assert.equal(code(await session.input(k('one'), 'selected', ['r0', 'r1'])), 'action.invalidInput', 'a single-selection table takes one key');
-  assert.equal(code(await session.input(k('many'), 'selected', ['nope'])), 'action.invalidInput', 'keys must name rows');
-  assert.equal(code(await session.input(k('many'), 'selected', [])), 'ok');
+  // Picking a row is the select event: a painter cannot write the selection, so select always runs.
+  assert.equal(Object.hasOwn(find(session.current(), 'one').writable, 'selected'), false);
+  assert.equal(Object.hasOwn(find(session.current(), 'many').writable, 'selected'), false);
+  assert.equal(code(await session.input(k('one'), 'selected', ['r0'])), 'action.forbidden');
+  assert.equal(code(await session.input(k('many'), 'selected', [])), 'action.forbidden');
+  assert.deepEqual(state(app)['picked'], []);
+  assert.deepEqual(find(session.current(), 'many').props['selected'], ['r0', 'r2']);
+  // A table whose rows cannot be picked offers neither.
+  const plain = await open(viewDef({ control: 'core:table', id: 'plain', props: { label: 'Plain', items: rows(2), columns: [{ field: 'name', label: 'Name' }] } }));
+  const t = find(plain.session.current(), 'plain');
+  assert.equal(t.events.includes('select'), false);
+  assert.equal(code(await plain.session.input(t.key, 'selected', ['r0'])), 'action.forbidden');
 });
 
 test('table: a partial table keeps the order it is given and pages by its total; a large complete table pages itself', async () => {
@@ -383,7 +467,8 @@ test('chart: select derives the record from its position and checks the series; 
   const { app, session } = await open(d);
   const c = find(session.current(), 'c');
   assert.deepEqual((c.props['series'] as { color: string }[]).map((s) => s.color), ['category1', 'category2']);
-  assert.ok(c.degraded.some((x) => x.includes('brandPurple')));
+  assert.ok(c.degraded.some((x) => x.includes('does not exist')), 'the node is marked degraded, in words that do not repeat the prop\'s value');
+  assert.ok(session.hostDiagnostics().some((x) => x.detail === 'token: brandPurple'));
   assert.equal(code(await session.event(c.key, 'select', { index: 1, series: 'w' })), 'ok');
   assert.deepEqual(state(app)['picked'], ['b', 'w']);
   assert.equal(code(await session.event(c.key, 'select', { index: 1, series: 'k' })), 'action.invalidInput');
@@ -451,6 +536,7 @@ test('a change the handler refuses or fails is not shown: the view shows what th
         },
         { control: 'core:textInput', id: 'echo', props: { label: 'Echo', value: '=state.word' }, on: { change: { set: 'state.seen', to: '=event.value' } } },
         { control: 'core:dialog', id: 'dlg', props: { title: 'Sure?', open: '=state.open' }, on: { dismiss: { run: 'closeDialog' } }, children: [] },
+        { control: 'core:button', id: 'openDialog', props: { label: 'Open the dialog' }, on: { press: { set: 'state.open', to: true } } },
       ],
     },
     {
@@ -461,7 +547,7 @@ test('a change the handler refuses or fails is not shown: the view shows what th
         pick: { type: 'string?', initial: 'a' },
         word: { type: 'string', initial: 'start' },
         seen: { type: 'string?' },
-        open: { type: 'boolean', initial: true },
+        open: { type: 'boolean', initial: false },
       },
       actions: {
         goToPage: { description: 'Show a page.', input: { page: { type: 'integer', description: 'The page.' } }, allow: 'input.page <= 2', steps: [{ set: 'state.page', to: '=input.page' }] },
@@ -506,6 +592,7 @@ test('a change the handler refuses or fails is not shown: the view shows what th
   assert.equal(state(app)['seen'], 'typed');
 
   // A dialog whose dismiss handler is refused stays open.
+  assert.equal(code(await session.event(node('openDialog').key, 'press', {})), 'ok');
   assert.equal(code(await session.event(node('dlg').key, 'dismiss', {})), 'action.forbidden');
   assert.equal(node('dlg').props['open'], true);
   assert.equal(display(node('dlg'))['open'], true);

@@ -1,11 +1,11 @@
 /**
- * @openappdefinition/view: the presenter of the visual surface. It turns a
- * running app's current view into a fully resolved, plain JSON tree that any
+ * @openappdefinition/view: the presenter of the visual surface. It turns the
+ * views of a running app into a fully resolved, plain JSON surface that any
  * painter can draw, and carries what the person does back to the runtime.
  * It contains no drawing and no DOM code, and runs in browsers and Node.
  */
-export { createSession, LocalSession, DEFAULT_LIMITS } from './session.ts';
-export { serveSession, connectSession, RemoteSession, PROTOCOL_VERSION } from './protocol.ts';
+export { createSession, LocalSession, DEFAULT_LIMITS, MAX_QUESTIONS, MAX_SHOWN } from './session.ts';
+export { serveSession, connectSession, emptySurface, RemoteSession, PROTOCOL_VERSION, MAX_PROMPT_PENDING } from './protocol.ts';
 export type { ViewTransport, ClientMessage, ServerMessage, ServeOptions, SessionServer, ConnectOptions } from './protocol.ts';
 export { renderText } from './text.ts';
 export { coreModels, CORE_CATALOG_ID, compareCells, itemIds, safeLinkAddress, TABLE_AUTO_PAGE_ABOVE, TABLE_AUTO_PAGE_SIZE } from './core-models.ts';
@@ -32,15 +32,22 @@ export type {
   FileRefLike,
   Json,
   NodeAccessibility,
+  NodeError,
+  Question,
   Replacement,
   ResolvedDesign,
-  ResolvedView,
+  ResolvedSurface,
+  Section,
   SessionLimits,
   SessionOptions,
   SessionResult,
+  ShownView,
   SlotInstance,
   TypeStyle,
   ViewDiagnostic,
+  HostDiagnostic,
+  ViewEnd,
+  ViewEndReason,
   ViewError,
   ViewNode,
   ViewProblem,
