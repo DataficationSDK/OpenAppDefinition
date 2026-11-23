@@ -122,14 +122,18 @@ function forAgent(error: AppError, readable: (entry: string) => boolean): AppErr
 }
 
 const UNREADABLE_CURSOR: AppError = Object.freeze({ code: 'action.invalidInput', message: 'after is not a cursor this log gave; read again from the start, without after' });
+const UNKNOWN_ORDER: AppError = Object.freeze({ code: 'action.invalidInput', message: 'order is "oldest" or "newest"' });
 
 /**
  * A cursor of the audit log says where reading stood: the id of the last
- * record read and how many records kept for the life of the instance the
- * reader had read up to it (`<count>.<id>`).
+ * record read, and a count of records kept for the life of the instance.
+ * Reading oldest first (`<count>.<id>`) the count is of those the reader
+ * had read up to and including that record; reading newest first
+ * (`n<count>.<id>`) it is of those older than that record, which the reader
+ * has still to read. A cursor is read only in the order that gave it.
  */
-function readCursor(text: string): { lives: number; id: string } | undefined {
-  const m = /^(0|[1-9][0-9]{0,8})\.([^\s]{1,200})$/.exec(text);
+function readCursor(text: string, order: 'oldest' | 'newest'): { lives: number; id: string } | undefined {
+  const m = (order === 'newest' ? /^n(0|[1-9][0-9]{0,8})\.([^\s]{1,200})$/ : /^(0|[1-9][0-9]{0,8})\.([^\s]{1,200})$/).exec(text);
   return m === null ? undefined : { lives: Number(m[1]), id: m[2]! };
 }
 
@@ -157,6 +161,32 @@ function resumeAt(all: readonly (AuditView | AuditTombstone)[], cursor: { lives:
     if (life(all[i]!.id) && ++seen === cursor.lives) return i + 1;
   }
   return all.length;
+}
+
+/**
+ * Where the page after a cursor ends in what the reader reads (`all`,
+ * oldest first), reading newest first: before the record the cursor names.
+ * When the reader no longer sees it but the log keeps it, before its place
+ * in the log. When the log no longer keeps it, every ordinary record before
+ * it went first, so what remains before it is the records kept for life
+ * the reader had still to read: the first `lives` of what the reader reads,
+ * and never past an ordinary record, which is newer.
+ */
+function endBefore(all: readonly (AuditView | AuditTombstone)[], cursor: { lives: number; id: string }, life: (id: string) => boolean, log: readonly { id: string }[]): number {
+  const at = all.findIndex((r) => r.id === cursor.id);
+  if (at >= 0) return at;
+  const place = log.findIndex((r) => r.id === cursor.id);
+  if (place >= 0) {
+    const earlier = new Set(log.slice(0, place).map((r) => r.id));
+    for (let i = all.length - 1; i >= 0; i--) if (earlier.has(all[i]!.id)) return i + 1;
+    return 0;
+  }
+  let end = 0;
+  for (let i = 0; i < all.length && end < cursor.lives; i++) {
+    if (!life(all[i]!.id)) break;
+    end = i + 1;
+  }
+  return end;
 }
 
 function refuseAnswer(code: string, message: string): AnswerResult {
@@ -799,8 +829,10 @@ export class AppImpl implements App {
    * member their own invocations and what those caused on their own
    * behalf in full, the rest in outline; an agent its own invocations in
    * full, and in outline what they caused and, with full access, every
-   * other record. Paged by a cursor (`after`, `next`) that survives the
-   * log letting go of the record it names, and bounded (`limit`, at most
+   * other record. Oldest first, or newest first with `order: 'newest'`,
+   * which gives the same records reversed. Paged by a cursor (`after`,
+   * `next`) that belongs to the order that gave it and survives the log
+   * letting go of the record it names, and bounded (`limit`, at most
    * 500). A session that ended, or a principal that holds no access, reads
    * nothing. This is the only way a principal reads the log.
    */
@@ -811,6 +843,8 @@ export class AppImpl implements App {
     const reader = k.auditReader(this.principal);
     if (reader === null || query === null || typeof query !== 'object') return none;
     const limit = Number.isSafeInteger(query.limit) && (query.limit as number) > 0 ? Math.min(query.limit as number, MAX_AUDIT_PAGE) : DEFAULT_AUDIT_PAGE;
+    const order = query.order === undefined ? 'oldest' : query.order;
+    if (order !== 'oldest' && order !== 'newest') return { records: [], next: null, error: UNKNOWN_ORDER };
     try {
       if (typeof query.why === 'string') return { records: k.auditLog.whyFor(k.app, query.why, reader).slice(-MAX_AUDIT_PAGE), next: null };
       const filter: { kind?: AuditKind | AuditKind[]; from?: string; to?: string } = {};
@@ -822,12 +856,22 @@ export class AppImpl implements App {
         const e = k.auditLog.get(id);
         return e !== undefined && !('evicted' in e) && keptForLife(e);
       };
-      let start = 0;
+      let cursor: { lives: number; id: string } | undefined;
       if (query.after !== undefined) {
-        const cursor = typeof query.after === 'string' ? readCursor(query.after) : undefined;
+        cursor = typeof query.after === 'string' ? readCursor(query.after, order) : undefined;
         if (cursor === undefined) return { records: [], next: null, error: UNREADABLE_CURSOR };
-        start = resumeAt(all, cursor, life, k.auditLog.query({ app: k.app }));
       }
+      if (order === 'newest') {
+        // The same records as oldest first, reversed: a page ends where the one before it began.
+        const end = cursor === undefined ? all.length : endBefore(all, cursor, life, k.auditLog.query({ app: k.app }));
+        const begin = Math.max(0, end - limit);
+        const records = all.slice(begin, end).reverse();
+        if (begin === 0 || records.length === 0) return { records, next: null };
+        let older = 0;
+        for (let i = 0; i < begin; i++) if (life(all[i]!.id)) older++;
+        return { records, next: `n${older}.${all[begin]!.id}` };
+      }
+      const start = cursor === undefined ? 0 : resumeAt(all, cursor, life, k.auditLog.query({ app: k.app }));
       const records = all.slice(start, start + limit);
       if (start + limit >= all.length || records.length === 0) return { records, next: null };
       let lives = 0;
@@ -1106,9 +1150,43 @@ export class AppImpl implements App {
         status = 'unanswered';
       }
       const view: RequestView = { key: info.key, name: info.name, part: [...info.part], personal: info.personal, required: info.required, byUse: info.byUse, status, answerable: info.status === 'declared' && this.answers(info) };
+      if (status === 'held') Object.assign(view, this.allowedOf(info));
       if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms);
       return deepFreeze(view);
     });
+  }
+
+  /**
+   * When a held request was allowed: the grant in force for it, for the
+   * instance or for the session's person, issued last. Who allowed it is
+   * told only when that is the session's own person or the owner, whom
+   * every member already sees among the people of the instance; an
+   * agent's session is told as its person would be. Anyone else is not
+   * named, and neither is anyone to a session that acts for no person.
+   */
+  private allowedOf(info: RequestInfo): Pick<RequestView, 'allowedAt' | 'allowedBy'> {
+    const k = this.k;
+    const person = this.session.person;
+    if (info.personal && person === null) return {};
+    let g: IssuedGrant | undefined;
+    try {
+      const live = k.grants
+        .list({ app: k.app, request: info.name, part: [...info.part], person: info.personal ? person!.id : null, valid: true })
+        .filter((x) => x.revokedAt === undefined && x.kind === info.kind && x.basis === info.basis);
+      g = live[live.length - 1];
+    } catch {
+      return {};
+    }
+    if (g === undefined) return {};
+    const out: Pick<RequestView, 'allowedAt' | 'allowedBy'> = { allowedAt: g.issuedAt };
+    const by = g.issuer;
+    if (person === null || by.kind !== 'person') return out;
+    const you = by.id === person.id;
+    const owner = k.owner.kind === 'person' && by.id === k.owner.id;
+    if (!you && !owner) return out;
+    const name = owner ? k.ownerName : (k.people.get(`person:${by.id}`)?.name ?? person.name ?? by.id);
+    out.allowedBy = { id: by.id, name, you };
+    return out;
   }
 
   async ask(keys?: string[]): Promise<AskResult> {

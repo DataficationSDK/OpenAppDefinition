@@ -571,8 +571,8 @@ export interface PeoplePage {
 }
 
 /**
- * A query of `App.audit`: records of some kinds, between two times, a page
- * after a record already read (`after`, the id of the last record of the
+ * A query of `App.audit`: records of some kinds, between two times, in an
+ * order, a page after the records already read (`after`, the `next` of the
  * previous page), at most `limit` (default 100, at most 500); or, with
  * `why`, the cause chain of one record, root first.
  */
@@ -582,6 +582,13 @@ export interface AuditQuery {
   to?: string;
   after?: string;
   limit?: number;
+  /**
+   * `'oldest'` (the default) reads the oldest records first and each `next`
+   * leads to newer ones; `'newest'` reads the newest first and each `next`
+   * leads to older ones. Both give the same records, reversed. A cursor is
+   * read only with the order that gave it. Not used with `why`.
+   */
+  order?: 'oldest' | 'newest';
   why?: string;
 }
 
@@ -589,14 +596,14 @@ export interface AuditQuery {
  * A page of the audit log as a principal may read it: each record in full
  * (`AuditRecord`) or in outline (`AuditOutline`: what happened, when, and
  * to which action, rule, flow or operation, without inputs, outputs or
- * messages), oldest first. `next` is the `after` of the following page, or
- * null on the last.
+ * messages), in the order the query asked for (oldest first by default).
+ * `next` is the `after` of the following page, or null on the last.
  */
 export interface AuditPage {
   records: (AuditView | AuditTombstone)[];
   /** The `after` of the following page, or null when this page is the last. */
   next: string | null;
-  /** Why nothing was read: `after` is not a cursor this log gave (`action.invalidInput`). */
+  /** Why nothing was read: `after` is not a cursor this log gave in this order, or `order` is neither order (`action.invalidInput`). */
   error?: AppError;
 }
 
@@ -787,6 +794,14 @@ export interface RequestView {
   answerable: boolean;
   /** What an approver would be shown, when it can be asked. */
   request?: ApprovalRequest;
+  /** For a request that is held: when the grant in force for it was issued (an ISO 8601 date and time). */
+  allowedAt?: string;
+  /**
+   * For a request that is held: who allowed it, only when that is the
+   * session's own person (`you`) or the owner of the instance; left out for
+   * anyone else. An agent's session is told as its person would be.
+   */
+  allowedBy?: { id: string; name: string; you: boolean };
 }
 
 /** The outcome of putting requests to a person (`App.ask`). */
@@ -925,8 +940,8 @@ export interface App {
   onEnd(listener: (end: SessionEnd) => void): () => void;
   /**
    * Reads the instance's audit log as this session's principal may (core
-   * section 15): records in full or in outline, oldest first, a bounded
-   * page at a time; or, with `why`, one record's cause chain. Empty for a
+   * section 15): records in full or in outline, oldest first or newest
+   * first (`order`), a bounded page at a time; or, with `why`, one record's cause chain. Empty for a
    * session that ended. The only way a principal reads the log.
    */
   audit(query?: AuditQuery): AuditPage;

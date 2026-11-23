@@ -5,7 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeProvider, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, state, ticks } from './helpers.ts';
+import { ManualClock, SeededRandom } from '../src/index.ts';
 import type { ApprovalContext, ApprovalRequest, Approver, CodeRunner, Decision, HostConfig } from '../src/index.ts';
+import { AuditLog, GrantStore } from '@openappdefinition/grants';
+import type { IssuedGrant } from '@openappdefinition/grants';
 
 const VISUAL = { surface: 'visual' } as const;
 
@@ -140,6 +143,87 @@ test('personal requests are answered by each person for themselves; members are 
   // A member cannot revoke a grant of the instance.
   assert.equal(b.revoke('desk').ok, false);
   assert.deepEqual(a.evaluate('=grants.desk'), { held: true, declined: false });
+});
+
+test('a request that is held says when it was allowed, and by whom when that is the session\'s own person or the owner', async () => {
+  const w = world();
+  const a = await loadOk(w.host, app(), alice, 'x');
+  const allowedByAlice = w.clock.now();
+  w.clock.advance(60_000);
+  const b = await openSession(w.host, a, bob);
+  const allowedByBob = w.clock.now();
+  const agent = await openSession(w.host, a, agentFor(bob, 'aide'), { via: b });
+  const view = (s: typeof a, key: string) => s.grants().find((g) => g.key === key)!;
+  // The owner sees their own answers as theirs.
+  assert.equal(view(a, 'desk').status, 'held');
+  assert.deepEqual(view(a, 'desk').allowedBy, { id: 'alice', name: 'Alice', you: true });
+  assert.equal(view(a, 'desk').allowedAt, allowedByAlice);
+  assert.deepEqual(view(a, 'peek').allowedBy, { id: 'alice', name: 'Alice', you: true });
+  // A member sees a request of the instance the owner allowed with the owner named, and their own personal request as theirs.
+  assert.deepEqual(view(b, 'desk').allowedBy, { id: 'alice', name: 'Alice', you: false });
+  assert.equal(view(b, 'desk').allowedAt, allowedByAlice);
+  assert.deepEqual(view(b, 'peek').allowedBy, { id: 'bob', name: 'Bob', you: true });
+  assert.equal(view(b, 'peek').allowedAt, allowedByBob);
+  // An agent's session is told as its person would be.
+  assert.deepEqual(view(agent, 'desk').allowedBy, view(b, 'desk').allowedBy);
+  assert.deepEqual(view(agent, 'peek').allowedBy, view(b, 'peek').allowedBy);
+  assert.equal(view(agent, 'peek').allowedAt, allowedByBob);
+  // A request that is not held says neither.
+  assert.equal(view(a, 'stash').status, 'unanswered');
+  assert.ok(!('allowedAt' in view(a, 'stash')) && !('allowedBy' in view(a, 'stash')));
+  assert.ok(b.revoke('peek').ok);
+  assert.equal(view(b, 'peek').status, 'declined');
+  assert.ok(!('allowedAt' in view(b, 'peek')) && !('allowedBy' in view(b, 'peek')));
+  // Turned off and on again: the moment is the new one.
+  w.clock.advance(60_000);
+  assert.ok(b.allow('peek').ok);
+  assert.equal(view(b, 'peek').status, 'held');
+  assert.equal(view(b, 'peek').allowedAt, w.clock.now());
+  assert.notEqual(view(b, 'peek').allowedAt, allowedByBob);
+  assert.deepEqual(view(b, 'peek').allowedBy, { id: 'bob', name: 'Bob', you: true });
+  // The owner's own personal request is not the member's to see: theirs stays as it was.
+  assert.equal(view(a, 'peek').allowedAt, allowedByAlice);
+});
+
+test('a session is never told of a member who allowed a request other than its own person, nor any person when it acts for no person', async () => {
+  // A store that says another member issued every grant of `desk` and `peek`: the session is told when, never who.
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  const random = new SeededRandom(5);
+  const audit = new AuditLog({ now: () => clock.now(), newId: () => random.uuid() });
+  class Elsewhere extends GrantStore {
+    override list(filter?: Parameters<GrantStore['list']>[0]): IssuedGrant[] {
+      return super.list(filter).map((g) => (g.request === 'desk' || g.request === 'peek' ? { ...g, issuer: { id: 'carol', kind: 'person' } } : g));
+    }
+  }
+  const grants = new Elsewhere({ now: () => clock.now(), newId: () => random.uuid(), audit });
+  const w = world({ clock, audit, grants });
+  const a = await loadOk(w.host, app(), alice, 'x');
+  const b = await openSession(w.host, a, bob);
+  const c = await openSession(w.host, a, carol);
+  for (const s of [a, b]) {
+    for (const key of ['desk', 'peek']) {
+      const v = s.grants().find((g) => g.key === key)!;
+      assert.equal(v.status, 'held');
+      assert.equal(typeof v.allowedAt, 'string');
+      assert.ok(!('allowedBy' in v), `${s.session.principal.id} is not told who allowed ${key}`);
+      assert.ok(!JSON.stringify(v).includes('carol'));
+    }
+  }
+  // Carol is told of her own answer, never of anyone else's.
+  assert.deepEqual(c.grants().find((g) => g.key === 'peek')!.allowedBy, { id: 'carol', name: 'Carol', you: true });
+  // A request answered by an agent names nobody.
+  class ByAgent extends GrantStore {
+    override list(filter?: Parameters<GrantStore['list']>[0]): IssuedGrant[] {
+      return super.list(filter).map((g) => (g.request === 'desk' ? { ...g, issuer: { id: 'alice', kind: 'agent' } } : g));
+    }
+  }
+  const clock2 = new ManualClock('2026-03-02T09:00:00Z');
+  const audit2 = new AuditLog({ now: () => clock2.now(), newId: () => random.uuid() });
+  const w2 = world({ clock: clock2, audit: audit2, grants: new ByAgent({ now: () => clock2.now(), newId: () => random.uuid(), audit: audit2 }) });
+  const a2 = await loadOk(w2.host, app(), alice, 'x');
+  const desk = a2.grants().find((g) => g.key === 'desk')!;
+  assert.equal(desk.allowedAt, clock2.now());
+  assert.ok(!('allowedBy' in desk));
 });
 
 test('a required personal request a person declines fails the load for that person only; a required instance request the owner declined fails it for everyone', async () => {

@@ -6,9 +6,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CORE, FakeProvider, advance, agentFor, alice, approveAll, bob, def, loadOk, makeHost, openSession, testRegistry, ticks } from './helpers.ts';
-import { AuditLog } from '@openappdefinition/grants';
+import { AuditLog, keptForLife } from '@openappdefinition/grants';
 import { Host as RuntimeHost, ManualClock, SeededRandom } from '../src/index.ts';
-import type { AuditRecord, Host } from '../src/index.ts';
+import type { App, AuditPage, AuditRecord, Host } from '../src/index.ts';
 
 const ctx = { surface: null } as const;
 
@@ -236,6 +236,114 @@ test('App.audit: a page after a record the reader can no longer see starts after
   const cut = order.indexOf(lastRead);
   assert.deepEqual(p2.records.map((r) => r.id), sees.filter((id) => order.indexOf(id) > cut));
   assert.ok(p2.records.length > 0);
+});
+
+type Reading = { audit: App['audit'] };
+
+/** Every page of the log in one order, from `after` (or the start), `limit` a page: the records in the order read, and how many pages. */
+function walk(s: Reading, order: 'oldest' | 'newest', limit: number, after?: string): { records: AuditPage['records']; pages: number } {
+  const records: AuditPage['records'] = [];
+  let pages = 0;
+  let cursor = after;
+  for (;;) {
+    const page = s.audit({ limit, order, ...(cursor === undefined ? {} : { after: cursor }) });
+    assert.equal(page.error, undefined);
+    assert.ok(page.records.length <= limit);
+    records.push(...page.records);
+    pages++;
+    if (page.next === null) return { records, pages };
+    assert.ok(pages < 1000);
+    cursor = page.next;
+  }
+}
+
+const counter = def({ state: { n: { type: 'integer', initial: 0 } }, actions: { inc: { description: 'I.', steps: [{ set: 'state.n', to: '=state.n + 1' }] } }, surfaces: { agent: {} } });
+
+/** An owner, a member and the owner's agent (full access, so it reads every record in outline), each having run `inc` a few times. */
+async function threeReaders(host: Host): Promise<{ owner: App; member: App; agent: App }> {
+  const owner = await loadOk(host, counter, alice, 'r');
+  const member = await openSession(host, owner, bob);
+  const agent = await openSession(host, owner, agentFor(alice, 'aide'), { via: owner });
+  for (let i = 0; i < 3; i++) {
+    assert.ok((await owner.invoke('inc', {}, ctx)).ok);
+    assert.ok((await member.invoke('inc', {}, ctx)).ok);
+    assert.ok((await agent.invoke('inc', {}, { surface: 'agent' })).ok);
+  }
+  return { owner, member, agent };
+}
+
+test('App.audit: newest first gives the same records as oldest first, reversed, record for record, for the owner, a member and an agent', async () => {
+  const { host } = makeHost();
+  const readers = await threeReaders(host);
+  for (const [who, s] of Object.entries(readers)) {
+    const oldest = walk(s, 'oldest', 4);
+    const newest = walk(s, 'newest', 4);
+    assert.ok(newest.pages >= 3, who);
+    assert.equal(newest.pages, oldest.pages, who);
+    assert.deepEqual(newest.records, [...oldest.records].reverse(), who);
+    assert.deepEqual(newest.records, [...s.audit({ limit: 500 }).records].reverse(), who);
+    // The first page holds the newest records, newest first.
+    assert.deepEqual(s.audit({ order: 'newest', limit: 2 }).records, [...s.audit({ limit: 500 }).records].slice(-2).reverse(), who);
+  }
+  // Each reads what it read before: the member and the agent read records in outline in both orders alike.
+  assert.ok(walk(readers.member, 'newest', 4).records.some((r) => 'outline' in r));
+  assert.ok(walk(readers.agent, 'newest', 4).records.every((r) => 'outline' in r || (r as AuditRecord).principal?.id === 'aide'));
+  // The default order is oldest first.
+  assert.deepEqual(readers.owner.audit({ limit: 3 }), readers.owner.audit({ limit: 3, order: 'oldest' }));
+});
+
+test('App.audit: a cursor is read only in the order that gave it; any other order is refused', async () => {
+  const { host } = makeHost();
+  const { owner } = await threeReaders(host);
+  const oldest = owner.audit({ limit: 2 });
+  const newest = owner.audit({ limit: 2, order: 'newest' });
+  assert.ok(oldest.next !== null && newest.next !== null);
+  const unreadable = owner.audit({ after: 'not a cursor' });
+  assert.equal(unreadable.error?.code, 'action.invalidInput');
+  // Handed back with the other order: the same answer as a cursor the log never gave.
+  assert.deepEqual(owner.audit({ after: oldest.next!, order: 'newest' }), unreadable);
+  assert.deepEqual(owner.audit({ after: newest.next!, order: 'oldest' }), unreadable);
+  assert.deepEqual(owner.audit({ after: newest.next! }), unreadable);
+  // In its own order, each reads on.
+  assert.equal(owner.audit({ after: oldest.next!, limit: 2 }).error, undefined);
+  assert.equal(owner.audit({ after: newest.next!, limit: 2, order: 'newest' }).error, undefined);
+  for (const order of ['sideways', '', null, 1]) {
+    const r = owner.audit({ order: order as never });
+    assert.deepEqual(r.records, []);
+    assert.equal(r.next, null);
+    assert.equal(r.error?.code, 'action.invalidInput', String(order));
+  }
+});
+
+test('App.audit: newest first, with records evicted between two reads, reads on to the oldest the log still keeps, nothing twice and nothing skipped', async () => {
+  for (const evict of ['an older record', 'the record the cursor names'] as const) {
+    for (const who of ['owner', 'member', 'agent'] as const) {
+      const clock = new ManualClock('2026-03-02T09:00:00Z');
+      const random = new SeededRandom(7);
+      const audit = new AuditLog({ now: () => clock.now(), newId: () => random.uuid(), maxRecords: 30 });
+      const { host } = makeHost({ clock, audit });
+      const readers = await threeReaders(host);
+      const s = readers[who];
+      const before = s.audit({ limit: 500 }).records;
+      const first = s.audit({ limit: 3, order: 'newest' });
+      assert.notEqual(first.next, null);
+      const cursorId = first.records.at(-1)!.id;
+      const read = new Set(first.records.map((r) => r.id));
+      // The oldest ordinary record this reader reads before the page's own, or the page's last record, is let go of.
+      const gone = evict === 'the record the cursor names' ? cursorId : before.find((r) => !keptForLife(host.audit.get(r.id) as AuditRecord))!.id;
+      for (let i = 0; i < 100 && host.audit.get(gone) !== undefined; i++) assert.ok((await readers.owner.invoke('inc', {}, ctx)).ok);
+      assert.equal(host.audit.get(gone), undefined, `${who}: ${evict} is gone`);
+      if (evict === 'an older record') assert.ok(host.audit.get(cursorId) !== undefined, `${who}: the cursor's record is still kept`);
+      const existed = new Set(before.map((r) => r.id));
+      const now = s.audit({ limit: 500 }).records;
+      const rest = walk(s, 'newest', 3, first.next!);
+      // The rest are, record for record, what oldest first reads now of the records older than where reading stood, reversed.
+      assert.deepEqual(rest.records, now.filter((r) => existed.has(r.id) && !read.has(r.id)).reverse(), `${who}: ${evict}`);
+      assert.ok(rest.records.length > 0, `${who}: ${evict}`);
+      assert.ok(rest.records.every((r) => !read.has(r.id)));
+      if (evict === 'the record the cursor names') assert.ok(rest.records.every((r) => keptForLife(host.audit.get(r.id) as AuditRecord)), 'only records kept for life are older than a record let go of');
+    }
+  }
 });
 
 test('full access: the owner\'s agent, an agent given all of a default member access and an agent the host admitted with the default hold it; a list never does', async () => {
