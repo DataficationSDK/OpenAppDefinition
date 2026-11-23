@@ -11,8 +11,10 @@ const BEL = String.fromCharCode(0x07);
 const CSI8 = String.fromCharCode(0x9b);
 const RLO = String.fromCodePoint(0x202e);
 const LS = String.fromCodePoint(0x2028);
-/** Text that would clear the screen, set the window title, move the cursor and fake a prompt. */
-const NASTY = `Nice${ESC}[2J${ESC}]0;owned${BEL}${ESC}[1A\r\n  error fake.code at /x: forged${CSI8}31m${RLO}txt.exe${LS}$ sudo `;
+/** Characters that show as nothing: a soft hyphen, tag characters, invisible operators, Hangul fillers, private use and unassigned code points. */
+const INVISIBLE = `\u00ad\u{e0041}\u{e007f}\u2061\u2064\u115f\u1160\u3164\uffa0\ue000\u{f0000}\u0378`;
+/** Text that would clear the screen, set the window title, move the cursor, fake a prompt and hide what it holds. */
+const NASTY = `Nice${ESC}[2J${ESC}]0;owned${BEL}${ESC}[1A\r\n  error fake.code at /x: forged${CSI8}31m${RLO}txt.exe${LS}$ sudo ${INVISIBLE}`;
 
 function hostile(file: string): void {
   const doc = readJson(file);
@@ -34,6 +36,9 @@ test('inline and block make every control character visible', () => {
   assert.equal(inline(`a${ESC}[31mb\nc\td`), 'a\\u001b[31mb\\nc\\td');
   assert.equal(block(`a\n${ESC}b\r`), 'a\n\\u001bb\\r');
   assert.equal(inline(`x${RLO}y`), 'x\\u202ey');
+  assert.equal(inline(`a${INVISIBLE}b`), 'a\\u00ad\\u{e0041}\\u{e007f}\\u2061\\u2064\\u115f\\u1160\\u3164\\uffa0\\ue000\\u{f0000}\\u0378b');
+  assert.equal(inline('Café 🙂 日本'), 'Café 🙂 日本', 'visible text is kept as it is');
+  assert.equal(json('\u{e0041}'), '"\\udb40\\udc41"\n');
   assert.ok(inline('a'.repeat(5000)).endsWith(' [shortened]'));
   const encoded = json({ s: NASTY });
   clean('json', encoded);
@@ -262,4 +267,106 @@ test('colour is used only on a terminal, and never with NO_COLOR', async () => {
   assert.ok(!off.stdout.includes(ESC));
   const json = await run(['validate', '--json', f], { isTTY: { stdout: true, stderr: true } });
   assert.ok(!json.stdout.includes(ESC));
+});
+
+test('a hostile version marker and a hostile --approved-by id never reach the terminal', async () => {
+  const t = tempDir();
+  try {
+    const file = copyExample(t.dir, 'trip-savings');
+    const patch = join(t.dir, 'patch.json');
+    writeJson(patch, [{ op: 'replace', path: '/meta/name', value: 'Renamed' }, { op: 'replace', path: '/version', value: '1.0.1' }]);
+    const approved = await run(['patch', file, '--patch', patch, '--in-place', '--history', '--by', 'agent:a', '--intent', 'Rename', '--allow-wider', '--approved-by', `person:${NASTY}`]);
+    assert.equal(approved.code, 2);
+    clean('--approved-by stderr', approved.stderr);
+    const doc = readJson(file);
+    doc.oad = `0.2${NASTY}`;
+    writeJson(file, doc);
+    for (const argv of [['validate', file], ['explain', file], ['manifest', file], ['diff', file, file], ['patch', file, '--patch', patch], ['undo', file]]) {
+      const r = await run(argv);
+      assert.equal(r.code, 1, argv[0]);
+      clean(`${argv[0]} stdout`, r.stdout);
+      clean(`${argv[0]} stderr`, r.stderr);
+      assert.match(r.stdout + r.stderr, /reads OAD 0\.2 only/);
+    }
+  } finally {
+    t.done();
+  }
+});
+
+test('upgrade never prints a control character from the document, in any output', async () => {
+  const t = tempDir();
+  try {
+    const file = join(t.dir, 'old.oad.json');
+    const doc = readJson(join(repo, 'examples/support-dashboard/support-dashboard.oad.json'));
+    doc.oad = '0.1';
+    doc.uses.catalogs.core.version = '^0.1.0';
+    doc.meta.name = NASTY;
+    doc.meta.derivedFrom = { id: `com.example${NASTY}`, version: '1.0.0', digest: 'sha256-x' };
+    doc.uses.definitions = { [`p${NASTY}`]: { id: `com.example.p${NASTY}`, version: '^1.0.0', digest: 'sha256-x' } };
+    doc.grants[`work${NASTY}`] = { capability: 'tickets', scopes: ['records.read'], reason: NASTY };
+    doc.state[`s${NASTY}`] = { type: 'any', source: { call: 'tickets.list', with: {}, refresh: { every: `PT1H${NASTY}` } } };
+    doc.state[`d${NASTY}`] = { type: 'any', derive: `user.id + '${NASTY}'` };
+    // What is wider than before, a value sensitive through another, and an expression that cannot be read, each naming hostile text.
+    doc.capabilities[`f${NASTY}`] = { contract: 'core:files', description: NASTY };
+    doc.grants[`pick${NASTY}`] = { capability: `f${NASTY}`, scopes: ['files.pick'], reason: NASTY };
+    doc.state.secret = { type: 'number', initial: 0, sensitive: true };
+    doc.state[`x${NASTY}`] = { type: 'number', derive: 'state.secret + 1' };
+    doc.state.rows = { type: 'any[]', initial: [] };
+    doc.actions[`a${NASTY}`] = { description: NASTY, steps: [{ patch: 'state.rows', where: 'true', with: { v: `=index + '${NASTY}` } }] };
+    writeJson(file, doc);
+    for (const extra of [[], ['--dry-run'], ['--json'], ['--out', join(t.dir, 'new.oad.json')], ['--in-place']]) {
+      for (const approval of [[], ['--approved-by', 'person:pat']]) {
+        const r = await run(['upgrade', file, ...extra, ...approval]);
+        assert.ok(r.code === (approval.length > 0 ? 1 : 3), `${extra.join(' ')} ${approval.join(' ')}: ${r.code}`);
+        clean(`upgrade ${extra.join(' ')} stdout`, r.stdout);
+        clean(`upgrade ${extra.join(' ')} stderr`, r.stderr);
+        if (extra[0] === '--json') {
+          const j = JSON.parse(r.stdout);
+          assert.ok(j.wider.length > 0 && j.notes.some((n: { code: string }) => n.code === 'derivedSensitive') && j.decisions.some((d: { code: string }) => d.code === 'expressionUnreadable'), 'each new kind of text is printed');
+        }
+      }
+    }
+    const hostileVersion = join(t.dir, 'odd.oad.json');
+    writeJson(hostileVersion, { ...doc, oad: `0.1${NASTY}` });
+    const v = await run(['upgrade', hostileVersion]);
+    assert.equal(v.code, 1);
+    clean('upgrade version stderr', v.stderr);
+  } finally {
+    t.done();
+  }
+});
+
+test('catalog never prints a control character from the catalog or the command line', async () => {
+  const t = tempDir();
+  try {
+    const file = join(t.dir, 'nasty.oadcatalog.json');
+    const doc = readJson(join(repo, 'catalogs/core/core.oadcatalog.json'));
+    doc.meta.name = NASTY;
+    doc.meta.description = NASTY;
+    doc.uses = { catalogs: { [`a${NASTY}`]: { id: `x${NASTY}`, version: NASTY } } };
+    const records = doc.contracts.records;
+    records.intent = NASTY;
+    records.distribution.pricing = { model: 'paid', terms: `https://t.example/${NASTY}` };
+    records.interface.scopes['records.read'].description = NASTY;
+    records.interface.operations.list.description = NASTY;
+    records.interface.operations.list.input.limit.description = NASTY;
+    records.interface.operations[`op${NASTY}`] = { description: NASTY, scope: 'records.read', effect: NASTY, input: { [`f${NASTY}`]: { type: { type: 'string', pattern: NASTY }, description: NASTY } }, output: NASTY };
+    const button = doc.contracts.button;
+    button.interface.props[`p${NASTY}`] = { type: NASTY, description: NASTY, required: false, default: NASTY };
+    button.accessibility.keyboard.push({ key: NASTY, does: NASTY });
+    button.accessibility.role = NASTY;
+    doc.contracts[`c${NASTY}`] = { ...button, intent: NASTY };
+    doc.types[`T${NASTY}`] = { type: 'string', description: NASTY };
+    writeJson(file, doc);
+    // A catalog other than the core one names itself where a scope is marked given by use.
+    const other = join(t.dir, 'other.oadcatalog.json');
+    writeJson(other, { ...doc, id: `com.example${NASTY}` });
+    for (const argv of [['catalog', other, 'files'], ['catalog', file, 'files'], ['catalog', file], ['catalog', file, 'records'], ['catalog', file, 'button'], ['catalog', file, `c${NASTY}`], ['catalog', file, NASTY], ['catalog', file, '--json'], ['catalog', file, 'records', '--json']]) {
+      const r = await run(argv);
+      clean(`${argv.slice(2).join(' ')} stdout`, r.stdout);
+      clean(`${argv.slice(2).join(' ')} stderr`, r.stderr);
+    }
+  } finally {
+    t.done();
+  }
 });

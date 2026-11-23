@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyPatch, digest, replayHistory } from '@openappdefinition/core';
 import { copyExample, readJson, repo, run, tempDir, writeJson } from './helpers.ts';
@@ -219,7 +219,7 @@ test('--dry-run never writes, even with --allow-wider', async () => {
   const s = setup();
   try {
     const original = readFileSync(s.file, 'utf8');
-    const r = await run(['patch', s.file, '--patch', s.patch('wider', NEW_GRANT), '--in-place', '--allow-wider', '--dry-run', '--history', '--by', 'agent:editor', '--intent', 'More notices']);
+    const r = await run(['patch', s.file, '--patch', s.patch('wider', NEW_GRANT), '--in-place', '--allow-wider', '--dry-run', '--history', '--by', 'agent:editor', '--intent', 'More notices', '--approved-by', 'person:pat']);
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /Dry run: nothing was written\./);
     assert.equal(readFileSync(s.file, 'utf8'), original);
@@ -290,6 +290,10 @@ test('patch option rules are enforced', async () => {
       [['patch', s.file, '--patch', p, '--by', 'agent:a'], /--by is used only with --history/],
       [['patch', s.file, '--patch', p, '--keep-version'], /--keep-version is used only with --history/],
       [['patch', s.file, '--patch', p, '--out', '--in-place'], /--out needs a value/],
+      [['patch', s.file, '--patch', p, '--approved-by', 'person:pat'], /--approved-by is used only with --history/],
+      [['patch', s.file, '--patch', p, '--history', '--in-place', '--by', 'agent:a', '--intent', 'x', '--approved-by', 'person:pat'], /used only with --allow-wider/],
+      [['patch', s.file, '--patch', p, '--history', '--in-place', '--by', 'agent:a', '--intent', 'x', '--allow-wider', '--approved-by', 'agent:a'], /--approved-by must be person:<id>: only a person can agree to a change/],
+      [['patch', s.file, '--patch', p, '--history', '--in-place', '--by', 'agent:a', '--intent', 'x', '--allow-wider', '--approved-by', 'person:\u001b[2J'], /--approved-by: the id may not contain control characters/],
     ];
     for (const [argv, pattern] of cases) {
       const r = await run(argv);
@@ -330,12 +334,20 @@ test('--history starts a self-contained history whose first entry records the ex
     assert.equal(first.ok, true, 'the history rebuilds the definition from nothing');
     assert.deepEqual(first.document, readJson(s.file));
 
-    const b = await run(['patch', s.file, '--patch', s.patch('wider', WIDER_SCOPE), '--in-place', '--allow-wider', '--history', '--by', 'agent:editor', '--intent', 'Read balances too']);
+    // A change that needs consent is recorded only with the person who agreed to it.
+    const wider = ['patch', s.file, '--patch', s.patch('wider', WIDER_SCOPE), '--in-place', '--allow-wider', '--history', '--by', 'agent:editor', '--intent', 'Read balances too'];
+    const unapproved = await run(wider);
+    assert.equal(unapproved.code, 1);
+    assert.match(unapproved.stderr, /the change needs consent, and the history records who agreed to it: give --approved-by person:<id>.*; nothing was written/);
+    assert.equal(readJson(historyFile).entries.length, 2);
+    const b = await run([...wider, '--approved-by', 'person:pat']);
     assert.equal(b.code, 0, b.stderr);
     assert.match(b.stdout, /Updated the history .* \(3 entries\)\./);
     const h2 = readJson(historyFile);
     assert.equal(h2.entries.length, 3);
     assert.deepEqual(h2.entries[2].by, { kind: 'agent', id: 'editor' });
+    assert.deepEqual(h2.entries[2].approvedBy, { kind: 'person', id: 'pat' });
+    assert.equal(h2.entries[1].approvedBy, undefined, 'a change that needed no consent records no approval');
     const replay = await replayHistory(h2);
     assert.equal(replay.ok, true);
     assert.deepEqual(replay.document, readJson(s.file));
@@ -446,7 +458,7 @@ test('undo reverts the last entry, shortens the history and prints the summary o
     assert.equal(u.code, 0, u.stderr);
     assert.deepEqual(readJson(s.file), JSON.parse(original));
     assert.equal(readJson(historyFile).entries.length, 1);
-    assert.match(u.stdout, /Updated the history .* \(1 entry\)\./);
+    assert.match(u.stdout, /Updated the history .* \(1 entry\): its last entry was removed\./);
 
     // The first entry records where the history starts; there is nothing before it.
     const again = await run(['undo', s.file, '--in-place']);
@@ -458,11 +470,11 @@ test('undo reverts the last entry, shortens the history and prints the summary o
   }
 });
 
-test('undo that brings back a permission needs --allow-wider', async () => {
+test('undo that brings back a permission needs --allow-wider and a person who approved, and is recorded as an entry of its own', async () => {
   const s = setup();
   try {
     const hist = ['--in-place', '--history', '--by', 'agent:a'];
-    assert.equal((await run(['patch', s.file, '--patch', s.patch('wider', WIDER_SCOPE), ...hist, '--intent', 'Wider', '--allow-wider'])).code, 0);
+    assert.equal((await run(['patch', s.file, '--patch', s.patch('wider', WIDER_SCOPE), ...hist, '--intent', 'Wider', '--allow-wider', '--approved-by', 'person:pat'])).code, 0);
     assert.equal((await run(['patch', s.file, '--patch', s.patch('narrower', NARROWER_SCOPE), ...hist, '--intent', 'Narrower'])).code, 0);
     const narrowed = readFileSync(s.file, 'utf8');
     const r = await run(['undo', s.file, '--in-place']);
@@ -470,9 +482,34 @@ test('undo that brings back a permission needs --allow-wider', async () => {
     assert.match(r.stdout, /This reversal needs consent before it is written:/);
     assert.match(r.stdout, /asks for more than before/);
     assert.equal(readFileSync(s.file, 'utf8'), narrowed);
-    const ok = await run(['undo', s.file, '--in-place', '--allow-wider']);
+    const historyFile = join(s.dir, 'trip-savings', 'trip-savings.oad.history.json');
+    const before = readFileSync(historyFile, 'utf8');
+    for (const [extra, pattern] of [
+      [['--allow-wider'], /give --approved-by person:<id>, the person who approved it/],
+      [['--allow-wider', '--approved-by', 'person:pat'], /give --by person:<id> or --by agent:<id>, who takes the change back/],
+    ] as const) {
+      const refused = await run(['undo', s.file, '--in-place', ...extra]);
+      assert.equal(refused.code, 1, extra.join(' '));
+      assert.match(refused.stderr, pattern);
+      assert.equal(readFileSync(s.file, 'utf8'), narrowed);
+      assert.equal(readFileSync(historyFile, 'utf8'), before);
+    }
+    const ok = await run(['undo', s.file, '--in-place', '--allow-wider', '--by', 'agent:a', '--approved-by', 'person:pat']);
     assert.equal(ok.code, 0, ok.stderr);
     assert.ok(readJson(s.file).grants.readSavingsDeposits.scopes.includes('balance.read'));
+    assert.match(ok.stdout, /Updated the history .* \(4 entries\): the reversal is recorded as a new entry, approved by person:pat\./);
+    // The widening reversal is recorded, not erased: the entry holds the inverse patch, what it takes back and who agreed.
+    const history = readJson(historyFile);
+    assert.equal(history.entries.length, 4);
+    const entry = history.entries[3];
+    assert.deepEqual(entry.by, { kind: 'agent', id: 'a' });
+    assert.deepEqual(entry.approvedBy, { kind: 'person', id: 'pat' });
+    assert.match(entry.intent, /^Took back the change recorded for version .*: Narrower$/);
+    assert.ok(entry.patch.length > 0);
+    assert.deepEqual((await replayHistory(history)).document, readJson(s.file), 'the history still reproduces the file');
+    const usage = await run(['undo', s.file, '--approved-by', 'person:pat']);
+    assert.equal(usage.code, 2);
+    assert.match(usage.stderr, /--approved-by .* is used only with --allow-wider/);
   } finally {
     s.done();
   }
@@ -506,6 +543,25 @@ test('undo without a history says there is nothing to undo', async () => {
     const r = await run(['undo', s.file, '--in-place']);
     assert.equal(r.code, 1);
     assert.match(r.stderr, /there is no history beside .*, so there is nothing to undo/);
+  } finally {
+    s.done();
+  }
+});
+
+test('a history started beside a definition can be read by no more people than the definition', async () => {
+  const s = setup();
+  try {
+    chmodSync(s.file, 0o600);
+    const r = await run(['patch', s.file, '--patch', s.patch('rename', RENAME), '--in-place', '--history', '--by', 'agent:a', '--intent', 'Rename']);
+    assert.equal(r.code, 0, r.stderr);
+    const historyFile = join(s.dir, 'trip-savings', 'trip-savings.oad.history.json');
+    assert.equal(statSync(historyFile).mode & 0o777, 0o600);
+    assert.equal(statSync(s.file).mode & 0o777, 0o600, 'the definition keeps its bits');
+    // An existing history keeps its own bits.
+    chmodSync(historyFile, 0o640);
+    const next = await run(['patch', s.file, '--patch', s.patch('next', [{ op: 'replace', path: '/version', value: '9.0.0' }]), '--in-place', '--history', '--by', 'agent:a', '--intent', 'Bump']);
+    assert.equal(next.code, 0, next.stderr);
+    assert.equal(statSync(historyFile).mode & 0o777, 0o640);
   } finally {
     s.done();
   }

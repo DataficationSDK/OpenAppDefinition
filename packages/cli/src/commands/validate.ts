@@ -4,7 +4,7 @@ import { UsageError, expectPositionals, parseArgs } from '../args.ts';
 import type { OptionSpecs } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
-import { checkDocument, counts, formatDiagnostic, inputDiagnostic, kindOf, missingHint, plural } from '../document.ts';
+import { checkDocument, checkSidecar, counts, formatDiagnostic, inputDiagnostic, kindOf, missingHint, plural, sidecarKind } from '../document.ts';
 import { InputError, readCapped, parseJson } from '../files.ts';
 import { json } from '../text.ts';
 
@@ -54,9 +54,11 @@ export async function validateCommand(argv: readonly string[], ctx: Context): Pr
       }
       throw error;
     }
-    const result = checkDocument(doc, path, await regs.for(path));
+    // A history or a signature is told by its version marker and checked against its own schema.
+    const sidecar = sidecarKind(doc);
+    const result = sidecar !== undefined ? { diagnostics: await checkSidecar(doc, sidecar) } : checkDocument(doc, path, await regs.for(path));
     const { errors, warnings } = counts(result.diagnostics);
-    const entry: FileResult = { file, kind: kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics };
+    const entry: FileResult = { file, kind: sidecar ?? kindOf(doc, path), ok: errors === 0 && (!strict || warnings === 0), errors, warnings, diagnostics: result.diagnostics };
     results.push(entry);
     const hint = missingHint(doc, result.diagnostics);
     if (hint !== undefined) hints.set(entry, hint);

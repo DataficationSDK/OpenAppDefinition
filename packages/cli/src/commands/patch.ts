@@ -7,7 +7,10 @@
  * the app) is written only with `--allow-wider`, so an editing tool cannot
  * give an app more reach without that flag appearing in a command a person
  * approved. The same rule covers printing the result, since printed output
- * can be redirected into the file.
+ * can be redirected into the file. Where a history records the change, it
+ * also records the person who agreed (`--approved-by`). An undo that widens
+ * is recorded as a new entry that takes the change back, not erased, so
+ * the history keeps who agreed to it.
  */
 import {
   HistoryError,
@@ -20,14 +23,14 @@ import {
   applyPatch,
   MAX_DOCUMENT_DEPTH,
 } from '@openappdefinition/core';
-import type { Diagnostic, History, HistoryAuthor, PatchOperation } from '@openappdefinition/core';
+import type { Diagnostic, History, HistoryApprover, HistoryAuthor, PatchOperation } from '@openappdefinition/core';
 import { explainChange, renderChange, renderText } from '@openappdefinition/inspect';
 import type { Change, ChangeExplanation } from '@openappdefinition/inspect';
 import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_CONSENT, EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
-import { checkDocument, formatDiagnostic, counts, missingHint, plural } from '../document.ts';
+import { checkDocument, formatDiagnostic, counts, missingHint, plural, unsupportedVersion } from '../document.ts';
 import { InputError, exists, historyPath, parseJson, readCapped, readJsonFile, readStreamCapped, writeAtomic } from '../files.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
@@ -48,10 +51,15 @@ export const PATCH_OPTIONS: OptionSpecs = {
   history: {},
   by: { value: true },
   intent: { value: true },
+  'approved-by': { value: true },
   'keep-version': {},
 };
 
-export const UNDO_OPTIONS: OptionSpecs = COMMON;
+export const UNDO_OPTIONS: OptionSpecs = {
+  ...COMMON,
+  by: { value: true },
+  'approved-by': { value: true },
+};
 
 type Status = 'written' | 'printed' | 'dry-run' | 'invalid' | 'refused' | 'needs-consent';
 
@@ -75,7 +83,15 @@ interface Outcome {
     /** Set when consent is needed because the change could not be compared. */
     reason?: string;
   };
-  history?: { path: string; created: boolean; entries: number };
+  history?: {
+    path: string;
+    created: boolean;
+    entries: number;
+    /** For an undo: `dropped` when the last entry was removed, `recorded` when the reversal was appended as an entry of its own. */
+    undo?: 'dropped' | 'recorded';
+    /** The person who agreed, when the entry records one. */
+    approvedBy?: HistoryApprover;
+  };
   /** The resulting definition, when it is printed rather than written. */
   definition?: unknown;
   /** A line for people when something the result uses was not found; left out of the JSON output. */
@@ -120,6 +136,15 @@ function parseAuthor(value: string): HistoryAuthor {
   const id = m[2]!;
   if (inline(id) !== id || id.trim() !== id) throw new UsageError('--by: the id may not contain control characters or surrounding spaces');
   return { kind: m[1] as 'person' | 'agent', id };
+}
+
+/** The person who agreed to a change. Only a person agrees, so an agent is refused. */
+export function parseApprover(value: string): HistoryApprover {
+  const m = /^person:(.+)$/s.exec(value);
+  if (m === null) throw new UsageError('--approved-by must be person:<id>: only a person can agree to a change');
+  const id = m[1]!;
+  if (inline(id) !== id || id.trim() !== id) throw new UsageError('--approved-by: the id may not contain control characters or surrounding spaces');
+  return { kind: 'person', id };
 }
 
 async function readInput(ctx: Context, file: string): Promise<unknown> {
@@ -174,9 +199,14 @@ async function startHistory(definition: { id: string; version: string }, by: His
 async function loadHistory(definitionPath: string, current: unknown, display: (path: string) => string): Promise<{ history: History } | { problem: string }> {
   const path = historyPath(definitionPath);
   const history = (await readJsonFile(path, display(path), MAX_DOCUMENT_DEPTH + 8)) as History;
+  return verifyHistory(history, current, display(path));
+}
+
+/** Checks that a history replays on its own and reproduces `current`. `label` names the history in messages. */
+export async function verifyHistory(history: History, current: unknown, label: string): Promise<{ history: History } | { problem: string }> {
   if (history !== null && typeof history === 'object' && Object.hasOwn(history, 'base') && (history as { base?: unknown }).base !== undefined) {
     // Such a history starts from a document it does not carry, so it cannot be replayed from the sidecar alone.
-    return { problem: `${display(path)} starts from a base document that it does not hold, so it cannot be replayed here` };
+    return { problem: `${label} starts from a base document that it does not hold, so it cannot be replayed here` };
   }
   const replay = await replayHistory(history);
   if (!replay.ok) {
@@ -205,15 +235,21 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
   const withHistory = parsed.flags.has('history');
   let author: HistoryAuthor | undefined;
   let intent: string | undefined;
+  let approver: HistoryApprover | undefined;
   if (withHistory) {
     const by = one(parsed, 'by');
     intent = one(parsed, 'intent');
     if (by === undefined) throw new UsageError('--history needs --by person:<id> or --by agent:<id>');
     if (intent === undefined || intent.trim() === '') throw new UsageError('--history needs --intent <text>');
     author = parseAuthor(by);
+    const approvedBy = one(parsed, 'approved-by');
+    if (approvedBy !== undefined) {
+      if (!parsed.flags.has('allow-wider')) throw new UsageError('--approved-by records who agreed to a change that needs consent; it is used only with --allow-wider');
+      approver = parseApprover(approvedBy);
+    }
     if (where.path === undefined && !where.dryRun) throw new UsageError('--history needs --out or --in-place, so the history has a file to sit beside');
   } else {
-    for (const name of ['by', 'intent']) if (parsed.values.has(name)) throw new UsageError(`--${name} is used only with --history`);
+    for (const name of ['by', 'intent', 'approved-by']) if (parsed.values.has(name)) throw new UsageError(`--${name} is used only with --history`);
     if (parsed.flags.has('keep-version')) throw new UsageError('--keep-version is used only with --history');
   }
 
@@ -235,6 +271,8 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
 
   const base: Outcome = { command: 'patch', status: 'refused', file, diagnostics: [], consent: { needed: false, given: parsed.flags.has('allow-wider'), changes: [] } };
   if (where.label !== undefined) base.out = where.label;
+  const version = unsupportedVersion(before);
+  if (version !== undefined) return finish(ctx, parsed, { ...base, message: version });
 
   let after: unknown;
   try {
@@ -255,6 +293,9 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
     historyFile = historyPath(beside);
     const bv = (before as { version?: unknown }).version;
     const av = (after as { version?: unknown }).version;
+    if (outcome.consent.needed && approver === undefined) {
+      return finish(ctx, parsed, { ...outcome, status: 'refused', message: 'the change needs consent, and the history records who agreed to it: give --approved-by person:<id>, the person who approved it' });
+    }
     if (bv === av && !parsed.flags.has('keep-version')) {
       return finish(ctx, parsed, { ...outcome, status: 'refused', message: `the version is still ${inline(JSON.stringify(av))}: raise it in the patch, or pass --keep-version to record the change without a new version` });
     }
@@ -273,7 +314,8 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
         history = await startHistory(before as { id: string; version: string }, author!);
         created = true;
       }
-      history = await appendHistory(history, before, after, { by: author!, intent: intent! });
+      // Who agreed is recorded only for a change that needed it.
+      history = await appendHistory(history, before, after, { by: author!, intent: intent!, ...(outcome.consent.needed && approver !== undefined ? { approvedBy: approver } : {}) });
     } catch (error) {
       if (error instanceof InputError || error instanceof HistoryError) {
         return finish(ctx, parsed, { ...outcome, status: 'refused', message: `the history cannot be extended: ${error.message}` });
@@ -289,7 +331,7 @@ export async function patchCommand(argv: readonly string[], ctx: Context): Promi
 
   // The history is written last: if writing the definition fails, the history still matches the file as it is.
   await writeAtomic(where.path, definitionText(after), where.label);
-  if (historyText !== undefined) await writeAtomic(historyFile!, historyText);
+  if (historyText !== undefined) await writeAtomic(historyFile!, historyText, historyFile!, where.path);
   return finish(ctx, parsed, outcome);
 }
 
@@ -321,6 +363,11 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
   expectPositionals(parsed, ['file']);
   const file = parsed.positionals[0]!;
   const where = target(ctx, parsed, file);
+  const byArg = one(parsed, 'by');
+  const author = byArg === undefined ? undefined : parseAuthor(byArg);
+  const approvedBy = one(parsed, 'approved-by');
+  if (approvedBy !== undefined && !parsed.flags.has('allow-wider')) throw new UsageError('--approved-by records who agreed to a reversal that needs consent; it is used only with --allow-wider');
+  const approver = approvedBy === undefined ? undefined : parseApprover(approvedBy);
   const inputPath = ctx.path(file);
   const regs = registries(ctx, parsed);
   const base: Outcome = { command: 'undo', status: 'refused', file, diagnostics: [], consent: { needed: false, given: parsed.flags.has('allow-wider'), changes: [] } };
@@ -330,6 +377,8 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
   let loaded: Awaited<ReturnType<typeof loadHistory>>;
   try {
     current = await readInput(ctx, file);
+    const version = unsupportedVersion(current);
+    if (version !== undefined) return finish(ctx, parsed, { ...base, message: version });
     const sidecar = historyPath(inputPath);
     if (!(await exists(sidecar))) return finish(ctx, parsed, { ...base, message: `there is no history beside ${shown(file)} (expected ${ctx.display(sidecar)}), so there is nothing to undo` });
     loaded = await loadHistory(inputPath, current, ctx.display);
@@ -355,7 +404,28 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
 
   const outcome = await evaluate(ctx, regs, base, inputPath, current, undone.document);
   if (outcome.status !== 'written') return finish(ctx, parsed, outcome);
-  outcome.history = { path: historyPath(where.path ?? inputPath), created: false, entries: undone.history.entries.length };
+
+  // A reversal that widens is a change a person agreed to: it is appended to the history with the approver, not erased from it.
+  let history = undone.history;
+  let undo: 'dropped' | 'recorded' = 'dropped';
+  if (outcome.consent.needed) {
+    if (approver === undefined) {
+      return finish(ctx, parsed, { ...outcome, status: 'refused', message: 'the reversal widens what the app may do, and the history records who agreed to it: give --approved-by person:<id>, the person who approved it' });
+    }
+    if (author === undefined && where.path !== undefined) {
+      return finish(ctx, parsed, { ...outcome, status: 'refused', message: 'the reversal widens what the app may do, so it is recorded in the history as an entry of its own: give --by person:<id> or --by agent:<id>, who takes the change back' });
+    }
+    const last = loaded.history.entries[loaded.history.entries.length - 1]!;
+    const intent = `Took back the change recorded for version ${last.version}: ${last.intent}`;
+    try {
+      history = await appendHistory(loaded.history, current, undone.document, { by: author ?? { kind: 'person', id: approver.id }, intent, approvedBy: approver });
+    } catch (error) {
+      if (error instanceof HistoryError) return finish(ctx, parsed, { ...outcome, status: 'refused', message: `the history cannot be extended: ${error.message}` });
+      throw error;
+    }
+    undo = 'recorded';
+  }
+  outcome.history = { path: historyPath(where.path ?? inputPath), created: false, entries: history.entries.length, undo, ...(undo === 'recorded' ? { approvedBy: approver! } : {}) };
   if (where.dryRun) return finish(ctx, parsed, { ...outcome, status: 'dry-run' });
   if (where.path === undefined) {
     delete outcome.history;
@@ -367,7 +437,7 @@ export async function undoCommand(argv: readonly string[], ctx: Context): Promis
     return finish(ctx, parsed, { ...outcome, status: 'refused', message: `${ctx.display(historyPath(where.path))} already exists; it is not replaced` });
   }
   await writeAtomic(where.path, definitionText(undone.document), where.label);
-  await writeAtomic(historyPath(where.path), serializeHistory(undone.history));
+  await writeAtomic(historyPath(where.path), serializeHistory(history), historyPath(where.path), where.path);
   return finish(ctx, parsed, outcome);
 }
 
@@ -422,14 +492,17 @@ function finish(ctx: Context, parsed: Parsed, outcome: Outcome): number {
   } else {
     summaryTo(`\n${ps('green', 'Wrote')} ${shown(outcome.out ?? outcome.file)}.\n`);
     if (outcome.history !== undefined) {
-      summaryTo(`${outcome.history.created ? 'Started' : 'Updated'} the history ${ctx.display(outcome.history.path)} (${outcome.history.entries} ${outcome.history.entries === 1 ? 'entry' : 'entries'}).\n`);
+      const how = outcome.history.undo === 'recorded'
+        ? `: the reversal is recorded as a new entry, approved by person:${inline(outcome.history.approvedBy?.id ?? '')}`
+        : outcome.history.undo === 'dropped' ? ': its last entry was removed' : '';
+      summaryTo(`${outcome.history.created ? 'Started' : 'Updated'} the history ${ctx.display(outcome.history.path)} (${outcome.history.entries} ${outcome.history.entries === 1 ? 'entry' : 'entries'})${how}.\n`);
     }
   }
   return EXIT_FOR[outcome.status];
 }
 
 /** A history as written to its sidecar, with its keys in the order the specification lists them. */
-function serializeHistory(history: History): string {
+export function serializeHistory(history: History): string {
   const ordered: Record<string, unknown> = { oadHistory: history.oadHistory, id: history.id };
   if (history.base !== undefined) ordered['base'] = history.base;
   ordered['entries'] = history.entries;

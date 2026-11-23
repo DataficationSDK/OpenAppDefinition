@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { UsageError } from './args.ts';
 import { approveCommand, runCommand, serveMcpCommand } from './commands/host.ts';
 import { diffCommand, digestCommand, explainCommand, manifestCommand } from './commands/inspect.ts';
+import { catalogCommand } from './commands/catalog.ts';
 import { patchCommand, undoCommand } from './commands/patch.ts';
+import { upgradeCommand } from './commands/upgrade.ts';
 import { validateCommand } from './commands/validate.ts';
 import { EXIT_PROBLEM, EXIT_USAGE, makeContext } from './context.ts';
 import type { Context } from './context.ts';
@@ -22,6 +24,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   digest: digestCommand,
   patch: patchCommand,
   undo: undoCommand,
+  upgrade: upgradeCommand,
+  catalog: catalogCommand,
   run: runCommand,
   'serve-mcp': serveMcpCommand,
   approve: approveCommand,

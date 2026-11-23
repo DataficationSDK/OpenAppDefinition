@@ -175,16 +175,27 @@ export async function exists(path: string): Promise<boolean> {
  * random name (never one that already exists), filled, flushed to disk and
  * renamed over `path`. A symbolic link at `path` is replaced, not followed,
  * so the write lands at the path named and nowhere else. The original file's
- * permission bits are kept.
+ * permission bits are kept. A new file takes the permission bits of
+ * `modeFrom` when that is given and exists, so a sidecar created beside a
+ * file can be read by no more people than that file.
  */
-export async function writeAtomic(path: string, text: string, label = path): Promise<void> {
+export async function writeAtomic(path: string, text: string, label = path, modeFrom?: string): Promise<void> {
   let mode = 0o666;
+  let found = false;
   try {
     const info = await stat(path);
     if (info.isDirectory()) throw new UsageError(`cannot write ${label}: is a directory`);
     mode = info.mode & 0o777;
+    found = true;
   } catch (error) {
     if (error instanceof UsageError) throw error;
+  }
+  if (!found && modeFrom !== undefined) {
+    try {
+      mode = (await stat(modeFrom)).mode & 0o777;
+    } catch {
+      // Without the file to follow, the new file gets the default bits.
+    }
   }
   const dir = dirname(path);
   const temp = join(dir, `.${basename(path)}.${randomBytes(6).toString('hex')}.tmp`);
@@ -204,6 +215,20 @@ export async function writeAtomic(path: string, text: string, label = path): Pro
     if (handle !== undefined) await handle.close().catch(() => undefined);
     await unlink(temp).catch(() => undefined);
     throw new UsageError(`cannot write ${label}: ${describeFsError(error)}`);
+  }
+}
+
+/**
+ * True when both paths name one existing file, however each is spelled:
+ * through a link, in another letter case on a file system that ignores
+ * case, or by another route through the folders.
+ */
+export async function sameFile(a: string, b: string): Promise<boolean> {
+  try {
+    const [x, y] = await Promise.all([stat(a), stat(b)]);
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
   }
 }
 

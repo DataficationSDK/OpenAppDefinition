@@ -1,6 +1,7 @@
 /** Loading documents, checking them, and printing diagnostics. */
-import { check, checkCatalog, checkDesign, documentKind, parsePointer } from '@openappdefinition/core';
-import type { Diagnostic, Linked, Registry, RegistryDocumentKind } from '@openappdefinition/core';
+import { MAX_DOCUMENT_DEPTH, check, checkCatalog, checkDesign, documentKind, parsePointer, replayHistory } from '@openappdefinition/core';
+import type { Diagnostic, History, Linked, Registry, RegistryDocumentKind } from '@openappdefinition/core';
+import { validateDocument } from '@openappdefinition/schema';
 import { InputError } from './files.ts';
 import { inline } from './text.ts';
 import type { Paint } from './text.ts';
@@ -14,6 +15,82 @@ export function kindOf(doc: unknown, file: string): RegistryDocumentKind {
   return 'definition';
 }
 
+/** The versions of OAD this tool reads. Before 1.0 every minor version is its own format, so a document of any other version is refused. */
+export const SUPPORTED_VERSIONS: readonly string[] = ['0.2'];
+
+const VERSION_MARKERS = ['oad', 'oadCatalog', 'oadDesign'] as const;
+
+/** The supported versions in words, such as "OAD 0.2". */
+export function supportedVersions(): string {
+  return `OAD ${SUPPORTED_VERSIONS.join(', ')}`;
+}
+
+/**
+ * Why a document is refused for the version it declares, or undefined when
+ * it declares a version this tool reads, or none (which its checks report).
+ */
+export function unsupportedVersion(doc: unknown): string | undefined {
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return undefined;
+  const marker = VERSION_MARKERS.find((m) => Object.hasOwn(doc, m));
+  if (marker === undefined) return undefined;
+  const value = (doc as Record<string, unknown>)[marker];
+  if (typeof value === 'string' && SUPPORTED_VERSIONS.includes(value)) return undefined;
+  const declared = typeof value === 'string' ? `it is written for OAD ${inline(value, 40)}` : `its ${marker} is not a version string`;
+  return `${declared}, and this tool reads ${supportedVersions()} only`;
+}
+
+/** The sidecar documents kept beside another one: a history beside a definition, a detached signature beside any document. */
+export type SidecarKind = 'history' | 'signature';
+
+const SIDECAR_MARKERS: Readonly<Record<SidecarKind, string>> = { history: 'oadHistory', signature: 'oadSignature' };
+
+/** The kind of a sidecar from its version marker, or undefined when the document is not one. */
+export function sidecarKind(doc: unknown): SidecarKind | undefined {
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc) || documentKind(doc) !== undefined) return undefined;
+  if (Object.hasOwn(doc, 'oadHistory')) return 'history';
+  if (Object.hasOwn(doc, 'oadSignature')) return 'signature';
+  return undefined;
+}
+
+/** True when a JSON value nests deeper than `max` levels, measured without recursion. */
+function deeperThan(value: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop()!;
+    if (v === null || typeof v !== 'object') continue;
+    if (depth >= max) return true;
+    for (const child of Array.isArray(v) ? v : Object.values(v)) stack.push([child, depth + 1]);
+  }
+  return false;
+}
+
+/**
+ * Checks a history or a signature against its own schema; a history must
+ * also replay, apart from one that starts from a base it does not hold,
+ * which cannot be replayed from the file alone. Diagnostics come back sorted.
+ */
+export async function checkSidecar(doc: unknown, kind: SidecarKind): Promise<Diagnostic[]> {
+  const marker = SIDECAR_MARKERS[kind];
+  // A history holds whole definitions inside its patches, so it may nest a few levels deeper than one.
+  if (deeperThan(doc, MAX_DOCUMENT_DEPTH + 8)) return [{ code: 'document.invalid', severity: 'error', pointer: '', message: `the ${kind} nests deeper than ${MAX_DOCUMENT_DEPTH + 8} levels` }];
+  const version = (doc as Record<string, unknown>)[marker];
+  if (version !== SUPPORTED_VERSIONS[0]) {
+    const named = typeof version === 'string' ? `OAD ${inline(version, 40)}` : `a ${marker} that is not a version string`;
+    const next = version === '0.1'
+      ? kind === 'history' ? '; run `oad upgrade <file>` to rewrite it as 0.2' : '; a signature covers the exact content it signed, so upgrade the document it signs and sign that again'
+      : '';
+    return [{ code: 'document.version', severity: 'error', pointer: `/${marker}`, message: `the ${kind} is written for ${named}, and this tool reads ${supportedVersions()} only${next}` }];
+  }
+  const out: Diagnostic[] = validateDocument(kind, doc).issues.map((i) => ({ code: 'schema.invalid', severity: 'error', pointer: i.pointer, message: i.message }));
+  if (kind === 'history' && out.length === 0) {
+    const replay = await replayHistory(doc as History);
+    for (const e of replay.errors) {
+      if (e.code !== 'history.baseMissing') out.push({ code: e.code, severity: 'error', pointer: e.index >= 0 ? `/entries/${e.index}` : '', message: e.message });
+    }
+  }
+  return out.sort((a, b) => (a.pointer < b.pointer ? -1 : a.pointer > b.pointer ? 1 : 0));
+}
+
 export interface Checked {
   kind: RegistryDocumentKind;
   ok: boolean;
@@ -24,7 +101,7 @@ export interface Checked {
 /** Runs the check that fits the document's kind. Diagnostics come back sorted. */
 export function checkDocument(doc: unknown, file: string, registry: Registry): Checked {
   const kind = kindOf(doc, file);
-  if (kind === 'catalog') return { kind, ...checkCatalog(doc) };
+  if (kind === 'catalog') return { kind, ...checkCatalog(doc, registry) };
   if (kind === 'design') return { kind, ...checkDesign(doc, registry) };
   const result = check(doc, registry);
   const out: Checked = { kind, ok: result.ok, diagnostics: result.diagnostics };

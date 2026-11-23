@@ -15,7 +15,9 @@
   },
   "dependencies": {
     "@openappdefinition/core": "0.2.0",
+    "@openappdefinition/expr": "0.2.0",
     "@openappdefinition/host": "0.2.0",
-    "@openappdefinition/inspect": "0.2.0"
+    "@openappdefinition/inspect": "0.2.0",
+    "@openappdefinition/schema": "0.2.0"
   }
 }

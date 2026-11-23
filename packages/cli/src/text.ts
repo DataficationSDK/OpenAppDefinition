@@ -12,6 +12,14 @@
  */
 import type { Io } from './types.ts';
 
+/**
+ * Characters of the Unicode categories for format characters (`Cf`: the
+ * soft hyphen, invisible operators, tag characters and the like), private
+ * use (`Co`) and unassigned code points (`Cn`), and the Hangul fillers, which
+ * show as nothing or as whatever a font chooses.
+ */
+const INVISIBLE = /^[\p{Cf}\p{Co}\p{Cn}\u115f\u1160\u3164\uffa0]$/u;
+
 /** True for characters that must not reach a terminal as they are. */
 function unsafe(c: number): boolean {
   return (
@@ -31,7 +39,8 @@ function unsafe(c: number): boolean {
     c === 0x180e ||
     c === 0xfeff ||
     // Lone surrogates cannot be encoded and would be replaced unpredictably.
-    (c >= 0xd800 && c <= 0xdfff)
+    (c >= 0xd800 && c <= 0xdfff) ||
+    (c >= 0xa0 && INVISIBLE.test(String.fromCodePoint(c)))
   );
 }
 
@@ -39,7 +48,14 @@ function escapeChar(c: number): string {
   if (c === 0x0a) return '\\n';
   if (c === 0x0d) return '\\r';
   if (c === 0x09) return '\\t';
-  return `\\u${c.toString(16).padStart(4, '0')}`;
+  return c > 0xffff ? `\\u{${c.toString(16)}}` : `\\u${c.toString(16).padStart(4, '0')}`;
+}
+
+/** A character as JSON escapes it: one `\u` escape per UTF-16 code unit. */
+function jsonEscape(ch: string): string {
+  let out = '';
+  for (let i = 0; i < ch.length; i++) out += `\\u${ch.charCodeAt(i).toString(16).padStart(4, '0')}`;
+  return out;
 }
 
 const SHORTENED = ' [shortened]';
@@ -71,16 +87,17 @@ export function block(text: string): string {
 /**
  * Serializes a value as JSON for standard output. JSON escapes the C0
  * control characters itself; this also escapes DEL, the C1 controls, line
- * and paragraph separators and direction overrides, which JSON permits raw
- * but some terminals act on. Those characters can occur only inside strings,
- * so the result parses to the same value.
+ * and paragraph separators, direction overrides and invisible characters,
+ * which JSON permits raw but some terminals act on or show as nothing. Those
+ * characters can occur only inside strings, so the result parses to the
+ * same value.
  */
 export function json(value: unknown): string {
   const text = JSON.stringify(value, null, 2) ?? 'null';
   let out = '';
   for (const ch of text) {
     const c = ch.codePointAt(0)!;
-    out += c >= 0x20 && unsafe(c) ? `\\u${c.toString(16).padStart(4, '0')}` : ch;
+    out += c >= 0x20 && unsafe(c) ? jsonEscape(ch) : ch;
   }
   return `${out}\n`;
 }

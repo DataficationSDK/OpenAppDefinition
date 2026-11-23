@@ -11,6 +11,19 @@ definition alone, prints text a person can read (or JSON a program can), and
 refuses to write an edit that widens what the app may do unless a person has
 said yes.
 
+`oad` reads OAD 0.2 documents. Before 1.0 every minor version of OAD is its
+own format, so a definition, catalog or design system written for another
+version is refused: `validate` reports it as `document.version`, and every
+other command stops with a message that names the version the document
+declares and the versions `oad` reads:
+
+```console
+$ oad explain old-app.oad.json
+oad: old-app.oad.json: it is written for OAD 0.1, and this tool reads OAD 0.2 only
+```
+
+[`oad upgrade`](#oad-upgrade-file) rewrites an OAD 0.1 document as 0.2.
+
 ## Running it
 
 The packages are not published, so `oad` runs from a checkout of this
@@ -29,9 +42,12 @@ node packages/cli/src/bin.ts --help
 
 ### `oad validate <file>...`
 
-Checks each definition, catalog or design system (the kind is read from the
-document) and prints its diagnostics, sorted by JSON Pointer, each with its
-severity, code, pointer and message, then one summary line per file.
+Checks each definition, catalog, design system, history or signature (the
+kind is read from the document's version marker) and prints its
+diagnostics, sorted by JSON Pointer, each with its severity, code, pointer
+and message, then one summary line per file that names the kind checked. A
+history or a signature is checked against its own schema, and a history must
+also replay (one that starts from a base it does not hold is not replayed).
 
 ```console
 $ oad validate examples/word-game/word-game.oad.json
@@ -140,6 +156,7 @@ oad patch app.oad.json --patch edit.json --in-place \
 | `--history` | record the change in the history beside the output |
 | `--by person:<id>` or `--by agent:<id>` | who made the change (required with `--history`) |
 | `--intent <text>` | the request that led to the change, in the requester's words (required with `--history`) |
+| `--approved-by person:<id>` | the person who agreed to a change that needs consent (with `--history` and `--allow-wider`) |
 | `--keep-version` | record the change although the version is unchanged |
 | `--json` | the outcome as one JSON document |
 | `--registry <dir>` | also search `<dir>` (repeatable) |
@@ -151,6 +168,11 @@ output: `app.oad.json` has `app.oad.history.json` (the format is in
 `spec/0.2/core.md`, section 16). Each entry holds the version, a UTC time,
 who made the change, the intent, the patch and the digest of the result.
 
+- A change that needs consent is recorded with the person who agreed to it,
+  given as `--approved-by person:<id>`, in the entry's `approvedBy`. Only a
+  person agrees to a change, so an agent id is refused, and such a change is
+  not recorded without it. A change that needs no consent records no
+  `approvedBy`.
 - A missing history is started without a `base`. Its first entry adds the
   whole current definition (one `add` at the root path) with the intent
   "Recorded the existing definition as the start of its history", the author
@@ -170,11 +192,201 @@ who made the change, the intent, the patch and the digest of the result.
 
 Reverts the last entry of the history beside `<file>` and prints the summary
 of the reversal. It takes `--out`, `--in-place`, `--dry-run`, `--json`,
-`--registry` and `--allow-wider` as `patch` does, and writes the shortened
-history beside the output. The first entry, which records where the history
-starts, is never undone: there is nothing before it. Undoing can widen what
-the app may do (it can bring back a permission a later edit removed), so the
-consent rule applies.
+`--registry` and `--allow-wider` as `patch` does. The first entry, which
+records where the history starts, is never undone: there is nothing before
+it.
+
+Undoing can widen what the app may do (it can bring back a permission a
+later edit removed, or remove a check a later edit added), so the consent
+rule applies, for every kind of widening listed under
+[Consent](#consent-for-wider-changes). A reversal that widens needs
+`--allow-wider` and the person who agreed, `--approved-by person:<id>`, as a
+widening `patch` recorded in a history does; without the approver nothing is
+written or printed and the command exits 1. Such a reversal is recorded,
+not erased: an entry is appended to the history with the patch that takes
+the change back, the intent "Took back the change recorded for version
+<version>: <its intent>", the author from `--by person:<id>` or
+`--by agent:<id>` (required when the history is written) and the approver.
+A reversal that widens nothing drops the last entry, and the shortened
+history is written beside the output; `--by` and `--approved-by` are then
+not recorded.
+
+### `oad upgrade <file>`
+
+Rewrites an OAD 0.1 definition, catalog, design system or history as 0.2
+where the change is mechanical, and lists what needs a decision. A document
+that is already 0.2 is left alone (exit 0, and the command says so); any
+other version is refused, and so is a signature, which covers the exact
+content it signed: upgrade the document, then sign it again.
+
+An upgrade never guesses, and never gives the app more reach than its 0.1
+document had without saying so and without a person's yes. Each change
+between 0.1 and 0.2 (`spec/0.2/changes.md`) falls in one of five groups:
+
+- **Rewritten**, because one correct rewrite exists and it changes nothing
+  about what the document means (what moving to the 0.2 core catalog lets
+  a request cover is the next group):
+  - the version marker (`oad`, `oadCatalog`, `oadDesign`, `oadHistory`) and
+    a `$schema` that names the official 0.1 schema;
+  - the range of the core catalog and of the default design system, when it
+    selects their 0.1 line (`^0.1.x`, `~0.1.x`, `0.1.x`), becomes `^0.2.0`;
+  - a request on the core `records` capability that includes `records.read`
+    and has no `operations` is limited, with `operations`, to what its scopes
+    covered in 0.1 (`list`, `get`, `changed`, plus `create`, `update` and
+    `delete` for the write and delete scopes): in 0.2 `records.read` also
+    covers `count` and `aggregate`, which the request never asked for;
+  - in a catalog, a `requires` entry that names a core contract by catalog
+    id (`org.openappdefinition.core:files`) is written through an alias
+    (`core:files`), and the core catalog is declared in `uses` at `^0.2.0`.
+- **Wider than before**: what a request covers under the 0.2 core catalog
+  beyond what it covered under 0.1, with the request's JSON Pointer and one
+  sentence each. The 0.1 core catalog is kept with this package and compared
+  with the 0.2 one the way the change report compares any two versions of a
+  catalog: a scope described as covering more, an operation or event a scope
+  now covers, a request whose scopes are now all given by use (nobody is
+  asked in advance), a different sensitivity, a lost `personal` trait,
+  another new trait, and pricing that may now cost money. Between the two
+  core catalogs that means a request on `scheduler.background` (the app now
+  also refreshes its data on a schedule, answers events of its other
+  capabilities and wakes itself while nobody has it open), on `files.read`
+  (it now also covers photos and recordings taken, files the app saved and
+  files other people shared), and a request whose scopes are all among
+  `files.pick`, `files.read`, `files.save`, `media.camera`,
+  `media.microphone` and `share.send`, which are now given by use. When
+  there is at least one, nothing is written or printed unless a person
+  approved with `--approved-by person:<id>`, and the command exits 3, as
+  `patch` does for a change that needs consent.
+- **Needs a decision**, listed with its JSON Pointer, what 0.2 requires and
+  the choices, and never made by the upgrade:
+  - a core catalog or design system range that is neither a 0.1 range nor
+    one that 0.2.0 satisfies;
+  - a sourced value with `refresh.every` and no `refresh.on`: 0.1 left open
+    whether it was also read on open and on change, 0.2 says it is;
+  - a `patch` with `where` whose `with` reads `item` or `index`: in 0.2 they
+    name the element being patched, where in 0.1 they named the outer one.
+    Each expression of the `with`, at any depth, is parsed, and only a name
+    it reads freely counts (not one in a string, a map key, or a variable
+    bound inside the expression); an expression that does not parse is
+    listed as one that could not be read;
+  - an included definition pinned by `digest`, and a `meta.derivedFrom`
+    digest: both name 0.1 content, which changes when it is upgraded;
+  - in a catalog, a `requires` entry naming another catalog by id: its
+    version range cannot be known;
+  - what the 0.2 checks report where 0.2 made a rule stricter: a local name
+    that is now a root (`grants`, `output`; `name.shadowsRoot`), a direct
+    write to shared state (`write.sharedDirect`), a step a visual handler may
+    no longer hold (`view.handlerStep`), a confirmed action run without
+    confirmation (`action.confirmBypassed`), a write to a flow's state field
+    (`flow.fieldWrite`) and a write to a read-only value (`state.readonly`).
+- **Good to know**, behaviour 0.2 states differently where nothing has to
+  change: `user.id` read where `user.person.id` lets an agent act for the
+  person (every expression is parsed, and one that does not parse is listed
+  as such), a derived value computed from a sensitive one, directly or
+  through other computed values or a part (now sensitive itself, so agents
+  no longer read it, where 0.1 kept from agents only an entry marked
+  sensitive; the upgrade does not add `"sensitive": false`), a control's
+  conformance result for the 0.1 suite (kept as recorded), and a signature
+  beside a file upgraded in place (it no longer matches).
+- **Nothing to do**: every other change either adds something new or states
+  behaviour that hosts carry out. Expressions 0.2 checks more strictly
+  (static types, the pattern dialect, macros in method form) are reported by
+  the 0.2 checks.
+
+The result is then checked with the 0.2 checks and the diagnostics are
+printed as `validate` prints them.
+
+```console
+$ oad upgrade word-game.oad.json --dry-run
+Upgraded word-game.oad.json (definition) from OAD 0.1 to 0.2.
+
+Rewritten:
+  - /oad: the version marker oad is now "0.2"
+  - /$schema: the $schema address names the 0.2 schema
+  - /uses/catalogs/core/version: the core catalog is used at version ^0.2.0 (it was ^0.1.0)
+  - /uses/design/version: the default design system is used at version ^0.2.0 (it was ^0.1.0)
+
+Needs a decision:
+  - /actions/shuffleTiles/steps/0/do/0/with: in 0.2, index in the with of a patch that has where names the element being patched; in 0.1 the with saw the outer index
+      * if it meant the outer element, name it with as or indexAs where it is bound and use that name here
+      * if it meant the element being patched, nothing changes
+
+  warning trigger.noBackground at /rules/tick/when/every: without a grant on a background capability this rule runs only while a person has a surface of the app open; set foreground: true if that is intended
+
+word-game.oad.json: the upgraded definition passes its 0.2 checks (0 errors, 1 warning); 1 decision open
+Dry run: nothing was written.
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--out <file>` | write the result to `<file>`, whatever remains open |
+| `--in-place` | replace `<file>`, only when the result passes its checks with no decision open |
+| `--dry-run` | list the changes and decisions, write nothing |
+| `--by person:<id>` or `--by agent:<id>` | with `--in-place`, record the upgrade in the history beside the file (required when there is one) |
+| `--approved-by person:<id>` | the person who agreed to what is wider than before; required to write or print a result that has any, and recorded in the history entry |
+| `--json` | the rewrites, decisions, what is wider than before, notes and diagnostics as one JSON document (with the upgraded document when it is printed rather than written) |
+| `--registry <dir>` | also search `<dir>` (repeatable) |
+
+With neither `--out` nor `--in-place`, the upgraded document is printed on
+standard output and the summary goes to standard error. The exit status is 3
+when something is wider than before and no person approved (nothing is
+written or printed, and the summary goes to standard output); otherwise 0
+when the result passes its checks with no decision open, and 1 otherwise.
+
+`--in-place` keeps the 0.1 file while a decision is open or the result fails
+its checks (and so does `--out` when it names the input file itself, under
+any spelling: through a link, in another letter case, or by another route): the 0.1 file is the only record of what an open decision is
+about, and running `upgrade` on the 0.2 result only says it is already 0.2.
+Printing and `--out` write the result whatever remains open, once any
+widening is approved, since an open decision is about what the document
+means and not about more reach; make the decisions there.
+
+When a definition with a history beside it is upgraded in place, the history
+is upgraded too (its entries, which record the 0.1 documents, are kept) and
+the upgrade is appended as an entry with the intent "Upgraded from OAD 0.1 to
+0.2", the author from `--by` and, when something was wider than before, the
+approver from `--approved-by`, so the history still reproduces the file.
+A history that does not reproduce the file is not extended, and the file is
+not written.
+
+### `oad catalog <file> [<contract>]`
+
+A readable summary of a catalog: its name, id and version and the catalogs
+it uses, then its capability contracts, control contracts and types, one
+line each, in name order. With a contract's name, that contract in full:
+
+- for a capability, its traits, pricing, settings, scopes (with sensitivity
+  and whether a scope is given by use: on every host when the core catalog
+  marks it, and only on a host that trusts the catalog when another catalog
+  does, any other host asking for it), operations (effect, scope, whether
+  it is interactive, input fields, output and paging) and events;
+- for a control, its props (type, required, default, bindable, and whether
+  it loads content from the web), events, slots, children, role and keyboard.
+
+The catalog is checked first and its diagnostics are printed as `validate`
+prints them. A catalog that fails its checks is still summarized as far as
+it can be, after a line that says so, and the command exits 1. A name that
+is not a contract of the catalog is an error that lists the names there are.
+`--json` prints the same as one JSON document; `--registry <dir>` adds a
+folder to search for the catalogs it uses.
+
+```console
+$ oad catalog catalogs/core/core.oadcatalog.json location
+location: capability contract of org.openappdefinition.core 0.2.0
+Find where the device is right now, once per request. A grant can be limited to approximate positions with a where condition on precision.
+Traits: personal
+Pricing: not stated
+Settings: none
+Scopes:
+  location.current: See where your device is when the app asks. Sensitivity: high. Asked of a person before it is used.
+Operations:
+  current: Get the device's current position.
+    Effect: read (only reads). Scope: location.current.
+    Input:
+      maxAge (duration, optional): Accept a recently known position up to this old instead of measuring again.
+      precision (one of "approximate", "precise", optional, default "approximate"): approximate is accurate to roughly a neighborhood; precise is as exact as the device allows.
+    Output: GeoPoint
+Events: none
+```
 
 ### `oad run <file>`
 
@@ -227,12 +439,34 @@ of `run`, `--approve-all` (for testing only) and `--json`.
 
 `oad patch` and `oad undo` compare the definition before and after the change
 (through `explainChange` in `@openappdefinition/inspect`). A change needs
-consent when it widens what the app may touch or loosens a check (a new
-permission, a wider scope, a removed condition, a longer duration, broader
-agent access and so on), or when it adds or changes an action outside the
-app (a new or altered capability call), even inside permissions the app
-already has. A definition that fails its checks before the change cannot be
-compared reliably, so a change to it needs consent too.
+consent when the change report marks it as widening what the app may touch
+or loosening a check, or as adding or changing an action outside the app,
+even inside permissions the app already has. Among them:
+
+- a new permission, a wider scope or list of operations, a removed or
+  rewritten condition, a higher rate, a longer duration, a request made
+  required;
+- a removed or loosened check on who or what may act: an action's `allow`,
+  its confirmation, a `require` entry, or a `fail` in its steps that no
+  longer refuses under the same conditions; the same for a process move;
+- a process that may do more: a new move, a move that leads elsewhere, a
+  timed move that comes sooner, or a move or a stage's `enter` or `exit`
+  that now runs an action, calls a capability, sends to a process or raises
+  an event it did not before;
+- more given to agents, a value no longer sensitive or internal, a value
+  newly shared with everyone who uses the app;
+- a new or changed outside action: a capability call, a value fetched from a
+  service more often or more widely, new code, a new web origin, a control
+  prop that now loads content from the web;
+- a change in a catalog the app uses, which can widen a request whose words
+  did not change: a capability that is no longer answered by each person for
+  themselves (it lost `personal`, so one answer from the owner covers
+  everyone), a scope described differently, a scope now given by use, a
+  higher sensitivity, new operations or events, and a service that is now
+  marked as paid or as charging by use.
+
+A definition that fails its checks before the change cannot be compared
+reliably, so a change to it needs consent too.
 
 Without `--allow-wider`, such a change is neither written nor printed (printed
 output could be redirected into the file), and the command exits 3 with the
@@ -282,15 +516,19 @@ is not set and `TERM` is not `dumb`.
 
 Names, descriptions, reasons, messages and file paths can come from a file
 anyone wrote. Before such text is printed for people, every control
-character, escape sequence, direction override and invisible character is
-replaced by a visible escape such as `\u001b`, so a file cannot repaint the
-terminal, hide a diagnostic or forge a prompt. JSON output keeps the exact
+character, escape sequence, direction override and invisible character (a
+format character such as the soft hyphen, a zero-width or tag character, a
+private-use or unassigned code point, a Hangul filler) is replaced by a
+visible escape such as `\u001b` or `\u{e0041}`, so a file cannot repaint
+the terminal, hide a diagnostic or forge a prompt. JSON output keeps the exact
 text, with those characters escaped in the JSON.
 
 Files are read with a limit of 16 MiB, only when they are regular files, and
 documents nested more than 256 levels deep are refused (1000 for `digest`).
 Writes go to a temporary file in the same folder, which is then renamed over
-the target, so a failed write leaves the original as it was. Nothing is
+the target, so a failed write leaves the original as it was. A file that is
+replaced keeps its permission bits, and a history created beside a
+definition takes the definition's, so it can be read by no more people. Nothing is
 written outside the paths named on the command line, apart from the history
 sidecar beside the output.
 
@@ -325,5 +563,8 @@ imported only when `run`, `serve-mcp` or `approve` needs it.
 - Writing a definition and its history is two separate atomic writes, the
   history last. If the second fails, the history no longer matches the file
   and the next `--history` edit says so rather than extending it.
+- `upgrade` compares the requests of the definition itself with the 0.1 and
+  0.2 core catalogs. The requests of an included definition are compared
+  when that definition is upgraded, since the catalogs it uses are its own.
 - `run` keeps the token out of log lines only from the moment the host
   returns it; the host is expected not to log it while starting.

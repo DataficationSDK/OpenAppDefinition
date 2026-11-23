@@ -1,0 +1,138 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.1/catalog.schema.json",
+  "oadCatalog": "0.1",
+  "id": "com.example.premium-charts",
+  "version": "1.2.0",
+  "meta": {
+    "name": "Example Premium Charts",
+    "description": "Commercial chart controls with reference lines, drill-down and export. Drop-in replacements for the core chart: every core chart prop means the same thing here.",
+    "publisher": "Example Charts Ltd",
+    "license": "LicenseRef-Example-Premium-Charts",
+    "homepage": "https://charts.example.com/oad"
+  },
+  "types": {
+    "NumberFormat": {
+      "title": "Number format",
+      "description": "How a number is meant to be read: a plain quantity, an amount of money, or a percentage. Percent values are fractions. The same values as the core catalog's number format.",
+      "type": "string",
+      "enum": ["plain", "currency", "percent"]
+    },
+    "Series": {
+      "title": "Chart series",
+      "description": "One set of values plotted in a chart, taken from a numeric field of each item. The same fields as the core catalog's chart series.",
+      "type": "object",
+      "properties": {
+        "field": { "type": "string", "description": "Name of the numeric item field holding this series' values." },
+        "label": { "type": "string", "description": "Name of the series, shown in legends and read aloud." },
+        "color": { "type": "string", "description": "Optional color token name from the design system. When absent the control assigns one." }
+      },
+      "required": ["field", "label"],
+      "additionalProperties": false
+    },
+    "ReferenceLine": {
+      "title": "Reference line",
+      "description": "A labelled line drawn across the value axis, such as a target or a limit.",
+      "type": "object",
+      "properties": {
+        "value": { "type": "number", "description": "Where the line sits on the value axis." },
+        "label": { "type": "string", "description": "What the line means, shown beside it and read aloud." },
+        "tone": {
+          "type": "string",
+          "enum": ["neutral", "info", "success", "warning", "danger"],
+          "description": "What crossing the line means. The design system gives each tone a consistent look."
+        }
+      },
+      "required": ["value", "label"],
+      "additionalProperties": false
+    }
+  },
+  "contracts": {
+    "breakdownChart": {
+      "kind": "control",
+      "intent": "Show how numbers compare or change, drawn from a list of records, with optional reference lines, drill-down into a category and export to a file. Accepts every prop of the core chart with the same meaning.",
+      "since": "1.0.0",
+      "interface": {
+        "props": {
+          "kind": {
+            "type": { "type": "string", "enum": ["bar", "line", "area", "pie", "scatter"] },
+            "description": "bar to compare categories, line or area for change over time, pie for parts of a whole (one series), scatter for the relation between two numbers."
+          },
+          "items": { "type": "any[]", "description": "The records to plot, one per category or point, in order." },
+          "category": { "type": "string", "description": "Name of the field that labels each record." },
+          "series": { "type": "Series[]", "description": "The value fields to plot. pie uses only the first." },
+          "label": { "type": "string", "description": "What the chart shows; the accessible name and title." },
+          "stacked": { "type": "boolean", "description": "For bar and area: stack series on top of each other instead of side by side.", "default": false },
+          "format": { "type": "NumberFormat", "description": "How values are read.", "default": "plain" },
+          "currency": {
+            "type": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "description": "ISO 4217 currency code when format is currency.",
+            "required": false
+          },
+          "referenceLines": { "type": "ReferenceLine[]", "description": "Lines drawn across the value axis, such as a target.", "default": [] },
+          "showValues": { "type": "boolean", "description": "Whether each bar or point is labelled with its value.", "default": false },
+          "exportable": {
+            "type": "boolean",
+            "description": "Whether the chart offers to save itself as an image or its data as a spreadsheet, in a place the person chooses. Needs files.save.",
+            "default": false
+          }
+        },
+        "events": {
+          "select": {
+            "description": "The person picked a bar, point or slice.",
+            "payload": {
+              "item": { "type": "any", "description": "The record behind it." },
+              "series": { "type": "string", "description": "Field of the series picked." }
+            }
+          },
+          "exported": {
+            "description": "The person saved the chart to a file.",
+            "payload": {
+              "name": { "type": "string", "description": "Name of the saved file." },
+              "as": { "type": { "type": "string", "enum": ["image", "spreadsheet"] }, "description": "What was saved." }
+            }
+          }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Axes, legend, value labels and reference lines are drawn by the control in design system colors. A data table view is always one keystroke away." },
+        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and any reference line that is crossed." }
+      },
+      "accessibility": {
+        "role": "figure",
+        "alternateRoles": ["img"],
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowRight", "does": "Moves to the next data point." },
+          { "key": "ArrowLeft", "does": "Moves to the previous data point." },
+          { "key": "Enter", "does": "Picks the focused data point." },
+          { "key": "t", "does": "Switches between the chart and a table of its data." }
+        ]
+      },
+      "implementations": [
+        {
+          "adapter": "web",
+          "module": "https://cdn.charts.example.com/oad/1.2.0/breakdown-chart.js",
+          "digest": "sha256-9vV0lJ6mI2k1Jq8yTt9cT2Yb0m3cS0c8q9xvJmYbq3k"
+        }
+      ],
+      "requires": [
+        { "contract": "org.openappdefinition.core:files", "scopes": ["files.save"] }
+      ],
+      "distribution": {
+        "license": "LicenseRef-Example-Premium-Charts",
+        "pricing": { "model": "paid", "terms": "https://charts.example.com/pricing" },
+        "provenance": { "source": "https://charts.example.com/source-available/breakdown-chart", "build": "https://charts.example.com/builds/1.2.0" }
+      },
+      "conformance": [
+        {
+          "suite": "Open App Definition control conformance",
+          "version": "0.1.0",
+          "result": "partial",
+          "report": "https://charts.example.com/conformance/1.2.0/report.json"
+        }
+      ]
+    }
+  }
+}

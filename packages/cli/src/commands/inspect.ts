@@ -10,7 +10,7 @@ import { UsageError, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { EXIT_OK, EXIT_PROBLEM, registries, shown } from '../context.ts';
 import type { Context } from '../context.ts';
-import { checkDocument, inputDiagnostic, reportFailure } from '../document.ts';
+import { checkDocument, inputDiagnostic, reportFailure, unsupportedVersion } from '../document.ts';
 import { InputError, readJsonFile } from '../files.ts';
 import type { Registries } from '../registry.ts';
 import { block, inline, json } from '../text.ts';
@@ -38,7 +38,8 @@ interface Problem {
 /**
  * Reads a definition and checks it. Returns the linked definition, or the
  * problem after printing it on standard error: the file could not be
- * parsed, it is not a definition, or it fails its checks.
+ * parsed, it is written for a version of OAD this tool does not read, it is
+ * not a definition, or it fails its checks.
  */
 export async function loadChecked(ctx: Context, file: string, regs: Registries): Promise<{ doc: unknown; linked: Linked } | { problem: Problem }> {
   const path = ctx.path(fileArgument(file));
@@ -53,6 +54,11 @@ export async function loadChecked(ctx: Context, file: string, regs: Registries):
     throw error;
   }
   const result = checkDocument(doc, path, await regs.for(path));
+  const version = unsupportedVersion(doc);
+  if (version !== undefined) {
+    ctx.err(`oad: ${shown(file)}: ${version}\n`);
+    return { problem: { file, message: version, diagnostics: result.diagnostics } };
+  }
   if (result.kind !== 'definition') {
     ctx.err(`oad: ${shown(file)}: this is a ${result.kind}, not a definition\n`);
     return { problem: { file, message: `this is a ${result.kind}, not a definition`, diagnostics: [] } };

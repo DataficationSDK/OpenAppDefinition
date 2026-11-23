@@ -82,9 +82,9 @@ export function copyExample(dir: string, name: string): string {
 
 const ranges: [number, number][] = [[0x00, 0x09], [0x0b, 0x1f], [0x7f, 0x9f], [0x2028, 0x2029], [0x202a, 0x202e], [0x2066, 0x2069], [0x200b, 0x200f], [0x061c, 0x061c], [0xfeff, 0xfeff]];
 const hex = (n: number): string => `\\u${n.toString(16).padStart(4, '0')}`;
-const CONTROL = new RegExp(`[${ranges.map(([a, b]) => `${hex(a)}-${hex(b)}`).join('')}]`);
+const CONTROL = new RegExp(`[${ranges.map(([a, b]) => `${hex(a)}-${hex(b)}`).join('')}\\p{Cf}\\p{Co}\\p{Cn}\\p{Cs}\\u115f\\u1160\\u3164\\uffa0]`, 'u');
 
-/** True when text holds a character a terminal could act on, other than line feeds. */
+/** True when text holds a character a terminal could act on or that shows as nothing, other than line feeds. */
 export function hasControl(text: string): boolean {
   return CONTROL.test(text);
 }

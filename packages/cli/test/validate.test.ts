@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { digest } from '@openappdefinition/core';
 import { repo, run, readJson, tempDir, writeJson } from './helpers.ts';
 
 const conformance = join(repo, 'conformance/0.2');
@@ -270,6 +271,72 @@ test('the kind is read from the document, not the file name', async () => {
     const r = await run(['validate', file]);
     assert.equal(r.code, 0, r.stdout);
     assert.match(r.stdout, /catalog passes/);
+  } finally {
+    t.done();
+  }
+});
+
+test('a document written for another version of OAD is refused by every command, which says the versions it reads', async () => {
+  const t = tempDir();
+  try {
+    const current = readJson(join(repo, 'examples/word-game/word-game.oad.json'));
+    const patch = join(t.dir, 'patch.json');
+    writeJson(patch, [{ op: 'replace', path: '/meta/name', value: 'Renamed' }]);
+    for (const [label, value, shown] of [['0.1', '0.1', 'OAD 0.1'], ['0.3', '0.3', 'OAD 0.3'], ['number', 2, 'oad is not a version string'], ['hostile', '0.1\u001b[2J', 'OAD 0.1\\u001b[2J']] as const) {
+      const file = join(t.dir, `old-${label}.oad.json`);
+      writeJson(file, { ...current, oad: value });
+      const before = readJson(file);
+      const v = await run(['validate', file]);
+      assert.equal(v.code, 1, label);
+      assert.match(v.stdout, /error document\.version at \/oad: .*reads OAD 0\.2 only/);
+      for (const argv of [['explain', file], ['manifest', file], ['diff', file, join(repo, 'examples/word-game/word-game.oad.json')], ['patch', file, '--patch', patch, '--in-place', '--allow-wider'], ['undo', file, '--in-place', '--allow-wider']]) {
+        const r = await run(argv);
+        assert.equal(r.code, 1, `${label}: ${argv[0]}`);
+        assert.ok(r.stderr.includes(shown), `${label}: ${argv[0]}: ${r.stderr}`);
+        assert.match(r.stderr, /this tool reads OAD 0\.2 only/);
+        assert.doesNotMatch(r.stderr + r.stdout, /\u001b/);
+      }
+      assert.deepEqual(readJson(file), before, 'nothing was written');
+      const j = await run(['explain', '--json', file]);
+      assert.equal(JSON.parse(j.stdout).problems[0].diagnostics[0].code, 'document.version');
+    }
+  } finally {
+    t.done();
+  }
+});
+
+test('a history or a signature is told by its version marker and checked against its own schema, and the kind checked is named', async () => {
+  const t = tempDir();
+  try {
+    const def = readJson(join(repo, 'examples/word-game/word-game.oad.json'));
+    const entry = { version: def.version, at: '2026-01-01T00:00:00Z', by: { kind: 'person', id: 'ana' }, intent: 'Start', patch: [{ op: 'add', path: '', value: def }], digest: await digest(def) };
+    const history = join(t.dir, 'app.oad.history.json');
+    writeJson(history, { oadHistory: '0.2', id: def.id, entries: [entry] });
+    const signature = join(repo, 'examples/catalogs/com.example.premium-charts.oadcatalog.sig.json');
+    const ok = await run(['validate', history, signature]);
+    assert.equal(ok.code, 0, ok.stdout);
+    assert.match(ok.stdout, /app\.oad\.history\.json: history passes \(0 errors, 0 warnings\)/);
+    assert.match(ok.stdout, /premium-charts\.oadcatalog\.sig\.json: signature passes \(0 errors, 0 warnings\)/);
+    const j = JSON.parse((await run(['validate', '--json', history, signature])).stdout);
+    assert.deepEqual(j.files.map((f: FileResult) => f.kind), ['history', 'signature']);
+
+    // The kind comes from the marker, not the name: a file named like a definition is still checked as a history.
+    const cases: [string, unknown, string, RegExp][] = [
+      ['named.oad.json', { oadHistory: '0.2', id: def.id, entries: [{ ...entry, by: 'ana' }] }, 'schema.invalid', /history fails/],
+      ['replay.oad.history.json', { oadHistory: '0.2', id: def.id, entries: [{ ...entry, digest: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' }] }, 'history.digestMismatch', /history fails/],
+      ['old.oad.history.json', { oadHistory: '0.1', id: def.id, entries: [entry] }, 'document.version', /run `oad upgrade <file>` to rewrite it as 0\.2/],
+      ['bad.sig.json', { oadSignature: '0.2', digest: 'sha256-x' }, 'schema.invalid', /signature fails/],
+      ['old.sig.json', { oadSignature: '0.1', digest: 'sha256-x', signatures: [] }, 'document.version', /upgrade the document it signs and sign that again/],
+    ];
+    for (const [name, doc, code, pattern] of cases) {
+      const file = join(t.dir, name);
+      writeJson(file, doc);
+      const r = await run(['validate', file]);
+      assert.equal(r.code, 1, name);
+      assert.match(r.stdout, new RegExp(`error ${code.replace('.', '\\.')} at `), `${name}: ${r.stdout}`);
+      assert.match(r.stdout, pattern, name);
+      assert.doesNotMatch(r.stdout, /definition fails/, name);
+    }
   } finally {
     t.done();
   }
