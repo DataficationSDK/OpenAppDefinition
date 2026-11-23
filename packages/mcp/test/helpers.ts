@@ -336,7 +336,7 @@ export async function rpcError(p: Promise<unknown>): Promise<{ code: number; mes
  * is recorded and throws. The adapter catches broadly, so the test asserts
  * on the record, not only on the exception.
  */
-export const AGENT_MEMBERS = new Set<PropertyKey>(['ref', 'linked', 'report', 'session', 'ended', 'invoke', 'read', 'audit', 'currentReport', 'onEnd', 'subscribe', 'onEvent']);
+export const AGENT_MEMBERS = new Set<PropertyKey>(['ref', 'linked', 'report', 'session', 'ended', 'fullAccess', 'invoke', 'read', 'audit', 'currentReport', 'onEnd', 'subscribe', 'onEvent']);
 
 export function guardedApp(app: App, violations: string[]): AgentApp {
   const fail = (what: string): never => {

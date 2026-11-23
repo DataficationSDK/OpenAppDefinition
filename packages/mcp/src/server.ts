@@ -125,7 +125,7 @@ interface View {
   access: EffectiveAccess;
   /** The session goes on and the agent holds some valid access to the instance. */
   any: boolean;
-  /** Holds full access: access to every action (core section 6.1). */
+  /** Holds full access (core section 6.1), as the runtime says at this moment: decides only whether the explanation is served. */
   full: boolean;
   /** By MCP tool name. */
   tools: Map<string, ToolEntry>;
@@ -466,6 +466,18 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
     }
   };
 
+  /**
+   * Whether the agent holds full access, as the session says at this
+   * moment. Anything but a plain `true` counts as not holding it.
+   */
+  const holdsFullAccess = (): boolean => {
+    try {
+      return app.fullAccess === true;
+    } catch {
+      return false;
+    }
+  };
+
   /** What the agent may use now. Computed afresh for every request and signal, never cached. */
   const view = (): View => {
     let access = noAccess;
@@ -482,8 +494,9 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
       if (!closed) ended = true;
     }
     const any = access.actions === '*' || access.actions.length > 0 || access.resources === '*' || access.resources.length > 0;
-    // Full access says every action (core section 6.1): a list never does, whatever it names.
-    const full = any && access.actions === '*';
+    // Full access is the runtime's to say (core section 6.1): the owner, access to every action, or a delegation of all of
+    // such an access; a list never is, whatever it names. It decides only whether the explanation is served.
+    const full = any && holdsFullAccess();
     const tools = new Map<string, ToolEntry>();
     const resources = new Map<string, Target>();
     const stateUris = new Map<string, string>();

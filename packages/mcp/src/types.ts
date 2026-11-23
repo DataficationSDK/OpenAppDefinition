@@ -26,6 +26,13 @@ export interface AgentApp {
   readonly report: ResolutionReport;
   readonly session: SessionInfo;
   readonly ended: boolean;
+  /**
+   * Whether the session's principal holds full access at the moment it is
+   * read, as the runtime decides it (core section 6.1); false once the
+   * session ended. The adapter uses it only to decide whether the agent is
+   * served the app's explanation.
+   */
+  readonly fullAccess: boolean;
   invoke(action: string, input: unknown, ctx?: InvokeContext): Promise<ActionResult>;
   read(resource: string): { ok: true; value: unknown } | { ok: false; error: AppError };
   audit(query?: AuditQuery): AuditPage;

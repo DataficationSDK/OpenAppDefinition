@@ -15,6 +15,7 @@ import {
   agentFor,
   agentSession,
   alice,
+  bob,
   connect,
   delegate,
   loadAgent,
@@ -504,6 +505,53 @@ test('access that lists every action the definition has today is not full access
   const report = JSON.parse(await readText(s.client, `${base}/report`)) as { ok: boolean; items: Record<string, unknown>[] };
   assert.notDeepEqual(report, JSON.parse(JSON.stringify(session.report)));
   for (const item of report.items) assert.deepEqual(Object.keys(item).sort(), ['kind', 'name', 'status']);
+  await s.close();
+});
+
+/** An agent of a member, given all of the member's default access, which the grant store holds as a list. */
+async function memberAgent() {
+  const { host } = makeHost();
+  const app = await loadOk(host, savings());
+  host.admit(app.ref, bob);
+  const member = await loadOk(host, savings(), bob, app.ref.instance);
+  const agent = agentFor(bob, 'agent-of-bob');
+  delegate(member, agent);
+  const session = await loadAgent(host, app, agent);
+  const s = await connect({ host, app: session });
+  const base = `oad://com.example.savings/${encodeURIComponent(app.ref.instance)}`;
+  return { host, app, session, s, base };
+}
+
+test("an agent given all of a member's default access holds full access, as the runtime says, and is served the explanation", async () => {
+  const { host, app, session, s, base } = await memberAgent();
+  assert.equal(session.fullAccess, true);
+  const uris = (await s.client.listResources()).resources.map((r) => r.uri);
+  assert.ok(uris.includes(`${base}/explanation`));
+  const md = await readText(s.client, `${base}/explanation`);
+  assert.match(md, /not shown because the entry is sensitive/);
+  assert.ok(!md.includes(INITIAL_PIN));
+  assertNothingSensitive(s.sent);
+  // Read at the moment of use: once the member's access is narrowed to a list, so is the agent's, and the explanation goes.
+  host.admit(app.ref, bob, { actions: ['deposit'] });
+  await ticks();
+  assert.equal(session.ended, false);
+  assert.equal(session.fullAccess, false);
+  const unknown = await rpcError(s.client.readResource({ uri: `${base}/nothing` }));
+  assert.ok(!(await s.client.listResources()).resources.some((r) => r.uri === `${base}/explanation`));
+  assert.deepEqual(await rpcError(s.client.readResource({ uri: `${base}/explanation` })), unknown);
+  await s.close();
+});
+
+test('once the session of an agent with full access ended, the explanation is not served', async () => {
+  const { session, s, base } = await memberAgent();
+  const unknown = await rpcError(s.client.readResource({ uri: `${base}/nothing` }));
+  assert.ok((await readText(s.client, `${base}/explanation`)).length > 0);
+  await session.dispose();
+  await ticks();
+  assert.equal(session.fullAccess, false);
+  assert.deepEqual((await s.client.listResources()).resources, []);
+  const refused = await rpcError(s.client.readResource({ uri: `${base}/explanation` }));
+  assert.deepEqual(refused, unknown);
   await s.close();
 });
 
