@@ -6,7 +6,7 @@
  * sends, so the states of the controls can be seen and tried. It runs no
  * definition and loads nothing.
  */
-import type { Json, ResolvedDesign, ResolvedView, SessionResult, ViewNode, ViewSession } from '@openappdefinition/view';
+import type { Json, Question, ResolvedDesign, ResolvedSurface, Section, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
 
 export const CORE = 'org.openappdefinition.core';
 
@@ -38,6 +38,12 @@ export interface SceneBuild {
   tables: TableModel[];
   /** What pressing a button (or submitting a form) does, by node key. */
   actions?: Record<string, (state: SceneState) => void>;
+  /** A view opened from this one, drawn beside it as a panel when there is room. Going back closes it (`closePanel`). */
+  panel?: { title: string; root: ViewNode; close: (state: SceneState) => void };
+  /** The app's main sections, as the presenter offers them. */
+  sections?: Section[];
+  /** Confirmations waiting for an answer, and what an answer does. */
+  questions?: { question: Question; answer: (state: SceneState, yes: boolean) => void }[];
 }
 
 export type Scene = (state: SceneState) => SceneBuild;
@@ -56,7 +62,7 @@ export function n(name: string, props: Record<string, Json> = {}, extra: Partial
     control: `${CORE}:${name}`,
     replaced: null,
     degraded: [],
-    accessibility: { role: 'generic', label, keyboard: [] },
+    accessibility: { role: 'generic', alternateRoles: [], label, keyboard: [] },
     variant: null,
     props,
     hidden: false,
@@ -66,6 +72,7 @@ export function n(name: string, props: Record<string, Json> = {}, extra: Partial
     writable: {},
     problems: [],
     blocked: [],
+    error: null,
     display: null,
     children: [],
     slots: {},
@@ -135,11 +142,11 @@ export function tableNode(
 
 /** The session the page mounts: it rebuilds the scene after every request and tells the painter. */
 export class LookSession implements ViewSession {
-  private readonly listeners = new Set<(v: ResolvedView) => void>();
+  private readonly listeners = new Set<(v: ResolvedSurface) => void>();
   private readonly state = new SceneState();
   private revision = 1;
   private built: SceneBuild;
-  private tree: ResolvedView;
+  private tree: ResolvedSurface;
   private mode: string | null;
   private readonly scene: Scene;
   private readonly design: (mode: string | null) => ResolvedDesign;
@@ -152,8 +159,25 @@ export class LookSession implements ViewSession {
     this.tree = this.resolve();
   }
 
-  private resolve(): ResolvedView {
-    return { revision: this.revision, view: 'look', title: this.built.title, canGoBack: false, root: this.built.root, design: this.design(this.mode), diagnostics: [] };
+  private shown = 1;
+
+  private resolve(): ResolvedSurface {
+    const stack: ShownView[] = [{ visit: 1, position: 0, view: 'look', title: this.built.title, root: this.built.root, modal: null }];
+    if (this.built.panel !== undefined) stack.push({ visit: 2, position: 1, view: 'panel', title: this.built.panel.title, root: this.built.panel.root, modal: null });
+    const views = stack.slice(-this.shown);
+    return {
+      revision: this.revision,
+      ended: false,
+      end: null,
+      sections: this.built.sections ?? null,
+      views,
+      depth: stack.length,
+      canGoBack: stack.length > 1,
+      shown: this.shown,
+      questions: (this.built.questions ?? []).map((q) => q.question),
+      design: this.design(this.mode),
+      diagnostics: [],
+    };
   }
 
   private rebuild(): void {
@@ -163,11 +187,11 @@ export class LookSession implements ViewSession {
     for (const l of [...this.listeners]) l(this.tree);
   }
 
-  current(): ResolvedView {
+  current(): ResolvedSurface {
     return this.tree;
   }
 
-  subscribe(listener: (v: ResolvedView) => void): () => void {
+  subscribe(listener: (v: ResolvedSurface) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -217,6 +241,31 @@ export class LookSession implements ViewSession {
   }
 
   async back(): Promise<SessionResult> {
+    if (this.built.panel === undefined) return { ok: false, error: { code: 'action.forbidden', message: 'There is no view to go back to.' } };
+    this.built.panel.close(this.state);
+    this.rebuild();
+    return { ok: true };
+  }
+
+  async chooseSection(view: string): Promise<SessionResult> {
+    this.state.set('/look/section', 'value', view);
+    this.rebuild();
+    return { ok: true };
+  }
+
+  async answer(question: string, yes: boolean): Promise<SessionResult> {
+    const q = (this.built.questions ?? []).find((x) => x.question.id === question);
+    if (q === undefined) return { ok: false, error: { code: 'action.forbidden', message: 'That question is not waiting for an answer.' } };
+    q.answer(this.state, yes);
+    this.rebuild();
+    return { ok: true };
+  }
+
+  async setShown(count: number): Promise<SessionResult> {
+    const next = Math.max(1, Math.min(3, Math.trunc(count)));
+    if (next === this.shown) return { ok: true };
+    this.shown = next;
+    this.rebuild();
     return { ok: true };
   }
 

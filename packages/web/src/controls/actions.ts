@@ -11,7 +11,7 @@ import { clean, safeUrl, setAttr } from '../dom.ts';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, field, oneOf, str } from '../paint/tree.ts';
 import { iconElement } from './icons.ts';
-import { labelOf, setText, text } from './common.ts';
+import { inHeadedCell, labelOf, setText, text } from './common.ts';
 
 const SINGLE_LINE = new Set(['text', 'email', 'tel', 'url', 'password', 'search', 'number', 'date', 'time', 'datetime-local']);
 
@@ -131,6 +131,8 @@ export const button: ControlRenderer = (ctx) => {
         if (svg !== null) iconSlot.append(svg);
         setAttr(iconSlot, 'hidden', svg === null);
       }
+      // In a cell under a header a button with an icon shows the icon alone; its label stays for assistive technology.
+      label.classList.toggle('oad-visually-hidden', !iconSlot.hidden && inHeadedCell(ctx));
       element.disabled = node.disabled;
     },
   };

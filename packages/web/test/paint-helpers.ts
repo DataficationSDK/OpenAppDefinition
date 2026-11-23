@@ -8,7 +8,7 @@ import { providersFor } from '@openappdefinition/providers';
 import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
 import type { App, Approver, CodeRunner, Decision } from '@openappdefinition/runtime';
 import { createSession } from '@openappdefinition/view';
-import type { Json, LocalSession, ResolvedView, SessionResult, ViewNode, ViewSession } from '@openappdefinition/view';
+import type { Json, LocalSession, Question, ResolvedSurface, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
 import { createHostRoot, mount, webControls } from '../src/index.ts';
 import type { HostRoot, MountOptions, Mounted } from '../src/index.ts';
 import { alice, readJson, registry, repo } from './helpers.ts';
@@ -28,7 +28,7 @@ export function node(name: string, props: Record<string, Json> = {}, extra: Part
     control: name.includes(':') ? name : `${CORE}:${name}`,
     replaced: null,
     degraded: [],
-    accessibility: { role: 'generic', label: typeof props['label'] === 'string' ? props['label'] : typeof props['title'] === 'string' ? props['title'] : null, keyboard: [] },
+    accessibility: { role: 'generic', alternateRoles: [], label: typeof props['label'] === 'string' ? props['label'] : typeof props['title'] === 'string' ? props['title'] : null, keyboard: [] },
     variant: null,
     props,
     hidden: false,
@@ -38,6 +38,7 @@ export function node(name: string, props: Record<string, Json> = {}, extra: Part
     writable: {},
     problems: [],
     blocked: [],
+    error: null,
     display: null,
     children: [],
     slots: {},
@@ -45,47 +46,66 @@ export function node(name: string, props: Record<string, Json> = {}, extra: Part
   };
 }
 
-export function view(root: ViewNode | null, extra: Partial<ResolvedView> = {}): ResolvedView {
+/** What a test may set on a one-view surface: the view's own fields and the surface's. */
+export type SurfaceExtra = Partial<Omit<ResolvedSurface, 'views'>> & { view?: string; title?: string | null; modal?: string | null; visit?: number; views?: ShownView[] };
+
+/** A surface showing one view with the given root, or the views given. */
+export function view(root: ViewNode | null, extra: SurfaceExtra = {}): ResolvedSurface {
+  const { view: name, title, modal, visit, views, ...rest } = extra;
+  const shown: ShownView[] = views ?? [{ visit: visit ?? 1, position: 0, view: name ?? 'home', title: title === undefined ? 'Home' : title, root, modal: modal ?? null }];
   return {
     revision: 1,
-    view: 'home',
-    title: 'Home',
-    canGoBack: false,
-    root,
+    ended: false,
+    sections: null,
+    views: shown,
+    depth: shown.length,
+    canGoBack: shown.length > 1,
+    shown: shown.length,
+    questions: [],
     design: { id: 'org.openappdefinition.design.default', version: '0.2.0', mode: null, tokens: { color: { surface: '#ffffff', text: '#1b1f24', accent: '#2a5bd7', category1: '#2a78d6', category2: '#eb6834' }, space: { small: 8, medium: 16, large: 32 }, type: {}, radius: {}, motion: {} } },
     diagnostics: [],
-    ...extra,
+    ...rest,
+    end: rest.end ?? null,
   };
 }
 
+/** A question of `kind: 'event'` asked at a node. */
+export function question(id: string, key: string, extra: Partial<Question> = {}): Question {
+  return { id, kind: 'event', key, action: 'markSolved', part: [], description: 'Marks the ticket solved', message: null, input: {}, cut: [], agent: null, ...extra } as Question;
+}
+
 export interface Call {
-  kind: 'event' | 'input' | 'back' | 'mode';
+  kind: 'event' | 'input' | 'back' | 'mode' | 'section' | 'answer' | 'shown';
   key?: string;
   name?: string;
   payload?: unknown;
   prop?: string;
   value?: unknown;
   mode?: string | null;
+  view?: string;
+  question?: string;
+  yes?: boolean;
+  count?: number;
 }
 
 /** A session that serves trees a test sets and records every request. */
 export class ScriptedSession implements ViewSession {
-  tree: ResolvedView;
+  tree: ResolvedSurface;
   readonly calls: Call[] = [];
-  answer: (call: Call) => SessionResult | Promise<SessionResult> = () => ({ ok: true });
-  private readonly listeners = new Set<(v: ResolvedView) => void>();
+  reply: (call: Call) => SessionResult | Promise<SessionResult> = () => ({ ok: true });
+  private readonly listeners = new Set<(v: ResolvedSurface) => void>();
 
-  constructor(tree: ResolvedView) {
+  constructor(tree: ResolvedSurface) {
     this.tree = tree;
   }
-  current(): ResolvedView {
+  current(): ResolvedSurface {
     return this.tree;
   }
-  subscribe(listener: (v: ResolvedView) => void): () => void {
+  subscribe(listener: (v: ResolvedSurface) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  push(tree: ResolvedView): void {
+  push(tree: ResolvedSurface): void {
     this.tree = { ...tree, revision: this.tree.revision + 1 };
     for (const l of [...this.listeners]) l(this.tree);
   }
@@ -94,7 +114,7 @@ export class ScriptedSession implements ViewSession {
   }
   private record(c: Call): Promise<SessionResult> {
     this.calls.push(c);
-    return Promise.resolve(this.answer(c));
+    return Promise.resolve(this.reply(c));
   }
   event(key: string, name: string, payload?: unknown): Promise<SessionResult> {
     return this.record({ kind: 'event', key, name, payload });
@@ -108,12 +128,21 @@ export class ScriptedSession implements ViewSession {
   setMode(mode: string | null): Promise<SessionResult> {
     return this.record({ kind: 'mode', mode });
   }
+  chooseSection(view: string): Promise<SessionResult> {
+    return this.record({ kind: 'section', view });
+  }
+  answer(question: string, yes: boolean): Promise<SessionResult> {
+    return this.record({ kind: 'answer', question, yes });
+  }
+  setShown(count: number): Promise<SessionResult> {
+    return this.record({ kind: 'shown', count });
+  }
   async dispose(): Promise<void> {
     this.listeners.clear();
   }
-  /** Requests other than mode changes. */
+  /** Requests other than mode changes and how many views are shown. */
   get requests(): Call[] {
-    return this.calls.filter((c) => c.kind !== 'mode');
+    return this.calls.filter((c) => c.kind !== 'mode' && c.kind !== 'shown');
   }
 }
 
@@ -131,7 +160,7 @@ export interface Painted {
 }
 
 /** Mounts a scripted session on a fresh window. */
-export function paint(tree: ResolvedView, options: MountOptions = {}): Painted {
+export function paint(tree: ResolvedSurface, options: MountOptions = {}): Painted {
   const window = new Window({ url: 'http://localhost/' });
   const document = window.document as unknown as Document;
   const container = document.createElement('div');
@@ -271,7 +300,7 @@ export async function loadExample(name: string): Promise<LoadedExample> {
   await loaded.app.settled();
   await loaded.app.open('visual');
   await loaded.app.settled();
-  const session = createSession(loaded.app, { principal: alice, controls: webControls, confirm: async () => true, acceptFiles: (files) => files.every((f) => set.files.owns(f, loaded.app.ref)) });
+  const session = createSession(loaded.app, { controls: webControls, confirm: async () => true, acceptFiles: (files) => files.every((f) => set.files.owns(f, loaded.app.ref)) });
   await session.settled();
   return { app: loaded.app, host, session, clock };
 }

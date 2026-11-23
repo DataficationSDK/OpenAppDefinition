@@ -11,7 +11,7 @@ import type { Json, SessionResult, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, fieldNum, fieldStr, int, isPlain, list, num, oneOf, str } from '../paint/tree.ts';
 import { fromZoned, isIsoDate, isIsoStamp, isIsoTime, pad2, zonedParts } from '../paint/format.ts';
-import { Touched, describe, fieldShell, keyed, labelOf, sendValue, setText } from './common.ts';
+import { Touched, describe, fieldShell, inHeadedCell, keyed, labelOf, sendValue, setText } from './common.ts';
 
 /** Writes a field's value without moving the caret relative to the end of the text. */
 function writeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string, focused: boolean): void {
@@ -425,6 +425,10 @@ export const toggle: ControlRenderer = (ctx) => {
     element,
     update(node) {
       setText(labelText, labelOf(node));
+      // In a cell under a header the switch alone is shown; its label stays for assistive technology.
+      const cell = inHeadedCell(ctx);
+      labelText.classList.toggle('oad-visually-hidden', cell);
+      setAttr(state, 'hidden', cell);
       input.disabled = node.disabled;
       sync(node);
     },

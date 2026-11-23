@@ -7,6 +7,7 @@
 import { clean, safeUrl, setAttr } from '../dom.ts';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, fieldStr, int, num, obj, oneOf, str } from '../paint/tree.ts';
+import { isIsoDate, isIsoStamp } from '../paint/format.ts';
 import { TONES, TONE_ICON, TONE_WORDS, labelOf, setText, text } from './common.ts';
 import type { Tone } from './common.ts';
 
@@ -205,9 +206,10 @@ export const stat: ControlRenderer = (ctx) => {
     update(node) {
       setText(label, labelOf(node));
       const v = node.props['value'];
-      // A whole amount of money is shown without cents, as a figure reads best.
-      const digits = node.props['format'] === 'currency' && typeof v === 'number' && Number.isInteger(v) && Math.abs(v) >= 100 ? 0 : 2;
-      const shown = typeof v === 'number' && Number.isFinite(v) ? ctx.format.number(v, node.props['format'], node.props['currency'], { maximumFractionDigits: digits }) : typeof v === 'string' ? clean(v, 200) : '';
+      // A whole amount is shown whole, as a figure reads best; an amount with cents keeps them.
+      const digits = typeof v === 'number' && Number.isInteger(v) ? 0 : 2;
+      // A date or a date and time given as such is shown for people.
+      const shown = typeof v === 'number' && Number.isFinite(v) ? ctx.format.number(v, node.props['format'], node.props['currency'], { maximumFractionDigits: digits }) : typeof v === 'string' ? (isIsoDate(v) ? ctx.format.date(v, 'date') : isIsoStamp(v) ? ctx.format.date(v, 'datetime') : clean(v, 200)) : '';
       setText(value, shown);
       const t = obj(node.props, 'trend');
       const direction = oneOf(t?.['direction'], ['up', 'down', 'flat'], 'flat');

@@ -56,6 +56,25 @@ export interface MountOptions {
    * them in its own interface.
    */
   onSimplified?: (parts: readonly SimplifiedPart[]) => void;
+  /**
+   * The most views of the navigation stack drawn side by side, 1 or 2.
+   * Default 2: a view opened from another is drawn as a panel beside it once
+   * the drawing is at least `panelWidth` pixels wide.
+   */
+  maxShown?: number;
+  /** The narrowest drawing, in CSS pixels, that shows a parent and a panel side by side. Default 900. */
+  panelWidth?: number;
+  /** How long after an in-place confirmation appears its approving button ignores activation. Default 500 ms. */
+  activationDelayMs?: number;
+  /** Where to draw, inside the root's app region. Default the app region itself. */
+  container?: HTMLElement;
+  /**
+   * Called once when the session has ended, with the presenter's reason
+   * (`surface.end.reason`, `null` when it gives none). Nothing is sent after
+   * it. With this callback the mounter says so in its own interface (with
+   * `endedWords`); without it the painter says so at the top of the drawing.
+   */
+  onEnded?: (reason: string | null) => void;
 }
 
 /** A part of the view shown in a simpler form than its definition asked for. */
@@ -71,6 +90,8 @@ export interface SimplifiedPart {
 export interface Mounted {
   /** The parts of the current view shown in a simpler form, as `onSimplified` last received them. */
   readonly simplified: readonly SimplifiedPart[];
+  /** Whether the session has ended. */
+  readonly ended: boolean;
   dispose(): void;
 }
 
@@ -79,7 +100,7 @@ export interface Formats {
   readonly locale: string;
   readonly timeZone: string | undefined;
   /** A number as `plain`, `currency` or `percent` (a fraction: 0.25 reads 25%). */
-  number(value: number, format?: unknown, currency?: unknown, options?: { maximumFractionDigits?: number; compact?: boolean }): string;
+  number(value: number, format?: unknown, currency?: unknown, options?: { maximumFractionDigits?: number; minimumFractionDigits?: number; compact?: boolean }): string;
   /** An ISO date (`2026-03-01`), UTC timestamp or time of day, as the person reads it. Unparseable text is returned cleaned. */
   date(value: string, mode: 'date' | 'datetime' | 'time'): string;
   /** The same in a compact form for dense places such as table cells: the year only when it is not this year (`Mar 1`, `Nov 12, 9:41 AM`). */

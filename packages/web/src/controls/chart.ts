@@ -23,6 +23,8 @@ interface Series {
   field: string;
   label: string;
   token: string;
+  format: string | undefined;
+  currency: string | undefined;
 }
 
 interface Data {
@@ -53,7 +55,7 @@ function dataOf(ctx: RenderContext, node: ViewNode): Data {
   const series = records(list(node.props, 'series'))
     .filter((s) => typeof s['field'] === 'string')
     .slice(0, 24)
-    .map((s, i) => ({ field: s['field'] as string, label: clean(typeof s['label'] === 'string' ? s['label'] : (s['field'] as string), 120), token: typeof s['color'] === 'string' ? s['color'] : `category${(i % 8) + 1}` }));
+    .map((s, i) => ({ field: s['field'] as string, label: clean(typeof s['label'] === 'string' ? s['label'] : (s['field'] as string), 120), token: typeof s['color'] === 'string' ? s['color'] : `category${(i % 8) + 1}`, format: typeof s['format'] === 'string' ? s['format'] : undefined, currency: typeof s['currency'] === 'string' ? s['currency'] : undefined }));
   const used = kind === 'pie' ? series.slice(0, 1) : series;
   const categories = items.map((it, i) => (category !== undefined && isPlain(it) ? categoryText(ctx, it[category]) : '') || `Item ${i + 1}`);
   const xs = items.map((it) => {
@@ -102,6 +104,8 @@ export const chart: ControlRenderer = (ctx) => {
   const dataTable = h('table', { class: 'oad-c-table-grid oad-c-chart-table' }, h('thead', null, tableHead), tableBody);
   const details = h('details', { class: 'oad-c-chart-data' }, h('summary', null, 'Show the data as a table'), h('div', { class: 'oad-c-table-wrap' }, dataTable));
   const empty = h('p', { class: 'oad-c-empty oad-muted', attrs: { hidden: true } }, 'There is no data to show.');
+  // The value under the pointer, or at the keyboard's place, next to its mark. Assistive technology hears it through the live region.
+  const tip = h('div', { class: 'oad-c-chart-tip', attrs: { 'aria-hidden': 'true', hidden: true } });
   const element = h('figure', { class: 'oad-c-chart' }, caption, legend, plot, empty, live, hint, details);
   let data: Data | undefined;
   let active: { i: number; s: number } | undefined;
@@ -110,7 +114,12 @@ export const chart: ControlRenderer = (ctx) => {
   const marks = new Map<string, SVGElement>();
 
   const markId = (i: number, si: number): string => `${captionId}-m${i}-${si}`;
-  const valueText = (v: number | undefined): string => (v === undefined ? 'no value' : ctx.format.number(v, data?.format, data?.currency ?? ctx.currency, { maximumFractionDigits: 2 }));
+  // A series' own format comes first, then the chart's.
+  const valueText = (v: number | undefined, si?: number): string => {
+    if (v === undefined) return 'no value';
+    const series = si === undefined ? undefined : data?.series[si];
+    return ctx.format.number(v, series?.format ?? data?.format, series?.currency ?? data?.currency ?? ctx.currency, { maximumFractionDigits: 2 });
+  };
   const pointWords = (i: number, si: number): string => {
     if (data === undefined) return '';
     const v = data.values[i]?.[si];
@@ -118,10 +127,10 @@ export const chart: ControlRenderer = (ctx) => {
     if (data.kind === 'pie') {
       const total = data.values.reduce((a, row) => a + Math.max(0, row[0] ?? 0), 0);
       const share = total > 0 && v !== undefined ? ` (${ctx.format.number(Math.max(0, v) / total, 'percent', undefined, { maximumFractionDigits: 0 })})` : '';
-      return `${data.categories[i] ?? ''}: ${valueText(v)}${share}`;
+      return `${data.categories[i] ?? ''}: ${valueText(v, si)}${share}`;
     }
-    if (data.kind === 'scatter') return `${series?.label ?? ''}: ${valueText(data.xs[i])}, ${valueText(v)}`;
-    return `${data.categories[i] ?? ''}, ${series?.label ?? ''}: ${valueText(v)}`;
+    if (data.kind === 'scatter') return `${series?.label ?? ''}: ${valueText(data.xs[i])}, ${valueText(v, si)}`;
+    return `${data.categories[i] ?? ''}, ${series?.label ?? ''}: ${valueText(v, si)}`;
   };
 
   const colorOf = (si: number): string => ctx.colorVar(data?.series[si]?.token, '--oad-ui-accent');
@@ -300,7 +309,7 @@ export const chart: ControlRenderer = (ctx) => {
       });
     }
     svg.append(marksG);
-    plot.append(svg);
+    plot.append(svg, tip);
     highlight();
   };
 
@@ -341,7 +350,7 @@ export const chart: ControlRenderer = (ctx) => {
       g.append(el);
     });
     svg.append(g);
-    plot.append(svg);
+    plot.append(svg, tip);
     highlight();
   };
 
@@ -370,10 +379,40 @@ export const chart: ControlRenderer = (ctx) => {
     setAttr(plot, 'aria-activedescendant', id);
   };
 
+  const showTip = (p: { i: number; s: number } | undefined): void => {
+    const el = p === undefined ? undefined : marks.get(markId(p.i, p.s));
+    if (p === undefined || el === undefined || typeof el.getBoundingClientRect !== 'function') {
+      setAttr(tip, 'hidden', true);
+      return;
+    }
+    setText(tip, pointWords(p.i, p.s));
+    setAttr(tip, 'hidden', false);
+    try {
+      const box = plot.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const x = Math.max(0, Math.min(box.width - 8, r.left + r.width / 2 - box.left));
+      const y = Math.max(0, r.top - box.top);
+      tip.style.setProperty('left', `${Math.round(x)}px`);
+      tip.style.setProperty('top', `${Math.round(y)}px`);
+    } catch {
+      // Without layout the tip stays where it is.
+    }
+  };
+  plot.addEventListener('pointermove', (event) => {
+    const t = (event.target as Element | null)?.closest('.oad-c-mark');
+    if (t === null || t === undefined) return showTip(undefined);
+    const i = Number(t.getAttribute('data-index'));
+    const si = Number(t.getAttribute('data-series'));
+    showTip(Number.isInteger(i) && Number.isInteger(si) ? { i, s: si } : undefined);
+  });
+  plot.addEventListener('pointerleave', () => showTip(plot.matches(':focus-visible') ? active : undefined));
+  plot.addEventListener('blur', () => showTip(undefined));
+
   const focusPoint = (p: { i: number; s: number }): void => {
     active = p;
     highlight();
     setText(live, pointWords(p.i, p.s));
+    showTip(p);
   };
   const choose = (p: { i: number; s: number }): void => {
     if (!selectable || data === undefined) return;
@@ -502,6 +541,7 @@ export const chart: ControlRenderer = (ctx) => {
       setAttr(plot, 'aria-describedby', data.categories.length === 0 ? null : hintId);
       setAttr(plot, 'data-selectable', selectable);
       setAttr(plot, 'data-stacked', data.stacked);
+      setAttr(plot, 'data-several', data.series.length > 1);
       if (width === 0) width = Math.round(plot.clientWidth) || 600;
       draw();
       drawLegend();

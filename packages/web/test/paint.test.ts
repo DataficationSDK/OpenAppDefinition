@@ -42,7 +42,7 @@ test('focus, caret and typing survive updates; a tree echoing an older value doe
   };
   const p = paint(field('', 'last'), { inputDelayMs: 30 });
   let release: (() => void) | undefined;
-  p.session.answer = () => new Promise((r) => (release = () => r({ ok: true })));
+  p.session.reply = () => new Promise((r) => (release = () => r({ ok: true })));
   const input = p.el('/f').querySelector('input') as HTMLInputElement;
   input.focus();
   type(p.window, input, 'Ada Lovelace');
@@ -92,7 +92,7 @@ test('text is sent at a pace, the last value is never lost, and it goes before a
 test('one value of a field is on its way at a time; the newest waits for the answer', async () => {
   const p = paint(view(node('textInput', { label: 'Name' }, { key: '/f', events: ['change'], writable: { value: 'local' } })), { inputDelayMs: 5 });
   const answers: (() => void)[] = [];
-  p.session.answer = () => new Promise((r) => answers.push(() => r({ ok: true })));
+  p.session.reply = () => new Promise((r) => answers.push(() => r({ ok: true })));
   const input = p.el('/f').querySelector('input') as HTMLInputElement;
   type(p.window, input, 'a');
   await wait(20);
@@ -128,7 +128,7 @@ test('nothing is sent that the tree does not offer: unlisted events, unwritable 
 test('a pending request leaves the control usable; a refusal is shown as text and can be dismissed', async () => {
   const p = paint(view(node('button', { label: 'Save' }, { key: '/b', events: ['press'] })));
   let release: ((v: { ok: false; error: { code: string; message: string } }) => void) | undefined;
-  p.session.answer = () => new Promise((r) => (release = r));
+  p.session.reply = () => new Promise((r) => (release = r));
   const b = p.el('/b') as HTMLButtonElement;
   b.click();
   await settle();
@@ -148,12 +148,12 @@ test('a pending request leaves the control usable; a refusal is shown as text an
 test('onError receives refusals instead of the view, and a session that throws is a failure, not an exception', async () => {
   const errors: { code: string; message: string }[] = [];
   const p = paint(view(node('button', { label: 'Save' }, { key: '/b', events: ['press'] })), { onError: (e) => errors.push(e) });
-  p.session.answer = () => {
+  p.session.reply = () => {
     throw new Error('wire broke');
   };
   (p.el('/b') as HTMLButtonElement).click();
   await settle();
-  p.session.answer = () => ({ ok: false, error: { code: 'action.failed', message: 'Nope' } });
+  p.session.reply = () => ({ ok: false, error: { code: 'action.failed', message: 'Nope' } });
   (p.el('/b') as HTMLButtonElement).click();
   await settle();
   assert.deepEqual(errors, [{ code: 'view.failed', message: 'The request could not be sent.' }, { code: 'action.failed', message: 'Nope' }]);
@@ -164,9 +164,9 @@ test('onError receives refusals instead of the view, and a session that throws i
 test('placeholders show the accessible label; replaced and degraded parts are handed to the mounter, not written into the view', async () => {
   const handed: (readonly SimplifiedPart[])[] = [];
   const tree = (degraded: boolean) => stack([
-    node('x', {}, { key: '/p', control: null, accessibility: { role: 'note', label: 'Revenue chart', keyboard: [] }, replaced: { requested: 'com.example:chart', by: 'placeholder', note: 'missing' } }),
+    node('x', {}, { key: '/p', control: null, accessibility: { role: 'note', alternateRoles: [], label: 'Revenue chart', keyboard: [] }, replaced: { requested: 'com.example:chart', by: 'placeholder', note: 'missing' } }),
     node('com.example.other:widget', { label: 'Widget' }, { key: '/w' }),
-    node('text', { value: 'Simpler' }, { key: '/r', replaced: degraded ? { requested: 'com.example:fancy', by: 'fallback', note: 'n' } : null, accessibility: { role: 'paragraph', label: 'Fancy text', keyboard: [] } }),
+    node('text', { value: 'Simpler' }, { key: '/r', replaced: degraded ? { requested: 'com.example:fancy', by: 'fallback', note: 'n' } : null, accessibility: { role: 'paragraph', alternateRoles: [], label: 'Fancy text', keyboard: [] } }),
   ]);
   const p = paint(tree(true), { onSimplified: (parts) => handed.push(parts) });
   assert.equal(p.el('/p').getAttribute('role'), 'note');

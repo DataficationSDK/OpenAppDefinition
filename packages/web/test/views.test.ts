@@ -81,7 +81,10 @@ test('the report lists what is missing first, then degraded, then satisfied', as
     controls: (catalogId) => (catalogId === 'com.example.premium-charts' ? 'none' : 'full'),
   });
   const loaded = await host.load(definition, { principal: alice });
-  const view = reportView(loaded.report, { document });
+  // An optional request is not asked at load, so nothing is missing for this app; one missing item is added to see the order.
+  assert.equal(loaded.report.items.some((i) => i.status === 'missing'), false);
+  const items = [...loaded.report.items, { kind: 'grant' as const, name: 'chartExport', status: 'missing' as const, note: 'not granted', detail: { required: false } }];
+  const view = reportView({ ok: loaded.report.ok, items }, { document });
   const groups = Array.from(view.querySelectorAll('section[data-status]')).map((s) => s.getAttribute('data-status'));
   assert.deepEqual(groups, ['missing', 'degraded', 'satisfied']);
   const missing = view.querySelector('section[data-status="missing"]') as HTMLElement;
@@ -105,8 +108,8 @@ test('the audit view shows time, kind, principal, outcome, redaction and the cau
   assert.ok(loaded.ok);
   if (!loaded.ok) return;
   await loaded.app.open('visual');
-  await loaded.app.invoke('setGoal', { amount: 1500 }, { principal: alice, surface: 'visual' });
-  const refused = await loaded.app.invoke('noSuchAction', {}, { principal: alice, surface: 'visual' });
+  await loaded.app.invoke('setGoal', { amount: 1500 }, { surface: 'visual' });
+  const refused = await loaded.app.invoke('noSuchAction', {}, { surface: 'visual' });
   assert.equal(refused.ok, false);
   await loaded.app.settled();
   const records = host.audit.query({});

@@ -59,6 +59,8 @@ const ICONS: Readonly<Record<string, string>> = Object.freeze({
 /** Icons the host itself uses that are not in the contract's vocabulary. */
 const HOST_ICONS: Readonly<Record<string, string>> = Object.freeze({
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  shield: 'M12 3l7 3v5.5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5V6z',
+  app: 'M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z',
 });
 
 /** Icons that point along the reading direction and are mirrored in right-to-left text. */

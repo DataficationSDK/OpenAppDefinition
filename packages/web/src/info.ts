@@ -1,0 +1,468 @@
+/**
+ * The App info panel: what the host knows about the app a person is using,
+ * drawn in the host layer and saying so. Its parts are *What it does* (the
+ * explanation in short, with the whole of it one step further, and what is
+ * shown in a simpler form), *Permissions* (each one in the words of its
+ * scopes, who allowed it and when, with a control to turn it off or on),
+ * *People* (who has access, when the instance has more than one person),
+ * *Activity* (the audit log this person may read, newest first, in plain
+ * words) and, with the developer option, the resolution report and the raw
+ * records.
+ *
+ * The panel reads everything through an `AppInfoSource`, so it works the
+ * same with a runtime in the page (`appInfoFromApp`) and with one on a
+ * server, whose host supplies its own source.
+ */
+import type { AuditEntry } from '@openappdefinition/grants';
+import type { Explanation, Line, Text } from '@openappdefinition/inspect';
+import type { ApprovalRequest, ResolutionReport } from '@openappdefinition/runtime';
+import { clean, elements, uniqueId } from './dom.ts';
+import type { Elements } from './dom.ts';
+import { claimBlock, idText } from './approver.ts';
+import { renderSegments } from './segments.ts';
+import { explanationView } from './views/explanation.ts';
+import { reportView } from './views/report.ts';
+import { auditView } from './views/audit.ts';
+import { CODE_TITLE, durationWords, rateWords, shortTitle, timeWords, titleCase } from './words.ts';
+import type { SimplifiedPart } from './paint/types.ts';
+
+type Maybe<T> = T | Promise<T>;
+
+/** One grant request as the App info panel shows it. */
+export interface PermissionEntry {
+  /** The key decisions use: part path and name joined with dots. */
+  key: string;
+  name: string;
+  part: string[];
+  /** Where it stands for this person, or for the instance. */
+  status: 'held' | 'declined' | 'unanswered' | 'declinedByParent' | 'unavailable';
+  /** Every scope is given by use: the person's act each time is the consent. */
+  byUse: boolean;
+  required: boolean;
+  personal: boolean;
+  /** Whether this person may turn it off or on. */
+  answerable: boolean;
+  /** What an approver would be shown: its scopes in the catalog's words, limits, provider. */
+  request?: ApprovalRequest;
+  /** Who allowed it, when it is held and the host can say. */
+  allowedBy?: { name: string; you: boolean } | null;
+  /** When it was allowed (an ISO 8601 date and time). */
+  allowedAt?: string | null;
+}
+
+/** One person (or agent) who has access to the instance. */
+export interface PersonEntry {
+  id: string;
+  name: string;
+  you: boolean;
+  owner: boolean;
+  agent: boolean;
+}
+
+/** What the App info panel reads. Every member is optional; a part with nothing to read is left out. */
+export interface AppInfoSource {
+  /** The explanation of the app's definition (`explain` from the inspect package). */
+  explanation?(): Maybe<Explanation | null>;
+  /** The instance's requests and this person's own, with where each stands. */
+  permissions?(): Maybe<PermissionEntry[]>;
+  /**
+   * The person turns a permission off (`false`) or on again (`true`). Turning
+   * on may ask the person through the permission sheet.
+   */
+  setPermission?(key: string, on: boolean): Promise<{ ok: boolean; message?: string }>;
+  /** Who has access to the instance. */
+  people?(): Maybe<PersonEntry[]>;
+  /** The audit records this person may read, in any order. */
+  activity?(): Maybe<readonly AuditEntry[]>;
+  /** For the developer option: the resolution report. */
+  report?(): Maybe<ResolutionReport | null>;
+  /** For the developer option: the raw audit records. */
+  records?(): Maybe<readonly AuditEntry[]>;
+}
+
+/** The parts of the panel, in order. */
+export type InfoPart = 'what' | 'permissions' | 'people' | 'activity' | 'developer';
+
+/** A time as a person reads it in a list: the hour and minute today, the day otherwise. */
+export function shortTime(datetime: string, now: Date = new Date()): string {
+  const d = new Date(datetime);
+  if (!Number.isFinite(d.getTime())) return clean(datetime, 40);
+  try {
+    const sameDay = d.toDateString() === now.toDateString();
+    return sameDay ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  } catch {
+    return timeWords(datetime);
+  }
+}
+
+const PART_LABELS: Record<InfoPart, string> = {
+  what: 'What it does',
+  permissions: 'Permissions',
+  people: 'People',
+  activity: 'Activity',
+  developer: 'Developer',
+};
+
+/** The words of a request's scopes, or what a code request asks. */
+export function permissionTitle(request: ApprovalRequest | undefined, fallback: string): string {
+  if (request === undefined) return titleCase(fallback);
+  const target = request.target as { scopes?: { description?: unknown }[]; code?: unknown };
+  if (typeof target.code === 'string') return CODE_TITLE;
+  const words = (target.scopes ?? []).map((s) => (typeof s.description === 'string' ? shortTitle(s.description).title : '')).filter((w) => w !== '');
+  if (words.length === 0) return titleCase(fallback);
+  const first = words[0] as string;
+  return words.length === 1 ? first : `${first}, and ${words.length - 1} more`;
+}
+
+/** Short plain phrases for a request's limits: how long, how often, under what condition. */
+export function limitPhrases(request: ApprovalRequest | undefined): string[] {
+  if (request === undefined) return [];
+  const out: string[] = [];
+  if (typeof request.duration === 'string') {
+    const d = durationWords(request.duration);
+    if (d !== undefined) out.push(`Ends after ${d}`);
+  }
+  if (request.rate !== undefined && typeof request.rate.count === 'number') out.push(`At most ${rateWords(request.rate).replace(/^(up to|at most) /, '')}`);
+  return out;
+}
+
+function statusWords(p: PermissionEntry, ownerName: (p: PermissionEntry) => string): string {
+  if (p.byUse) return 'You choose each time, so there is nothing to allow.';
+  switch (p.status) {
+    case 'held': {
+      const who = p.allowedBy === undefined || p.allowedBy === null ? '' : p.allowedBy.you ? ' by you' : ` by ${clean(p.allowedBy.name, 80)}`;
+      const when = typeof p.allowedAt === 'string' && p.allowedAt !== '' ? (new Date(p.allowedAt).toDateString() === new Date().toDateString() ? ' today' : ` on ${shortTime(p.allowedAt)}`) : '';
+      return `Allowed${who}${when}.`;
+    }
+    case 'declined':
+      return p.answerable ? 'Off. You can turn it on again.' : `Off. Only ${ownerName(p)} can turn it on.`;
+    case 'unanswered':
+      return p.required ? 'Not answered yet. The app needs it to open.' : 'Not asked yet. The app asks when you first need it.';
+    case 'declinedByParent':
+      return 'Off. The app turned it off for a part it includes.';
+    default:
+      return 'Not available on this computer.';
+  }
+}
+
+/** One audit entry in plain words. Identifiers chosen by the app are shown as identifiers. */
+export function activityLine(e: Elements, entry: AuditEntry, you: string | undefined): HTMLElement | null {
+  const { h } = e;
+  if ('evicted' in entry) return null;
+  const data = (entry.data !== null && typeof entry.data === 'object' ? entry.data : {}) as Record<string, unknown>;
+  const str = (k: string): string | undefined => (typeof data[k] === 'string' ? (data[k] as string) : undefined);
+  const principal = 'principal' in entry ? entry.principal : undefined;
+  const who = principal === undefined ? 'Someone' : principal.id === you && principal.kind === 'person' ? 'You' : principal.kind === 'app' ? 'The app' : clean(typeof principal.name === 'string' && principal.name !== '' ? principal.name : principal.id, 60);
+  const failed = entry.outcome !== 'ok';
+  const phrase = (...parts: (string | Node)[]): HTMLElement => h('span', null, ...parts);
+  switch (entry.kind) {
+    case 'action': {
+      const phase = str('phase');
+      if (phase === 'invoke') return null;
+      const action = str('action');
+      if (action === undefined) return null;
+      return failed ? phrase(`${who} tried to run `, idText(e, action, 60), ', which did not go through') : phrase(`${who} ran `, idText(e, action, 60));
+    }
+    case 'operation': {
+      if (str('phase') === 'invoke') return null;
+      const cap = str('capability');
+      const op = str('operation');
+      if (cap === undefined) return null;
+      return phrase(failed ? 'A call to ' : 'The app used ', idText(e, op === undefined ? cap : `${cap}.${op}`, 80), failed ? ' did not go through' : data['repeated'] === true ? ' again, without repeating its effect' : '');
+    }
+    case 'egress':
+      return str('origin') === undefined ? null : phrase(failed ? 'Content from ' : 'The app showed content from ', idText(e, str('origin'), 120), failed ? ' was blocked' : '');
+    case 'code':
+      return phrase(failed ? 'The app’s own code failed to run' : 'The app ran its own code');
+    case 'grant.issue': {
+      const request = str('request');
+      if (request === undefined) return null;
+      return phrase(data['byUse'] === true ? 'Given by use: ' : `${who} allowed `, idText(e, request, 60));
+    }
+    case 'grant.revoke': {
+      const request = str('request');
+      if (request === undefined || data['declined'] !== true) return null;
+      return phrase(`${who} turned off `, idText(e, request, 60));
+    }
+    case 'grant.deny': {
+      const request = str('request');
+      if (request === undefined || data['answered'] !== true) return null;
+      return phrase(`${who} declined `, idText(e, request, 60));
+    }
+    case 'update':
+      return str('toVersion') === undefined ? null : phrase(`The app was updated to version ${clean(str('toVersion'), 40)}`);
+    case 'lifecycle': {
+      const ev = str('event');
+      if (ev === 'install') return phrase('The app was installed');
+      if (ev === 'load' && failed) return phrase('The app did not open');
+      return null;
+    }
+    case 'flow': {
+      const flow = str('flow');
+      const to = str('to');
+      return flow === undefined || to === undefined ? null : phrase(idText(e, flow, 60), ' moved to ', idText(e, to, 60));
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * The lines of the explanation's summary a person reads in ten seconds, by
+ * their topic: what the app is in its author's words, what it does on its
+ * own and when, and what it reaches (outside services, what it can change
+ * or send, cost, web origins). Everything else (its id and version, counts,
+ * what agents can call, roles, code) is in the full explanation.
+ */
+const BRIEF_TOPICS: readonly string[] = ['onItsOwn', 'reach', 'effects', 'cost', 'network', 'incomplete'];
+
+/** A generated line that starts with a label ("On its own: …") as a label and the rest. */
+function labelled(e: Elements, text: Text): HTMLElement {
+  const first = text[0];
+  const m = first !== undefined && first.type === 'text' ? /^([A-Z][A-Za-z ]{2,30}): (.*)$/s.exec(first.text) : null;
+  if (m === null) return e.h('p', { class: 'oad-info-line' }, renderSegments(e, text));
+  const rest: Text = [{ type: 'text', text: m[2] as string }, ...text.slice(1)];
+  return e.h('div', { class: 'oad-info-line oad-info-pair' }, e.h('span', { class: 'oad-info-line-label' }, m[1] as string), e.h('p', null, renderSegments(e, rest, { sentence: true })));
+}
+
+/** What "What it does" shows before "The full explanation". */
+export function briefSummary(e: Elements, lines: readonly Line[]): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const known = lines.some((l) => typeof l.topic === 'string' && (l.topic === 'description' || BRIEF_TOPICS.includes(l.topic)));
+  if (!known) {
+    // A source whose lines carry no topics: the summary as it comes, shortened.
+    for (const line of lines.slice(0, 12)) out.push(e.h('p', null, renderSegments(e, line.text)));
+    return out;
+  }
+  const description = lines.find((l) => l.topic === 'description');
+  const words = description?.text.filter((s) => s.type === 'author').map((s) => s.text).join(' ') ?? '';
+  if (words.trim() !== '') out.push(claimBlock(e, 'In its author’s words', words, 600));
+  for (const line of lines) {
+    if (typeof line.topic !== 'string' || !BRIEF_TOPICS.includes(line.topic)) continue;
+    // Where it names no web origin there is nothing to read about one.
+    if (line.topic === 'network' && !line.text.some((s) => s.type !== 'text')) continue;
+    out.push(labelled(e, line.text));
+  }
+  return out;
+}
+
+/** Builds the panel's content for `source`. `refresh` asks the shell to draw it again. */
+export function infoPanel(
+  e: Elements,
+  ctx: {
+    source: AppInfoSource;
+    appName: string;
+    you: string | undefined;
+    developer: boolean;
+    simplified: readonly SimplifiedPart[];
+    missing: string[];
+    first: InfoPart | undefined;
+    close: () => void;
+    onPart: (part: InfoPart) => void;
+    /**
+     * Turning on a request not answered yet shows the permission sheet. When
+     * given, the press is handed to it, so the shell can close the panel
+     * while the sheet is shown and open it again afterwards.
+     */
+    askFor?: (key: string) => void;
+  },
+): { content: HTMLElement; heading: HTMLElement; titleId: string; ready: Promise<void> } {
+  const { h } = e;
+  const titleId = uniqueId('oad-info-title');
+  const heading = h('h2', { class: 'oad-info-title', attrs: { id: titleId, tabindex: -1 } }, 'App info');
+  const sub = h('p', { class: 'oad-info-sub' }, `${ctx.appName} runs on this computer. Shown by this computer, not by the app.`);
+  const close = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Close app info', 'data-action': 'close' }, on: { click: () => ctx.close() } }, '✕');
+  const tablist = h('div', { class: 'oad-info-tabs', attrs: { role: 'tablist', 'aria-label': 'App info' } });
+  const panels = h('div', { class: 'oad-info-panels' });
+  const content = h('div', { class: 'oad-info' }, h('div', { class: 'oad-info-head' }, h('div', { class: 'oad-grow' }, heading, sub), close), tablist, panels);
+
+  const parts: InfoPart[] = ['what', 'permissions', 'activity'];
+  if (ctx.developer) parts.push('developer');
+  const tabs = new Map<InfoPart, { tab: HTMLButtonElement; panel: HTMLElement }>();
+  let current: InfoPart = ctx.first !== undefined && parts.includes(ctx.first) ? ctx.first : 'what';
+
+  const select = (part: InfoPart, focus: boolean): void => {
+    current = part;
+    for (const [p, { tab, panel }] of tabs) {
+      const on = p === part;
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+      panel.hidden = !on;
+      if (on && focus) tab.focus();
+    }
+    ctx.onPart(part);
+  };
+  const addTab = (part: InfoPart, index: number): void => {
+    const tabId = uniqueId('oad-info-tab');
+    const panelId = uniqueId('oad-info-panel');
+    const tab = h('button', { class: 'oad-info-tab', attrs: { type: 'button', role: 'tab', id: tabId, 'aria-controls': panelId, 'data-part': part }, on: { click: () => select(part, false) } }, PART_LABELS[part]) as HTMLButtonElement;
+    const panel = h('div', { class: 'oad-info-panel', attrs: { role: 'tabpanel', id: panelId, 'aria-labelledby': tabId, tabindex: 0, 'data-part': part, hidden: true } }, h('p', { class: 'oad-muted' }, 'Loading…'));
+    tabs.set(part, { tab, panel });
+    const before = tablist.children[index] ?? null;
+    tablist.insertBefore(tab, before);
+    panels.insertBefore(panel, panels.children[index] ?? null);
+  };
+  parts.forEach((p, i) => addTab(p, i));
+  tablist.addEventListener('keydown', (event: KeyboardEvent) => {
+    const order = Array.from(tabs.keys());
+    const i = order.indexOf(current);
+    let next: number | undefined;
+    if (event.key === 'ArrowRight') next = (i + 1) % order.length;
+    else if (event.key === 'ArrowLeft') next = (i - 1 + order.length) % order.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = order.length - 1;
+    if (next === undefined) return;
+    event.preventDefault();
+    select(order[next] as InfoPart, true);
+  });
+
+  const fill = (part: InfoPart, ...children: (Node | null)[]): void => {
+    tabs.get(part)?.panel.replaceChildren(...children.filter((c): c is Node => c !== null));
+  };
+  const safe = async <T,>(f: (() => Maybe<T>) | undefined): Promise<T | undefined> => {
+    if (f === undefined) return undefined;
+    try {
+      return await f();
+    } catch {
+      return undefined;
+    }
+  };
+
+  const drawWhat = async (): Promise<void> => {
+    const explanation = await safe(ctx.source.explanation?.bind(ctx.source));
+    const summary = h('div', { class: 'oad-info-summary' });
+    if (explanation !== undefined && explanation !== null && Array.isArray(explanation.summary)) summary.append(...briefSummary(e, explanation.summary));
+    else summary.append(h('p', { class: 'oad-muted' }, 'This computer cannot describe this app.'));
+    let full: HTMLElement | null = null;
+    if (explanation !== undefined && explanation !== null) {
+      const more = h('details', { class: 'oad-info-more' }, h('summary', null, 'The full explanation'));
+      more.addEventListener('toggle', () => {
+        if ((more as HTMLDetailsElement).open && more.childElementCount === 1) more.append(explanationView(explanation, { document: e.document, headingLevel: 3 }));
+      });
+      full = more;
+    }
+    const simpler = ctx.simplified.length + ctx.missing.length === 0 ? null : h(
+      'div',
+      { class: 'oad-info-notes' },
+      h('h3', { class: 'oad-h4' }, 'On this computer'),
+      h('ul', { class: 'oad-lines' }, ...ctx.missing.map((m) => h('li', null, m)), ...ctx.simplified.slice(0, 20).map((s) => h('li', null, h('span', { attrs: { dir: 'auto' } }, s.label), ` ${s.note}`))),
+    );
+    fill('what', summary, simpler, full);
+  };
+
+  const drawPermissions = async (): Promise<void> => {
+    if (ctx.source.permissions === undefined) {
+      // Nothing to read from: the app is not open, which says nothing about what it asks for.
+      fill('permissions', h('p', { class: 'oad-muted' }, 'Permissions cannot be shown while the app is not open.'));
+      return;
+    }
+    const list = (await safe(ctx.source.permissions.bind(ctx.source))) ?? [];
+    const shown = list.filter((p) => p.status !== 'unavailable' || p.required);
+    if (shown.length === 0) {
+      fill('permissions', h('p', { class: 'oad-muted' }, 'This app asks for no permissions.'));
+      return;
+    }
+    const rows = h('ul', { class: 'oad-info-rows' });
+    for (const p of shown) {
+      const status = h('span', { class: 'oad-info-row-note' }, statusWords(p, () => 'the owner'));
+      const limits = p.status === 'held' && !p.byUse ? limitPhrases(p.request) : [];
+      let control: HTMLElement | null = null;
+      if (ctx.source.setPermission !== undefined && p.answerable && !p.byUse && (p.status === 'held' || p.status === 'declined' || (p.status === 'unanswered' && !p.required))) {
+        const on = p.status !== 'held';
+        const button = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-permission': clean(p.key, 120), 'data-turn': on ? 'on' : 'off' } }, on ? 'Turn on' : 'Turn off') as HTMLButtonElement;
+        const holder = h('div', { class: 'oad-info-row-control' }, button);
+        const turn = (): void => {
+          button.disabled = true;
+          void ctx.source.setPermission!(p.key, on).then(
+            (r) => {
+              if (!r.ok) status.textContent = clean(r.message ?? 'That did not work.', 300);
+              void drawPermissions();
+            },
+            () => void drawPermissions(),
+          );
+        };
+        button.addEventListener('click', () => {
+          if (on && p.status === 'unanswered' && ctx.askFor !== undefined) {
+            ctx.askFor(p.key);
+            return;
+          }
+          if (on || !p.required) {
+            turn();
+            return;
+          }
+          // A permission the app needs: asked once, here, that the app will not open without it.
+          const keep = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'keep-on' } }, 'Keep it on') as HTMLButtonElement;
+          const off = h('button', { class: 'oad-btn oad-btn--small oad-btn--danger', attrs: { type: 'button', 'data-action': 'turn-off' } }, 'Turn off') as HTMLButtonElement;
+          const ask = h('div', { class: 'oad-info-row-ask', attrs: { role: 'group', 'data-permission': clean(p.key, 120) } }, h('p', { class: 'oad-small' }, `${ctx.appName} will not open without this permission. Turn it off anyway?`), h('div', { class: 'oad-info-row-ask-actions' }, keep, off));
+          keep.addEventListener('click', () => {
+            holder.replaceChildren(button);
+            button.focus();
+          });
+          off.addEventListener('click', () => {
+            off.disabled = true;
+            keep.disabled = true;
+            turn();
+          });
+          holder.replaceChildren(ask);
+          keep.focus();
+        });
+        control = holder;
+      }
+      rows.append(
+        h(
+          'li',
+          { class: 'oad-info-row', attrs: { 'data-key': clean(p.key, 120), 'data-status': p.byUse ? 'byUse' : p.status } },
+          h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title', attrs: { dir: 'auto' } }, permissionTitle(p.request, p.name)), status, limits.length > 0 ? h('span', { class: 'oad-info-row-note' }, `${limits.join('. ')}.`) : null),
+          control,
+        ),
+      );
+    }
+    fill('permissions', rows);
+  };
+
+  const drawPeople = async (): Promise<boolean> => {
+    const people = (await safe(ctx.source.people?.bind(ctx.source))) ?? [];
+    if (people.length < 2) return false;
+    if (!tabs.has('people')) addTab('people', 2);
+    const sorted = [...people].sort((a, b) => Number(b.owner) - Number(a.owner) || Number(b.you) - Number(a.you));
+    fill(
+      'people',
+      h('p', { class: 'oad-muted oad-small' }, `${people.length} have access to this app.`),
+      h('ul', { class: 'oad-info-rows' }, ...sorted.slice(0, 200).map((p) => h('li', { class: 'oad-info-row' }, h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title', attrs: { dir: 'auto' } }, p.you ? `${clean(p.name, 80)} (you)` : clean(p.name, 80)), h('span', { class: 'oad-info-row-note' }, p.owner ? 'Owner' : p.agent ? 'An agent' : 'Member'))))),
+    );
+    if (tabs.get('people') !== undefined) tabs.get('people')!.panel.hidden = current !== 'people';
+    return true;
+  };
+
+  const drawActivity = async (): Promise<void> => {
+    const records = (await safe(ctx.source.activity?.bind(ctx.source))) ?? [];
+    const lines: HTMLElement[] = [];
+    const sorted = [...records].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    for (const r of sorted) {
+      if (lines.length >= 100) break;
+      const line = activityLine(e, r, ctx.you);
+      if (line === null) continue;
+      lines.push(h('li', { class: 'oad-info-event' }, h('time', { class: 'oad-info-time', attrs: { datetime: clean(r.at, 40), title: timeWords(r.at) } }, shortTime(r.at)), line));
+    }
+    fill('activity', lines.length === 0 ? h('p', { class: 'oad-muted' }, 'Nothing has happened yet.') : h('ul', { class: 'oad-info-events' }, ...lines));
+  };
+
+  const drawDeveloper = async (): Promise<void> => {
+    const report = await safe(ctx.source.report?.bind(ctx.source));
+    const records = (await safe(ctx.source.records?.bind(ctx.source))) ?? [];
+    fill(
+      'developer',
+      report === undefined || report === null ? null : reportView(report, { document: e.document, headingLevel: 3 }),
+      h('h3', { class: 'oad-h4' }, 'Audit records'),
+      auditView([...records].reverse(), { document: e.document, limit: 200 }),
+    );
+  };
+
+  select(current, false);
+  const ready = Promise.all([drawWhat(), drawPermissions(), drawActivity(), ctx.developer ? drawDeveloper() : Promise.resolve(), drawPeople()]).then(() => {
+    select(current, false);
+  });
+  return { content, heading, titleId, ready };
+}
+
+export { PART_LABELS as INFO_PART_LABELS };

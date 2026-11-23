@@ -1,39 +1,43 @@
 /**
  * The permission sheet: where a person decides what an app may do
- * (core.md section 6, contracts.md section 4).
+ * (core.md section 6, "When a request is asked"; contracts.md section 4).
  *
- * The sheet keeps what the host knows apart from what the app claims. Host
- * wording, the capability's contract, its scopes as the catalog describes
- * them, the provider bound to it and that provider's pricing are shown as
- * facts. The app's name, description and each request's reason are written
- * by the app's author; they are only ever shown inside a labelled quotation
- * block, never as a heading, a button or an instruction.
+ * Everything asked at one moment is one short sheet answered by one act: a
+ * line saying the host is asking and not the app, a heading on one line with
+ * the app's name as a name inside the host's own sentence, the requests, and
+ * the buttons, which stay in view while the requests scroll. A request leads
+ * with a short title from its scope's description, what it is about as the
+ * definition calls it, and marks where it deserves a closer look. The only
+ * request on a sheet is a card with its reason, provider and duration up
+ * front; several are compact rows that each open to the same content. The
+ * rest (its condition, identifiers) is one step away in "Details and
+ * limits". An optional request on the sheet is a switch that starts off. A request
+ * asked when the person's own act first needs it (`moment: "call"`) is a
+ * small prompt next to what they pressed.
  *
  * Rules the sheet holds to:
  *
- * - Nothing is approved without a person pressing the approving button.
- *   Closing the sheet, Escape, disposing the approver or the root, a
- *   malformed request, and any error decline.
- * - A request of high sensitivity, one served by a provider that may
- *   charge, or one that replaces an earlier answer because what the app
- *   asks for changed, starts with no choice made and needs its own
- *   explicit choice before the approving button accepts the sheet.
- * - A decision only ever narrows: it may leave scopes out and shorten the
- *   duration, and is checked against the request with the grants package's
- *   comparisons before it is returned. One that fails the check is a decline.
- * - Declining a request the app needs is announced before the person
- *   commits, and the approving button says the app will not open.
+ * - Nothing is allowed without a press of the approving button, which
+ *   ignores activation for its first half second. "Not now", closing,
+ *   Escape and disposing allow nothing and remember nothing; a malformed or
+ *   duplicated request is declined.
+ * - A decision only ever narrows: it may shorten the duration, and is
+ *   checked against the request with the grants package's comparisons
+ *   before it is returned. One that fails the check is a decline.
+ * - Text written by the app (its name, its reasons) is always marked as the
+ *   app's: a quoted name inside a host sentence, or a labelled quotation.
  */
 import { durationNoLonger, rateNoLooser } from '@openappdefinition/grants';
 import type { AppRef, Decision, Principal } from '@openappdefinition/grants';
 import { phraseExpression } from '@openappdefinition/inspect';
 import type { ApprovalRequest, Approver } from '@openappdefinition/runtime';
-import { clean, displayText, elements, safeUrl, uniqueId } from './dom.ts';
+import { clean, displayText, elements, safeUrl, setAttr, uniqueId } from './dom.ts';
+import { iconElement } from './controls/icons.ts';
 import type { Elements } from './dom.ts';
 import { ACTIVATION_DELAY_MS } from './root.ts';
-import type { DialogContent, DialogControl, HostRoot } from './root.ts';
+import type { AnchorRect, DialogContent, DialogControl, HostRoot } from './root.ts';
 import { renderSegments } from './segments.ts';
-import { SENSITIVITY_WORDS, durationWords, pricingWords, principalWords, rateWords, sensitivityOf, splitContract, titleCase } from './words.ts';
+import { CODE_LINE, CODE_TITLE, durationWords, pricingWords, quotedName, quotedText, rateWords, sensitivityOf, shortTitle, splitContract, titleCase } from './words.ts';
 import type { Sensitivity } from './words.ts';
 
 /** What the app says about itself. Shown only as the app's own words. */
@@ -52,6 +56,11 @@ export interface ApproverOptions {
   durations?: readonly string[];
   /** How long after the sheet appears the approving button ignores activation. Default 500 ms. */
   activationDelayMs?: number;
+  /**
+   * Where the person last pressed, for a request asked while their own act
+   * waits for it (`moment: "call"`): the prompt is drawn next to it.
+   */
+  anchor?: () => AnchorRect | null | undefined;
 }
 
 export interface WebApprover extends Approver {
@@ -106,27 +115,19 @@ export function shorterDurations(requested: string | undefined, ladder: readonly
   return ladder.filter((d) => durationWords(d) !== undefined && (requested === undefined || (d !== requested && durationNoLonger(d, requested))));
 }
 
-interface Scope {
-  name: string;
-  description: string;
-  sensitivity: Sensitivity;
-}
-
 interface Entry {
   key: string;
   request: ApprovalRequest;
   kind: 'capability' | 'code';
-  scopes: Scope[];
+  scopes: { name: string; description: string; sensitivity: Sensitivity }[];
   sensitivity: Sensitivity;
   /** Paid, metered or unrecognised pricing. */
   charges: boolean;
   required: boolean;
-  /** An earlier grant for this request was withdrawn because what the app asks for changed. */
-  changed: boolean;
-  /** Needs its own explicit choice: high sensitivity, a provider that may charge, or a changed request. */
-  explicit: boolean;
-  allow: boolean | null;
-  chosenScopes: Set<string>;
+  /** It replaces an earlier answer: what the app asks for changed, or the grant that answered it ran out. */
+  replaces: boolean;
+  /** For an optional request on the sheet: its switch, which starts off. */
+  allow: boolean;
   /** The chosen duration; undefined keeps what was requested. */
   duration: string | undefined;
   /** Why this request can only be declined. */
@@ -163,12 +164,16 @@ function maxSensitivity(list: readonly Sensitivity[]): Sensitivity {
   return 'low';
 }
 
+function keyOf(r: { key?: unknown; name: string; part: readonly string[] }): string {
+  return requestKey(r);
+}
+
 function entriesOf(requests: readonly unknown[], principal: Principal | undefined): { entries: Entry[]; unshown: number; declinedKeys: string[] } {
   const entries: Entry[] = [];
   const declinedKeys: string[] = [];
   let unshown = 0;
   const counts = new Map<string, number>();
-  for (const r of requests) if (wellFormed(r)) counts.set(requestKey(r), (counts.get(requestKey(r)) ?? 0) + 1);
+  for (const r of requests) if (wellFormed(r)) counts.set(keyOf(r), (counts.get(keyOf(r)) ?? 0) + 1);
   for (const r of requests) {
     if (!wellFormed(r)) {
       unshown++;
@@ -176,36 +181,16 @@ function entriesOf(requests: readonly unknown[], principal: Principal | undefine
       if (maybe !== null && typeof maybe === 'object' && typeof maybe.name === 'string' && isStringArray(maybe.part)) declinedKeys.push(requestKey({ name: maybe.name, part: maybe.part }));
       continue;
     }
-    const key = requestKey(r);
+    const key = keyOf(r);
     const target = r.target;
     const kind = 'code' in target ? 'code' : 'capability';
-    const scopes: Scope[] =
-      'code' in target
-        ? []
-        : target.scopes.map((s) => ({ name: s.name, description: typeof s.description === 'string' ? s.description : s.name, sensitivity: sensitivityOf(s.sensitivity) }));
-    const sensitivity = kind === 'code' ? 'medium' : maxSensitivity(scopes.map((s) => s.sensitivity));
+    const scopes = 'code' in target ? [] : target.scopes.map((s) => ({ name: s.name, description: typeof s.description === 'string' && s.description.trim() !== '' ? s.description : titleCase(s.name), sensitivity: sensitivityOf(s.sensitivity) }));
+    const sensitivity = kind === 'code' ? 'high' : maxSensitivity(scopes.map((s) => s.sensitivity));
     const pricing = pricingWords(r.provider?.pricing);
-    const charges = pricing !== undefined && pricing.model !== 'free';
-    // Only the literal true counts: anything else in the field is ignored.
-    const changed = (r as { changed?: unknown }).changed === true;
-    const explicit = sensitivity === 'high' || charges || changed;
-    const entry: Entry = {
-      key,
-      request: r,
-      kind,
-      scopes,
-      sensitivity,
-      charges,
-      required: r.required,
-      changed,
-      explicit,
-      allow: explicit ? null : true,
-      chosenScopes: new Set(scopes.map((s) => s.name)),
-      duration: undefined,
-    };
+    const charges = r.provider !== undefined && r.provider.pricing !== undefined && (pricing === undefined || pricing.model !== 'free');
+    const entry: Entry = { key, request: r, kind, scopes, sensitivity, charges, required: r.required, replaces: (r as { replaces?: unknown }).replaces === true, allow: false, duration: undefined };
     if ((counts.get(key) ?? 0) > 1) entry.locked = 'Another request uses the same name, so neither can be allowed.';
-    else if (kind === 'code' && principal !== undefined && principal.kind !== 'person') entry.locked = 'Running code can only be approved by a person, so this will not be allowed.';
-    if (entry.locked !== undefined) entry.allow = false;
+    else if (kind === 'code' && principal !== undefined && principal.kind !== 'person') entry.locked = 'Running code can only be allowed by a person, so this will not be allowed.';
     entries.push(entry);
   }
   return { entries, unshown, declinedKeys };
@@ -219,26 +204,6 @@ function metaOf(meta: unknown): AppDescription | undefined {
   if (typeof m.name === 'string') out.name = m.name;
   if (typeof m.description === 'string') out.description = m.description;
   return out.name === undefined && out.description === undefined ? undefined : out;
-}
-
-/**
- * The sentence saying how many requests need the person's own choice and
- * why. Each reason is named only when some request has it, and several
- * reasons are joined with "or", so the sentence is true for every request
- * it counts.
- */
-function explicitReason(list: readonly Entry[]): string {
-  const n = list.length;
-  const risky = list.some((x) => x.sensitivity === 'high' || x.charges);
-  const changed = list.some((x) => x.changed);
-  const one = n === 1;
-  const head = one ? '1 needs your own choice because it' : `${n} need your own choice because they`;
-  if (risky && changed) {
-    if (one) return `${head} is highly sensitive or may cost money, and has changed since you allowed it.`;
-    return `${head} are highly sensitive, may cost money or have changed since you allowed them.`;
-  }
-  if (changed) return one ? `${head} has changed since you allowed it.` : `${head} have changed since you allowed them.`;
-  return `${head} ${one ? 'is' : 'are'} highly sensitive or may cost money.`;
 }
 
 function setKey(out: Record<string, Decision>, key: string, value: Decision): void {
@@ -255,19 +220,368 @@ function declineAll(requests: readonly unknown[]): Record<string, Decision> {
   return out;
 }
 
-function effectiveAllow(e: Entry): boolean {
-  return e.locked === undefined && e.allow === true && (e.kind === 'code' || e.chosenScopes.size > 0);
-}
-
-function decisionFor(e: Entry): Decision {
-  if (!effectiveAllow(e)) return false;
+/** What one entry is answered with when the person allows: the request as asked or narrowed, never wider. */
+function allowed(e: Entry): Decision {
+  if (e.locked !== undefined) return false;
   const d: Narrowing = {};
-  if (e.kind === 'capability' && e.chosenScopes.size < e.scopes.length) d.scopes = e.scopes.filter((s) => e.chosenScopes.has(s.name)).map((s) => s.name);
   if (e.duration !== undefined && e.duration !== e.request.duration) d.duration = e.duration;
   return isNarrowing(e.request, d) ? d : false;
 }
 
-/** Creates the approver that shows the permission sheet in a host root. */
+/** A semantic icon for a capability's contract, from the core catalog's names. */
+function iconFor(e: Entry): string {
+  if (e.kind === 'code') return 'settings';
+  const contract = 'contract' in e.request.target ? splitContract(e.request.target.contract).name : '';
+  const known: Record<string, string> = { notify: 'notification', scheduler: 'clock', http: 'link', files: 'file', media: 'camera', location: 'location', directory: 'users', records: 'file', share: 'share', clipboard: 'copy' };
+  return known[contract] ?? 'lock';
+}
+
+/** Where a request sends data, when its configuration names a web address. */
+function placeOf(r: ApprovalRequest): string | undefined {
+  const config = r.config;
+  if (config === undefined || config === null || typeof config !== 'object') return undefined;
+  for (const k of ['origin', 'url', 'baseUrl', 'endpoint']) {
+    const v = (config as Record<string, unknown>)[k];
+    const href = safeUrl(v, ['https', 'http']);
+    if (href !== undefined) return new URL(href).host;
+  }
+  return undefined;
+}
+
+/** Why a request deserves a closer look, as short plain tags. */
+export function requestTags(r: ApprovalRequest): string[] {
+  const out: string[] = [];
+  if ((r as { replaces?: unknown }).replaces === true) out.push('Changed since you last allowed it');
+  if ('code' in r.target) out.push('Runs its own code');
+  else if (r.sensitivity === 'high') out.push('Reads sensitive data');
+  if (r.traits?.egress === true) {
+    const place = placeOf(r);
+    out.push(place === undefined ? 'Sends data out of this computer' : `Sends data to ${place}`);
+  }
+  const pricing = pricingWords(r.provider?.pricing);
+  if (r.provider?.pricing !== undefined && (pricing === undefined || pricing.model !== 'free')) out.push('Can cost money');
+  if (r.traits?.background === true) out.push('Runs while the app is closed');
+  return out;
+}
+
+/** The request's limits as short plain phrases. */
+function limitsOf(e: Entry): string[] {
+  const r = e.request;
+  const out: string[] = [];
+  const duration = e.duration ?? r.duration;
+  const words = duration === undefined ? undefined : durationWords(duration);
+  if (words !== undefined) out.push(`Ends after ${words}`);
+  if (r.rate !== undefined) out.push(`At most ${rateWords(r.rate).replace(/^(up to|at most) /, '')}`);
+  return out;
+}
+
+/** The mark of a request with a condition: it covers less than its title says. */
+export const NARROWER_MARK = 'With limits';
+
+/** The marks a row carries up front: what deserves a closer look, and that a condition narrows it. */
+function marksOf(entry: Entry): string[] {
+  const out = requestTags(entry.request).filter((t) => !(entry.kind === 'code' && t === 'Runs its own code'));
+  if (typeof entry.request.where === 'string' && entry.request.where !== '') out.push(NARROWER_MARK);
+  return out;
+}
+
+/** A name of the definition (a capability or a code module) as a word a person reads: `helpDesk` reads "Help desk". */
+function definitionWord(name: unknown): string | undefined {
+  const one = clean(typeof name === 'string' ? name : '', 80).trim();
+  if (one === '') return undefined;
+  const words = one.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_.]+/g, ' ').split(/\s+/).filter((w) => w !== '');
+  const plain = words.map((w, i) => (i > 0 && /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w)).join(' ');
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+/** What a row says: a short title, the plain lines the title leaves out, and what it is about as the definition calls it. */
+export function requestWords(request: ApprovalRequest): { title: string; lines: string[]; about: string | undefined } {
+  const target = request.target as { code?: unknown; capability?: unknown; scopes?: { description?: unknown }[] };
+  if (typeof target.code === 'string') return { title: CODE_TITLE, lines: [CODE_LINE], about: definitionWord(target.code) };
+  const descriptions = (target.scopes ?? []).map((s) => (typeof s.description === 'string' ? clean(s.description, 600).replace(/\s+/g, ' ').trim() : '')).filter((d) => d !== '');
+  const first = shortTitle(descriptions[0] ?? titleCase(request.name));
+  const lines = first.rest === '' ? [] : [first.rest];
+  for (const d of descriptions.slice(1)) lines.push(/[.!?]$/.test(d) ? d : `${d}.`);
+  return { title: first.title === '' ? titleCase(request.name) : first.title, lines, about: definitionWord(target.capability) };
+}
+
+type RowMode = 'card' | 'row' | 'prompt';
+
+interface RowContext {
+  ladder: readonly string[];
+  /** Draw an optional request's switch. */
+  optionalSwitch: boolean;
+  changed: () => void;
+  /**
+   * `card`: the only request on the sheet, with its reason, provider and
+   * duration up front. `row`: one of several, a compact row that opens to
+   * the same content. `prompt`: the small prompt for a request asked later.
+   */
+  mode: RowMode;
+  /** The app's whole name, when the heading may have cut it. */
+  fullName?: string;
+}
+
+/**
+ * One request. Up front: what it lets the app do as a short title, what it
+ * is about as the definition calls it, and its marks. One step away: the
+ * rest of its description, its condition, its limits, the app's reason as
+ * the app's own words, the provider, a shorter duration and identifiers.
+ */
+function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
+  const { h } = e;
+  const r = entry.request;
+  const titleId = uniqueId('oad-req');
+  const words = requestWords(r);
+  const compact = ctx.mode === 'row';
+
+  const redrawLimits: (() => void)[] = [];
+  const limitsList = (): HTMLElement => {
+    const list = h('ul', { class: 'oad-request-chips' });
+    const draw = (): void => {
+      const marks = compact ? [] : marksOf(entry);
+      list.replaceChildren(
+        ...marks.map((t) => h('li', { class: t === NARROWER_MARK ? 'oad-request-limit' : 'oad-request-tag' }, t)),
+        ...limitsOf(entry).map((t) => h('li', { class: 'oad-request-limit' }, t)),
+      );
+      setAttr(list, 'hidden', list.childElementCount === 0);
+    };
+    redrawLimits.push(draw);
+    draw();
+    return list;
+  };
+
+  const linesBlock = (clamped: boolean): HTMLElement | null =>
+    words.lines.length === 0 ? null : h('p', { class: clamped ? 'oad-request-lines oad-request-lines--clamped' : 'oad-request-lines', attrs: { dir: 'auto' } }, words.lines.join(' '));
+  const reason = (): HTMLElement => claimBlock(e, 'Why, in the app’s own words', r.reason);
+  const through = (): HTMLElement | null => {
+    if (r.provider === undefined) return null;
+    const pricing = pricingWords(r.provider.pricing);
+    const served = h('div', { class: 'oad-request-fact' }, h('span', { class: 'oad-request-fact-label' }, 'Through'), h('span', null, idText(e, r.provider.id, 160)));
+    if (pricing !== undefined) {
+      served.append(h('span', { class: pricing.model === 'free' ? 'oad-request-fact-note' : 'oad-request-fact-note oad-strong' }, pricing.text));
+      const href = safeUrl((r.provider.pricing as { terms?: unknown } | undefined)?.terms, ['https', 'http']);
+      if (href !== undefined) served.append(h('a', { href }, `Pricing terms at ${new URL(href).host}`));
+    } else if (r.provider.pricing !== undefined) served.append(h('span', { class: 'oad-request-fact-note oad-strong' }, 'Its pricing is not one this computer recognises, so it may cost money.'));
+    return served;
+  };
+  const keep = (): HTMLElement | null => {
+    const shorter = entry.kind === 'capability' ? shorterDurations(r.duration, ctx.ladder) : [];
+    if (shorter.length === 0) return null;
+    const labelId = uniqueId('oad-keep');
+    const group = h('div', { class: 'oad-segmented', attrs: { role: 'group', 'aria-labelledby': labelId } });
+    const options: (string | undefined)[] = [...shorter, undefined];
+    const draw = (): void => {
+      for (const b of Array.from(group.children)) b.setAttribute('aria-pressed', b.getAttribute('data-duration') === (entry.duration ?? '') ? 'true' : 'false');
+    };
+    for (const d of options) {
+      const label = d === undefined ? (r.duration === undefined ? 'Until you turn it off' : `${durationWords(r.duration) ?? r.duration}, as asked`) : (durationWords(d) ?? d);
+      const b = h('button', { class: 'oad-segment', attrs: { type: 'button', 'data-duration': d ?? '' } }, label);
+      b.addEventListener('click', () => {
+        entry.duration = d;
+        draw();
+        for (const f of redrawLimits) f();
+        ctx.changed();
+      });
+      group.append(b);
+    }
+    draw();
+    return h('div', { class: 'oad-request-fact' }, h('span', { class: 'oad-request-fact-label', attrs: { id: labelId } }, 'Keep this for'), group);
+  };
+  const condition = (): HTMLElement | null =>
+    typeof r.where === 'string' && r.where !== ''
+      ? h('div', { class: 'oad-request-fact', attrs: { 'data-fact': 'condition' } }, h('span', { class: 'oad-request-fact-label' }, NARROWER_MARK), h('span', null, 'Only when ', renderSegments(e, phraseExpression(r.where, { input: 'grant', condition: true })), '.'))
+      : null;
+  const ids = (): HTMLElement => {
+    const p = h('p', { class: 'oad-request-ids' }, 'Request ', idText(e, r.name, 80));
+    if ('capability' in r.target) p.append(' for ', idText(e, r.target.capability, 80), ' (', idText(e, r.target.contract, 160), ')');
+    else p.append(' to run ', idText(e, r.target.code, 80));
+    if (r.part.length > 0) p.append(', asked by the included part ', idText(e, r.part.join(' › '), 200));
+    if (ctx.fullName !== undefined) p.append(`, for ${ctx.fullName}`);
+    return p;
+  };
+
+  // The parts one step away, by mode.
+  const detailsId = uniqueId('oad-req-details');
+  const details = h('div', { class: 'oad-request-details', attrs: { hidden: true, id: detailsId } });
+  const add = (...nodes: (HTMLElement | null)[]): void => {
+    for (const n of nodes) if (n !== null) details.append(n);
+  };
+  if (ctx.mode === 'card') {
+    const long = words.lines.join(' ').length > 160;
+    add(long ? h('div', { class: 'oad-request-fact' }, h('span', { class: 'oad-request-fact-label' }, 'What it allows'), linesBlock(false)) : null, condition(), ids());
+  } else if (ctx.mode === 'row') add(linesBlock(false), limitsList(), condition(), reason(), through(), keep(), ids());
+  else add(linesBlock(false), condition(), reason(), through(), keep(), ids());
+
+  let control: HTMLElement | null = null;
+  if (ctx.optionalSwitch && !entry.required) {
+    const input = h('input', { class: 'oad-switch-input', attrs: { type: 'checkbox', role: 'switch', 'aria-labelledby': titleId, 'data-key': clean(entry.key, 200) }, props: { disabled: entry.locked !== undefined } }) as HTMLInputElement;
+    input.checked = false;
+    input.addEventListener('change', () => {
+      entry.allow = input.checked;
+      ctx.changed();
+    });
+    control = h('label', { class: 'oad-request-switch' }, input, h('span', { class: 'oad-switch-track', attrs: { 'aria-hidden': 'true' } }), h('span', { class: 'oad-visually-hidden' }, 'Allow'));
+  }
+
+  const about = words.about === undefined ? null : h('span', { class: 'oad-request-about' }, h('span', { class: 'oad-app-word', attrs: { 'data-by': 'app', dir: 'auto' } }, quotedText(words.about, 80)), ', as the app calls it');
+  const title = h('span', { class: 'oad-request-title', attrs: { id: titleId, dir: 'auto' } }, words.title);
+  const locked = entry.locked === undefined ? null : h('span', { class: 'oad-request-locked' }, entry.locked);
+  const optionalNote = entry.required || !ctx.optionalSwitch ? null : h('span', { class: 'oad-request-note' }, 'Optional. The app works without it.');
+  const icon = h('span', { class: 'oad-request-icon', attrs: { 'aria-hidden': 'true' } }, iconElement(e, iconFor(entry)) ?? '');
+  const section = (...children: (Node | null)[]): HTMLElement =>
+    h('section', { class: 'oad-request', attrs: { 'aria-labelledby': titleId, 'data-key': clean(entry.key, 200), 'data-required': entry.required ? 'true' : 'false', 'data-mode': ctx.mode } }, ...children);
+
+  if (compact) {
+    // A compact row: the whole head opens it.
+    const marks = marksOf(entry);
+    const opener = h(
+      'button',
+      { class: 'oad-request-open', attrs: { type: 'button', 'aria-expanded': 'false', 'aria-controls': detailsId, 'data-action': 'details' } },
+      icon,
+      h('span', { class: 'oad-request-text' }, title, about, marks.length === 0 ? null : h('span', { class: 'oad-request-marks' }, ...marks.map((t) => h('span', { class: t === NARROWER_MARK ? 'oad-request-mark' : 'oad-request-mark oad-request-mark--look' }, t))), locked, optionalNote),
+      h('span', { class: 'oad-request-chevron', attrs: { 'aria-hidden': 'true' } }, iconElement(e, 'down', undefined, true) ?? ''),
+    );
+    opener.addEventListener('click', () => {
+      const open = details.hidden;
+      details.hidden = !open;
+      opener.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    return section(h('div', { class: 'oad-request-head' }, opener, control), details);
+  }
+
+  const toggle = h('button', { class: 'oad-link-btn', attrs: { type: 'button', 'aria-expanded': 'false', 'aria-controls': detailsId, 'data-action': 'details' } }, 'Details and limits');
+  toggle.addEventListener('click', () => {
+    const open = details.hidden;
+    details.hidden = !open;
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.textContent = open ? 'Hide details' : 'Details and limits';
+  });
+  const head = h('div', { class: 'oad-request-head' }, icon, h('div', { class: 'oad-request-text' }, title, about, ctx.mode === 'card' ? linesBlock(true) : null, locked, optionalNote), control);
+  if (ctx.mode === 'card') {
+    const facts = [reason(), through(), keep()].filter((x): x is HTMLElement => x !== null);
+    return section(head, limitsList(), h('div', { class: 'oad-request-body' }, ...facts), details, h('div', { class: 'oad-request-foot' }, toggle));
+  }
+  return section(head, limitsList(), details, h('div', { class: 'oad-request-foot' }, toggle));
+}
+
+type Answer = { decisions: Record<string, Decision> };
+
+interface SheetContext {
+  /** The app's name for the heading, quoted and shortened. */
+  name: string;
+  /** The app's whole name, quoted, when the heading may cut it. */
+  fullName: string | undefined;
+  moment: 'load' | 'update' | 'ask' | 'call' | undefined;
+  unshown: number;
+  ladder: readonly string[];
+  activationDelayMs: number;
+}
+
+/**
+ * The sheet: everything asked at one moment, answered by one act. The
+ * heading and the buttons stay put while the requests scroll between them,
+ * so the approving button is always in view, and its own box is what the
+ * activation delay watches: opening a request does not move it.
+ */
+function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: DialogControl<Answer | null>): DialogContent {
+  const { h } = e;
+  const titleId = uniqueId('oad-sheet-title');
+  const leadId = uniqueId('oad-sheet-lead');
+  const required = entries.filter((x) => x.required);
+  const optional = entries.filter((x) => !x.required);
+  const opening = ctx.moment === 'load' || ctx.moment === 'update' || ctx.moment === undefined;
+  const headingText = opening ? `Open ${ctx.name}?` : `Allow more for ${ctx.name}?`;
+  const heading = h('h2', { class: 'oad-sheet-title', attrs: { id: titleId, tabindex: -1, title: headingText } }, headingText);
+  const count = required.length === 0 ? optional.length : required.length;
+  const lead =
+    ctx.moment === 'update'
+      ? 'It changed since you last opened it, and needs your answer again.'
+      : opening && required.length > 0
+        ? `It needs ${count === 1 ? 'one thing' : `${count} things`} from you to work.`
+        : 'Turn on what you want it to have. You can change any answer in App info.';
+  const status = h('p', { class: 'oad-sheet-status', attrs: { role: 'status', 'aria-live': 'polite' } });
+  const rows = h('div', { class: 'oad-sheet-rows' });
+  const blocked = required.some((x) => x.locked !== undefined);
+  const update = (): void => {
+    const parts: string[] = [];
+    if (blocked) parts.push('Something it needs cannot be allowed here, so it will stay closed and nothing will be allowed.');
+    if (ctx.unshown > 0) parts.push(ctx.unshown === 1 ? 'One request could not be shown and is not allowed.' : `${ctx.unshown} requests could not be shown and are not allowed.`);
+    status.textContent = parts.join(' ');
+  };
+  const mode: RowMode = entries.length === 1 ? 'card' : 'row';
+  for (const entry of [...required, ...optional]) rows.append(requestRow(e, entry, { ladder: ctx.ladder, optionalSwitch: true, changed: update, mode, ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) }));
+  update();
+
+  const finish = (allow: boolean): void => {
+    const decisions: Record<string, Decision> = {};
+    if (!allow) {
+      // Not now: nothing is allowed and nothing is remembered, so the app asks again when it is opened.
+      control.done({ decisions });
+      return;
+    }
+    if (blocked) {
+      for (const x of entries) setKey(decisions, x.key, false);
+      control.done({ decisions });
+      return;
+    }
+    for (const x of entries) setKey(decisions, x.key, x.required ? allowed(x) : x.allow ? allowed(x) : false);
+    control.done({ decisions });
+  };
+  const approve = h('button', { class: 'oad-btn oad-btn--primary oad-btn--wide', attrs: { type: 'button', 'data-action': 'confirm' } }, blocked ? 'Continue, the app will not open' : opening && required.length > 0 ? 'Allow and open' : 'Allow');
+  approve.addEventListener('click', () => {
+    // A press that arrives right after the sheet appeared was aimed at something else.
+    if (control.shownFor() < ctx.activationDelayMs) return;
+    finish(true);
+  });
+  const notNow = h('button', { class: 'oad-btn oad-btn--wide', attrs: { type: 'button', 'data-action': 'decline' }, on: { click: () => finish(false) } }, 'Not now');
+  // The footnote promises that extras come later, so it is shown only when nothing optional is on the sheet.
+  const note = opening && optional.length === 0 ? h('p', { class: 'oad-sheet-note' }, 'Nothing else is asked now. Anything more is offered when you first need it, and you can change any answer in App info.') : null;
+  const content = e.fragment(
+    h(
+      'div',
+      { class: 'oad-sheet' },
+      h('div', { class: 'oad-sheet-top' }, h('span', { class: 'oad-host-mark oad-host-mark--shield' }, iconElement(e, 'shield', undefined, true) ?? '', 'This computer is asking, not the app'), h('div', { class: 'oad-sheet-head' }, heading, h('p', { class: 'oad-sheet-lead', attrs: { id: leadId } }, lead))),
+      h('div', { class: 'oad-sheet-scroll', attrs: { 'data-part': 'requests' } }, rows),
+      h('div', { class: 'oad-sheet-actions' }, status, approve, notNow, note),
+    ),
+  );
+  return { content, labelledBy: titleId, describedBy: leadId, initialFocus: heading, activationBox: () => approve };
+}
+
+/** The small prompt for a request the person's own act needs now, next to what they pressed. */
+function buildPrompt(e: Elements, entries: Entry[], ctx: SheetContext, control: DialogControl<Answer | null>): DialogContent {
+  const { h } = e;
+  const titleId = uniqueId('oad-prompt-title');
+  const heading = h('h2', { class: 'oad-prompt-title', attrs: { id: titleId, tabindex: -1 } }, `Allow this for ${ctx.name}?`);
+  const rows = h('div', { class: 'oad-sheet-rows' }, ...entries.map((x) => requestRow(e, x, { ladder: ctx.ladder, optionalSwitch: false, changed: () => {}, mode: 'prompt', ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) })));
+  const blocked = entries.some((x) => x.locked !== undefined);
+  const allow = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'confirm' }, props: { disabled: blocked } }, 'Allow');
+  allow.addEventListener('click', () => {
+    if (blocked || control.shownFor() < ctx.activationDelayMs) return;
+    const decisions: Record<string, Decision> = {};
+    for (const x of entries) setKey(decisions, x.key, allowed(x));
+    control.done({ decisions });
+  });
+  const noThanks = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'decline' } }, 'No thanks');
+  noThanks.addEventListener('click', () => {
+    const decisions: Record<string, Decision> = {};
+    for (const x of entries) setKey(decisions, x.key, false);
+    control.done({ decisions });
+  });
+  const content = h(
+    'div',
+    { class: 'oad-dialog-body oad-prompt' },
+    h('span', { class: 'oad-host-mark oad-host-mark--shield' }, iconElement(e, 'shield', undefined, true) ?? '', 'This computer is asking, not the app'),
+    heading,
+    h('p', { class: 'oad-small oad-muted' }, 'What you just did needs it. You can change this in App info.'),
+    rows,
+    h('div', { class: 'oad-ask-actions' }, allow, noThanks),
+  );
+  return { content, labelledBy: titleId, initialFocus: heading, activationBox: () => allow };
+}
+
+/** Creates the approver that shows the permission sheet, and the prompt for a request asked later, in a host root. */
 export function createApprover(root: HostRoot, options: ApproverOptions = {}): WebApprover {
   const open = new Set<{ dismiss(): void }>();
   let disposed = false;
@@ -286,12 +600,22 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
       } catch {
         app = undefined;
       }
-      const handle = root.openDialog<Record<string, Decision> | null>({
+      const moment = ctx?.moment === 'load' || ctx?.moment === 'update' || ctx?.moment === 'ask' || ctx?.moment === 'call' ? ctx.moment : undefined;
+      const rawName = app?.name ?? metaOf(ctx?.meta)?.name;
+      const fullName = quotedName(rawName, 200);
+      // The heading stays on one line and may cut a long name, so the whole name is also in each request's details.
+      const sheet: SheetContext = { name: quotedName(rawName), fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS };
+      const later = moment === 'call';
+      const handle = root.openDialog<Answer | null>({
         dismissValue: null,
-        build: (control) => buildSheet(elements(root.document), entries, { app: ctx?.app, principal: ctx?.principal, description: app, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS }, control),
+        ...(later ? { placement: 'anchor' as const, anchor: () => options.anchor?.() ?? null } : {}),
+        build: (control) => {
+          control.dialog.classList.add(later ? 'oad-prompt-dialog' : 'oad-sheet-dialog');
+          return (later ? buildPrompt : buildSheet)(elements(root.document), entries, sheet, control);
+        },
       });
       open.add(handle);
-      let result: Record<string, Decision> | null;
+      let result: Answer | null;
       try {
         result = await handle.result;
       } catch {
@@ -299,10 +623,20 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
       } finally {
         open.delete(handle);
       }
-      if (result === null || disposed) return declined;
+      // Closing, Escape and disposing allow nothing and remember nothing: what was asked stays unanswered.
+      if (result === null || disposed) return {};
       const out: Record<string, Decision> = {};
       for (const key of declinedKeys) setKey(out, key, false);
-      for (const e of entries) setKey(out, e.key, Object.hasOwn(out, e.key) ? false : (Object.hasOwn(result, e.key) ? (result[e.key] as Decision) : false));
+      for (const x of entries) {
+        if (Object.hasOwn(out, x.key)) {
+          setKey(out, x.key, false);
+          continue;
+        }
+        if (!Object.hasOwn(result.decisions, x.key)) continue;
+        const d = result.decisions[x.key] as Decision;
+        // A decision only ever narrows what was asked.
+        setKey(out, x.key, isNarrowing(x.request, d) ? d : false);
+      }
       return out;
     },
     dispose() {
@@ -311,15 +645,6 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
       open.clear();
     },
   };
-}
-
-interface SheetContext {
-  app: AppRef | undefined;
-  principal: Principal | undefined;
-  description: AppDescription | undefined;
-  unshown: number;
-  ladder: readonly string[];
-  activationDelayMs: number;
 }
 
 /** An app's own words: labelled, quoted, isolated for direction, and marked as not checked by the host. */
@@ -337,302 +662,4 @@ export function claimBlock(e: Elements, label: string, value: unknown, max = 120
 /** An identifier from a definition or registry, shown as code so it never reads as host wording. */
 export function idText(e: Elements, value: unknown, max = 120): HTMLElement {
   return e.h('code', { class: 'oad-id', attrs: { dir: 'ltr' } }, clean(value, max));
-}
-
-function badge(e: Elements, text: string, tone: 'danger' | 'warning' | 'info' | 'success' | 'accent' | 'neutral', mark?: string): HTMLElement {
-  return e.h('span', { class: ['oad-badge', tone === 'neutral' ? null : `oad-badge--${tone}`] }, mark === undefined ? null : e.h('span', { attrs: { 'aria-hidden': 'true' } }, mark), text);
-}
-
-function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: DialogControl<Record<string, Decision> | null>): DialogContent {
-  const { h } = e;
-  const titleId = uniqueId('sheet-title');
-  const descId = uniqueId('sheet-desc');
-  const statusId = uniqueId('sheet-status');
-  const title = h('h2', { class: 'oad-h2', attrs: { id: titleId, tabindex: -1 } }, 'Review what this app may do');
-  const status = h('p', { class: 'oad-dialog-status oad-small', attrs: { id: statusId, role: 'status', 'aria-live': 'polite' } });
-  const cards = new Map<Entry, { card: HTMLElement; firstChoice: HTMLInputElement | undefined; requiredNote: HTMLElement; scopeNote: HTMLElement | undefined }>();
-
-  const decline = (): void => control.done(null);
-  const closeButton = h(
-    'button',
-    { class: 'oad-btn oad-btn--quiet oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Close, allowing nothing', 'data-action': 'close' }, on: { click: decline } },
-    h('span', { attrs: { 'aria-hidden': 'true' } }, '✕'),
-  );
-  const nothingButton = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'allow-nothing' }, on: { click: decline } }, 'Allow nothing');
-  const primary = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'aria-describedby': statusId, 'data-action': 'confirm' } }, 'Allow selected');
-
-  const counts = (): { blocking: Entry[]; unanswered: Entry[]; allowed: number } => {
-    const blocking = entries.filter((x) => x.required && !effectiveAllow(x) && x.allow !== null);
-    const unanswered = entries.filter((x) => x.locked === undefined && x.allow === null);
-    const allowed = entries.filter(effectiveAllow).length;
-    return { blocking, unanswered, allowed };
-  };
-
-  const refresh = (): void => {
-    const { blocking, unanswered, allowed } = counts();
-    const lockedRequired = entries.filter((x) => x.required && x.locked !== undefined);
-    const wontOpen = blocking.length > 0 || lockedRequired.length > 0;
-    for (const [entry, parts] of cards) {
-      const declinedRequired = entry.required && (entry.locked !== undefined || (entry.allow !== null && !effectiveAllow(entry)));
-      parts.requiredNote.hidden = !declinedRequired;
-      if (parts.scopeNote !== undefined) parts.scopeNote.hidden = !(entry.allow === true && entry.chosenScopes.size === 0);
-      if (entry.allow !== null) parts.card.removeAttribute('data-attention');
-    }
-    const messages: string[] = [];
-    if (wontOpen) {
-      const n = new Set([...blocking, ...lockedRequired]).size;
-      messages.push(`You are not allowing ${n === 1 ? 'a permission' : `${n} permissions`} the app needs, so the app will not open.`);
-    }
-    if (unanswered.length > 0) messages.push(`${unanswered.length === 1 ? '1 permission needs' : `${unanswered.length} permissions need`} your own choice before you can continue.`);
-    status.textContent = messages.join(' ');
-    primary.textContent = wontOpen ? 'Continue, the app will not open' : allowed === 0 ? 'Continue, allowing nothing' : 'Allow selected';
-    primary.classList.toggle('oad-btn--primary', !wontOpen);
-  };
-
-  primary.addEventListener('click', () => {
-    // A click that arrives right after the sheet appeared was aimed at something else.
-    if (control.shownFor() < ctx.activationDelayMs) {
-      status.textContent = 'The sheet has just opened. Read it, then choose.';
-      return;
-    }
-    const { unanswered } = counts();
-    if (unanswered.length > 0) {
-      for (const x of unanswered) cards.get(x)?.card.setAttribute('data-attention', '');
-      refresh();
-      cards.get(unanswered[0] as Entry)?.firstChoice?.focus();
-      return;
-    }
-    const out: Record<string, Decision> = {};
-    for (const x of entries) setKey(out, x.key, decisionFor(x));
-    control.done(out);
-  });
-
-  // Facts the host knows about the app instance and who is approving.
-  const facts = h('dl', { class: 'oad-facts' });
-  if (ctx.app !== undefined) facts.append(h('dt', null, 'App'), h('dd', null, idText(e, ctx.app.id, 200)));
-  if (ctx.principal !== undefined) facts.append(h('dt', null, 'Deciding as'), h('dd', null, principalWords(ctx.principal)));
-  const claims = h('div', { class: 'oad-stack oad-stack--small' });
-  if (ctx.description?.name !== undefined) claims.append(claimBlock(e, 'The app calls itself', ctx.description.name, 120));
-  if (ctx.description?.description !== undefined) claims.append(claimBlock(e, 'The app describes itself as', ctx.description.description, 600));
-
-  const required = entries.filter((x) => x.required).length;
-  const explicitEntries = entries.filter((x) => x.explicit && x.locked === undefined);
-  const explicit = explicitEntries.length;
-  const summary: string[] = [`${entries.length === 1 ? '1 request' : `${entries.length} requests`}.`];
-  if (required > 0) summary.push(`${required === entries.length ? (required === 1 ? 'It is' : 'All are') : `${required} ${required === 1 ? 'is' : 'are'}`} needed for the app to open.`);
-  if (explicit > 0) summary.push(explicitReason(explicitEntries));
-  if (ctx.unshown > 0) summary.push(`${ctx.unshown === 1 ? '1 more request is' : `${ctx.unshown} more requests are`} malformed and will not be allowed.`);
-
-  const list = h('ul', { class: 'oad-requests', attrs: { 'aria-label': 'Requested permissions' } });
-  for (const entry of entries) {
-    const built = requestCard(e, entry, ctx.ladder, refresh);
-    cards.set(entry, built);
-    list.append(built.item);
-  }
-
-  const content = e.fragment(
-    h(
-      'div',
-      { class: 'oad-dialog-head' },
-      h('div', { class: 'oad-grow oad-stack oad-stack--small' }, h('span', { class: 'oad-host-mark' }, 'Permission check by this host'), title),
-      closeButton,
-    ),
-    h(
-      'div',
-      { class: 'oad-dialog-body oad-stack' },
-      h(
-        'p',
-        { attrs: { id: descId } },
-        'This app is asking to reach outside itself. Nothing is allowed until you choose and confirm. Closing this window allows nothing.',
-      ),
-      facts.childElementCount > 0 ? facts : null,
-      claims.childElementCount > 0 ? claims : null,
-      h('p', { class: 'oad-strong' }, summary.join(' ')),
-      list,
-    ),
-    h('div', { class: 'oad-dialog-foot' }, status, nothingButton, primary),
-  );
-  refresh();
-  return { content, labelledBy: titleId, describedBy: descId, initialFocus: title };
-}
-
-function requestCard(
-  e: Elements,
-  entry: Entry,
-  ladder: readonly string[],
-  onChange: () => void,
-): { card: HTMLElement; item: HTMLElement; firstChoice: HTMLInputElement | undefined; requiredNote: HTMLElement; scopeNote: HTMLElement | undefined } {
-  const { h } = e;
-  const r = entry.request;
-  const titleId = uniqueId('req');
-  const badges = h('div', { class: 'oad-row' });
-  badges.append(entry.required ? badge(e, 'Needed to open', 'accent') : badge(e, 'Optional', 'neutral'));
-  if (entry.kind === 'capability') badges.append(badge(e, SENSITIVITY_WORDS[entry.sensitivity], entry.sensitivity === 'high' ? 'danger' : entry.sensitivity === 'medium' ? 'warning' : 'neutral', entry.sensitivity === 'high' ? '!' : undefined));
-  else badges.append(badge(e, 'Runs code', 'info'));
-  const pricing = pricingWords(r.provider?.pricing);
-  if (pricing !== undefined && pricing.model !== 'free') badges.append(badge(e, pricing.model === 'paid' ? 'Paid' : pricing.model === 'metered' ? 'Metered' : 'May cost money', 'warning', '$'));
-  if (entry.changed) badges.append(badge(e, 'Changed since you allowed it', 'warning', '!'));
-  const changedNote = entry.changed
-    ? h(
-        'p',
-        { class: 'oad-notice oad-notice--warning oad-small', attrs: { 'data-changed': true } },
-        h('span', { class: 'oad-notice-mark', attrs: { 'aria-hidden': 'true' } }, '!'),
-        h('span', null, 'You allowed an earlier form of this request. The app now asks for something different, so your earlier answer no longer applies.'),
-      )
-    : null;
-
-  const what = h('dl', { class: 'oad-facts' });
-  let scopeNote: HTMLElement | undefined;
-  let heading: string;
-  if (entry.kind === 'code') {
-    const code = (r.target as { code: string }).code;
-    heading = 'Run its own code';
-    what.append(
-      h('dt', null, 'What it does'),
-      h(
-        'dd',
-        null,
-        'The app wants to run its own code module ',
-        idText(e, code),
-        ' in a sandbox. The code has no network or file access, sees only what the app passes to it, and is stopped when it runs past its time limit.',
-      ),
-    );
-  } else {
-    const target = r.target as { capability: string; contract: string };
-    const contract = splitContract(clean(target.contract, 200));
-    // Only a plain identifier becomes heading words; anything else is shown as an identifier below.
-    const plainName = /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(contract.name);
-    heading = plainName ? titleCase(contract.name) : 'A capability with an unusual name';
-    const scopes = h('ul', { class: 'oad-scopes' });
-    const multi = entry.scopes.length > 1;
-    for (const s of entry.scopes) {
-      const label = e.fragment(
-        h('span', { class: 'oad-grow' }, clean(s.description, 400), ' ', idText(e, s.name, 80), ' ', h('span', { class: 'oad-small oad-muted' }, `(${SENSITIVITY_WORDS[s.sensitivity].toLowerCase()})`)),
-      );
-      if (multi) {
-        const id = uniqueId('scope');
-        const box = h('input', {
-          attrs: { type: 'checkbox', id },
-          props: { checked: true, disabled: entry.locked !== undefined },
-          on: {
-            change: () => {
-              if (box.checked) entry.chosenScopes.add(s.name);
-              else entry.chosenScopes.delete(s.name);
-              onChange();
-            },
-          },
-        });
-        scopes.append(h('li', null, h('label', { class: 'oad-check', attrs: { for: id } }, box, label)));
-      } else scopes.append(h('li', { class: 'oad-scope' }, label));
-    }
-    what.append(h('dt', null, 'Gives access to'), h('dd', null, multi ? h('p', { class: 'oad-small oad-muted' }, 'Clear any you do not want to give.') : null, scopes));
-    if (multi) {
-      scopeNote = h('p', { class: 'oad-notice oad-notice--warning oad-small', attrs: { hidden: true } }, 'With nothing ticked, this permission will not be given.');
-      what.lastElementChild?.append(scopeNote);
-    }
-    what.append(
-      h('dt', null, 'Capability'),
-      h('dd', null, idText(e, contract.name, 120), ' from the catalog ', idText(e, contract.catalog, 160), '. The app refers to it as ', idText(e, target.capability, 80), '.'),
-    );
-  }
-
-  const limits = h('dl', { class: 'oad-facts' });
-  const limitItems = h('ul', { class: 'oad-lines' });
-  if (r.where !== undefined) {
-    limitItems.append(h('li', null, 'Only when ', renderSegments(e, phraseExpression(r.where, { input: 'grant', condition: true })), '.'));
-  }
-  if (r.rate !== undefined) {
-    const words = rateWords(r.rate);
-    limitItems.append(h('li', null, words.charAt(0).toUpperCase() + words.slice(1), '.'));
-  }
-  const requestedDuration = r.duration !== undefined ? durationWords(r.duration) : undefined;
-  limitItems.append(h('li', null, requestedDuration === undefined ? 'No end date was asked for: it lasts until you remove it.' : `Asked for ${requestedDuration}, then it ends.`));
-  limits.append(h('dt', null, 'Limits'), h('dd', null, limitItems));
-
-  const options = shorterDurations(r.duration, ladder);
-  if (options.length > 0) {
-    const id = uniqueId('duration');
-    const select = h('select', {
-      class: 'oad-select',
-      attrs: { id },
-      props: { disabled: entry.locked !== undefined },
-      on: {
-        change: () => {
-          entry.duration = select.value === '' ? undefined : select.value;
-          onChange();
-        },
-      },
-    });
-    select.append(h('option', { attrs: { value: '' } }, requestedDuration === undefined ? 'Until you remove it (as asked)' : `${requestedDuration} (as asked)`));
-    for (const d of options) select.append(h('option', { attrs: { value: d } }, durationWords(d) ?? d));
-    limits.append(h('dt', null, h('label', { attrs: { for: id } }, 'Allow for')), h('dd', null, select));
-  }
-  limits.append(
-    h('dt', null, 'Without it'),
-    h('dd', null, entry.required ? 'The app cannot open.' : 'The app still works; the parts that need it are unavailable.'),
-  );
-  if (r.provider !== undefined) {
-    const served = h('dd', null, idText(e, r.provider.id, 160));
-    if (pricing !== undefined) {
-      served.append(h('br'), h('span', { class: pricing.model === 'free' ? [] : ['oad-strong'] }, pricing.text));
-      const terms = (r.provider.pricing as { terms?: unknown } | undefined)?.terms;
-      const href = safeUrl(terms, ['https', 'http']);
-      if (href !== undefined) {
-        served.append(' ', h('a', { href }, `Pricing terms at ${new URL(href).host}`));
-      } else if (pricing.model !== 'free') {
-        served.append(' ', h('span', { class: 'oad-muted' }, 'No usable terms address was given.'));
-      }
-    }
-    limits.append(h('dt', null, 'Served by'), served);
-  }
-  if (r.part.length > 0) {
-    limits.append(h('dt', null, 'Asked by'), h('dd', null, 'The included app ', idText(e, r.part.join(' › '), 200), ', on its own behalf.'));
-  }
-
-  const reason = claimBlock(e, 'The app’s reason, in its own words', r.reason);
-
-  const legendId = uniqueId('choice');
-  const name = uniqueId('choice-name');
-  const make = (value: 'allow' | 'deny'): HTMLInputElement =>
-    h('input', {
-      attrs: { type: 'radio', name, value },
-      props: { checked: entry.allow === (value === 'allow'), disabled: entry.locked !== undefined },
-      on: {
-        change: () => {
-          entry.allow = value === 'allow';
-          onChange();
-        },
-      },
-    });
-  const allowInput = make('allow');
-  const denyInput = make('deny');
-  const choice = h(
-    'fieldset',
-    { class: 'oad-choice', attrs: { 'aria-labelledby': legendId } },
-    h('legend', { attrs: { id: legendId } }, entry.explicit && entry.locked === undefined ? 'Your choice (required)' : 'Your choice'),
-    h('label', { class: 'oad-choice-option' }, allowInput, 'Allow'),
-    h('label', { class: 'oad-choice-option' }, denyInput, 'Do not allow'),
-  );
-  const requiredNote = h(
-    'p',
-    { class: 'oad-notice oad-notice--danger oad-small', attrs: { hidden: true } },
-    h('span', { class: 'oad-notice-mark', attrs: { 'aria-hidden': 'true' } }, '!'),
-    h('span', null, 'The app needs this permission. Without it, the app will not open.'),
-  );
-  const lockedNote = entry.locked === undefined ? null : h('p', { class: 'oad-notice oad-notice--warning oad-small' }, entry.locked);
-
-  const article = h(
-    'article',
-    { class: 'oad-request', attrs: { 'aria-labelledby': titleId, 'data-request': entry.key } },
-    h('div', { class: 'oad-request-head' }, h('h3', { class: 'oad-h3', attrs: { id: titleId } }, heading), badges),
-    changedNote,
-    what,
-    reason,
-    limits,
-    lockedNote,
-    choice,
-    requiredNote,
-  );
-  const card = h('li', null, article);
-  return { card: article, item: card, firstChoice: allowInput, requiredNote, scopeNote };
 }

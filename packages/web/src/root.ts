@@ -39,6 +39,8 @@ export interface HostRootOptions {
   label?: string;
   /** Nonce for the `<style>` fallback where constructable stylesheets are not supported. */
   nonce?: string;
+  /** The clock activation delays are measured with, in milliseconds. Default `performance.now`. For tests. */
+  now?: () => number;
 }
 
 /** What a dialog builder returns. */
@@ -51,6 +53,13 @@ export interface DialogContent {
   describedBy?: string;
   /** Where focus goes when the dialog opens. Never the approving button. */
   initialFocus: HTMLElement;
+  /**
+   * The box whose moves and size changes start the activation delay again
+   * (`HostRoot.activation`). Default: the whole dialog. A dialog whose
+   * approving button stays put while the person opens parts of it names
+   * that button, so opening a part does not start the delay again.
+   */
+  activationBox?: () => Element | null;
 }
 
 export interface DialogControl<T> {
@@ -76,6 +85,35 @@ export interface DialogSpec<T> {
   build(control: DialogControl<T>): DialogContent;
   /** The value when the dialog is dismissed: Escape, closing it, or disposing the root. */
   dismissValue: T;
+  /**
+   * `center` (the default) centres the dialog over the page. `anchor` draws
+   * a smaller dialog next to the rectangle `anchor` returns (below it, or
+   * above it where there is more room), such as the control the person
+   * pressed; without a rectangle it is centred.
+   */
+  placement?: 'center' | 'anchor';
+  anchor?: () => AnchorRect | null | undefined;
+}
+
+/** A rectangle in the page's viewport, as `getBoundingClientRect` gives it. */
+export interface AnchorRect {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+}
+
+/** Where a dialog of `width` and `height` goes next to `rect` in a viewport of `vw` by `vh`, 16 pixels clear of every edge. */
+export function anchorPosition(rect: AnchorRect, width: number, height: number, vw: number, vh: number): { top: number; left: number } {
+  const gap = 8;
+  const margin = 16;
+  const below = vh - rect.bottom - gap - margin;
+  const above = rect.top - gap - margin;
+  let top = below >= height || below >= above ? rect.bottom + gap : rect.top - gap - height;
+  top = Math.max(margin, Math.min(top, vh - margin - height));
+  let left = rect.left;
+  left = Math.max(margin, Math.min(left, vw - margin - width));
+  return { top: Math.round(top), left: Math.round(left) };
 }
 
 export interface DialogHandle<T> {
@@ -107,7 +145,47 @@ export interface HostRoot {
   openDialog<T>(spec: DialogSpec<T>): DialogHandle<T>;
   /** The focused element inside the root, if any. */
   activeElement(): Element | null;
+  /** The clock activation delays are measured with, in milliseconds. */
+  now(): number;
+  /**
+   * The one measure of how long something that approves has been there to
+   * be seen: the time since it appeared, since the page last became visible
+   * or the window last gained focus, or since its box (`box()`) last moved or
+   * changed size, whichever is latest. The box is measured each time
+   * `elapsed()` is asked, so a press on something that moved finds 0.
+   */
+  activation(box: () => Element | null | undefined): Activation;
+  /**
+   * Keeps the app region inert whatever host dialogs open and close (a
+   * session that ended), or lets it follow the dialogs again.
+   */
+  holdApp(held: boolean): void;
   dispose(): void;
+}
+
+/** How long something that approves has been there to be seen, unmoved. */
+export interface Activation {
+  /** Milliseconds; 0 right after it appeared, after the page became visible or the window gained focus, or after its box moved. */
+  elapsed(): number;
+  /** Starts the measure again from now. */
+  restart(): void;
+}
+
+type Box = { x: number; y: number; w: number; h: number } | null;
+
+function measure(el: Element | null | undefined): Box {
+  if (el === null || el === undefined || !el.isConnected) return null;
+  try {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+  } catch {
+    return null;
+  }
+}
+
+function sameBox(a: Box, b: Box): boolean {
+  if (a === null || b === null) return a === b;
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
@@ -143,8 +221,9 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
   } else {
     adoptBaseStyles(doc, options.nonce === undefined ? {} : { nonce: options.nonce });
   }
+  const clock = typeof options.now === 'function' ? options.now : now;
   const app = h('div', { class: 'oad-app', attrs: { role: 'region', 'aria-label': options.label ?? 'App' } });
-  const layer = h('div', { class: 'oad-layer', attrs: { 'data-oad-layer': true } });
+  const layer = h('div', { class: 'oad-layer oad-hosted', attrs: { 'data-oad-layer': true } });
   const element = h('div', { class: 'oad-root', attrs: { 'data-dialogs': contained ? 'contained' : 'modal' } }, app, layer);
   (shadow ?? host).appendChild(element);
   container.appendChild(host);
@@ -198,6 +277,47 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
   darkQuery?.addEventListener?.('change', onScheme);
   contrastQuery?.addEventListener?.('change', onScheme);
 
+  // When the page last became visible or the window last gained focus: a press that arrives right after
+  // was aimed at what the person saw before, so every activation delay starts again from then.
+  let seenAt = Number.NEGATIVE_INFINITY;
+  const onVisibility = (): void => {
+    if (doc.visibilityState !== 'hidden') seenAt = clock();
+  };
+  const onWindowFocus = (event: Event): void => {
+    if (event.target === win || event.target === doc) seenAt = clock();
+  };
+  doc.addEventListener('visibilitychange', onVisibility);
+  win?.addEventListener('focus', onWindowFocus);
+  const activation = (box: () => Element | null | undefined): Activation => {
+    const look = (): Box => {
+      try {
+        return measure(box());
+      } catch {
+        return null;
+      }
+    };
+    let start = clock();
+    let at = look();
+    return {
+      elapsed() {
+        const now = look();
+        if (!sameBox(now, at)) {
+          at = now;
+          start = clock();
+          return 0;
+        }
+        if (doc.visibilityState === 'hidden') return 0;
+        return Math.max(0, clock() - Math.max(start, seenAt));
+      },
+      restart() {
+        start = clock();
+        at = look();
+      },
+    };
+  };
+  // A session that ended keeps the app region inert, whatever dialogs open and close afterwards.
+  let held = false;
+
   // Dialogs, one at a time.
   const queue: Pending[] = [];
   let active: Pending | undefined;
@@ -206,13 +326,10 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
 
   const updateLayer = (): void => {
     const busy = active !== undefined;
-    if (busy) {
-      layer.setAttribute('data-active', '');
-      app.setAttribute('inert', '');
-    } else {
-      layer.removeAttribute('data-active');
-      app.removeAttribute('inert');
-    }
+    if (busy) layer.setAttribute('data-active', '');
+    else layer.removeAttribute('data-active');
+    if (busy || held) app.setAttribute('inert', '');
+    else app.removeAttribute('inert');
   };
 
   const showNext = (): void => {
@@ -235,6 +352,8 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     if (restoreTo === null) restoreTo = deepActive(doc);
     const dialog = doc.createElement('dialog');
     dialog.className = 'oad-dialog';
+    const anchored = p.spec.placement === 'anchor';
+    if (anchored) dialog.setAttribute('data-placement', 'anchor');
     let finished = false;
     const finish = (value: unknown): void => {
       if (finished) return;
@@ -296,10 +415,10 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     };
     // Any other way the browser closes the dialog counts as dismissing it.
     const onClose = (): void => finish(p.spec.dismissValue);
-    let shownAt: number | undefined;
+    let shown: Activation | undefined;
     let content: DialogContent;
     try {
-      content = p.spec.build({ done: (v) => finish(v), dialog, shownFor: () => (shownAt === undefined ? 0 : now() - shownAt) });
+      content = p.spec.build({ done: (v) => finish(v), dialog, shownFor: () => (shown === undefined ? 0 : shown.elapsed()) });
     } catch (e) {
       active = undefined;
       updateLayer();
@@ -317,16 +436,16 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     layer.appendChild(dialog);
     updateLayer();
     const d = dialog as HTMLDialogElement;
-    let shown = false;
+    let modal = false;
     if (!contained && typeof d.showModal === 'function') {
       try {
         d.showModal();
-        shown = true;
+        modal = true;
       } catch {
-        shown = false;
+        modal = false;
       }
     }
-    if (!shown) {
+    if (!modal) {
       if (typeof d.show === 'function') {
         try {
           d.show();
@@ -335,12 +454,36 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
         }
       } else dialog.setAttribute('open', '');
     }
-    shownAt = now();
+    if (anchored) place(dialog, p.spec.anchor);
+    // Measured once it is in place: a dialog that moves or changes size afterwards starts its delay again.
+    const measured = content.activationBox;
+    shown = activation(measured === undefined ? () => dialog : () => measured() ?? dialog);
     try {
       content.initialFocus.focus();
     } catch {
       // Focus is best effort in environments without it.
     }
+  };
+
+  /** Puts an anchored dialog next to its anchor; a dialog without one stays centred. */
+  const place = (dialog: HTMLElement, anchor: DialogSpec<unknown>['anchor']): void => {
+    let rect: AnchorRect | null | undefined;
+    try {
+      rect = anchor?.();
+    } catch {
+      rect = undefined;
+    }
+    const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+    if (rect === null || rect === undefined || !finite(rect.top) || !finite(rect.left) || !finite(rect.bottom) || !finite(rect.right) || contained) return;
+    const vw = win?.innerWidth ?? 0;
+    const vh = win?.innerHeight ?? 0;
+    const box = dialog.getBoundingClientRect();
+    if (vw <= 0 || vh <= 0 || box.width <= 0) return;
+    const at = anchorPosition(rect, box.width, box.height, vw, vh);
+    dialog.setAttribute('data-anchored', '');
+    dialog.style.setProperty('margin', '0');
+    dialog.style.setProperty('top', `${at.top}px`);
+    dialog.style.setProperty('left', `${at.left}px`);
   };
 
   const root: HostRoot = {
@@ -398,6 +541,12 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
         },
       };
     },
+    now: () => clock(),
+    activation,
+    holdApp(next) {
+      held = next === true;
+      updateLayer();
+    },
     activeElement() {
       return shadow !== null ? shadow.activeElement : element.contains(doc.activeElement) ? doc.activeElement : null;
     },
@@ -405,6 +554,8 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
       if (disposed) return;
       darkQuery?.removeEventListener?.('change', onScheme);
       contrastQuery?.removeEventListener?.('change', onScheme);
+      doc.removeEventListener('visibilitychange', onVisibility);
+      win?.removeEventListener('focus', onWindowFocus);
       const waiting = queue.splice(0);
       active?.dismiss?.();
       disposed = true;

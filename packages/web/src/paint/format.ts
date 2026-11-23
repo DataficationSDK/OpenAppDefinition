@@ -90,16 +90,18 @@ export function createFormats(options: { locale?: unknown; timeZone?: unknown; c
     number(value, format, currency, opts = {}) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '';
       const max = opts.maximumFractionDigits;
+      const min = opts.minimumFractionDigits;
       const compact = opts.compact === true;
       if (format === 'currency') {
         const code = currencyOf(currency);
         // Money keeps the currency's own decimals unless fewer are asked for, or the figure is shortened.
-        return numberFormat(`c|${code}|${max}|${compact}`, () => new Intl.NumberFormat(locale, { style: 'currency', currency: code, ...(compact ? { notation: 'compact', maximumFractionDigits: 1, minimumFractionDigits: 0 } : max !== undefined && max < 2 ? { maximumFractionDigits: max, minimumFractionDigits: max } : {}) })).format(value);
+        const digits = compact ? { notation: 'compact' as const, maximumFractionDigits: 1, minimumFractionDigits: 0 } : min !== undefined ? { minimumFractionDigits: min, maximumFractionDigits: Math.max(min, max ?? min) } : max !== undefined && max < 2 ? { maximumFractionDigits: max, minimumFractionDigits: max } : {};
+        return numberFormat(`c|${code}|${max}|${min}|${compact}`, () => new Intl.NumberFormat(locale, { style: 'currency', currency: code, ...digits })).format(value);
       }
       if (format === 'percent') {
         return numberFormat(`p|${max}|${compact}`, () => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: max ?? 1 })).format(value);
       }
-      return numberFormat(`n|${max}|${compact}`, () => new Intl.NumberFormat(locale, { maximumFractionDigits: max ?? 3, ...(compact ? { notation: 'compact' } : {}) })).format(value);
+      return numberFormat(`n|${max}|${min}|${compact}`, () => new Intl.NumberFormat(locale, { maximumFractionDigits: Math.max(max ?? 3, min ?? 0), ...(min !== undefined ? { minimumFractionDigits: min } : {}), ...(compact ? { notation: 'compact' } : {}) })).format(value);
     },
     date(value, mode) {
       if (typeof value !== 'string') return '';

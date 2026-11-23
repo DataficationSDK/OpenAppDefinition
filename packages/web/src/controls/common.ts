@@ -26,6 +26,21 @@ export function text(node: ViewNode, prop: string, max = 2000): string {
 }
 
 /** The node's accessible label, cleaned. */
+/**
+ * Whether a control is drawn in a cell of a table whose cell columns all
+ * have a header: the header already names what the control is about, so the
+ * control shows no label of its own (it keeps it for assistive technology),
+ * and cells do not repeat the row's name.
+ */
+export function inHeadedCell(ctx: RenderContext): boolean {
+  const table = ctx.ancestor('org.openappdefinition.core:table');
+  if (table === undefined) return false;
+  const columns = table.props['columns'];
+  if (!Array.isArray(columns)) return false;
+  const custom = columns.filter((c) => c !== null && typeof c === 'object' && (c as { format?: unknown }).format === 'custom');
+  return custom.length > 0 && custom.every((c) => typeof (c as { label?: unknown }).label === 'string' && ((c as { label: string }).label.trim() !== ''));
+}
+
 export function labelOf(node: ViewNode, fallback = ''): string {
   const l = node.accessibility?.label;
   return typeof l === 'string' && l.trim() !== '' ? clean(l, 300) : fallback;
@@ -223,13 +238,35 @@ export function sendValue(ctx: RenderContext, value: unknown): Promise<SessionRe
 }
 
 /** The value as text for a table cell or chart label, by the column's format. */
-export function formatCell(ctx: RenderContext, value: unknown, format: string, currency: unknown): string {
+/** Fraction digits a number is written with, at most 3. */
+function fractionDigits(n: number): number {
+  if (!Number.isFinite(n) || Number.isInteger(n)) return 0;
+  const m = /\.(\d+)/.exec(n.toFixed(6).replace(/0+$/, ''));
+  return m === null ? 0 : Math.min(3, (m[1] as string).length);
+}
+
+/**
+ * The decimals the numbers of one column share, so they line up: money
+ * keeps two decimals in a column where any amount has cents and is whole
+ * where none has (whether or not the column names its currency); other
+ * numbers take the most decimals any of them has. Undefined for other
+ * formats.
+ */
+export function columnDigits(format: string, values: readonly unknown[]): number | undefined {
+  if (format !== 'number' && format !== 'currency') return undefined;
+  let most = 0;
+  for (const v of values) if (typeof v === 'number') most = Math.max(most, fractionDigits(v));
+  return format === 'currency' ? (most > 0 ? 2 : 0) : most;
+}
+
+export function formatCell(ctx: RenderContext, value: unknown, format: string, currency: unknown, digits?: number): string {
   if (value === null || value === undefined) return '';
+  const fixed = digits === undefined ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits };
   switch (format) {
     case 'number':
-      return typeof value === 'number' ? ctx.format.number(value, 'plain') : clean(value, 500);
+      return typeof value === 'number' ? ctx.format.number(value, 'plain', undefined, fixed) : clean(value, 500);
     case 'currency':
-      return typeof value === 'number' ? ctx.format.number(value, 'currency', currency) : clean(value, 500);
+      return typeof value === 'number' ? ctx.format.number(value, 'currency', currency, fixed) : clean(value, 500);
     case 'percent':
       return typeof value === 'number' ? ctx.format.number(value, 'percent') : clean(value, 500);
     case 'date':

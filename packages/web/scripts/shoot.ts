@@ -13,9 +13,12 @@
  *
  * The playground is opened for each example with a visual surface: the
  * permission sheet is approved, the app's view is captured in light and
- * dark at desktop width and in light at 320 pixels, and one real
- * interaction per example (typing into a field and pressing a button) is
- * driven through the protocol and checked.
+ * dark at desktop width and in light at 390 pixels with the sheet as it
+ * first appears, App info is opened on each of its parts, one real
+ * interaction per example is driven through the protocol and checked, and
+ * a few states a person reaches by hand are captured: a record opened
+ * beside its list, a request asked later, a confirmation asked in place
+ * and two people on one instance.
  *
  * The look page is opened for each of its scenes, in light and dark at 1280
  * pixels and in light at 390, with the second design system as well, and in
@@ -151,14 +154,14 @@ const READY = "document.body && document.body.dataset.ready === 'yes'";
 const SHADOW = `(() => { const roots = [...document.querySelectorAll('.oad-host')].map((h) => h.shadowRoot).filter(Boolean); return roots; })()`;
 
 function shots(): Shot[] {
-  const views = ['sheet-trip-planner', 'sheet-word-game', 'sheet-support-dashboard-premium', 'sheet-expense-agent', 'sheet-hostile', 'sheet-changed', 'confirm', 'explanation', 'report', 'audit', 'code'];
+  const views = ['sheet-trip-planner', 'sheet-trip-savings', 'sheet-word-game', 'sheet-support-dashboard', 'sheet-support-dashboard-premium', 'sheet-purchase-approval', 'sheet-site-inspection', 'sheet-expense-agent', 'sheet-hostile', 'sheet-changed', 'sheet-later', 'interaction-pick', 'interaction-share', 'confirm', 'explanation', 'report', 'audit', 'code'];
   const full = new Set(['explanation', 'report', 'audit', 'code']);
   const out: Shot[] = [];
   for (const mode of ['light', 'dark'] as const) {
     for (const v of views) out.push({ name: `${v}-${mode}`, query: `?view=${v}&mode=${mode}`, width: 1280, height: 900, mode, full: full.has(v) });
   }
-  for (const v of ['sheet-trip-planner', 'sheet-hostile', 'sheet-changed', 'confirm', 'explanation', 'report', 'audit', 'code']) {
-    out.push({ name: `${v}-narrow-light`, query: `?view=${v}&mode=light`, width: 320, height: 720, mode: 'light', full: full.has(v) });
+  for (const v of ['sheet-trip-planner', 'sheet-hostile', 'sheet-changed', 'sheet-later', 'interaction-pick', 'confirm', 'explanation', 'report', 'audit', 'code']) {
+    out.push({ name: `${v}-narrow-light`, query: `?view=${v}&mode=light`, width: 390, height: 844, mode: 'light', full: full.has(v) });
   }
   out.push({ name: 'sheet-trip-planner-narrow-dark', query: '?view=sheet-trip-planner&mode=dark', width: 320, height: 720, mode: 'dark' });
   out.push({ name: 'overview-light', query: '', width: 1280, height: 1400, mode: 'light' });
@@ -181,7 +184,7 @@ interface Target {
   close(): Promise<void>;
 }
 
-async function openTarget(cdp: Protocol, url: string, width: number, height: number, mode: 'light' | 'dark'): Promise<Target> {
+async function openTarget(cdp: Protocol, url: string, width: number, height: number, mode: 'light' | 'dark', scale = 1): Promise<Target> {
   const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
   const problems: string[] = [];
@@ -201,7 +204,7 @@ async function openTarget(cdp: Protocol, url: string, width: number, height: num
   await cdp.send('Page.enable', {}, sessionId);
   await cdp.send('Runtime.enable', {}, sessionId);
   await cdp.send('Log.enable', {}, sessionId);
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: width < 500 }, sessionId);
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] }, sessionId);
   await cdp.send('Page.navigate', { url }, sessionId);
   const evaluate: Evaluate = async (expression) => {
@@ -238,6 +241,7 @@ const PAGE_HELPERS = `(() => {
       return null;
     },
     button: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim() === text && visible(b) && !b.disabled) || null,
+    buttonStarting: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim().startsWith(text) && visible(b) && !b.disabled) || null,
     center: (el) => { el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
     text: () => shadow().querySelector('.oad-surface-main').innerText,
   };
@@ -246,7 +250,7 @@ const PAGE_HELPERS = `(() => {
 
 interface Interaction {
   /** Steps: press a button, type into a field labelled so, or choose an option of a drop-down. */
-  steps: ({ press: string } | { type: string; into: string } | { choose: string; in: string })[];
+  steps: Step[];
   /** A text the view shows afterwards, a view name it is on, or both. */
   expectText?: string;
   expectView?: string;
@@ -265,7 +269,7 @@ const INTERACTIONS: Record<string, Interaction> = {
   'word-game': { steps: [{ press: 'Start' }, { type: 'zzz', into: 'Type a word' }, { press: 'Try it' }], expectText: 'Pause', codeRuns: 1 },
 };
 
-const VISUAL_EXAMPLES = ['purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
+const VISUAL_EXAMPLES = ['purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
 
 async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
   for (let i = 0; i < ms / 100; i++) {
@@ -284,7 +288,6 @@ async function approveDialogs(evaluate: Evaluate, until: string, ms: number): Pr
       await wait(700);
       await evaluate(`(() => {
         const d = window.__oad.dialog(); if (!d) return false;
-        for (const r of d.querySelectorAll('input[type=radio][value=allow]')) if (!r.disabled && !r.checked) r.click();
         const b = d.querySelector('[data-action=confirm], [data-action=approve]'); if (b) b.click();
         return true;
       })()`);
@@ -300,30 +303,97 @@ async function clickAt(cdp: Protocol, sessionId: string, x: number, y: number): 
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sessionId);
 }
 
+async function capture(cdp: Protocol, t: Target, name: string, log: string[], full = false, width = 0): Promise<void> {
+  let params: Record<string, unknown> = { format: 'png', captureBeyondViewport: false };
+  if (full) {
+    const metrics = await cdp.send<{ cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics', {}, t.sessionId);
+    params = { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(6000, Math.ceil(metrics.cssContentSize.height)), scale: 1 } };
+  }
+  const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', params, t.sessionId);
+  const file = join(outDir, `${name}.png`);
+  writeFileSync(file, Buffer.from(shot.data, 'base64'));
+  log.push(`${name}: ${file}`);
+}
+
+type Step = { press: string } | { pressStarting: string } | { type: string; into: string } | { choose: string; in: string } | { row: number };
+
+/** Drives steps through the protocol the way a person would. Returns false when one could not be taken. */
+async function runSteps(cdp: Protocol, t: Target, name: string, steps: readonly Step[], failures: string[], approve = true): Promise<boolean> {
+  for (const step of steps) {
+    if ('press' in step || 'pressStarting' in step) {
+      const finder = 'press' in step ? `window.__oad.button(${JSON.stringify(step.press)})` : `window.__oad.buttonStarting(${JSON.stringify(step.pressStarting)})`;
+      if (!(await waitFor(t.evaluate, `!!${finder}`, 5000))) {
+        failures.push(`${name}: no button ${'press' in step ? step.press : step.pressStarting}`);
+        return false;
+      }
+      const at = (await t.evaluate(`window.__oad.center(${finder})`)) as { x: number; y: number };
+      await clickAt(cdp, t.sessionId, at.x, at.y);
+      if (approve) await approveDialogs(t.evaluate, '!window.__oad.dialog()', 3000);
+      await wait(400);
+    } else if ('row' in step) {
+      const finder = `[...window.__oad.shadow().querySelectorAll('.oad-surface tbody tr[aria-selected]')][${step.row}]`;
+      if (!(await waitFor(t.evaluate, `!!${finder}`, 5000))) {
+        failures.push(`${name}: no row ${step.row}`);
+        return false;
+      }
+      const at = (await t.evaluate(`window.__oad.center(${finder})`)) as { x: number; y: number };
+      await clickAt(cdp, t.sessionId, at.x, at.y);
+      await wait(600);
+    } else if ('type' in step) {
+      if (!(await waitFor(t.evaluate, `!!window.__oad.field(${JSON.stringify(step.into)})`, 5000))) {
+        failures.push(`${name}: no field ${step.into}`);
+        return false;
+      }
+      const at = (await t.evaluate(`window.__oad.center(window.__oad.field(${JSON.stringify(step.into)}))`)) as { x: number; y: number };
+      await clickAt(cdp, t.sessionId, at.x, at.y);
+      await cdp.send('Input.insertText', { text: step.type }, t.sessionId);
+      await wait(150);
+    } else {
+      const ok = await t.evaluate(`(() => { const el = window.__oad.field(${JSON.stringify(step.in)}); if (!el || el.localName !== 'select') return false; const o = [...el.options].find((x) => x.textContent === ${JSON.stringify(step.choose)}); if (!o) return false; el.focus(); el.value = o.value; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      if (ok !== true) failures.push(`${name}: could not choose ${step.choose} in ${step.in}`);
+      await wait(150);
+    }
+  }
+  return true;
+}
+
+/** Opens the playground, captures the sheet as it first appears, approves it and waits for the app. */
+async function openApp(cdp: Protocol, base: string, name: string, query: string, width: number, height: number, mode: 'light' | 'dark', failures: string[], log: string[], sheetShot: boolean): Promise<Target | undefined> {
+  const t = await openTarget(cdp, `${base}playground.html?${query}&mode=${mode}`, width, height, mode);
+  await waitFor(t.evaluate, 'document.readyState === "complete" && !!document.querySelector(".oad-host")', 15000);
+  await t.evaluate(PAGE_HELPERS);
+  if (sheetShot && (await waitFor(t.evaluate, "!!window.__oad.dialog() || document.body.dataset.ready === 'yes'", 15000)) && (await t.evaluate('!!window.__oad.dialog()')) === true) {
+    await wait(400);
+    await capture(cdp, t, `${name}-sheet`, log);
+  }
+  const ready = await approveDialogs(t.evaluate, "document.body.dataset.ready === 'yes' || document.body.dataset.ready === 'failed'", 30000);
+  const state = await t.evaluate('document.body.dataset.ready');
+  if (!ready || state !== 'yes') {
+    failures.push(`${name}: the app did not open (${String(state)})`);
+    for (const p of t.problems) failures.push(`${name}: ${p}`);
+    await t.close();
+    return undefined;
+  }
+  await wait(800);
+  return t;
+}
+
 async function playgroundShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
   const variants: { suffix: string; width: number; height: number; mode: 'light' | 'dark'; interact: boolean }[] = [
     { suffix: 'light', width: 1280, height: 900, mode: 'light', interact: true },
     { suffix: 'dark', width: 1280, height: 900, mode: 'dark', interact: false },
-    { suffix: 'narrow-light', width: 320, height: 720, mode: 'light', interact: false },
+    { suffix: 'narrow-light', width: 390, height: 844, mode: 'light', interact: false },
   ];
   for (const example of VISUAL_EXAMPLES) {
     for (const v of variants) {
       const name = `playground-${example}-${v.suffix}`;
       if (only !== '' && !name.includes(only)) continue;
-      const t = await openTarget(cdp, `${base}playground.html?example=${example}&mode=${v.mode}`, v.width, v.height, v.mode);
+      const t = await openApp(cdp, base, name, `example=${example}${v.interact ? '&developer=1' : ''}`, v.width, v.height, v.mode, failures, log, v.suffix !== 'dark');
+      if (t === undefined) continue;
       try {
-        await waitFor(t.evaluate, 'document.readyState === "complete" && !!document.querySelector(".oad-host")', 15000);
-        await t.evaluate(PAGE_HELPERS);
-        const ready = await approveDialogs(t.evaluate, "document.body.dataset.ready === 'yes' || document.body.dataset.ready === 'failed'", 30000);
-        const state = await t.evaluate('document.body.dataset.ready');
-        if (!ready || state !== 'yes') {
-          failures.push(`${name}: the app did not open (${String(state)})`);
-          continue;
-        }
-        await wait(800);
         // Checks in the real browser: nothing unsafe in the app region, no top-layer element, every link safe.
         const check = (await t.evaluate(`(() => {
-          const s = window.__oad.shadow(); const app = s.querySelector('.oad-app');
+          const s = window.__oad.shadow(); const app = s.querySelector('.oad-shell-main');
           return {
             unsafe: app.querySelectorAll('script, iframe, object, embed, foreignObject, use, image, [onerror], [onload], [onclick], [style*="url("]').length,
             links: [...app.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')),
@@ -332,6 +402,7 @@ async function playgroundShots(cdp: Protocol, base: string, failures: string[], 
             placeholders: [...app.querySelectorAll('[data-oad-placeholder]')].map((p) => p.getAttribute('data-oad-placeholder') + ':' + p.textContent),
             nodes: app.querySelectorAll('[data-oad-key]').length,
             title: (s.querySelector('.oad-surface-title') || {}).textContent,
+            name: (s.querySelector('.oad-shell-name') || {}).textContent,
           };
         })()`)) as { unsafe: number; links: string[]; images: string[]; dialogs: number; placeholders: string[]; nodes: number; title: string };
         log.push(`${name}: ${JSON.stringify(check)}`);
@@ -348,85 +419,44 @@ async function playgroundShots(cdp: Protocol, base: string, failures: string[], 
             failures.push(`${name}: the page is ${overflow}px wide at ${v.width}px: ${JSON.stringify(wide)}`);
           }
         }
-        await cdp.send('Runtime.evaluate', { expression: 'window.scrollTo(0, 0)' }, t.sessionId);
+        await t.evaluate('window.scrollTo(0, 0)');
         await wait(200);
-        const metrics = await cdp.send<{ cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics', {}, t.sessionId);
-        const height = Math.min(6000, Math.ceil(metrics.cssContentSize.height));
-        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: v.width, height, scale: 1 } }, t.sessionId);
-        const file = join(outDir, `${name}.png`);
-        writeFileSync(file, Buffer.from(shot.data, 'base64'));
-        log.push(`${name}: ${file}`);
-        {
-          // The first screen as well, at its real size, since a long page is hard to read scaled down.
-          const top = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
-          const topFile = join(outDir, `${name}-top.png`);
-          writeFileSync(topFile, Buffer.from(top.data, 'base64'));
-          log.push(`${name}: ${topFile}`);
-        }
+        await capture(cdp, t, name, log, true, v.width);
+        await capture(cdp, t, `${name}-top`, log);
 
         if (v.interact) {
-          const plan = INTERACTIONS[example];
-          if (plan === undefined) continue;
-          const before = (await t.evaluate('window.__oad.text()')) as string;
-          for (const step of plan.steps) {
-            if ('press' in step) {
-              const ok = await waitFor(t.evaluate, `!!window.__oad.button(${JSON.stringify(step.press)})`, 5000);
-              if (!ok) {
-                failures.push(`${name}: no button ${step.press}`);
-                break;
-              }
-              const at = (await t.evaluate(`window.__oad.center(window.__oad.button(${JSON.stringify(step.press)}))`)) as { x: number; y: number };
-              await clickAt(cdp, t.sessionId, at.x, at.y);
-              await approveDialogs(t.evaluate, '!window.__oad.dialog()', 3000);
-              await wait(400);
-            } else if ('type' in step) {
-              const ok = await waitFor(t.evaluate, `!!window.__oad.field(${JSON.stringify(step.into)})`, 5000);
-              if (!ok) {
-                failures.push(`${name}: no field ${step.into}`);
-                break;
-              }
-              const at = (await t.evaluate(`window.__oad.center(window.__oad.field(${JSON.stringify(step.into)}))`)) as { x: number; y: number };
-              await clickAt(cdp, t.sessionId, at.x, at.y);
-              await cdp.send('Input.insertText', { text: step.type }, t.sessionId);
-              await wait(150);
-            } else {
-              const ok = await t.evaluate(`(() => { const el = window.__oad.field(${JSON.stringify(step.in)}); if (!el || el.localName !== 'select') return false; const o = [...el.options].find((x) => x.textContent === ${JSON.stringify(step.choose)}); if (!o) return false; el.focus(); el.value = o.value; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
-              if (ok !== true) failures.push(`${name}: could not choose ${step.choose} in ${step.in}`);
-              await wait(150);
-            }
-          }
-          await wait(800);
-          const after = (await t.evaluate('window.__oad.text()')) as string;
-          const viewName = (await t.evaluate('document.body.dataset.view')) as string;
-          const runs = Number((await t.evaluate('document.body.dataset.codeRuns || 0')) as string);
-          log.push(`${name}: after the interaction the view is ${viewName}, ${runs} code run(s) through the worker`);
-          if (after === before) failures.push(`${name}: the view did not change after the interaction`);
-          if (plan.expectView !== undefined && viewName !== plan.expectView) failures.push(`${name}: expected the view ${plan.expectView} afterwards, got ${viewName}`);
-          if (plan.expectText !== undefined && !after.includes(plan.expectText)) failures.push(`${name}: expected ${JSON.stringify(plan.expectText)} in the view afterwards`);
-          if (plan.codeRuns !== undefined && !(runs >= plan.codeRuns)) failures.push(`${name}: expected at least ${plan.codeRuns} code run(s) through the worker, saw ${runs}`);
-          // The host's own views open as modal host dialogs over the app, and Escape closes them.
-          for (const which of ['explanation', 'report', 'audit']) {
-            await t.evaluate(`document.querySelector('[data-show=${which}]').click()`);
-            await wait(400);
-            const d = (await t.evaluate(`(() => { const d = window.__oad.dialog(); return d ? { modal: d.matches(':modal'), label: (window.__oad.shadow().getElementById(d.getAttribute('aria-labelledby')) || {}).textContent || null, inert: !!window.__oad.shadow().querySelector('.oad-app[inert]'), size: d.querySelector('.oad-dialog-body').textContent.length } : null; })()`)) as { modal: boolean; label: string | null; inert: boolean; size: number } | null;
-            log.push(`${name}: host view ${which} ${JSON.stringify(d)}`);
-            if (d === null || !d.modal || d.label === null || !d.inert || d.size < 20) failures.push(`${name}: the ${which} did not open as a labelled modal host dialog`);
-            if (which === 'report') {
-              const shotR = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
-              const fileR = join(outDir, `${name}-report.png`);
-              writeFileSync(fileR, Buffer.from(shotR.data, 'base64'));
-              log.push(`${name}: ${fileR}`);
-            }
-            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
-            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+          // App info: one host button, a labelled modal panel of the host over an inert app, each of its parts.
+          await t.evaluate(`window.__oad.shadow().querySelector('[data-action=app-info]').click()`);
+          await wait(600);
+          const d = (await t.evaluate(`(() => { const d = window.__oad.dialog(); return d ? { modal: d.matches(':modal'), label: (window.__oad.shadow().getElementById(d.getAttribute('aria-labelledby')) || {}).textContent || null, inert: !!window.__oad.shadow().querySelector('.oad-app[inert]'), parts: [...d.querySelectorAll('[role=tab]')].map((x) => x.getAttribute('data-part')) } : null; })()`)) as { modal: boolean; label: string | null; inert: boolean; parts: string[] } | null;
+          log.push(`${name}: App info ${JSON.stringify(d)}`);
+          if (d === null || !d.modal || d.label === null || !d.inert) failures.push(`${name}: App info did not open as a labelled modal host panel`);
+          for (const part of d?.parts ?? []) {
+            await t.evaluate(`window.__oad.dialog().querySelector('[role=tab][data-part=${part}]').click()`);
             await wait(300);
-            if ((await t.evaluate('!!window.__oad.dialog()')) === true) failures.push(`${name}: Escape did not close the ${which}`);
+            await capture(cdp, t, `${name}-info-${part}`, log);
           }
-          await t.evaluate('window.scrollTo(0, 0)');
-          const shot2 = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
-          const file2 = join(outDir, `${name}-after.png`);
-          writeFileSync(file2, Buffer.from(shot2.data, 'base64'));
-          log.push(`${name}: ${file2}`);
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, t.sessionId);
+          await wait(300);
+          if ((await t.evaluate('!!window.__oad.dialog()')) === true) failures.push(`${name}: Escape did not close App info`);
+
+          const plan = INTERACTIONS[example];
+          if (plan !== undefined) {
+            const before = (await t.evaluate('window.__oad.text()')) as string;
+            await runSteps(cdp, t, name, plan.steps, failures);
+            await wait(800);
+            const after = (await t.evaluate('window.__oad.text()')) as string;
+            const viewName = (await t.evaluate('document.body.dataset.view')) as string;
+            const runs = Number((await t.evaluate('document.body.dataset.codeRuns || 0')) as string);
+            log.push(`${name}: after the interaction the view is ${viewName}, ${runs} code run(s) through the worker`);
+            if (after === before) failures.push(`${name}: the view did not change after the interaction`);
+            if (plan.expectView !== undefined && viewName !== plan.expectView) failures.push(`${name}: expected the view ${plan.expectView} afterwards, got ${viewName}`);
+            if (plan.expectText !== undefined && !after.includes(plan.expectText)) failures.push(`${name}: expected ${JSON.stringify(plan.expectText)} in the view afterwards`);
+            if (plan.codeRuns !== undefined && !(runs >= plan.codeRuns)) failures.push(`${name}: expected at least ${plan.codeRuns} code run(s) through the worker, saw ${runs}`);
+            await t.evaluate('window.scrollTo(0, 0)');
+            await capture(cdp, t, `${name}-after`, log);
+          }
         }
       } finally {
         for (const p of t.problems) {
@@ -437,10 +467,42 @@ async function playgroundShots(cdp: Protocol, base: string, failures: string[], 
       }
     }
   }
+  await scenarioShots(cdp, base, failures, log);
 }
 
+/** States a person reaches by hand: a record opened beside its list, a request asked later, a confirmation in place, two people. */
+const SCENARIOS: { name: string; query: string; width: number; height: number; mode: 'light' | 'dark'; steps: Step[]; wait?: string; approve?: boolean }[] = [
+  { name: 'scene-panel-support-desk-light', query: 'example=support-desk', width: 1280, height: 900, mode: 'light', steps: [{ row: 0 }] },
+  { name: 'scene-panel-support-desk-dark', query: 'example=support-desk', width: 1280, height: 900, mode: 'dark', steps: [{ row: 0 }] },
+  { name: 'scene-panel-support-dashboard-light', query: 'example=support-dashboard', width: 1280, height: 900, mode: 'light', steps: [{ row: 0 }] },
+  { name: 'scene-panel-support-desk-narrow-light', query: 'example=support-desk', width: 390, height: 844, mode: 'light', steps: [{ row: 0 }] },
+  { name: 'scene-sections-support-desk-narrow-light', query: 'example=support-desk', width: 390, height: 844, mode: 'light', steps: [] },
+  { name: 'scene-later-site-inspection-light', query: 'example=site-inspection', width: 1280, height: 900, mode: 'light', steps: [{ press: 'Add your details' }, { type: 'Sam Lee', into: 'Your name' }, { type: 'Acme Surveys', into: 'Company' }, { press: 'Save' }, { type: '12 Harbour Street', into: 'Site name' }, { type: '12 Harbour Street, Leith', into: 'Site address' }, { press: 'Start' }], wait: '!!window.__oad.dialog()', approve: false },
+  { name: 'scene-confirm-site-inspection-light', query: 'example=site-inspection', width: 1280, height: 900, mode: 'light', steps: [{ press: 'Add your details' }, { type: 'Sam Lee', into: 'Your name' }, { type: 'Acme Surveys', into: 'Company' }, { press: 'Save' }, { type: '12 Harbour Street', into: 'Site name' }, { type: '12 Harbour Street, Leith', into: 'Site address' }, { press: 'Start' }, { pressStarting: 'Discard' }], wait: "!!window.__oad.shadow().querySelector('.oad-ask')" },
+  { name: 'scene-people-support-desk-light', query: 'example=support-desk&people=2', width: 1600, height: 900, mode: 'light', steps: [] },
+];
 
-const LOOK_SCENES = ['workspace', 'cards', 'form', 'nested', 'controls', 'charts', 'tables'];
+async function scenarioShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
+  for (const s of SCENARIOS) {
+    if (only !== '' && !s.name.includes(only)) continue;
+    const t = await openApp(cdp, base, s.name, s.query, s.width, s.height, s.mode, failures, log, false);
+    if (t === undefined) continue;
+    try {
+      await runSteps(cdp, t, s.name, s.steps, failures, s.approve !== false);
+      if (s.wait !== undefined && !(await waitFor(t.evaluate, s.wait, 5000))) failures.push(`${s.name}: the expected state did not appear`);
+      await wait(700);
+      await capture(cdp, t, s.name, log);
+    } finally {
+      for (const p of t.problems) {
+        log.push(`${s.name}: ${p}`);
+        failures.push(`${s.name}: ${p}`);
+      }
+      await t.close();
+    }
+  }
+}
+
+const LOOK_SCENES = ['workspace', 'record', 'cards', 'form', 'nested', 'controls', 'charts', 'tables'];
 
 /**
  * Checks of a look page in the real browser, run in the page: what was
@@ -516,7 +578,7 @@ interface LookResult {
 }
 
 async function lookShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
-  const runs: { name: string; query: string; width: number; height: number; mode: 'light' | 'dark'; after?: string; focus?: string }[] = [];
+  const runs: { name: string; query: string; width: number; height: number; mode: 'light' | 'dark'; after?: string; focus?: string; empty?: boolean; scale?: number }[] = [];
   for (const scene of LOOK_SCENES) {
     runs.push({ name: `look-${scene}-light`, query: `scene=${scene}&mode=light`, width: 1280, height: 900, mode: 'light' });
     runs.push({ name: `look-${scene}-dark`, query: `scene=${scene}&mode=dark`, width: 1280, height: 900, mode: 'dark' });
@@ -527,6 +589,11 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
     runs.push({ name: `look-${scene}-brand-dark`, query: `scene=${scene}&mode=dark&design=brand`, width: 1280, height: 900, mode: 'dark' });
   }
   // States a person reaches by hand.
+  const press = (key: string): string => `(() => { const s = document.querySelector('.oad-host').shadowRoot; const b = [...s.querySelectorAll('[data-oad-key]')].find((e) => e.getAttribute('data-oad-key') === ${JSON.stringify('KEY')}); if (!b) return false; b.click(); return true; })()`.replace('"KEY"', JSON.stringify(key));
+  runs.push({ name: 'look-record-confirm-light', query: 'scene=record&mode=light', width: 1440, height: 900, mode: 'light', after: press('/r/solve') });
+  runs.push({ name: 'look-record-confirm-dark', query: 'scene=record&mode=dark', width: 1440, height: 900, mode: 'dark', after: press('/r/solve') });
+  runs.push({ name: 'look-record-error-light', query: 'scene=record&mode=light', width: 1440, height: 900, mode: 'light', after: press('/r/assign') });
+  runs.push({ name: 'look-record-info-light', query: 'scene=record&mode=light', width: 1440, height: 900, mode: 'light', after: `(() => { const b = document.querySelector('.oad-host').shadowRoot.querySelector('[data-action="app-info"]'); if (!b) return false; b.click(); return true; })()` });
   runs.push({ name: 'look-workspace-selected-light', query: 'scene=workspace&mode=light', width: 1280, height: 900, mode: 'light', after: `(() => { const s = document.querySelector('.oad-host').shadowRoot; const rows = s.querySelectorAll('.oad-c-table tbody tr'); const td = rows[2] && rows[2].querySelector('td:last-child'); if (!td) return false; td.click(); return true; })()` });
   runs.push({ name: 'look-workspace-selected-dark', query: 'scene=workspace&mode=dark', width: 1280, height: 900, mode: 'dark', after: `(() => { const s = document.querySelector('.oad-host').shadowRoot; const rows = s.querySelectorAll('.oad-c-table tbody tr'); const td = rows[2] && rows[2].querySelector('td:last-child'); if (!td) return false; td.click(); return true; })()` });
   runs.push({ name: 'look-workspace-page2-light', query: 'scene=workspace&mode=light', width: 1280, height: 900, mode: 'light', after: `(() => { const b = document.querySelector('.oad-host').shadowRoot.querySelector('[data-action="next-page"]'); if (!b) return false; b.click(); return true; })()` });
@@ -539,9 +606,30 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
   runs.push({ name: 'look-controls-focus-row-dark', query: 'scene=controls&mode=dark', width: 1280, height: 900, mode: 'dark', focus: focusOn('[data-oad-key="/k/table-small"] tbody tr') });
   runs.push({ name: 'look-charts-focus-plot-light', query: 'scene=charts&mode=light', width: 1280, height: 900, mode: 'light', focus: focusOn('[data-oad-key="/ch/bar3"] .oad-c-chart-plot') });
 
+  // The frame's states nobody reaches on purpose: before the app is drawn, the connection lost, each way a session ends,
+  // an app that did not open, something it needs turned off, many sections, a long name.
+  const frames: [string, string, boolean][] = [
+    ['loading', 'state=loading', true],
+    ['offline', 'state=offline', false],
+    ...['disposed', 'access', 'dismissed', 'updated', 'stopped', 'unknown'].map((r): [string, string, boolean] => [`ended-${r}`, `state=ended&reason=${r}`, false]),
+    ['closed', 'state=closed', true],
+    ['turned-off', 'state=turned-off', true],
+    ['many-sections', 'sections=many', false],
+    ['long-name', 'name=long', false],
+  ];
+  for (const [name, query, empty] of frames) {
+    runs.push({ name: `look-frame-${name}-light`, query: `scene=record&mode=light&${query}`, width: 1280, height: 900, mode: 'light', empty });
+    runs.push({ name: `look-frame-${name}-narrow-light`, query: `scene=record&mode=light&${query}`, width: 390, height: 844, mode: 'light', empty });
+  }
+  for (const name of ['loading', 'offline', 'ended-access', 'turned-off']) runs.push({ name: `look-frame-${name}-dark`, query: `scene=record&mode=dark&${(frames.find((f) => f[0] === name) as [string, string, boolean])[1]}`, width: 1280, height: 900, mode: 'dark', empty: name === 'loading' || name === 'turned-off' });
+  runs.push({ name: 'look-frame-many-sections-narrow-dark', query: 'scene=record&mode=dark&sections=many', width: 390, height: 844, mode: 'dark' });
+  // Text at 200 percent: the page zoomed to twice its size, so a 1280 pixel window is 640 pixels wide.
+  runs.push({ name: 'look-record-zoom200-light', query: 'scene=record&mode=light', width: 640, height: 450, mode: 'light', scale: 2 });
+  runs.push({ name: 'look-workspace-zoom200-light', query: 'scene=workspace&mode=light', width: 640, height: 450, mode: 'light', scale: 2 });
+
   for (const run of runs) {
     if (only !== '' && !run.name.includes(only)) continue;
-    const t = await openTarget(cdp, `${base}look.html?${run.query}`, run.width, run.height, run.mode);
+    const t = await openTarget(cdp, `${base}look.html?${run.query}`, run.width, run.height, run.mode, run.scale ?? 1);
     try {
       const ready = await waitFor(t.evaluate, "document.body && document.body.dataset.ready === 'yes'", 15000);
       if (!ready) {
@@ -558,7 +646,7 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
       const check = (await t.evaluate(LOOK_CHECK)) as LookResult;
       const worst = check.contrast.slice(0, 3);
       log.push(`${run.name}: ${check.nodes} nodes, worst contrast ${JSON.stringify(worst)}, small targets ${JSON.stringify(check.targets.slice(0, 6))}`);
-      if (check.nodes === 0) failures.push(`${run.name}: nothing was drawn`);
+      if (check.nodes === 0 && run.empty !== true) failures.push(`${run.name}: nothing was drawn`);
       if (check.failed.length > 0) failures.push(`${run.name}: a control could not be drawn: ${check.failed.join(' ')}`);
       const low = check.contrast.filter((c) => c.ratio < 4.5);
       // The second design system's own colours are its author's choice: its pairs are reported, not failed.
@@ -583,7 +671,7 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
       await wait(150);
       const metrics = await cdp.send<{ cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics', {}, t.sessionId);
       const height = Math.min(9000, Math.ceil(metrics.cssContentSize.height));
-      const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: run.width, height, scale: 1 } }, t.sessionId);
+      const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: run.width, height: run.empty === true || run.name.startsWith('look-frame-') ? run.height : height, scale: 1 } }, t.sessionId);
       writeFileSync(join(outDir, `${run.name}.png`), Buffer.from(shot.data, 'base64'));
       log.push(`${run.name}: ${join(outDir, `${run.name}.png`)}`);
     } finally {
@@ -687,7 +775,7 @@ async function main(): Promise<number> {
             label: d && d.getAttribute('aria-labelledby') && s.getElementById(d.getAttribute('aria-labelledby')) ? s.getElementById(d.getAttribute('aria-labelledby')).textContent : null,
             focus: active ? active.tagName + ':' + (active.textContent || '').slice(0, 40) : null,
             appInert: !!s.querySelector('.oad-app[inert]'),
-            unsafe: s.querySelectorAll('script, img, svg, iframe, object, embed, [onerror], [onload], [style]:not(.oad-root)').length,
+            unsafe: s.querySelectorAll('script, img, svg use, svg image, svg foreignObject, iframe, object, embed, [onerror], [onload], [style]:not(.oad-root)').length,
             links: [...s.querySelectorAll('a')].map((a) => a.getAttribute('href')),
           };
         })()`)) as { open: boolean; modal: boolean; label: string | null; focus: string | null; appInert: boolean; unsafe: number; links: string[] };
@@ -699,22 +787,21 @@ async function main(): Promise<number> {
         if (state.focus === null || /^BUTTON:(Allow|Run this)/.test(state.focus)) failures.push(`${shot.name}: initial focus is ${state.focus}`);
       }
       if (view === 'sheet-changed') {
-        // The changed request is marked, says why, and starts with no choice made; the unchanged one starts allowed.
+        // After an update: the changed request carries its tag, the optional one is a switch that starts off.
         const changed = (await evaluate(`(() => {
           const s = ${SHADOW}[0];
-          const card = (k) => [...s.querySelectorAll('[data-request]')].find((c) => c.getAttribute('data-request') === k);
-          const a = card('readNotes'); const b = card('remind');
+          const row = (k) => [...s.querySelectorAll('section.oad-request')].find((c) => c.getAttribute('data-key') === k);
+          const a = row('readNotes'); const b = row('remind');
+          const sw = b && b.querySelector('input[role=switch]');
           return {
-            badge: !!a && a.textContent.includes('Changed since you allowed it'),
-            notice: !!(a && a.querySelector('[data-changed]')),
-            open: !!a && ![...a.querySelectorAll('input[type=radio]')].some((r) => r.checked),
-            other: !!b && !b.querySelector('[data-changed]') && !!b.querySelector('input[type=radio][value=allow]:checked'),
-            summary: [...s.querySelectorAll('dialog p.oad-strong')].map((p) => p.textContent).join(' '),
+            tag: !!a && a.textContent.includes('Changed since you last allowed it'),
+            off: !!sw && !sw.checked,
+            lead: (s.querySelector('.oad-sheet-lead') || {}).textContent || '',
           };
-        })()`)) as { badge: boolean; notice: boolean; open: boolean; other: boolean; summary: string };
+        })()`)) as { tag: boolean; off: boolean; lead: string };
         log.push(`${shot.name}: changed request ${JSON.stringify(changed)}`);
-        if (!changed.badge || !changed.notice || !changed.open || !changed.other) failures.push(`${shot.name}: the changed request is not shown as changed and open`);
-        if (!changed.summary.includes('1 needs your own choice because it has changed since you allowed it.')) failures.push(`${shot.name}: the summary does not give the change as the reason`);
+        if (!changed.tag || !changed.off) failures.push(`${shot.name}: the changed request is not tagged, or the optional one does not start off`);
+        if (!changed.lead.includes('changed since you last opened it')) failures.push(`${shot.name}: the sheet does not say the app changed`);
       }
       if (view === 'confirm' && shot.width > 500) {
         const before = (await evaluate(`${SHADOW}[0].activeElement.textContent`)) as string;

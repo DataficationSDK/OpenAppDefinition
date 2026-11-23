@@ -7,6 +7,7 @@
 import type { Segment, Text } from '@openappdefinition/inspect';
 import { clean } from './dom.ts';
 import type { Elements } from './dom.ts';
+import { quotedText } from './words.ts';
 
 const MAX_SEGMENT = 4000;
 
@@ -49,5 +50,5 @@ export function renderSegments(e: Elements, text: Text | undefined, options: { s
 /** The plain text of segments, for accessible names. */
 export function segmentsText(text: Text | undefined): string {
   if (!Array.isArray(text)) return '';
-  return text.map((s) => (s.type === 'author' || (s.type === 'literal' && s.quoted !== false) ? `“${clean(s.text, MAX_SEGMENT)}”` : clean(s.text, MAX_SEGMENT))).join('');
+  return text.map((s) => (s.type === 'author' || (s.type === 'literal' && s.quoted !== false) ? quotedText(s.text, MAX_SEGMENT) : clean(s.text, MAX_SEGMENT))).join('');
 }

@@ -134,15 +134,22 @@ export function capRequest(over: Partial<ApprovalRequest> & { scopes?: { name: s
     target: {
       capability: 'store',
       contract: 'org.openappdefinition.core:records',
-      scopes: (scopes ?? [{ name: 'records.read', description: 'Read records in the collection.', sensitivity: 'medium' }]).map((s) => ({ name: s.name, description: s.description ?? s.name, sensitivity: s.sensitivity ?? 'medium' })),
+      scopes: (scopes ?? [{ name: 'records.read', description: 'Read records in the collection.', sensitivity: 'medium' }]).map((s) => ({ name: s.name, description: s.description ?? s.name, sensitivity: s.sensitivity ?? 'medium', consent: 'asked' })),
     },
     reason: 'Read the records.',
     required: true,
     provider: { id: 'test.records' },
+    askedOf: { id: 'alice', kind: 'person', name: 'Alice' },
+    personal: false,
+    replaces: false,
+    sensitivity: (scopes ?? []).some((x) => x.sensitivity === 'high') ? 'high' : 'medium',
+    traits: { background: false, egress: false },
+    code: false,
     ...rest,
+    key: [...(rest.part ?? []), rest.name ?? 'readThings'].join('.'),
   } as ApprovalRequest;
 }
 
 export function codeRequest(over: Partial<ApprovalRequest> = {}): ApprovalRequest {
-  return { name: 'scoring', part: [], target: { code: 'scoreWord' }, reason: 'Scores a word.', required: true, ...over } as ApprovalRequest;
+  return { name: 'scoring', part: [], target: { code: 'scoreWord' }, reason: 'Scores a word.', required: true, askedOf: { id: 'alice', kind: 'person' }, personal: false, replaces: false, sensitivity: 'high', traits: { background: false, egress: false }, code: true, ...over, key: [...(over.part ?? []), over.name ?? 'scoring'].join('.') } as ApprovalRequest;
 }

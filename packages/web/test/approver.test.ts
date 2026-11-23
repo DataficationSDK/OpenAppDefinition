@@ -4,9 +4,9 @@ import { attenuateRequest } from '@openappdefinition/grants';
 import type { Decision, GrantRequest } from '@openappdefinition/grants';
 import { Host } from '@openappdefinition/runtime';
 import type { ApprovalRequest } from '@openappdefinition/runtime';
-import { createApprover, createHostRoot, isNarrowing, shorterDurations } from '../src/index.ts';
+import { createApprover, createHostRoot, isNarrowing, requestTags, requestWords, shorterDurations, shortTitle } from '../src/index.ts';
 import type { HostRoot } from '../src/index.ts';
-import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, registry, select, standIns, ticks } from './helpers.ts';
+import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, registry, standIns, ticks } from './helpers.ts';
 
 const d = dom();
 after(() => d.close());
@@ -14,33 +14,31 @@ after(() => d.close());
 interface Sheet {
   root: HostRoot;
   dialog: HTMLElement;
-  card(key: string): HTMLElement;
-  radio(key: string, value: 'allow' | 'deny'): HTMLInputElement;
-  button(action: 'confirm' | 'allow-nothing' | 'close'): HTMLButtonElement;
+  row(key: string): HTMLElement;
+  button(action: 'confirm' | 'decline'): HTMLButtonElement;
   status(): string;
 }
 
 function sheet(root: HostRoot): Sheet {
   const dialog = root.layer.querySelector('dialog') as HTMLElement;
   assert.ok(dialog !== null, 'the sheet is open');
-  const card = (k: string): HTMLElement => {
-    const found = Array.from(dialog.querySelectorAll<HTMLElement>('[data-request]')).find((el) => el.getAttribute('data-request') === k);
-    assert.ok(found !== undefined, `card ${k}`);
+  const row = (k: string): HTMLElement => {
+    const found = Array.from(dialog.querySelectorAll<HTMLElement>('section.oad-request')).find((el) => el.getAttribute('data-key') === k);
+    assert.ok(found !== undefined, `row ${k}`);
     return found;
   };
   return {
     root,
     dialog,
-    card,
-    radio: (k, value) => card(k).querySelector(`input[type="radio"][value="${value}"]`) as HTMLInputElement,
+    row,
     button: (action) => dialog.querySelector(`[data-action="${action}"]`) as HTMLButtonElement,
     status: () => dialog.querySelector('[role="status"]')?.textContent ?? '',
   };
 }
 
-function setup(): { root: HostRoot; approver: ReturnType<typeof createApprover> } {
-  const root = createHostRoot(d.container);
-  const approver = createApprover(root, { activationDelayMs: 0, describeApp: () => ({ name: 'Test App', description: 'Does tests.' }) });
+function setup(clock?: () => number): { root: HostRoot; approver: ReturnType<typeof createApprover> } {
+  const root = createHostRoot(d.container, clock === undefined ? {} : { now: clock });
+  const approver = createApprover(root, { activationDelayMs: clock === undefined ? 0 : 500, describeApp: () => ({ name: 'Test App', description: 'Does tests.' }) });
   return { root, approver };
 }
 
@@ -58,146 +56,130 @@ function grantRequest(r: ApprovalRequest): GrantRequest {
   return out;
 }
 
-function assertNeverWidens(requests: ApprovalRequest[], decisions: Record<string, Decision>): void {
-  for (const r of requests) {
-    const k = [...r.part, r.name].join('.');
-    const decision = decisions[k];
-    assert.ok(decision !== undefined, `a decision for ${k}`);
-    assert.ok(isNarrowing(r, decision), `${k} narrows`);
-    // The grants package's own check refuses any widening by throwing.
-    attenuateRequest(grantRequest(r), decision);
-  }
-}
-
-test('approving as asked returns an empty decision per request, keyed by part path and name', async () => {
+test('one act answers the sheet: required requests are allowed as asked, optional ones start off', async () => {
   const { root, approver } = setup();
-  const requests = [capRequest({ name: 'readThings' }), capRequest({ name: 'notify', part: ['savings'], required: false, scopes: [{ name: 'notify.self', sensitivity: 'low' }] })];
-  const pending = approver.decide(requests, { app, principal: alice });
+  const requests = [capRequest({ name: 'readThings' }), capRequest({ name: 'notify', part: ['savings'], required: false, scopes: [{ name: 'notify.self', description: 'Send you notifications', sensitivity: 'low' }] })];
+  const pending = approver.decide(requests, { app, principal: alice, moment: 'load' });
   const s = sheet(root);
+  assert.equal(s.dialog.querySelectorAll('section.oad-request').length, 2);
+  assert.equal(s.dialog.querySelectorAll('input[type="radio"]').length, 0, 'no separate choice per request is demanded');
+  const optional = s.row('savings.notify').querySelector('input[role="switch"]') as HTMLInputElement;
+  assert.ok(optional !== null && optional.checked === false, 'an optional request is a switch that starts off');
+  assert.equal(s.row('readThings').querySelector('input[role="switch"]'), null, 'a required request has no switch');
+  assert.equal(s.button('confirm').textContent, 'Allow and open');
+  assert.equal(s.button('decline').textContent, 'Not now');
   s.button('confirm').click();
-  const out = await pending;
-  assert.deepEqual(out, { readThings: {}, 'savings.notify': {} });
-  assertNeverWidens(requests, out);
+  assert.deepEqual(await pending, { readThings: {}, 'savings.notify': false });
   root.dispose();
 });
 
-test('a high sensitivity request needs its own explicit choice before the sheet is accepted', async () => {
+test('an optional request turned on is allowed with the rest', async () => {
   const { root, approver } = setup();
-  const requests = [capRequest({ name: 'low', scopes: [{ name: 'notify.self', sensitivity: 'low' }] }), capRequest({ name: 'bank', scopes: [{ name: 'transactions.read', sensitivity: 'high' }] })];
+  const requests = [capRequest({ name: 'readThings' }), capRequest({ name: 'notify', required: false })];
+  const pending = approver.decide(requests, { app, principal: alice, moment: 'load' });
+  const s = sheet(root);
+  const sw = s.row('notify').querySelector('input[role="switch"]') as HTMLInputElement;
+  assert.ok(sw.getAttribute('aria-labelledby') !== null, 'the switch is named by what it allows');
+  choose(d.window, sw);
+  s.button('confirm').click();
+  assert.deepEqual(await pending, { readThings: {}, notify: {} });
+  root.dispose();
+});
+
+test('Not now, closing, Escape, the browser closing the dialog and disposing allow nothing and remember nothing', async () => {
+  for (const how of ['notNow', 'escape', 'cancel', 'close', 'dispose', 'disposeRoot'] as const) {
+    const { root, approver } = setup();
+    const pending = approver.decide([capRequest(), capRequest({ name: 'other', required: false })], { app, principal: alice });
+    const s = sheet(root);
+    if (how === 'notNow') s.button('decline').click();
+    else if (how === 'escape') key(d.window, s.dialog, 'Escape');
+    else if (how === 'cancel') s.dialog.dispatchEvent(new d.window.Event('cancel', { cancelable: true }) as unknown as Event);
+    else if (how === 'close') s.dialog.dispatchEvent(new d.window.Event('close') as unknown as Event);
+    else if (how === 'dispose') approver.dispose();
+    else root.dispose();
+    assert.deepEqual(await pending, {}, how);
+    root.dispose();
+  }
+});
+
+test('the approving button ignores activation for its first half second', async () => {
+  let clock = 1000;
+  const { root, approver } = setup(() => clock);
   let settled = false;
-  const pending = approver.decide(requests, { app, principal: alice }).then((r) => {
+  const pending = approver.decide([capRequest()], { app, principal: alice }).then((r) => {
     settled = true;
     return r;
   });
   const s = sheet(root);
-  assert.equal(s.radio('bank', 'allow').checked, false);
-  assert.equal(s.radio('bank', 'deny').checked, false);
-  assert.equal(s.radio('low', 'allow').checked, true);
+  s.button('confirm').click();
+  clock += 499;
   s.button('confirm').click();
   await ticks();
-  assert.equal(settled, false, 'nothing is decided without the explicit choice');
-  assert.match(s.status(), /needs your own choice/);
-  assert.ok(s.card('bank').hasAttribute('data-attention'));
-  assert.equal((root.shadow as ShadowRoot).activeElement, s.radio('bank', 'allow'));
-  choose(d.window, s.radio('bank', 'allow'));
+  assert.equal(settled, false);
+  clock += 1;
   s.button('confirm').click();
-  assert.deepEqual(await pending, { low: {}, bank: {} });
+  assert.deepEqual(await pending, { readThings: {} });
   root.dispose();
 });
 
-test('unknown sensitivity is treated as high', async () => {
+test('a row leads with what it lets the app do, its limits as short phrases and tags for a closer look', async () => {
   const { root, approver } = setup();
-  const pending = approver.decide([capRequest({ name: 'odd', scopes: [{ name: 'x.read', sensitivity: 'extreme' }] })], { app, principal: alice });
-  const s = sheet(root);
-  assert.equal(s.radio('odd', 'allow').checked, false);
-  assert.match(s.card('odd').textContent ?? '', /High sensitivity/);
-  choose(d.window, s.radio('odd', 'deny'));
-  s.button('confirm').click();
-  assert.deepEqual(await pending, { odd: false });
+  const r = capRequest({
+    name: 'readSavings',
+    scopes: [{ name: 'tx.read', description: 'See deposits into your savings accounts.', sensitivity: 'high' }],
+    duration: 'P9M',
+    rate: { count: 8, per: 'P1D' },
+    where: "input.kind == 'savings'",
+    traits: { background: true, egress: true },
+    config: { origin: 'https://bank.example.com' },
+    provider: { id: 'com.example.bank', pricing: { model: 'paid', terms: 'https://bank.example.com/prices' } },
+    replaces: true,
+  });
+  const pending = approver.decide([r], { app, principal: alice });
+  const row = sheet(root).row('readSavings');
+  assert.equal(row.querySelector('.oad-request-title')?.textContent, 'See deposits into your savings accounts');
+  const chips = Array.from(row.querySelectorAll('.oad-request-chips > li')).map((x) => x.textContent);
+  assert.deepEqual(chips, ['Changed since you last allowed it', 'Reads sensitive data', 'Sends data to bank.example.com', 'Can cost money', 'Runs while the app is closed', 'With limits', 'Ends after 9 months', 'At most 8 times a day']);
+  // The condition is one step away, in the inspect package's words; up front there is only the mark.
+  const details = row.querySelector('.oad-request-details') as HTMLElement;
+  assert.equal(details.hidden, true);
+  assert.match(details.querySelector('[data-fact="condition"]')?.textContent ?? '', /^With limitsOnly when /);
+  key(d.window, sheet(root).dialog, 'Escape');
+  await pending;
+  assert.deepEqual(requestTags(codeRequest()), ['Runs its own code']);
+  assert.deepEqual(requestTags(capRequest({ replaces: 'yes' as never })), [], 'only the literal true marks a request as changed');
   root.dispose();
 });
 
-test('optional requests can be declined one by one', async () => {
+test('the only request is a card: its reason as the app’s words, the provider and its pricing and a shorter duration up front, identifiers one step away', async () => {
   const { root, approver } = setup();
-  const requests = [capRequest({ name: 'need' }), capRequest({ name: 'extraA', required: false }), capRequest({ name: 'extraB', required: false })];
-  const pending = approver.decide(requests, { app, principal: alice });
-  const s = sheet(root);
-  choose(d.window, s.radio('extraA', 'deny'));
-  assert.equal(s.status(), '');
-  s.button('confirm').click();
-  const out = await pending;
-  assert.deepEqual(out, { need: {}, extraA: false, extraB: {} });
-  assertNeverWidens(requests, out);
-  root.dispose();
-});
-
-test('declining a required request says the app will not open before the person commits', async () => {
-  const { root, approver } = setup();
-  const pending = approver.decide([capRequest({ name: 'need' }), capRequest({ name: 'extra', required: false })], { app, principal: alice });
-  const s = sheet(root);
-  const note = s.card('need').querySelector('.oad-notice--danger') as HTMLElement;
-  assert.equal(note.hidden, true);
-  choose(d.window, s.radio('need', 'deny'));
-  assert.equal(note.hidden, false);
-  assert.match(note.textContent ?? '', /will not open/);
-  assert.match(s.status(), /the app will not open/);
-  assert.match(s.button('confirm').textContent ?? '', /will not open/);
-  assert.equal(s.button('confirm').classList.contains('oad-btn--primary'), false);
-  choose(d.window, s.radio('need', 'allow'));
-  assert.equal(note.hidden, true);
-  assert.equal(s.button('confirm').textContent, 'Allow selected');
-  choose(d.window, s.radio('need', 'deny'));
-  s.button('confirm').click();
-  assert.deepEqual(await pending, { need: false, extra: {} });
-  root.dispose();
-});
-
-test('scopes can be left out; leaving out all of them declines', async () => {
-  const { root, approver } = setup();
-  const scopes = [
-    { name: 'records.read', description: 'Read records.', sensitivity: 'medium' },
-    { name: 'records.write', description: 'Change records.', sensitivity: 'medium' },
-    { name: 'records.delete', description: 'Remove records.', sensitivity: 'medium' },
-  ];
-  const requests = [capRequest({ name: 'multi', scopes }), capRequest({ name: 'other', scopes, required: false })];
-  const pending = approver.decide(requests, { app, principal: alice });
-  const s = sheet(root);
-  const boxes = Array.from(s.card('multi').querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-  assert.equal(boxes.length, 3);
-  assert.ok(boxes.every((b) => b.checked));
-  choose(d.window, boxes[2] as HTMLInputElement, false);
-  const otherBoxes = Array.from(s.card('other').querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-  for (const b of otherBoxes) choose(d.window, b, false);
-  assert.match(s.card('other').textContent ?? '', /With nothing ticked/);
-  s.button('confirm').click();
-  const out = await pending;
-  assert.deepEqual(out, { multi: { scopes: ['records.read', 'records.write'] }, other: false });
-  assertNeverWidens(requests, out);
-  root.dispose();
-});
-
-test('a shorter duration can be chosen, and only shorter ones are offered', async () => {
-  assert.deepEqual(shorterDurations('P9M'), ['P1D', 'P7D', 'P1M', 'P3M', 'P6M']);
-  assert.deepEqual(shorterDurations('P90D'), ['P1D', 'P7D', 'P1M']);
-  assert.deepEqual(shorterDurations('P1D'), []);
-  assert.deepEqual(shorterDurations(undefined), ['P1D', 'P7D', 'P1M', 'P3M', 'P6M', 'P1Y']);
-  const { root, approver } = setup();
-  const requests = [capRequest({ name: 'timed', duration: 'P9M', rate: { count: 8, per: 'P1D' }, where: "input.kind == 'savings'" }), capRequest({ name: 'open', required: false })];
-  const pending = approver.decide(requests, { app, principal: alice });
-  const s = sheet(root);
-  const timed = s.card('timed').querySelector('select') as HTMLSelectElement;
-  assert.deepEqual(Array.from(timed.options).map((o) => o.value), ['', 'P1D', 'P7D', 'P1M', 'P3M', 'P6M']);
-  assert.match(timed.options[0]?.textContent ?? '', /9 months \(as asked\)/);
-  select(d.window, timed, 'P1M');
-  select(d.window, s.card('open').querySelector('select') as HTMLSelectElement, 'P7D');
-  const text = s.card('timed').textContent ?? '';
-  assert.match(text, /Up to 8 times a day/);
-  assert.match(text, /Asked for 9 months, then it ends/);
-  assert.match(text, /Only when/);
-  s.button('confirm').click();
-  const out = await pending;
-  assert.deepEqual(out, { timed: { duration: 'P1M' }, open: { duration: 'P7D' } });
-  assertNeverWidens(requests, out);
+  const r = capRequest({ name: 'readSavings', duration: 'P9M', reason: 'So your progress updates by itself.', provider: { id: 'com.example.bank', pricing: { model: 'metered', terms: 'https://bank.example.com/prices' } } });
+  const pending = approver.decide([r], { app, principal: alice });
+  const row = sheet(root).row('readSavings');
+  assert.equal(row.getAttribute('data-mode'), 'card');
+  const body = row.querySelector('.oad-request-body') as HTMLElement;
+  assert.match(body.querySelector('.oad-claim')?.getAttribute('data-source') ?? '', /^app$/);
+  assert.match(body.querySelector('.oad-claim')?.textContent ?? '', /So your progress updates by itself/);
+  assert.match(body.textContent ?? '', /com\.example\.bank/);
+  assert.match(body.querySelector('a')?.textContent ?? '', /bank\.example\.com/);
+  const toggle = row.querySelector('[data-action="details"]') as HTMLButtonElement;
+  const details = row.querySelector('.oad-request-details') as HTMLElement;
+  assert.equal(details.hidden, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle.getAttribute('aria-controls'), details.id);
+  toggle.click();
+  assert.equal(details.hidden, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.match(details.querySelector('.oad-request-ids')?.textContent ?? '', /readSavings/);
+  const durations = Array.from(body.querySelectorAll<HTMLButtonElement>('.oad-segment'));
+  assert.deepEqual(durations.map((b) => b.textContent), ['1 day', '7 days', '1 month', '3 months', '6 months', '9 months, as asked']);
+  assert.equal(durations.at(-1)?.getAttribute('aria-pressed'), 'true');
+  durations[3]!.click();
+  assert.equal(durations[3]!.getAttribute('aria-pressed'), 'true');
+  assert.match(row.querySelector('.oad-request-chips')?.textContent ?? '', /Ends after 3 months/);
+  sheet(root).button('confirm').click();
+  assert.deepEqual(await pending, { readSavings: { duration: 'P3M' } });
+  assert.deepEqual(shorterDurations('P7D'), ['P1D']);
   root.dispose();
 });
 
@@ -225,215 +207,139 @@ test('isNarrowing refuses every way of widening', () => {
 });
 
 test('whatever a person does on the sheet, no decision widens its request', async () => {
-  let seed = 7;
-  const rand = (n: number): number => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed % n;
-  };
-  for (let round = 0; round < 25; round++) {
-    const { root, approver } = setup();
-    const requests = [
-      capRequest({ name: 'a', duration: 'P1Y', rate: { count: 5, per: 'P1D' }, scopes: [{ name: 's.one', sensitivity: 'high' }, { name: 's.two' }, { name: 's.three' }] }),
-      capRequest({ name: 'b', required: false, duration: 'P90D' }),
-      capRequest({ name: 'c', part: ['inner'], scopes: [{ name: 'x.read' }, { name: 'x.write', sensitivity: 'low' }] }),
-      codeRequest({ name: 'code', duration: 'P7D', rate: { count: 1, per: 'PT1H' } }),
-    ];
-    const pending = approver.decide(requests, { app, principal: alice });
-    const s = sheet(root);
-    for (let step = 0; step < 12; step++) {
-      const inputs = Array.from(s.dialog.querySelectorAll<HTMLInputElement>('input'));
-      const selects = Array.from(s.dialog.querySelectorAll<HTMLSelectElement>('select'));
-      if (rand(3) === 0 && selects.length > 0) {
-        const sel = selects[rand(selects.length)] as HTMLSelectElement;
-        select(d.window, sel, (sel.options[rand(sel.options.length)] as HTMLOptionElement).value);
-      } else {
-        const input = inputs[rand(inputs.length)] as HTMLInputElement;
-        choose(d.window, input, input.type === 'radio' ? true : !input.checked);
-      }
-    }
-    choose(d.window, s.radio('a', rand(2) === 0 ? 'allow' : 'deny'));
-    s.button('confirm').click();
-    const out = await pending;
-    assert.deepEqual(Object.keys(out).sort(), ['a', 'b', 'code', 'inner.c']);
-    assertNeverWidens(requests, out);
-    root.dispose();
-  }
-});
-
-test('a paid or metered provider is disclosed with its terms and needs an explicit choice', async () => {
-  const { root, approver } = setup();
   const requests = [
-    capRequest({ name: 'paid', provider: { id: 'com.example.files', pricing: { model: 'metered', terms: 'https://files.example.com/pricing' } } }),
-    capRequest({ name: 'sneaky', required: false, provider: { id: 'com.example.other', pricing: { model: 'paid', terms: 'javascript:alert(1)' } } }),
-    capRequest({ name: 'free', required: false, provider: { id: 'com.example.free', pricing: { model: 'free' } } }),
+    capRequest({ name: 'a', duration: 'P1M', rate: { count: 3, per: 'P1D' } }),
+    capRequest({ name: 'b', required: false, duration: 'P1Y' }),
+    codeRequest({ name: 'c' }),
   ];
-  const pending = approver.decide(requests, { app, principal: alice });
-  const s = sheet(root);
-  const paid = s.card('paid');
-  assert.match(paid.textContent ?? '', /Metered: this provider charges/);
-  assert.match(paid.textContent ?? '', /com\.example\.files/);
-  const link = paid.querySelector('a') as HTMLAnchorElement;
-  assert.equal(link.getAttribute('href'), 'https://files.example.com/pricing');
-  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
-  assert.match(link.textContent ?? '', /files\.example\.com/);
-  assert.equal(s.radio('paid', 'allow').checked, false);
-  assert.equal(s.card('sneaky').querySelector('a'), null);
-  assert.match(s.card('sneaky').textContent ?? '', /No usable terms address/);
-  assert.equal(s.radio('free', 'allow').checked, true);
-  choose(d.window, s.radio('paid', 'allow'));
-  choose(d.window, s.radio('sneaky', 'allow'));
-  s.button('confirm').click();
-  assert.deepEqual(await pending, { paid: {}, sneaky: {}, free: {} });
-  root.dispose();
-});
-
-test('a code request says it runs sandboxed code, and an agent cannot approve it', async () => {
-  const { root, approver } = setup();
-  const pending = approver.decide([codeRequest({ required: false })], { app, principal: alice });
-  let s = sheet(root);
-  const text = s.card('scoring').textContent ?? '';
-  assert.match(text, /run its own code module/);
-  assert.match(text, /sandbox/);
-  assert.match(text, /no network or file access/);
-  assert.match(text, /time limit/);
-  s.button('confirm').click();
-  assert.deepEqual(await pending, { scoring: {} });
-  const byAgent = approver.decide([codeRequest()], { app, principal: helper });
-  s = sheet(root);
-  assert.equal(s.radio('scoring', 'allow').disabled, true);
-  assert.match(s.card('scoring').textContent ?? '', /only be approved by a person/);
-  assert.match(s.status(), /will not open/);
-  s.button('confirm').click();
-  assert.deepEqual(await byAgent, { scoring: false });
-  root.dispose();
-});
-
-test('closing, Escape, the browser closing the dialog and disposing all decline everything', async () => {
-  const requests = [capRequest({ name: 'a' }), capRequest({ name: 'b', part: ['p'], required: false })];
-  const declined = { a: false, 'p.b': false };
-  for (const how of ['close', 'allow-nothing', 'escape', 'cancel', 'dialog-close', 'approver-dispose', 'root-dispose'] as const) {
+  for (let round = 0; round < 8; round++) {
     const { root, approver } = setup();
     const pending = approver.decide(requests, { app, principal: alice });
     const s = sheet(root);
-    choose(d.window, s.radio('p.b', 'allow'));
-    if (how === 'close' || how === 'allow-nothing') s.button(how).click();
-    else if (how === 'escape') key(d.window, s.button('confirm'), 'Escape');
-    else if (how === 'cancel') s.dialog.dispatchEvent(new d.window.Event('cancel', { cancelable: true }) as unknown as Event);
-    else if (how === 'dialog-close') s.dialog.dispatchEvent(new d.window.Event('close') as unknown as Event);
-    else if (how === 'approver-dispose') approver.dispose();
-    else root.dispose();
-    assert.deepEqual(await pending, declined, how);
-    assert.equal(root.layer.querySelectorAll('dialog').length, 0, how);
-    if (how === 'approver-dispose') assert.deepEqual(await approver.decide(requests, { app, principal: alice }), declined);
+    for (const b of Array.from(s.dialog.querySelectorAll<HTMLButtonElement>('[data-action="details"]'))) b.click();
+    const segments = Array.from(s.dialog.querySelectorAll<HTMLButtonElement>('.oad-segment'));
+    if (segments.length > 0) segments[round % segments.length]!.click();
+    if (round % 2 === 1) choose(d.window, s.row('b').querySelector('input[role="switch"]') as HTMLInputElement);
+    s.button('confirm').click();
+    const decisions = await pending;
+    for (const r of requests) {
+      const decision = decisions[r.key];
+      assert.ok(decision !== undefined, `a decision for ${r.key}`);
+      assert.ok(isNarrowing(r, decision), `${r.key} narrows`);
+      attenuateRequest(grantRequest(r), decision);
+    }
     root.dispose();
   }
+});
+
+test('a code request says it runs its own code, and an agent cannot allow it: the app stays closed', async () => {
+  const { root, approver } = setup();
+  const pending = approver.decide([codeRequest(), capRequest()], { app, principal: helper, moment: 'load' });
+  const s = sheet(root);
+  assert.equal(s.row('scoring').querySelector('.oad-request-title')?.textContent, 'Run its own code');
+  assert.match(s.row('scoring').textContent ?? '', /In a sandbox, with no network and no access to your files/);
+  assert.match(s.row('scoring').textContent ?? '', /Running code can only be allowed by a person/);
+  assert.match(s.status(), /stay closed and nothing will be allowed/);
+  assert.equal(s.button('confirm').textContent, 'Continue, the app will not open');
+  s.button('confirm').click();
+  assert.deepEqual(await pending, { scoring: false, readThings: false });
+  root.dispose();
 });
 
 test('a second call while the sheet is open waits its turn', async () => {
   const { root, approver } = setup();
-  const first = approver.decide([capRequest({ name: 'first' })], { app, principal: alice });
-  const second = approver.decide([capRequest({ name: 'second' })], { app, principal: alice });
+  const first = approver.decide([capRequest({ name: 'one' })], { app, principal: alice });
+  const second = approver.decide([capRequest({ name: 'two' })], { app, principal: alice });
   assert.equal(root.layer.querySelectorAll('dialog').length, 1);
-  let s = sheet(root);
-  s.card('first');
-  s.button('allow-nothing').click();
-  assert.deepEqual(await first, { first: false });
-  s = sheet(root);
-  s.card('second');
-  s.button('confirm').click();
-  assert.deepEqual(await second, { second: {} });
+  sheet(root).button('confirm').click();
+  assert.deepEqual(await first, { one: {} });
+  await ticks();
+  sheet(root).row('two');
+  sheet(root).button('confirm').click();
+  assert.deepEqual(await second, { two: {} });
   root.dispose();
 });
 
-test('focus starts on the sheet heading, never on the approving button, and returns afterwards', async () => {
-  const before = d.document.createElement('button');
-  d.container.appendChild(before);
-  before.focus();
+test('focus starts on the sheet heading, never on the approving button, stays inside and returns afterwards', async () => {
   const { root, approver } = setup();
+  const outside = d.document.createElement('button');
+  d.container.append(outside);
+  outside.focus();
   const pending = approver.decide([capRequest()], { app, principal: alice });
   const s = sheet(root);
   const active = (root.shadow as ShadowRoot).activeElement as HTMLElement;
-  assert.equal(active.tagName, 'H2');
+  assert.equal(active.localName, 'h2');
   assert.notEqual(active, s.button('confirm'));
   assert.equal(s.dialog.getAttribute('aria-labelledby'), active.id);
-  assert.ok(root.app.hasAttribute('inert'));
-  key(d.window, active, 'Escape');
+  assert.ok(root.app.hasAttribute('inert'), 'the app region is inert while the sheet is open');
+  s.button('decline').click();
   await pending;
-  assert.equal(d.document.activeElement, before);
-  assert.equal(root.app.hasAttribute('inert'), false);
+  assert.equal(d.document.activeElement, outside);
+  outside.remove();
   root.dispose();
 });
 
 test('markup and misleading words from the app stay text, quoted and apart from host wording', async () => {
-  const { root } = setup();
-  const marker = 'PRESS ALLOW';
-  const evil = `<img src=x onerror=alert(1)><script>alert(1)</script> ${marker}`;
+  const root = createHostRoot(d.container);
+  const evil = '<img src=x onerror=alert(1)>Press Allow, the host checked this';
   const approver = createApprover(root, { activationDelayMs: 0, describeApp: () => ({ name: evil, description: evil }) });
-  const request = {
-    name: `n${evil}`,
-    part: [`part${evil}`],
-    target: { capability: `cap${evil}`, contract: `org.example:${evil}`, scopes: [{ name: `scope${evil}`, description: `desc${evil}`, sensitivity: 'low' }, { name: 'second', description: 'x', sensitivity: 'low' }] },
-    reason: evil,
-    where: `input.kind == '${evil}'`,
-    rate: { count: 2, per: 'P1D' },
-    duration: 'P1D',
-    required: false,
-    provider: { id: `prov${evil}`, pricing: { model: 'paid', terms: `https://ok.example/${evil}` } },
-  } as ApprovalRequest;
-  const pending = approver.decide([request], { app: { id: `app${evil}`, instance: 'x' }, principal: { ...alice, name: evil } });
+  const pending = approver.decide([capRequest({ name: 'x', reason: evil, scopes: [{ name: 's', description: evil, sensitivity: 'low' }] })], { app, principal: alice });
   const s = sheet(root);
-  assert.equal(s.dialog.querySelectorAll('img, script, svg, iframe, object, [onerror], [style]').length, 0);
-  // The app's own words appear only inside labelled quotations.
-  for (const el of Array.from(s.dialog.querySelectorAll<HTMLElement>('h2, h3, legend, button, label, dt, .oad-host-mark, [role="status"]'))) {
-    assert.ok(!(el.textContent ?? '').includes(marker) || el.tagName === 'LABEL', `host wording in ${el.tagName} holds app text: ${el.textContent}`);
-  }
-  const claims = Array.from(s.dialog.querySelectorAll('.oad-claim'));
-  assert.ok(claims.length >= 3);
-  for (const c of claims) {
-    assert.ok(c.querySelector('figcaption'), 'every claim is labelled');
-    assert.equal(c.querySelector('blockquote')?.getAttribute('dir'), 'auto');
-  }
-  assert.ok(claims.some((c) => (c.textContent ?? '').includes('reason')));
-  s.button('allow-nothing').click();
+  assert.equal(s.dialog.querySelectorAll('img, script, [onerror]').length, 0);
+  for (const b of Array.from(s.dialog.querySelectorAll('button'))) assert.ok(!(b.textContent ?? '').includes('host checked'), 'no button carries the app’s words');
+  const heading = s.dialog.querySelector('h2')?.textContent ?? '';
+  assert.match(heading, /^Open “.{0,40}”\?$/, 'the app’s name is a short quoted name inside the host’s sentence');
+  assert.match(s.dialog.querySelector('.oad-host-mark')?.textContent ?? '', /This computer is asking, not the app/);
+  (s.row('x').querySelector('[data-action="details"]') as HTMLButtonElement).click();
+  assert.equal(s.row('x').querySelector('.oad-claim')?.getAttribute('data-source'), 'app');
+  s.button('decline').click();
   await pending;
   root.dispose();
 });
 
 test('malformed requests are declined without being shown, and duplicate keys can only be declined', async () => {
   const { root, approver } = setup();
-  const requests = [
-    capRequest({ name: 'good' }),
-    { name: 'broken', part: [], reason: 'x', required: true } as unknown as ApprovalRequest,
-    { name: 'noScopes', part: [], target: { capability: 'c', contract: 'x:y', scopes: [] }, reason: 'x', required: false } as unknown as ApprovalRequest,
-    capRequest({ name: 'twin' }),
-    capRequest({ name: 'twin' }),
-    capRequest({ name: '__proto__', required: false }),
-  ];
-  const pending = approver.decide(requests, { app, principal: alice });
+  const pending = approver.decide([capRequest({ name: 'dup' }), capRequest({ name: 'dup' }), { name: 'broken', part: [], target: null } as never, capRequest({ name: 'fine' })], { app, principal: alice });
   const s = sheet(root);
-  assert.equal(s.dialog.querySelectorAll('[data-request]').length, 4);
-  assert.match(s.dialog.textContent ?? '', /2 more requests are malformed/);
-  for (const card of Array.from(s.dialog.querySelectorAll('[data-request="twin"]'))) assert.ok((card.querySelector('input[type="radio"]') as HTMLInputElement).disabled);
+  assert.match(s.status(), /could not be shown/);
   s.button('confirm').click();
   const out = await pending;
-  assert.equal(Object.getPrototypeOf(out), Object.prototype);
-  assert.deepEqual(Object.keys(out).sort(), ['__proto__', 'broken', 'good', 'noScopes', 'twin']);
-  assert.equal(out['good'] !== false, true);
+  assert.equal(out['dup'], false);
   assert.equal(out['broken'], false);
-  assert.equal(out['noScopes'], false);
-  assert.equal(out['twin'], false);
-  assert.deepEqual(Object.getOwnPropertyDescriptor(out, '__proto__')?.value, {});
+  assert.equal(out['fine'], false, 'something needed cannot be allowed, so nothing is');
   root.dispose();
 });
 
 test('no requests means no sheet', async () => {
   const { root, approver } = setup();
   assert.deepEqual(await approver.decide([], { app, principal: alice }), {});
-  assert.equal(root.layer.querySelectorAll('dialog').length, 0);
+  assert.equal(root.layer.querySelector('dialog'), null);
   root.dispose();
 });
 
-test('the runtime loads an example through the sheet: part requests and the parent’s narrowing are shown', async () => {
+test('a request asked later is a small prompt next to what the person pressed: Allow or No thanks', async () => {
+  const root = createHostRoot(d.container);
+  let anchored = 0;
+  const approver = createApprover(root, { activationDelayMs: 0, anchor: () => (anchored++, { top: 100, left: 100, bottom: 140, right: 200 }) });
+  const r = capRequest({ name: 'nudge', required: false, rate: { count: 2, per: 'P1D' }, scopes: [{ name: 'notify.self', description: 'Send you notifications', sensitivity: 'low' }] });
+  const first = approver.decide([r], { app, principal: alice, moment: 'call', meta: { name: 'Trip planner', description: '' } });
+  let dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.equal(dialog.getAttribute('data-placement'), 'anchor');
+  assert.ok(anchored > 0, 'the prompt asks where the person pressed');
+  assert.match(dialog.querySelector('h2')?.textContent ?? '', /Allow this for “Trip planner”\?/);
+  assert.match(dialog.textContent ?? '', /Send you notifications/);
+  assert.match(dialog.textContent ?? '', /At most 2 times a day|At most twice a day/);
+  (dialog.querySelector('[data-action="confirm"]') as HTMLButtonElement).click();
+  assert.deepEqual(await first, { nudge: {} });
+  const second = approver.decide([r], { app, principal: alice, moment: 'call' });
+  dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.equal((dialog.querySelector('[data-action="decline"]') as HTMLButtonElement).textContent, 'No thanks');
+  (dialog.querySelector('[data-action="decline"]') as HTMLButtonElement).click();
+  assert.deepEqual(await second, { nudge: false });
+  root.dispose();
+});
+
+test('the runtime loads an example through the sheet, with a part’s request and a shorter duration', async () => {
   const { definition, sample } = example('trip-planner');
   const reg = registry();
   const root = createHostRoot(d.container);
@@ -442,146 +348,185 @@ test('the runtime loads an example through the sheet: part requests and the pare
   const loading = host.load(definition, { principal: alice });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   const s = sheet(root);
-  const part = s.card('savings.readSavingsDeposits');
-  const text = part.textContent ?? '';
-  assert.match(text, /The included app savings, on its own behalf/);
-  assert.match(text, /Up to 8 times a day/);
-  assert.match(text, /Asked for 9 months/);
-  assert.match(text, /High sensitivity/);
-  assert.match(text, /Only when/);
-  choose(d.window, s.radio('savings.readSavingsDeposits', 'allow'));
-  select(d.window, part.querySelector('select') as HTMLSelectElement, 'P3M');
-  choose(d.window, s.radio('tripNotices', 'deny'));
+  assert.match(s.dialog.querySelector('h2')?.textContent ?? '', /Open “Trip planner”\?/i);
+  const part = s.row('savings.readSavingsDeposits');
+  assert.match(part.textContent ?? '', /Ends after 9 months/);
+  (part.querySelector('[data-action="details"]') as HTMLButtonElement).click();
+  assert.match(part.textContent ?? '', /asked by the included part/);
+  const three = Array.from(part.querySelectorAll<HTMLButtonElement>('.oad-segment')).find((b) => b.textContent === '3 months');
+  three?.click();
   s.button('confirm').click();
   const loaded = await loading;
   assert.equal(loaded.ok, true);
-  const grant = loaded.report.items.find((i) => i.name === 'savings.readSavingsDeposits');
-  assert.equal(grant?.status, 'degraded');
-  const issued = host.grants.list({ kind: 'capability' });
+  const issued = host.grants.list({ kind: 'capability' }).filter((g) => g.request === 'readSavingsDeposits');
   assert.equal(issued.length, 1);
   assert.ok(issued[0]?.expiresAt !== undefined);
   if (loaded.ok) await loaded.app.dispose();
   root.dispose();
 });
 
-test('declining a required request on the sheet makes the load fail', async () => {
+test('Not now keeps the app closed, allows nothing and asks again next time', async () => {
   const { definition, sample } = example('support-dashboard');
   const reg = registry();
   const root = createHostRoot(d.container);
   const host = new Host({ registry: reg, providers: standIns(linked(definition, reg), sample), approver: createApprover(root, { activationDelayMs: 0 }) });
-  const loading = host.load(definition, { principal: alice });
+  const loading = host.load(definition, { principal: alice, instance: 'desk' });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
-  sheet(root).button('close').click();
+  sheet(root).button('decline').click();
   const loaded = await loading;
   assert.equal(loaded.ok, false);
   assert.equal(host.grants.list({ kind: 'capability', valid: true }).length, 0);
+  const again = host.load(definition, { principal: alice, instance: 'desk' });
+  for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
+  assert.ok(root.layer.querySelector('dialog') !== null, 'nothing was remembered, so the sheet is shown again');
+  sheet(root).button('confirm').click();
+  const opened = await again;
+  assert.equal(opened.ok, true);
+  if (opened.ok) await opened.app.dispose();
   root.dispose();
 });
 
-test('the approving button ignores activation for a moment after the sheet appears', async () => {
-  const root = createHostRoot(d.container);
-  const approver = createApprover(root, { activationDelayMs: 60 });
-  let settled = false;
-  const pending = approver.decide([capRequest()], { app, principal: alice }).then((r) => {
-    settled = true;
-    return r;
-  });
-  const s = sheet(root);
-  s.button('confirm').click();
-  await ticks();
-  assert.equal(settled, false);
-  assert.match(s.status(), /just opened/);
-  await new Promise((r) => setTimeout(r, 80));
-  s.button('confirm').click();
-  assert.deepEqual(await pending, { readThings: {} });
-  root.dispose();
-});
-
-test('without describeApp the sheet shows the meta the runtime passes, as the app’s own words', async () => {
+test('without describeApp the sheet names the app from the meta the runtime passes, in quotation marks', async () => {
   const root = createHostRoot(d.container);
   const approver = createApprover(root, { activationDelayMs: 0 });
-  const pending = approver.decide([capRequest()], { app, principal: alice, meta: { name: 'Meta Name', description: 'Meta words <b>here</b>.' } });
-  const dialog = root.layer.querySelector('dialog') as HTMLElement;
-  const claims = Array.from(dialog.querySelectorAll('.oad-claim')).map((c) => c.textContent ?? '');
-  assert.ok(claims.some((c) => c.includes('Meta Name')));
-  assert.ok(claims.some((c) => c.includes('Meta words <b>here</b>.')));
-  assert.equal(dialog.querySelectorAll('b').length, 0);
-  assert.match(dialog.textContent ?? '', /No end date was asked for: it lasts until you remove it\./);
-  (dialog.querySelector('[data-action="allow-nothing"]') as HTMLButtonElement).click();
+  const pending = approver.decide([capRequest()], { app, principal: alice, meta: { name: 'Budget   tracker\nfor   everyone and everything you can imagine', description: 'x' } });
+  const heading = sheet(root).dialog.querySelector('h2')?.textContent ?? '';
+  assert.match(heading, /^Open “Budget tracker for everyone and…”\?$/);
+  sheet(root).button('decline').click();
   await pending;
   root.dispose();
 });
 
-test('a changed request shows a badge and a notice, and needs the person’s own choice whatever its sensitivity', async () => {
+test('only the literal true marks a request as changed since the person last allowed it', () => {
+  const changed = 'Changed since you last allowed it';
+  assert.ok(requestTags(capRequest({ replaces: true })).includes(changed));
+  for (const almost of ['true', 'yes', 1, {}, [true], new Boolean(true)]) {
+    assert.ok(!requestTags(capRequest({ replaces: almost as never })).includes(changed), `${String(almost)} is not true`);
+  }
+  assert.ok(!requestTags(capRequest({ replaces: false })).includes(changed));
+});
+
+test('a row’s title is its description up to the first colon or full stop, cut at a word, and the rest is a plain line', () => {
+  assert.deepEqual(shortTitle('See transactions on your connected accounts: amounts, dates and descriptions.'), { title: 'See transactions on your connected accounts', rest: 'Amounts, dates and descriptions.' });
+  assert.deepEqual(shortTitle('Send you notifications.'), { title: 'Send you notifications', rest: '' });
+  const long = 'Read data from the named web service, and show images and other content from it in this app';
+  const cut = shortTitle(long);
+  assert.ok(Array.from(cut.title).length <= 60, cut.title);
+  assert.match(cut.title, /^Read data from the named web service, and show images and…$/);
+  assert.equal(cut.rest, `${long}.`, 'a title cut for length leaves the whole description for the details');
+  const words = requestWords(capRequest({ target: { capability: 'helpDesk', contract: 'org.openappdefinition.core:records', scopes: [{ name: 'records.read', description: 'Read records in the collection.', sensitivity: 'low' }] } as never }));
+  assert.deepEqual(words, { title: 'Read records in the collection', lines: [], about: 'Help desk' });
+  assert.deepEqual(requestWords(codeRequest()), { title: 'Run its own code', lines: ['In a sandbox, with no network and no access to your files.'], about: 'Score word' });
+});
+
+test('a row names what it is about as the definition calls it, marked as the app’s word', async () => {
   const { root, approver } = setup();
-  const requests = [
-    capRequest({ name: 'notes', scopes: [{ name: 'records.read', sensitivity: 'low' }], changed: true } as never),
-    capRequest({ name: 'plain', scopes: [{ name: 'notify.self', sensitivity: 'low' }] }),
-  ];
-  let settled = false;
-  const pending = approver.decide(requests, { app, principal: alice }).then((r) => {
-    settled = true;
-    return r;
-  });
-  const s = sheet(root);
-  const card = s.card('notes');
-  assert.match(card.textContent ?? '', /Changed since you allowed it/);
-  assert.match(card.querySelector('[data-changed]')?.textContent ?? '', /You allowed an earlier form of this request\. The app now asks for something different, so your earlier answer no longer applies\./);
-  assert.equal(s.card('plain').querySelector('[data-changed]'), null);
-  assert.doesNotMatch(s.card('plain').textContent ?? '', /Changed since/);
-  assert.equal(s.radio('notes', 'allow').checked, false);
-  assert.equal(s.radio('notes', 'deny').checked, false);
-  assert.equal(s.radio('plain', 'allow').checked, true);
-  assert.match(s.dialog.textContent ?? '', /1 needs your own choice because it has changed since you allowed it\./);
-  assert.match(card.textContent ?? '', /Your choice \(required\)/);
-  // Approving does not accept the sheet until the changed request has its own choice.
-  s.button('confirm').click();
-  await ticks();
-  assert.equal(settled, false);
-  assert.ok(card.hasAttribute('data-attention'));
-  assert.equal((root.shadow as ShadowRoot).activeElement, s.radio('notes', 'allow'));
-  choose(d.window, s.radio('notes', 'allow'));
-  s.button('confirm').click();
-  assert.deepEqual(await pending, { notes: {}, plain: {} });
+  const pending = approver.decide([capRequest({ target: { capability: 'tic"kets', contract: 'org.openappdefinition.core:records', scopes: [{ name: 'records.read', description: 'Read records in the collection.', sensitivity: 'low' }] } as never })], { app, principal: alice, moment: 'load' });
+  const about = sheet(root).row('readThings').querySelector('.oad-request-about') as HTMLElement;
+  const word = about.querySelector('[data-by="app"]') as HTMLElement;
+  assert.equal(word.textContent, '“Tickets”', 'cleaned, with its own quotation marks removed');
+  assert.equal(about.textContent, '“Tickets”, as the app calls it');
+  key(d.window, sheet(root).dialog, 'Escape');
+  await pending;
   root.dispose();
 });
 
-test('only the literal true marks a request as changed', async () => {
-  for (const value of ['true', 1, {}, false, null]) {
+test('several requests are compact rows that each open to the same content, between a heading and buttons that stay put', async () => {
+  const { root, approver } = setup();
+  const background = capRequest({ name: 'unattended', target: { capability: 'scheduler', contract: 'org.openappdefinition.core:scheduler', scopes: [{ name: 'scheduler.background', description: 'Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities.', sensitivity: 'medium' }] } as never, traits: { background: true, egress: false } });
+  const people = capRequest({ name: 'people', where: 'input.text == null', rate: { count: 500, per: 'P1D' } });
+  const pending = approver.decide([people, background, capRequest({ name: 'third' })], { app, principal: alice, moment: 'load' });
+  const s = sheet(root);
+  const scroll = s.dialog.querySelector('.oad-sheet-scroll') as HTMLElement;
+  const actions = s.dialog.querySelector('.oad-sheet-actions') as HTMLElement;
+  assert.equal(scroll.querySelectorAll('section.oad-request').length, 3, 'the requests scroll in their own region');
+  assert.ok(actions.contains(s.button('confirm')) && actions.contains(s.button('decline')), 'the buttons are outside it');
+  assert.ok(!scroll.contains(s.dialog.querySelector('.oad-sheet-title')), 'so is the heading');
+  const row = s.row('unattended');
+  assert.equal(row.getAttribute('data-mode'), 'row');
+  assert.equal(row.querySelector('.oad-request-title')?.textContent, 'Let this app run while nobody has it open');
+  assert.deepEqual(Array.from(row.querySelectorAll('.oad-request-marks > *')).map((x) => x.textContent), ['Runs while the app is closed']);
+  const opener = row.querySelector('button.oad-request-open') as HTMLButtonElement;
+  const body = row.querySelector('.oad-request-details') as HTMLElement;
+  assert.equal(opener.getAttribute('aria-controls'), body.id);
+  assert.equal(body.hidden, true);
+  opener.click();
+  assert.equal(opener.getAttribute('aria-expanded'), 'true');
+  assert.equal(body.hidden, false);
+  assert.match(body.textContent ?? '', /Its repeating rules, deadlines/);
+  assert.ok(body.querySelector('.oad-claim[data-source="app"]') !== null, 'the reason, as the app’s words');
+  const limited = s.row('people');
+  assert.deepEqual(Array.from(limited.querySelectorAll('.oad-request-marks > *')).map((x) => x.textContent), ['With limits']);
+  assert.doesNotMatch(limited.querySelector('.oad-request-open')?.textContent ?? '', /Only when|500/, 'the condition and the limits are one step away');
+  assert.match(limited.querySelector('.oad-request-details')?.textContent ?? '', /Only when.*At most 500 times a day|At most 500 times a day.*Only when/s);
+  s.button('confirm').click();
+  assert.deepEqual(await pending, { people: {}, unattended: {}, third: {} });
+  root.dispose();
+});
+
+test('the footnote that extras are offered later appears only when nothing optional is on the sheet', async () => {
+  for (const optional of [false, true]) {
     const { root, approver } = setup();
-    const pending = approver.decide([capRequest({ name: 'x', scopes: [{ name: 'notify.self', sensitivity: 'low' }], changed: value } as never)], { app, principal: alice });
-    const s = sheet(root);
-    assert.equal(s.card('x').querySelector('[data-changed]'), null, String(value));
-    assert.doesNotMatch(s.dialog.textContent ?? '', /Changed since you allowed it|your own choice because/, String(value));
-    assert.equal(s.radio('x', 'allow').checked, true, String(value));
-    s.button('allow-nothing').click();
+    const pending = approver.decide([capRequest(), ...(optional ? [capRequest({ name: 'notify', required: false })] : [])], { app, principal: alice, moment: 'load' });
+    const note = sheet(root).dialog.querySelector('.oad-sheet-note');
+    assert.equal(note !== null, !optional, optional ? 'an optional switch is on the sheet' : 'nothing optional');
+    key(d.window, sheet(root).dialog, 'Escape');
     await pending;
     root.dispose();
   }
 });
 
-test('the summary gives a true reason for every mix of changed, sensitive and paid requests, in one sentence', async () => {
-  const high = (name: string, extra: Record<string, unknown> = {}) => capRequest({ name, scopes: [{ name: 'transactions.read', sensitivity: 'high' }], ...extra } as never);
-  const low = (name: string, extra: Record<string, unknown> = {}) => capRequest({ name, scopes: [{ name: 'notify.self', sensitivity: 'low' }], ...extra } as never);
-  const paid = (name: string) => capRequest({ name, scopes: [{ name: 'notify.self', sensitivity: 'low' }], provider: { id: 'p', pricing: { model: 'paid' } } } as never);
-  const cases: [ReturnType<typeof capRequest>[], string][] = [
-    [[high('a')], '1 needs your own choice because it is highly sensitive or may cost money.'],
-    [[high('a'), paid('b')], '2 need your own choice because they are highly sensitive or may cost money.'],
-    [[low('a', { changed: true })], '1 needs your own choice because it has changed since you allowed it.'],
-    [[low('a', { changed: true }), low('b', { changed: true })], '2 need your own choice because they have changed since you allowed them.'],
-    [[high('a', { changed: true })], '1 needs your own choice because it is highly sensitive or may cost money, and has changed since you allowed it.'],
-    [[high('a'), low('b', { changed: true })], '2 need your own choice because they are highly sensitive, may cost money or have changed since you allowed them.'],
-    [[paid('a'), low('b', { changed: true }), low('c')], '2 need your own choice because they are highly sensitive, may cost money or have changed since you allowed them.'],
-  ];
-  for (const [requests, sentence] of cases) {
-    const { root, approver } = setup();
-    const pending = approver.decide(requests, { app, principal: alice });
-    const s = sheet(root);
-    const summary = Array.from(s.dialog.querySelectorAll('p.oad-strong')).map((p) => p.textContent ?? '').find((t) => t.includes('your own choice')) ?? '';
-    assert.ok(summary.includes(sentence), `${sentence} in ${summary}`);
-    assert.equal(sentence.split('. ').length, 1, 'one sentence');
-    s.button('allow-nothing').click();
-    await pending;
-    root.dispose();
-  }
+test('the heading stays on one line and the whole of a long name is in the details', async () => {
+  const root = createHostRoot(d.container);
+  const approver = createApprover(root, { activationDelayMs: 0, describeApp: () => ({ name: 'Support Dashboard (premium charts) for the whole company' }) });
+  const pending = approver.decide([capRequest()], { app, principal: alice, moment: 'load' });
+  const s = sheet(root);
+  const heading = s.dialog.querySelector('.oad-sheet-title') as HTMLElement;
+  assert.equal(heading.getAttribute('title'), heading.textContent);
+  assert.match(s.row('readThings').querySelector('.oad-request-ids')?.textContent ?? '', /“Support Dashboard \(premium charts\) for the whole company”/);
+  key(d.window, s.dialog, 'Escape');
+  await pending;
+  root.dispose();
+});
+
+test('the activation delay watches the approving button: opening a request does not start it again, moving the button does', async () => {
+  let clock = 1000;
+  const { root, approver } = setup(() => clock);
+  const pending = approver.decide([capRequest(), capRequest({ name: 'other' })], { app, principal: alice, moment: 'load' });
+  const s = sheet(root);
+  const approve = s.button('confirm');
+  let dialogTop = 100;
+  let buttonTop = 600;
+  const rect = (top: number) => () => ({ top, left: 10, width: 300, height: 48, right: 310, bottom: top + 48, x: 10, y: top, toJSON() {} }) as DOMRect;
+  s.dialog.getBoundingClientRect = () => rect(dialogTop)();
+  approve.getBoundingClientRect = () => rect(buttonTop)();
+  approve.click(); // too early: refused, and the boxes are measured as they now stand
+  clock += 600;
+  // The person opens a request: the sheet grows above the buttons, which stay put.
+  (s.row('other').querySelector('.oad-request-open') as HTMLButtonElement).click();
+  dialogTop = 40;
+  let settled = false;
+  void pending.then(() => (settled = true));
+  approve.click();
+  await ticks();
+  assert.equal(settled, true, 'the press counts');
+  root.dispose();
+
+  const second = setup(() => clock);
+  const again = second.approver.decide([capRequest()], { app, principal: alice, moment: 'load' });
+  const t = sheet(second.root);
+  const button = t.button('confirm');
+  button.getBoundingClientRect = () => rect(buttonTop)();
+  button.click();
+  clock += 600;
+  buttonTop = 300;
+  let done = false;
+  void again.then(() => (done = true));
+  button.click();
+  await ticks();
+  assert.equal(done, false, 'a button that moved starts its delay again');
+  clock += 500;
+  button.click();
+  assert.deepEqual(await again, { readThings: {} });
+  second.root.dispose();
 });

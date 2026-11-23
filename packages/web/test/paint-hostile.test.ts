@@ -71,7 +71,7 @@ function hostileNode(name: string, i: number): ReturnType<typeof node> {
     events,
     handled: events,
     writable: { value: 'local' },
-    accessibility: { role: h(), label: h(), keyboard: [] },
+    accessibility: { role: h(), alternateRoles: [], label: h(), keyboard: [] },
     problems: [{ code: 'error', message: h() }],
     blocked: [{ prop: h(), path: h(), code: h() }],
     degraded: [h()],

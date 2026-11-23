@@ -22,10 +22,14 @@
  */
 import { applyTokens, familyValue, tokenProperty } from '../theme.ts';
 import { clean, elements, setAttr, uniqueId } from '../dom.ts';
-import type { HostRoot } from '../root.ts';
-import type { Json, ResolvedView, SessionResult, ViewNode, ViewSession } from '@openappdefinition/view';
+import { ACTIVATION_DELAY_MS } from '../root.ts';
+import type { Activation, HostRoot } from '../root.ts';
+import { idText } from '../approver.ts';
+import { endedWords } from '../words.ts';
+import type { Json, Question, ResolvedSurface, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
 import { coreRenderers } from '../controls/index.ts';
 import { iconElement } from '../controls/icons.ts';
+import { valuesBox } from '../confirm.ts';
 import { createFormats } from './format.ts';
 import { MAX_DEPTH, isNode, isPlain } from './tree.ts';
 import { installFonts } from './fonts.ts';
@@ -34,6 +38,33 @@ import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pace
 const TOKEN_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const MAX_MESSAGES = 3;
+/** The longest label of the control that asked that the approving button of a question in place repeats. */
+const MAX_ACT_LABEL = 32;
+
+/** A question asked in place, as drawn. */
+interface AskEntry {
+  element: HTMLElement;
+  cancel: HTMLButtonElement;
+  /** The key of the node that asked, where focus goes back when the question closes. */
+  key: string | undefined;
+  /** How long the approving button has been there to be seen, unmoved. */
+  shown: Activation;
+  /** Where it was attached at the last paint: a question attached somewhere else starts its delay again. */
+  parent: Element | null;
+  before: Element | null;
+}
+
+/** The approving button of a question in place: "Yes, " and the label of the control that asked, when that label is short and plain. */
+export function askActWords(label: unknown): string {
+  const text = typeof label === 'string' ? clean(label, 200).replace(/\s+/g, ' ').trim() : '';
+  if (text === '' || Array.from(text).length > MAX_ACT_LABEL || text.replace(/[.!?\u2026]+$/u, '').trim().toLowerCase() === 'cancel') return 'Yes';
+  return `Yes, ${/^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text}`;
+}
+
+/** The host's own words inside the app's region: the host's mark, which an app cannot draw, and a lead for assistive technology. */
+function hostWords(e: ReturnType<typeof elements>, text: string): Node[] {
+  return [iconElement(e, 'shield', undefined, true) ?? e.text(''), e.h('span', null, e.h('span', { class: 'oad-visually-hidden' }, 'From this computer: '), text)];
+}
 
 interface NodeView {
   key: string;
@@ -47,6 +78,71 @@ interface NodeView {
   pending: number;
   failed: boolean;
   disposed: boolean;
+  /** Drawn right after the node's element in its container: the node's error and a question asked at it. */
+  extras: HTMLElement[];
+  errorEl: HTMLElement | undefined;
+}
+
+/** One shown view of the navigation stack: the view itself, or a panel opened from the view beside it. */
+interface Column {
+  visit: number;
+  element: HTMLElement;
+  bar: HTMLElement;
+  title: HTMLElement;
+  level: 1 | 2;
+  back: HTMLButtonElement;
+  close: HTMLButtonElement;
+  asks: HTMLElement;
+  content: HTMLElement;
+  empty: HTMLElement;
+  /** The view's leading figures as last placed, drawn as its summary. */
+  summary: HTMLElement | null;
+}
+
+/**
+ * Where a view's leading figures go: in the band of the view's title when the
+ * title and every figure side by side fit the view's width (`band`), and
+ * otherwise directly under the title in one row with one column per figure
+ * while they fit, the rest in balanced rows, so four figures never wrap as
+ * three and one (`row`). Widths in CSS pixels; a width of 0 means the layout
+ * is not known and gives a row with one column per figure.
+ */
+export function summaryLayout(view: { width: number; title: number }, figures: readonly number[], gap = 32): { place: 'band' | 'row'; columns: number } {
+  const n = figures.length;
+  if (n === 0) return { place: 'row', columns: 1 };
+  if (!(view.width > 0)) return { place: 'row', columns: n };
+  const total = figures.reduce((a, b) => a + b, 0) + gap * (n - 1);
+  if (view.title > 0 && view.title + gap + total <= view.width) return { place: 'band', columns: n };
+  const widest = Math.max(...figures, 1);
+  const fit = Math.max(1, Math.min(n, Math.floor((view.width + gap) / (widest + gap))));
+  const rows = Math.ceil(n / fit);
+  return { place: 'row', columns: Math.ceil(n / rows) };
+}
+
+/** The core controls that hold a view's figures, and the figure itself. */
+const FIGURE_HOLDERS = new Set(['org.openappdefinition.core:grid', 'org.openappdefinition.core:stack']);
+const FIGURE = 'org.openappdefinition.core:stat';
+
+/** The visible drawn nodes directly inside `el`. */
+function shownChildren(el: Element): Element[] {
+  return Array.from(el.children).filter((c) => c.hasAttribute('data-oad-key') && !c.hasAttribute('hidden'));
+}
+
+/** A grid or row made only of figures (two or more). */
+function isFigureGroup(el: Element | undefined): el is HTMLElement {
+  if (el === undefined || !FIGURE_HOLDERS.has(el.getAttribute('data-oad-control') ?? '')) return false;
+  const kids = shownChildren(el);
+  return kids.length >= 2 && kids.every((k) => k.getAttribute('data-oad-control') === FIGURE);
+}
+
+/** A view's leading figures: its content when that is only figures, or the first thing in the stack it starts with. */
+export function leadingFigures(content: Element): HTMLElement | null {
+  const rootEl = shownChildren(content)[0];
+  if (rootEl === undefined) return null;
+  if (isFigureGroup(rootEl)) return rootEl;
+  if (rootEl.getAttribute('data-oad-control') !== 'org.openappdefinition.core:stack' || rootEl.getAttribute('data-direction') === 'horizontal') return null;
+  const first = shownChildren(rootEl)[0];
+  return isFigureGroup(first) ? first : null;
 }
 
 class PacerImpl implements Pacer {
@@ -166,22 +262,36 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   // The typefaces of the design, from the host's own origin when it says where the package's assets are served.
   if (options.assets !== undefined) installFonts(doc, options.assets);
 
-  // The surface: a bar with the way back and the title, messages, the view, and the overlay layer.
-  const titleEl = h('h1', { class: 'oad-surface-title', attrs: { tabindex: -1, dir: 'auto' } });
-  const backButton = h('button', { class: 'oad-btn oad-btn--quiet oad-surface-back', attrs: { type: 'button', hidden: true, 'data-action': 'back' } }, iconElement(e, 'back'), h('span', null, 'Back'));
-  const bar = h('div', { class: 'oad-surface-bar' }, backButton, titleEl);
+  const maxShown = options.maxShown === 1 ? 1 : 2;
+  const panelWidth = typeof options.panelWidth === 'number' && Number.isFinite(options.panelWidth) && options.panelWidth > 0 ? options.panelWidth : 900;
+  const askDelay = typeof options.activationDelayMs === 'number' && Number.isFinite(options.activationDelayMs) && options.activationDelayMs >= 0 ? options.activationDelayMs : ACTIVATION_DELAY_MS;
+
+  // The surface: messages, the shown views side by side (each with its title and its way back), a live region
+  // that announces node errors once, and the overlay layer for the app's own dialogs.
   const messages = h('div', { class: 'oad-surface-messages', attrs: { 'aria-live': 'assertive' } });
-  const content = h('div', { class: 'oad-surface-content' });
-  const empty = h('p', { class: 'oad-muted oad-surface-empty', attrs: { hidden: true } }, 'There is nothing to show here.');
+  const views = h('div', { class: 'oad-surface-views' });
+  const live = h('div', { class: 'oad-visually-hidden oad-surface-live', attrs: { role: 'status', 'aria-live': 'polite' } });
   const overlays = h('div', { class: 'oad-surface-overlays' });
-  const main = h('div', { class: 'oad-surface-main' }, bar, messages, content, empty);
-  const surface = h('div', { class: 'oad-surface', attrs: { 'data-oad-surface': true } }, main, overlays);
-  root.app.appendChild(surface);
+  const main = h('div', { class: 'oad-surface-main' }, messages, views);
+  const surface = h('div', { class: 'oad-surface', attrs: { 'data-oad-surface': true } }, main, live, overlays);
+  const into = options.container !== undefined && options.container !== null && root.app.contains(options.container) ? options.container : root.app;
+  into.appendChild(surface);
 
   let disposed = false;
-  let current: ResolvedView | undefined;
+  let ended = false;
+  let current: ResolvedSurface | undefined;
   let designText = '';
-  let lastView: string | null | undefined;
+  let lastTop: number | undefined;
+  const columns = new Map<number, Column>();
+  const openers = new Map<number, Element>();
+  // Questions asked at a node during this person's own event, drawn in place.
+  const askEls = new Map<string, AskEntry>();
+  let questionsAt = new Map<string, Question>();
+  const askOwner = new WeakMap<HTMLElement, NodeView>();
+  let placed = new Set<string>();
+  let inerted: Element[] = [];
+  const announced = new Set<string>();
+  let shownAsked: number | undefined;
   const maps = new WeakMap<Element, Map<string, NodeView>>();
   const pacers = new Set<PacerImpl>();
   const reported = new Set<string>();
@@ -235,6 +345,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   };
 
   const track = (v: NodeView | undefined, run: () => Promise<SessionResult>, opts: RequestOptions | undefined): Promise<SessionResult> => {
+    // Nothing is sent once the session has ended.
+    if (ended) return Promise.resolve({ ok: false, error: { code: 'action.failed', message: 'This app is no longer available to you.' } });
     if (v !== undefined) {
       v.pending++;
       v.view.element.setAttribute('data-oad-pending', '');
@@ -264,7 +376,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const modalReturn = new Map<HTMLElement, Element | null>();
   const applyInert = (): void => {
     const top = modals[modals.length - 1];
-    setAttr(main, 'inert', top !== undefined);
+    // A session that ended stays inert from then on, whatever opens and closes afterwards.
+    setAttr(main, 'inert', top !== undefined || ended);
     for (const o of Array.from(overlays.children)) {
       const active = modals.includes(o as HTMLElement);
       setAttr(o, 'inert', active && o !== top);
@@ -337,6 +450,110 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       else if (node.replaced !== null) noteItems.push({ key, label, note: 'cannot be shown by this host.' });
       if (node.degraded.length > 0) noteItems.push({ key, label, note: `is shown with less detail: ${node.degraded.map((d) => clean(d, 200)).join('; ')}` });
     }
+    // What is drawn right after the node: the failure of its last handler, and a question asked at it.
+    const extras: HTMLElement[] = [];
+    const error = isPlain(node.error) && typeof node.error.message === 'string' ? node.error : null;
+    if (error !== null && !node.hidden) {
+      const by = error.by === 'app' ? 'app' : 'host';
+      const text = clean(error.message, 500);
+      let el = v.errorEl;
+      if (el === undefined || el.getAttribute('data-by') !== by) {
+        el?.remove();
+        el = h('div', { class: by === 'host' ? 'oad-node-error oad-hosted' : 'oad-node-error', attrs: { 'data-by': by } });
+        v.errorEl = el;
+      }
+      if (el.getAttribute('data-text') !== text) {
+        el.setAttribute('data-text', text);
+        if (by === 'app') el.replaceChildren(iconElement(e, 'warning') ?? '', h('span', { attrs: { dir: 'auto' } }, text));
+        else el.replaceChildren(...hostWords(e, text));
+      }
+      extras.push(el);
+      // Announced to assistive technology once per node and message.
+      const said = `${node.key}\u0000${text}`;
+      if (!announced.has(said)) {
+        announced.add(said);
+        afterPaint.push(() => {
+          live.textContent = '';
+          live.textContent = text;
+        });
+      }
+    } else if (v.errorEl !== undefined) {
+      v.errorEl.remove();
+      v.errorEl = undefined;
+    }
+    const q = questionsAt.get(node.key);
+    if (q !== undefined && !node.hidden) {
+      const ask = askElement(q, node);
+      askOwner.set(ask, v);
+      extras.push(ask);
+      placed.add(q.id);
+    }
+    v.extras = extras;
+  };
+
+  /**
+   * A question asked during this person's own event, drawn at the control that raised it. Up front: the
+   * message (or the action's description put as the question), "Yes" and "Cancel". "Details" opens, in place,
+   * the action with its part path, its description and the input whole; it answers nothing.
+   */
+  const askElement = (q: Question, target: ViewNode | undefined): HTMLElement => {
+    const known = askEls.get(q.id);
+    if (known !== undefined) return known.element;
+    const msgId = uniqueId('oad-ask');
+    const detailsId = uniqueId('oad-ask-details');
+    const message = q.message !== null && isPlain(q.message) && typeof q.message.text === 'string' ? q.message : null;
+    const description = clean(typeof q.description === 'string' ? q.description : '', 300).trim();
+    const act = askActWords(target?.accessibility?.label);
+    let entry: AskEntry;
+    const answer = (yes: boolean): void => {
+      if (yes && entry.shown.elapsed() < askDelay) return;
+      // An answer that arrives after the runtime stopped waiting is refused: the question has already gone, and that is no error.
+      void track(undefined, () => session.answer(q.id, yes), { report: (err) => err.code !== 'action.forbidden' });
+    };
+    // The act keeps the tone of the control that asked: a destructive control asks with a destructive button.
+    const destructive = target !== undefined && target.props['destructive'] === true;
+    const yes = h('button', { class: ['oad-btn', destructive ? 'oad-btn--danger' : 'oad-btn--primary'], attrs: { type: 'button', 'data-action': 'confirm' }, on: { click: () => answer(true) } }, act) as HTMLButtonElement;
+    const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'cancel' }, on: { click: () => answer(false) } }, 'Cancel') as HTMLButtonElement;
+    const text =
+      message !== null
+        ? message.by === 'app'
+          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, dir: 'auto', 'data-by': 'app' } }, clean(message.text, 500))
+          : h('p', { class: 'oad-ask-message oad-hosted', attrs: { id: msgId, 'data-by': 'host' } }, ...hostWords(e, clean(message.text, 500)))
+        : description !== ''
+          ? h('p', { class: 'oad-ask-message', attrs: { id: msgId, dir: 'auto', 'data-by': 'app' } }, `${description.replace(/[.?!]+$/, '')}?`)
+          : h('p', { class: 'oad-ask-message oad-hosted', attrs: { id: msgId, 'data-by': 'host' } }, ...hostWords(e, 'Run this action?'));
+    // The details, drawn only when the person opens them: the values are not repeated to them unasked.
+    const region = h('div', { class: 'oad-ask-details', attrs: { id: detailsId, hidden: true } });
+    const toggle = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-ask-toggle', attrs: { type: 'button', 'data-action': 'details', 'aria-expanded': 'false', 'aria-controls': detailsId } }, 'Details') as HTMLButtonElement;
+    toggle.addEventListener('click', () => {
+      const open = region.hidden;
+      if (open && region.firstChild === null) {
+        const part = Array.isArray(q.part) ? q.part.filter((p): p is string => typeof p === 'string') : [];
+        const name = [...part, typeof q.action === 'string' ? q.action : ''].filter((p) => p !== '').join('.');
+        const cut = Array.isArray((q as { cut?: unknown }).cut) ? ((q as { cut?: unknown }).cut as { pointer: string; length: number }[]) : undefined;
+        const hasInput = !(q.input === null || q.input === undefined || (isPlain(q.input) && Object.keys(q.input).length === 0));
+        region.append(
+          description === '' ? h('p', { class: 'oad-muted' }, 'The app does not say what this action does.') : h('div', { class: 'oad-ask-fact' }, h('span', { class: 'oad-ask-label' }, 'What it does, in the app’s words'), h('p', { class: 'oad-ask-app', attrs: { dir: 'auto', 'data-by': 'app' } }, description)),
+          h('p', { class: 'oad-ask-id' }, 'Action ', idText(e, name, 160)),
+          h('div', { class: 'oad-ask-input' }, h('span', { class: 'oad-ask-label' }, hasInput ? 'With these values' : 'With no values'), hasInput ? valuesBox(e, q.input, cut) : null),
+        );
+      }
+      region.hidden = !open;
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    const element = h('div', { class: 'oad-ask', attrs: { role: 'group', 'aria-labelledby': msgId, 'data-question': clean(q.id, 64) } }, text, h('div', { class: 'oad-ask-actions' }, yes, cancel, toggle), region);
+    element.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        event.preventDefault();
+        event.stopPropagation();
+        answer(false);
+      }
+    });
+    entry = { element, cancel, key: typeof q.key === 'string' ? q.key : undefined, shown: root.activation(() => yes), parent: null, before: null };
+    askEls.set(q.id, entry);
+    // Focus starts on the declining button, as in every confirmation.
+    afterPaint.push(() => cancel.focus({ preventScroll: false }));
+    return element;
   };
 
   const disposeView = (v: NodeView): void => {
@@ -357,6 +574,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       // Disposal is best effort.
     }
     v.view.element.remove();
+    // A question's element moves to the node drawn for its key next; it is removed only by the view that holds it now.
+    for (const x of v.extras) if (askOwner.get(x) === v) x.remove();
+    v.errorEl?.remove();
   };
 
   const contextFor = (v: NodeView): RenderContext => {
@@ -364,8 +584,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       e,
       document: doc,
       node: () => v.node,
-      can: (name) => !v.disposed && !v.node.hidden && !v.node.disabled && v.node.events.includes(name),
-      canWrite: (prop) => !v.disposed && !v.node.hidden && !v.node.disabled && Object.hasOwn(v.node.writable, prop),
+      can: (name) => !ended && !v.disposed && !v.node.hidden && !v.node.disabled && v.node.events.includes(name),
+      canWrite: (prop) => !ended && !v.disposed && !v.node.hidden && !v.node.disabled && Object.hasOwn(v.node.writable, prop),
       handles: (name) => v.node.handled.includes(name),
       event(name, payload, opts) {
         if (disposed || !ctx.can(name)) return Promise.resolve(undefined);
@@ -463,7 +683,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   };
 
   const createView = (node: ViewNode, parent: NodeView | undefined): NodeView => {
-    const v: NodeView = { key: node.key, kind: kindOf(node), node, view: undefined as unknown as ControlView, parent, depth: (parent?.depth ?? 0) + 1, containers: new Set(), pacers: new Set(), pending: 0, failed: false, disposed: false };
+    const v: NodeView = { key: node.key, kind: kindOf(node), node, view: undefined as unknown as ControlView, parent, depth: (parent?.depth ?? 0) + 1, containers: new Set(), pacers: new Set(), pending: 0, failed: false, disposed: false, extras: [], errorEl: undefined };
     const kind = v.kind;
     if (kind === '#placeholder') v.view = placeholderView(v, 'placeholder');
     else if (kind.startsWith('#missing:')) v.view = placeholderView(v, 'missing');
@@ -528,10 +748,10 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
 
   const malformed = (key: string, parent: NodeView | undefined): NodeView => {
     const node: ViewNode = {
-      key, pointer: '', part: [], id: null, control: null, replaced: null, degraded: [], accessibility: { role: 'note', label: null, keyboard: [] },
-      variant: null, props: {}, hidden: false, disabled: false, events: [], handled: [], writable: {}, problems: [], blocked: [], display: null, children: [], slots: {},
+      key, pointer: '', part: [], id: null, control: null, replaced: null, degraded: [], accessibility: { role: 'note', alternateRoles: [], label: null, keyboard: [] },
+      variant: null, props: {}, hidden: false, disabled: false, events: [], handled: [], writable: {}, problems: [], blocked: [], error: null, display: null, children: [], slots: {},
     };
-    const v: NodeView = { key, kind: '#malformed', node, view: undefined as unknown as ControlView, parent, depth: (parent?.depth ?? 0) + 1, containers: new Set(), pacers: new Set(), pending: 0, failed: true, disposed: false };
+    const v: NodeView = { key, kind: '#malformed', node, view: undefined as unknown as ControlView, parent, depth: (parent?.depth ?? 0) + 1, containers: new Set(), pacers: new Set(), pending: 0, failed: true, disposed: false, extras: [], errorEl: undefined };
     v.view = placeholderView(v, 'malformed');
     v.view.update(node);
     markCommon(v);
@@ -575,23 +795,194 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     maps.set(container, next);
     let cursor = container.firstChild;
     for (const v of order) {
-      const el = v.view.element;
-      if (el === cursor) cursor = cursor.nextSibling;
-      else container.insertBefore(el, cursor);
+      for (const el of [v.view.element, ...v.extras]) {
+        if (el === cursor) cursor = cursor.nextSibling;
+        else container.insertBefore(el, cursor);
+      }
     }
   }
 
-  const paint = (view: ResolvedView): void => {
+  /** A shown view's frame: its title (the page's `h1` for the first shown view, `h2` for a panel), its way back and its content. */
+  const makeColumn = (visit: number): Column => {
+    const titleId = uniqueId('oad-view-title');
+    const title = h('h1', { class: 'oad-surface-title', attrs: { tabindex: -1, dir: 'auto', id: titleId } });
+    const back = h('button', { class: 'oad-btn oad-btn--quiet oad-surface-back', attrs: { type: 'button', hidden: true, 'data-action': 'back' } }, iconElement(e, 'back'), h('span', null, 'Back')) as HTMLButtonElement;
+    const close = h('button', { class: 'oad-btn oad-btn--quiet oad-icon-btn oad-surface-close', attrs: { type: 'button', hidden: true, 'data-action': 'close', 'aria-label': 'Close this panel' } }, iconElement(e, 'close')) as HTMLButtonElement;
+    const goBack = (): void => {
+      if (disposed) return;
+      flushAll();
+      void track(undefined, () => session.back(), undefined);
+    };
+    back.addEventListener('click', goBack);
+    close.addEventListener('click', goBack);
+    const bar = h('div', { class: 'oad-surface-bar' }, back, title, close);
+    const asks = h('div', { class: 'oad-surface-asks' });
+    const content = h('div', { class: 'oad-surface-content' });
+    const empty = h('p', { class: 'oad-muted oad-surface-empty', attrs: { hidden: true } }, 'There is nothing to show here.');
+    const element = h('section', { class: 'oad-view', attrs: { 'data-visit': String(visit), 'aria-labelledby': titleId } }, bar, asks, content, empty);
+    return { visit, element, bar, title, level: 1, back, close, asks, content, empty, summary: null };
+  };
+
+  const disposeColumn = (col: Column): void => {
+    const m = maps.get(col.content);
+    if (m !== undefined) for (const v of m.values()) disposeView(v);
+    maps.delete(col.content);
+    col.element.remove();
+  };
+
+  /** Undoes what `inertAround` did. */
+  const clearInert = (): void => {
+    for (const el of inerted) el.removeAttribute('inert');
+    inerted = [];
+    applyInert();
+  };
+
+  /** Makes everything in the surface but `target` inert: while a question waits, the presenter refuses every other request of the view. */
+  const inertAround = (target: Element): void => {
+    let node: Element = target;
+    while (node !== surface) {
+      const parent = node.parentElement;
+      if (parent === null) return;
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === node || sibling === live || sibling.hasAttribute('inert')) continue;
+        sibling.setAttribute('inert', '');
+        inerted.push(sibling);
+      }
+      node = parent;
+    }
+  };
+
+  /**
+   * A view's leading figures are its summary: drawn in the band of its title
+   * where there is room, otherwise in one row directly under the title
+   * (`summaryLayout`). Measured after each paint and on resize.
+   */
+  const placeSummary = (col: Column): void => {
+    const el = leadingFigures(col.content);
+    if (col.summary !== null && col.summary !== el) {
+      col.summary.removeAttribute('data-oad-summary');
+      col.summary.style.removeProperty('--oad-summary-cols');
+    }
+    // A caption tucked under the title last time is measured afresh.
+    for (const t of Array.from(col.content.querySelectorAll('[data-oad-tucked]')) as HTMLElement[]) {
+      t.removeAttribute('data-oad-tucked');
+      t.style.removeProperty('--oad-tuck');
+    }
+    col.summary = el;
+    const view = col.element;
+    if (el === null || col.bar.hidden) {
+      if (el !== null) el.removeAttribute('data-oad-summary');
+      view.removeAttribute('data-summary');
+      return;
+    }
+    const figures = shownChildren(el) as HTMLElement[];
+    // Measured as a band: each figure at its own width, side by side.
+    el.setAttribute('data-oad-summary', 'band');
+    view.setAttribute('data-summary', 'band');
+    let width = 0;
+    let title = 0;
+    let widths: number[] = [];
+    let height = 0;
+    try {
+      width = view.getBoundingClientRect().width;
+      const range = doc.createRange();
+      range.selectNodeContents(col.title);
+      title = range.getBoundingClientRect().width + (col.back.hidden ? 0 : col.back.getBoundingClientRect().width + 8);
+      widths = figures.map((f) => f.getBoundingClientRect().width);
+      height = el.getBoundingClientRect().height;
+    } catch {
+      width = 0;
+    }
+    const layout = summaryLayout({ width, title }, widths);
+    el.setAttribute('data-oad-summary', layout.place);
+    view.setAttribute('data-summary', layout.place);
+    el.style.setProperty('--oad-summary-cols', String(layout.columns));
+    if (layout.place === 'band') {
+      view.style.setProperty('--oad-summary-h', `${Math.ceil(height)}px`);
+      view.style.setProperty('--oad-summary-w', `${Math.ceil(widths.reduce((a, b) => a + b, 0) + 32 * (widths.length - 1))}px`);
+      // A caption right after the figures (such as when the view was updated) sits under the title, beside them, as long as what follows stays clear of them.
+      const caption = el.nextElementSibling as HTMLElement | null;
+      if (caption !== null && caption.getAttribute('data-oad-control') === 'org.openappdefinition.core:text' && caption.getAttribute('data-style') === 'caption' && !caption.hidden) {
+        try {
+          const titleBottom = col.title.getBoundingClientRect().bottom;
+          const top = caption.getBoundingClientRect().top;
+          const after = caption.nextElementSibling;
+          const summaryBottom = el.getBoundingClientRect().bottom;
+          let tuck = titleBottom + 4 - top;
+          if (after !== null) tuck = Math.max(tuck, summaryBottom + 12 - after.getBoundingClientRect().top);
+          if (tuck < 0) {
+            caption.setAttribute('data-oad-tucked', '');
+            caption.style.setProperty('--oad-tuck', `${Math.floor(tuck)}px`);
+          }
+        } catch {
+          // Left where the tree put it.
+        }
+      }
+    }
+  };
+  /** Any other row of figures: one column per figure while they fit, the rest in balanced rows, never three and one. */
+  const placeFigureRows = (col: Column): void => {
+    for (const el of Array.from(col.content.querySelectorAll<HTMLElement>('[data-oad-control]'))) {
+      if (el === col.summary || !isFigureGroup(el)) {
+        if (el.hasAttribute('data-oad-figures')) {
+          el.removeAttribute('data-oad-figures');
+          el.style.removeProperty('--oad-summary-cols');
+        }
+        continue;
+      }
+      const n = shownChildren(el).length;
+      let width = 0;
+      try {
+        width = el.getBoundingClientRect().width;
+      } catch {
+        width = 0;
+      }
+      // Each figure has at least 9rem; the layout rule is the summary's, with every figure that wide.
+      const layout = summaryLayout({ width, title: 0 }, new Array<number>(n).fill(144), 24);
+      el.setAttribute('data-oad-figures', 'row');
+      el.style.setProperty('--oad-summary-cols', String(layout.columns));
+    }
+  };
+  const placeSummaries = (): void => {
     if (disposed) return;
-    if (!isPlain(view)) return;
-    current = view;
+    for (const col of columns.values()) {
+      try {
+        placeSummary(col);
+        placeFigureRows(col);
+      } catch {
+        // Placement is best effort: the figures stay where the tree put them.
+      }
+    }
+  };
+
+  /** Asks the session for as many views as the drawing has room for. */
+  const fitShown = (): void => {
+    if (disposed || ended) return;
+    let width = 0;
+    try {
+      width = surface.getBoundingClientRect().width;
+    } catch {
+      width = 0;
+    }
+    const want = maxShown >= 2 && width >= panelWidth ? 2 : 1;
+    const have = typeof current?.shown === 'number' ? current.shown : 1;
+    if (want === have || want === shownAsked) return;
+    shownAsked = want;
+    void track(undefined, () => session.setShown(want), { report: false });
+  };
+
+  const paint = (s: ResolvedSurface): void => {
+    if (disposed) return;
+    if (!isPlain(s)) return;
+    current = s;
     seen = new Set();
     noteItems = [];
+    placed = new Set();
     const active = deepActive(root);
     const selection = active !== null && 'selectionStart' in active ? { start: (active as HTMLInputElement).selectionStart, end: (active as HTMLInputElement).selectionEnd, dir: (active as HTMLInputElement).selectionDirection } : undefined;
 
     // Design tokens of the app's own design system, applied to the surface only.
-    const design = isPlain(view.design) ? view.design : undefined;
+    const design = isPlain(s.design) ? s.design : undefined;
     const text = JSON.stringify(design ?? null);
     if (text !== designText) {
       designText = text;
@@ -600,15 +991,103 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       surface.setAttribute('data-mode', mode === 'dark' ? 'dark' : mode === 'light' ? 'light' : 'other');
     }
 
-    const title = typeof view.title === 'string' ? clean(view.title, 200) : '';
-    if (titleEl.textContent !== title) titleEl.textContent = title;
-    setAttr(titleEl, 'hidden', title === '');
-    setAttr(backButton, 'hidden', view.canGoBack !== true);
-    setAttr(bar, 'hidden', title === '' && view.canGoBack !== true);
+    // A session that ended draws nothing more and sends nothing more.
+    if (s.ended === true && !ended) {
+      ended = true;
+      surface.setAttribute('data-ended', '');
+      applyInert();
+      for (const p of pacers) p.stop();
+      const end = isPlain(s.end) && typeof s.end.reason === 'string' ? s.end.reason : null;
+      if (options.onEnded !== undefined) {
+        try {
+          options.onEnded(end);
+        } catch {
+          // A failing callback changes nothing here.
+        }
+      } else {
+        // Nobody else says it: the painter says, in the host's words, that the app is no longer available and why.
+        messages.replaceChildren(h('div', { class: 'oad-notice oad-surface-message oad-surface-ended oad-hosted', attrs: { role: 'status', 'data-by': 'host' } }, ...hostWords(e, `This app is no longer available to you. ${endedWords(end)}`)));
+      }
+    }
 
-    const rootNode = view.root;
-    reconcile(content, rootNode === null || rootNode === undefined ? [] : [rootNode], undefined);
-    setAttr(empty, 'hidden', rootNode !== null && rootNode !== undefined);
+    // Questions of this person's own events, by the node that asked.
+    questionsAt = new Map();
+    const questions = Array.isArray(s.questions) ? s.questions.filter((q) => isPlain(q) && q.kind === 'event' && typeof q.id === 'string') : [];
+    for (const q of questions) if (typeof q.key === 'string' && !questionsAt.has(q.key)) questionsAt.set(q.key, q);
+    clearInert();
+
+    // The shown views, bottom first; the first is the page and the ones after it are panels opened from it.
+    const shown: ShownView[] = Array.isArray(s.views) ? s.views.filter((v) => isPlain(v) && typeof v.visit === 'number').slice(-3) : [];
+    const keep = new Set(shown.map((v) => v.visit));
+    const wasColumns = new Set(columns.keys());
+    for (const [visit, col] of columns) {
+      if (!keep.has(visit)) {
+        disposeColumn(col);
+        columns.delete(visit);
+      }
+    }
+    let cursor = views.firstChild;
+    shown.forEach((sv, i) => {
+      let col = columns.get(sv.visit);
+      if (col === undefined) {
+        col = makeColumn(sv.visit);
+        columns.set(sv.visit, col);
+      }
+      const level: 1 | 2 = i === 0 ? 1 : 2;
+      if (col.level !== level) {
+        const next = h(level === 1 ? 'h1' : 'h2', { class: 'oad-surface-title', attrs: { tabindex: -1, dir: 'auto', id: col.title.id } });
+        col.title.replaceWith(next);
+        col.title = next;
+        col.level = level;
+      }
+      col.element.setAttribute('data-position', String(sv.position));
+      setAttr(col.element, 'data-panel', i > 0);
+      const title = typeof sv.title === 'string' ? clean(sv.title, 200) : '';
+      if (col.title.textContent !== title) col.title.textContent = title;
+      setAttr(col.title, 'hidden', title === '');
+      const isTop = i === shown.length - 1;
+      // One view shown: its way back is a back button. A panel beside its parent: a close button, which goes back too.
+      const canBack = s.canGoBack === true;
+      setAttr(col.back, 'hidden', !(shown.length === 1 && canBack));
+      setAttr(col.close, 'hidden', !(i > 0 && isTop && canBack));
+      setAttr(col.bar, 'hidden', title === '' && col.back.hidden && col.close.hidden);
+      const rootNode = isPlain(sv.root) ? sv.root : null;
+      reconcile(col.content, rootNode === null ? [] : [rootNode], undefined);
+      setAttr(col.empty, 'hidden', rootNode !== null);
+      if (col.element === cursor) cursor = cursor.nextSibling;
+      else views.insertBefore(col.element, cursor);
+    });
+    surface.setAttribute('data-shown', String(shown.length));
+
+    // Questions whose node is not drawn are asked at the top of the top view.
+    const top = shown.length > 0 ? columns.get((shown[shown.length - 1] as ShownView).visit) : undefined;
+    const unplaced = questions.filter((q) => !placed.has(q.id));
+    if (top !== undefined) {
+      const els = unplaced.map((q) => askElement(q, undefined));
+      if (els.length !== top.asks.children.length || els.some((el, i) => top.asks.children[i] !== el)) top.asks.replaceChildren(...els);
+    }
+    for (const col of columns.values()) if (col !== top && col.asks.firstChild !== null) col.asks.replaceChildren();
+    const waiting = new Set(questions.map((q) => q.id));
+    for (const [id, entry] of askEls) {
+      if (!waiting.has(id)) {
+        // Answered, or withdrawn by the runtime: it closes, and focus that was in it goes back to the control that asked.
+        const hadFocus = active !== null && entry.element.contains(active);
+        entry.element.remove();
+        askEls.delete(id);
+        if (hadFocus) {
+          const asker = entry.key === undefined ? undefined : Array.from(surface.querySelectorAll<HTMLElement>('[data-oad-key]')).find((el) => el.getAttribute('data-oad-key') === entry.key);
+          const to = asker !== undefined && asker.isConnected && !asker.hidden ? asker : top?.title;
+          if (to !== undefined) afterPaint.push(() => to.focus({ preventScroll: false }));
+        }
+      } else if (entry.element.parentElement !== entry.parent || entry.element.previousElementSibling !== entry.before) {
+        // Attached at another place: the delay before its approving button works starts again.
+        if (entry.parent !== null) entry.shown.restart();
+        entry.parent = entry.element.parentElement;
+        entry.before = entry.element.previousElementSibling;
+      }
+    }
+    // While a question waits, nothing else in the view can be used: the presenter would refuse it.
+    for (const entry of askEls.values()) if (entry.element.isConnected) inertAround(entry.element);
 
     // Parts drawn in a simpler form are not described inside the app's view: they are handed to whoever mounted
     // the painter, so the host can say so in its own interface. The callback runs only when the list changes.
@@ -625,7 +1104,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       }
     }
 
-    // Focus survives moves; a new view moves focus to its title when focus was in the surface.
+    // Focus survives moves.
     if (active !== null && active.isConnected && surface.contains(active) && deepActive(root) !== active && typeof (active as HTMLElement).focus === 'function') {
       try {
         (active as HTMLElement).focus({ preventScroll: true });
@@ -634,12 +1113,20 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         // Not every field has a selection.
       }
     }
-    const viewName = typeof view.view === 'string' ? view.view : null;
-    if (lastView !== undefined && viewName !== lastView) {
-      const focusWasHere = active === null || !active.isConnected || surface.contains(active);
-      if (focusWasHere && title !== '') afterPaint.push(() => titleEl.focus({ preventScroll: false }));
+    // A view opened on top takes focus at its title, and the control that opened it gets focus back when it closes.
+    const topVisit = top?.visit;
+    if (lastTop !== undefined && topVisit !== lastTop && top !== undefined) {
+      const focusWasHere = active === null || !active.isConnected || surface.contains(active) || active === root.element || active.tagName === 'BODY';
+      const opened = !wasColumns.has(top.visit);
+      if (opened && active !== null && surface.contains(active)) openers.set(top.visit, active);
+      const opener = opened ? undefined : openers.get(lastTop);
+      if (focusWasHere) {
+        if (opener !== undefined && opener.isConnected && typeof (opener as HTMLElement).focus === 'function') afterPaint.push(() => (opener as HTMLElement).focus({ preventScroll: false }));
+        else if (top.title.textContent !== '') afterPaint.push(() => top.title.focus({ preventScroll: false }));
+      }
     }
-    lastView = viewName;
+    for (const visit of [...openers.keys()]) if (!columns.has(visit)) openers.delete(visit);
+    lastTop = topVisit;
     const jobs = afterPaint;
     afterPaint = [];
     for (const fn of jobs) {
@@ -649,12 +1136,14 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         // Focus moves are best effort.
       }
     }
+    placeSummaries();
+    fitShown();
   };
 
   let scheduled = false;
-  let latest: ResolvedView | undefined;
-  const schedule = (view: ResolvedView): void => {
-    latest = view;
+  let latest: ResolvedSurface | undefined;
+  const schedule = (s: ResolvedSurface): void => {
+    latest = s;
     if (scheduled) return;
     scheduled = true;
     queueMicrotask(() => {
@@ -663,11 +1152,19 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     });
   };
 
-  backButton.addEventListener('click', () => {
-    if (disposed) return;
-    flushAll();
-    void track(undefined, () => session.back(), undefined);
-  });
+  // The room decides how many views are shown side by side.
+  const win = doc.defaultView;
+  const onResize = (): void => {
+    fitShown();
+    placeSummaries();
+  };
+  win?.addEventListener('resize', onResize);
+  const Resize = (win as unknown as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void; disconnect(): void } } | null)?.ResizeObserver;
+  const resizer = Resize === undefined ? undefined : new Resize(() => onResize());
+  // Typefaces that arrive later change how wide the title and the figures are.
+  const fonts = (doc as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
+  void fonts?.ready?.then(() => placeSummaries(), () => undefined);
+  resizer?.observe(surface);
 
   // The host's mode decides the app's mode.
   let modeAsked: string | null | undefined;
@@ -682,7 +1179,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const observer = Observer === undefined ? undefined : new Observer(() => syncMode());
   observer?.observe(root.element, { attributes: true, attributeFilter: ['data-mode'] });
 
-  let initial: ResolvedView | undefined;
+  let initial: ResolvedSurface | undefined;
   try {
     initial = session.current();
   } catch {
@@ -693,12 +1190,22 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     const d = isPlain(initial.design) ? initial.design : undefined;
     modeAsked = typeof d?.mode === 'string' ? d.mode : null;
   }
+  // Listening starts before the mode is asked for, so a surface published at once is not missed.
+  const unsubscribe = session.subscribe((next) => schedule(next));
   syncMode();
-  const unsubscribe = session.subscribe((view) => schedule(view));
+  try {
+    const now = session.current();
+    if (now !== initial && now !== undefined) schedule(now);
+  } catch {
+    // The next change brings the surface.
+  }
 
   return {
     get simplified() {
       return simplified;
+    },
+    get ended() {
+      return ended;
     },
     dispose() {
       if (disposed) return;
@@ -711,9 +1218,10 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       observer?.disconnect();
       surface.removeEventListener('keydown', onKeyDown);
       surface.removeEventListener('focusin', onFocusIn);
-      const m = maps.get(content);
-      if (m !== undefined) for (const v of m.values()) disposeView(v);
-      maps.delete(content);
+      win?.removeEventListener('resize', onResize);
+      resizer?.disconnect();
+      for (const col of columns.values()) disposeColumn(col);
+      columns.clear();
       for (const p of pacers) p.stop();
       pacers.clear();
       modals.splice(0);

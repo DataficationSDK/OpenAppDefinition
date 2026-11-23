@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>OAD playground</title>
 <link rel="stylesheet" href="playground.css">
@@ -11,8 +11,8 @@
 </head>
 <body>
 <div class="pg">
-<header class="pg-bar" id="bar" aria-label="Host controls"></header>
 <main class="pg-stage" id="stage"></main>
+<details class="pg-dev" id="dev"><summary>Playground</summary><div class="pg-dev-body" id="dev-body"></div></details>
 </div>
 </body>
 </html>

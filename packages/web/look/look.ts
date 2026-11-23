@@ -4,9 +4,16 @@
  * `?mode=light` the colour mode (the system's otherwise), and
  * `?design=brand` a second design system, to see that an app's own design
  * still gets a coherent result.
+ *
+ * The `record` scene is drawn in the shell, and these show the frame's
+ * states nobody reaches on purpose: `?state=loading` (before the app is
+ * drawn), `offline` (the connection lost), `ended` with `&reason=<reason>`
+ * (the session ended), `closed` (an app that did not open), `turned-off`
+ * (something it needs is turned off); `?sections=many` gives it nine
+ * sections and `?name=long` a name of sixty characters.
  */
-import { DEFAULT_DESIGN, createHostRoot, mount, resolveTokens } from '../src/index.ts';
-import type { ControlRenderer, FileAccess, Tokens } from '../src/index.ts';
+import { DEFAULT_DESIGN, createHostRoot, createShell, mount, resolveTokens } from '../src/index.ts';
+import type { AppInfoSource, ControlRenderer, FileAccess, MountOptions, Tokens } from '../src/index.ts';
 import type { DesignTokens, ResolvedDesign } from '@openappdefinition/view';
 import brand from '../../view/test/fixtures/brand.oaddesign.json' with { type: 'json' };
 import { LookSession } from './session.ts';
@@ -48,8 +55,18 @@ if (scene === undefined) {
   document.body.dataset['ready'] = 'failed';
 } else {
   const mode = modeParam === 'dark' || modeParam === 'light' ? modeParam : 'auto';
-  const root = createHostRoot(stage, { design, mode, label: 'App' });
-  const session = new LookSession(scene, resolved, root.mode === 'light' ? null : root.mode);
+  // A scene with sections is drawn in the shell, as a person would see the app.
+  const inShell = sceneName === 'record';
+  const state = params.get('state');
+  const many = params.get('sections') === 'many';
+  const appName = params.get('name') === 'long' ? 'Northwind regional customer support desk and escalation queue' : 'Support desk';
+  const MANY = ['Tickets', 'Overview', 'Customers', 'Escalations', 'Reports', 'Knowledge base', 'Macros', 'Teams', 'Settings'];
+  const sceneOf = many ? (st: Parameters<typeof scene>[0]) => ({ ...scene(st), sections: MANY.map((label, i) => ({ view: label.toLowerCase().replace(/ /g, '-'), label, icon: ['chat', 'star', 'users', 'warning', 'file', 'help', 'copy', 'user', 'settings'][i] ?? null, current: i === 0 })) }) : scene;
+  // The frame knows the app's sections before the app is drawn, as a host knows them from the definition.
+  const frameSections = inShell ? new LookSession(sceneOf, resolved, null).current().sections : null;
+  const shell = inShell ? createShell(stage, { design, mode, app: { name: appName, icon: 'chat' }, ...(Array.isArray(frameSections) ? { sections: frameSections } : {}) }) : undefined;
+  const root = shell?.root ?? createHostRoot(stage, { design, mode, label: 'App' });
+  const session = new LookSession(sceneOf, resolved, root.mode === 'light' ? null : root.mode);
   // A renderer that always fails, to show how a control that cannot be drawn looks.
   const broken: ControlRenderer = () => {
     throw new Error('this renderer fails on purpose');
@@ -57,7 +74,28 @@ if (scene === undefined) {
   // Files a person chooses are only named here: nothing is read or kept.
   let fileCount = 0;
   const files: FileAccess = { url: () => undefined, add: async (chosen) => chosen.map((f) => ({ id: `look-file-${++fileCount}`, name: f.name, mediaType: f.type || 'application/octet-stream', size: f.size })) };
-  const mounted = mount(session, root, { files, renderers: { 'com.example.look:broken': broken }, onRenderError: () => {}, locale: 'en-US', timeZone: 'Europe/Lisbon', currency: 'USD', assets: './', onSimplified: (parts) => (document.body.dataset['simplified'] = String(parts.length)) });
-  (window as unknown as { __look: unknown }).__look = { session, mounted, root };
+  const paint: MountOptions = { files, renderers: { 'com.example.look:broken': broken }, onRenderError: () => {}, locale: 'en-US', timeZone: 'Europe/Lisbon', currency: 'USD', assets: './', onSimplified: (parts) => (document.body.dataset['simplified'] = String(parts.length)) };
+  // What App info shows for the hand-built scene: words written here, as a host would read them from the app.
+  const info: AppInfoSource = {
+    explanation: () => ({ id: 'com.example.look', version: '1.0.0', name: [{ type: 'text', text: 'Support desk' }], summary: [{ text: [{ type: 'text', text: 'Shows open support tickets and lets you search, assign and solve them.' }] }, { text: [{ type: 'text', text: 'Reads tickets from helpdesk.example.com once an hour while it is open.' }] }], sections: [] }),
+    permissions: () => [
+      { key: 'readTickets', name: 'readTickets', part: [], status: 'held', byUse: false, required: true, personal: false, answerable: true, allowedBy: { name: 'you', you: true }, allowedAt: '2026-11-20T09:00:00Z', request: { key: 'readTickets', name: 'readTickets', part: [], target: { capability: 'desk', contract: 'org.openappdefinition.core:http', scopes: [{ name: 'http.read', description: 'Read tickets from helpdesk.example.com', sensitivity: 'medium', consent: 'asked' }] }, reason: 'Shows the tickets.', required: true, askedOf: { id: 'pat', kind: 'person' }, personal: false, replaces: false, sensitivity: 'medium', traits: { background: false, egress: true }, code: false, rate: { count: 24, per: 'P1D' } } },
+      { key: 'saveChart', name: 'saveChart', part: [], status: 'held', byUse: true, required: false, personal: true, answerable: true },
+    ],
+    setPermission: async () => ({ ok: true }),
+    activity: () => [
+      { id: 'l1', at: '2026-11-20T09:42:00Z', app: null, kind: 'operation', data: { capability: 'helpdesk', operation: 'list', phase: 'result' }, outcome: 'ok' },
+      { id: 'l2', at: '2026-11-20T10:40:00Z', app: null, kind: 'action', principal: { id: 'pat', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
+    ],
+  };
+  if (shell !== undefined) {
+    if (state === 'closed') shell.showClosed(`“${appName}” did not open: a capability it needs is not available on this computer.`);
+    else if (state === 'turned-off') shell.showTurnedOff([{ key: 'readTickets', title: 'Read tickets from helpdesk.example.com' }], () => {});
+    else if (state !== 'loading') shell.connect(session, Object.assign(info, { you: 'pat' }), paint);
+    if (state === 'offline') shell.setConnection(false);
+    if (state === 'ended') shell.showEnded(params.get('reason'));
+  }
+  const mounted = shell === undefined ? mount(session, root, paint) : undefined;
+  (window as unknown as { __look: unknown }).__look = { session, mounted, root, shell };
   document.body.dataset['ready'] = 'yes';
 }

@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { BASE_CSS, DEFAULT_DESIGN, adoptBaseStyles, applyTokens, familyValue, resolveTokens, tokenDeclarations, tokenProperty } from '../src/index.ts';
+import { BASE_CSS, DEFAULT_DESIGN, adoptBaseStyles, applyTokens, contrastRatio, familyValue, readableMuted, resolveTokens, tokenDeclarations, tokenProperty } from '../src/index.ts';
 import { dom, readJson, repo } from './helpers.ts';
 
 const d = dom();
@@ -157,4 +157,16 @@ test('base styles are adopted once, with a style element where constructable she
   } finally {
     w.CSSStyleSheet = saved;
   }
+});
+
+test('muted text that a mode leaves unreadable is derived from the text colour', () => {
+  // A dark mode that names only text and surface keeps the light mode's muted grey, which reads at 2.47 to 1.
+  const muted = readableMuted('#f2f2f2', '#555555', '#1a1a1a');
+  assert.notEqual(muted, '#555555');
+  assert.ok(contrastRatio(muted as string, '#1a1a1a') >= 4.5, String(muted));
+  assert.ok(contrastRatio(muted as string, '#1a1a1a') < contrastRatio('#f2f2f2', '#1a1a1a'), 'still quieter than the text');
+  assert.equal(readableMuted('#16181d', '#5b6270', '#ffffff'), '#5b6270', 'a readable muted colour is kept');
+  const el = d.document.createElement('div');
+  applyTokens(el, { color: { surface: '#1a1a1a', text: '#f2f2f2', textMuted: '#555555' } });
+  assert.equal(el.style.getPropertyValue('--oad-color-text-muted'), muted);
 });

@@ -13,11 +13,14 @@ import type { Principal } from '@openappdefinition/grants';
 import { explain } from '@openappdefinition/inspect';
 import { Host } from '@openappdefinition/runtime';
 import type { ApprovalRequest, Approver, CapabilityProvider, CodeRunner } from '@openappdefinition/runtime';
+import type { InteractionRequest } from '@openappdefinition/providers';
 import {
   auditView,
   createApprover,
   createConfirm,
   createHostRoot,
+  createInteractionHost,
+  installFonts,
   createWorkerCodeRunner,
   elements,
   explanationView,
@@ -71,6 +74,24 @@ const helper: Principal = { id: 'agent-7', kind: 'agent', name: 'Expense helper'
 const PRICED: Record<string, { model: 'paid' | 'metered'; terms: string }> = {
   'org.openappdefinition.core:files': { model: 'metered', terms: 'https://files.example.com/pricing' },
 };
+
+/** A request as the runtime would put it to an approver, from the fields that matter for the sheet. */
+function req(r: { name: string; part: string[]; target: { capability: string; contract: string; scopes: { name: string; description: string; sensitivity: string }[] } | { code: string }; reason: string; required: boolean; where?: string; rate?: { count: number; per: string }; duration?: string; replaces?: boolean; provider?: { id: string; pricing?: unknown }; traits?: { background: boolean; egress: boolean }; config?: Record<string, unknown> }): ApprovalRequest {
+  const target = 'code' in r.target ? r.target : { ...r.target, scopes: r.target.scopes.map((x) => ({ ...x, consent: 'asked' as const })) };
+  const levels = 'code' in r.target ? ['high'] : r.target.scopes.map((x) => x.sensitivity);
+  const sensitivity = levels.includes('high') ? 'high' : levels.includes('medium') ? 'medium' : 'low';
+  return {
+    ...r,
+    key: requestKey(r),
+    target,
+    askedOf: { id: alice.id, kind: 'person', name: alice.name ?? alice.id },
+    personal: false,
+    replaces: r.replaces === true,
+    sensitivity,
+    traits: r.traits ?? { background: false, egress: false },
+    code: 'code' in r.target,
+  };
+}
 
 function registry(): MemoryRegistry {
   const reg = new MemoryRegistry();
@@ -173,8 +194,8 @@ function sheetSection(ex: Example): Section {
 
 const hostileSection: Section = {
   id: 'sheet-hostile',
-  title: 'Permission sheet: hostile text and narrowing',
-  note: 'Requests whose every text field holds markup or misleading words, one with several scopes and a paid provider.',
+  title: 'Permission sheet: hostile text',
+  note: 'Requests whose every text field holds markup or misleading words, one with several scopes, a paid provider, a place it sends data and work while the app is closed.',
   render(root) {
     placeholder(root, 'The app\u2019s own view appears here once it opens.');
     const approver = createApprover(root, {
@@ -182,7 +203,7 @@ const hostileSection: Section = {
     });
     void approver.decide(
       [
-        {
+        req({
           name: 'readEverything',
           part: [],
           target: {
@@ -200,16 +221,18 @@ const hostileSection: Section = {
           duration: 'P1Y',
           required: true,
           provider: { id: 'com.example.records-cloud', pricing: { model: 'paid', terms: 'javascript:alert(1)' } },
-        },
-        {
+          traits: { background: true, egress: true },
+          config: { origin: 'https://records.example.com' },
+        }),
+        req({
           name: 'helperCode',
           part: ['addon'],
           target: { code: 'helper"><svg onload=alert(1)>' },
           reason: 'Runs a small helper.',
           required: false,
-        },
+        }),
       ],
-      { app: { id: 'com.example.hostile', instance: 'demo' }, principal: alice },
+      { app: { id: 'com.example.hostile', instance: 'demo' }, principal: alice, moment: 'load' },
     );
   },
 };
@@ -217,13 +240,13 @@ const hostileSection: Section = {
 const changedSection: Section = {
   id: 'sheet-changed',
   title: 'Permission sheet: requests that changed',
-  note: 'Two requests whose earlier grants were withdrawn because what the app asks for changed: they need a fresh choice whatever their sensitivity.',
+  note: 'After an update: a request that changed since it was allowed, and an optional one offered as a switch that starts off.',
   render(root) {
     placeholder(root, 'The app\u2019s own view appears here once it opens.');
     const approver = createApprover(root);
     void approver.decide(
       [
-        {
+        req({
           name: 'readNotes',
           part: [],
           target: {
@@ -237,22 +260,62 @@ const changedSection: Section = {
           reason: 'Keeps your trip notes. It now also needs to change them.',
           duration: 'P1Y',
           required: true,
-          changed: true,
+          replaces: true,
           provider: { id: 'org.openappdefinition.providers.records' },
-        },
-        {
+        }),
+        req({
           name: 'remind',
           part: [],
           target: { capability: 'notify', contract: 'org.openappdefinition.core:notify', scopes: [{ name: 'notify.self', description: 'Send you notifications.', sensitivity: 'low' }] },
           reason: 'Reminds you before you leave.',
           required: false,
           provider: { id: 'org.openappdefinition.providers.notify' },
-        },
+        }),
       ],
-      { app: { id: 'com.example.trip-notes', instance: 'demo' }, principal: alice, meta: { name: 'Trip notes', description: 'Notes for a trip, with reminders.' } },
+      { app: { id: 'com.example.trip-notes', instance: 'demo' }, principal: alice, meta: { name: 'Trip notes', description: 'Notes for a trip, with reminders.' }, moment: 'update' },
     );
   },
 };
+
+const laterSection: Section = {
+  id: 'sheet-later',
+  title: 'A request asked later',
+  note: 'An optional request asked the first time the person\u2019s own act needs it: a small prompt next to what they pressed.',
+  render(root) {
+    placeholder(root, 'The app\u2019s own view appears here.');
+    const approver = createApprover(root);
+    void approver.decide(
+      [
+        req({
+          name: 'nudge',
+          part: [],
+          target: { capability: 'notify', contract: 'org.openappdefinition.core:notify', scopes: [{ name: 'notify.self', description: 'Send you notifications', sensitivity: 'low' }] },
+          reason: 'Tells you when your savings fall behind the plan.',
+          rate: { count: 2, per: 'P1D' },
+          required: false,
+          provider: { id: 'org.openappdefinition.providers.notify' },
+        }),
+      ],
+      { app: { id: 'com.example.trip-planner', instance: 'demo' }, principal: alice, meta: { name: 'Trip planner', description: '' }, moment: 'call' },
+    );
+  },
+};
+
+function interactionSection(id: string, title: string, note: string, interaction: InteractionRequest['interaction']): Section {
+  return {
+    id,
+    title,
+    note,
+    render(root) {
+      placeholder(root, 'The app\u2019s own view appears here.');
+      const host = createInteractionHost(root, { share: null, copy: null });
+      void host.ask({ interaction, app: { id: 'com.example.site-inspection', instance: 'demo', name: 'Site inspection' }, alias: 'photos', part: [], person: { id: alice.id, name: alice.name ?? alice.id }, agent: null, principal: alice, signal: undefined });
+    },
+  };
+}
+
+const pickSection = interactionSection('interaction-pick', 'Choosing a file', 'The person picks the file themselves, in the system chooser, after a press in the host\u2019s dialog.', { kind: 'pickFiles', accept: ['image'], multiple: true });
+const shareSection = interactionSection('interaction-share', 'Sharing without a share sheet', 'Where the browser has no share sheet, the host shows what would be shared and lets the person copy it.', { kind: 'share', title: 'Inspection of 12 Harbour Street', text: 'All checks passed. Two notes for the landlord.', url: 'https://inspections.example.com/r/4471' });
 
 const confirmSection: Section = {
   id: 'confirm',
@@ -261,8 +324,8 @@ const confirmSection: Section = {
   render(root) {
     placeholder(root, 'The app\u2019s own view appears here.');
     const action = (expenseAgent as unknown as Definition).actions?.['submitClaim'] as { description?: string } | undefined;
-    const confirm = createConfirm(root, { principal: helper, appName: (expenseAgent as unknown as Definition).meta.name });
-    void confirm({ action: 'submitClaim', description: action?.description ?? '', input: { purpose: 'Customer visits in March', expenses: ['exp-104', 'exp-105'], total: 412.6 } });
+    const confirm = createConfirm(root, { appName: (expenseAgent as unknown as Definition).meta.name });
+    void confirm({ principal: helper, agent: { id: helper.id, name: helper.name ?? helper.id }, message: { text: 'This files the claim with your manager.', by: 'app' }, action: 'submitClaim', description: action?.description ?? '', input: { purpose: 'Customer visits in March', expenses: ['exp-104', 'exp-105'], total: 412.6 } });
   },
 };
 
@@ -309,8 +372,8 @@ const auditSection: Section = {
     const loaded = await host.load(ex.definition, { principal: alice });
     if (loaded.ok) {
       await loaded.app.open('visual');
-      await loaded.app.invoke('setGoal', { amount: 1500 }, { principal: alice, surface: 'visual' });
-      await loaded.app.invoke('addCashDeposit', { amount: 40, note: 'Birthday money' }, { principal: alice, surface: 'visual' });
+      await loaded.app.invoke('setGoal', { amount: 1500 }, { surface: 'visual' });
+      await loaded.app.invoke('addCashDeposit', { amount: 40, note: 'Birthday money' }, { surface: 'visual' });
       await loaded.app.settled();
     }
     const records = host.audit.query({}).slice().reverse();
@@ -366,6 +429,9 @@ const SECTIONS: Section[] = [
   ...EXAMPLES.map(sheetSection),
   hostileSection,
   changedSection,
+  laterSection,
+  pickSection,
+  shareSection,
   confirmSection,
   explanationSection,
   reportSection,
@@ -374,6 +440,8 @@ const SECTIONS: Section[] = [
 ];
 
 async function main(): Promise<void> {
+  // The default design's typefaces, served beside the page.
+  installFonts(doc, './');
   const page = doc.getElementById('gallery') as HTMLElement;
   const chosen = only === null ? SECTIONS : SECTIONS.filter((s) => s.id === only);
   if (only !== null) doc.body.classList.add('gallery-single');

@@ -8,7 +8,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
-import type { ResolvedView, SessionResult, ViewSession } from '@openappdefinition/view';
+import type { ResolvedSurface, SessionResult, ViewSession } from '@openappdefinition/view';
 import { createHostRoot, mount } from '../src/index.ts';
 import { allNodes, disposeCodeRunner, loadExample, settle } from './paint-helpers.ts';
 import { exampleNames, example } from './helpers.ts';
@@ -29,10 +29,10 @@ class Recording implements ViewSession {
     this.results.push({ what, result });
     return result;
   }
-  current(): ResolvedView {
+  current(): ResolvedSurface {
     return this.inner.current();
   }
-  subscribe(l: (v: ResolvedView) => void): () => void {
+  subscribe(l: (v: ResolvedSurface) => void): () => void {
     return this.inner.subscribe(l);
   }
   event(key: string, name: string, payload?: unknown): Promise<SessionResult> {
@@ -47,9 +47,23 @@ class Recording implements ViewSession {
   setMode(mode: string | null): Promise<SessionResult> {
     return this.note(`mode ${mode}`, this.inner.setMode(mode));
   }
+  chooseSection(view: string): Promise<SessionResult> {
+    return this.note(`section ${view}`, this.inner.chooseSection(view));
+  }
+  answer(question: string, yes: boolean): Promise<SessionResult> {
+    return this.note(`answer ${question} ${yes}`, this.inner.answer(question, yes));
+  }
+  setShown(count: number): Promise<SessionResult> {
+    return this.note(`shown ${count}`, this.inner.setShown(count));
+  }
   dispose(): Promise<void> {
     return this.inner.dispose();
   }
+}
+
+/** The name of the view at the top of the navigation stack. */
+function topView(s: ResolvedSurface): string {
+  return s.views[s.views.length - 1]?.view ?? '';
 }
 
 /** Fills the inputs of a form with plausible values, the way a person would. */
@@ -113,25 +127,25 @@ for (const name of visual) {
     const checkDrawn = (where: string): void => {
       const tree = loaded.session.current();
       const keys = drawnKeys();
-      const missing = allNodes(tree.root).filter((n) => !keys.has(n.key)).map((n) => n.key);
+      const missing = tree.views.flatMap((v) => allNodes(v.root)).filter((n) => !keys.has(n.key)).map((n) => n.key);
       assert.deepEqual(missing, [], `${where}: nodes not drawn`);
       assert.equal(root.app.querySelectorAll('[data-oad-placeholder="failed"], [data-oad-placeholder="malformed"]').length, 0, `${where}: a node could not be drawn`);
     };
     try {
       await sync();
       checkDrawn('start');
-      const startView = loaded.session.current().view;
+      const startView = topView(loaded.session.current());
       const pressed = new Set<string>();
       for (let round = 0; round < 60; round++) {
         const candidates = Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((b) => !b.disabled && b.closest('[hidden], [inert]') === null);
         const next = candidates.find((b) => {
           const owner = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
-          return !pressed.has(`${loaded.session.current().view}|${owner}|${b.textContent}`);
+          return !pressed.has(`${topView(loaded.session.current())}|${owner}|${b.textContent}`);
         });
         if (next === undefined) break;
         const owner = next.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
-        pressed.add(`${loaded.session.current().view}|${owner}|${next.textContent}`);
-        const before = loaded.session.current().view;
+        pressed.add(`${topView(loaded.session.current())}|${owner}|${next.textContent}`);
+        const before = topView(loaded.session.current());
         const form = next.closest('.oad-c-form');
         if (form !== null && next.getAttribute('data-action') === 'submit') {
           fill(window, form);
@@ -140,15 +154,15 @@ for (const name of visual) {
         next.click();
         await sync();
         checkDrawn(`after pressing ${next.textContent} in ${before}`);
-        if (loaded.session.current().view !== before) {
+        if (topView(loaded.session.current()) !== before) {
           // Followed navigation: look at the new view, then go back.
           const back = root.app.querySelector<HTMLButtonElement>('.oad-surface-back');
           assert.ok(back !== null && !back.hidden, 'a way back is shown after navigation');
           for (const b of Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((x) => !x.disabled && x.closest('[hidden]') === null)) {
             const o = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
-            if (pressed.has(`${loaded.session.current().view}|${o}|${b.textContent}`)) continue;
-            pressed.add(`${loaded.session.current().view}|${o}|${b.textContent}`);
-            const here = loaded.session.current().view;
+            if (pressed.has(`${topView(loaded.session.current())}|${o}|${b.textContent}`)) continue;
+            pressed.add(`${topView(loaded.session.current())}|${o}|${b.textContent}`);
+            const here = topView(loaded.session.current());
             const f = b.closest('.oad-c-form');
             if (f !== null && b.getAttribute('data-action') === 'submit') {
               fill(window, f);
@@ -157,7 +171,7 @@ for (const name of visual) {
             b.click();
             await sync();
             checkDrawn(`after pressing ${b.textContent} in ${here}`);
-            if (loaded.session.current().view !== here) break;
+            if (topView(loaded.session.current()) !== here) break;
           }
           while (loaded.session.current().canGoBack) {
             root.app.querySelector<HTMLButtonElement>('.oad-surface-back')?.click();
@@ -167,7 +181,7 @@ for (const name of visual) {
       }
       if (process.env["OAD_WALK_LOG"] === "1") process.stdout.write(`${name}: pressed ${[...pressed].join(" ; ")}\n${recording.results.map((r) => `  ${r.what} -> ${r.result.ok ? "ok" : (r.result as { error: { code: string; message: string } }).error.code + " " + (r.result as { error: { message: string } }).error.message}`).join("\n")}\n`);
       assert.ok(pressed.size > 0, "some button was pressed");
-      assert.equal(loaded.session.current().view, startView);
+      assert.equal(topView(loaded.session.current()), startView);
       const malformed = recording.results.filter((r) => !r.result.ok && MALFORMED.some((m) => m.test((r.result as { error: { message: string } }).error.message)));
       assert.deepEqual(malformed.map((r) => `${r.what}: ${(r.result as { error: { message: string } }).error.message}`), []);
       assert.deepEqual(renderErrors, []);

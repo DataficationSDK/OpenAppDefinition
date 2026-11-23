@@ -183,8 +183,51 @@ const applied = new WeakMap<object, Set<string>>();
  * are removed, so switching modes leaves nothing stale. Invalid values are
  * skipped and reported.
  */
+/** Relative luminance of a `#rrggbb` colour (WCAG 2). */
+function luminance(hex: string): number {
+  const c = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
+  const f = (v: number): number => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * f(c[0] as number) + 0.7152 * f(c[1] as number) + 0.0722 * f(c[2] as number);
+}
+
+/** The contrast ratio of two `#rrggbb` colours. */
+export function contrastRatio(a: string, b: string): number {
+  const x = luminance(a);
+  const y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** `a` mixed with `b`, `share` of `a` (0 to 1), as `#rrggbb`. */
+function mix(a: string, b: string, share: number): string {
+  return `#${[1, 3, 5].map((i) => Math.round(Number.parseInt(a.slice(i, i + 2), 16) * share + Number.parseInt(b.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Muted text that stays readable: when a design's muted text reaches less
+ * than 4.5 to 1 on its surface while its text does (as when a mode names
+ * only text and surface and keeps the base mode's muted colour), the muted
+ * colour is derived from the text colour, mixed towards the surface only as
+ * far as it stays readable. Anything else is returned as it is.
+ */
+export function readableMuted(text: string | undefined, muted: string | undefined, surface: string | undefined): string | undefined {
+  if (text === undefined || surface === undefined || !HEX6.test(text) || !HEX6.test(surface)) return muted;
+  if (muted !== undefined && HEX6.test(muted) && contrastRatio(muted, surface) >= 4.5) return muted;
+  if (contrastRatio(text, surface) < 4.5) return muted;
+  for (let share = 0.6; share < 1; share += 0.05) {
+    const candidate = mix(text, surface, share);
+    if (contrastRatio(candidate, surface) >= 4.5) return candidate;
+  }
+  return text;
+}
+
 export function applyTokens(root: HTMLElement, tokens: unknown): TokenResult {
   const { declarations, problems } = tokenDeclarations(tokens);
+  const value = (name: string): string | undefined => declarations.find(([n]) => n === name)?.[1];
+  const muted = readableMuted(value('--oad-color-text'), value('--oad-color-text-muted'), value('--oad-color-surface'));
+  const at = declarations.findIndex(([n]) => n === '--oad-color-text-muted');
+  if (at >= 0 && muted !== undefined) declarations[at] = ['--oad-color-text-muted', muted];
   const previous = applied.get(root) ?? new Set<string>();
   const now = new Set<string>();
   for (const [name, value] of declarations) {

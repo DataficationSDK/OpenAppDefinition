@@ -95,22 +95,18 @@ export const workspace: Scene = (state) => {
   const table = tableNode(state, '/w/tickets', { label: 'Support tickets', columns: TICKET_COLUMNS, items, pageSize: 25, empty: 'No tickets match. Clear the search or the filters.' }, statusBadge);
   const root = stack(
     [
+      // The view's leading figures are its summary, drawn in the band of its title.
       stack(
         [
-          text('Updated a minute ago', 'caption'),
-          stack(
-            [
-              n('stat', { label: 'Open', value: 2847 }),
-              n('stat', { label: 'Urgent', value: 4, trend: { direction: 'up', sentiment: 'negative', label: '2 since yesterday' } }),
-              n('stat', { label: 'Unassigned', value: 21 }),
-              n('stat', { label: 'Oldest open', value: '21 days' }),
-            ],
-            { direction: 'horizontal', gap: 'large' },
-            '/w/stats',
-          ),
+          n('stat', { label: 'Open', value: 2847 }),
+          n('stat', { label: 'Urgent', value: 4, trend: { direction: 'up', sentiment: 'negative', label: '2 since yesterday' } }),
+          n('stat', { label: 'Unassigned', value: 21 }),
+          n('stat', { label: 'Oldest open', value: '21 days' }),
         ],
-        { gap: 'medium' },
+        { direction: 'horizontal', gap: 'large' },
+        '/w/stats',
       ),
+      text('Updated a minute ago', 'caption'),
       stack(
         [
           input(state, 'toggle', '/w/hot', { label: 'Urgent and high only' }, false),
@@ -127,6 +123,64 @@ export const workspace: Scene = (state) => {
     '/w',
   );
   return { title: 'Tickets', root, tables: [table.model] };
+};
+
+// Record: the workspace with a ticket opened beside it, a confirmation asked in place, a node's error, and the app's own sections.
+export const record: Scene = (state) => {
+  const base = workspace(state);
+  const selected = state.get<Json[]>('/w/tickets', 'selected', [ALL_TICKETS[5]?.['id'] ?? null]);
+  if (state.get<Json[] | null>('/w/tickets', 'selected', null) === null) state.set('/w/tickets', 'selected', selected);
+  const ticket = ALL_TICKETS.find((t) => JSON.stringify(t['id']) === JSON.stringify(selected[0]));
+  const asking = state.get<boolean>('/r/solve', 'asking', false);
+  const solved = state.get<boolean>('/r/solve', 'solved', false);
+  const failed = state.get<boolean>('/r/assign', 'failed', false);
+  const fact = (label: string, value: string): ViewNode => stack([text(label, 'caption'), text(value, 'emphasis')], { gap: 'none' });
+  const panel =
+    ticket === undefined
+      ? undefined
+      : {
+          title: String(ticket['subject']),
+          root: stack(
+            [
+              text('The refund was approved on the 3rd but nothing has arrived on my card yet. Can you check where it is?'),
+              n('grid', { columns: 2, gap: 'medium' }, { children: [fact('Requester', String(ticket['requester'])), fact('Assignee', 'Nobody yet'), fact('Priority', String(ticket['priority'])), fact('Status', solved ? 'Solved' : STATUS_WORDS[String(ticket['status'])] ?? 'Open')] }),
+              stack(
+                [
+                  button(solved ? 'Reopen' : 'Mark solved', { emphasis: solved ? 'medium' : 'high' }, '/r/solve'),
+                  button('Assign to me', { emphasis: 'medium' }, '/r/assign', failed ? { error: { code: 'action.refused', message: 'Only someone on the support team can take a ticket.', by: 'app' } } : {}),
+                ],
+                { direction: 'horizontal', gap: 'small' },
+              ),
+            ],
+            { gap: 'large' },
+            '/r',
+          ),
+          close: (st: SceneState) => st.set('/w/tickets', 'selected', []),
+        };
+  return {
+    ...base,
+    sections: [
+      { view: 'tickets', label: 'Tickets', icon: 'chat', current: true },
+      { view: 'overview', label: 'Overview', icon: 'star', current: false },
+    ],
+    actions: {
+      ...(base.actions ?? {}),
+      '/r/solve': (st) => (solved ? st.set('/r/solve', 'solved', false) : st.set('/r/solve', 'asking', true)),
+      '/r/assign': (st) => st.set('/r/assign', 'failed', true),
+    },
+    ...(panel === undefined ? {} : { panel }),
+    questions: asking
+      ? [
+          {
+            question: { id: 'solve', kind: 'event', key: '/r/solve', action: 'markSolved', part: [], description: 'Marks the ticket solved', message: { text: 'Mark this ticket solved? The requester is told by email.', by: 'app' }, input: {}, cut: [], agent: null } as never,
+            answer: (st: SceneState, yes: boolean) => {
+              st.set('/r/solve', 'asking', false);
+              if (yes) st.set('/r/solve', 'solved', true);
+            },
+          },
+        ]
+      : [],
+  };
 };
 
 // Cards: one large value per card, a progress bar, a short list and a button row.
@@ -434,8 +488,8 @@ export const controls: Scene = (state) => {
         n('image', { alt: 'The front of the house', source: null, size: 'medium' }),
       ], '/k/misc'),
       section('Shown in a simpler form', [
-        n('stack', {}, { key: '/k/fallback', control: null, replaced: { requested: 'com.example.maps:map', by: 'placeholder', note: 'not available' }, accessibility: { role: 'note', label: 'Map of the site', keyboard: [] } }),
-        n('placeholder', {}, { key: '/look/expected-failure', control: 'com.example.look:broken', accessibility: { role: 'note', label: 'Floor plan', keyboard: [] } }),
+        n('stack', {}, { key: '/k/fallback', control: null, replaced: { requested: 'com.example.maps:map', by: 'placeholder', note: 'not available' }, accessibility: { role: 'note', alternateRoles: [], label: 'Map of the site', keyboard: [] } }),
+        n('placeholder', {}, { key: '/look/expected-failure', control: 'com.example.look:broken', accessibility: { role: 'note', alternateRoles: [], label: 'Floor plan', keyboard: [] } }),
       ], '/k/simpler'),
     ],
     { gap: 'large' },
@@ -545,4 +599,4 @@ export const tables: Scene = (state) => {
   return { title: 'Tables', root, tables: models };
 };
 
-export const SCENES: Record<string, Scene> = { workspace, cards, form, nested, controls, charts, tables };
+export const SCENES: Record<string, Scene> = { workspace, record, cards, form, nested, controls, charts, tables };

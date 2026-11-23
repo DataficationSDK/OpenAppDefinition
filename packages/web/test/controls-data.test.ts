@@ -1,7 +1,7 @@
 /** Renderers of list, table, chart and canvas, against hand-built nodes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_CSS, hitTest, shapesOf } from '../src/index.ts';
+import { BASE_CSS, columnDigits, hitTest, shapesOf } from '../src/index.ts';
 import { fire, node, paint, press, settle, view } from './paint-helpers.ts';
 
 const itemNode = (id: string, text: string) => ({ id, nodes: [node('text', { value: text }, { key: `/l/item[${id}]` })] });
@@ -125,7 +125,7 @@ test('table: real table markup, sortable headings with aria-sort, formatted cell
 
 test('table: without a handler, a binding or several allowed, rows are not offered for picking', async () => {
   const v = tableView([{ id: '"a"', index: 0, name: 'A', amount: 1 }], {}, { handled: [] });
-  (v.root as { props: Record<string, unknown> }).props = { ...v.root!.props, selection: 'single' };
+  (v.views[0]!.root as { props: Record<string, unknown> }).props = { ...v.views[0]!.root!.props, selection: 'single' };
   const p = paint(v);
   assert.equal(p.el('/t').querySelectorAll('input[type="checkbox"]').length, 0);
   const table = p.el('/t').querySelector('table') as HTMLElement;
@@ -138,7 +138,7 @@ test('table: without a handler, a binding or several allowed, rows are not offer
 
 function singleView(selected: string | null) {
   const v = tableView([{ id: '"a"', index: 0, name: 'Flights', amount: 320, selected: selected === 'a' }, { id: '"b"', index: 1, name: 'Hotel', amount: 1200.5, selected: selected === 'b' }, { id: '"c"', index: 2, name: 'Taxi', amount: 40 }], { pageCount: 1, pageSize: null });
-  (v.root as { props: Record<string, unknown> }).props = { ...v.root!.props, selection: 'single' };
+  (v.views[0]!.root as { props: Record<string, unknown> }).props = { ...v.views[0]!.root!.props, selection: 'single' };
   return v;
 }
 
@@ -224,7 +224,7 @@ test('table: one compact paging line, and a table that is the main content scrol
   assert.equal((p.el('/t').querySelector('[data-action="previous-page"]') as HTMLElement).getAttribute('aria-label'), 'Previous page');
   assert.ok(p.el('/t').hasAttribute('data-main'));
   await p.close();
-  const inCard = paint(view(node('group', { title: 'Costs', emphasis: 'high' }, { key: '/g', children: [tableView([]).root!] })));
+  const inCard = paint(view(node('group', { title: 'Costs', emphasis: 'high' }, { key: '/g', children: [tableView([]).views[0]!.root!] })));
   assert.equal(inCard.el('/t').hasAttribute('data-main'), false, 'inside a card the table sits flush and the page scrolls');
   // An empty table says so inside the same box, under its header.
   const box = inCard.el('/t').querySelector('.oad-c-table-box') as HTMLElement;
@@ -368,4 +368,42 @@ test('canvas: without handlers it is an image that takes no keys or pointer', as
   await settle();
   assert.equal(p.session.requests.length, 0);
   await p.close();
+});
+
+test('numbers in one column share their decimals: money with cents anywhere keeps two, whole money stays whole', async () => {
+  assert.equal(columnDigits('currency', [320, 1200.5]), 2);
+  assert.equal(columnDigits('currency', [320, 1200]), 0);
+  assert.equal(columnDigits('number', [250, 24.05, 3.1]), 2, 'a column whose money fell back to plain numbers still lines up');
+  assert.equal(columnDigits('number', [1, 2, 3]), 0);
+  assert.equal(columnDigits('text', [1.5]), undefined);
+  const p = paint(tableView([{ id: '"a"', index: 0, name: 'Flights', amount: 320 }, { id: '"b"', index: 1, name: 'Hotel', amount: 1200 }]), { locale: 'en-US' });
+  const amounts = Array.from(p.el('/t').querySelectorAll('tbody td[data-cell="f:amount"]')).map((td) => td.textContent);
+  assert.deepEqual(amounts, ['$320', '$1,200']);
+  await p.close();
+});
+
+test('a control in a cell under a header shows no label of its own and keeps it for assistive technology', async () => {
+  const headed = [{ field: 'name', label: 'Task' }, { field: 'done', label: 'Done', format: 'custom' }, { field: 'remove', label: 'Remove', format: 'custom' }];
+  const p = paint(
+    view(node('table', { label: 'Checklist', columns: headed as never }, {
+      key: '/c',
+      display: { rows: [{ id: '"a"', index: 0, selected: false, cells: [{ field: 'name', value: 'Flights to Lisbon', slot: null }, { field: 'done', value: false, slot: 'a/done' }, { field: 'remove', value: null, slot: 'a/remove' }] }], count: 1, complete: true } as never,
+      slots: {
+        cell: [
+          { id: 'a/done', nodes: [node('toggle', { label: 'Flights to Lisbon booked', value: false }, { key: '/c/done' })] },
+          { id: 'a/remove', nodes: [node('button', { label: 'Remove Flights to Lisbon', icon: 'delete' }, { key: '/c/remove' })] },
+        ],
+      },
+    })),
+  );
+  const toggleLabel = p.el('/c/done').querySelector('.oad-c-switch-label') as HTMLElement;
+  assert.equal(toggleLabel.textContent, 'Flights to Lisbon booked', 'the name stays');
+  assert.ok(toggleLabel.classList.contains('oad-visually-hidden'), 'but is not shown in the cell');
+  const remove = p.el('/c/remove');
+  assert.equal(remove.textContent, 'Remove Flights to Lisbon');
+  assert.ok((remove.querySelector('span[dir]') as HTMLElement).classList.contains('oad-visually-hidden'), 'a button with an icon shows the icon alone');
+  await p.close();
+  const outside = paint(view(node('toggle', { label: 'Notify me', value: false }, { key: '/t' })));
+  assert.equal(outside.el('/t').querySelector('.oad-c-switch-label')?.classList.contains('oad-visually-hidden'), false, 'outside a table the label shows');
+  await outside.close();
 });

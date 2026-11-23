@@ -96,6 +96,37 @@ export function titleCase(name: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/**
+ * A scope's description as a title a person takes in at a glance: the text
+ * up to its first colon or full stop, cut at a word to about `max`
+ * characters if it is still longer (a fifth more is kept whole, so a title
+ * is not cut a word before its end). `rest` is what the title leaves out, as
+ * a sentence of its own (the whole text when the title had to be cut).
+ */
+export function shortTitle(text: unknown, max = 60): { title: string; rest: string } {
+  const one = clean(typeof text === 'string' ? text : '', 2000).replace(/\s+/g, ' ').trim();
+  const stop = /[:.](?=\s|$)/.exec(one);
+  let title = (stop === null ? one : one.slice(0, stop.index)).trim();
+  let rest = stop === null ? '' : one.slice(stop.index + 1).trim();
+  const chars = Array.from(title);
+  // About `max`: a title only a few words longer is kept whole rather than cut just before its end.
+  if (chars.length > max + Math.round(max / 5)) {
+    const cut = chars.slice(0, max - 1).join('');
+    const space = cut.lastIndexOf(' ');
+    title = `${(space >= max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;]+$/, '')}…`;
+    rest = one;
+  }
+  if (rest !== '') {
+    rest = rest.charAt(0).toUpperCase() + rest.slice(1);
+    if (!/[.!?…]$/.test(rest)) rest = `${rest}.`;
+  }
+  return { title, rest };
+}
+
+/** What a request to run the app's own code lets it do, and the plain line under it. */
+export const CODE_TITLE = 'Run its own code';
+export const CODE_LINE = 'In a sandbox, with no network and no access to your files.';
+
 /** `com.example.finance:accounts` split into catalog and contract name. */
 export function splitContract(contract: string): { catalog: string; name: string } {
   const i = contract.lastIndexOf(':');
@@ -109,4 +140,71 @@ export function timeWords(datetime: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/.exec(datetime);
   if (m === null) return clean(datetime, 64);
   return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}, ${m[4]}:${m[5]}:${m[6]} UTC`;
+}
+
+/** Every quotation mark, and every character that looks like one. */
+const QUOTE_LIKE = /["'`\u00ab\u00bb\u00b4\u02b9-\u02bc\u02c8\u02ca\u02cb\u02dd\u05f3\u05f4\u2018-\u201f\u2032-\u2037\u2039\u203a\u275b-\u2760\u276e\u276f\u2e42\u301d-\u301f\uff02\uff07\u{1f676}-\u{1f678}]/gu;
+/** A plain or typographic apostrophe between two letters, as in “Pat’s”. */
+const APOSTROPHE = /(?<=\p{L})['\u2019](?=\p{L})/gu;
+
+/**
+ * Text of an app, an agent or a person with every quotation mark, and
+ * every character that looks like one, removed, so that it cannot close
+ * the host's quotation around it and seem to go on in the host's words.
+ * An apostrophe inside a word stays (as the typographic one).
+ */
+export function unquoted(text: string): string {
+  return text.replace(APOSTROPHE, '\u0000').replace(QUOTE_LIKE, '').replace(/\u0000/g, '\u2019');
+}
+
+/** Text of an app, an agent or a person as a quotation inside the host's own words: cleaned, with its quotation marks removed. */
+export function quotedText(text: unknown, max = 2000): string {
+  return `\u201c${unquoted(clean(text, max))}\u201d`;
+}
+
+/**
+ * Why a session ended, in the host's words. The reasons are the
+ * presenter's (`surface.end.reason`, from the runtime): `disposed`,
+ * `access`, `dismissed`, `updated` and `stopped`; any other reason, or none,
+ * gets the general sentence.
+ */
+export function endedWords(reason: unknown): string {
+  switch (reason) {
+    case 'disposed':
+      return 'It was closed.';
+    case 'access':
+      return 'Your access to it ended.';
+    case 'dismissed':
+      return 'Its owner removed your access.';
+    case 'updated':
+      return 'Its owner updated it. Open it again to use the new version.';
+    case 'stopped':
+      return 'It stopped on this computer.';
+    default:
+      return 'You no longer have access to it, or it was closed.';
+  }
+}
+
+/**
+ * An app's name as a name inside the host's own sentence: cleaned, on one
+ * line, shortened to `max` characters, in quotation marks. It is never used
+ * as a button label or an instruction.
+ */
+export function quotedName(name: unknown, max = 40): string {
+  const one = unquoted(clean(typeof name === 'string' ? name : '', 400)).replace(/\s+/g, ' ').trim();
+  if (one === '') return 'this app';
+  const chars = Array.from(one);
+  if (chars.length <= max) return `“${one}”`;
+  // Shortened at a word where one ends close to the limit.
+  const cut = chars.slice(0, max - 1).join('');
+  const space = cut.lastIndexOf(' ');
+  return `“${(space >= max - 12 ? cut.slice(0, space) : cut).trimEnd()}…”`;
+}
+
+/** File sizes in plain words. */
+export function sizeWords(bytes: unknown): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

@@ -121,13 +121,15 @@ function writeExamples(): string[] {
   const out = join(dist, 'examples');
   mkdirSync(out, { recursive: true });
   const names: string[] = [];
-  for (const e of readdirSync(join(repo, 'examples'), { withFileTypes: true })) {
+  // The examples, and this package's own fixtures (such as the support desk with its sections).
+  const places = [join(repo, 'examples'), join(pkg, 'fixtures')].filter((d) => existsSync(d));
+  for (const base of places) for (const e of readdirSync(base, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
-    const file = join(repo, 'examples', e.name, `${e.name}.oad.json`);
+    const file = join(base, e.name, `${e.name}.oad.json`);
     if (!existsSync(file)) continue;
     const definition = readJson(file) as { surfaces?: { visual?: unknown } };
     if (definition.surfaces?.visual === undefined) continue;
-    const samplePath = join(repo, 'examples', e.name, 'sample-data.json');
+    const samplePath = join(base, e.name, 'sample-data.json');
     const sample = existsSync(samplePath) ? readJson(samplePath) : {};
     writeFileSync(join(out, `${e.name}.json`), JSON.stringify({ definition, documents: needs(definition, all), sample }));
     names.push(e.name);

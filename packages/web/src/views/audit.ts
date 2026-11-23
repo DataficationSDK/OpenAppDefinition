@@ -7,7 +7,7 @@ import type { AuditEntry, AuditRecord } from '@openappdefinition/grants';
 import { REDACTED } from '@openappdefinition/grants';
 import { clean, defaultDocument, elements, uniqueId } from '../dom.ts';
 import type { Elements } from '../dom.ts';
-import { principalWords, timeWords } from '../words.ts';
+import { principalWords, quotedText, timeWords } from '../words.ts';
 
 export interface AuditViewOptions {
   document?: Document;
@@ -77,7 +77,7 @@ function dataNode(e: Elements, value: unknown, depth: number): Node {
   const { h } = e;
   if (value === REDACTED) return h('span', { class: 'oad-redacted' }, 'Redacted');
   if (value === null) return e.text('none');
-  if (typeof value === 'string') return h('span', { attrs: { dir: 'auto' } }, `“${clean(value, 400)}”`);
+  if (typeof value === 'string') return h('span', { attrs: { dir: 'auto' } }, quotedText(value, 400));
   if (typeof value === 'number' || typeof value === 'boolean') return e.text(String(value));
   if (depth >= MAX_DEPTH) return h('span', { class: 'oad-muted' }, 'more nested values');
   if (Array.isArray(value)) {

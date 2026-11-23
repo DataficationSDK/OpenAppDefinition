@@ -7,7 +7,7 @@ import { clean, setAttr } from '../dom.ts';
 import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { field, fieldNum, fieldStr, isPlain, list, oneOf, records, slot } from '../paint/tree.ts';
-import { CORE, formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
+import { CORE, columnDigits, formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
 
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
@@ -78,6 +78,8 @@ interface Column {
   format: string;
   currency: string | undefined;
   sortable: boolean;
+  /** The decimals the column's numbers share (`columnDigits`). */
+  digits?: number;
 }
 
 interface Row {
@@ -167,6 +169,18 @@ export const table: ControlRenderer = (ctx) => {
   };
   prev.addEventListener('click', () => goTo(page - 1));
   next.addEventListener('click', () => goTo(page + 1));
+
+  // A grid that scrolls sideways shows a soft shadow at the side that has more.
+  const edges = (): void => {
+    const max = wrap.scrollWidth - wrap.clientWidth;
+    const at = Math.abs(wrap.scrollLeft);
+    setAttr(box, 'data-more-end', max > 2 && at < max - 2);
+    setAttr(box, 'data-more-start', max > 2 && at > 2);
+  };
+  wrap.addEventListener('scroll', edges, { passive: true });
+  const Observer = (ctx.document.defaultView as unknown as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
+  const observer = Observer === undefined ? undefined : new Observer(() => edges());
+  observer?.observe(wrap);
 
   const pick = (tr: HTMLElement): void => {
     const index = Number(tr.getAttribute('data-index'));
@@ -289,6 +303,11 @@ export const table: ControlRenderer = (ctx) => {
 
       const shown = rowsOf(node);
       const cells = new Map(slot(node, 'cell').map((i) => [i.id, i.nodes]));
+      // Numbers in one column share their decimals, so they line up and money in it reads alike.
+      for (const c of columns) {
+        const digits = columnDigits(c.format, shown.map((r) => r.cells.find((x) => x.field === c.field)?.value));
+        if (digits !== undefined) c.digits = digits;
+      }
       const byField = new Map(columns.map((c) => [c.field, c]));
       // One row takes focus at a time: the selected one, otherwise the first.
       const focusId = selectable && !multiple ? (shown.find((r) => r.selected) ?? shown[0])?.id : undefined;
@@ -382,15 +401,19 @@ export const table: ControlRenderer = (ctx) => {
       setText(pageText, pagerWords(ctx, page, pageSize, shown.length, total ?? (known && pageSize === undefined ? count : undefined)));
       prev.disabled = !canPage || page <= 1;
       next.disabled = !canPage || (known ? page >= (pageCount as number) : pageSize === undefined || shown.length < pageSize);
+      ctx.afterPaint(edges);
+    },
+    dispose() {
+      observer?.disconnect();
     },
   };
 
   /** A cell's value by its column's format. Everything is text: nothing from the value becomes markup. */
   function drawCell(td: HTMLElement, value: unknown, col: Column): void {
-    const sig = JSON.stringify([value ?? null, col.format, col.currency ?? null]);
+    const sig = JSON.stringify([value ?? null, col.format, col.currency ?? null, col.digits ?? null]);
     if (drawn.get(td) === sig) return;
     drawn.set(td, sig);
-    const t = formatCell(ctx, value, col.format, col.currency ?? ctx.currency);
+    const t = formatCell(ctx, value, col.format, col.currency ?? ctx.currency, col.digits);
     if (t === '') {
       td.replaceChildren(h('span', { class: 'oad-visually-hidden' }, 'none'));
       return;

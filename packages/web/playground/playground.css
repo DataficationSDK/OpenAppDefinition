@@ -1,29 +1,25 @@
-/* Styles of the playground page itself: the host bar. The app and the host's dialogs are styled inside the host root. */
-:root { color-scheme: light; --page: #eef0f3; --bar: #ffffff; --ink: #1b1f24; --muted: #59616b; --line: #d3d7dc; --accent: #2a5bd7; --on-accent: #ffffff; }
-:root[data-mode="dark"] { color-scheme: dark; --page: #0e1012; --bar: #17191c; --ink: #eceef1; --muted: #a9b0b9; --line: #3a3f46; --accent: #8ab0ff; --on-accent: #0b1a33; }
+/* Styles of the playground page itself: the stage and the developer controls under it. The app and the host's interface are styled inside each host root. */
+:root { color-scheme: light; --page: #f6f7f9; --panel: #ffffff; --ink: #16181d; --muted: #5b6270; --line: #d5dae1; --accent: #0f6e6e; --on-accent: #ffffff; }
+:root[data-mode="dark"] { color-scheme: dark; --page: #121417; --panel: #1b1e23; --ink: #eceef1; --muted: #a9b0b9; --line: #3a3f46; --accent: #5cc4bf; --on-accent: #062b2a; }
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+html, body { margin: 0; min-height: 100%; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
 .pg { display: flex; flex-direction: column; min-height: 100vh; }
-.pg-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.pg-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; white-space: nowrap; }
-.pg-brand::before { content: ""; width: 12px; height: 12px; border-radius: 3px; background: var(--accent); }
-.pg-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
-.pg-field > label { color: var(--muted); font-size: 14px; font-weight: 600; }
-.pg-bar select, .pg-bar button { font: inherit; color: var(--ink); min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); padding: 0 12px; }
-.pg-bar select { max-width: 100%; }
-.pg-bar button { cursor: pointer; font-weight: 600; }
-.pg-bar button:hover { border-color: var(--muted); }
-.pg-bar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.pg-bar :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pg-group { display: inline-flex; gap: 4px; }
-.pg-spacer { flex: 1 1 auto; }
-.pg-status { color: var(--muted); font-size: 14px; min-width: 0; }
-.pg-stage { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
-.pg-stage > .oad-host { flex: 1 1 auto; display: flex; flex-direction: column; }
-@media (max-width: 640px) {
-  .pg-bar { position: static; padding: 8px; gap: 8px; }
-  .pg-spacer { display: none; }
-  .pg-field { flex: 1 1 100%; }
-  .pg-field > select { flex: 1 1 0; width: 0; min-width: 0; }
-  .pg-group { flex-wrap: wrap; }
+.pg-stage { flex: 1 1 auto; display: flex; min-width: 0; }
+.pg-stage > .oad-host { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.pg-stage[data-people="2"] > .oad-host + .oad-host { border-inline-start: 4px solid var(--line); }
+/* The playground's own control sits in the page under the app, never over it. */
+.pg-dev { position: relative; flex: none; align-self: flex-end; margin: 8px 12px 12px; max-width: calc(100vw - 24px); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); font-size: 13px; }
+.pg-dev > summary { cursor: pointer; padding: 8px 14px; min-height: 36px; font-weight: 600; color: var(--muted); list-style: none; }
+.pg-dev > summary::-webkit-details-marker { display: none; }
+.pg-dev[open] > summary { border-bottom: 1px solid var(--line); }
+.pg-dev-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; width: 18rem; max-width: 100%; }
+.pg-dev label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-weight: 600; }
+.pg-dev select, .pg-dev button { font: inherit; color: var(--ink); min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); padding: 0 10px; }
+.pg-dev button { cursor: pointer; font-weight: 600; }
+.pg-dev button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pg-dev :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pg-status { color: var(--muted); margin: 0; }
+@media (max-width: 720px) {
+  .pg-stage[data-people="2"] { flex-direction: column; }
+  .pg-stage[data-people="2"] > .oad-host + .oad-host { border-inline-start: 0; border-top: 4px solid var(--line); }
 }

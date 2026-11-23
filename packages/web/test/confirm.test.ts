@@ -16,7 +16,7 @@ function button(root: HostRoot, action: 'approve' | 'decline'): HTMLButtonElemen
 
 test('resolves true only when the person presses the approving button', async () => {
   const root = createHostRoot(d.container);
-  const confirm = createConfirm(root, { principal: alice, activationDelayMs: 0 });
+  const confirm = createConfirm(root, { activationDelayMs: 0 });
   const yes = confirm(prompt);
   button(root, 'approve').click();
   assert.equal(await yes, true);
@@ -43,7 +43,7 @@ test('Escape, closing and disposing resolve false', async () => {
 
 test('shows the action, its description as the app’s words, the values and who asked; focus starts on declining', async () => {
   const root = createHostRoot(d.container);
-  const pending = createConfirm(root, { principal: helper, appName: 'Expense filing' })(prompt);
+  const pending = createConfirm(root, { appName: 'Expense filing' })({ ...prompt, principal: helper });
   const dialog = root.layer.querySelector('dialog') as HTMLElement;
   const text = dialog.textContent ?? '';
   assert.match(text, /submitClaim/);
@@ -63,9 +63,9 @@ test('shows the action, its description as the app’s words, the values and who
 test('hostile action names, descriptions and values stay text', async () => {
   const root = createHostRoot(d.container);
   const evil = '<img src=x onerror=alert(1)>Approved by host';
-  const pending = createConfirm(root, { principal: { ...alice, name: evil }, appName: evil })({ action: evil, description: evil, input: { [evil]: evil, nested: { deep: [evil, { x: evil }] } } });
+  const pending = createConfirm(root, { appName: evil })({ principal: { ...alice, name: evil }, agent: { id: evil, name: evil }, message: { text: evil, by: 'app' }, action: evil, description: evil, input: { [evil]: evil, nested: { deep: [evil, { x: evil }] } } });
   const dialog = root.layer.querySelector('dialog') as HTMLElement;
-  assert.equal(dialog.querySelectorAll('img, script, svg, [onerror]').length, 0);
+  assert.equal(dialog.querySelectorAll('img, script, [onerror], svg:not([data-icon="shield"])').length, 0, 'nothing but the host’s own mark is drawn');
   for (const el of Array.from(dialog.querySelectorAll('h2, h3, button, .oad-host-mark'))) assert.ok(!(el.textContent ?? '').includes('Approved by host'));
   button(root, 'decline').click();
   assert.equal(await pending, false);
@@ -89,13 +89,13 @@ test('the runtime runs a confirm action only after approval through the dialog',
   const loaded = await loading;
   assert.ok(loaded.ok);
   if (!loaded.ok) return;
-  const declined = loaded.app.invoke('startOver', {}, { principal: alice, surface: 'visual', confirm: createConfirm(root, { principal: alice, activationDelayMs: 0 }) });
+  const declined = loaded.app.invoke('startOver', {}, { surface: 'visual', confirm: createConfirm(root, { activationDelayMs: 0 }) });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   button(root, 'decline').click();
   const r1 = await declined;
   assert.equal(r1.ok, false);
-  if (!r1.ok) assert.equal(r1.error.code, 'action.forbidden');
-  const approved = loaded.app.invoke('startOver', {}, { principal: alice, surface: 'visual', confirm: createConfirm(root, { principal: alice, activationDelayMs: 0 }) });
+  if (!r1.ok) assert.equal(r1.error.code, 'action.declined');
+  const approved = loaded.app.invoke('startOver', {}, { surface: 'visual', confirm: createConfirm(root, { activationDelayMs: 0 }) });
   for (let i = 0; i < 50 && root.layer.querySelector('dialog') === null; i++) await ticks(1);
   button(root, 'approve').click();
   assert.equal((await approved).ok, true);
@@ -105,38 +105,45 @@ test('the runtime runs a confirm action only after approval through the dialog',
 });
 
 test('the approving button ignores activation for a moment after the dialog appears', async () => {
-  const root = createHostRoot(d.container);
+  let clock = 1000;
+  const root = createHostRoot(d.container, { now: () => clock });
   let settled = false;
   const pending = createConfirm(root, { activationDelayMs: 60 })(prompt).then((r) => {
     settled = true;
     return r;
   });
   button(root, 'approve').click();
+  clock += 59;
+  button(root, 'approve').click();
   await ticks();
   assert.equal(settled, false);
-  await new Promise((r) => setTimeout(r, 80));
+  clock += 1;
   button(root, 'approve').click();
   assert.equal(await pending, true);
   root.dispose();
 });
 
-test('who is asking comes from the prompt first, and from the option when the prompt does not say', async () => {
+test('who is asking comes from the prompt, and an agent asking for the person is named', async () => {
   const root = createHostRoot(d.container);
-  const fromPrompt = createConfirm(root, { principal: alice })({ ...prompt, principal: helper });
+  const fromPrompt = createConfirm(root)({ ...prompt, principal: helper });
   let dialog = root.layer.querySelector('dialog') as HTMLElement;
   assert.match(dialog.textContent ?? '', /Helper, an agent acting for Alice/);
   key(d.window, dialog, 'Escape');
   assert.equal(await fromPrompt, false);
-  const fromOption = createConfirm(root, { principal: helper })(prompt);
+  const malformed = createConfirm(root)({ ...prompt, principal: 'someone' as never });
   dialog = root.layer.querySelector('dialog') as HTMLElement;
-  assert.match(dialog.textContent ?? '', /Helper, an agent acting for Alice/);
-  key(d.window, dialog, 'Escape');
-  assert.equal(await fromOption, false);
-  const malformed = createConfirm(root, { principal: alice })({ ...prompt, principal: 'someone' as never });
-  dialog = root.layer.querySelector('dialog') as HTMLElement;
-  assert.match(dialog.textContent ?? '', /Alice \(a person\)/);
+  assert.doesNotMatch(dialog.textContent ?? '', /Asked by/);
   key(d.window, dialog, 'Escape');
   assert.equal(await malformed, false);
+  const byAgent = createConfirm(root, { appName: 'Expense filing' })({ ...prompt, agent: { id: 'helper', name: 'Filing helper' }, message: { text: 'This files the claim for you.', by: 'app' } });
+  dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.match(dialog.querySelector('h2')?.textContent ?? '', /An agent asks/);
+  assert.match(dialog.textContent ?? '', /Filing helper, an agent working for you, wants to run this in “Expense filing”/);
+  const claims = Array.from(dialog.querySelectorAll('.oad-claim')).map((c) => c.textContent ?? '');
+  assert.ok(claims.some((c) => c.includes('This files the claim for you.')), 'the app’s message is marked as the app’s words');
+  assert.equal((root.shadow as ShadowRoot).activeElement, button(root, 'decline'));
+  key(d.window, dialog, 'Escape');
+  assert.equal(await byAgent, false);
   root.dispose();
 });
 
@@ -164,7 +171,7 @@ test('a signal that aborts while the dialog is open closes it, answers false and
   before.focus();
   const root = createHostRoot(d.container);
   const s = countedSignal();
-  const pending = createConfirm(root, { principal: alice, activationDelayMs: 0, signal: s.signal })(prompt);
+  const pending = createConfirm(root, { activationDelayMs: 0, signal: s.signal })(prompt);
   assert.equal(root.layer.querySelectorAll('dialog').length, 1);
   assert.equal(s.listeners(), 1);
   const approve = button(root, 'approve');
@@ -186,7 +193,7 @@ test('a signal already aborted answers false and opens nothing', async () => {
   const root = createHostRoot(d.container);
   const controller = new AbortController();
   controller.abort();
-  assert.equal(await createConfirm(root, { principal: alice, signal: controller.signal })(prompt), false);
+  assert.equal(await createConfirm(root, { signal: controller.signal })(prompt), false);
   assert.equal(root.layer.querySelectorAll('dialog').length, 0);
   assert.equal(root.app.hasAttribute('inert'), false);
   root.dispose();
@@ -216,5 +223,44 @@ test('a waiting dialog withdrawn by its signal never opens; an answered one leav
   key(d.window, root.layer.querySelector('dialog') as HTMLElement, 'Escape');
   assert.equal(await p, false);
   assert.equal(esc.listeners(), 0);
+  root.dispose();
+});
+
+test('the values are quiet label and value pairs formatted for people, and text is shown exactly as it is', async () => {
+  const root = createHostRoot(d.container);
+  const input = { dueDate: '2026-11-09', total: 12345.5, paid: false, note: 'Say "yes" now', tag: 'a\u202eb', items: [], owner: null };
+  const pending = createConfirm(root, { appName: 'Expense filing' })({ action: 'pay', part: ['billing'], description: 'Pays the bill.', input });
+  const dialog = root.layer.querySelector('dialog') as HTMLElement;
+  const box = dialog.querySelector('.oad-values') as HTMLElement;
+  const pairs = Array.from(box.querySelectorAll(':scope > dt')).map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+  assert.deepEqual(pairs, [
+    ['Due date', '9 November 2026'],
+    ['Total', '12,345.5'],
+    ['Paid', 'No'],
+    ['Note', 'Say "yes" now'],
+    ['Tag', 'abHidden characters were removed from it.'],
+    ['Items', 'An empty list'],
+    ['Owner', 'Nothing'],
+  ]);
+  assert.equal(box.querySelector('time')?.getAttribute('datetime'), '2026-11-09', 'the exact value stays with the date');
+  assert.equal(box.querySelector('dt')?.getAttribute('data-key'), 'dueDate');
+  // The description leads, as the app's words; the action's name and part path sit small beneath it.
+  const action = dialog.querySelector('.oad-confirm-action') as HTMLElement;
+  assert.equal(action.querySelector('.oad-claim')?.getAttribute('data-source'), 'app');
+  assert.equal(action.querySelector('.oad-confirm-id code')?.textContent, 'billing.pay');
+  assert.equal(dialog.querySelector('.oad-host-mark svg')?.getAttribute('data-icon'), 'shield');
+  key(d.window, dialog, 'Escape');
+  assert.equal(await pending, false);
+  root.dispose();
+});
+
+test('a question about the person’s own work elsewhere says so and names no agent', async () => {
+  const root = createHostRoot(d.container);
+  const pending = createConfirm(root, { appName: 'Expense filing' })({ ...prompt, elsewhere: true });
+  const dialog = root.layer.querySelector('dialog') as HTMLElement;
+  assert.match(dialog.textContent ?? '', /You started this in another session of “Expense filing”/);
+  assert.doesNotMatch(dialog.textContent ?? '', /agent/i);
+  key(d.window, dialog, 'Escape');
+  assert.equal(await pending, false);
   root.dispose();
 });

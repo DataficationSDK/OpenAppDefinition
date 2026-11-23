@@ -127,7 +127,7 @@ test('toggle: a switch with its state in words; a refused change goes back to th
   assert.equal(p.el('/i').localName, 'label');
   assert.equal(p.el('/i').getAttribute('for'), box.id);
   assert.match(p.el('/i').textContent ?? '', /^Book flights/);
-  p.session.answer = () => ({ ok: false, error: { code: 'action.forbidden', message: 'No.' } });
+  p.session.reply = () => ({ ok: false, error: { code: 'action.forbidden', message: 'No.' } });
   box.checked = true;
   fire(p.window, box, 'change');
   await settle();
@@ -249,7 +249,7 @@ test('form: submit and cancel; Enter submits after the waiting text; an invalid 
   await settle();
   assert.deepEqual(p.session.requests.at(-1), { kind: 'event', key: '/f', name: 'cancel', payload: {} });
   // A refusal because the form is not valid is shown on the inputs, not as an error message.
-  p.session.answer = (c) => (c.name === 'submit' ? { ok: false, error: { code: 'action.invalidInput', message: 'some inputs in the form are not acceptable yet' } } : { ok: true });
+  p.session.reply = (c) => (c.name === 'submit' ? { ok: false, error: { code: 'action.invalidInput', message: 'some inputs in the form are not acceptable yet' } } : { ok: true });
   (el.querySelector('[data-action="submit"]') as HTMLButtonElement).click();
   await settle();
   p.session.push(form({ valid: false, attempted: true, invalid: ['/f/0'] }));

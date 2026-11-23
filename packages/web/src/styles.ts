@@ -17,8 +17,8 @@
  * dialog) draws the box; tables, lists, charts and drawings inside a card
  * drop their own.
  */
-export const BASE_CSS = `
-.oad-root, .oad-root .oad-surface {
+const RULES = `
+.oad-root, .oad-root .oad-shell, .oad-root .oad-surface {
   --oad-ui-surface: var(--oad-color-surface, #ffffff);
   --oad-ui-text: var(--oad-color-text, #16181d);
   --oad-ui-muted: var(--oad-color-text-muted, #5b6270);
@@ -66,8 +66,10 @@ export const BASE_CSS = `
   --oad-ui-label: calc(var(--oad-ui-small) - 1px);
   --oad-ui-strong: var(--oad-type-emphasis-weight, 600);
   --oad-ui-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* How far a field's box sits below the top of the field: its label's line and the gap under it. */
+  --oad-ui-label-offset: calc((var(--oad-ui-size) - 1px) * 1.35 + 6px);
 }
-.oad-root[data-mode="dark"], .oad-root .oad-surface[data-mode="dark"] {
+.oad-root[data-mode="dark"], .oad-root .oad-shell[data-mode="dark"], .oad-root .oad-surface[data-mode="dark"] {
   --oad-ui-hover: color-mix(in srgb, var(--oad-ui-text) 6%, var(--oad-ui-surface));
   --oad-ui-press: color-mix(in srgb, var(--oad-ui-text) 11%, var(--oad-ui-surface));
   --oad-ui-track: color-mix(in srgb, var(--oad-ui-text) 16%, var(--oad-ui-surface));
@@ -252,11 +254,85 @@ export const BASE_CSS = `
 .oad-root[data-dialogs="contained"] .oad-layer[data-active] { display: flex; align-items: center; justify-content: center; }
 .oad-root[data-dialogs="contained"] .oad-dialog { position: relative; inset: auto; width: min(42rem, 100%); max-height: 100%; }
 
-/* Permission sheet and confirmation */
-.oad-root .oad-requests { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--oad-ui-m); }
-.oad-root .oad-request { border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); padding: var(--oad-ui-m) 20px; background: var(--oad-ui-surface); display: flex; flex-direction: column; gap: var(--oad-ui-m); min-width: 0; }
-.oad-root .oad-request[data-attention] { border-color: var(--oad-ui-danger); box-shadow: 0 0 0 1px var(--oad-ui-danger); }
-.oad-root .oad-request-head { display: flex; flex-direction: column; gap: 6px; }
+/* Permission sheet: one short sheet answered by one act, and the small prompt for a request asked later. */
+.oad-root .oad-dialog.oad-sheet-dialog { width: min(32rem, calc(100vw - 2 * var(--oad-ui-s))); }
+/* Its foot stays where it is while the person opens a request: the sheet grows upwards and then scrolls inside. */
+.oad-root:not([data-dialogs="contained"]) .oad-dialog.oad-sheet-dialog { --oad-sheet-foot: max(8px, calc(50dvh - 330px)); margin: auto auto var(--oad-sheet-foot); max-height: calc(100dvh - var(--oad-sheet-foot) - 8px); }
+.oad-root .oad-sheet { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.oad-root .oad-sheet-top { flex: none; display: flex; flex-direction: column; gap: 14px; padding: 28px 32px 18px; }
+.oad-root .oad-sheet-scroll {
+  flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 32px 6px;
+  background:
+    linear-gradient(var(--oad-ui-surface) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--oad-ui-surface) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(16, 18, 22, 0.14), transparent) top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(16, 18, 22, 0.14), transparent) bottom / 100% 10px no-repeat scroll;
+}
+.oad-root .oad-sheet-actions { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 16px 32px 26px; }
+.oad-root .oad-host-mark--shield::before { display: none; }
+.oad-root .oad-host-mark--shield > svg { width: 16px; height: 16px; }
+.oad-root .oad-sheet-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.oad-root .oad-sheet-title { font-family: var(--oad-ui-display); font-weight: 600; font-size: 28px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oad-root .oad-sheet-lead { color: var(--oad-ui-secondary); }
+.oad-root .oad-sheet-rows { display: flex; flex-direction: column; gap: 10px; }
+.oad-root .oad-sheet-status:empty { display: none; }
+.oad-root .oad-sheet-status { color: var(--oad-ui-danger); font-weight: 500; }
+.oad-root .oad-btn--wide { width: 100%; min-height: 48px; font-size: 16px; }
+.oad-root .oad-sheet-note { color: var(--oad-ui-muted); font-size: 13px; line-height: 1.45; margin-top: 4px; }
+.oad-root .oad-request { border: 1px solid var(--oad-ui-border); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.oad-root .oad-request[data-mode="row"] { padding: 0; gap: 0; }
+.oad-root .oad-request-head { display: flex; align-items: flex-start; gap: 14px; }
+.oad-root .oad-request[data-mode="row"] > .oad-request-head { align-items: center; gap: 4px; padding-inline-end: 12px; }
+.oad-root .oad-request-open { flex: 1 1 auto; min-width: 0; min-height: 44px; display: flex; align-items: flex-start; gap: 14px; padding: 14px 8px 14px 16px; border: 0; border-radius: 15px; background: transparent; color: inherit; text-align: start; cursor: pointer; }
+.oad-root .oad-request-open:hover { background: var(--oad-ui-hover); }
+.oad-root .oad-request-open:focus-visible { outline-offset: -2px; }
+.oad-root .oad-request-chevron { flex: none; align-self: center; display: inline-flex; color: var(--oad-ui-muted); transition: transform var(--oad-ui-quick); }
+.oad-root .oad-request-chevron > svg { width: 20px; height: 20px; }
+.oad-root .oad-request-open[aria-expanded="true"] .oad-request-chevron { transform: rotate(180deg); }
+.oad-root .oad-request-icon { flex: none; display: inline-flex; color: var(--oad-ui-accent); padding-top: 1px; }
+.oad-root .oad-request-icon > svg { width: 22px; height: 22px; }
+.oad-root .oad-request-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.oad-root .oad-request-title { font-weight: 600; font-size: 16px; line-height: 1.35; color: var(--oad-ui-text); }
+.oad-root .oad-request-about { color: var(--oad-ui-muted); font-size: 13px; line-height: 1.4; }
+.oad-root .oad-app-word { font-style: italic; unicode-bidi: isolate; }
+.oad-root .oad-request-lines { color: var(--oad-ui-secondary); line-height: 1.45; }
+.oad-root .oad-request-text > .oad-request-lines { margin-top: 4px; }
+.oad-root .oad-request-lines--clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.oad-root .oad-request-note { color: var(--oad-ui-muted); font-size: 13px; }
+.oad-root .oad-request-marks { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--oad-ui-secondary); }
+.oad-root .oad-request-mark { display: inline-flex; align-items: center; gap: 6px; }
+.oad-root .oad-request-mark--look { color: color-mix(in srgb, var(--oad-ui-warning) 80%, var(--oad-ui-text)); font-weight: 500; }
+.oad-root .oad-request-mark--look::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--oad-ui-warning); }
+.oad-root .oad-request-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.oad-root .oad-request-chips > li { display: inline-flex; align-items: center; min-height: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; font-weight: 500; background: color-mix(in srgb, var(--oad-ui-text) 7%, var(--oad-ui-surface)); color: var(--oad-ui-secondary); }
+.oad-root .oad-request-chips > li.oad-request-tag { background: color-mix(in srgb, var(--oad-ui-warning) var(--oad-ui-tone-mix), var(--oad-ui-surface)); color: color-mix(in srgb, var(--oad-ui-warning) 75%, var(--oad-ui-text)); }
+.oad-root .oad-request-body, .oad-root .oad-request-details { display: flex; flex-direction: column; gap: 16px; padding-top: 16px; border-top: 1px solid var(--oad-ui-hairline); min-width: 0; }
+.oad-root .oad-request[data-mode="card"] > .oad-request-details { border-top: 0; padding-top: 0; }
+.oad-root .oad-request[data-mode="row"] > .oad-request-details { margin: 0 16px; padding: 14px 0 18px; }
+.oad-root .oad-request-fact { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.oad-root .oad-request-fact-label { color: var(--oad-ui-muted); font-size: 12px; }
+.oad-root .oad-request-fact-note { color: var(--oad-ui-secondary); font-size: 13px; }
+.oad-root .oad-request-fact .oad-id { padding: 0; background: transparent; color: var(--oad-ui-secondary); font-size: 12px; }
+.oad-root :is(.oad-request, .oad-info-summary) .oad-claim { padding: 0; border: 0; background: transparent; border-radius: 0; }
+.oad-root :is(.oad-request, .oad-info-summary) .oad-claim-label { font-size: 12px; font-weight: 400; margin-bottom: 4px; }
+.oad-root :is(.oad-request, .oad-info-summary) .oad-claim-text { color: var(--oad-ui-text); }
+.oad-root .oad-request-ids { color: var(--oad-ui-muted); font-size: 12px; }
+.oad-root .oad-request-locked { color: var(--oad-ui-danger); font-weight: 500; font-size: 14px; margin-top: 4px; }
+.oad-root .oad-request-foot { display: flex; margin: -10px 0 -12px -4px; }
+.oad-root .oad-link-btn { min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--oad-ui-on-tint); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.oad-root .oad-segmented { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
+.oad-root .oad-segment { flex: 1 1 auto; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--oad-ui-secondary); font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.oad-root .oad-segment[aria-pressed="true"] { background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08); }
+.oad-root .oad-request-switch { position: relative; flex: none; display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; }
+.oad-root .oad-switch-input { position: absolute; opacity: 0; width: 44px; height: 26px; margin: 0; cursor: pointer; }
+.oad-root .oad-switch-track { width: 44px; height: 26px; border-radius: 13px; background: var(--oad-ui-control); position: relative; transition: background var(--oad-ui-quick); }
+.oad-root .oad-switch-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 10px; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform var(--oad-ui-quick); }
+.oad-root .oad-switch-input:checked + .oad-switch-track { background: var(--oad-ui-accent); }
+.oad-root .oad-switch-input:checked + .oad-switch-track::after { transform: translateX(18px); }
+.oad-root .oad-switch-input:focus-visible + .oad-switch-track { outline: 2px solid var(--oad-ui-focus); outline-offset: 2px; }
+.oad-root .oad-prompt { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.oad-root .oad-prompt-title { font-family: var(--oad-ui-display); font-weight: 600; font-size: 18px; line-height: 1.25; }
+.oad-root .oad-prompt .oad-request { padding: 0; border: 0; }
 .oad-root .oad-facts { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: 6px var(--oad-ui-m); margin: 0; }
 .oad-root .oad-facts > dt { color: var(--oad-ui-muted); font-weight: 500; font-size: var(--oad-ui-small); padding-top: 2px; }
 .oad-root .oad-facts > dd { margin: 0; min-width: 0; }
@@ -267,9 +343,29 @@ export const BASE_CSS = `
 .oad-root .oad-choice-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 var(--oad-ui-m); border: 1px solid var(--oad-ui-control); border-radius: 999px; background: var(--oad-ui-surface); cursor: pointer; font-weight: var(--oad-ui-strong); }
 .oad-root .oad-choice-option:has(input:checked) { border-color: var(--oad-ui-accent); background: var(--oad-ui-tint); box-shadow: inset 0 0 0 1px var(--oad-ui-accent); }
 .oad-root .oad-choice-option:has(input:focus-visible) { outline: 2px solid var(--oad-ui-focus); outline-offset: 2px; }
-.oad-root .oad-values { display: grid; grid-template-columns: minmax(6rem, max-content) 1fr; gap: 4px var(--oad-ui-m); margin: 0; padding: var(--oad-ui-s) var(--oad-ui-m); border-radius: var(--oad-ui-r-m); background: var(--oad-ui-ground); }
-.oad-root .oad-values > dt { font-family: var(--oad-ui-mono); font-size: 0.875em; color: var(--oad-ui-muted); }
-.oad-root .oad-values > dd { margin: 0; white-space: pre-wrap; min-width: 0; }
+/* Values a person is asked about: quiet label and value pairs in one box, each value exactly as it is. */
+.oad-root .oad-values { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: 8px 20px; margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--oad-ui-ground); }
+.oad-root .oad-values > dt { color: var(--oad-ui-muted); font-size: 13px; line-height: 1.5; padding-top: 1px; }
+.oad-root .oad-values > dd { margin: 0; white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
+.oad-root .oad-values--nested { padding: 0; background: transparent; gap: 2px 12px; }
+.oad-root .oad-values--single { display: block; }
+.oad-root .oad-value-list { margin: 0; padding-inline-start: 1.25em; }
+.oad-root .oad-value-number { font-variant-numeric: tabular-nums; }
+.oad-root .oad-value-note { display: block; margin-top: 2px; color: var(--oad-ui-muted); font-size: 12px; white-space: normal; }
+/* The confirmation of the host: who asks and for whom, the action in the app's words, the values. */
+.oad-root .oad-dialog.oad-confirm-dialog { width: min(34rem, calc(100vw - 2 * var(--oad-ui-s))); }
+.oad-root .oad-confirm { display: flex; flex-direction: column; gap: 20px; padding: 28px 32px 8px; }
+.oad-root .oad-confirm-head { display: flex; flex-direction: column; gap: 6px; }
+.oad-root .oad-confirm-title { font-family: var(--oad-ui-display); font-weight: 600; font-size: 24px; line-height: 1.2; }
+.oad-root .oad-confirm-lead { color: var(--oad-ui-secondary); }
+.oad-root .oad-confirm-action { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--oad-ui-border); border-radius: 16px; }
+.oad-root :is(.oad-confirm, .oad-ask-details) .oad-claim { padding: 0; border: 0; background: transparent; border-radius: 0; }
+.oad-root :is(.oad-confirm, .oad-ask-details) .oad-claim-label { font-size: 12px; font-weight: 400; margin-bottom: 4px; }
+.oad-root .oad-confirm-action .oad-claim-text { font-size: 16px; line-height: 1.45; color: var(--oad-ui-text); }
+.oad-root .oad-confirm-id { color: var(--oad-ui-muted); font-size: 12px; }
+.oad-root :is(.oad-confirm-id, .oad-ask-id) .oad-id { padding: 0; background: transparent; color: var(--oad-ui-secondary); }
+.oad-root .oad-confirm-label { color: var(--oad-ui-muted); font-size: 12px; font-weight: 400; margin-bottom: 6px; }
+.oad-root .oad-confirm-dialog .oad-dialog-foot { border-top: 0; padding: 16px 32px 28px; }
 
 /* Explanation, report and audit */
 .oad-root .oad-view { display: flex; flex-direction: column; gap: var(--oad-ui-l); min-width: 0; }
@@ -343,7 +439,10 @@ export const BASE_CSS = `
 .oad-root .oad-c-stack[data-direction="horizontal"] > :is(.oad-field, .oad-c-choice, .oad-c-multichoice, .oad-c-form) { flex: 1 1 12rem; max-width: 30rem; }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-switch { align-self: auto; }
 .oad-root .oad-c-stack[data-direction="horizontal"][data-align="stretch"] { align-items: flex-start; }
-.oad-root .oad-c-stack[data-direction="horizontal"][data-align="stretch"]:has(> :is(.oad-field, .oad-c-choice, .oad-c-multichoice)) > :is(.oad-c-button, .oad-c-switch, .oad-c-link) { margin-top: calc((var(--oad-ui-size) - 1px) * 1.35 + 6px); }
+/* Fields side by side line up by their labels, whatever the row's alignment, with hints or without; a button, switch or link beside them lines up with their boxes. */
+.oad-root .oad-c-stack[data-direction="horizontal"]:has(> :is(.oad-field, .oad-c-choice, .oad-c-multichoice, .oad-c-form)) { align-items: flex-start; }
+.oad-root .oad-c-stack[data-direction="horizontal"]:has(> :is(.oad-field, .oad-c-choice, .oad-c-multichoice, .oad-c-form)) > :is(.oad-c-button, .oad-c-switch, .oad-c-link) { margin-top: var(--oad-ui-label-offset); }
+.oad-root .oad-c-stack[data-direction="horizontal"]:has(> :is(.oad-field, .oad-c-choice, .oad-c-multichoice, .oad-c-form)) > .oad-c-switch { min-height: 44px; }
 .oad-root .oad-c-stack[data-direction="horizontal"]:has(> .oad-c-stat + .oad-c-stat) { column-gap: calc(var(--oad-ui-l) + 12px); row-gap: var(--oad-ui-m); align-items: flex-start; }
 .oad-root .oad-c-grid {
   --oad-grid-gap: var(--oad-ui-m);
@@ -354,6 +453,9 @@ export const BASE_CSS = `
 .oad-root .oad-c-grid[data-gap="small"] { --oad-grid-gap: var(--oad-ui-s); }
 .oad-root .oad-c-grid[data-gap="large"] { --oad-grid-gap: var(--oad-ui-l); }
 .oad-root .oad-c-grid > * { min-width: 0; }
+/* Charts side by side have one height, so their cards line up. */
+.oad-root .oad-c-grid:has(> .oad-c-chart) { align-items: stretch; }
+.oad-root .oad-c-grid > .oad-c-chart > .oad-c-chart-plot { flex: 1 1 auto; }
 /* Groups: high emphasis is one card on the ground, medium a titled section set apart by space, low plain. A card is never drawn inside a card (see layout.ts). */
 .oad-root .oad-c-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .oad-root .oad-c-group-head { display: flex; flex-direction: column; gap: 2px; }
@@ -391,6 +493,9 @@ export const BASE_CSS = `
 .oad-root .oad-c-text[data-style="emphasis"] { font-weight: var(--oad-ui-strong); }
 /* A line and the caption under it read as one pair. */
 .oad-root .oad-c-stack[data-direction="vertical"] > .oad-c-text:not([data-style="caption"]) + .oad-c-text[data-style="caption"] { margin-top: calc(-0.5 * var(--oad-ui-s)); }
+/* A label and its value (a caption over one value) read as a pair: the label close to its own value, and pairs side by side where there is room. */
+.oad-root .oad-c-stack[data-direction="vertical"]:has(> .oad-c-text[data-style="caption"]:first-child + :last-child) { gap: 2px; }
+.oad-root .oad-c-grid:has(> .oad-c-stack > .oad-c-text[data-style="caption"]:first-child + :last-child) { grid-template-columns: repeat(auto-fit, minmax(max(9rem, calc((100% - (var(--oad-grid-columns, 2) - 1) * var(--oad-grid-gap)) / var(--oad-grid-columns, 2))), 1fr)); row-gap: 18px; }
 .oad-root .oad-c-heading { min-width: 0; }
 .oad-root .oad-c-heading > :is(h2, h3, h4) { text-wrap: balance; }
 .oad-root .oad-c-heading > .oad-h1 { font-size: var(--oad-type-heading1-size, 26px); }
@@ -410,6 +515,8 @@ export const BASE_CSS = `
 /* A stat is a figure over a small muted label, with no box of its own. Its size follows where it stands: a row of figures reads as one band, a card gives its figure more room. */
 .oad-root .oad-c-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .oad-root .oad-c-stat-value { order: 0; color: var(--oad-ui-text); overflow-wrap: normal; }
+/* A date never breaks across lines. */
+.oad-root :is(time, .oad-c-table-grid td[data-format="date"], .oad-c-table-grid td[data-format="datetime"]) { white-space: nowrap; }
 .oad-root .oad-c-stat-label { order: 1; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); font-weight: 400; line-height: 1.35; }
 .oad-root .oad-c-stat-trend { order: 2; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin-top: 2px; font-size: var(--oad-ui-label); color: var(--oad-ui-muted); font-weight: 500; }
 .oad-root .oad-c-stat-trend[data-sentiment="positive"] { color: var(--oad-ui-success); }
@@ -419,6 +526,12 @@ export const BASE_CSS = `
 .oad-root .oad-c-group[data-emphasis="high"] > .oad-c-group-body > .oad-c-stat .oad-c-stat-value { font-size: calc(var(--oad-type-figure-size, 32px) * 1.125); }
 .oad-root .oad-c-group[data-emphasis="high"] > .oad-c-group-body > .oad-c-stack > .oad-c-stat .oad-c-stat-value { font-size: calc(var(--oad-type-figure-size, 32px) * 1.25); }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-stat:last-child:not(:first-child) { text-align: end; align-items: flex-end; }
+/* A card that leads with one figure: the figure large, its label small and muted above it. */
+.oad-root .oad-c-group[data-emphasis="high"] > .oad-c-group-body > .oad-c-stat:first-child .oad-c-stat-value { font-size: calc(var(--oad-type-figure-size, 32px) * 1.25); line-height: 1.1; }
+.oad-root .oad-c-group[data-emphasis="high"] > .oad-c-group-body > .oad-c-stat:first-child .oad-c-stat-label { order: -1; margin-bottom: 2px; }
+/* Fields side by side in a filter row: labels on one line, inputs on one line, and a button level with the inputs. */
+.oad-root .oad-c-stack[data-direction="horizontal"]:has(> .oad-field) { align-items: flex-start; }
+.oad-root .oad-c-stack[data-direction="horizontal"]:has(> .oad-field > .oad-label) > .oad-c-button { margin-top: calc((var(--oad-ui-size) - 1px) * 1.35 + 6px); }
 .oad-root .oad-c-grid > .oad-c-stat:last-child:not(:first-child), .oad-root .oad-c-stack[data-direction="horizontal"]:has(> .oad-c-stat + .oad-c-stat) > .oad-c-stat:last-child { text-align: start; align-items: flex-start; }
 .oad-root .oad-c-progress { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .oad-root .oad-c-progress-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--oad-ui-s); }
@@ -488,7 +601,9 @@ export const BASE_CSS = `
 .oad-root .oad-c-form-body > .oad-c-group:not([data-emphasis="high"]) + * { margin-top: 4px; }
 .oad-root .oad-c-form-actions { display: flex; flex-wrap: wrap; gap: var(--oad-ui-s); align-items: center; }
 .oad-root .oad-c-form-summary { align-self: stretch; }
-.oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--oad-ui-s); }
+.oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form { flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: var(--oad-ui-s); }
+.oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-body { min-width: 6rem; }
+.oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-actions { margin-top: var(--oad-ui-label-offset); }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-body { flex: 1 1 12rem; }
 .oad-root .oad-c-button .oad-c-button-icon { display: inline-flex; }
 .oad-root .oad-c-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; }
@@ -512,14 +627,21 @@ export const BASE_CSS = `
 .oad-root :is(.oad-c-group[data-emphasis="high"], .oad-c-dialog) .oad-c-list-item[data-selectable] { padding-inline: 8px; margin-inline: -8px; border-radius: var(--oad-ui-r-m); }
 .oad-root .oad-c-list-item > .oad-c-stack[data-direction="horizontal"] { align-items: center; }
 .oad-root .oad-c-list-item > .oad-c-switch { align-self: stretch; }
-.oad-root .oad-c-empty { padding: 28px 16px; text-align: center; color: var(--oad-ui-muted); }
-.oad-root .oad-c-list > .oad-c-empty { border: 1px dashed var(--oad-ui-border); border-radius: var(--oad-ui-r-box); }
+/* An empty list, table or chart looks alike: the muted words, centred, in the same box the content would have. */
+.oad-root .oad-c-empty { padding: 32px 16px; text-align: center; color: var(--oad-ui-muted); }
+.oad-root .oad-c-list > .oad-c-empty { border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); }
 .oad-root :is(.oad-c-group[data-emphasis="high"], .oad-c-dialog) .oad-c-list > .oad-c-empty { border: 0; border-top: 1px solid var(--oad-ui-hairline); border-radius: 0; padding: 20px 0; }
 
 /* The data grid: one white box with radius 12 and a hairline border; a 40 high header of small muted labels; 48 high rows with hairline separators. */
 .oad-root .oad-c-table { display: flex; flex-direction: column; min-width: 0; }
 .oad-root .oad-c-table-box { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); overflow: hidden; }
-.oad-root .oad-c-table-wrap { overflow: auto; min-width: 0; overscroll-behavior-x: contain; }
+.oad-root .oad-c-table-wrap { overflow: auto; min-width: 0; overscroll-behavior-x: contain; background-color: var(--oad-ui-surface); }
+/* A grid that scrolls sideways shows a soft shadow at the side that has more (the box's data-more-start and data-more-end). */
+.oad-root .oad-c-table-box::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 28px; z-index: 3; pointer-events: none; opacity: 0; transition: opacity var(--oad-ui-quick); background: linear-gradient(to left, rgba(16, 18, 22, 0.12), rgba(16, 18, 22, 0)); }
+.oad-root .oad-c-table-box[data-more-end]::after { opacity: 1; }
+.oad-root .oad-c-table-box[data-more-start] .oad-c-table-grid :is(th, td)[data-first] { box-shadow: 8px 0 12px -10px rgba(16, 18, 22, 0.35); }
+.oad-root .oad-c-table-box[data-more-start] .oad-c-table-grid .oad-c-pick-col { box-shadow: none; }
+.oad-root[data-mode="dark"] .oad-c-table-box::after { background: linear-gradient(to left, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0)); }
 .oad-root .oad-c-table-grid { width: 100%; border-collapse: separate; border-spacing: 0; font-size: calc(var(--oad-ui-size) - 1px); font-variant-numeric: tabular-nums; line-height: 1.4; }
 .oad-root .oad-c-table-caption { caption-side: top; }
 .oad-root .oad-c-table-grid :is(th, td) { padding: 0 16px; text-align: start; vertical-align: middle; background: var(--oad-ui-surface); }
@@ -529,7 +651,9 @@ export const BASE_CSS = `
 .oad-root .oad-c-table-grid :is(th, td)[data-numeric] { text-align: end; }
 .oad-root .oad-c-table-grid td[data-format]:not([data-format="text"]) { white-space: nowrap; }
 .oad-root .oad-c-table-grid td[data-format="custom"] { padding-block: 4px; }
-.oad-root .oad-c-table-grid td[data-first] { font-weight: 500; min-width: 12rem; }
+/* The first column has room: it is not wrapped to a sliver while other columns are cut off at the end. */
+.oad-root .oad-c-table-grid td[data-first] { font-weight: 500; min-width: 15rem; }
+.oad-root .oad-c-table-grid th[data-first] { min-width: 15rem; }
 .oad-root .oad-c-table-grid td[data-format="text"] { max-width: 28rem; white-space: nowrap; }
 .oad-root .oad-c-table-grid td[data-format="text"][data-long] { white-space: normal; min-width: 14rem; }
 .oad-root .oad-c-table-grid td[data-format="text"][data-first] { white-space: normal; }
@@ -545,7 +669,8 @@ export const BASE_CSS = `
 .oad-root .oad-c-sort:focus-visible { outline-offset: -2px; }
 .oad-root .oad-c-sort-mark { display: inline-flex; width: 14px; height: 14px; }
 .oad-root .oad-c-sort-mark .oad-icon { width: 14px; height: 14px; }
-.oad-root .oad-c-sort:not(:hover):not(:focus-visible) .oad-c-sort-mark[data-sort="none"] { visibility: hidden; }
+.oad-root .oad-c-sort .oad-c-sort-mark[data-sort="none"] { opacity: 0.45; }
+.oad-root .oad-c-sort:is(:hover, :focus-visible) .oad-c-sort-mark[data-sort="none"] { opacity: 1; }
 .oad-root .oad-c-table-grid th[aria-sort="ascending"], .oad-root .oad-c-table-grid th[aria-sort="descending"] { color: var(--oad-ui-text); }
 /* Rows: hover, selection in the accent tint, and the row as one target. */
 .oad-root .oad-c-pick-col { width: 48px; min-width: 48px; max-width: 48px; padding-inline: 16px 14px !important; }
@@ -594,7 +719,8 @@ export const BASE_CSS = `
 .oad-root .oad-c-swatch--circle { border-radius: 999px; }
 .oad-root .oad-c-swatch--triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
 .oad-root .oad-c-swatch--diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); border-radius: 0; }
-.oad-root .oad-c-chart-plot { width: 100%; min-width: 0; border-radius: var(--oad-ui-r-s); }
+.oad-root .oad-c-chart-plot { position: relative; width: 100%; min-width: 0; border-radius: var(--oad-ui-r-s); }
+.oad-root .oad-c-chart-tip { position: absolute; transform: translate(-50%, calc(-100% - 8px)); pointer-events: none; z-index: 1; max-width: 16rem; padding: 6px 10px; border-radius: 8px; background: var(--oad-ui-text); color: var(--oad-ui-surface); font-size: 12px; font-weight: 500; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; box-shadow: var(--oad-ui-shadow); }
 .oad-root .oad-c-chart-plot:focus-visible { outline-offset: 4px; }
 .oad-root .oad-c-chart-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .oad-root .oad-c-chart-grid line { stroke: var(--oad-ui-hairline); stroke-width: 1; }
@@ -602,6 +728,9 @@ export const BASE_CSS = `
 .oad-root .oad-c-chart-tick { fill: var(--oad-ui-muted); font-size: 11px; font-family: var(--oad-ui-family); font-variant-numeric: tabular-nums; }
 .oad-root .oad-c-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .oad-root .oad-c-area { opacity: 0.16; stroke: none; }
+/* Several areas over each other stay readable: faint fills, and the lines carry each series. */
+.oad-root .oad-c-chart-plot[data-several] .oad-c-area { opacity: 0.06; }
+.oad-root .oad-c-chart-plot[data-several][data-stacked] .oad-c-area { opacity: 0.28; }
 .oad-root .oad-c-mark { stroke: var(--oad-ui-surface); stroke-width: 1.5; }
 .oad-root .oad-c-bar { stroke-width: 0; }
 .oad-root .oad-c-chart-plot[data-stacked] .oad-c-bar { stroke-width: 1; }
@@ -628,9 +757,148 @@ export const BASE_CSS = `
 .oad-root .oad-c-canvas-board:focus-visible { outline: 3px solid var(--oad-ui-focus); outline-offset: -3px; }
 .oad-root .oad-c-canvas[data-disabled] { opacity: 0.6; }
 
+/* The shell: the app owns the window. Its icon and name, its own sections, one host button, then its views. */
+.oad-root .oad-app:has(> .oad-shell) { container-type: inline-size; }
+.oad-root .oad-shell { position: relative; display: flex; flex: 1 1 auto; min-height: 100%; min-width: 0; color: var(--oad-ui-text); background: var(--oad-ui-ground); font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); line-height: var(--oad-type-body-line-height, 1.5); color-scheme: light; }
+.oad-root .oad-shell[data-mode="dark"] { color-scheme: dark; }
+.oad-root .oad-shell[data-nav="side"] { flex-direction: row; }
+.oad-root .oad-shell[data-nav="top"] { flex-direction: column; }
+.oad-root .oad-shell-nav { display: flex; gap: 20px; min-width: 0; }
+.oad-root .oad-shell[data-nav="side"] .oad-shell-nav { flex: 0 0 220px; flex-direction: column; padding: 20px 12px 16px; border-inline-end: 1px solid var(--oad-ui-hairline); background: color-mix(in srgb, var(--oad-ui-surface) 45%, var(--oad-ui-ground)); position: sticky; top: 0; align-self: flex-start; height: 100vh; max-height: 100vh; overflow: auto; }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-nav { width: 100%; max-width: 76rem; margin: 0 auto; padding: 20px 28px 0; flex-direction: row; align-items: center; justify-content: space-between; }
+.oad-root .oad-shell-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; min-width: 0; min-height: 44px; }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-brand { padding: 0; }
+.oad-root .oad-shell-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--oad-ui-accent); color: var(--oad-ui-on-accent); }
+.oad-root .oad-shell-icon > svg { width: 18px; height: 18px; }
+.oad-root .oad-shell-name { font-family: var(--oad-ui-display); font-weight: 600; font-size: 17px; line-height: 1.2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In the sidebar a long name takes two lines before it is cut; its whole is a hover away and in App info. */
+.oad-root .oad-shell[data-nav="side"] .oad-shell-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; }
+.oad-root .oad-shell-sections { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; }
+.oad-root .oad-shell-section { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--oad-ui-r-m); background: transparent; color: var(--oad-ui-secondary); font-weight: 500; text-align: start; cursor: pointer; }
+.oad-root .oad-shell-section > svg { width: 18px; height: 18px; flex: none; }
+.oad-root .oad-shell-section:hover { background: var(--oad-ui-hover); color: var(--oad-ui-text); }
+.oad-root .oad-shell-section[aria-current="page"] { background: var(--oad-ui-tint); color: var(--oad-ui-on-tint); font-weight: 600; }
+.oad-root .oad-shell-info { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-m); background: var(--oad-ui-surface); color: var(--oad-ui-secondary); font-weight: 500; cursor: pointer; flex: none; }
+.oad-root .oad-shell-info > svg { width: 16px; height: 16px; flex: none; }
+.oad-root .oad-shell-info:hover { color: var(--oad-ui-text); border-color: var(--oad-ui-control); }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-info { border-radius: 999px; }
+.oad-root .oad-shell-info-mark { width: 8px; height: 8px; border-radius: 999px; background: var(--oad-ui-warning); flex: none; }
+.oad-root .oad-shell-main { position: relative; contain: layout paint; isolation: isolate; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.oad-root .oad-shell-main > .oad-surface { min-height: 0; flex: 1 1 auto; }
+.oad-root .oad-shell[data-nav="top"] .oad-surface-main { padding-top: 20px; }
+.oad-root .oad-shell[data-nav="side"] .oad-surface-main, .oad-root .oad-surface[data-shown="2"] .oad-surface-main { max-width: none; }
+.oad-root .oad-surface-close { color: var(--oad-ui-secondary); }
+/* While the sheet is up and the app loads: a quiet placeholder of a view, in the frame the app will have. */
+.oad-root .oad-shell-loading { width: 100%; max-width: 76rem; margin: 0 auto; padding: var(--oad-ui-l) 28px 40px; display: flex; flex-direction: column; gap: 14px; }
+.oad-root .oad-shell[data-nav="top"] .oad-shell-loading { padding-top: 20px; }
+.oad-root .oad-shell[data-nav="side"] .oad-shell-loading { max-width: none; }
+.oad-root .oad-skeleton { display: block; border-radius: 8px; background: color-mix(in srgb, var(--oad-ui-text) 7%, var(--oad-ui-ground)); }
+.oad-root .oad-skeleton--title { width: 11rem; max-width: 60%; height: 30px; }
+.oad-root .oad-skeleton--line { width: 16rem; max-width: 75%; height: 14px; }
+.oad-root .oad-skeleton--block { height: min(22rem, 45vh); margin-top: 14px; border-radius: 16px; background: color-mix(in srgb, var(--oad-ui-text) 3%, var(--oad-ui-surface)); }
+@media (prefers-reduced-motion: no-preference) {
+  .oad-root .oad-skeleton { animation: oad-quiet-pulse 1.8s ease-in-out infinite; }
+}
+@keyframes oad-quiet-pulse { 50% { opacity: 0.55; } }
+.oad-root .oad-shell-closed { width: min(34rem, calc(100% - 32px)); margin: 12vh auto 0; padding: 28px; border-radius: 20px; background: var(--oad-ui-surface); border: 1px solid var(--oad-ui-card-edge); box-shadow: var(--oad-ui-shadow); display: flex; flex-direction: column; gap: 12px; }
+.oad-root .oad-shell-closed-list { margin: 0; padding-inline-start: 1.25em; }
+.oad-root .oad-shell-closed-text { font-size: 17px; line-height: 1.45; }
+@container (max-width: 760px) {
+  .oad-root .oad-shell[data-nav="side"] { flex-direction: column; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-nav { flex: none; position: static; height: auto; max-height: none; width: 100%; padding: 12px 16px 0; border: 0; background: transparent; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-brand { padding: 0; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-sections { grid-column: 1 / -1; grid-row: 2; flex-direction: row; overflow-x: auto; gap: 4px; padding-bottom: 4px; scrollbar-width: none; }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-section { width: auto; white-space: nowrap; border-radius: 999px; padding: 0 14px; }
+  /* More sections than fit: the bar fades at the side that has more. */
+  .oad-root .oad-shell-sections[data-more-end] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+  .oad-root .oad-shell-sections[data-more-start] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
+  .oad-root .oad-shell-sections[data-more-start][data-more-end] { -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+  .oad-root .oad-shell[data-nav="side"] .oad-shell-info, .oad-root .oad-shell[data-nav="top"] .oad-shell-info { grid-column: 2; grid-row: 1; border-radius: 999px; padding: 0 12px; }
+  .oad-root .oad-shell[data-nav="top"] .oad-shell-nav { padding: 12px 16px 0; }
+}
+
+/* Views of the stack shown side by side: the view, and a panel for what was opened from it. */
+.oad-root .oad-surface-views { display: flex; align-items: flex-start; gap: 20px; min-width: 0; }
+.oad-root .oad-view { flex: 999 1 30rem; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.oad-root .oad-view[data-panel] { flex: 0 0 clamp(20rem, 34%, 28rem); max-width: 28rem; padding: 24px; border-radius: 16px; background: var(--oad-ui-surface); border: 1px solid var(--oad-ui-card-edge); box-shadow: var(--oad-ui-shadow); position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow: auto; }
+.oad-root .oad-view[data-panel] .oad-surface-bar { align-items: flex-start; flex-wrap: nowrap; }
+.oad-root .oad-view[data-panel] .oad-surface-title { font-size: var(--oad-type-heading2-size, 22px); line-height: 1.25; }
+.oad-root .oad-surface-close { margin: -10px -12px 0 0; flex: none; }
+.oad-root .oad-view[data-panel] .oad-c-group[data-emphasis="high"] { padding: 0; border: 0; box-shadow: none; background: transparent; }
+.oad-root .oad-surface-asks:empty { display: none; }
+
+/* A view's leading figures are its summary: in the band of its title where there is room, otherwise one row under it. */
+.oad-root .oad-view[data-summary="band"] { position: relative; }
+.oad-root .oad-view[data-summary="band"] > .oad-surface-bar { min-height: var(--oad-summary-h, auto); align-items: flex-start; padding-inline-end: calc(var(--oad-summary-w, 0px) + 32px); }
+.oad-root .oad-surface-content [data-oad-summary="band"] { position: absolute; top: 0; inset-inline-end: 0; display: flex; flex-wrap: nowrap; gap: 32px; width: max-content; max-width: 100%; }
+.oad-root .oad-surface-content [data-oad-summary="band"] > .oad-c-stat { flex: none; text-align: start; align-items: flex-start; }
+.oad-root .oad-surface-content [data-oad-tucked] { margin-top: var(--oad-tuck, 0px); max-width: calc(100% - var(--oad-summary-w, 0px) - 32px); }
+.oad-root .oad-surface-content [data-oad-figures="row"] { display: grid; grid-template-columns: repeat(var(--oad-summary-cols, 2), minmax(0, 1fr)); gap: 16px 24px; }
+.oad-root .oad-surface-content [data-oad-figures="row"] > .oad-c-stat { text-align: start; align-items: flex-start; }
+.oad-root .oad-surface-content [data-oad-summary="row"] { display: grid; grid-template-columns: repeat(var(--oad-summary-cols, 2), minmax(0, 1fr)); gap: 16px 24px; }
+.oad-root .oad-surface-content [data-oad-summary="row"] > .oad-c-stat { text-align: start; align-items: flex-start; }
+.oad-root :is([data-oad-summary="band"], [data-oad-summary="row"]) > .oad-c-stat .oad-c-stat-value { font-size: calc(var(--oad-type-figure-size, 32px) * 0.75); }
+.oad-root :is([data-oad-summary="band"], [data-oad-summary="row"]) > .oad-c-stat .oad-c-stat-label { font-size: var(--oad-ui-label); }
+
+/* A handler's failure at its node: the app's words in the danger tone, the host's in the host's quiet style with a mark. */
+.oad-root .oad-node-error { flex-basis: 100%; display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; font-size: var(--oad-ui-small); line-height: 1.4; color: var(--oad-ui-danger); }
+.oad-root .oad-node-error > svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.oad-root .oad-node-error[data-by="host"] { color: var(--oad-ui-muted); }
+.oad-root .oad-c-form > .oad-node-error, .oad-root .oad-node-error:has(+ *) { margin-bottom: 4px; }
+
+/* A confirmation asked in place, at the control that raised it. */
+.oad-root .oad-ask { flex-basis: 100%; display: flex; flex-direction: column; gap: 14px; margin-top: 12px; padding: 16px 16px 16px 18px; border-radius: 14px; background: color-mix(in srgb, var(--oad-ui-accent) 7%, var(--oad-ui-surface)); }
+.oad-root .oad-ask-message { font-weight: 500; line-height: 1.45; color: var(--oad-ui-text); }
+.oad-root .oad-ask-message[data-by="host"] { display: flex; gap: 6px; align-items: flex-start; color: var(--oad-ui-secondary); }
+.oad-root .oad-ask-message[data-by="host"] > svg { width: 16px; height: 16px; flex: none; margin-top: 3px; }
+.oad-root .oad-ask-input { display: flex; flex-direction: column; gap: 0; }
+.oad-root .oad-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.oad-root .oad-ask-toggle { color: var(--oad-ui-secondary); }
+.oad-root .oad-ask-toggle[aria-expanded="true"] { color: var(--oad-ui-text); }
+.oad-root .oad-ask-label { display: block; color: var(--oad-ui-muted); font-size: 12px; margin-bottom: 4px; }
+.oad-root .oad-ask-app { font-style: italic; unicode-bidi: isolate; }
+.oad-root .oad-ask-id { color: var(--oad-ui-muted); font-size: 12px; }
+.oad-root .oad-ask .oad-values { background: var(--oad-ui-surface); }
+
+/* Dialogs next to what they are about: App info, a request asked later. */
+.oad-root .oad-dialog[data-placement="anchor"] { width: min(27rem, calc(100vw - 32px)); max-height: calc(100dvh - 32px); border-radius: 16px; border: 1px solid var(--oad-ui-hairline); box-shadow: 0 12px 40px rgba(16, 18, 22, 0.16); }
+.oad-root .oad-dialog[data-placement="anchor"][data-anchored] { position: fixed; inset: auto; }
+.oad-root .oad-dialog[data-placement="anchor"]::backdrop { background: rgba(10, 14, 20, 0.12); }
+.oad-root .oad-info { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow: auto; min-height: 0; }
+.oad-root .oad-info-head { flex: none; display: flex; align-items: flex-start; gap: 12px; }
+.oad-root .oad-info-head > .oad-icon-btn { margin: -10px -10px 0 0; }
+.oad-root .oad-info-title { font-family: var(--oad-ui-display); font-weight: 600; font-size: 17px; line-height: 1.3; }
+.oad-root .oad-info-sub { color: var(--oad-ui-muted); font-size: 12px; line-height: 1.45; margin-top: 2px; }
+.oad-root .oad-info-tabs { flex: none; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 4px; border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-text) 5%, var(--oad-ui-surface)); }
+.oad-root .oad-info-tab { flex: 1 0 auto; min-height: 40px; padding: 0 10px; white-space: nowrap; border: 0; border-radius: 8px; background: transparent; color: var(--oad-ui-secondary); font-weight: 600; font-size: 13px; cursor: pointer; }
+.oad-root .oad-info-tab[aria-selected="true"] { background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 1px 2px rgba(16, 18, 22, 0.08); }
+.oad-root .oad-info-panel { display: flex; flex-direction: column; gap: 12px; line-height: 1.5; }
+.oad-root .oad-info-panel:focus-visible { outline-offset: 4px; }
+.oad-root .oad-info-summary { display: flex; flex-direction: column; gap: 14px; }
+.oad-root .oad-info-pair { display: flex; flex-direction: column; gap: 2px; }
+.oad-root .oad-info-line-label { color: var(--oad-ui-muted); font-size: 12px; }
+.oad-root .oad-info-rows, .oad-root .oad-info-events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.oad-root .oad-info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.oad-root .oad-info-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.oad-root .oad-info-row-title { font-weight: 500; }
+.oad-root .oad-info-row-note { color: var(--oad-ui-muted); font-size: 12px; }
+.oad-root .oad-info-row > .oad-btn { flex: none; min-height: 40px; }
+.oad-root .oad-info-event { display: flex; gap: 12px; align-items: baseline; }
+.oad-root .oad-info-time { flex: 0 0 3.5rem; color: var(--oad-ui-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.oad-root .oad-info-notes { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; background: color-mix(in srgb, var(--oad-ui-warning) 8%, var(--oad-ui-surface)); font-size: 13px; }
+.oad-root .oad-info-more > summary { cursor: pointer; color: var(--oad-ui-accent); font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+.oad-root .oad-dialog.oad-info-dialog[data-part="developer"] { width: min(48rem, calc(100vw - 32px)); }
+
+/* Host notices: the connection, and an app that is no longer available. */
+.oad-root .oad-host-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 8px 16px; border-radius: 999px; background: var(--oad-ui-text); color: var(--oad-ui-surface); font-size: 13px; font-weight: 500; box-shadow: var(--oad-ui-shadow-high); }
+/* A session that ended: the app's region stays in view, quietened and inert, under the host's notice. */
+.oad-root .oad-shell[data-state="ended"] .oad-shell-main { opacity: 0.38; filter: saturate(0.4); transition: opacity var(--oad-ui-standard); }
+.oad-root .oad-host-notice { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 2; width: min(28rem, calc(100vw - 32px)); padding: 28px; border-radius: 20px; background: var(--oad-ui-surface); box-shadow: var(--oad-ui-shadow-high); display: flex; flex-direction: column; gap: 10px; }
+.oad-root .oad-host-words { color: var(--oad-ui-secondary); }
+
 /* Narrow screens */
 @media (max-width: 640px) {
-  .oad-root .oad-surface-main { padding: 20px 16px 32px; gap: 16px; }
+  .oad-root .oad-surface-main, .oad-root .oad-shell-loading { padding: 20px 16px 32px; gap: 16px; }
   .oad-root .oad-c-group[data-emphasis="high"] { padding: 20px; border-radius: calc(var(--oad-ui-r-l) * 0.8); }
   .oad-root .oad-c-chart { padding: 16px 16px 8px; }
   .oad-root .oad-c-table-grid td[data-first] { min-width: 9rem; max-width: 12rem; }
@@ -642,13 +910,21 @@ export const BASE_CSS = `
 @media (max-width: 480px) {
   .oad-root .oad-facts, .oad-root .oad-values { grid-template-columns: 1fr; gap: 2px; }
   .oad-root .oad-facts > dd, .oad-root .oad-values > dd { margin-bottom: var(--oad-ui-s); }
+  .oad-root .oad-confirm { padding: 22px 20px 4px; }
+  .oad-root .oad-confirm-dialog .oad-dialog-foot { padding: 12px 20px 20px; }
+  .oad-root .oad-confirm-title { font-size: 21px; }
   .oad-root .oad-choice { grid-template-columns: 1fr; }
   .oad-root .oad-dialog-foot { flex-direction: column; align-items: stretch; padding-inline: var(--oad-ui-m); }
   .oad-root .oad-dialog-foot > .oad-dialog-status:empty { display: none; }
   .oad-root .oad-dialog-foot > .oad-btn { width: 100%; }
   .oad-root .oad-dialog { width: calc(100vw - 2 * 4px); max-height: calc(100dvh - 2 * 4px); }
   .oad-root .oad-dialog-head, .oad-root .oad-dialog-body { padding-inline: var(--oad-ui-m); }
-  .oad-root .oad-request { padding: 12px; }
+  .oad-root .oad-request[data-mode="card"] { padding: 16px; }
+  .oad-root .oad-sheet-top { padding: 22px 20px 14px; }
+  .oad-root .oad-sheet-scroll { padding-inline: 20px; }
+  .oad-root .oad-sheet-actions { padding: 14px 20px 20px; }
+  .oad-root .oad-sheet-title { font-size: 22px; }
+  .oad-root:not([data-dialogs="contained"]) .oad-dialog.oad-sheet-dialog { --oad-sheet-foot: 4px; width: calc(100vw - 2 * 4px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -665,7 +941,42 @@ export const BASE_CSS = `
   .oad-root .oad-c-table-grid tr[data-selected] > :is(th, td) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .oad-root .oad-c-mark--active { stroke: Highlight; }
 }
+.oad-root .oad-shell-closed-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.oad-root .oad-info-row-ask { display: flex; flex-direction: column; gap: 6px; max-width: 18rem; }
+.oad-root .oad-info-row-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.oad-root .oad-ask-details { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--oad-ui-accent) 14%, var(--oad-ui-surface)); font-size: 14px; }
+.oad-root .oad-node-error[data-by="host"] > svg, .oad-root .oad-ask-message[data-by="host"] > svg, .oad-root .oad-surface-ended > svg { color: var(--oad-ui-accent); }
 `;
+
+/** Every custom property the rules read or declare that a design system's tokens reach. */
+function tokenVariables(css: string): string[] {
+  const names = new Set<string>();
+  for (const m of css.matchAll(/--oad-(?:ui|color|type|space|radius|motion)-[a-z0-9-]+/g)) names.add(m[0]);
+  return [...names].sort();
+}
+
+/**
+ * The properties a host element takes from the host's own values: every
+ * custom property the rules use that tokens reach. The root copies each one,
+ * computed from the host's own design for the current colour mode, into
+ * `--oad-host-*`, which no token can name; everything the host draws
+ * (`.oad-hosted`: the App info button, its notes mark, the notices, the
+ * host's words in the app's region and the whole host layer) takes them back
+ * from there. An app's tokens on the frame or its drawing cannot reach it.
+ */
+export const HOST_VARIABLES: readonly string[] = Object.freeze(tokenVariables(RULES));
+
+/** `--oad-ui-surface` as the host keeps it: `--oad-host-ui-surface`. */
+export function hostVariable(name: string): string {
+  return `--oad-host-${name.slice('--oad-'.length)}`;
+}
+
+const HOST_RULES = `
+.oad-root { ${HOST_VARIABLES.map((v) => `${hostVariable(v)}: var(${v});`).join(' ')} }
+.oad-root .oad-hosted { ${HOST_VARIABLES.map((v) => `${v}: var(${hostVariable(v)});`).join(' ')} }
+`;
+
+export const BASE_CSS = RULES + HOST_RULES;
 
 const cache = new WeakMap<object, CSSStyleSheet>();
 
