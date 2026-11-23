@@ -4,8 +4,8 @@
   "id": "com.example.support-dashboard",
   "version": "1.0.0",
   "meta": {
-    "name": "Support Dashboard",
-    "description": "Shows the team's open support tickets by priority, refreshed every hour, with a searchable, sortable list of every ticket.",
+    "name": "Support dashboard",
+    "description": "Shows the team's open support tickets with their counts, a searchable, sortable list with each ticket opened beside it, and an overview by priority, refreshed every hour.",
     "license": "Apache-2.0",
     "tags": ["support", "dashboard", "tickets"],
     "icon": "chat"
@@ -265,31 +265,17 @@
     },
     "visual": {
       "start": "home",
+      "navigation": [
+        { "view": "home", "label": "Tickets", "icon": "chat" },
+        { "view": "overview", "label": "Overview", "icon": "star" }
+      ],
       "views": {
         "home": {
-          "title": "Support tickets",
+          "title": "Tickets",
           "body": {
             "control": "core:stack",
             "props": { "gap": "large" },
             "children": [
-              {
-                "control": "core:text",
-                "id": "freshness",
-                "props": {
-                  "style": "caption",
-                  "value": "=sources.overview.status == 'loading' && state.overview == null ? 'Loading tickets...' : (sources.overview.updatedAt == null ? 'Not loaded yet' : `Updated ${round(durationBetween(sources.overview.updatedAt, env.now) / 60)} minutes ago. Refreshes every hour.`)"
-                }
-              },
-              {
-                "control": "core:alert",
-                "id": "overviewError",
-                "when": "sources.overview.status == 'error'",
-                "props": {
-                  "title": "Could not load the ticket counts",
-                  "message": "=state.overview == null ? 'The help desk did not answer. The counts will appear at the next hourly refresh.' : 'Showing the counts from the last successful refresh.'",
-                  "tone": "warning"
-                }
-              },
               {
                 "control": "core:grid",
                 "props": { "variant": "dashboard" },
@@ -304,8 +290,170 @@
                     }
                   },
                   { "control": "core:stat", "props": { "label": "Unassigned", "value": "=state.unassignedCount" } },
-                  { "control": "core:stat", "props": { "label": "Oldest open ticket", "value": "=state.oldestOpenDays == null ? 'None' : `${state.oldestOpenDays} days`" } }
+                  { "control": "core:stat", "props": { "label": "Oldest open ticket", "value": "=state.oldestOpenDays == null ? 'None' : `${state.oldestOpenDays} ${plural(state.oldestOpenDays, {'one': 'day', 'other': 'days'})}`" } }
                 ]
+              },
+              {
+                "control": "core:text",
+                "id": "freshness",
+                "props": {
+                  "style": "caption",
+                  "value": "=sources.overview.status == 'loading' && state.overview == null ? 'Loading tickets...' : (sources.overview.updatedAt == null ? 'Not loaded yet' : `Updated ${relativeTime(sources.overview.updatedAt)}. Refreshes every hour.`)"
+                }
+              },
+              {
+                "control": "core:alert",
+                "id": "overviewError",
+                "when": "sources.overview.status == 'error'",
+                "props": {
+                  "title": "Could not load the ticket counts",
+                  "message": "=state.overview == null ? 'The help desk did not answer. The counts will appear at the next hourly refresh.' : 'Showing the counts from the last successful refresh.'",
+                  "tone": "warning"
+                }
+              },
+              {
+                "control": "core:stack",
+                "props": { "direction": "horizontal", "align": "end" },
+                "children": [
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Priority",
+                      "value": "=default(state.filters.priority, 'any')",
+                      "options": [
+                        { "value": "any", "label": "Any priority" },
+                        { "value": "urgent", "label": "Urgent" },
+                        { "value": "high", "label": "High" },
+                        { "value": "normal", "label": "Normal" },
+                        { "value": "low", "label": "Low" }
+                      ]
+                    },
+                    "on": { "change": { "run": "filterTickets", "with": { "priority": "=event.value == 'any' ? null : event.value" } } }
+                  },
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Status",
+                      "value": "=state.filters.status",
+                      "options": [
+                        { "value": "active", "label": "Not solved yet" },
+                        { "value": "new", "label": "New" },
+                        { "value": "open", "label": "Open" },
+                        { "value": "pending", "label": "Waiting on customer" },
+                        { "value": "solved", "label": "Solved" },
+                        { "value": "closed", "label": "Closed" },
+                        { "value": "any", "label": "Any status" }
+                      ]
+                    },
+                    "on": { "change": { "run": "filterTickets", "with": { "status": "=event.value" } } }
+                  },
+                  {
+                    "control": "core:form",
+                    "props": { "label": "Search tickets", "submitLabel": "Search" },
+                    "on": { "submit": { "run": "filterTickets", "with": { "search": "=default(state.searchDraft, '')" } } },
+                    "children": [
+                      { "control": "core:textInput", "props": { "label": "Words in the subject", "hint": "For example: refund" }, "bind": { "value": "state.searchDraft" } }
+                    ]
+                  },
+                  {
+                    "control": "core:button",
+                    "when": "state.filters.priority != null || state.filters.status != 'active' || state.filters.search != ''",
+                    "props": { "label": "Clear filters", "variant": "quiet", "icon": "close" },
+                    "on": { "press": { "run": "clearFilters" } }
+                  }
+                ]
+              },
+              {
+                "control": "core:alert",
+                "when": "sources.ticketPage.status == 'error'",
+                "props": {
+                  "title": "Could not load this page of tickets",
+                  "message": "=state.ticketPage == null ? 'The help desk did not answer. Try changing a filter, or come back later.' : 'Showing the page as it was last loaded.'",
+                  "tone": "danger"
+                }
+              },
+              {
+                "control": "core:progress",
+                "when": "sources.ticketPage.status == 'loading'",
+                "props": { "label": "Loading tickets" }
+              },
+              {
+                "control": "core:table",
+                "id": "tickets",
+                "props": {
+                  "label": "Support tickets",
+                  "items": "=default(state.ticketPage.items, [])",
+                  "complete": false,
+                  "pageSize": 50,
+                  "page": "=state.page",
+                  "total": "=default(state.ticketPage.total, null)",
+                  "sort": "=state.sortKey",
+                  "columns": [
+                    { "field": "subject", "label": "Subject", "sortable": true },
+                    { "field": "priority", "label": "Priority", "format": "custom", "sortable": true },
+                    { "field": "status", "label": "Status", "format": "custom", "sortable": true },
+                    { "field": "requester", "label": "Requester", "sortable": true },
+                    { "field": "assignee", "label": "Assignee", "sortable": true },
+                    { "field": "updatedAt", "label": "Last activity", "format": "datetime", "sortable": true }
+                  ],
+                  "empty": "=state.filters.priority == null && state.filters.search == '' ? 'No tickets with this status.' : 'No tickets match these filters.'"
+                },
+                "slots": {
+                  "cell": {
+                    "control": "core:badge",
+                    "props": {
+                      "label": "=column.field == 'status' ? default({'new': 'New', 'open': 'Open', 'pending': 'Waiting on customer', 'solved': 'Solved', 'closed': 'Closed'}[value], value) : default({'urgent': 'Urgent', 'high': 'High', 'normal': 'Normal', 'low': 'Low'}[value], value)",
+                      "tone": "=column.field == 'status' ? default({'new': 'info', 'pending': 'warning', 'solved': 'success'}[value], 'neutral') : default({'urgent': 'danger', 'high': 'warning'}[value], 'neutral')"
+                    }
+                  }
+                },
+                "on": {
+                  "sort": { "run": "sortTickets", "with": { "field": "=event.field", "direction": "=event.direction" } },
+                  "page": { "run": "goToPage", "with": { "page": "=event.page" } },
+                  "select": { "navigate": "ticket", "with": { "id": "=event.item.id" } }
+                }
+              }
+            ]
+          }
+        },
+        "overview": {
+          "title": "Overview",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:grid",
+                "props": { "variant": "dashboard" },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Open tickets", "value": "=state.openCount" } },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Urgent",
+                      "value": "=state.urgentCount",
+                      "trend": "=state.urgentCount > 0 ? {'direction': 'up', 'label': 'Needs attention', 'sentiment': 'negative'} : {'direction': 'flat', 'label': 'None open', 'sentiment': 'positive'}"
+                    }
+                  },
+                  { "control": "core:stat", "props": { "label": "Unassigned", "value": "=state.unassignedCount" } },
+                  { "control": "core:stat", "props": { "label": "Oldest open ticket", "value": "=state.oldestOpenDays == null ? 'None' : `${state.oldestOpenDays} ${plural(state.oldestOpenDays, {'one': 'day', 'other': 'days'})}`" } }
+                ]
+              },
+              {
+                "control": "core:text",
+                "props": {
+                  "style": "caption",
+                  "value": "=sources.overview.status == 'loading' && state.overview == null ? 'Loading tickets...' : (sources.overview.updatedAt == null ? 'Not loaded yet' : `Updated ${relativeTime(sources.overview.updatedAt)}. Refreshes every hour.`)"
+                }
+              },
+              {
+                "control": "core:alert",
+                "when": "sources.overview.status == 'error'",
+                "props": {
+                  "title": "Could not load the ticket counts",
+                  "message": "=state.overview == null ? 'The help desk did not answer. The counts will appear at the next hourly refresh.' : 'Showing the counts from the last successful refresh.'",
+                  "tone": "warning"
+                }
               },
               {
                 "control": "core:chart",
@@ -321,126 +469,29 @@
                   ],
                   "stacked": true
                 },
-                "on": { "select": { "run": "filterTickets", "with": { "priority": "=event.item.priority", "status": "active" } } }
+                "on": {
+                  "select": [
+                    { "run": "filterTickets", "with": { "priority": "=event.item.priority", "status": "active" } },
+                    { "navigate": "back" },
+                    { "navigate": "home" }
+                  ]
+                }
               },
               {
                 "control": "core:text",
                 "when": "state.chartIsPartial",
-                "props": { "style": "caption", "value": "=`The chart counts the 500 most recently updated of ${state.openCount} open tickets.`" }
+                "props": { "style": "caption", "value": "=`Pick a bar to list those tickets. The chart counts the ${formatNumber(500)} most recently updated of ${formatNumber(state.openCount)} open tickets.`" }
               },
               {
-                "control": "core:group",
-                "props": { "title": "Tickets" },
-                "children": [
-                  {
-                    "control": "core:stack",
-                    "props": { "direction": "horizontal", "align": "end" },
-                    "children": [
-                      {
-                        "control": "core:choice",
-                        "props": {
-                          "label": "Priority",
-                          "value": "=default(state.filters.priority, 'any')",
-                          "options": [
-                            { "value": "any", "label": "Any priority" },
-                            { "value": "urgent", "label": "Urgent" },
-                            { "value": "high", "label": "High" },
-                            { "value": "normal", "label": "Normal" },
-                            { "value": "low", "label": "Low" }
-                          ]
-                        },
-                        "on": { "change": { "run": "filterTickets", "with": { "priority": "=event.value == 'any' ? null : event.value" } } }
-                      },
-                      {
-                        "control": "core:choice",
-                        "props": {
-                          "label": "Status",
-                          "value": "=state.filters.status",
-                          "options": [
-                            { "value": "active", "label": "Not solved yet" },
-                            { "value": "new", "label": "New" },
-                            { "value": "open", "label": "Open" },
-                            { "value": "pending", "label": "Waiting on customer" },
-                            { "value": "solved", "label": "Solved" },
-                            { "value": "closed", "label": "Closed" },
-                            { "value": "any", "label": "Any status" }
-                          ]
-                        },
-                        "on": { "change": { "run": "filterTickets", "with": { "status": "=event.value" } } }
-                      },
-                      {
-                        "control": "core:form",
-                        "props": { "label": "Search tickets", "submitLabel": "Search" },
-                        "on": { "submit": { "run": "filterTickets", "with": { "search": "=default(state.searchDraft, '')" } } },
-                        "children": [
-                          { "control": "core:textInput", "props": { "label": "Words in the subject", "hint": "For example: refund" }, "bind": { "value": "state.searchDraft" } }
-                        ]
-                      },
-                      {
-                        "control": "core:button",
-                        "when": "state.filters.priority != null || state.filters.status != 'active' || state.filters.search != ''",
-                        "props": { "label": "Clear filters", "variant": "quiet", "icon": "close" },
-                        "on": { "press": { "run": "clearFilters" } }
-                      }
-                    ]
-                  },
-                  {
-                    "control": "core:alert",
-                    "when": "sources.ticketPage.status == 'error'",
-                    "props": {
-                      "title": "Could not load this page of tickets",
-                      "message": "=state.ticketPage == null ? 'The help desk did not answer. Try changing a filter, or come back later.' : 'Showing the page as it was last loaded.'",
-                      "tone": "danger"
-                    }
-                  },
-                  {
-                    "control": "core:progress",
-                    "when": "sources.ticketPage.status == 'loading'",
-                    "props": { "label": "Loading tickets" }
-                  },
-                  {
-                    "control": "core:table",
-                    "id": "tickets",
-                    "props": {
-                      "label": "Support tickets",
-                      "items": "=default(state.ticketPage.items, [])",
-                      "complete": false,
-                      "pageSize": 50,
-                      "page": "=state.page",
-                      "total": "=default(state.ticketPage.total, null)",
-                      "sort": "=state.sortKey",
-                      "columns": [
-                        { "field": "subject", "label": "Subject", "sortable": true },
-                        { "field": "priority", "label": "Priority", "format": "custom", "sortable": true },
-                        { "field": "status", "label": "Status", "sortable": true },
-                        { "field": "requester", "label": "Requester", "sortable": true },
-                        { "field": "assignee", "label": "Assignee", "sortable": true },
-                        { "field": "updatedAt", "label": "Last activity", "format": "datetime", "sortable": true }
-                      ],
-                      "empty": "=state.filters.priority == null && state.filters.search == '' ? 'No tickets with this status.' : 'No tickets match these filters.'"
-                    },
-                    "slots": {
-                      "cell": {
-                        "control": "core:badge",
-                        "props": {
-                          "label": "=upper(substring(value, 0, 1)) + substring(value, 1)",
-                          "tone": "=value == 'urgent' ? 'danger' : (value == 'high' ? 'warning' : 'neutral')"
-                        }
-                      }
-                    },
-                    "on": {
-                      "sort": { "run": "sortTickets", "with": { "field": "=event.field", "direction": "=event.direction" } },
-                      "page": { "run": "goToPage", "with": { "page": "=event.page" } },
-                      "select": { "navigate": "ticket", "with": { "id": "=event.item.id" } }
-                    }
-                  }
-                ]
+                "control": "core:text",
+                "when": "!state.chartIsPartial",
+                "props": { "style": "caption", "value": "Pick a bar to list those tickets." }
               }
             ]
           }
         },
         "ticket": {
-          "title": "Ticket",
+          "title": "=let(t, first(default(state.ticketPage.items, []).filter(x, x.id == view.id)), t == null ? 'Ticket' : t.subject)",
           "input": {
             "id": { "type": "string", "description": "Which ticket to show." }
           },
@@ -450,28 +501,77 @@
               {
                 "control": "core:alert",
                 "when": "!default(state.ticketPage.items, []).exists(t, t.id == view.id)",
-                "props": { "title": "This ticket is no longer in the list", "message": "It may have changed since the list was loaded. Go back to see the current list.", "tone": "info" }
+                "props": { "title": "This ticket is no longer in the list", "message": "It may have changed since the list was loaded. Close it to see the current list.", "tone": "info" }
               },
               {
                 "control": "core:stack",
                 "each": { "in": "default(state.ticketPage.items, []).filter(t, t.id == view.id)", "as": "ticket", "key": "ticket.id" },
+                "props": { "gap": "large" },
                 "children": [
-                  { "control": "core:heading", "props": { "value": "=ticket.subject", "level": 1 } },
                   {
                     "control": "core:stack",
-                    "props": { "direction": "horizontal" },
+                    "props": { "direction": "horizontal", "gap": "small" },
                     "children": [
-                      { "control": "core:badge", "props": { "label": "=`Priority: ${ticket.priority}`", "tone": "=ticket.priority == 'urgent' ? 'danger' : (ticket.priority == 'high' ? 'warning' : 'neutral')" } },
-                      { "control": "core:badge", "props": { "label": "=`Status: ${ticket.status}`" } },
-                      { "control": "core:badge", "props": { "label": "=`Via ${ticket.channel}`" } }
+                      { "control": "core:badge", "props": { "label": "=default({'urgent': 'Urgent', 'high': 'High', 'normal': 'Normal', 'low': 'Low'}[ticket.priority], ticket.priority) + ' priority'", "tone": "=default({'urgent': 'danger', 'high': 'warning'}[ticket.priority], 'neutral')" } },
+                      { "control": "core:badge", "props": { "label": "=default({'new': 'New', 'open': 'Open', 'pending': 'Waiting on customer', 'solved': 'Solved', 'closed': 'Closed'}[ticket.status], ticket.status)", "tone": "=default({'new': 'info', 'pending': 'warning', 'solved': 'success'}[ticket.status], 'neutral')" } }
                     ]
                   },
-                  { "control": "core:text", "props": { "value": "=`Requested by ${ticket.requester} on ${toDate(ticket.createdAt)}.`" } },
-                  { "control": "core:text", "props": { "value": "=ticket.assignee == null ? 'Nobody is assigned yet.' : `Assigned to ${ticket.assignee}.`" } },
-                  { "control": "core:text", "props": { "value": "=`Last activity ${round(durationBetween(ticket.updatedAt, env.now) / 3600)} hours ago.`", "style": "caption" } }
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 2, "gap": "medium" },
+                    "children": [
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Requester", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=ticket.requester", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Assignee", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=ticket.assignee == null ? 'Nobody yet' : ticket.assignee", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Opened", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=formatDate(toDate(ticket.createdAt))", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Came in by", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=default({'email': 'Email', 'chat': 'Chat', 'phone': 'Phone', 'web': 'Web form'}[ticket.channel], ticket.channel)", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Ticket number", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=ticket.id", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Last activity", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=relativeTime(ticket.updatedAt)", "style": "emphasis" } }
+                        ]
+                      }
+                    ]
+                  }
                 ]
-              },
-              { "control": "core:button", "props": { "label": "Back to tickets", "icon": "back" }, "on": { "press": { "navigate": "back" } } }
+              }
             ]
           }
         }

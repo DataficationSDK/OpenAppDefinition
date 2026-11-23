@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "meta": {
     "name": "Expense filing",
-    "description": "Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.",
+    "description": "Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent, with a small screen where you see what was filed, what waits for you, and what was paid.",
     "license": "Apache-2.0",
     "tags": ["expenses", "finance", "agent"],
     "icon": "file"
@@ -14,7 +14,8 @@
     "catalogs": {
       "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
       "expenses": { "id": "com.example.expenses", "version": "^1.0.0" }
-    }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
   },
   "types": {
     "Receipt": {
@@ -249,7 +250,7 @@
   },
   "actions": {
     "fileExpenses": {
-      "description": "File one or more receipts as expenses and check each against the expense policy. Returns every filed expense with its status: ready when it is within policy, flagged with the problems found when it is not.",
+      "description": "File one or more receipts as expenses and check each one against your expense policy. Nothing is sent to your organization yet, and an expense can be withdrawn until it is on a claim.",
       "input": {
         "receipts": { "type": "Receipt[]", "description": "The receipts to file, as read from the receipt images." }
       },
@@ -298,7 +299,7 @@
       ]
     },
     "justifyExpense": {
-      "description": "Explain why a flagged expense should still be paid, which makes it ready to claim. Ask the user for the reason; do not invent one.",
+      "description": "Give your reason for paying an expense that is outside the policy, so that it can go on the next claim. The reason is sent with the claim and cannot be changed once the claim is filed.",
       "input": {
         "reference": { "type": "string", "description": "The reference of the flagged expense." },
         "justification": { "type": "string", "description": "The user's reason, in their words, at least ten characters." }
@@ -311,7 +312,7 @@
       ]
     },
     "withdrawExpense": {
-      "description": "Take back an expense that has not been claimed yet, for example a duplicate or a personal purchase.",
+      "description": "Take back an expense that is not on a claim yet, such as a duplicate or a personal purchase. This cannot be undone, and the same receipt number cannot be filed again.",
       "input": {
         "reference": { "type": "string", "description": "The reference of the expense to withdraw." }
       },
@@ -321,13 +322,13 @@
       ]
     },
     "recheckPolicy": {
-      "description": "Check every open expense against the current policy again, for example after the policy changed.",
+      "description": "Check every expense that is not on a claim yet against the current policy again. Nothing is sent to your organization.",
       "steps": [
         { "each": "state.openExpenses", "as": "open", "do": [ { "send": "check", "to": "review", "key": "=open.reference" } ] }
       ]
     },
     "submitClaim": {
-      "description": "File one claim for reimbursement covering every ready expense. This sends the expenses to your organization, which cannot be undone, so the user must confirm it.",
+      "description": "File one claim with your organization, in your name, for every expense that is ready. This cannot be undone: once filed, only your organization can pay or refuse it.",
       "input": {
         "purpose": { "type": "string", "description": "What the spending was for overall, such as Customer visits in March." }
       },
@@ -351,7 +352,7 @@
       ]
     },
     "refreshClaims": {
-      "description": "Ask the expense system where your claims stand and update the expenses on them.",
+      "description": "Ask your organization's expense system where your claims stand, and mark the expenses on them as paid or refused. Nothing is changed in the expense system.",
       "steps": [
         { "call": "claims.listClaims", "with": { "since": "=addDays(env.today, -180)" }, "as": "latest" },
         { "set": "state.knownClaims", "to": "=latest" },
@@ -433,7 +434,7 @@
   },
   "surfaces": {
     "agent": {
-      "instructions": "Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.",
+      "instructions": "Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification: never invent one. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.",
       "tools": {
         "include": ["fileExpenses", "justifyExpense", "withdrawExpense", "recheckPolicy", "submitClaim", "refreshClaims"],
         "describe": {
@@ -445,6 +446,318 @@
       },
       "events": {
         "include": ["expenseFiled", "claimSubmitted", "claimSettled", "deadlineApproaching", "flow:review"]
+      }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Expenses",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:grid",
+                "props": { "columns": 4 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Ready to claim", "value": "=state.readyTotal", "format": "currency", "currency": "=default(state.policy.currency, 'USD')" } },
+                  { "control": "core:stat", "props": { "label": "Need a reason", "value": "=size(state.flagged)" } },
+                  { "control": "core:stat", "props": { "label": "On a claim", "value": "=state.expenses.count(e, e.status == 'submitted')" } },
+                  { "control": "core:stat", "props": { "label": "File by", "value": "=state.nextDeadline == null ? 'Not known' : formatDate(state.nextDeadline)" } }
+                ]
+              },
+              {
+                "control": "core:text",
+                "props": { "style": "caption", "value": "Your agent files receipts here and checks them against the policy. Nothing is claimed until you confirm it." }
+              },
+              {
+                "control": "core:alert",
+                "when": "sources.policy.status == 'error'",
+                "props": { "title": "Could not load the expense policy", "message": "Expenses are checked as soon as it loads again.", "tone": "warning" }
+              },
+              {
+                "control": "core:stack",
+                "props": { "variant": "toolbar" },
+                "children": [
+                  { "control": "core:button", "props": { "label": "File a receipt", "icon": "add" }, "on": { "press": { "navigate": "fileReceipt" } } },
+                  {
+                    "control": "core:button",
+                    "when": "size(state.ready) > 0",
+                    "props": { "label": "File a claim", "variant": "primary", "icon": "upload" },
+                    "on": { "press": { "navigate": "claim" } }
+                  }
+                ]
+              },
+              {
+                "control": "core:table",
+                "id": "expenses",
+                "props": {
+                  "label": "Filed expenses",
+                  "items": "=reverse(state.expenses.sortBy(e, e.filedAt))",
+                  "itemKey": "reference",
+                  "columns": [
+                    { "field": "merchant", "label": "Merchant", "sortable": true },
+                    { "field": "status", "label": "Status", "format": "custom" },
+                    { "field": "amount", "label": "Amount", "format": "custom" },
+                    { "field": "date", "label": "Date", "format": "date", "sortable": true }
+                  ],
+                  "pageSize": 20,
+                  "empty": "Nothing filed yet. Ask your agent to file your receipts, or file one yourself."
+                },
+                "slots": {
+                  "cell": {
+                    "control": "core:stack",
+                    "children": [
+                      {
+                        "control": "core:badge",
+                        "when": "column.field == 'status'",
+                        "props": {
+                          "label": "=default({'filed': 'Being checked', 'flagged': 'Needs a reason', 'ready': 'Ready to claim', 'submitted': 'On a claim', 'paid': 'Paid', 'rejected': 'Refused', 'withdrawn': 'Withdrawn'}[item.status], item.status)",
+                          "tone": "=default({'flagged': 'warning', 'ready': 'info', 'submitted': 'info', 'paid': 'success', 'rejected': 'danger'}[item.status], 'neutral')"
+                        }
+                      },
+                      {
+                        "control": "core:text",
+                        "when": "column.field == 'amount'",
+                        "props": { "value": "=formatNumber(item.amount, {'style': 'currency', 'currency': item.currency})" }
+                      }
+                    ]
+                  }
+                },
+                "on": { "select": { "navigate": "expense", "with": { "reference": "=event.item.reference" } } }
+              }
+            ]
+          }
+        },
+        "expense": {
+          "title": "=let(e, first(state.expenses.filter(x, x.reference == view.reference)), e == null ? 'Expense' : e.merchant)",
+          "input": {
+            "reference": { "type": "string", "description": "Which expense to show." }
+          },
+          "state": {
+            "reason": { "type": "string?", "description": "The reason being typed for an expense outside the policy." },
+            "problem": { "type": "string?", "description": "Why the last thing tried here did not work." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:alert",
+                "when": "!state.expenses.exists(e, e.reference == view.reference)",
+                "props": { "title": "This expense is not on file", "message": "Close it to see the list.", "tone": "info" }
+              },
+              {
+                "control": "core:stack",
+                "each": { "in": "state.expenses.filter(e, e.reference == view.reference)", "as": "e", "key": "e.reference" },
+                "props": { "gap": "large" },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal", "gap": "small" },
+                    "children": [
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=default({'filed': 'Being checked', 'flagged': 'Needs a reason', 'ready': 'Ready to claim', 'submitted': 'On a claim', 'paid': 'Paid', 'rejected': 'Refused', 'withdrawn': 'Withdrawn'}[e.status], e.status)",
+                          "tone": "=default({'flagged': 'warning', 'ready': 'info', 'submitted': 'info', 'paid': 'success', 'rejected': 'danger'}[e.status], 'neutral')"
+                        }
+                      },
+                      { "control": "core:badge", "props": { "label": "=default({'travel': 'Travel', 'lodging': 'Lodging', 'meals': 'Meals', 'groundTransport': 'Taxis and trains', 'supplies': 'Supplies', 'software': 'Software', 'other': 'Other'}[e.category], e.category)" } }
+                    ]
+                  },
+                  {
+                    "control": "core:alert",
+                    "when": "size(e.problems) > 0",
+                    "props": { "title": "=e.status == 'rejected' ? 'Refused' : 'Outside the policy'", "message": "=join(e.problems, ' ')", "tone": "=e.status == 'rejected' ? 'danger' : 'warning'" }
+                  },
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 2, "gap": "medium" },
+                    "children": [
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Amount", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=formatNumber(e.amount, {'style': 'currency', 'currency': e.currency})", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Date on the receipt", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=formatDate(e.date, 'long')", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "What it was for", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=e.purpose == '' ? 'Not given' : e.purpose", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Filed", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=`${relativeTime(e.filedAt)}, ${e.onBehalfOf == null ? 'by you' : 'by your agent'}`", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Receipt", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=`${startsWith(e.reference, 'hand-') ? 'No number' : e.reference}, ${e.receipt == null ? 'no file attached' : 'file attached'}`", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Claim", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=e.claimId == null ? 'Not claimed yet' : e.claimId", "style": "emphasis" } }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:stack",
+                    "when": "e.justification != ''",
+                    "props": { "gap": "small" },
+                    "children": [
+                      { "control": "core:text", "props": { "value": "Your reason", "style": "caption" } },
+                      { "control": "core:text", "props": { "value": "=e.justification" } }
+                    ]
+                  },
+                  {
+                    "control": "core:form",
+                    "when": "e.status == 'flagged'",
+                    "props": { "label": "Reason for paying it", "submitLabel": "Use this reason" },
+                    "on": {
+                      "submit": [
+                        { "set": "view.problem", "to": null },
+                        { "run": "justifyExpense", "with": { "reference": "=e.reference", "justification": "=default(view.reason, '')" }, "onError": [ { "set": "view.problem", "to": "=error.message" } ] }
+                      ]
+                    },
+                    "children": [
+                      { "control": "core:textInput", "props": { "label": "Why should it still be paid?", "hint": "In your own words, at least ten characters. It goes with the claim.", "multiline": true, "required": true }, "bind": { "value": "view.reason" } }
+                    ]
+                  },
+                  {
+                    "control": "core:stack",
+                    "when": "e.status in ['filed', 'flagged', 'ready']",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": { "label": "Withdraw", "variant": "quiet", "icon": "delete", "destructive": true },
+                        "on": { "press": { "run": "withdrawExpense", "with": { "reference": "=e.reference" }, "onError": [ { "set": "view.problem", "to": "=error.message" } ] } }
+                      }
+                    ]
+                  },
+                  { "control": "core:alert", "when": "view.problem != null", "props": { "title": "That did not work", "message": "=default(view.problem, '')", "tone": "danger" } }
+                ]
+              }
+            ]
+          }
+        },
+        "fileReceipt": {
+          "title": "File a receipt",
+          "state": {
+            "merchant": { "type": "string?", "description": "Who was paid." },
+            "amount": { "type": "number?", "description": "The total paid." },
+            "date": { "type": "date?", "initial": "=env.today", "description": "The date on the receipt." },
+            "category": { "type": "string?", "description": "What kind of spending it was." },
+            "purpose": { "type": "string?", "description": "What it was for." },
+            "reference": { "type": "string?", "description": "The receipt number, if it has one." },
+            "problem": { "type": "string?", "description": "Why the receipt could not be filed." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Receipt", "submitLabel": "File", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "set": "view.problem", "to": null },
+                {
+                  "run": "fileExpenses",
+                  "with": {
+                    "receipts": [
+                      {
+                        "reference": "=trim(default(view.reference, '')) == '' ? `hand-${uuid()}` : trim(view.reference)",
+                        "merchant": "=trim(default(view.merchant, ''))",
+                        "date": "=view.date",
+                        "amount": "=view.amount",
+                        "currency": "=default(state.policy.currency, 'USD')",
+                        "category": "=default(view.category, 'other')",
+                        "purpose": "=trim(default(view.purpose, ''))"
+                      }
+                    ]
+                  },
+                  "onError": [ { "set": "view.problem", "to": "=error.message" } ]
+                },
+                { "if": "view.problem == null", "then": [ { "navigate": "back" } ] }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "Merchant", "hint": "Who was paid, as printed on the receipt.", "required": true, "maxLength": 120 }, "bind": { "value": "view.merchant" } },
+              { "control": "core:numberInput", "props": { "label": "Amount", "hint": "The total paid, with tax and tip.", "format": "currency", "currency": "=default(state.policy.currency, 'USD')", "min": 0, "required": true }, "bind": { "value": "view.amount" } },
+              { "control": "core:dateInput", "props": { "label": "Date on the receipt", "max": "=env.today", "required": true }, "bind": { "value": "view.date" } },
+              {
+                "control": "core:choice",
+                "props": {
+                  "label": "Category",
+                  "required": true,
+                  "options": [
+                    { "value": "meals", "label": "Meals" },
+                    { "value": "travel", "label": "Travel" },
+                    { "value": "lodging", "label": "Lodging" },
+                    { "value": "groundTransport", "label": "Taxis and trains" },
+                    { "value": "supplies", "label": "Supplies" },
+                    { "value": "software", "label": "Software" },
+                    { "value": "other", "label": "Other" }
+                  ]
+                },
+                "bind": { "value": "view.category" }
+              },
+              { "control": "core:textInput", "props": { "label": "What it was for", "hint": "For example: Dinner with the Acme team", "maxLength": 200 }, "bind": { "value": "view.purpose" } },
+              { "control": "core:textInput", "props": { "label": "Receipt number", "hint": "Optional. Filing the same number twice is refused.", "maxLength": 80 }, "bind": { "value": "view.reference" } },
+              { "control": "core:alert", "when": "view.problem != null", "props": { "title": "The receipt could not be filed", "message": "=default(view.problem, '')", "tone": "danger" } }
+            ]
+          }
+        },
+        "claim": {
+          "title": "File a claim",
+          "state": {
+            "purpose": { "type": "string?", "description": "What the spending was for overall." },
+            "problem": { "type": "string?", "description": "Why the claim could not be filed." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Claim", "submitLabel": "File claim", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "set": "view.problem", "to": null },
+                { "run": "submitClaim", "with": { "purpose": "=trim(default(view.purpose, ''))" }, "onError": [ { "set": "view.problem", "to": "=error.message" } ] },
+                { "if": "view.problem == null", "then": [ { "navigate": "back" } ] }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              {
+                "control": "core:text",
+                "props": { "value": "=`This claims ${size(state.ready)} ${plural(size(state.ready), {'one': 'expense', 'other': 'expenses'})} from your organization, ${formatNumber(state.readyTotal, {'style': 'currency', 'currency': default(state.policy.currency, 'USD')})} in all. Once filed, it cannot be taken back.`" }
+              },
+              { "control": "core:textInput", "props": { "label": "What was it all for?", "hint": "For example: Customer visits in November", "required": true, "maxLength": 200 }, "bind": { "value": "view.purpose" } },
+              { "control": "core:alert", "when": "view.problem != null", "props": { "title": "The claim could not be filed", "message": "=default(view.problem, '')", "tone": "danger" } }
+            ]
+          }
+        }
       }
     }
   }

@@ -4,11 +4,11 @@
   "id": "com.example.site-inspection",
   "version": "1.0.0",
   "meta": {
-    "name": "Site Inspection",
+    "name": "Site inspection",
     "description": "A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.",
     "license": "Apache-2.0",
     "tags": ["inspection", "safety", "offline", "field work"],
-    "icon": "check"
+    "icon": "camera"
   },
   "uses": {
     "catalogs": {
@@ -195,9 +195,6 @@
     },
     "draftSite": { "type": "string?", "scope": "session", "description": "Site name being typed." },
     "draftAddress": { "type": "string?", "scope": "session", "description": "Site address being typed." },
-    "draftName": { "type": "string?", "scope": "session", "description": "Your name being typed." },
-    "draftCompany": { "type": "string?", "scope": "session", "description": "Your company being typed." },
-    "draftLicense": { "type": "string?", "scope": "session", "description": "Your license number being typed." },
     "problem": { "type": "string?", "scope": "session", "description": "The last thing that went wrong, shown until dismissed." },
     "current": {
       "type": "Inspection?",
@@ -496,19 +493,37 @@
   "surfaces": {
     "visual": {
       "start": "home",
+      "navigation": [
+        { "view": "home", "label": "Inspections", "icon": "check" },
+        { "view": "profile", "label": "Your details", "icon": "user" }
+      ],
       "views": {
         "home": {
-          "title": "Site inspections",
+          "title": "Inspections",
           "body": {
             "control": "core:stack",
             "props": { "gap": "large" },
             "children": [
               {
-                "control": "core:badge",
+                "control": "core:grid",
+                "props": { "columns": 3 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "In progress", "value": "=size(state.drafts)" } },
+                  { "control": "core:stat", "props": { "label": "Waiting to send", "value": "=size(state.queued)" } },
+                  { "control": "core:stat", "props": { "label": "Sent", "value": "=size(state.sent)" } }
+                ]
+              },
+              {
+                "control": "core:text",
                 "props": {
-                  "label": "=env.online ? 'Online' : 'No connection: finished inspections will be sent later'",
-                  "tone": "=env.online ? 'success' : 'warning'"
+                  "style": "caption",
+                  "value": "=env.online ? 'Online: finished inspections are sent at once.' : 'No connection: everything is saved on this device and sent when the connection comes back.'"
                 }
+              },
+              {
+                "control": "core:alert",
+                "when": "!env.online",
+                "props": { "title": "No connection", "message": "Finished inspections will be sent later. You can keep working.", "tone": "warning" }
               },
               {
                 "control": "core:alert",
@@ -517,26 +532,23 @@
                 "on": { "dismiss": { "set": "state.problem", "to": null } }
               },
               {
-                "control": "core:alert",
+                "control": "core:group",
                 "when": "state.profile == null",
-                "props": { "title": "Add your details first", "message": "Your name and company are printed on every report.", "tone": "info" }
-              },
-              {
-                "control": "core:button",
-                "props": { "label": "=state.profile == null ? 'Add your details' : `Inspector: ${state.profile.name}, ${state.profile.company}`", "variant": "quiet", "icon": "user" },
-                "on": {
-                  "press": [
-                    { "set": "state.draftName", "to": "=default(state.profile.name, null)" },
-                    { "set": "state.draftCompany", "to": "=default(state.profile.company, null)" },
-                    { "set": "state.draftLicense", "to": "=default(state.profile.license, null)" },
-                    { "navigate": "profile" }
-                  ]
-                }
+                "props": { "title": "Add your details first", "description": "Your name and company are printed on every report.", "variant": "card" },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      { "control": "core:button", "props": { "label": "Add your details", "variant": "primary", "icon": "user" }, "on": { "press": { "navigate": "profile" } } }
+                    ]
+                  }
+                ]
               },
               {
                 "control": "core:group",
                 "when": "state.profile != null",
-                "props": { "title": "Start an inspection", "variant": "card" },
+                "props": { "title": "Start an inspection", "description": "=state.profile == null ? '' : `You inspect as ${state.profile.name}, ${state.profile.company}.`", "variant": "card" },
                 "children": [
                   {
                     "control": "core:form",
@@ -569,30 +581,22 @@
               },
               {
                 "control": "core:group",
-                "props": { "title": "In progress on this device" },
+                "props": { "title": "In progress on this device", "description": "=size(state.drafts) == 0 ? 'Nothing in progress.' : 'Pick one to carry on where you left it.'" },
                 "children": [
                   {
-                    "control": "core:list",
-                    "props": { "label": "Inspections in progress", "items": "=state.drafts", "empty": "Nothing in progress." },
-                    "slots": {
-                      "item": {
-                        "control": "core:stack",
-                        "props": { "variant": "row" },
-                        "children": [
-                          { "control": "core:text", "props": { "value": "=`${item.siteName}, started ${toDate(item.startedAt)}`" } },
-                          {
-                            "control": "core:button",
-                            "props": { "label": "=`Continue ${item.siteName}`", "icon": "forward" },
-                            "on": { "press": [ { "run": "resumeInspection", "with": { "id": "=item.id" } }, { "navigate": "inspect" } ] }
-                          },
-                          {
-                            "control": "core:button",
-                            "props": { "label": "=`Discard ${item.siteName}`", "variant": "quiet", "icon": "delete", "destructive": true },
-                            "on": { "press": { "run": "discardInspection", "with": { "id": "=item.id" } } }
-                          }
-                        ]
-                      }
-                    }
+                    "control": "core:table",
+                    "id": "inProgress",
+                    "when": "size(state.drafts) > 0",
+                    "props": {
+                      "label": "Inspections in progress",
+                      "items": "=state.drafts.map(i, {'id': i.id, 'siteName': i.siteName, 'startedAt': i.startedAt, 'answered': `${state.answers.count(a, a.inspectionId == i.id && a.result != null)} of ${state.answers.count(a, a.inspectionId == i.id)}`})",
+                      "columns": [
+                        { "field": "siteName", "label": "Site", "sortable": true },
+                        { "field": "answered", "label": "Answered" },
+                        { "field": "startedAt", "label": "Started", "format": "datetime", "sortable": true }
+                      ]
+                    },
+                    "on": { "select": [ { "run": "resumeInspection", "with": { "id": "=event.item.id" } }, { "navigate": "inspect" } ] }
                   }
                 ]
               },
@@ -602,19 +606,36 @@
                 "props": { "title": "Waiting to send", "description": "=env.online ? 'These will be sent shortly.' : 'These will be sent when the device is back online.'" },
                 "children": [
                   {
-                    "control": "core:list",
-                    "props": { "label": "Inspections waiting to send", "items": "=state.queued" },
+                    "control": "core:table",
+                    "props": {
+                      "label": "Inspections waiting to send",
+                      "items": "=state.queued",
+                      "columns": [
+                        { "field": "siteName", "label": "Site" },
+                        { "field": "lastError", "label": "Sending", "format": "custom" },
+                        { "field": "finishedAt", "label": "Finished", "format": "datetime" }
+                      ]
+                    },
                     "slots": {
-                      "item": {
-                        "control": "core:text",
-                        "props": { "value": "=item.lastError == null ? `${item.siteName}, finished ${toDate(item.finishedAt)}` : `${item.siteName}: not sent after ${item.attempts} tries (${item.lastError})`" }
+                      "cell": {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=item.lastError == null ? 'Waiting' : `Not sent after ${item.attempts} ${plural(item.attempts, {'one': 'try', 'other': 'tries'})}`",
+                          "tone": "=item.lastError == null ? 'info' : 'warning'"
+                        }
                       }
                     }
                   },
                   {
-                    "control": "core:button",
-                    "props": { "label": "Send now", "icon": "upload", "disabled": "=!env.online" },
-                    "on": { "press": { "run": "sendWaiting", "onError": [ { "set": "state.problem", "to": "=error.message" } ] } }
+                    "control": "core:stack",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": { "label": "Send now", "icon": "upload", "disabled": "=!env.online" },
+                        "on": { "press": { "run": "sendWaiting", "onError": [ { "set": "state.problem", "to": "=error.message" } ] } }
+                      }
+                    ]
                   }
                 ]
               },
@@ -629,12 +650,21 @@
                       "items": "=reverse(state.sent.sortBy(s, s.submittedAt))",
                       "columns": [
                         { "field": "siteName", "label": "Site", "sortable": true },
+                        { "field": "failures", "label": "Problems found", "format": "custom", "sortable": true },
                         { "field": "finishedAt", "label": "Inspected", "format": "datetime", "sortable": true },
-                        { "field": "failures", "label": "Problems found", "format": "number", "sortable": true },
                         { "field": "reportId", "label": "Report" }
                       ],
                       "pageSize": 20,
                       "empty": "No reports sent yet."
+                    },
+                    "slots": {
+                      "cell": {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=item.failures == 0 ? 'None' : `${item.failures} ${plural(item.failures, {'one': 'problem', 'other': 'problems'})}`",
+                          "tone": "=item.failures == 0 ? 'success' : 'warning'"
+                        }
+                      }
                     }
                   }
                 ]
@@ -644,24 +674,37 @@
         },
         "profile": {
           "title": "Your details",
+          "state": {
+            "name": { "type": "string?", "initial": "=state.profile == null ? null : state.profile.name", "description": "Your name being typed." },
+            "company": { "type": "string?", "initial": "=state.profile == null ? null : state.profile.company", "description": "Your company being typed." },
+            "license": { "type": "string?", "initial": "=state.profile == null ? null : state.profile.license", "description": "Your license number being typed." }
+          },
           "body": {
-            "control": "core:form",
-            "props": { "label": "Inspector details", "submitLabel": "Save", "cancelLabel": "Cancel" },
-            "on": {
-              "submit": [
-                {
-                  "run": "saveProfile",
-                  "with": { "name": "=default(state.draftName, '')", "company": "=default(state.draftCompany, '')", "license": "=default(state.draftLicense, '')" },
-                  "onError": [ { "set": "state.problem", "to": "=error.message" } ]
-                },
-                { "navigate": "back" }
-              ],
-              "cancel": { "navigate": "back" }
-            },
+            "control": "core:stack",
+            "props": { "gap": "large" },
             "children": [
-              { "control": "core:textInput", "props": { "label": "Your name", "required": true }, "bind": { "value": "state.draftName" } },
-              { "control": "core:textInput", "props": { "label": "Company", "required": true }, "bind": { "value": "state.draftCompany" } },
-              { "control": "core:textInput", "props": { "label": "License or card number", "hint": "Optional" }, "bind": { "value": "state.draftLicense" } }
+              { "control": "core:text", "props": { "value": "Printed on every report you send. They follow you to every device you use this app on.", "style": "caption" } },
+              {
+                "control": "core:form",
+                "props": { "label": "Inspector details", "submitLabel": "Save", "cancelLabel": "Cancel" },
+                "on": {
+                  "submit": [
+                    {
+                      "run": "saveProfile",
+                      "with": { "name": "=default(view.name, '')", "company": "=default(view.company, '')", "license": "=default(view.license, '')" },
+                      "onError": [ { "set": "state.problem", "to": "=error.message" } ]
+                    },
+                    { "navigate": "back" },
+                    { "navigate": "home" }
+                  ],
+                  "cancel": [ { "navigate": "back" }, { "navigate": "home" } ]
+                },
+                "children": [
+                  { "control": "core:textInput", "props": { "label": "Your name", "required": true }, "bind": { "value": "view.name" } },
+                  { "control": "core:textInput", "props": { "label": "Company", "required": true }, "bind": { "value": "view.company" } },
+                  { "control": "core:textInput", "props": { "label": "License or card number", "hint": "Optional" }, "bind": { "value": "view.license" } }
+                ]
+              }
             ]
           }
         },
@@ -674,7 +717,7 @@
               {
                 "control": "core:alert",
                 "when": "state.current == null",
-                "props": { "title": "No inspection is open", "message": "Go back and start or continue one.", "tone": "info" }
+                "props": { "title": "No inspection is open", "message": "Close this and start or continue one from the list.", "tone": "info" }
               },
               {
                 "control": "core:stack",
@@ -682,34 +725,55 @@
                 "props": { "gap": "large" },
                 "children": [
                   {
-                    "control": "core:badge",
+                    "control": "core:alert",
                     "when": "!env.online",
-                    "props": { "label": "No connection. Everything is saved on this device.", "tone": "warning" }
+                    "props": { "title": "No connection", "message": "Everything is saved on this device.", "tone": "warning" }
                   },
                   {
-                    "control": "core:group",
-                    "props": { "title": "Where", "variant": "plain" },
+                    "control": "core:alert",
+                    "when": "state.problem != null",
+                    "props": { "title": "Something went wrong", "message": "=default(state.problem, '')", "tone": "warning", "dismissible": true },
+                    "on": { "dismiss": { "set": "state.problem", "to": null } }
+                  },
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 2, "gap": "medium" },
                     "children": [
                       {
-                        "control": "core:text",
-                        "when": "state.current.location != null",
-                        "props": { "value": "=`Recorded at ${round(state.current.location.latitude, 5)}, ${round(state.current.location.longitude, 5)}${has(state.current.location.accuracy) ? `, within ${round(state.current.location.accuracy)} m` : ''}.`" }
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Started", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=relativeTime(state.current.startedAt)", "style": "emphasis" } }
+                        ]
                       },
                       {
-                        "control": "core:text",
-                        "when": "state.current.siteAddress != ''",
-                        "props": { "value": "=state.current.siteAddress" }
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Address", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=state.current.siteAddress == '' ? 'Not given' : state.current.siteAddress", "style": "emphasis" } }
+                        ]
                       },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Location", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=state.current.location == null ? (capabilities.location.available ? 'Not recorded yet' : 'This device cannot record one') : `${round(state.current.location.latitude, 5)}, ${round(state.current.location.longitude, 5)}${has(state.current.location.accuracy) ? `, within ${round(state.current.location.accuracy)} m` : ''}`", "style": "emphasis" } }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:stack",
+                    "when": "state.current.location == null && capabilities.location.available",
+                    "props": { "variant": "toolbar" },
+                    "children": [
                       {
                         "control": "core:button",
-                        "when": "state.current.location == null && capabilities.location.available",
                         "props": { "label": "Record location", "icon": "location" },
                         "on": { "press": { "run": "recordLocation", "onError": [ { "set": "state.problem", "to": "=`The location could not be recorded: ${error.message}`" } ] } }
-                      },
-                      {
-                        "control": "core:text",
-                        "when": "!capabilities.location.available",
-                        "props": { "value": "This device cannot record a location, so the report uses the address.", "style": "caption" }
                       }
                     ]
                   },
@@ -744,7 +808,7 @@
                             "control": "core:textInput",
                             "when": "state.answerByItem[check.id][0].result != null",
                             "props": {
-                              "label": "=`Note on: ${check.prompt}`",
+                              "label": "Note",
                               "hint": "What you saw and what needs doing.",
                               "multiline": true,
                               "value": "=state.answerByItem[check.id][0].note"
@@ -762,16 +826,22 @@
                             "props": { "value": "A photo is needed for this problem.", "style": "emphasis" }
                           },
                           {
-                            "control": "core:button",
+                            "control": "core:stack",
                             "when": "capabilities.camera.available && state.answerByItem[check.id][0].result == 'fail'",
-                            "props": { "label": "=`Take a photo for: ${check.prompt}`", "icon": "camera" },
-                            "on": { "press": { "run": "takePhoto", "with": { "itemId": "=check.id" }, "onError": [ { "set": "state.problem", "to": "=error.message" } ] } }
+                            "props": { "variant": "toolbar" },
+                            "children": [
+                              {
+                                "control": "core:button",
+                                "props": { "label": "Take a photo", "icon": "camera" },
+                                "on": { "press": { "run": "takePhoto", "with": { "itemId": "=check.id" }, "onError": [ { "set": "state.problem", "to": "=error.message" } ] } }
+                              }
+                            ]
                           },
                           {
                             "control": "core:fileInput",
                             "when": "!capabilities.camera.available && state.answerByItem[check.id][0].result == 'fail'",
                             "props": {
-                              "label": "=`Attach photos for: ${check.prompt}`",
+                              "label": "Attach photos",
                               "accept": ["image"],
                               "multiple": true,
                               "capture": "camera",
@@ -799,27 +869,37 @@
                     "when": "state.unanswered > 0 || size(state.missingPhotos) > 0",
                     "props": {
                       "style": "caption",
-                      "value": "=state.unanswered > 0 ? `${state.unanswered} items still need an answer.` : `Add a photo for: ${join(state.missingPhotos, '; ')}`"
+                      "value": "=state.unanswered > 0 ? `${state.unanswered} ${plural(state.unanswered, {'one': 'item still needs', 'other': 'items still need'})} an answer.` : `Add a photo for: ${join(state.missingPhotos, '; ')}`"
                     }
                   },
                   {
-                    "control": "core:button",
-                    "props": {
-                      "label": "=env.online ? 'Finish and send' : 'Finish and send later'",
-                      "variant": "primary",
-                      "icon": "check",
-                      "disabled": "=state.unanswered > 0 || size(state.missingPhotos) > 0"
-                    },
-                    "on": {
-                      "press": [
-                        { "run": "finishInspection", "onError": [ { "set": "state.problem", "to": "=error.message" } ] },
-                        { "if": "state.currentId == null", "then": [ { "navigate": "home" } ] }
-                      ]
-                    }
+                    "control": "core:stack",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "=env.online ? 'Finish and send' : 'Finish and send later'",
+                          "variant": "primary",
+                          "icon": "check",
+                          "disabled": "=state.unanswered > 0 || size(state.missingPhotos) > 0"
+                        },
+                        "on": {
+                          "press": [
+                            { "run": "finishInspection", "onError": [ { "set": "state.problem", "to": "=error.message" } ] },
+                            { "if": "state.currentId == null", "then": [ { "navigate": "home" } ] }
+                          ]
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": { "label": "Discard", "variant": "quiet", "icon": "delete", "destructive": true },
+                        "on": { "press": [ { "run": "discardInspection", "with": { "id": "=state.currentId" } }, { "navigate": "home" } ] }
+                      }
+                    ]
                   }
                 ]
-              },
-              { "control": "core:button", "props": { "label": "Back to inspections", "variant": "quiet", "icon": "back" }, "on": { "press": { "navigate": "home" } } }
+              }
             ]
           }
         }

@@ -1,10 +1,14 @@
-# Support Dashboard with premium charts
+# Support plus: the support dashboard with a premium chart
 
 > "Use the premium charts from that new catalog in my dashboard."
 
 ## What it does
 
-The support dashboard from `../support-dashboard/`, unchanged except for the priority chart, which is now drawn by `breakdownChart` from a commercial catalog (`../catalogs/com.example.premium-charts.oadcatalog.json`). The vendor chart adds a target reference line, value labels and an export button that saves the chart or its data to a file the user picks. On a host that cannot provide the vendor control, the node's `fallback` draws the same data with the core chart and the dashboard works as before.
+The support dashboard from `../support-dashboard/`, named "Support plus", with the same two sections (Tickets, with the figures, the list and each ticket opened beside it; and Overview), unchanged except for the priority chart on Overview, which is now drawn by `breakdownChart` from a commercial catalog (`../catalogs/com.example.premium-charts.oadcatalog.json`). The vendor chart adds a target reference line, value labels and an export button that saves the chart or its data to a file the user picks. On a host that cannot provide the vendor control, the node's `fallback` draws the same data with the core chart and the dashboard works as before.
+
+## What it asks for
+
+One permission, asked when the app first opens: reading the help desk's tickets, at most 600 reads an hour. Saving the chart or its data is never asked ahead: the person picks the place each time, and that choice is the permission (App info says "You choose each time").
 
 ## What it exercises
 

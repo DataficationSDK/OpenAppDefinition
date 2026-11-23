@@ -4,11 +4,23 @@
 
 ## What it does
 
-A headless app for an agent. The agent reads the receipts itself and calls `fileExpenses` once with merchant, date, amount, currency and category for each. Every expense is checked against the organization's expense policy: per-item and per-day limits, receipt requirements, currency, and likely duplicates. Expenses within policy become ready; the rest are flagged with plain-language problems, and the agent asks the user to justify or withdraw them. `submitClaim` files one claim for everything ready and needs the user's confirmation. While claims are under review, the app checks on them every six hours, marks expenses paid or refused, and reminds the user once a few days before the monthly filing deadline, all without anyone having the app open.
+An app used mostly by an agent, with one small screen for its person. The agent reads the receipts itself and calls `fileExpenses` once with merchant, date, amount, currency and category for each. Every expense is checked against the organization's expense policy: per-item and per-day limits, receipt requirements, currency, and likely duplicates. Expenses within policy become ready; the rest are flagged with plain-language problems, and the agent asks the user to justify or withdraw them. `submitClaim` files one claim for everything ready and needs the user's confirmation. While claims are under review, the app checks on them every six hours, marks expenses paid or refused, and reminds the user once a few days before the monthly filing deadline, all without anyone having the app open.
+
+What the person sees, on one page titled "Expenses":
+
+- figures in the title band: the total ready to claim, how many expenses need a reason, how many are on a claim, and the next filing deadline;
+- every filed expense in a table (merchant, status as a badge in words such as "Needs a reason" or "Ready to claim", amount in its own currency, date). Picking one opens it beside the list with its amount, date, purpose, who filed it and when, its receipt and its claim, the policy problems found, and what the person can do: give a reason for an expense outside the policy, or withdraw it;
+- a button to file a receipt by hand, and one to file a claim for everything ready, which asks for confirmation in place before anything is sent.
+
+The descriptions of the actions are what a person reads when the agent asks to run one, so each says what it does and what cannot be undone.
+
+## What it asks for
+
+Three permissions when the app first opens: reading the expense policy, following the claims you filed (at most 12 checks a day), and filing claims in your name (at most 5 a day, for 90 days; each claim still needs your confirmation). Reminders and running while nobody has the app open are optional and are asked the first time they are needed.
 
 ## What it exercises
 
-- **Agent surface only.** No visual or voice surface; the agent surface narrows tools, resources and events and adds instructions.
+- **An agent surface with a small visual one.** The agent surface narrows tools, resources and events and adds instructions; the visual surface shows the same expenses to the person, with a record opened beside its list and view state for the forms.
 - **Typed actions.** `fileExpenses` takes `Receipt[]` and returns `Expense[]`; `submitClaim` returns the catalog's `Claim` type.
 - **Policy check as derived state and guards.** `findings` is derived from the sourced `policy` and the open expenses; the `review` collection flow uses it to move each expense to `flagged` or `ready`, and the `justify` transition's `allow` requires a real reason.
 - **`confirm` on the consequential action.** `submitClaim` cannot run for an agent without a person confirming.

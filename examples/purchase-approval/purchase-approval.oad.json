@@ -4,7 +4,7 @@
   "id": "com.example.purchase-approval",
   "version": "1.0.0",
   "meta": {
-    "name": "Purchase Approvals",
+    "name": "Purchase approvals",
     "description": "Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.",
     "license": "Apache-2.0",
     "tags": ["approvals", "purchasing", "team"],
@@ -570,9 +570,13 @@
     },
     "visual": {
       "start": "home",
+      "navigation": [
+        { "view": "home", "label": "Your requests", "icon": "file" },
+        { "view": "finance", "label": "Finance", "icon": "users", "when": "'finance' in user.roles" }
+      ],
       "views": {
         "home": {
-          "title": "Purchase approvals",
+          "title": "Your requests",
           "body": {
             "control": "core:stack",
             "props": { "gap": "large" },
@@ -581,7 +585,7 @@
                 "control": "core:stack",
                 "props": { "variant": "row" },
                 "children": [
-                  { "control": "core:text", "props": { "value": "=`Requests over ${state.settings.threshold} ${state.settings.currency} need your manager's approval, then finance's.`", "style": "caption" } },
+                  { "control": "core:text", "props": { "value": "=`Requests over ${formatNumber(state.settings.threshold, {'style': 'currency', 'currency': state.settings.currency, 'digits': state.settings.threshold == floor(state.settings.threshold) ? 0 : 2})} need your manager's approval, then finance's. Anything at or under it is approved at once.`", "style": "caption" } },
                   {
                     "control": "core:button",
                     "props": { "label": "New request", "variant": "primary", "icon": "add" },
@@ -593,7 +597,7 @@
                 "control": "core:group",
                 "id": "waitingForYou",
                 "when": "state.openRequests.exists(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))",
-                "props": { "title": "Waiting for you", "variant": "card" },
+                "props": { "title": "Waiting for your decision", "variant": "card" },
                 "children": [
                   {
                     "control": "core:table",
@@ -602,8 +606,8 @@
                       "items": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))",
                       "columns": [
                         { "field": "title", "label": "Request" },
+                        { "field": "amount", "label": "Amount", "format": "currency", "currency": "=state.settings.currency", "sortable": true },
                         { "field": "requesterName", "label": "From" },
-                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
                         { "field": "submittedAt", "label": "Submitted", "format": "datetime", "sortable": true }
                       ],
                       "empty": "Nothing is waiting for you."
@@ -613,29 +617,81 @@
                 ]
               },
               {
+                "control": "core:table",
+                "id": "yourRequests",
+                "props": {
+                  "label": "Your purchase requests",
+                  "items": "=reverse(state.requests.filter(r, r.requesterId == user.id).sortBy(r, r.createdAt))",
+                  "columns": [
+                    { "field": "title", "label": "Request" },
+                    { "field": "status", "label": "Status", "format": "custom" },
+                    { "field": "amount", "label": "Amount", "format": "currency", "currency": "=state.settings.currency", "sortable": true },
+                    { "field": "createdAt", "label": "Asked", "format": "datetime", "sortable": true }
+                  ],
+                  "pageSize": 20,
+                  "empty": "You have not asked to buy anything yet. Use New request to start."
+                },
+                "slots": {
+                  "cell": {
+                    "control": "core:badge",
+                    "props": {
+                      "label": "=default({'draft': 'Draft', 'managerReview': 'With your manager', 'escalated': 'Escalated', 'financeReview': 'With finance', 'approved': 'Approved', 'rejected': 'Declined', 'withdrawn': 'Withdrawn'}[value], value)",
+                      "tone": "=default({'approved': 'success', 'rejected': 'danger', 'escalated': 'warning', 'managerReview': 'info', 'financeReview': 'info'}[value], 'neutral')"
+                    }
+                  }
+                },
+                "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
+              },
+              { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That did not work", "message": "=default(state.formError, '')", "tone": "danger", "dismissible": true }, "on": { "dismiss": { "set": "state.formError", "to": null } } }
+            ]
+          }
+        },
+        "finance": {
+          "title": "Finance",
+          "body": {
+            "control": "core:stack",
+            "id": "finance",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:grid",
+                "props": { "columns": 3 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Approved this month", "value": "=state.approvedThisMonth", "format": "currency", "currency": "=state.settings.currency" } },
+                  { "control": "core:stat", "props": { "label": "Waiting for a decision", "value": "=size(state.openRequests)" } },
+                  { "control": "core:stat", "props": { "label": "Waiting over five days", "value": "=size(state.overdue)" } }
+                ]
+              },
+              {
+                "control": "core:alert",
+                "when": "!('finance' in user.roles)",
+                "props": { "title": "This section is for finance", "message": "You can see the figures, but only members of finance can change the approval limit or give the final approval.", "tone": "info" }
+              },
+              {
                 "control": "core:group",
-                "props": { "title": "Your requests" },
+                "props": { "title": "Waiting for a decision", "description": "Every request in the team that has not been decided yet. Pick one to see it." },
                 "children": [
                   {
                     "control": "core:table",
                     "props": {
-                      "label": "Your purchase requests",
-                      "items": "=reverse(state.requests.filter(r, r.requesterId == user.id).sortBy(r, r.createdAt))",
+                      "label": "All requests waiting for a decision",
+                      "items": "=state.openRequests",
                       "columns": [
                         { "field": "title", "label": "Request" },
-                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
-                        { "field": "status", "label": "Status", "format": "custom" },
-                        { "field": "createdAt", "label": "Created", "format": "datetime", "sortable": true }
+                        { "field": "amount", "label": "Amount", "format": "currency", "currency": "=state.settings.currency", "sortable": true },
+                        { "field": "status", "label": "Stage", "format": "custom" },
+                        { "field": "requesterName", "label": "From" },
+                        { "field": "managerName", "label": "Manager" },
+                        { "field": "submittedAt", "label": "Submitted", "format": "datetime", "sortable": true }
                       ],
-                      "pageSize": 20,
-                      "empty": "You have not asked to buy anything yet. Use New request to start."
+                      "empty": "No requests are waiting."
                     },
                     "slots": {
                       "cell": {
                         "control": "core:badge",
                         "props": {
-                          "label": "=value == 'draft' ? 'Draft' : (value == 'managerReview' ? 'With your manager' : (value == 'escalated' ? 'Escalated' : (value == 'financeReview' ? 'With finance' : (value == 'approved' ? 'Approved' : (value == 'rejected' ? 'Declined' : 'Withdrawn')))))",
-                          "tone": "=value == 'approved' ? 'success' : (value == 'rejected' ? 'danger' : (value == 'draft' ? 'neutral' : (value == 'escalated' ? 'warning' : 'info')))"
+                          "label": "=default({'managerReview': 'With the manager', 'escalated': 'Escalated', 'financeReview': 'With finance'}[value], value)",
+                          "tone": "=value == 'escalated' ? 'warning' : 'info'"
                         }
                       }
                     },
@@ -645,36 +701,12 @@
               },
               {
                 "control": "core:group",
-                "id": "finance",
                 "when": "'finance' in user.roles",
-                "props": { "title": "Finance overview" },
+                "props": {
+                  "title": "Approval limit",
+                  "description": "=`Requests over this amount need the requester's manager's approval, then finance's. It is ${formatNumber(state.settings.threshold, {'style': 'currency', 'currency': state.settings.currency, 'digits': state.settings.threshold == floor(state.settings.threshold) ? 0 : 2})} now.`"
+                },
                 "children": [
-                  {
-                    "control": "core:grid",
-                    "props": { "columns": 3 },
-                    "children": [
-                      { "control": "core:stat", "props": { "label": "Approved this month", "value": "=state.approvedThisMonth", "format": "currency", "currency": "=state.settings.currency" } },
-                      { "control": "core:stat", "props": { "label": "Waiting for a decision", "value": "=size(state.openRequests)" } },
-                      { "control": "core:stat", "props": { "label": "Waiting over five days", "value": "=size(state.overdue)" } }
-                    ]
-                  },
-                  {
-                    "control": "core:table",
-                    "props": {
-                      "label": "All requests waiting for a decision",
-                      "items": "=state.openRequests",
-                      "columns": [
-                        { "field": "title", "label": "Request" },
-                        { "field": "requesterName", "label": "From" },
-                        { "field": "managerName", "label": "Manager" },
-                        { "field": "status", "label": "Stage" },
-                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
-                        { "field": "submittedAt", "label": "Submitted", "format": "datetime", "sortable": true }
-                      ],
-                      "empty": "No requests are waiting."
-                    },
-                    "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
-                  },
                   {
                     "control": "core:form",
                     "props": { "label": "Approval limit", "submitLabel": "Change limit" },
@@ -682,7 +714,7 @@
                       "submit": { "run": "setApprovalLimit", "with": { "threshold": "=state.draftLimit" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] }
                     },
                     "children": [
-                      { "control": "core:numberInput", "props": { "label": "=`Approval limit (now ${state.settings.threshold})`", "format": "currency", "currency": "=state.settings.currency", "min": 0, "required": true }, "bind": { "value": "state.draftLimit" } }
+                      { "control": "core:numberInput", "props": { "label": "New approval limit", "format": "currency", "currency": "=state.settings.currency", "min": 0, "required": true }, "bind": { "value": "state.draftLimit" } }
                     ]
                   }
                 ]
@@ -756,7 +788,7 @@
           }
         },
         "request": {
-          "title": "Purchase request",
+          "title": "=let(r, first(state.requests.filter(x, x.id == view.id)), r == null ? 'Purchase request' : r.title)",
           "input": {
             "id": { "type": "string", "description": "Which request to show." }
           },
@@ -766,39 +798,88 @@
               {
                 "control": "core:alert",
                 "when": "!state.requests.exists(r, r.id == view.id)",
-                "props": { "title": "Request not found", "message": "It may have been removed. Go back to the list.", "tone": "info" }
+                "props": { "title": "Request not found", "message": "It may have been removed. Close it to see the list.", "tone": "info" }
               },
               {
                 "control": "core:stack",
                 "each": { "in": "state.requests.filter(r, r.id == view.id)", "as": "request", "key": "request.id" },
                 "props": { "gap": "large" },
                 "children": [
-                  { "control": "core:heading", "props": { "value": "=request.title", "level": 1 } },
                   {
-                    "control": "core:grid",
-                    "props": { "columns": 3 },
-                    "children": [
-                      { "control": "core:stat", "props": { "label": "Amount", "value": "=request.amount", "format": "currency", "currency": "=request.currency" } },
-                      { "control": "core:stat", "props": { "label": "Vendor", "value": "=request.vendor" } },
-                      { "control": "core:stat", "props": { "label": "Requested by", "value": "=request.requesterName" } }
-                    ]
-                  },
-                  { "control": "core:text", "when": "request.description != ''", "props": { "value": "=request.description" } },
-                  { "control": "core:text", "when": "request.neededBy != null", "props": { "value": "=`Needed by ${request.neededBy}.`", "style": "caption" } },
-                  {
-                    "control": "core:group",
-                    "props": { "title": "History" },
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal", "gap": "small" },
                     "children": [
                       {
-                        "control": "core:list",
-                        "props": { "label": "Request history", "items": "=request.history", "itemKey": "at", "empty": "Not submitted yet." },
-                        "slots": {
-                          "item": {
-                            "control": "core:text",
-                            "props": { "value": "=`${item.at}: ${item.byName} ${item.action == 'sentBack' ? 'sent it back' : (item.action == 'noticeFailed' ? 'could not send a notification' : item.action)}${item.note == '' ? '' : '. ' + item.note}`" }
-                          }
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=default({'draft': 'Draft', 'managerReview': 'With the manager', 'escalated': 'Escalated', 'financeReview': 'With finance', 'approved': 'Approved', 'rejected': 'Declined', 'withdrawn': 'Withdrawn'}[request.status], request.status)",
+                          "tone": "=default({'approved': 'success', 'rejected': 'danger', 'escalated': 'warning', 'managerReview': 'info', 'financeReview': 'info'}[request.status], 'neutral')"
                         }
+                      },
+                      { "control": "core:badge", "props": { "label": "=default({'equipment': 'Equipment', 'software': 'Software', 'services': 'Services', 'travel': 'Travel', 'supplies': 'Supplies', 'other': 'Other'}[request.category], request.category)" } }
+                    ]
+                  },
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 2, "gap": "medium" },
+                    "children": [
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Amount", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=formatNumber(request.amount, {'style': 'currency', 'currency': request.currency, 'digits': request.amount == floor(request.amount) ? 0 : 2})", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Vendor", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=request.vendor", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Requested by", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=request.requesterName", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Manager", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=request.managerName == null ? 'None on file' : (request.escalatedToName == null ? request.managerName : `${request.managerName}, then ${request.escalatedToName}`)", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Needed by", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=request.neededBy == null ? 'No date given' : formatDate(request.neededBy, 'long')", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Submitted", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=request.submittedAt == null ? 'Not yet' : relativeTime(request.submittedAt)", "style": "emphasis" } }
+                        ]
                       }
+                    ]
+                  },
+                  {
+                    "control": "core:stack",
+                    "when": "request.description != ''",
+                    "props": { "gap": "small" },
+                    "children": [
+                      { "control": "core:text", "props": { "value": "Why it is needed", "style": "caption" } },
+                      { "control": "core:text", "props": { "value": "=request.description" } }
                     ]
                   },
                   {
@@ -862,10 +943,29 @@
                       }
                     ]
                   },
-                  { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That did not work", "message": "=default(state.formError, '')", "tone": "danger", "dismissible": true }, "on": { "dismiss": { "set": "state.formError", "to": null } } }
+                  { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That did not work", "message": "=default(state.formError, '')", "tone": "danger", "dismissible": true }, "on": { "dismiss": { "set": "state.formError", "to": null } } },
+                  {
+                    "control": "core:group",
+                    "props": { "title": "History" },
+                    "children": [
+                      {
+                        "control": "core:list",
+                        "props": { "label": "Request history", "items": "=request.history", "itemKey": "at", "empty": "Not submitted yet." },
+                        "slots": {
+                          "item": {
+                            "control": "core:stack",
+                            "props": { "gap": "small" },
+                            "children": [
+                              { "control": "core:text", "props": { "value": "=`${item.byName} ${default({'submitted': 'submitted it', 'approved': 'approved it', 'sentBack': 'sent it back', 'rejected': 'declined it', 'escalated': 'escalated it', 'withdrawn': 'withdrew it', 'noticeFailed': 'could not send a notification'}[item.action], item.action)}${item.note == '' ? '.' : ': ' + item.note}`" } },
+                              { "control": "core:text", "props": { "value": "=relativeTime(item.at)", "style": "caption" } }
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
                 ]
-              },
-              { "control": "core:button", "props": { "label": "Back", "variant": "quiet", "icon": "back" }, "on": { "press": { "navigate": "back" } } }
+              }
             ]
           }
         },

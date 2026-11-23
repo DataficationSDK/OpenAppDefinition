@@ -4,8 +4,8 @@
   "id": "com.example.trip-planner",
   "version": "1.0.0",
   "meta": {
-    "name": "Trip Planner",
-    "description": "Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip Savings, whose goal follows the trip's total cost and whose deadline is the departure date.",
+    "name": "Trip planner",
+    "description": "Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip savings, whose goal follows the trip's total cost and whose deadline is the departure date.",
     "license": "Apache-2.0",
     "tags": ["travel", "planning", "savings"],
     "icon": "calendar"
@@ -19,7 +19,7 @@
       "tripSavings": {
         "id": "com.example.trip-savings",
         "version": "^1.0.0",
-        "digest": "sha256-0Kww2dABHeGdyVIPBidFzO-3dWsFFBAgSCXf8_jCC7M",
+        "digest": "sha256-P5UjsPLP1bYs9N7wL1kuzi7gxFFhuMkP4-yTm9oIoBI",
         "source": "../trip-savings/trip-savings.oad.json"
       }
     },
@@ -141,7 +141,7 @@
     },
     "costByCategory": {
       "type": "any[]",
-      "derive": "['flights', 'lodging', 'food', 'activities', 'transport', 'other'].map(k, {'category': k, 'label': upper(substring(k, 0, 1)) + substring(k, 1), 'amount': state.costs.filter(c, c.category == k).sumBy(c, c.amount)}).filter(r, r.amount > 0)",
+      "derive": "['flights', 'lodging', 'food', 'activities', 'transport', 'other'].map(k, {'category': k, 'label': {'flights': 'Flights', 'lodging': 'Lodging', 'food': 'Food', 'activities': 'Activities', 'transport': 'Getting around', 'other': 'Other'}[k], 'amount': state.costs.filter(c, c.category == k).sumBy(c, c.amount)}).filter(r, r.amount > 0)",
       "description": "The trip cost split by category, for the chart."
     }
   },
@@ -168,7 +168,7 @@
       "input": {
         "label": { "type": "string", "description": "What it is, such as Return flights." },
         "category": { "type": { "type": "string", "enum": ["flights", "lodging", "food", "activities", "transport", "other"] }, "description": "Which kind of cost it is." },
-        "amount": { "type": "number", "description": "How much it will cost in total, in your currency." },
+        "amount": { "type": "number", "description": "How much it will cost in total, in US dollars." },
         "booked": { "type": "boolean", "description": "Whether it is already booked.", "default": false }
       },
       "output": "string",
@@ -218,7 +218,7 @@
     "saveCash": {
       "description": "Count cash you set aside for the trip toward the savings goal.",
       "input": {
-        "amount": { "type": "number", "description": "How much, in your currency." },
+        "amount": { "type": "number", "description": "How much, in US dollars." },
         "note": { "type": "string", "description": "A short note to recognize it by.", "default": "Cash for the trip" }
       },
       "output": "string",
@@ -255,7 +255,7 @@
       "do": [
         {
           "call": "notify.send",
-          "with": { "title": "Trip savings are behind", "body": "=`Set aside about ${round(default(event.perWeek, 0))} a week to have ${default(state.destination, 'the trip')} paid for by ${state.departs}.`", "view": "home" },
+          "with": { "title": "Trip savings are behind", "body": "=`Set aside about ${formatNumber(round(default(event.perWeek, 0)), {'style': 'currency', 'currency': 'USD', 'digits': 0})} a week to have ${default(state.destination, 'the trip')} paid for by ${formatDate(state.departs, 'long')}.`", "view": "home" },
           "onError": []
         }
       ]
@@ -280,7 +280,7 @@
   },
   "surfaces": {
     "agent": {
-      "instructions": "Amounts are in the user's own currency. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.",
+      "instructions": "Amounts are in US dollars. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.",
       "tools": {
         "include": ["planTrip", "addCost", "updateCost", "removeCost", "setTaskDone", "saveCash"]
       },
@@ -299,32 +299,45 @@
             "props": { "gap": "large" },
             "children": [
               {
+                "control": "core:grid",
+                "when": "state.destination != null",
+                "props": { "columns": 3 },
+                "children": [
+                  { "control": "core:stat", "when": "state.daysToGo != null", "props": { "label": "Days to go", "value": "=default(state.daysToGo, 0)" } },
+                  { "control": "core:stat", "props": { "label": "Total cost", "value": "=state.tripCost", "format": "currency", "currency": "USD" } },
+                  { "control": "core:stat", "props": { "label": "Still to save", "value": "=state.savingsLeft", "format": "currency", "currency": "USD" } }
+                ]
+              },
+              {
+                "control": "core:text",
+                "when": "state.destination != null",
+                "props": {
+                  "style": "caption",
+                  "value": "=let(people, state.travelers == 1 ? 'one traveler' : `${state.travelers} travelers`, state.departs == null ? `No dates yet, ${people}.` : (state.returns == null ? `Leaving ${formatDate(state.departs)}, ${people}.` : `${formatDate(state.departs)} to ${formatDate(state.returns)}, ${daysBetween(state.departs, state.returns)} ${plural(daysBetween(state.departs, state.returns), {'one': 'night', 'other': 'nights'})}, ${people}.`))"
+                }
+              },
+              {
                 "control": "core:group",
                 "when": "state.destination == null",
-                "props": { "title": "Where are you going?", "description": "Start with a destination and dates. Costs you add become your savings goal." },
+                "props": { "title": "Where are you going?", "description": "Start with a destination and dates. The costs you add become your savings goal, and the day you leave its deadline.", "emphasis": "high" },
                 "children": [
                   {
-                    "control": "core:button",
-                    "props": { "label": "Plan the trip", "variant": "primary" },
-                    "on": { "press": { "navigate": "editTrip" } }
+                    "control": "core:stack",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      { "control": "core:button", "props": { "label": "Plan the trip", "variant": "primary" }, "on": { "press": { "navigate": "editTrip" } } }
+                    ]
                   }
                 ]
               },
               {
                 "control": "core:stack",
                 "when": "state.destination != null",
+                "props": { "variant": "toolbar" },
                 "children": [
-                  { "control": "core:heading", "props": { "value": "=`${state.destination}`", "level": 1 } },
-                  {
-                    "control": "core:text",
-                    "props": {
-                      "value": "=state.departs == null ? 'No dates yet' : (state.returns == null ? `Leaving ${state.departs}, ${state.daysToGo} days from now` : `${state.departs} to ${state.returns}, leaving in ${state.daysToGo} days`)",
-                      "style": "caption"
-                    }
-                  },
                   {
                     "control": "core:button",
-                    "props": { "label": "Change trip details", "variant": "quiet", "icon": "edit" },
+                    "props": { "label": "Change trip details", "icon": "edit" },
                     "on": {
                       "press": [
                         { "set": "state.draftDestination", "to": "=state.destination" },
@@ -342,89 +355,174 @@
                 "when": "state.funded",
                 "props": { "title": "The trip is paid for", "message": "You have saved the whole cost of the trip.", "tone": "success" }
               },
-              { "part": "savings", "view": "summary", "id": "savingsSummary", "when": "state.tripCost > 0" },
-              {
-                "control": "core:stack",
-                "props": { "variant": "toolbar" },
-                "children": [
-                  { "control": "core:button", "props": { "label": "Add a cost", "icon": "add" }, "on": { "press": { "navigate": "addCost" } } },
-                  { "control": "core:button", "props": { "label": "Add cash savings", "icon": "add" }, "on": { "press": { "navigate": "addCash" } } }
-                ]
-              },
               {
                 "control": "core:group",
-                "props": { "title": "Costs" },
+                "props": {
+                  "title": "Costs",
+                  "description": "=size(state.costs) == 0 ? 'Nothing added yet.' : (state.stillToBook == 0 ? 'Everything is booked.' : `${formatNumber(state.stillToBook, {'style': 'currency', 'currency': 'USD', 'digits': state.stillToBook == floor(state.stillToBook) ? 0 : 2})} of it is not booked yet. Pick a cost to book or remove it.`)",
+                  "emphasis": "high"
+                },
                 "children": [
                   {
-                    "control": "core:grid",
-                    "props": { "columns": 2 },
-                    "children": [
-                      { "control": "core:stat", "props": { "label": "Total cost", "value": "=state.tripCost", "format": "currency" } },
-                      { "control": "core:stat", "props": { "label": "Not booked yet", "value": "=state.stillToBook", "format": "currency" } }
-                    ]
-                  },
-                  {
-                    "control": "core:chart",
-                    "when": "size(state.costByCategory) > 1",
-                    "props": {
-                      "kind": "pie",
-                      "label": "Trip cost by category",
-                      "items": "=state.costByCategory",
-                      "category": "label",
-                      "series": [ { "field": "amount", "label": "Cost" } ],
-                      "format": "currency"
-                    }
-                  },
-                  {
                     "control": "core:table",
+                    "id": "costs",
                     "props": {
                       "label": "Trip costs",
                       "items": "=state.costs",
                       "columns": [
                         { "field": "label", "label": "Cost", "sortable": true },
-                        { "field": "category", "label": "Category", "sortable": true },
-                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
-                        { "field": "booked", "label": "Booked", "format": "custom" },
-                        { "field": "id", "label": "Remove", "format": "custom" }
+                        { "field": "amount", "label": "Amount", "format": "currency", "currency": "USD", "sortable": true },
+                        { "field": "category", "label": "Category", "format": "custom", "sortable": true },
+                        { "field": "booked", "label": "Booked", "format": "boolean" }
                       ],
                       "empty": "No costs yet. Add flights, a place to stay and anything else the trip needs."
                     },
                     "slots": {
                       "cell": {
-                        "control": "core:stack",
-                        "children": [
-                          {
-                            "control": "core:toggle",
-                            "when": "column.field == 'booked'",
-                            "props": { "label": "=`${item.label} booked`", "value": "=item.booked" },
-                            "on": { "change": { "run": "updateCost", "with": { "id": "=item.id", "booked": "=event.value" } } }
-                          },
-                          {
-                            "control": "core:button",
-                            "when": "column.field == 'id'",
-                            "props": { "label": "=`Remove ${item.label}`", "variant": "quiet", "icon": "delete" },
-                            "on": { "press": { "run": "removeCost", "with": { "id": "=item.id" } } }
-                          }
-                        ]
+                        "control": "core:text",
+                        "props": { "value": "=default({'flights': 'Flights', 'lodging': 'Lodging', 'food': 'Food', 'activities': 'Activities', 'transport': 'Getting around', 'other': 'Other'}[item.category], item.category)" }
                       }
-                    }
+                    },
+                    "on": { "select": { "navigate": "cost", "with": { "id": "=event.item.id" } } }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      { "control": "core:button", "props": { "label": "Add a cost", "icon": "add" }, "on": { "press": { "navigate": "addCost" } } }
+                    ]
                   }
                 ]
               },
               {
-                "control": "core:group",
-                "props": { "title": "Before you go" },
+                "control": "core:grid",
+                "props": { "columns": 2, "gap": "large" },
                 "children": [
                   {
-                    "control": "core:list",
-                    "props": { "label": "Tasks before departure", "items": "=state.tasks", "itemKey": "id" },
-                    "slots": {
-                      "item": {
-                        "control": "core:toggle",
-                        "props": { "label": "=item.label", "value": "=item.done" },
-                        "on": { "change": { "run": "setTaskDone", "with": { "id": "=item.id", "done": "=event.value" } } }
+                    "control": "core:stack",
+                    "props": { "gap": "large" },
+                    "children": [
+                      { "part": "savings", "view": "summary", "id": "savingsSummary", "when": "state.tripCost > 0" },
+                      {
+                        "control": "core:group",
+                        "when": "state.tripCost == 0",
+                        "props": { "title": "Savings", "emphasis": "high" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Add what the trip will cost, and the savings goal follows it." } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "variant": "toolbar" },
+                        "children": [
+                          { "control": "core:button", "props": { "label": "Add cash savings", "icon": "add" }, "on": { "press": { "navigate": "addCash" } } }
+                        ]
                       }
-                    }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": { "title": "Before you go", "description": "=`${state.tasks.count(t, t.done)} of ${size(state.tasks)} done`", "emphasis": "high" },
+                    "children": [
+                      {
+                        "control": "core:list",
+                        "props": { "label": "Tasks before departure", "items": "=state.tasks", "itemKey": "id" },
+                        "slots": {
+                          "item": {
+                            "control": "core:toggle",
+                            "props": { "label": "=item.label", "value": "=item.done" },
+                            "on": { "change": { "run": "setTaskDone", "with": { "id": "=item.id", "done": "=event.value" } } }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "when": "size(state.costByCategory) > 1",
+                    "props": { "title": "Where the money goes", "emphasis": "high" },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "bar",
+                          "label": "Trip cost by category",
+                          "items": "=state.costByCategory",
+                          "category": "label",
+                          "series": [ { "field": "amount", "label": "Cost" } ],
+                          "format": "currency",
+                          "currency": "USD"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "cost": {
+          "title": "=let(c, first(state.costs.filter(x, x.id == view.id)), c == null ? 'Cost' : c.label)",
+          "input": {
+            "id": { "type": "string", "description": "Which cost to show." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:alert",
+                "when": "!state.costs.exists(c, c.id == view.id)",
+                "props": { "title": "This cost is no longer on the trip", "message": "It may have been removed. Close it to see the current costs.", "tone": "info" }
+              },
+              {
+                "control": "core:stack",
+                "each": { "in": "state.costs.filter(c, c.id == view.id)", "as": "c", "key": "c.id" },
+                "props": { "gap": "large" },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal", "gap": "small" },
+                    "children": [
+                      { "control": "core:badge", "props": { "label": "=c.booked ? 'Booked' : 'Not booked yet'", "tone": "=c.booked ? 'success' : 'warning'" } }
+                    ]
+                  },
+                  {
+                    "control": "core:grid",
+                    "props": { "columns": 2, "gap": "medium" },
+                    "children": [
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Amount", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=formatNumber(c.amount, {'style': 'currency', 'currency': 'USD', 'digits': c.amount == floor(c.amount) ? 0 : 2})", "style": "emphasis" } }
+                        ]
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": { "gap": "small" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "Category", "style": "caption" } },
+                          { "control": "core:text", "props": { "value": "=default({'flights': 'Flights', 'lodging': 'Lodging', 'food': 'Food', 'activities': 'Activities', 'transport': 'Getting around', 'other': 'Other'}[c.category], c.category)", "style": "emphasis" } }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:toggle",
+                    "props": { "label": "Booked", "value": "=c.booked" },
+                    "on": { "change": { "run": "updateCost", "with": { "id": "=c.id", "booked": "=event.value" } } }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": { "variant": "toolbar" },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": { "label": "Remove", "icon": "delete", "destructive": true },
+                        "on": { "press": [ { "run": "removeCost", "with": { "id": "=c.id" } }, { "navigate": "back" } ] }
+                      }
+                    ]
                   }
                 ]
               }
@@ -497,7 +595,7 @@
                 },
                 "bind": { "value": "state.draftCategory" }
               },
-              { "control": "core:numberInput", "props": { "label": "Amount", "format": "currency", "min": 0, "required": true }, "bind": { "value": "state.draftAmount" } },
+              { "control": "core:numberInput", "props": { "label": "Amount", "format": "currency", "currency": "USD", "min": 0, "required": true }, "bind": { "value": "state.draftAmount" } },
               { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That cost could not be added", "message": "=default(state.formError, '')", "tone": "danger" } }
             ]
           }
@@ -515,7 +613,7 @@
               "cancel": { "navigate": "back" }
             },
             "children": [
-              { "control": "core:numberInput", "props": { "label": "Amount set aside", "format": "currency", "min": 0.01, "required": true }, "bind": { "value": "state.draftAmount" } },
+              { "control": "core:numberInput", "props": { "label": "Amount set aside", "format": "currency", "currency": "USD", "min": 0.01, "required": true }, "bind": { "value": "state.draftAmount" } },
               { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That could not be added", "message": "=default(state.formError, '')", "tone": "danger" } }
             ]
           }

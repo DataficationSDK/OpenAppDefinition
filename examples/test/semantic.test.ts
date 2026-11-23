@@ -7,9 +7,9 @@ import { check, checkCatalog } from '@openappdefinition/core';
 import type { Diagnostic } from '@openappdefinition/core';
 import { loadRegistryFromDirectory } from '@openappdefinition/core/node';
 
-// Every example must pass the semantic checks with no error, resolved against
-// the published catalogs, the example catalogs and the other examples. The
-// warnings listed here are deliberate.
+// Every example must pass the semantic checks with no error and no warning,
+// resolved against the published catalogs, the example catalogs and the other
+// examples.
 
 const examplesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoDir = resolve(examplesDir, '..');
@@ -38,11 +38,6 @@ const registry = await loadRegistryFromDirectory(join(repoDir, 'catalogs'), {
 for (const file of catalogs) registry.add(readJson(join(catalogDir, file)) as never);
 for (const name of apps) registry.add(readJson(join(examplesDir, name, `${name}.oad.json`)) as never);
 
-const expectedWarnings: Record<string, string[]> = {
-  // The game clock runs only while someone is looking at the game.
-  'word-game': ['trigger.noBackground /rules/tick/when/every'],
-};
-
 test('there are eight example apps', () => {
   assert.equal(apps.length, 8);
 });
@@ -55,10 +50,10 @@ for (const file of catalogs) {
 }
 
 for (const name of apps) {
-  test(`${name} has no semantic errors and only its deliberate warnings`, () => {
+  test(`${name} has no semantic errors and no warnings`, () => {
     const { ok, diagnostics } = check(readJson(join(examplesDir, name, `${name}.oad.json`)), registry);
     assert.equal(ok, true, format(diagnostics));
     const actual = diagnostics.map((d) => `${d.code} ${d.pointer}`).sort();
-    assert.deepEqual(actual, [...(expectedWarnings[name] ?? [])].sort(), format(diagnostics));
+    assert.deepEqual(actual, [], format(diagnostics));
   });
 }

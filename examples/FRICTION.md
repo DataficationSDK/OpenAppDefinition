@@ -28,6 +28,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** an `every` rule without a background grant, which is correct, and accepted the `trigger.noBackground` warning.
 - **Severity:** papercut. Warnings that cannot be silenced train authors to ignore warnings.
 - **Proposal:** an explicit `"foreground": true` on `every` triggers and `after` timers that suppresses the warning and documents intent in the plain-language explanation.
+- **Status:** resolved in 0.2. An `every` trigger takes `"foreground": true` (core.md section 9, "Rules"); `word-game` says it on `tick` and validates with no warning.
 
 ## 2. Grants, principals and permissions
 
@@ -294,6 +295,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** `round(...)` without a currency, manual minute arithmetic, and raw ISO timestamps in the request history.
 - **Severity:** awkward (text output looks unfinished; only `stat` and `table` format values).
 - **Proposal:** deterministic, locale-aware `formatNumber(n, style, currency?)`, `formatDate(d, style)` and `relativeTime(d)` using `env.locale` and `env.timezone`.
+- **Status:** resolved in 0.2. `formatNumber`, `formatDate`, `relativeTime` and `plural` are in expressions.md section 8.6, and the examples use them for money, dates and "Updated a minute ago".
 
 ### 6.4 No time zone conversion
 

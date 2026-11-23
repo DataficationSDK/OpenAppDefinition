@@ -4,11 +4,11 @@
   "id": "com.example.word-game",
   "version": "1.0.0",
   "meta": {
-    "name": "Word Builder",
+    "name": "Word builder",
     "description": "A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.",
     "license": "Apache-2.0",
     "tags": ["game", "kids", "words", "travel"],
-    "icon": "star"
+    "icon": "play"
   },
   "uses": {
     "catalogs": {
@@ -90,7 +90,7 @@
     },
     "scene": {
       "type": "core:Shape[]",
-      "derive": "[{'kind': 'rect', 'x': 0.05, 'y': 0.06, 'width': 0.9, 'height': 0.035, 'fill': 'outline'}, {'kind': 'rect', 'x': 0.05, 'y': 0.06, 'width': state.roundSeconds > 0 ? 0.9 * max(state.timeLeft, 0) / state.roundSeconds : 0, 'height': 0.035, 'fill': state.timeLeft <= 10 ? 'warning' : 'accent'}, {'kind': 'text', 'x': 0.05, 'y': 0.15, 'text': `Score ${state.score}`, 'size': 0.04, 'align': 'start'}, {'kind': 'text', 'x': 0.95, 'y': 0.15, 'text': `${size(state.found)} of ${size(state.possible)} words`, 'size': 0.035, 'align': 'end', 'fill': 'textMuted'}, {'kind': 'text', 'x': 0.5, 'y': 0.33, 'text': state.currentWord == '' ? 'Tap the letters' : upper(state.currentWord), 'size': 0.08, 'fill': state.currentWord == '' ? 'textMuted' : 'text'}, {'kind': 'text', 'x': 0.5, 'y': 0.46, 'text': state.lastMessage, 'size': 0.035, 'fill': state.lastTone}] + flatten(state.tiles.map(t, [{'kind': 'rect', 'id': t.id, 'x': state.tileStart + t.pos * 0.125, 'y': 0.55, 'width': 0.1, 'height': 0.16, 'fill': t.used ? 'neutral' : 'accent', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': state.tileStart + t.pos * 0.125 + 0.05, 'y': 0.63, 'text': upper(t.ch), 'size': 0.06, 'fill': t.used ? 'textMuted' : 'onAccent'}])) + [{'kind': 'rect', 'id': 'clear', 'x': 0.08, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'surface', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': 0.2, 'y': 0.865, 'text': 'Clear', 'size': 0.04}, {'kind': 'rect', 'id': 'shuffle', 'x': 0.38, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'surface', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': 0.5, 'y': 0.865, 'text': 'Shuffle', 'size': 0.04}, {'kind': 'rect', 'id': 'enter', 'x': 0.68, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'success'}, {'kind': 'text', 'x': 0.8, 'y': 0.865, 'text': 'Enter', 'size': 0.04, 'fill': 'onAccent'}] + (flows.game.state == 'playing' ? [] : [{'kind': 'rect', 'id': 'overlay', 'x': 0, 'y': 0, 'width': 1, 'height': 1, 'fill': 'surface', 'opacity': 0.94}, {'kind': 'text', 'x': 0.5, 'y': 0.38, 'text': flows.game.state == 'ready' ? 'Word Builder' : (flows.game.state == 'paused' ? 'Paused' : `Time is up! ${state.score} points`), 'size': 0.08}, {'kind': 'text', 'x': 0.5, 'y': 0.56, 'text': flows.game.state == 'paused' ? 'Tap to keep playing' : (flows.game.state == 'ready' ? 'Tap to start' : `You found ${size(state.found)} of ${size(state.possible)} words. Tap to play again.`), 'size': 0.045, 'fill': 'accent'}])",
+      "derive": "flows.game.state != 'playing' ? [{'kind': 'rect', 'id': 'overlay', 'x': 0, 'y': 0, 'width': 1, 'height': 1, 'fill': 'surface'}, {'kind': 'text', 'x': 0.5, 'y': 0.34, 'text': flows.game.state == 'ready' ? 'Word builder' : (flows.game.state == 'paused' ? 'Paused' : `Time is up! ${state.score} ${plural(state.score, {'one': 'point', 'other': 'points'})}`), 'size': 0.075}, {'kind': 'text', 'x': 0.5, 'y': 0.5, 'text': flows.game.state == 'ready' ? 'Make words from the letters before time runs out.' : (flows.game.state == 'paused' ? `${state.timeLeft} seconds left, ${size(state.found)} words found.` : `You found ${size(state.found)} of ${size(state.possible)} words.`), 'size': 0.036, 'fill': 'textMuted'}, {'kind': 'text', 'x': 0.5, 'y': 0.64, 'text': flows.game.state == 'paused' ? 'Tap to keep playing' : (flows.game.state == 'ready' ? 'Tap to start' : 'Tap to play again'), 'size': 0.045, 'fill': 'accent'}] : [{'kind': 'rect', 'x': 0.05, 'y': 0.06, 'width': 0.9, 'height': 0.035, 'fill': 'outline'}, {'kind': 'rect', 'x': 0.05, 'y': 0.06, 'width': state.roundSeconds > 0 ? 0.9 * max(state.timeLeft, 0) / state.roundSeconds : 0, 'height': 0.035, 'fill': state.timeLeft <= 10 ? 'warning' : 'accent'}, {'kind': 'text', 'x': 0.05, 'y': 0.15, 'text': `Score ${state.score}`, 'size': 0.04, 'align': 'start'}, {'kind': 'text', 'x': 0.95, 'y': 0.15, 'text': `${size(state.found)} of ${size(state.possible)} words`, 'size': 0.035, 'align': 'end', 'fill': 'textMuted'}, {'kind': 'text', 'x': 0.5, 'y': 0.33, 'text': state.currentWord == '' ? 'Tap the letters' : upper(state.currentWord), 'size': 0.08, 'fill': state.currentWord == '' ? 'textMuted' : 'text'}, {'kind': 'text', 'x': 0.5, 'y': 0.46, 'text': state.lastMessage, 'size': 0.035, 'fill': state.lastTone}] + flatten(state.tiles.map(t, [{'kind': 'rect', 'id': t.id, 'x': state.tileStart + t.pos * 0.125, 'y': 0.55, 'width': 0.1, 'height': 0.16, 'fill': t.used ? 'neutral' : 'accent', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': state.tileStart + t.pos * 0.125 + 0.05, 'y': 0.63, 'text': upper(t.ch), 'size': 0.06, 'fill': t.used ? 'textMuted' : 'onAccent'}])) + [{'kind': 'rect', 'id': 'clear', 'x': 0.08, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'surface', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': 0.2, 'y': 0.865, 'text': 'Clear', 'size': 0.04}, {'kind': 'rect', 'id': 'shuffle', 'x': 0.38, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'surface', 'stroke': 'outline', 'strokeWidth': 0.003}, {'kind': 'text', 'x': 0.5, 'y': 0.865, 'text': 'Shuffle', 'size': 0.04}, {'kind': 'rect', 'id': 'enter', 'x': 0.68, 'y': 0.8, 'width': 0.24, 'height': 0.13, 'fill': 'success'}, {'kind': 'text', 'x': 0.8, 'y': 0.865, 'text': 'Enter', 'size': 0.04, 'fill': 'onAccent'}]",
       "description": "Everything drawn on the board, worked out from the game state."
     },
     "boardSummary": {
@@ -423,7 +423,7 @@
   "rules": {
     "tick": {
       "description": "Every second while a round is being played, take a second off the clock, and end the round when it runs out.",
-      "when": { "every": "PT1S" },
+      "when": { "every": "PT1S", "foreground": true },
       "if": "flows.game.state == 'playing'",
       "do": [
         {
@@ -497,17 +497,26 @@
       "start": "play",
       "views": {
         "play": {
-          "title": "Word Builder",
+          "title": "Play",
           "body": {
             "control": "core:stack",
             "props": { "gap": "medium" },
             "children": [
               {
+                "control": "core:grid",
+                "props": { "columns": 3 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Score", "value": "=state.score" } },
+                  { "control": "core:stat", "props": { "label": "Words found", "value": "=size(state.found)" } },
+                  { "control": "core:stat", "props": { "label": "Best on this device", "value": "=state.bestScore" } }
+                ]
+              },
+              {
                 "control": "core:canvas",
                 "id": "board",
                 "props": {
                   "scene": "=state.scene",
-                  "label": "Word Builder board",
+                  "label": "Word builder board",
                   "summary": "=state.boardSummary",
                   "aspect": 1.6,
                   "keys": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "Backspace", "Enter", "Space"]
@@ -535,15 +544,6 @@
                   { "control": "core:button", "when": "flows.game.state == 'paused'", "props": { "label": "Keep going", "variant": "primary", "icon": "play" }, "on": { "press": { "run": "resumeGame" } } },
                   { "control": "core:button", "when": "flows.game.state == 'playing'", "props": { "label": "Hint", "icon": "help" }, "on": { "press": { "run": "giveHint" } } },
                   { "control": "core:button", "when": "flows.game.state in ['playing', 'paused']", "props": { "label": "End round", "variant": "quiet", "icon": "stop" }, "on": { "press": { "run": "endRound" } } }
-                ]
-              },
-              {
-                "control": "core:grid",
-                "props": { "columns": 3 },
-                "children": [
-                  { "control": "core:stat", "props": { "label": "Score", "value": "=state.score" } },
-                  { "control": "core:stat", "props": { "label": "Words found", "value": "=size(state.found)" } },
-                  { "control": "core:stat", "props": { "label": "Best on this device", "value": "=state.bestScore" } }
                 ]
               },
               {

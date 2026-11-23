@@ -59,7 +59,7 @@
         },
         {
           "id": "T-48226",
-          "subject": "How do I export my data?",
+          "subject": "Password reset email never arrives",
           "priority": "normal",
           "status": "open",
           "requester": "Nina Novak",
@@ -136,7 +136,7 @@
         },
         {
           "id": "T-48261",
-          "subject": "Refund not received for order",
+          "subject": "Export to CSV cuts off long notes",
           "priority": "high",
           "status": "open",
           "requester": "Kemal Aydin",
@@ -158,7 +158,7 @@
         },
         {
           "id": "T-48212",
-          "subject": "App crashes when uploading photos",
+          "subject": "Team member cannot accept invite",
           "priority": "high",
           "status": "open",
           "requester": "Hana Sato",
@@ -169,7 +169,7 @@
         },
         {
           "id": "T-48252",
-          "subject": "Invoice shows wrong VAT number",
+          "subject": "Receipt missing the company address",
           "priority": "normal",
           "status": "open",
           "requester": "Hana Sato",
@@ -191,7 +191,7 @@
         },
         {
           "id": "T-48242",
-          "subject": "Upgrade to team plan",
+          "subject": "Order stuck in processing for a week",
           "priority": "low",
           "status": "pending",
           "requester": "Lucia Gomez",
@@ -213,7 +213,7 @@
         },
         {
           "id": "T-48245",
-          "subject": "API returns 429 too often",
+          "subject": "Push notifications stopped on Android",
           "priority": "high",
           "status": "open",
           "requester": "Nina Novak",
@@ -235,7 +235,7 @@
         },
         {
           "id": "T-48248",
-          "subject": "Calendar integration disconnected",
+          "subject": "Single sign-on loops back to login",
           "priority": "normal",
           "status": "pending",
           "requester": "Ben Okafor",
@@ -246,7 +246,7 @@
         },
         {
           "id": "T-48222",
-          "subject": "Charged twice this month",
+          "subject": "Search does not find archived projects",
           "priority": "normal",
           "status": "new",
           "requester": "Dev Patel",
@@ -268,7 +268,7 @@
         },
         {
           "id": "T-48210",
-          "subject": "Calendar integration disconnected",
+          "subject": "Card declined although funds are there",
           "priority": "high",
           "status": "pending",
           "requester": "Dev Patel",
@@ -279,7 +279,7 @@
         },
         {
           "id": "T-48258",
-          "subject": "Feature request: dark mode on web",
+          "subject": "Duplicate contacts after sync",
           "priority": "normal",
           "status": "open",
           "requester": "Ivan Petrov",
@@ -290,7 +290,7 @@
         },
         {
           "id": "T-48257",
-          "subject": "Two-factor codes not arriving",
+          "subject": "Report totals differ from the invoice",
           "priority": "high",
           "status": "pending",
           "requester": "Dev Patel",
@@ -301,7 +301,7 @@
         },
         {
           "id": "T-48225",
-          "subject": "How do I export my data?",
+          "subject": "Cannot remove an old payment method",
           "priority": "high",
           "status": "open",
           "requester": "Hana Sato",
@@ -312,7 +312,7 @@
         },
         {
           "id": "T-48267",
-          "subject": "How do I export my data?",
+          "subject": "Time zone wrong on scheduled emails",
           "priority": "normal",
           "status": "open",
           "requester": "Ana Souza",
@@ -323,7 +323,7 @@
         },
         {
           "id": "T-48250",
-          "subject": "Data missing after migration",
+          "subject": "Attachment upload stops at 99 percent",
           "priority": "low",
           "status": "pending",
           "requester": "Ivan Petrov",
@@ -345,7 +345,7 @@
         },
         {
           "id": "T-48246",
-          "subject": "Accessibility issue with date picker",
+          "subject": "Need a copy of last year's invoices",
           "priority": "urgent",
           "status": "pending",
           "requester": "Farah Haddad",
@@ -356,7 +356,7 @@
         },
         {
           "id": "T-48264",
-          "subject": "Discount code rejected at checkout",
+          "subject": "Language setting resets after logout",
           "priority": "normal",
           "status": "open",
           "requester": "Ben Okafor",
@@ -367,7 +367,7 @@
         },
         {
           "id": "T-48218",
-          "subject": "Need to change account owner",
+          "subject": "Return label link has expired",
           "priority": "normal",
           "status": "open",
           "requester": "Chloe Martin",
@@ -378,7 +378,7 @@
         },
         {
           "id": "T-48254",
-          "subject": "Upgrade to team plan",
+          "subject": "Slack alerts arrive twice",
           "priority": "low",
           "status": "open",
           "requester": "Hana Sato",
@@ -389,7 +389,7 @@
         },
         {
           "id": "T-48211",
-          "subject": "Feature request: dark mode on web",
+          "subject": "Account locked after three attempts",
           "priority": "urgent",
           "status": "open",
           "requester": "Nina Novak",
@@ -400,7 +400,7 @@
         },
         {
           "id": "T-48219",
-          "subject": "Feature request: dark mode on web",
+          "subject": "Dashboard loads very slowly in the morning",
           "priority": "high",
           "status": "open",
           "requester": "Ben Okafor",
@@ -411,7 +411,7 @@
         },
         {
           "id": "T-48216",
-          "subject": "Accessibility issue with date picker",
+          "subject": "Want to move seats to another workspace",
           "priority": "low",
           "status": "pending",
           "requester": "Kemal Aydin",
@@ -422,7 +422,7 @@
         },
         {
           "id": "T-48217",
-          "subject": "Data missing after migration",
+          "subject": "Printed invoice cuts off the last line",
           "priority": "normal",
           "status": "open",
           "requester": "Hana Sato",
@@ -444,7 +444,7 @@
         },
         {
           "id": "T-48268",
-          "subject": "Upgrade to team plan",
+          "subject": "Gift card balance not applied",
           "priority": "high",
           "status": "open",
           "requester": "Mo Rahman",
@@ -455,7 +455,7 @@
         },
         {
           "id": "T-48269",
-          "subject": "Charged twice this month",
+          "subject": "Cannot change the billing email",
           "priority": "normal",
           "status": "new",
           "requester": "Ivan Petrov",
@@ -477,7 +477,7 @@
         },
         {
           "id": "T-48215",
-          "subject": "Data missing after migration",
+          "subject": "Comments disappear after editing",
           "priority": "high",
           "status": "open",
           "requester": "Chloe Martin",
@@ -488,7 +488,7 @@
         },
         {
           "id": "T-48266",
-          "subject": "Need to change account owner",
+          "subject": "Tracking number shows another parcel",
           "priority": "normal",
           "status": "pending",
           "requester": "Gus Lindqvist",
@@ -499,7 +499,7 @@
         },
         {
           "id": "T-48236",
-          "subject": "Wrong item in package",
+          "subject": "iPad app crashes on rotate",
           "priority": "normal",
           "status": "open",
           "requester": "Priya Nair",
@@ -510,7 +510,7 @@
         },
         {
           "id": "T-48213",
-          "subject": "How do I export my data?",
+          "subject": "Need a data processing agreement",
           "priority": "urgent",
           "status": "open",
           "requester": "Jo Kim",
@@ -532,7 +532,7 @@
         },
         {
           "id": "T-48220",
-          "subject": "Cannot cancel subscription",
+          "subject": "Recurring task created twice",
           "priority": "normal",
           "status": "open",
           "requester": "Omar Faris",
@@ -543,7 +543,7 @@
         },
         {
           "id": "T-48260",
-          "subject": "Mobile app shows blank screen",
+          "subject": "Wrong currency on the quote",
           "priority": "normal",
           "status": "new",
           "requester": "Chloe Martin",
@@ -554,7 +554,7 @@
         },
         {
           "id": "T-48238",
-          "subject": "Two-factor codes not arriving",
+          "subject": "Shared folder shows no files",
           "priority": "normal",
           "status": "new",
           "requester": "Priya Nair",
@@ -565,7 +565,7 @@
         },
         {
           "id": "T-48237",
-          "subject": "Shipping address won't update",
+          "subject": "Map view does not load addresses",
           "priority": "normal",
           "status": "open",
           "requester": "Lucia Gomez",
@@ -587,7 +587,7 @@
         },
         {
           "id": "T-48240",
-          "subject": "Charged twice this month",
+          "subject": "Phone number verification fails",
           "priority": "normal",
           "status": "pending",
           "requester": "Nina Novak",
@@ -598,7 +598,7 @@
         },
         {
           "id": "T-48221",
-          "subject": "Webhook deliveries failing",
+          "subject": "Asked for a refund, got store credit",
           "priority": "high",
           "status": "open",
           "requester": "Jo Kim",
@@ -609,7 +609,7 @@
         },
         {
           "id": "T-48231",
-          "subject": "Bulk import fails on row 214",
+          "subject": "Charts empty after the latest update",
           "priority": "normal",
           "status": "open",
           "requester": "Lucia Gomez",
@@ -620,7 +620,7 @@
         },
         {
           "id": "T-48228",
-          "subject": "App crashes when uploading photos",
+          "subject": "Downgrade did not lower the price",
           "priority": "normal",
           "status": "open",
           "requester": "Priya Nair",
@@ -631,7 +631,7 @@
         },
         {
           "id": "T-48244",
-          "subject": "Need to change account owner",
+          "subject": "Out of stock item still charged",
           "priority": "normal",
           "status": "new",
           "requester": "Hana Sato",
@@ -642,7 +642,7 @@
         },
         {
           "id": "T-48235",
-          "subject": "Accessibility issue with date picker",
+          "subject": "Exported PDF has broken characters",
           "priority": "low",
           "status": "open",
           "requester": "Kemal Aydin",
@@ -653,7 +653,7 @@
         },
         {
           "id": "T-48262",
-          "subject": "App crashes when uploading photos",
+          "subject": "Reminder emails go to spam",
           "priority": "low",
           "status": "new",
           "requester": "Farah Haddad",
