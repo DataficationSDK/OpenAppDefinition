@@ -380,8 +380,12 @@ export function scopeDeclaration(linked: Linked, capability: string, scope: stri
  * Whether a grant request is given by use: true exactly when it names at
  * least one scope and every scope it names is declared by `contract` with
  * `consent: "use"`. A scope the contract does not declare, or declares as
- * asked, makes it false; so does a request with no scopes. `operations` only
- * narrows what the grant covers, so it does not change the answer.
+ * asked, makes it false; so does a request with no scopes. A contract with
+ * the `background` or `egress` trait can have no scope given by use, since
+ * what those traits permit follows from holding a grant; its requests are
+ * always asked, even when a catalog that fails its checks marks a scope
+ * otherwise. `operations` only narrows what the grant covers, so it does not
+ * change the answer.
  *
  * A host issues the grant for a request given by use without asking anyone,
  * and records that nobody was asked (core.md section 6, "When a request is
@@ -391,7 +395,10 @@ export function scopeDeclaration(linked: Linked, capability: string, scope: stri
 export function givenByUse(contract: CapabilityContract, request: { scopes: readonly string[]; operations?: readonly string[] }): boolean {
   const scopes = own(request, 'scopes');
   if (!Array.isArray(scopes) || scopes.length === 0) return false;
-  const declared = own(own(contract, 'interface'), 'scopes');
+  const iface = own(contract, 'interface');
+  const traits = own(iface, 'traits');
+  if (Array.isArray(traits) && (traits.includes('background') || traits.includes('egress'))) return false;
+  const declared = own(iface, 'scopes');
   return scopes.every((scope) => typeof scope === 'string' && own(own(declared, scope), 'consent') === 'use');
 }
 

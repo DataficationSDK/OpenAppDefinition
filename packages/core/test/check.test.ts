@@ -252,6 +252,19 @@ test('a catalog checked without a registry does not report the catalogs it uses 
   assert.deepEqual(checkCatalog(doc, new MemoryRegistry()).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['uses.catalogNotFound /uses/catalogs/core']);
 });
 
+test('a catalog that uses itself is a cycle with or without a registry, and references through itself are checked', () => {
+  const doc = {
+    oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'C.' },
+    uses: { catalogs: { self: { id: 'com.example.c', version: '^1.0.0' }, core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    types: { T: { type: 'string' }, U: { $ref: 'self:Nope' } },
+    contracts: {},
+  };
+  const expected = ['type.unresolved /types/U/$ref', 'uses.catalogCycle /uses/catalogs/self'];
+  const codes = (registry?: MemoryRegistry): string[] => checkCatalog(doc, registry).diagnostics.map((d) => `${d.code} ${d.pointer}`).sort();
+  assert.deepEqual(codes(), expected);
+  assert.deepEqual(codes(new MemoryRegistry()), [...expected, 'uses.catalogNotFound /uses/catalogs/core'].sort());
+});
+
 test('a refresh path breaks one rule at a time: a selector is a syntax error only, an unknown name an unknown state only', () => {
   const codes = (path: string): string[] => check(definition({
     state: { goal: { type: 'number', initial: 1 } },
@@ -379,6 +392,38 @@ test('a scope given by use is never the scope of an event, and its operations ar
   assert.deepEqual(report({}, everything), []);
   // An operation under an undeclared scope is reported as undeclared only.
   assert.deepEqual(report(use, { operations: { a: { ...op('write'), scope: 'photos.other' } } }), ['scope.undeclared /contracts/photos/interface/operations/a/scope']);
+});
+
+test('a capability with the background or egress trait has no scope given by use', () => {
+  const report = (traits: string[], scopes: Record<string, unknown>): string[] => checkCatalog({
+    oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'C.' },
+    contracts: {
+      photos: {
+        kind: 'capability', intent: 'Photos.',
+        interface: {
+          traits,
+          config: { origin: { type: 'string', description: 'Where requests go.' } },
+          scopes,
+          operations: { choose: { description: 'Choose a photo.', scope: Object.keys(scopes)[0]!, effect: 'read', interactive: true } },
+        },
+      },
+    },
+  } as never).diagnostics.map((d) => `${d.code} ${d.pointer}`);
+  const scope = (consent?: string) => ({ description: 'Choose photos.', sensitivity: 'low', ...(consent === undefined ? {} : { consent }) });
+  // Reported once for each scope given by use, at its consent.
+  for (const trait of ['background', 'egress']) {
+    assert.deepEqual(report([trait], { 'photos.pick': scope('use') }), ['contract.invalidConsent /contracts/photos/interface/scopes/photos.pick/consent'], trait);
+    assert.deepEqual(report([trait, 'personal'], { 'photos.pick': scope('use'), 'photos.all': scope('asked'), 'photos.some': scope('use'), 'photos.more': scope() }).sort(), [
+      'contract.invalidConsent /contracts/photos/interface/scopes/photos.pick/consent',
+      'contract.invalidConsent /contracts/photos/interface/scopes/photos.some/consent',
+    ], trait);
+  }
+  // Both traits together still report each scope once.
+  assert.deepEqual(report(['background', 'egress'], { 'photos.pick': scope('use') }), ['contract.invalidConsent /contracts/photos/interface/scopes/photos.pick/consent']);
+  // Without those traits, or with the scope asked, nothing is reported.
+  assert.deepEqual(report([], { 'photos.pick': scope('use') }), []);
+  assert.deepEqual(report(['personal'], { 'photos.pick': scope('use') }), []);
+  assert.deepEqual(report(['background', 'egress'], { 'photos.pick': scope('asked'), 'photos.all': scope() }), []);
 });
 
 test('each main section names a declared view that takes no required input, listed once', () => {

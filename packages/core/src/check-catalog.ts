@@ -47,6 +47,16 @@ function checkScopeName(scope: string, pointer: string, diags: Diagnostics): voi
   }
 }
 
+/** The capability traits whose effects follow from holding a grant, so no scope of the capability may be given by use. */
+const GRANT_TRAITS = ['background', 'egress'] as const;
+
+/** A registry that holds nothing: what a check without a registry finds. */
+const NO_DOCUMENTS: Registry = {
+  catalog: () => undefined,
+  definition: () => undefined,
+  design: () => undefined,
+};
+
 /** Whether a declared scope is marked `consent: "use"`. */
 function scopeGivenByUse(scopes: Obj, scope: string): boolean {
   return own(own(scopes, scope), 'consent') === 'use';
@@ -59,6 +69,8 @@ interface CatalogScope {
   links: Map<Catalog, CatalogLink>;
   diags: Diagnostics;
   patterns: PatternBudget;
+  /** Whether a registry was searched for the catalogs it uses, so one not found there is reported. */
+  searched: boolean;
 }
 
 function checkControl(name: string, contract: Obj, scope: CatalogScope, p: string): void {
@@ -119,6 +131,16 @@ function checkCapability(contract: Obj, scope: CatalogScope, p: string): void {
   for (const name of Object.keys(scopes)) checkScopeName(name, joinPointer(`${p}/interface/scopes`, name), diags);
   const config = asObject(iface['config']);
   checkFieldMap(ctx, config, `${p}/interface/config`, diags, true, scope.patterns);
+  // What the background and egress traits permit follows from holding a
+  // grant, not from anything a person does, so no scope of such a capability
+  // can be given by use.
+  const grantTrait = GRANT_TRAITS.find((t) => asArray(iface['traits']).includes(t));
+  if (grantTrait !== undefined) {
+    for (const name of Object.keys(scopes)) {
+      if (!scopeGivenByUse(scopes, name)) continue;
+      diags.add('contract.invalidConsent', joinPointer(`${p}/interface/scopes`, name, 'consent'), `scope ${name} is given by use, but the capability has the ${grantTrait} trait, which permits work that follows from holding a grant and not from anything a person does; a scope of this capability must be asked`);
+    }
+  }
   for (const [op, decl] of entriesOf(iface['operations'])) {
     const op_ = joinPointer(`${p}/interface/operations`, op);
     checkReservedName(op, op_, diags, 'operation name');
@@ -182,12 +204,15 @@ function checkPaging(op: Obj, paging: Obj, scope: CatalogScope, p: string): void
   }
 }
 
-/** Reports `uses.catalogNotFound` and `uses.catalogCycle` for a catalog's own uses. */
+/**
+ * Reports `uses.catalogNotFound` and `uses.catalogCycle` for a catalog's own
+ * uses. A catalog not found is reported only when a registry was searched.
+ */
 function checkUses(scope: CatalogScope): void {
   const { catalog, links, diags } = scope;
   const link = links.get(catalog);
   if (link === undefined) return;
-  for (const alias of link.missing) {
+  for (const alias of scope.searched ? link.missing : []) {
     const ref = own(own(own(catalog, 'uses'), 'catalogs'), alias);
     diags.add('uses.catalogNotFound', joinPointer('/uses/catalogs', alias), `catalog ${String(own(ref, 'id'))} ${String(own(ref, 'version'))} was not found`);
   }
@@ -225,10 +250,13 @@ function catalogsReaching(links: Map<Catalog, CatalogLink>, target: Catalog): Se
 
 /**
  * Checks a catalog: schema validation, then the catalog rules of
- * spec/0.2/validation.md. With a registry, the catalogs it uses are resolved
+ * spec/0.2/validation.md. The catalogs it uses are resolved in the registry
  * (a use of the catalog's own id and a version it satisfies resolves to the
- * catalog itself), so references through them are checked; without one,
- * references through `uses.catalogs` are not checked. Never throws.
+ * catalog itself), so references through them are checked. Without a
+ * registry the check runs as with an empty one, so a catalog that uses
+ * itself is still a cycle, except that a catalog it uses is not reported as
+ * not found, since nothing was searched; references through such a catalog
+ * are not checked. Never throws.
  */
 export function checkCatalog(doc: unknown, registry?: Registry): CheckResult {
   const diags = new Diagnostics();
@@ -236,9 +264,9 @@ export function checkCatalog(doc: unknown, registry?: Registry): CheckResult {
     if (preflight('catalog', doc, diags)) {
       const catalog = doc as Catalog;
       const links = new Map<Catalog, CatalogLink>();
-      if (registry !== undefined) resolveCatalogUses(catalog, registry, links, catalog);
+      resolveCatalogUses(catalog, registry ?? NO_DOCUMENTS, links, catalog);
       const ctx = catalogTypeContext(catalog, links.get(catalog), (c) => links.get(c));
-      const scope: CatalogScope = { catalog, ctx, links, diags, patterns: new PatternBudget() };
+      const scope: CatalogScope = { catalog, ctx, links, diags, patterns: new PatternBudget(), searched: registry !== undefined };
       for (const alias of keysOf(own(own(catalog, 'uses'), 'catalogs'))) checkReservedName(alias, joinPointer('/uses/catalogs', alias), diags, 'alias');
       checkUses(scope);
       checkTypes(ctx, own(catalog, 'types'), '/types', diags);
@@ -321,14 +349,13 @@ export function checkDesign(doc: unknown, registry?: Registry): CheckResult {
       for (const [key, presets] of entriesOf(own(doc, 'variants'))) {
         const vp = joinPointer('/variants', key);
         for (const name of keysOf(presets)) checkReservedName(name, joinPointer(vp, name), diags, 'variant name');
-        if (registry === undefined) continue;
         const colon = key.lastIndexOf(':');
         if (colon < 0) continue;
         const catalogId = key.slice(0, colon);
         const contractName = key.slice(colon + 1);
         let catalog: Catalog | undefined;
         try {
-          catalog = registry.catalog(catalogId, '*');
+          catalog = (registry ?? NO_DOCUMENTS).catalog(catalogId, '*');
         } catch {
           catalog = undefined;
         }
@@ -341,7 +368,7 @@ export function checkDesign(doc: unknown, registry?: Registry): CheckResult {
         const props = asObject(own(contract['interface'], 'props'));
         let ctx = contexts.get(catalog);
         if (ctx === undefined) {
-          resolveCatalogUses(catalog, registry, links);
+          resolveCatalogUses(catalog, registry ?? NO_DOCUMENTS, links);
           ctx = catalogTypeContext(catalog, links.get(catalog), (c) => links.get(c));
           contexts.set(catalog, ctx);
         }

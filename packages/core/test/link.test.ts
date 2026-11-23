@@ -262,6 +262,11 @@ test('givenByUse is true exactly when a request names scopes and every one is gi
   // A scope the contract does not declare makes it false.
   assert.equal(givenByUse(contract, { scopes: ['files.pick', 'files.delete'] }), false);
   assert.equal(givenByUse(contract, { scopes: ['__proto__'] }), false);
+  // A contract with the background or egress trait is never given by use, whatever its scopes say.
+  for (const traits of [['background'], ['egress'], ['personal', 'egress']]) {
+    assert.equal(givenByUse({ ...contract, interface: { ...contract.interface, traits } } as CapabilityContract, { scopes: ['files.pick'] }), false, traits.join());
+  }
+  assert.equal(givenByUse({ ...contract, interface: { ...contract.interface, traits: ['personal'] } } as CapabilityContract, { scopes: ['files.pick'] }), true);
   // A contract with no scopes, or a malformed request, is never given by use.
   assert.equal(givenByUse({ kind: 'capability', intent: 'None.', interface: {} }, { scopes: ['files.pick'] }), false);
   assert.equal(givenByUse(contract, { scopes: 'files.pick' } as never), false);

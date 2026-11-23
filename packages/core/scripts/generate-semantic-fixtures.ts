@@ -1984,6 +1984,29 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('catalog-consent-external.oadcatalog.json', 'contract.invalidConsent', '/contracts/picker/interface/operations/post/scope', catalog('An operation under a scope given by use acts in the world without being interactive.', pickerWith({
     operations: { post: { description: 'Publish a photo.', scope: 'photos.pick', effect: 'external' } },
   })));
+  bad('catalog-consent-background.oadcatalog.json', 'contract.invalidConsent', '/contracts/reminders/interface/scopes/reminders.set/consent', catalog('A capability with the background trait has a scope given by use.', {
+    reminders: {
+      kind: 'capability',
+      intent: 'Remind a person at a time they chose, also while the app is closed.',
+      interface: {
+        traits: ['background'],
+        scopes: { 'reminders.set': { description: 'Set reminders that go off while nobody has the app open.', sensitivity: 'low', consent: 'use' } },
+        operations: { remind: { description: 'Ask the person when to be reminded.', scope: 'reminders.set', effect: 'read', interactive: true } },
+      },
+    },
+  }));
+  bad('catalog-consent-egress.oadcatalog.json', 'contract.invalidConsent', '/contracts/pictures/interface/scopes/pictures.show/consent', catalog('A capability with the egress trait has a scope given by use.', {
+    pictures: {
+      kind: 'capability',
+      intent: 'Show pictures from one web origin.',
+      interface: {
+        traits: ['egress'],
+        config: { origin: { type: 'string', description: 'The origin pictures are fetched from.' } },
+        scopes: { 'pictures.show': { description: 'Fetch and show pictures from the configured origin.', sensitivity: 'medium', consent: 'use' } },
+        operations: { choose: { description: 'Ask the person to choose a picture from the origin.', scope: 'pictures.show', effect: 'read', interactive: true } },
+      },
+    },
+  }));
   bad('catalog-pattern-outside-dialect.oadcatalog.json', 'type.invalid', '/types/Code/pattern', catalogUsing('A type pattern uses a backreference, which the pattern dialect does not have.', { stub }, {
     types: { Code: { type: 'string', pattern: '^(a)\\1$' } },
   }));

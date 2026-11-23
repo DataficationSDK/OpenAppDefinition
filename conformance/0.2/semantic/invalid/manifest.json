@@ -1392,6 +1392,18 @@
     "violates": "An operation under a scope given by use acts in the world without being interactive."
   },
   {
+    "file": "catalog-consent-background.oadcatalog.json",
+    "code": "contract.invalidConsent",
+    "pointer": "/contracts/reminders/interface/scopes/reminders.set/consent",
+    "violates": "A capability with the background trait has a scope given by use."
+  },
+  {
+    "file": "catalog-consent-egress.oadcatalog.json",
+    "code": "contract.invalidConsent",
+    "pointer": "/contracts/pictures/interface/scopes/pictures.show/consent",
+    "violates": "A capability with the egress trait has a scope given by use."
+  },
+  {
     "file": "catalog-pattern-outside-dialect.oadcatalog.json",
     "code": "type.invalid",
     "pointer": "/types/Code/pattern",

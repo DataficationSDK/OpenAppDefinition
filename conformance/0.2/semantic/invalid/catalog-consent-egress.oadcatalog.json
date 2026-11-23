@@ -1,0 +1,41 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "A capability with the egress trait has a scope given by use."
+  },
+  "contracts": {
+    "pictures": {
+      "kind": "capability",
+      "intent": "Show pictures from one web origin.",
+      "interface": {
+        "traits": [
+          "egress"
+        ],
+        "config": {
+          "origin": {
+            "type": "string",
+            "description": "The origin pictures are fetched from."
+          }
+        },
+        "scopes": {
+          "pictures.show": {
+            "description": "Fetch and show pictures from the configured origin.",
+            "sensitivity": "medium",
+            "consent": "use"
+          }
+        },
+        "operations": {
+          "choose": {
+            "description": "Ask the person to choose a picture from the origin.",
+            "scope": "pictures.show",
+            "effect": "read",
+            "interactive": true
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "A capability with the background trait has a scope given by use."
+  },
+  "contracts": {
+    "reminders": {
+      "kind": "capability",
+      "intent": "Remind a person at a time they chose, also while the app is closed.",
+      "interface": {
+        "traits": [
+          "background"
+        ],
+        "scopes": {
+          "reminders.set": {
+            "description": "Set reminders that go off while nobody has the app open.",
+            "sensitivity": "low",
+            "consent": "use"
+          }
+        },
+        "operations": {
+          "remind": {
+            "description": "Ask the person when to be reminded.",
+            "scope": "reminders.set",
+            "effect": "read",
+            "interactive": true
+          }
+        }
+      }
+    }
+  }
+}
