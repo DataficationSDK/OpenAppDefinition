@@ -1451,10 +1451,10 @@
         "config": {},
         "operations": {
           "wakeAt": {
-            "description": "Wake the app once at the given time, raising the wake event on behalf of the person for whom it is scheduled. Wakes are kept by the instance, not by a session; a time that has passed is due at once, and a key that is already pending replaces the earlier wake. Returns the time the wake is due: the current time for a time that has passed, and otherwise possibly later than asked where the platform limits background work. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with capability.failed.",
+            "description": "Wake the app once at the given time, raising the wake event on behalf of the person for whom it is scheduled. Wakes are kept by the instance, not by a session; a time that has passed is due at once, and a key that is already pending replaces the earlier wake. Within the instance, a wake belongs to the definition whose steps scheduled it, the app itself or one of its parts, and its wake event reaches only that definition's rules. Returns the time the wake is due: the current time for a time that has passed, and otherwise possibly later than asked where the platform limits background work. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with capability.failed.",
             "input": {
               "at": { "type": "datetime", "description": "When to wake." },
-              "key": { "type": "string", "description": "A name the app chooses for this wake. Keys are per instance, not per person, so an app that keeps a wake for each person includes user.person.id in the key." }
+              "key": { "type": "string", "description": "A name the app chooses for this wake. Keys are per instance, not per person, so an app that keeps a wake for each person includes user.person.id in the key. The app and each of its parts have their own keys, so none of them can replace or cancel a wake of another." }
             },
             "output": "datetime",
             "scope": "scheduler.background",
