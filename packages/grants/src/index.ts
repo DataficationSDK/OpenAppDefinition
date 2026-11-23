@@ -13,6 +13,7 @@ export type {
   PrincipalKind,
   PrincipalRef,
   Rate,
+  RateAllowance,
   Validity,
 } from './model.ts';
 export { GrantError } from './errors.ts';

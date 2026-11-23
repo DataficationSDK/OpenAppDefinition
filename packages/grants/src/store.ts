@@ -30,6 +30,7 @@ import type {
   Principal,
   PrincipalRef,
   Rate,
+  RateAllowance,
   Validity,
 } from './model.ts';
 import { MAX_BEHALF_DEPTH, copyPrincipal, personRefOf } from './person.ts';
@@ -928,7 +929,18 @@ interface Attempt {
   grant?: string;
 }
 
-const CODE_RANK: Record<DenialCode, number> = { 'grant.denied': 0, 'grant.expired': 1, 'grant.rateLimited': 2 };
+/** What `choose` checks of each candidate besides its chain's validity. */
+interface ChooseOptions {
+  covers: (g: IssuedGrant) => boolean;
+  extra?: (chain: IssuedGrant[]) => string | null;
+  input?: unknown;
+  env?: unknown;
+  none: string;
+  /** When true, rates are neither checked nor consumed. */
+  unmetered?: boolean;
+}
+
+const CODE_RANK: Record<DenialCode, number> ={ 'grant.denied': 0, 'grant.expired': 1, 'grant.rateLimited': 2 };
 
 /** What `readContext` gives `issue` and `decline`. */
 interface ReadContext {
@@ -1378,6 +1390,38 @@ export class GrantStore {
     if (person === null) return null;
     if (this.usableAccess(app, p, ms).length === 0) fail('forbidden', 'this agent holds no access from the person it says it acts for');
     return person;
+  }
+
+  /**
+   * The earliest moment at or after `ms` at which `personFor` accepts the
+   * claim of `p`, or `Infinity` when no moment does. Only an agent that
+   * names a person has a claim that depends on time: it holds while some
+   * access chain the agent may use for that person is valid, and a chain not
+   * valid yet because the clock went back counts from the moment its last
+   * grant was issued. Anything `personFor` refuses whatever the moment gives
+   * `ms`, for `personFor` to refuse.
+   */
+  private claimHoldsFrom(app: AppRef, p: Principal | null, ms: number): number {
+    if (p === null || p.kind === 'person') return ms;
+    if (p.kind === 'app') {
+      const b = p.onBehalfOf;
+      return p.id !== app.id || b === null || b.kind === 'app' ? ms : this.claimHoldsFrom(app, b, ms);
+    }
+    if (personRefOf(p) === null) return ms;
+    let soonest = Infinity;
+    for (const g of this.bucket(this.byHolder, `${appKey(app)}\u0000${refKey(p)}`)) {
+      const chain = this.chainOf(g);
+      if (chain === null || !chain.every((a) => a.kind === 'access' && sameApp(a.app, app)) || claimFailure(chain, p) !== null) continue;
+      if (chain.some((a) => a.revokedAt !== undefined)) continue;
+      let from = ms;
+      let until = Infinity;
+      for (const a of chain) {
+        from = Math.max(from, toMs(a.issuedAt));
+        if (a.expiresAt !== undefined) until = Math.min(until, toMs(a.expiresAt));
+      }
+      if (from < until && from < soonest) soonest = from;
+    }
+    return soonest;
   }
 
   // Installing
@@ -2395,19 +2439,35 @@ export class GrantStore {
    */
   authorizeOperation(check: OperationCheck): AuthorizationResult {
     return this.guard(check, 'operation', (now, c, acting) => {
-      onlyKeys(c, ['app', 'principal', 'capability', 'operation', 'scope', 'contract', 'input', 'env', 'part', 'cause', 'repeated'], 'operation check');
-      const repeated = own(c, 'repeated');
-      if (repeated !== undefined && typeof repeated !== 'boolean') fail('invalid', 'repeated must be true or false');
-      const app = readAppRef(own(c, 'app'), 'app');
-      const person = this.personFor(app, acting, now.ms);
-      const capability = own(c, 'capability');
-      const operation = own(c, 'operation');
-      const scope = own(c, 'scope');
-      if (!isName(capability) || !isName(operation) || !isScope(scope)) fail('invalid', 'operation check needs a capability alias, an operation name and a scope');
-      const part = readPartPath(own(c, 'part'), 'part');
-      const contract = readCheckContract(own(c, 'contract'));
-      const { candidates, excluded } = this.capabilityCandidates(app, capability, contract, part, person, scope, operation);
-      return this.choose(candidates, now, {
+      const { candidates, opts } = this.operationUse(now, c, acting);
+      return this.choose(candidates, now, opts);
+    });
+  }
+
+  /**
+   * Reads an operation check: its instance, its candidate grants and what
+   * `choose` checks of them. With `waiting`, an agent's claim to act for its
+   * person is judged at the earliest moment it holds rather than now, so
+   * that a claim not valid yet because the clock went back is not refused.
+   */
+  private operationUse(now: Now, c: Record<string, unknown>, acting: Principal | null, waiting = false): { app: AppRef; candidates: IssuedGrant[]; opts: ChooseOptions } {
+    onlyKeys(c, ['app', 'principal', 'capability', 'operation', 'scope', 'contract', 'input', 'env', 'part', 'cause', 'repeated'], 'operation check');
+    const repeated = own(c, 'repeated');
+    if (repeated !== undefined && typeof repeated !== 'boolean') fail('invalid', 'repeated must be true or false');
+    const app = readAppRef(own(c, 'app'), 'app');
+    const claimAt = waiting ? this.claimHoldsFrom(app, acting, now.ms) : now.ms;
+    const person = this.personFor(app, acting, claimAt === Infinity ? now.ms : claimAt);
+    const capability = own(c, 'capability');
+    const operation = own(c, 'operation');
+    const scope = own(c, 'scope');
+    if (!isName(capability) || !isName(operation) || !isScope(scope)) fail('invalid', 'operation check needs a capability alias, an operation name and a scope');
+    const part = readPartPath(own(c, 'part'), 'part');
+    const contract = readCheckContract(own(c, 'contract'));
+    const { candidates, excluded } = this.capabilityCandidates(app, capability, contract, part, person, scope, operation);
+    return {
+      app,
+      candidates,
+      opts: {
         covers: (g) => coversName(g, scope, operation),
         input: own(c, 'input'),
         env: own(c, 'env'),
@@ -2415,8 +2475,89 @@ export class GrantStore {
           ? `the permission this app holds for ${capability} does not include ${operation}`
           : noPermission(`${capability}.${operation}`, person),
         ...(repeated === true ? { unmetered: true } : {}),
-      });
-    });
+      },
+    };
+  }
+
+  /**
+   * When the rates allow the use that `authorizeOperation` with the same
+   * check would count, read without counting it: the earliest moment at
+   * which every `rate` in the chain of a grant the use would be authorized
+   * through has room, as a canonical datetime on the store's clock, if no
+   * other use is counted before it. `now` when the use would be allowed at
+   * this instant; `later` with the moment otherwise, at which
+   * `authorizeOperation` allows it and one millisecond before which it
+   * refuses it; `never` when no wait makes it allowed: no grant covers the
+   * use or its conditions, the grant or one it derives from is revoked or
+   * expires before its rate has room, or an agent's access ends before
+   * then. Candidates are those of `authorizeOperation`, and the answer is
+   * the soonest any of them allows the use. A grant not valid yet because
+   * the clock went back counts from the moment it was issued, and so does
+   * the access an agent acts under for its person: the answer is never
+   * earlier than the moment that access is valid, and `never` only when no
+   * moment makes it valid. Counts,
+   * changes and records nothing, and never throws: anything malformed
+   * gives `never` with code `grant.denied`.
+   */
+  rateAllowsAt(check: OperationCheck): RateAllowance {
+    try {
+      const c = readOnce(check, 'operation check');
+      const acting = readActing(c);
+      const now = this.clock();
+      const { app, candidates, opts } = this.operationUse(now, c, acting, true);
+      let best: Attempt | undefined;
+      const note = (a: Attempt): void => {
+        if (best === undefined || CODE_RANK[a.code] > CODE_RANK[best.code]) best = a;
+      };
+      let soonest = Infinity;
+      let claimEnds = false;
+      for (const s of this.screened(candidates, now, opts, true)) {
+        if (!('chain' in s)) {
+          note(s);
+          continue;
+        }
+        let at = now.ms;
+        for (const a of s.chain) {
+          at = Math.max(at, toMs(a.issuedAt));
+          if (a.rate !== undefined && opts.unmetered !== true) at = Math.max(at, this.peekWindow(a, now.ms)?.freeAt(now.ms) ?? now.ms);
+        }
+        if (at === Infinity) {
+          note({ code: 'grant.rateLimited', reason: 'the rate of the permission for this use does not allow another use', grant: s.g.id });
+          continue;
+        }
+        // An agent's claim to act for its person must hold then too: the
+        // earliest moment from `at` at which it does, if any.
+        const from = this.claimHoldsFrom(app, acting, at);
+        if (from === Infinity) {
+          claimEnds = true;
+          continue;
+        }
+        at = from;
+        if (s.chain.some((a) => a.expiresAt !== undefined && at >= toMs(a.expiresAt))) {
+          note({ code: 'grant.expired', reason: 'the permission for this use expires before its rate allows another use', grant: s.g.id });
+          continue;
+        }
+        if (at < soonest) soonest = at;
+        if (soonest === now.ms) break;
+      }
+      if (soonest === now.ms) return { when: 'now', at: now.iso };
+      if (soonest !== Infinity) {
+        try {
+          // Fail closed should the claim not hold at the moment found.
+          this.personFor(app, acting, soonest);
+        } catch {
+          return { when: 'never', code: 'grant.expired', reason: 'the access this agent acts under ends before the rate allows this use' };
+        }
+        const at = canonicalDateTime(new Date(soonest).toISOString());
+        if (at !== undefined) return { when: 'later', at };
+      }
+      if (claimEnds) return { when: 'never', code: 'grant.expired', reason: 'the access this agent acts under ends before the rate allows this use' };
+      const b = best as Attempt | undefined;
+      if (b === undefined) return { when: 'never', code: 'grant.denied', reason: opts.none };
+      return b.grant === undefined ? { when: 'never', code: b.code, reason: b.reason } : { when: 'never', code: b.code, reason: b.reason, grantId: b.grant };
+    } catch (e) {
+      return { when: 'never', code: 'grant.denied', reason: e instanceof GrantError ? e.message : 'refused after an unexpected error' };
+    }
   }
 
   /**
@@ -2637,21 +2778,24 @@ export class GrantStore {
    * Who `principal` is as a reader of one instance's audit log (core
    * section 15), for `AuditLog.readFor` and `whyFor`: the instance it reads,
    * whether it is the owner, a member (any other person) or an agent, and
-   * whether it holds full access, judged against `actions`, every action
-   * the definition declares (an empty list never gives full access).
-   * `null` when the principal holds no access to the instance, so it reads
-   * nothing. Never throws.
+   * `fullAccess`, the caller's own answer to whether the principal holds
+   * full access (core section 6.1): its access says every action, as the
+   * owner's does, as a member's does unless host policy narrowed it, and as
+   * a delegation of all of such an access does; an access that lists
+   * actions never is, whatever it lists. Only the caller knows which access
+   * is a member's default, so the store takes the answer as given and
+   * derives nothing from what the principal's grants list. `null` when the
+   * principal holds no access to the instance, so it reads nothing, or
+   * when `fullAccess` is not a boolean. Never throws.
    */
-  auditReader(app: AppRef, principal: Principal, actions: readonly string[]): AuditReader | null {
+  auditReader(app: AppRef, principal: Principal, fullAccess: boolean): AuditReader | null {
     try {
       const appRef = readAppRef(app, 'app');
       const p = copyPrincipal(principal);
-      const all = readUniqueList(actions, isAccessName, 'actions', { nonEmpty: false });
+      if (typeof fullAccess !== 'boolean') return null;
       if (p.kind === 'app') return null;
       const ms = this.clock().ms;
       if (this.usableAccess(appRef, p, ms).length === 0) return null;
-      const held = this.effectiveOf(appRef, p, ms).actions;
-      const fullAccess = all.length > 0 && (held === '*' || all.every((a) => held.includes(a)));
       const standing = p.kind === 'agent' ? 'agent' : this.isOwner(appRef, p) ? 'owner' : 'member';
       return { app: { ...appRef }, id: p.id, kind: p.kind, standing, fullAccess };
     } catch {
@@ -2697,71 +2841,17 @@ export class GrantStore {
     return result;
   }
 
-  private choose(
-    candidates: IssuedGrant[],
-    now: Now,
-    opts: {
-      covers: (g: IssuedGrant) => boolean;
-      extra?: (chain: IssuedGrant[]) => string | null;
-      input?: unknown;
-      env?: unknown;
-      none: string;
-      /** When true, rates are neither checked nor consumed. */
-      unmetered?: boolean;
-    },
-  ): AuthorizationResult {
+  private choose(candidates: IssuedGrant[], now: Now, opts: ChooseOptions): AuthorizationResult {
     let best: Attempt | undefined;
-    /** Plain JSON copies of input and env, made once and only when a condition needs them; `null` when they are not JSON. */
-    let data: { input: unknown; env: unknown } | null | undefined;
     const note = (a: Attempt): void => {
       if (best === undefined || CODE_RANK[a.code] > CODE_RANK[best.code]) best = a;
     };
-    for (const g of this.ordered(candidates)) {
-      const chain = this.chainOf(g);
-      if (chain === null) {
-        note({ code: 'grant.denied', reason: 'the permission for this use has a broken chain', grant: g.id });
+    for (const s of this.screened(candidates, now, opts, false)) {
+      if (!('chain' in s)) {
+        note(s);
         continue;
       }
-      let failed: Attempt | undefined;
-      for (const a of chain) {
-        const s = this.ownState(a, now.ms);
-        if (s === 'expired') failed = failed ?? { code: 'grant.expired', reason: a === g ? 'the permission for this use has expired' : 'a permission the one for this use derives from has expired', grant: g.id };
-        else if (s === 'revoked') failed = { code: 'grant.denied', reason: a === g ? 'the permission for this use was revoked' : 'a permission the one for this use derives from was revoked', grant: g.id };
-        else if (s === 'notYetValid') failed = { code: 'grant.denied', reason: 'the permission for this use is not valid yet', grant: g.id };
-        if (failed !== undefined && failed.code === 'grant.denied') break;
-      }
-      if (failed !== undefined) {
-        note(failed);
-        continue;
-      }
-      if (opts.extra !== undefined) {
-        const why = opts.extra(chain);
-        if (why !== null) {
-          note({ code: 'grant.denied', reason: why, grant: g.id });
-          continue;
-        }
-      }
-      if (!chain.every((a) => opts.covers(a))) {
-        note({ code: 'grant.denied', reason: 'the permission for this use derives from one that does not cover it', grant: g.id });
-        continue;
-      }
-      const conditions = mergeWhere(...chain.map((a) => a.where));
-      if (conditions.length > 0 && data === undefined) {
-        try {
-          data = { input: opts.input === undefined ? undefined : cloneJson(opts.input), env: opts.env === undefined ? undefined : cloneJson(opts.env) };
-        } catch {
-          data = null;
-        }
-      }
-      if (data === null) {
-        note({ code: 'grant.denied', reason: 'the input or environment is not plain data', grant: g.id });
-        continue;
-      }
-      const w = conditions.length === 0 ? ({ ok: true } as const) : whereHolds(conditions, data?.input, data?.env);
-      if (!w.ok) {
-        note({ code: 'grant.denied', reason: w.reason, grant: g.id });
-        continue;
-      }
+      const { g, chain } = s;
       if (opts.unmetered === true) return { allowed: true, grant: g };
       const limited = chain.find((a) => a.rate !== undefined && this.windowOf(a, now.ms).inWindow(now.ms) >= a.rate.count);
       if (limited !== undefined) {
@@ -2774,6 +2864,66 @@ export class GrantStore {
     const b = best as Attempt | undefined;
     if (b === undefined) return { allowed: false, code: 'grant.denied', reason: opts.none };
     return b.grant === undefined ? { allowed: false, code: b.code, reason: b.reason } : { allowed: false, code: b.code, reason: b.reason, grantId: b.grant };
+  }
+
+  /**
+   * The candidates in the order they are tried, each with its chain when it
+   * passes every check but the rates, or with why it fails. With `waiting`,
+   * a grant not valid yet passes here, for the caller to judge when it
+   * becomes valid.
+   */
+  private *screened(candidates: IssuedGrant[], now: Now, opts: ChooseOptions, waiting: boolean): Generator<{ g: IssuedGrant; chain: IssuedGrant[] } | Attempt> {
+    /** Plain JSON copies of input and env, made once and only when a condition needs them; `null` when they are not JSON. */
+    let data: { input: unknown; env: unknown } | null | undefined;
+    for (const g of this.ordered(candidates)) {
+      const chain = this.chainOf(g);
+      if (chain === null) {
+        yield { code: 'grant.denied', reason: 'the permission for this use has a broken chain', grant: g.id };
+        continue;
+      }
+      let failed: Attempt | undefined;
+      for (const a of chain) {
+        const s = this.ownState(a, now.ms);
+        if (s === 'notYetValid' && waiting) continue;
+        if (s === 'expired') failed = failed ?? { code: 'grant.expired', reason: a === g ? 'the permission for this use has expired' : 'a permission the one for this use derives from has expired', grant: g.id };
+        else if (s === 'revoked') failed = { code: 'grant.denied', reason: a === g ? 'the permission for this use was revoked' : 'a permission the one for this use derives from was revoked', grant: g.id };
+        else if (s === 'notYetValid') failed = { code: 'grant.denied', reason: 'the permission for this use is not valid yet', grant: g.id };
+        if (failed !== undefined && failed.code === 'grant.denied') break;
+      }
+      if (failed !== undefined) {
+        yield failed;
+        continue;
+      }
+      if (opts.extra !== undefined) {
+        const why = opts.extra(chain);
+        if (why !== null) {
+          yield { code: 'grant.denied', reason: why, grant: g.id };
+          continue;
+        }
+      }
+      if (!chain.every((a) => opts.covers(a))) {
+        yield { code: 'grant.denied', reason: 'the permission for this use derives from one that does not cover it', grant: g.id };
+        continue;
+      }
+      const conditions = mergeWhere(...chain.map((a) => a.where));
+      if (conditions.length > 0 && data === undefined) {
+        try {
+          data = { input: opts.input === undefined ? undefined : cloneJson(opts.input), env: opts.env === undefined ? undefined : cloneJson(opts.env) };
+        } catch {
+          data = null;
+        }
+      }
+      if (data === null) {
+        yield { code: 'grant.denied', reason: 'the input or environment is not plain data', grant: g.id };
+        continue;
+      }
+      const w = conditions.length === 0 ? ({ ok: true } as const) : whereHolds(conditions, data?.input, data?.env);
+      if (!w.ok) {
+        yield { code: 'grant.denied', reason: w.reason, grant: g.id };
+        continue;
+      }
+      yield { g, chain };
+    }
   }
 
   /**
@@ -2806,6 +2956,25 @@ export class GrantStore {
       this.usage.set(g.id, w);
     }
     return w;
+  }
+
+  /**
+   * The window `windowOf` would give for a grant with a rate, without
+   * creating or changing one: when the answer's rate differs from the one
+   * its slot counts under, a separate window of the new rate holding the
+   * uses still counted. `undefined` when no use of it is counted.
+   */
+  private peekWindow(g: IssuedGrant, ms: number): RateWindow | undefined {
+    const rate = g.rate as Rate;
+    if ((g.kind === 'capability' || g.kind === 'code') && g.app !== undefined) {
+      const slot = this.slots.get(declineKey(g.app, g.part, g.request as string, g.person));
+      if (slot === undefined) return undefined;
+      if (slot.window.per === rate.per && slot.window.count === rate.count) return slot.window;
+      const w = new RateWindow(rate.per, rate.count);
+      w.absorb(slot.window, ms);
+      return w;
+    }
+    return this.usage.get(g.id);
   }
 
   // Inspection

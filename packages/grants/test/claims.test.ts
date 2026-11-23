@@ -45,7 +45,7 @@ function everything(h: ReturnType<typeof scene>['h'], p: Principal) {
     declined: h.store.declined({ app: APP, request: 'mineToo', principal: p }) !== null,
     roles: h.store.roles(APP, p, DECLARED_ROLES),
     access: h.store.effectiveAccess(APP, p).actions,
-    reader: h.store.auditReader(APP, p, ['go']) !== null,
+    reader: h.store.auditReader(APP, p, false) !== null,
   };
 }
 
@@ -114,7 +114,7 @@ describe('an agent acts for the person whose access it uses, never for whom it s
         declined: ['other', 'mineToo'].map((request) => h.store.declined({ app: APP, request, principal: p }) !== null),
         roles: ['finance'].map((role) => h.store.roles(APP, p, ['finance']).includes(role)),
         access: ['go'].map(() => h.store.effectiveAccess(APP, p).actions === '*'),
-        reader: [h.store.auditReader(APP, p, ['go']) !== null],
+        reader: [h.store.auditReader(APP, p, false) !== null],
       });
       const a = probe(nobody);
       const b = probe(right);

@@ -10,8 +10,8 @@ describe('an audit reader is bound to one instance', () => {
     h.store.install(APP, bob);
     h.store.install(OTHER_APP, alice);
     const secret = h.log.append({ app: OTHER_APP, kind: 'action', principal: alice, surface: 'visual', data: { action: 'pay', input: { iban: 'DE-ALICE-SECRET' } }, outcome: 'ok' });
-    assert.equal(h.store.auditReader(OTHER_APP, bob, ['pay']), null);
-    const reader = h.store.auditReader(APP, bob, ['pay']) as AuditReader;
+    assert.equal(h.store.auditReader(OTHER_APP, bob, false), null);
+    const reader = h.store.auditReader(APP, bob, false) as AuditReader;
     assert.deepEqual(reader.app, APP);
     assert.throws(() => h.log.readFor(OTHER_APP, reader), AuditError);
     assert.throws(() => h.log.whyFor(OTHER_APP, secret.id, reader), AuditError);
@@ -19,13 +19,14 @@ describe('an audit reader is bound to one instance', () => {
     assert.ok(!JSON.stringify(h.log.readFor(APP, reader)).includes('DE-ALICE-SECRET'));
   });
 
-  it('an empty list of declared actions never gives full access', () => {
+  it('full access is the caller\'s answer, and anything but a boolean gives no reader', () => {
     const h = installed();
     const bot = agent('bot', alice);
-    h.store.delegate('g1', bot, { actions: [], resources: [] }, alice);
-    assert.equal(h.store.auditReader(APP, bot, [])?.fullAccess, false);
-    assert.equal(h.store.auditReader(APP, alice, [])?.fullAccess, false);
-    assert.equal(h.store.auditReader(APP, alice, ['a'])?.fullAccess, true);
+    h.store.delegate('g1', bot, { actions: '*', resources: [] }, alice);
+    assert.equal(h.store.auditReader(APP, bot, false)?.fullAccess, false, 'every action, but the caller says not full');
+    assert.equal(h.store.auditReader(APP, alice, false)?.fullAccess, false);
+    assert.equal(h.store.auditReader(APP, alice, true)?.fullAccess, true);
+    for (const bad of [[], ['a'], 'true', 1, null, undefined]) assert.equal(h.store.auditReader(APP, alice, bad as never), null);
   });
 });
 
@@ -73,7 +74,7 @@ describe('principals are read once', () => {
     h.store.grantAccess(APP, bob, { actions: ['a'], resources: [] }, alice);
     h.store.issue({ ...READ_SAVINGS, rate: undefined }, {}, personalCtx(bob));
     const calls: [string, (p: Principal) => unknown][] = [
-      ['auditReader', (p) => h.store.auditReader(APP, p, ['a', 'b'])],
+      ['auditReader', (p) => h.store.auditReader(APP, p, true)],
       ['roles', (p) => h.store.roles(APP, p, ['finance'])],
       ['effectiveAccess', (p) => h.store.effectiveAccess(APP, p)],
       ['authorizeAction', (p) => h.store.authorizeAction({ app: APP, principal: p, action: 'b' })],
@@ -138,7 +139,7 @@ describe('bounded time and memory', () => {
     const budgets: [string, () => unknown][] = [
       ['roles', () => store.roles(APP, deepest, ['finance'])],
       ['effectiveAccess', () => store.effectiveAccess(APP, deepest)],
-      ['auditReader', () => store.auditReader(APP, deepest, ['x'])],
+      ['auditReader', () => store.auditReader(APP, deepest, true)],
       ['authorizeAction', () => store.authorizeAction({ app: APP, principal: deepest, action: 'x' })],
       ['authorizeOperation', () => store.authorizeOperation(op('transactions.read', { principal: deepest }))],
       ['held', () => store.held({ app: APP, request: 'mine', principal: deepest })],
@@ -325,16 +326,13 @@ describe('conditions are bounded', () => {
 });
 
 describe('large declared lists', () => {
-  it('roles() and auditReader() with 20000 declared names take linear time', () => {
+  it('roles() with 20000 declared names takes linear time', () => {
     const h = installed();
     const names = Array.from({ length: 20_000 }, (_, i) => `r${i}`);
-    let t = Date.now();
+    const t = Date.now();
     assert.equal(h.store.roles(APP, alice, names).length, 20_000);
     const rolesMs = Date.now() - t;
-    t = Date.now();
-    assert.equal(h.store.auditReader(APP, alice, names)?.fullAccess, true);
-    const readerMs = Date.now() - t;
-    assert.ok(rolesMs < 150 && readerMs < 150, `roles ${rolesMs} ms, auditReader ${readerMs} ms`);
+    assert.ok(rolesMs < 150, `roles ${rolesMs} ms`);
     assert.deepEqual(h.store.roles(APP, alice, [...names, 'r0']), [], 'a repeated name is still refused');
   });
 });

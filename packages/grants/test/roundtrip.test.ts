@@ -132,7 +132,7 @@ describe('property: every snapshot the store writes restores to the same answers
             const q = (s: GrantStore) => ({
               held: ['readSavings', 'mine', 'other'].map((request) => s.held({ app: APP, request, principal: p })),
               declined: ['readSavings', 'other', 'mine', 'mineToo', 'gone'].map((request) => s.declined({ app: APP, request, principal: p })),
-              ...(p === null ? {} : { roles: s.roles(APP, p, ['finance']), access: s.effectiveAccess(APP, p), reader: s.auditReader(APP, p, ['a']) }),
+              ...(p === null ? {} : { roles: s.roles(APP, p, ['finance']), access: s.effectiveAccess(APP, p), reader: s.auditReader(APP, p, true) }),
               operation: (() => {
                 const res = s.authorizeOperation(op('transactions.read', { principal: p, input: { k: 2 } }));
                 return res.allowed ? res.grant.id : res.code;

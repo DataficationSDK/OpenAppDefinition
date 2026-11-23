@@ -5,6 +5,8 @@ import type { AuditInput, AuditReader, AuditView, Principal } from '../src/index
 import { APP, OTHER_APP, READ_SAVINGS, START, agent, alice, bob, carol, ctx, declare, declared, harness, installed, op, person, plus } from './helpers.ts';
 
 const ACTIONS = ['setGoal', 'logDeposit', 'approve'];
+/** Who holds full access in these scenes, as the caller decides it: the owner and an agent delegated all of the owner's access. */
+const FULL = new Set(['alice', 'botFull']);
 
 function clocked(start = START, maxRecords = 10_000) {
   let t = start;
@@ -57,20 +59,20 @@ describe('who reads the audit log', () => {
     return { h, botA, botFull, aliceAct, aliceRule, bobAct, bobOp, botAct, botCode, timer, egress, other, records: [aliceAct, aliceRule, bobAct, bobOp, botAct, botCode, timer, egress] };
   }
 
-  const reader = (h: ReturnType<typeof scene>['h'], p: Principal): AuditReader => h.store.auditReader(APP, p, ACTIONS) as AuditReader;
+  const reader = (h: ReturnType<typeof scene>['h'], p: Principal): AuditReader => h.store.auditReader(APP, p, FULL.has(p.id)) as AuditReader;
   const grantRecords = (h: ReturnType<typeof scene>['h']) => h.log.query({ app: APP }).filter((r) => r.kind.startsWith('grant.') || r.kind === 'update').map((r) => r.id);
 
   it('the store says who a reader is: owner, member or agent, and whether it holds full access', () => {
     const { h, botA, botFull } = scene();
-    assert.deepEqual(h.store.auditReader(APP, alice, ACTIONS), { app: APP, id: 'alice', kind: 'person', standing: 'owner', fullAccess: true });
-    assert.deepEqual(h.store.auditReader(APP, bob, ACTIONS), { app: APP, id: 'bob', kind: 'person', standing: 'member', fullAccess: false });
-    assert.deepEqual(h.store.auditReader(APP, botA, ACTIONS), { app: APP, id: 'botA', kind: 'agent', standing: 'agent', fullAccess: false });
-    assert.deepEqual(h.store.auditReader(APP, botFull, ACTIONS), { app: APP, id: 'botFull', kind: 'agent', standing: 'agent', fullAccess: true });
-    assert.equal(h.store.auditReader(APP, carol, ACTIONS), null, 'no access, no log');
-    assert.equal(h.store.auditReader(APP, agent('botA', bob), ACTIONS), null, 'the chain must match');
-    assert.equal(h.store.auditReader(APP, { id: APP.instance, kind: 'app', roles: [], onBehalfOf: null }, ACTIONS), null);
-    assert.equal(h.store.auditReader(OTHER_APP, alice, ACTIONS), null);
-    assert.equal(h.store.auditReader(APP, alice, ['Bad'] as never), null);
+    assert.deepEqual(h.store.auditReader(APP, alice, true), { app: APP, id: 'alice', kind: 'person', standing: 'owner', fullAccess: true });
+    assert.deepEqual(h.store.auditReader(APP, bob, false), { app: APP, id: 'bob', kind: 'person', standing: 'member', fullAccess: false });
+    assert.deepEqual(h.store.auditReader(APP, botA, false), { app: APP, id: 'botA', kind: 'agent', standing: 'agent', fullAccess: false });
+    assert.deepEqual(h.store.auditReader(APP, botFull, true), { app: APP, id: 'botFull', kind: 'agent', standing: 'agent', fullAccess: true });
+    assert.equal(h.store.auditReader(APP, carol, false), null, 'no access, no log');
+    assert.equal(h.store.auditReader(APP, agent('botA', bob), false), null, 'the chain must match');
+    assert.equal(h.store.auditReader(APP, { id: APP.instance, kind: 'app', roles: [], onBehalfOf: null }, false), null);
+    assert.equal(h.store.auditReader(OTHER_APP, alice, true), null);
+    assert.equal(h.store.auditReader(APP, alice, ACTIONS as never), null);
   });
 
   it('the owner reads every record of the instance in full, and nothing of another', () => {
@@ -94,8 +96,9 @@ describe('who reads the audit log', () => {
     const views = s.h.log.readFor(APP, reader(s.h, s.botA));
     assert.deepEqual(ids(views), [s.botAct.id, s.botCode.id]);
     assert.deepEqual(views[0], s.botAct);
-    // The code run carries the agent as principal, so it is the agent's own record too.
-    assert.deepEqual(views[1], s.botCode);
+    // The code run carries the agent as principal, but its invocation caused it: the agent supplied none of its input.
+    assert.equal((views[1] as { outline?: true }).outline, true);
+    assert.ok(!JSON.stringify(views[1]).includes('hidden'));
     const caused = s.h.log.append(rec({ kind: 'rule', principal: { id: APP.id, kind: 'app', onBehalfOf: s.botA }, cause: s.botAct.id, data: { rule: 'r', input: 'x' } }));
     const again = s.h.log.readFor(APP, reader(s.h, s.botA));
     assert.equal((again.find((v) => v.id === caused.id) as { outline?: true }).outline, true);
@@ -106,6 +109,20 @@ describe('who reads the audit log', () => {
     const views = s.h.log.readFor(APP, reader(s.h, s.botFull));
     assert.equal(views.length, s.records.length + grantRecords(s.h).length);
     assert.ok(views.every((v) => (v as { outline?: true }).outline === true || (v as { principal?: { id: string } }).principal?.id === 'botFull'));
+  });
+
+  it('a reader built as not full never reads as a full one, whatever its grants list', () => {
+    const s = scene();
+    const botList = agent('botList', alice);
+    s.h.store.delegate('g1', botList, { actions: ACTIONS }, alice);
+    for (const p of [s.botFull, botList]) {
+      const notFull = s.h.store.auditReader(APP, p, false) as AuditReader;
+      assert.equal(notFull.fullAccess, false);
+      assert.deepEqual(s.h.log.readFor(APP, notFull), [], `${p.id} has no records of its own and sees no others`);
+      for (const r of s.records) assert.deepEqual(s.h.log.whyFor(APP, r.id, notFull), []);
+    }
+    const full = s.h.store.auditReader(APP, botList, true) as AuditReader;
+    assert.equal(s.h.log.readFor(APP, full).length, s.records.length + grantRecords(s.h).length, 'the caller\'s answer alone decides');
   });
 
   it('an outline says what happened, when and to what, without inputs, outputs, messages or who acted', () => {
@@ -170,6 +187,131 @@ describe('who reads the audit log', () => {
       assert.throws(() => log.readFor(APP, bad as never), AuditError);
     }
     assert.throws(() => log.readFor(null as never, { app: APP, id: 'x', kind: 'person', standing: 'owner', fullAccess: true }), AuditError);
+  });
+});
+
+describe('what a reader reads in full of the work an invocation causes', () => {
+  const appFor = (p: Principal) => ({ id: APP.id, kind: 'app' as const, onBehalfOf: p });
+  const isOutline = (v: AuditView | undefined): boolean => (v as { outline?: true } | undefined)?.outline === true;
+
+  /**
+   * An agent invokes `outer`, which runs `levels` nested inner actions, each
+   * calling an operation, all recorded with the agent as principal and with
+   * values the agent never supplied.
+   */
+  function agentRun(levels: number) {
+    const h = installed();
+    const bot = agent('bot', alice);
+    h.store.delegate('g1', bot, { actions: ['outer'] }, alice);
+    const L = h.log;
+    const invoke = L.append(rec({ principal: bot, surface: 'agent', data: { action: 'outer', part: [], phase: 'invoke', input: { note: 'from-the-agent' } } }));
+    const caused: AuditView[] = [];
+    let cause = invoke.id;
+    for (let i = 0; i < levels; i++) {
+      const inner = L.append(rec({ principal: bot, cause, data: { action: `inner${i}`, part: [], phase: 'invoke', input: { pin: `unsupplied-pin-${i}` } } }));
+      const call = L.append(rec({ kind: 'operation', principal: bot, cause: inner.id, data: { capability: 'bank', operation: 'getBalance', part: [], input: { account: `unsupplied-account-${i}` }, output: { balance: `unsupplied-balance-${i}` } } }));
+      const done = L.append(rec({ principal: bot, cause: inner.id, data: { action: `inner${i}`, part: [], phase: 'result', output: { pin: `unsupplied-output-${i}` } } }));
+      caused.push(inner, call, done);
+      cause = inner.id;
+    }
+    // A result of another kind caused directly by the invocation is not the invocation's own result.
+    caused.push(L.append(rec({ kind: 'operation', principal: bot, cause: invoke.id, data: { capability: 'bank', operation: 'getBalance', part: [], phase: 'result', output: { balance: 'unsupplied-direct' } } })));
+    const result = L.append(rec({ principal: bot, surface: 'agent', cause: invoke.id, data: { action: 'outer', part: [], phase: 'result', output: { done: 'to-the-agent' } } }));
+    return { h, bot, invoke, caused, result };
+  }
+
+  for (const levels of [1, 2]) {
+    it(`an agent reads its invocation and its result in full, and what it caused in outline (${levels} level${levels === 1 ? '' : 's'})`, () => {
+      const s = agentRun(levels);
+      for (const fullAccess of [false, true]) {
+        const reader = s.h.store.auditReader(APP, s.bot, fullAccess) as AuditReader;
+        const views = new Map(s.h.log.readFor(APP, reader).map((v) => [v.id, v]));
+        assert.deepEqual(views.get(s.invoke.id), s.invoke);
+        assert.deepEqual(views.get(s.result.id), s.result);
+        for (const r of s.caused) assert.ok(isOutline(views.get(r.id)), `${r.id} in outline`);
+        const text = JSON.stringify([...views.values()]);
+        assert.ok(!text.includes('unsupplied'), text);
+        const deepest = s.caused[s.caused.length - 3] as AuditView;
+        const chain = s.h.log.whyFor(APP, deepest.id, reader);
+        assert.deepEqual(chain[0], s.invoke);
+        assert.ok(chain.slice(1).every((v) => isOutline(v as AuditView)));
+      }
+      const owner = s.h.log.readFor(APP, s.h.store.auditReader(APP, alice, true) as AuditReader);
+      assert.ok(owner.every((v) => !isOutline(v)), 'the owner reads everything in full');
+    });
+  }
+
+  it('a member reads in full only what their invocation caused for themselves', () => {
+    const h = installed();
+    for (const p of [bob, carol]) h.store.grantAccess(APP, p, { actions: ['change'], resources: [] }, alice);
+    const bobBot = agent('bobBot', bob);
+    const L = h.log;
+    const change = L.append(rec({ principal: bob, surface: 'visual', data: { action: 'change', part: [], phase: 'invoke', input: { amount: 5 } } }));
+    const forBob = L.append(rec({ kind: 'operation', principal: appFor(bob), cause: change.id, data: { capability: 'bank', operation: 'getBalance', part: [], input: { account: 'bob-account' } } }));
+    const forBobsAgent = L.append(rec({ kind: 'rule', principal: appFor(bobBot), cause: change.id, data: { rule: 'remind', part: [], phase: 'fire', input: { note: 'bob-note' } } }));
+    const readForCarol = L.append(rec({ kind: 'operation', principal: carol, cause: change.id, data: { capability: 'bank', operation: 'getBalance', part: [], input: { account: 'carol-account' }, output: { balance: 'carol-balance' } } }));
+    const ruleForCarol = L.append(rec({ kind: 'rule', principal: appFor(carol), cause: change.id, data: { rule: 'notify', part: [], phase: 'fire', input: { note: 'carol-note' } } }));
+    const deeper = L.append(rec({ kind: 'state', principal: appFor(carol), cause: ruleForCarol.id, data: { entry: 'inbox', part: [], value: 'carol-inbox' } }));
+    const unnamed = L.append(rec({ kind: 'timer', cause: change.id, data: { rule: 'tick', part: [], input: 'nobody-in-particular' } }));
+    const read = (p: Principal, full: boolean) => new Map(L.readFor(APP, h.store.auditReader(APP, p, full) as AuditReader).map((v) => [v.id, v]));
+
+    const asBob = read(bob, false);
+    for (const r of [change, forBob, forBobsAgent]) assert.deepEqual(asBob.get(r.id), r, `${r.id} in full`);
+    for (const r of [readForCarol, ruleForCarol, deeper, unnamed]) assert.ok(isOutline(asBob.get(r.id)), `${r.id} in outline`);
+    assert.ok(!JSON.stringify([...asBob.values()]).includes('carol-'));
+
+    const asCarol = read(carol, false);
+    // A record with Carol as its principal is her own; one made by the app for her, caused by Bob's invocation, is not of hers.
+    assert.deepEqual(asCarol.get(readForCarol.id), readForCarol);
+    for (const r of [change, forBob, forBobsAgent, ruleForCarol, deeper, unnamed]) assert.ok(isOutline(asCarol.get(r.id)), `${r.id} in outline`);
+
+    const asOwner = read(alice, true);
+    for (const r of [change, forBob, forBobsAgent, readForCarol, ruleForCarol, deeper, unnamed]) assert.deepEqual(asOwner.get(r.id), r);
+  });
+
+  it('an agent reads in full the records of its own grant acts made in its session, and nothing else they share a cause with', () => {
+    const h = installed();
+    h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
+    const bot = agent('bot', bob);
+    const other = agent('otherBot', bob);
+    const bobAccess = h.store.list({ kind: 'access', holder: 'bob', valid: true })[0]?.id as string;
+    const botAccess = h.store.delegate(bobAccess, bot, { actions: ['a', 'b'], resources: [] }, bob);
+    h.store.delegate(bobAccess, other, { actions: ['a'], resources: [] }, bob);
+    const L = h.log;
+    const last = () => L.query({}).at(-1) as AuditView;
+    // The session starts; every act the agent does through it names that start as its cause.
+    const start = L.append(rec({ kind: 'lifecycle', principal: bot, surface: null, data: { event: 'load', definition: 'd', version: '1' } }));
+    const sub = agent('sub', bot);
+    const delegation = h.store.delegate(botAccess.id, sub, { actions: ['a'], resources: [] }, bot, { cause: start.id });
+    const delegated = last();
+    assert.throws(() => h.store.delegate(botAccess.id, sub, { actions: ['zzz'], resources: [] }, bot, { cause: start.id }));
+    const refused = last();
+    assert.equal(refused.kind, 'grant.deny');
+    h.store.revoke(delegation.id, bot, { cause: start.id });
+    const withdrawn = last();
+    assert.equal(withdrawn.kind, 'grant.revoke');
+    h.store.decline(READ_SAVINGS, { ...ctx({ issuer: bot, cause: start.id }), answered: false });
+    const declined = last();
+    assert.equal(declined.kind, 'grant.deny');
+    const acts = [delegated, refused, withdrawn, declined];
+    const inner = L.append(rec({ principal: bot, cause: start.id, data: { action: 'b', part: [], phase: 'invoke', input: { pin: 'unsupplied-pin' } } }));
+    const rule = L.append(rec({ kind: 'rule', principal: appFor(bob), cause: start.id, data: { rule: 'r', part: [], phase: 'fire', input: { note: 'unsupplied-note' } } }));
+    // A record of a grant kind that the store would never write in this shape is not taken for one of its acts.
+    const forged = L.append(rec({ kind: 'grant.delegate', principal: bot, cause: start.id, data: { check: 'delegate', holder: { id: 'sub', kind: 'agent' }, grant: {}, parent: 'g1', input: { pin: 'unsupplied-forged' } } }));
+
+    for (const fullAccess of [false, true]) {
+      const asBot = new Map(L.readFor(APP, h.store.auditReader(APP, bot, fullAccess) as AuditReader).map((v) => [v.id, v]));
+      assert.deepEqual(asBot.get(start.id), start);
+      for (const r of acts) assert.deepEqual(asBot.get(r.id), r, `${r.kind} ${JSON.stringify(r.data)} in full`);
+      for (const r of [inner, rule, forged]) assert.ok(isOutline(asBot.get(r.id)), `${r.id} in outline`);
+      assert.ok(!JSON.stringify([...asBot.values()]).includes('unsupplied'));
+
+      const asOther = new Map(L.readFor(APP, h.store.auditReader(APP, other, fullAccess) as AuditReader).map((v) => [v.id, v]));
+      for (const r of [start, ...acts]) {
+        const v = asOther.get(r.id);
+        assert.ok(fullAccess ? isOutline(v) : v === undefined, `${r.id} is not read in full by another agent`);
+      }
+    }
   });
 });
 

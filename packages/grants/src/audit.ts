@@ -129,7 +129,7 @@ export type AuditView = AuditRecord | AuditOutline;
 /**
  * Who reads the audit log of an instance, as `GrantStore.auditReader`
  * determines it: the owner, a member (any other person who holds access)
- * or an agent, and whether it holds access to every action.
+ * or an agent, and whether it holds full access, as the caller decided.
  */
 export interface AuditReader {
   /** The one instance whose log this reader reads. */
@@ -401,6 +401,57 @@ function readReader(v: unknown): AuditReader {
 
 function isOwnRecord(e: AuditEntry, reader: AuditReader): boolean {
   return e.principal !== undefined && e.principal.id === reader.id && e.principal.kind === reader.kind;
+}
+
+/** The members of the `data` of a record of an answer to a request. */
+const ANSWER_KEYS = ['check', 'request', 'part', 'personal', 'capability', 'module', 'person'] as const;
+
+/**
+ * Whether a record is one the grant store writes for an act of the
+ * principal it names: delegating access or authority, revoking a grant
+ * (withdrawing a delegation, and the answers an answer replaces), answering
+ * or declining a request, and the refusal of any of those. The store fills
+ * these from the fields of the act and nothing else, so the principal that
+ * acted may read them in full whatever caused the act. Told by the record's
+ * kind, outcome and the members of its `data`, every one of which must be
+ * one the store writes for that act; anything else, a tombstone included,
+ * is not such a record.
+ */
+function isGrantAct(e: AuditEntry): boolean {
+  if (isTombstone(e) || !isPlainObject(e.data)) return false;
+  const d = e.data;
+  const only = (allowed: readonly string[]): boolean => Object.keys(d).every((k) => allowed.includes(k));
+  const check = own(d, 'check');
+  if (e.outcome === 'error') {
+    return e.kind === 'grant.deny' && (check === 'delegate' || check === 'revoke' || check === 'issue' || check === 'decline') && only(['check', 'request', 'part']);
+  }
+  switch (e.kind) {
+    case 'grant.delegate':
+      return check === 'delegate' && only(['check', 'holder', 'grant', 'parent']);
+    case 'grant.issue':
+      return check === 'issue' && only([...ANSWER_KEYS, 'byUse', 'replaces', 'grant']);
+    case 'grant.deny':
+      return check === 'issue' && own(d, 'decision') === 'declined' && only([...ANSWER_KEYS, 'decision', 'answered', 'replaces']);
+    case 'grant.revoke':
+      return check === undefined && typeof own(d, 'grant') === 'string' && only(['request', 'part', 'person', 'grant', 'descendants', 'declined', 'replaced']);
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a record was made for a person reading the log, as the record
+ * says: its principal is the reader, or an agent or the app acting for the
+ * reader, that is, a chain whose first person, at its end, is the reader.
+ * A record with no principal was made for nobody in particular. The chain
+ * is bounded when the record is appended.
+ */
+function madeFor(e: AuditEntry, reader: AuditReader): boolean {
+  if (reader.kind !== 'person') return false;
+  for (let q = e.principal; q !== undefined; q = q.onBehalfOf) {
+    if (q.kind === 'person') return q.id === reader.id && q.onBehalfOf === undefined;
+  }
+  return false;
 }
 
 /** An append-only, bounded audit log. */
@@ -680,20 +731,42 @@ export class AuditLog implements AuditSink {
   /**
    * How `reader` sees an entry (core section 15): `full`, `outline` or
    * `hidden`. The owner reads everything in full. A member reads in full
-   * the records of their own invocations and of what those caused, and
-   * every other record in outline. An agent reads in full only the records
-   * of its own invocations; it reads in outline what those caused and, with
-   * full access, every other record; it does not see the rest. "Caused" is
-   * decided by walking the cause chain, tombstones included. A record is a
-   * reader's own when its principal is exactly the reader, not when the
-   * principal merely acts on the reader's behalf.
+   * their own records and, of what those caused, the records made for the
+   * member themselves (`madeFor`); every other record, what their
+   * invocation caused for another person included, in outline. An agent
+   * reads in full only its own invocations, whose input it supplied and
+   * whose output it received: an own record with no cause, and an own
+   * record of the same kind with `phase: "result"` caused directly by one;
+   * and, whatever their cause, the records the grant store writes for its
+   * own grant acts (`isGrantAct`), whose input came from it and whose
+   * outcome went to it. It reads in outline every other record of its own and what those
+   * caused and, with full access, every other record; it does not see the
+   * rest. "Caused" is decided by walking the cause chain, tombstones
+   * included. A record is a reader's own when its principal is exactly the
+   * reader, not when the principal merely acts on the reader's behalf.
    */
   private visibility(e: AuditEntry, reader: AuditReader, memo: Map<string, boolean>): 'full' | 'outline' | 'hidden' {
     if (reader.standing === 'owner') return 'full';
-    if (isOwnRecord(e, reader)) return 'full';
-    const caused = this.causedByOwn(e, reader, memo);
-    if (reader.standing === 'member') return caused ? 'full' : 'outline';
-    return caused || reader.fullAccess ? 'outline' : 'hidden';
+    if (reader.standing === 'member') {
+      if (isOwnRecord(e, reader)) return 'full';
+      return madeFor(e, reader) && this.causedByOwn(e, reader, memo) ? 'full' : 'outline';
+    }
+    if (isOwnRecord(e, reader)) return this.isInvocation(e, reader) || isGrantAct(e) ? 'full' : 'outline';
+    return this.causedByOwn(e, reader, memo) || reader.fullAccess ? 'outline' : 'hidden';
+  }
+
+  /**
+   * Whether an agent's own record is one of its invocations: it has no
+   * cause, or it is the result of such a record, of the same kind, with
+   * `phase: "result"` and caused directly by it.
+   */
+  private isInvocation(e: AuditEntry, reader: AuditReader): boolean {
+    if (e.cause === undefined) return true;
+    if (isTombstone(e) || !isPlainObject(e.data) || own(e.data, 'phase') !== 'result') return false;
+    const slot = this.slots.get(e.cause);
+    if (slot === undefined) return false;
+    const c = slot.entry;
+    return c.cause === undefined && c.kind === e.kind && isOwnRecord(c, reader) && sameApp(c.app ?? undefined, reader.app);
   }
 
   private causedByOwn(e: AuditEntry, reader: AuditReader, memo: Map<string, boolean>): boolean {

@@ -106,7 +106,7 @@ describe('declined requests', () => {
     const load = h.log.append({ app: APP, kind: 'lifecycle', principal: alice, cause: r.record as string, data: { event: 'load', phase: 'result', request: 'readSavings', part: [] }, outcome: 'error', error: { code: 'resolution.failed', message: 'the required grant readSavings was declined' } });
     assert.deepEqual(h.log.why(load.id).map((e) => e.id), [r.record, load.id]);
     // A member sees in outline which request the failed load was about, but not the message.
-    const asBob = h.log.readFor(APP, h.store.auditReader(APP, bob, []) as never).find((v) => v.id === load.id) as { data: unknown; error?: unknown };
+    const asBob = h.log.readFor(APP, h.store.auditReader(APP, bob, false) as never).find((v) => v.id === load.id) as { data: unknown; error?: unknown };
     assert.deepEqual(asBob.data, { event: 'load', phase: 'result', request: 'readSavings', part: [] });
     assert.deepEqual(asBob.error, { code: 'resolution.failed' });
   });

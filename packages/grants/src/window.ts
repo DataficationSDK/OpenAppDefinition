@@ -11,7 +11,7 @@
  * Expired entries leave from the front. When the clock goes back, a newer
  * entry may expire before an older one still at the front; it then counts
  * until the older one leaves, which again errs on the side of refusing.
- * Every operation is amortized constant time.
+ * Every operation that counts or checks a use is amortized constant time.
  */
 
 import { addDuration, canonicalDateTime, parseDuration, toMs } from './time.ts';
@@ -103,19 +103,57 @@ export class RateWindow {
     this.total += n;
   }
 
+  /** The index of the first entry that still counts at `nowMs`; changes nothing. */
+  private firstLive(nowMs: number): number {
+    let i = this.head;
+    while (i < this.entries.length && (this.entries[i] as Entry).until <= nowMs) i++;
+    return i;
+  }
+
+  /**
+   * The earliest moment, in ms and never before `nowMs`, at which fewer
+   * than `count` uses count, if no use is added before it: `nowMs` when
+   * fewer count already, `Infinity` when a use never stops counting.
+   * Entries leave from the front, so an entry leaves when it and every
+   * entry before it have stopped counting, exactly as `inWindow` sees it.
+   * Changes nothing, and its work is at most the entries that must leave.
+   */
+  freeAt(nowMs: number): number {
+    let i = this.head;
+    let total = this.total;
+    while (i < this.entries.length && (this.entries[i] as Entry).until <= nowMs) {
+      total -= (this.entries[i] as Entry).n;
+      i++;
+    }
+    let at = nowMs;
+    while (total >= this.count && i < this.entries.length) {
+      const e = this.entries[i] as Entry;
+      if (e.until > at) at = e.until;
+      total -= e.n;
+      i++;
+    }
+    return total >= this.count ? Infinity : at;
+  }
+
+  /** The entries that still count at `nowMs`, oldest first, as `[datetime, uses]`; changes nothing. */
+  private live(nowMs: number): [string, number][] {
+    return this.entries.slice(this.firstLive(nowMs)).map((e) => [e.at, e.n]);
+  }
+
   /** The entries that still count, oldest first, as `[datetime, uses]`. */
   dump(nowMs: number): [string, number][] {
     this.drop(nowMs);
-    return this.entries.slice(this.head).map((e) => [e.at, e.n]);
+    return this.live(nowMs);
   }
 
   /**
    * Takes over the uses another window still counts, as if they had been
-   * made under this one. When there are more than this window keeps
-   * exactly, the latest are kept, which are the last to leave.
+   * made under this one, without changing the other window. When there
+   * are more than this window keeps exactly, the latest are kept, which are
+   * the last to leave.
    */
   absorb(other: RateWindow, nowMs: number): void {
-    const list = other.dump(nowMs);
+    const list = other.live(nowMs);
     if (this.exact) {
       let keep = Math.min(this.count, MAX_ENTRIES);
       const picked: [string, number][] = [];

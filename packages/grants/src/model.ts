@@ -152,6 +152,19 @@ export type AuthorizationResult =
   | { allowed: true; grant: IssuedGrant }
   | { allowed: false; code: DenialCode; reason: string; grantId?: string };
 
+/**
+ * When the rates of the grants a use would be authorized through allow it
+ * (`GrantStore.rateAllowsAt`). `at` is a canonical UTC datetime on the
+ * store's clock: the store's present instant for `now`, a later one for
+ * `later`. `never` says the use will not be allowed however long one
+ * waits, with the code and reason the refusal would carry; `grantId`, as in
+ * a refusal, is the grant that came closest.
+ */
+export type RateAllowance =
+  | { when: 'now'; at: string }
+  | { when: 'later'; at: string }
+  | { when: 'never'; code: DenialCode; reason: string; grantId?: string };
+
 export type InvalidReason =
   | 'unknown'
   | 'revoked'
