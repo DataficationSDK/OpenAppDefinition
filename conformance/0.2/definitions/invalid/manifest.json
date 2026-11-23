@@ -818,5 +818,10 @@
     "file": "fail-step-code-without-dot.oad.json",
     "violates": "A fail code has the form area.problem, with at least one dot.",
     "pointer": "/actions/go/steps/0/fail"
+  },
+  {
+    "file": "navigation-too-many.oad.json",
+    "violates": "navigation holds 1 to 12 main sections.",
+    "pointer": "/surfaces/visual/navigation"
   }
 ]

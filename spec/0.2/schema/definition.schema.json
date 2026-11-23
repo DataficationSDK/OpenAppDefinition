@@ -1806,6 +1806,38 @@
             "not": { "const": "back" }
           },
           "additionalProperties": { "$ref": "#/$defs/view" }
+        },
+        "navigation": {
+          "description": "The app's main sections, in order: 1 to 12 entries a host draws as the app's own navigation.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/navigationEntry" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "navigationEntry": {
+      "title": "navigation entry",
+      "description": "One main section of the app: a view that takes no required input, and the name it is shown under.",
+      "type": "object",
+      "required": ["view", "label"],
+      "properties": {
+        "view": {
+          "description": "The name of a declared view that takes no required input. A view is listed at most once.",
+          "$ref": "common.schema.json#/$defs/name"
+        },
+        "label": {
+          "description": "The section's name, a dynamic value.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
+        "icon": {
+          "description": "A semantic icon name, as meta.icon takes.",
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "when": {
+          "description": "Expression; the section is offered only while it is true.",
+          "$ref": "common.schema.json#/$defs/expression"
         }
       },
       "additionalProperties": false

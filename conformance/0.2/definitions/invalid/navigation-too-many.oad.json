@@ -1,0 +1,182 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid",
+    "description": "Violates exactly one schema rule."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "s0",
+      "navigation": [
+        {
+          "view": "s0",
+          "label": "Section 0"
+        },
+        {
+          "view": "s1",
+          "label": "Section 1"
+        },
+        {
+          "view": "s2",
+          "label": "Section 2"
+        },
+        {
+          "view": "s3",
+          "label": "Section 3"
+        },
+        {
+          "view": "s4",
+          "label": "Section 4"
+        },
+        {
+          "view": "s5",
+          "label": "Section 5"
+        },
+        {
+          "view": "s6",
+          "label": "Section 6"
+        },
+        {
+          "view": "s7",
+          "label": "Section 7"
+        },
+        {
+          "view": "s8",
+          "label": "Section 8"
+        },
+        {
+          "view": "s9",
+          "label": "Section 9"
+        },
+        {
+          "view": "s10",
+          "label": "Section 10"
+        },
+        {
+          "view": "s11",
+          "label": "Section 11"
+        },
+        {
+          "view": "s12",
+          "label": "Section 12"
+        }
+      ],
+      "views": {
+        "s0": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 0"
+            }
+          }
+        },
+        "s1": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 1"
+            }
+          }
+        },
+        "s2": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 2"
+            }
+          }
+        },
+        "s3": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 3"
+            }
+          }
+        },
+        "s4": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 4"
+            }
+          }
+        },
+        "s5": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 5"
+            }
+          }
+        },
+        "s6": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 6"
+            }
+          }
+        },
+        "s7": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 7"
+            }
+          }
+        },
+        "s8": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 8"
+            }
+          }
+        },
+        "s9": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 9"
+            }
+          }
+        },
+        "s10": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 10"
+            }
+          }
+        },
+        "s11": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 11"
+            }
+          }
+        },
+        "s12": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "Section 12"
+            }
+          }
+        }
+      }
+    }
+  }
+}

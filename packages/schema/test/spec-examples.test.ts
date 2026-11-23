@@ -95,6 +95,12 @@ export function wrap(text: string): { kind: DocumentKind; doc: unknown; anchor: 
   if (keys.length === 1 && keys[0] === 'voice') {
     return { kind: 'definition', doc: { ...minimalDefinition(), surfaces: value }, anchor: '/surfaces' };
   }
+  if (keys.length === 1 && keys[0] === 'navigation') {
+    const entries = value['navigation'] as { view: string }[];
+    const views = Object.fromEntries(entries.map((e) => [e.view, { body: { control: 'core:text' } }]));
+    const visual = { start: entries[0]!.view, views, navigation: entries };
+    return { kind: 'definition', doc: { ...minimalDefinition(), surfaces: { visual } }, anchor: '/surfaces/visual' };
+  }
   if (keys.length === 1 && keys[0] === 'interface') {
     const iface = value['interface'] as Record<string, unknown>;
     const capability = ['config', 'operations', 'scopes', 'traits'].some((k) => k in iface);

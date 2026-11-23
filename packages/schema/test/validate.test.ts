@@ -166,6 +166,8 @@ test('the definition schema marks every expression, path and dynamic value posit
     'part/with/additionalProperties dynamicValue',
     'grantAttenuation/where expression',
     'exports/inputs/additionalProperties statePath',
+    'navigationEntry/label dynamicValue',
+    'navigationEntry/when expression',
     'view/title dynamicValue',
     'viewStateEntry/initial dynamicValue',
     'controlNode/props/additionalProperties dynamicValue',
@@ -684,6 +686,27 @@ test('catalogs: a scope may say whether it is asked or given by use', () => {
   const sensitivity = scopes({ sensitivity: 'extreme' })[0]!;
   const consent = scopes({ consent: 'always' })[0]!;
   assert.equal(consent.keyword, sensitivity.keyword);
+});
+
+test('the visual surface may list 1 to 12 main sections, each a view, a label, an icon and a condition', () => {
+  const views = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`v${i}`, { body: { control: 'core:text' } }]));
+  const nav = (navigation: unknown): string[] =>
+    validateDocument('definition', minimal({ surfaces: { visual: { start: 'v0', views, navigation } } })).issues.map((i) => i.pointer);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home' }]), []);
+  assert.deepEqual(nav([
+    { view: 'v0', label: '=`Inbox (${size(state.items)})`', icon: 'chat', when: "contains(user.roles, 'lead')" },
+    { view: 'v1', label: { text: 'Any literal' } },
+  ]), []);
+  assert.deepEqual(nav(Array.from({ length: 12 }, (_, i) => ({ view: `v${i}`, label: `S${i}` }))), []);
+  assert.deepEqual(nav(Array.from({ length: 13 }, (_, i) => ({ view: `v${i}`, label: `S${i}` }))), ['/surfaces/visual/navigation']);
+  assert.deepEqual(nav([]), ['/surfaces/visual/navigation']);
+  assert.deepEqual(nav({ view: 'v0', label: 'Home' }), ['/surfaces/visual/navigation']);
+  assert.deepEqual(nav([{ label: 'Home' }]), ['/surfaces/visual/navigation/0']);
+  assert.deepEqual(nav([{ view: 'v0' }]), ['/surfaces/visual/navigation/0']);
+  assert.deepEqual(nav([{ view: 'Not A Name', label: 'Home' }]), ['/surfaces/visual/navigation/0/view']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', icon: 3 }]), ['/surfaces/visual/navigation/0/icon']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', when: true }]), ['/surfaces/visual/navigation/0/when']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', with: {} }]), ['/surfaces/visual/navigation/0/with']);
 });
 
 // Strings built from a pattern's own alphabet: long runs of one construct,

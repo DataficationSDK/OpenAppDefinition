@@ -1,0 +1,55 @@
+{
+  "oad": "0.2",
+  "id": "com.example.helpdesk",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Help desk",
+    "description": "An app that lists its main sections: one with a label that counts what is open, one offered only to leads, and a ticket view that takes an input and is reached by navigating, not listed as a section.",
+    "icon": "chat"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "roles": {
+    "lead": { "description": "Leads the support team." }
+  },
+  "state": {
+    "tickets": { "type": "string[]", "initial": [], "scope": "shared", "description": "Open tickets" }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "tickets",
+      "navigation": [
+        { "view": "tickets", "label": "=`Tickets (${size(state.tickets)})`", "icon": "chat" },
+        { "view": "overview", "label": "Overview", "when": "'lead' in user.roles" },
+        { "view": "settings", "label": "Settings", "icon": "settings" }
+      ],
+      "views": {
+        "tickets": {
+          "title": "Tickets",
+          "body": {
+            "control": "core:list",
+            "props": { "items": "=state.tickets" },
+            "slots": { "item": { "control": "core:button", "props": { "label": "=item" }, "on": { "press": [ { "navigate": "ticket", "with": { "id": "=item" } } ] } } }
+          }
+        },
+        "overview": {
+          "title": "Overview",
+          "body": { "control": "core:stat", "props": { "label": "Open tickets", "value": "=size(state.tickets)" } }
+        },
+        "settings": {
+          "title": "Settings",
+          "input": { "section": { "type": "string", "required": false } },
+          "body": { "control": "core:text", "props": { "value": "Settings" } }
+        },
+        "ticket": {
+          "title": "=view.id",
+          "input": { "id": { "type": "string" } },
+          "body": { "control": "core:text", "props": { "value": "=view.id" } }
+        }
+      }
+    }
+  }
+}
