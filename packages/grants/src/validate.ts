@@ -75,6 +75,19 @@ export function isName(v: unknown): v is string {
   return typeof v === 'string' && NAME_RE.test(v);
 }
 
+/**
+ * Whether a value names an action or a state entry as an access list does:
+ * a name, or `part.name` for an action or entry that a part of the app
+ * exports. Deeper paths are not names: a definition sees only what its own
+ * parts export.
+ */
+export function isAccessName(v: unknown): v is string {
+  if (typeof v !== 'string') return false;
+  const dot = v.indexOf('.');
+  if (dot < 0) return NAME_RE.test(v);
+  return NAME_RE.test(v.slice(0, dot)) && NAME_RE.test(v.slice(dot + 1));
+}
+
 export function isBasis(v: unknown): v is string {
   return typeof v === 'string' && BASIS_RE.test(v);
 }

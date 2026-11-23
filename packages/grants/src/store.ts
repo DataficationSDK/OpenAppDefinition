@@ -46,6 +46,7 @@ import {
   isDigest,
   isId,
   isName,
+  isAccessName,
   isPlainObject,
   isScope,
   onlyKeys,
@@ -321,6 +322,13 @@ export interface OperationCheck {
   /** The part path of the definition whose steps made the call; absent or `[]` for the root. */
   part?: string[];
   cause?: string;
+  /**
+   * `true` for a call that repeats an effect already made under the same
+   * `once` key (core section 8.3): the provider is not called again, so the
+   * check needs a grant that covers the call and is not counted against any
+   * rate.
+   */
+  repeated?: boolean;
 }
 
 export interface EventCheck {
@@ -536,6 +544,12 @@ function declineKey(app: AppRef, part: readonly string[] | undefined, request: s
 function readNameList(v: unknown, what: string, reason: GrantErrorReason): string[] | '*' {
   if (v === '*') return '*';
   return readUniqueList(v, isName, what, { nonEmpty: false }, reason);
+}
+
+/** The actions or resources of an access grant: names, or `part.name` for what a part exports. */
+function readAccessList(v: unknown, what: string, reason: GrantErrorReason): string[] | '*' {
+  if (v === '*') return '*';
+  return readUniqueList(v, isAccessName, what, { nonEmpty: false }, reason);
 }
 
 function listCovers(list: readonly string[] | '*' | undefined, item: string): boolean {
@@ -764,8 +778,8 @@ function readGrant(v: unknown, at: string): IssuedGrant {
     g.digest = digest;
   }
   if (kind === 'access') {
-    g.actions = readNameList(own(v, 'actions'), `${at}: actions`, r);
-    g.resources = readNameList(own(v, 'resources'), `${at}: resources`, r);
+    g.actions = readAccessList(own(v, 'actions'), `${at}: actions`, r);
+    g.resources = readAccessList(own(v, 'resources'), `${at}: resources`, r);
     g.roles = readNameList(own(v, 'roles'), `${at}: roles`, r);
     if (g.where.length > 0) fail(r, `${at}: an access grant has no conditions`);
     if (g.holder.kind === 'app') fail(r, `${at}: an app principal holds no access`);
@@ -2005,8 +2019,8 @@ export class GrantStore {
     const cause = readCause(options);
     if (!isPlainObject(spec)) fail('invalid', 'access needs actions and resources');
     onlyKeys(spec, ['actions', 'resources', 'roles', 'expiresAt'], 'access');
-    const actions = readNameList(own(spec, 'actions'), 'actions', 'invalid');
-    const resources = readNameList(own(spec, 'resources'), 'resources', 'invalid');
+    const actions = readAccessList(own(spec, 'actions'), 'actions', 'invalid');
+    const resources = readAccessList(own(spec, 'resources'), 'resources', 'invalid');
     const roles = own(spec, 'roles') === undefined ? [] : readNameList(own(spec, 'roles'), 'roles', 'invalid');
     const now = this.clock();
     const rawExpiry = own(spec, 'expiresAt');
@@ -2176,7 +2190,7 @@ export class GrantStore {
         child[field] = field === 'roles' ? [] : pv === '*' ? '*' : [...pv];
         continue;
       }
-      const list = readNameList(raw, field, 'invalid');
+      const list = field === 'roles' ? readNameList(raw, field, 'invalid') : readAccessList(raw, field, 'invalid');
       if (!listSubset(list, pv)) fail('widen', `${field} would include more than the parent grant`);
       child[field] = list;
     }
@@ -2381,7 +2395,9 @@ export class GrantStore {
    */
   authorizeOperation(check: OperationCheck): AuthorizationResult {
     return this.guard(check, 'operation', (now, c, acting) => {
-      onlyKeys(c, ['app', 'principal', 'capability', 'operation', 'scope', 'contract', 'input', 'env', 'part', 'cause'], 'operation check');
+      onlyKeys(c, ['app', 'principal', 'capability', 'operation', 'scope', 'contract', 'input', 'env', 'part', 'cause', 'repeated'], 'operation check');
+      const repeated = own(c, 'repeated');
+      if (repeated !== undefined && typeof repeated !== 'boolean') fail('invalid', 'repeated must be true or false');
       const app = readAppRef(own(c, 'app'), 'app');
       const person = this.personFor(app, acting, now.ms);
       const capability = own(c, 'capability');
@@ -2398,6 +2414,7 @@ export class GrantStore {
         none: excluded
           ? `the permission this app holds for ${capability} does not include ${operation}`
           : noPermission(`${capability}.${operation}`, person),
+        ...(repeated === true ? { unmetered: true } : {}),
       });
     });
   }
@@ -2544,7 +2561,7 @@ export class GrantStore {
       const app = readAppRef(own(c, 'app'), 'app');
       if (acting === null) fail('invalid', 'the check needs the principal acting');
       const name = own(c, what);
-      if (!isName(name)) fail('invalid', `${what} must be a name`);
+      if (!isAccessName(name)) fail('invalid', `${what} must be a name, or part.name for what a part exports`);
       const field = what === 'action' ? 'actions' : 'resources';
       const candidates = acting.kind === 'app' ? [] : this.bucket(this.byHolder, `${appKey(app)}\u0000${refKey(acting)}`).filter((g) => listCovers(g[field], name));
       return this.choose(candidates, now, {
@@ -2629,7 +2646,7 @@ export class GrantStore {
     try {
       const appRef = readAppRef(app, 'app');
       const p = copyPrincipal(principal);
-      const all = readUniqueList(actions, isName, 'actions', { nonEmpty: false });
+      const all = readUniqueList(actions, isAccessName, 'actions', { nonEmpty: false });
       if (p.kind === 'app') return null;
       const ms = this.clock().ms;
       if (this.usableAccess(appRef, p, ms).length === 0) return null;
