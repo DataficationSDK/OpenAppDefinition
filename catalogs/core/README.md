@@ -1043,7 +1043,7 @@ Copy text to the clipboard, and, with a separate and more sensitive permission, 
 
 ## Default design system
 
-`default.oaddesign.json` (`org.openappdefinition.design.default`, version `0.2.0`). A neutral, accessible house style for apps built from the OAD core catalog. Quiet surfaces, one accent color, a distinct color per status tone, a categorical palette for chart series and canvas shapes that stays distinguishable under common color vision deficiencies, and a dark mode with the same contrast guarantees.
+`default.oaddesign.json` (`org.openappdefinition.design.default`, version `0.2.0`). A calm data workspace for apps built from the OAD core catalog: a cool ground behind white surfaces, dark ink, one deep teal accent, pill buttons, generous radii and hierarchy made with type and space. Text is set in Inter and headings and figures in Space Grotesk. Each status tone has a tint and an ink of its own hue, a categorical palette for chart series and canvas shapes keeps neighbouring series apart by lightness and under common color vision deficiencies, and a dark mode keeps the same contrast.
 
 | Token group | Names |
 | --- | --- |
@@ -1055,9 +1055,11 @@ Copy text to the clipboard, and, with a separate and more sensitive permission, 
 
 Mode `dark` overrides `color.surface`, `color.surfaceRaised`, `color.surfaceSunken`, `color.text`, `color.textMuted`, `color.border`, `color.outline`, `color.accent`, `color.onAccent`, `color.focus`, `color.neutral`, `color.info`, `color.success`, `color.warning`, `color.danger`, `color.category1`, `color.category2`, `color.category3`, `color.category4`, `color.category5`, `color.category6`, `color.category7`, `color.category8`.
 
-Colors are `#rrggbb`; `space`, `radius` and type `size` are density-independent units; type `lineHeight` is a multiple of `size`; `motion` is in milliseconds. Text, muted text, accent and every tone color reach at least 4.5:1 on every surface in both modes, `outline` at least 3:1, and `onAccent` at least 4.5:1 on `accent`. In light mode `category3`, `category4` and `category5` sit below 3:1 on the surface, so charts using them must keep labels or the table view visible.
+Colors are `#rrggbb`; `space`, `radius` and type `size` are density-independent units; type `lineHeight` is a multiple of `size`; `motion` is in milliseconds. `surface` is the color of cards, fields and tables, and `surfaceSunken` the ground behind them; `border` is for hairlines and `outline` for the edges of fields. Text, muted text, accent and every tone color reach at least 4.5:1 on `surface` and on `surfaceSunken` in both modes, `outline` at least 3:1 on `surface`, and `onAccent` at least 4.5:1 on `accent`. In light mode `category4` sits below 3:1 on the surface, so charts using it must keep labels or the table view visible.
 
-The `space` names match the `Spacing` type, the status colors match the `Tone` type, and `category1` to `category8` are the categorical palette for chart series and canvas shapes, assigned in order; neighbouring slots stay distinguishable under common color vision deficiencies in both modes. Text styles map to `text` styles (`body`, `caption`, `emphasis`), heading levels (`heading1` to `heading3`) and the `stat` value (`figure`).
+`body`, `caption` and `emphasis` name the families `Inter`; `heading1` to `heading3` and `figure` name `Space Grotesk`. A host that does not serve these typefaces falls back to its system fonts; the reference web host bundles both under the SIL Open Font License and serves them from its own origin.
+
+The `space` names match the `Spacing` type, the status colors match the `Tone` type, and `category1` to `category8` are the categorical palette for chart series and canvas shapes, assigned in order: muted hues that sit with the accent, with neighbouring slots told apart by lightness and under common color vision deficiencies in both modes. Text styles map to `text` styles (`body`, `caption`, `emphasis`), heading levels (`heading1` to `heading3`, with `heading1` also used for a view's title) and the `stat` value (`figure`).
 
 | Control | Variants |
 | --- | --- |

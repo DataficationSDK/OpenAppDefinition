@@ -26,7 +26,7 @@ test('without uses.design the default design system applies, in the specificatio
   assert.equal(d.mode, null);
   assert.deepEqual(Object.keys(d.tokens), ['color', 'space', 'type', 'radius', 'motion']);
   assert.equal(d.tokens.space['medium'], 16);
-  assert.deepEqual(d.tokens.type['heading1'], { family: 'system-ui', size: 28, weight: 700, lineHeight: 1.2 });
+  assert.deepEqual(d.tokens.type['heading1'], { family: 'Space Grotesk', size: 26, weight: 600, lineHeight: 1.2 });
   assert.ok(!session.current().diagnostics.some((x) => x.code === 'view.design'));
 });
 

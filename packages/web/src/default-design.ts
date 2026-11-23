@@ -10,81 +10,81 @@ export const DEFAULT_DESIGN: DesignSystem = {
     color: {
       surface: '#ffffff',
       surfaceRaised: '#f5f6f8',
-      surfaceSunken: '#eceef1',
-      text: '#1b1f24',
-      textMuted: '#59616b',
-      border: '#d3d7dc',
-      outline: '#7b838d',
-      accent: '#2a5bd7',
+      surfaceSunken: '#f6f7f9',
+      text: '#16181d',
+      textMuted: '#5b6270',
+      border: '#e3e6eb',
+      outline: '#868c97',
+      accent: '#0f6e6e',
       onAccent: '#ffffff',
-      focus: '#2a5bd7',
-      neutral: '#59616b',
-      info: '#1f6fb2',
-      success: '#1e7a46',
-      warning: '#965500',
-      danger: '#c0352b',
-      category1: '#2a78d6',
-      category2: '#eb6834',
-      category3: '#1baf7a',
-      category4: '#eda100',
-      category5: '#e87ba4',
-      category6: '#008300',
-      category7: '#6250d6',
-      category8: '#e34948'
+      focus: '#0f6e6e',
+      neutral: '#5b6270',
+      info: '#2456b8',
+      success: '#1d6b45',
+      warning: '#8a5300',
+      danger: '#9c2f14',
+      category1: '#008c84',
+      category2: '#d97b42',
+      category3: '#3d63b0',
+      category4: '#c29b2c',
+      category5: '#a4508e',
+      category6: '#3e9757',
+      category7: '#7563cf',
+      category8: '#c94f49'
     },
     space: {
       small: 8,
       medium: 16,
-      large: 32
+      large: 24
     },
     type: {
       body: {
-        family: 'system-ui',
-        size: 16,
+        family: 'Inter',
+        size: 15,
         weight: 400,
         lineHeight: 1.5
       },
       caption: {
-        family: 'system-ui',
+        family: 'Inter',
         size: 13,
         weight: 400,
         lineHeight: 1.4
       },
       emphasis: {
-        family: 'system-ui',
-        size: 16,
+        family: 'Inter',
+        size: 15,
         weight: 600,
         lineHeight: 1.5
       },
       heading1: {
-        family: 'system-ui',
-        size: 28,
-        weight: 700,
+        family: 'Space Grotesk',
+        size: 26,
+        weight: 600,
         lineHeight: 1.2
       },
       heading2: {
-        family: 'system-ui',
-        size: 22,
-        weight: 600,
-        lineHeight: 1.25
-      },
-      heading3: {
-        family: 'system-ui',
-        size: 18,
+        family: 'Space Grotesk',
+        size: 20,
         weight: 600,
         lineHeight: 1.3
       },
+      heading3: {
+        family: 'Space Grotesk',
+        size: 17,
+        weight: 600,
+        lineHeight: 1.35
+      },
       figure: {
-        family: 'system-ui',
+        family: 'Space Grotesk',
         size: 32,
         weight: 600,
         lineHeight: 1.1
       }
     },
     radius: {
-      small: 4,
+      small: 6,
       medium: 8,
-      large: 16
+      large: 20
     },
     motion: {
       quick: 120,
@@ -95,29 +95,29 @@ export const DEFAULT_DESIGN: DesignSystem = {
   modes: {
     dark: {
       color: {
-        surface: '#17191c',
+        surface: '#1b1e24',
         surfaceRaised: '#1f2226',
-        surfaceSunken: '#111315',
-        text: '#eceef1',
-        textMuted: '#a9b0b9',
-        border: '#3a3f46',
-        outline: '#858d97',
-        accent: '#8ab0ff',
-        onAccent: '#0b1a33',
-        focus: '#8ab0ff',
-        neutral: '#a9b0b9',
-        info: '#6cb4f0',
-        success: '#5ccb8c',
-        warning: '#e3a84e',
-        danger: '#f4837a',
-        category1: '#3987e5',
-        category2: '#d95926',
-        category3: '#199e70',
-        category4: '#c98500',
-        category5: '#d55181',
-        category6: '#008300',
-        category7: '#9085e9',
-        category8: '#e66767'
+        surfaceSunken: '#121418',
+        text: '#e9ebef',
+        textMuted: '#a3aab6',
+        border: '#2e333c',
+        outline: '#6f7785',
+        accent: '#4db6ae',
+        onAccent: '#0a1f1e',
+        focus: '#4db6ae',
+        neutral: '#a3aab6',
+        info: '#8fb0f5',
+        success: '#6cc597',
+        warning: '#e0aa55',
+        danger: '#f08e74',
+        category1: '#1fa197',
+        category2: '#cc7a45',
+        category3: '#5a82cf',
+        category4: '#ae8b28',
+        category5: '#bc6aa5',
+        category6: '#4fa866',
+        category7: '#8c7de0',
+        category8: '#da6660'
       }
     }
   }
