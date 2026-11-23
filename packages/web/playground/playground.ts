@@ -31,6 +31,7 @@ const EXAMPLES: { name: string; title: string }[] = [
   { name: 'purchase-approval', title: 'Purchase approval' },
   { name: 'site-inspection', title: 'Site inspection' },
   { name: 'word-game', title: 'Word game' },
+  { name: 'expense-agent', title: 'Expense filing' },
 ];
 
 interface Bundle {

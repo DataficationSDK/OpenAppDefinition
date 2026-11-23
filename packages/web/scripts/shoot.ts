@@ -259,7 +259,8 @@ interface Interaction {
 }
 
 const INTERACTIONS: Record<string, Interaction> = {
-  'purchase-approval': { steps: [{ type: '750', into: 'Approval limit' }, { press: 'Change limit' }], expectText: 'now 750' },
+  'expense-agent': { steps: [{ press: 'File a receipt' }, { type: 'Blue Bottle Coffee', into: 'Merchant' }, { type: '18.50', into: 'Amount' }, { choose: 'Meals', in: 'Category' }, { press: 'File' }], expectView: 'home', expectText: 'Blue Bottle Coffee' },
+  'purchase-approval': { steps: [{ press: 'New request' }, { type: 'Standing desk', into: 'What do you want to buy?' }, { type: '350', into: 'Total price' }, { type: 'Office Supply Co', into: 'Vendor' }, { choose: 'Equipment', in: 'Category' }, { press: 'Submit for approval' }], expectView: 'home', expectText: 'Standing desk' },
   'site-inspection': { steps: [{ press: 'Add your details' }, { type: 'Sam Lee', into: 'Your name' }, { type: 'Acme Surveys', into: 'Company' }, { press: 'Save' }], expectView: 'home', expectText: 'Sam Lee' },
   'support-dashboard': { steps: [{ type: 'export', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'How do I export my data?' },
   'support-dashboard-premium': { steps: [{ type: 'refund', into: 'Words in the subject' }, { press: 'Search' }], expectText: 'Refund not received for order' },
@@ -269,7 +270,7 @@ const INTERACTIONS: Record<string, Interaction> = {
   'word-game': { steps: [{ press: 'Start' }, { type: 'zzz', into: 'Type a word' }, { press: 'Try it' }], expectText: 'Pause', codeRuns: 1 },
 };
 
-const VISUAL_EXAMPLES = ['purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
+const VISUAL_EXAMPLES = ['expense-agent', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
 
 async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
   for (let i = 0; i < ms / 100; i++) {

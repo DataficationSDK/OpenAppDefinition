@@ -1,5 +1,5 @@
 /**
- * The seven example apps with a visual surface, loaded with the runtime and
+ * The eight example apps with a visual surface, loaded with the runtime and
  * scripted providers, drawn by the painter in happy-dom. Every node of each
  * tree must be drawn; then every button and every form the view offers is
  * pressed, navigation is followed and undone, and no request may be
@@ -103,8 +103,8 @@ function fill(window: Window, form: Element): void {
 
 const visual = exampleNames().filter((n) => example(n).definition.surfaces?.visual !== undefined);
 
-test('the examples with a visual surface are the seven expected', () => {
-  assert.deepEqual(visual, ['purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
+test('the examples with a visual surface are the eight expected', () => {
+  assert.deepEqual(visual, ['expense-agent', 'purchase-approval','site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
 });
 
 for (const name of visual) {
