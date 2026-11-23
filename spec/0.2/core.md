@@ -468,6 +468,7 @@ Common fields:
 - The value is `null` until the first successful read, whatever `type` says. After that it is the output of the latest successful read. While loading, or after a failed read, the previous value is kept.
 - `type` MAY be narrower than the operation's output. An output that does not conform to `type` is a failed read with `state.invalidValue`.
 - At most one read per entry and person is in flight. A trigger that arrives during a read causes exactly one more read after it.
+- A read caused by what another read returned, because a `with` or `when` reads a sourced entry directly or through derived values or the writes of rules, is a level of a cascade as a rule is (section 9). A read that would be made more than 16 levels below the work that started the cascade is not made, and `rule.cascade` is recorded in the audit log against that work. So a sourced entry whose `with` reads its own value settles and does not read without end.
 - A read that would exceed the grant's `rate` is put off until the rate allows; it does not fail.
 - `refresh.every` runs while no surface is active only when the app holds a grant on a capability with the `background` trait, as an `every` rule does (section 9).
 - The host keeps the last value read, for the person it was read for, so after a restart the entry holds that value while it loads. A `becomes` trigger sees no edge for values restored at load (section 9).
@@ -961,7 +962,7 @@ Failures carry a stable `code` and a human-readable `message`. Codes defined her
 | `flow.forbidden` | The transition taken has an `allow` that is not true (section 10). |
 | `flow.noTransition` | A flow event has no element, or no transition to take (section 10). |
 | `flow.fieldWrite` | A step wrote the state field of a collection flow (section 10). |
-| `rule.cascade` | A rule would have run more than 16 levels below the work that started the cascade; recorded in the audit log (section 9). |
+| `rule.cascade` | A rule would have run, or a sourced entry would have been read, more than 16 levels below the work that started the cascade; recorded in the audit log (sections 7.1 and 9). |
 | `state.conflict` | A write under `conflict: "reject"` was based on a stale value (section 7.2). |
 | `state.readonly` | A write targets a derived or sourced entry, or a part's driven input (sections 8.1 and 13). |
 | `state.invalidValue` | A value does not conform to its entry's type, or a source's output does not (sections 7 and 7.1). |
