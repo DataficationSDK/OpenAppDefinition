@@ -7,6 +7,8 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
+import { outline } from '@openappdefinition/grants';
+import type { AuditRecord } from '@openappdefinition/grants';
 import { activityLine, auditView, createShell, elements } from '../src/index.ts';
 import type { ActivityPage, AppInfoSource, HostRoot, Shell } from '../src/index.ts';
 import { ScriptedSession, node, settle, view } from './paint-helpers.ts';
@@ -38,30 +40,36 @@ async function panel(t: { shell: Shell; root: HostRoot }, part: 'people' | 'acti
 
 const action = (id: string, at: string, name: string): ActivityPage['records'][number] => ({ id, at, app: null, kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: name, phase: 'result' }, outcome: 'ok' });
 
-test('Activity reads the log a page at a time, newest first, and "Show earlier" reads earlier pages with the cursor it was given', async () => {
-  // Three pages, oldest first, as App.audit gives them; each cursor is opaque and handed back exactly.
+test('Activity reads one page of the newest to draw, and one more, older, for each "Show earlier", with the cursor it was given', async () => {
+  // Three pages, newest first, as App.audit({ order: 'newest' }) gives them; each cursor is opaque and handed back exactly.
   const pages = new Map<string | undefined, ActivityPage>();
-  const at = (i: number): string => `2026-11-22T10:${String(i).padStart(2, '0')}:00Z`;
-  const page = (from: number, count: number, next: string | null): ActivityPage => ({ records: Array.from({ length: count }, (_, i) => action(`r${from + i}`, at((from + i) % 60), `step${from + i}`)), next });
-  pages.set(undefined, page(0, 100, 'opaque:1'));
-  pages.set('opaque:1', page(100, 100, '§ two'));
-  pages.set('§ two', page(200, 30, null));
+  const at = (i: number): string => `2026-11-22T10:${String(i % 60).padStart(2, '0')}:00Z`;
+  const page = (newest: number, count: number, next: string | null): ActivityPage => ({ records: Array.from({ length: count }, (_, i) => action(`r${newest - i}`, at(newest - i), `step${newest - i}`)), next });
+  pages.set(undefined, page(229, 100, 'opaque:1'));
+  pages.set('opaque:1', page(129, 100, '§ two'));
+  pages.set('§ two', page(29, 30, null));
   const asked: (string | undefined)[] = [];
   const t = open({ you: 'alice', activity: (after) => (asked.push(after), pages.get(after) ?? { records: [], next: null, error: { code: 'action.invalidInput' } }) });
   const activity = await panel(t, 'activity');
   const lines = (): string[] => Array.from(activity.querySelectorAll('.oad-info-event')).map((x) => x.textContent ?? '');
-  assert.equal(lines().length, 130, 'the newest page and enough of the one before it for a first screen');
+  assert.deepEqual(asked, [undefined], 'one read to draw');
+  assert.equal(lines().length, 100);
   assert.match(lines()[0] ?? '', /You ran step229$/, 'newest first');
-  assert.match(lines()[129] ?? '', /You ran step100$/);
-  assert.deepEqual(asked, [undefined, 'opaque:1', '§ two', 'opaque:1'], 'each cursor is handed back exactly as it came');
-  const earlier = activity.querySelector('button[data-action="earlier"]') as HTMLButtonElement;
-  assert.equal(earlier.textContent, 'Show earlier');
-  earlier.click();
+  assert.match(lines()[99] ?? '', /You ran step130$/);
+  const earlier = (): HTMLButtonElement | null => activity.querySelector('button[data-action="earlier"]');
+  assert.equal(earlier()?.textContent, 'Show earlier');
+  earlier()!.click();
   await settle(8);
+  assert.deepEqual(asked, [undefined, 'opaque:1'], 'one more read, with the cursor exactly as it came');
+  assert.equal(lines().length, 200);
+  assert.match(lines()[199] ?? '', /You ran step30$/);
+  earlier()!.click();
+  await settle(8);
+  assert.deepEqual(asked, [undefined, 'opaque:1', '§ two']);
   assert.equal(lines().length, 230);
   assert.match(lines()[229] ?? '', /You ran step0$/);
-  assert.equal(activity.querySelector('button[data-action="earlier"]'), null, 'nothing earlier is left');
-  assert.deepEqual(asked.slice(4), [undefined]);
+  assert.equal(earlier(), null, 'nothing earlier is left');
+  assert.equal(asked.length, 3);
 });
 
 test('Activity says when earlier records could not be read, and shows nothing it was not given', async () => {
@@ -75,9 +83,16 @@ test('Activity says when earlier records could not be read, and shows nothing it
   });
   const activity = await panel(t, 'activity');
   assert.equal(activity.querySelectorAll('.oad-info-event').length, 1);
-  assert.match(activity.textContent ?? '', /Earlier activity could not be read\./);
-  assert.doesNotMatch(activity.textContent ?? '', /not a cursor/, 'the error’s own words are not shown');
+  assert.equal(calls, 1);
+  const note = (): HTMLElement | undefined => Array.from(activity.querySelectorAll('p')).find((p) => p.textContent === 'Earlier activity could not be read.') as HTMLElement | undefined;
+  assert.equal(note()?.hidden, true, 'nothing failed yet');
+  (activity.querySelector('button[data-action="earlier"]') as HTMLButtonElement).click();
+  await settle(8);
   assert.equal(calls, 2);
+  assert.equal(activity.querySelectorAll('.oad-info-event').length, 1);
+  assert.equal(note()?.hidden, false);
+  assert.doesNotMatch(activity.textContent ?? '', /not a cursor/, 'the error’s own words are not shown');
+  assert.equal(activity.querySelector('button[data-action="earlier"]'), null);
 });
 
 test('People: the owner reads how many have access; anyone else is not told a total', async () => {
@@ -125,14 +140,16 @@ test('activity lines: records that stand for several, cascades cut short, droppe
   // Events dropped because too many waited, with how many.
   const dropped = { ...base, outcome: 'error' as const, kind: 'event', count: 40, until: '2026-11-22T10:00:59Z' };
   assert.match(line({ ...dropped, id: '6', data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed', message: 'more desk.changed events arrived' } }) ?? '', /^40 desk\.changed events were dropped, because too many were waiting, until .+$/);
-  assert.match(line({ ...dropped, id: '7', outline: true, data: { capability: 'desk', event: 'changed', part: [] }, error: { code: 'action.failed' } }) ?? '', /^40 desk\.changed events were dropped/);
+  assert.match(line({ ...dropped, id: '7', outline: true, data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed' } }) ?? '', /^40 desk\.changed events were dropped/);
+  assert.equal(line({ ...dropped, id: '7b', outline: true, data: { capability: 'desk', event: 'changed', part: [] }, error: { code: 'action.failed' } }), null, 'a failed event that does not say it was dropped is not a drop');
   assert.equal(line({ ...dropped, id: '8', count: 1, data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed', message: 'x' } }), 'An event desk.changed was dropped, because too many were waiting');
   assert.equal(line({ ...base, id: '9', kind: 'event', data: { capability: 'desk', event: 'changed' } }), null, 'an event delivered is not a line');
   // A write that could not be saved.
   const discarded = { ...base, outcome: 'error' as const, kind: 'state', error: { code: 'state.conflict', message: 'storage moved on' } };
   assert.equal(line({ ...discarded, id: '10', data: { discarded: true } }), 'A change could not be saved, so it was discarded');
   assert.equal(line({ ...discarded, id: '11', data: { discarded: true, offline: true }, count: 3, until: '2026-11-22T10:00:20Z' })?.startsWith('A change made while offline could not be saved, so it was discarded, 3 times until '), true);
-  assert.equal(line({ ...discarded, id: '12', outline: true, data: {}, error: { code: 'state.conflict' } }), 'A change could not be saved, so it was discarded');
+  assert.equal(line({ ...discarded, id: '12', outline: true, data: { discarded: true }, error: { code: 'state.conflict' } }), 'A change could not be saved, so it was discarded');
+  assert.equal(line({ ...discarded, id: '12b', outline: true, data: {}, error: { code: 'state.conflict' } }), null, 'a failed write that does not say it was discarded is not a discarded one');
   assert.equal(line({ ...discarded, id: '13', outline: true, data: { bind: 'title' }, error: { code: 'state.invalidValue' } }), null, 'a refused binding write is not a discarded one');
   // An outline does not say who acted, so neither does its line; nothing stands in for what it leaves out.
   assert.equal(line({ ...base, id: '14', outline: true, kind: 'action', data: { action: 'assignToMe', phase: 'result' } }), 'assignToMe was run');
@@ -142,6 +159,45 @@ test('activity lines: records that stand for several, cascades cut short, droppe
   const hostile = activityLine(e, { ...cascade, id: '17', kind: 'rule', data: { rule: '<img src=x onerror=alert(1)>\u202eevil', phase: 'skipped' } } as never, 'alice') as HTMLElement;
   assert.equal(hostile.querySelector('img'), null);
   assert.equal(hostile.querySelector('code')?.textContent, '<img src=x onerror=alert(1)>evil');
+});
+
+test('a drop, a discarded write and a read cut short read the same in full and in outline, as the grant store outlines them', () => {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const e = elements(w.document as unknown as Document);
+  const app = { id: 'com.example.desk', instance: 'i1' };
+  const base = { app, at: '2026-11-22T10:00:00Z', outcome: 'error' as const };
+  // As the runtime writes them, by someone else, so the reader of the outline is not who acted.
+  const records: AuditRecord[] = [
+    { ...base, id: 'd1', kind: 'event', principal: { id: 'com.example.desk', kind: 'app', onBehalfOf: { id: 'bob', kind: 'person' } }, data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed', message: 'more desk.changed events arrived' }, count: 40, until: '2026-11-22T10:00:59Z' },
+    { ...base, id: 'd2', kind: 'event', principal: { id: 'com.example.desk', kind: 'app' }, data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed', message: 'x' }, count: 1 },
+    { ...base, id: 's1', kind: 'state', principal: { id: 'bob', kind: 'person' }, data: { discarded: true }, error: { code: 'state.conflict', message: 'storage moved on' } },
+    { ...base, id: 's2', kind: 'state', principal: { id: 'bob', kind: 'person' }, data: { discarded: true, offline: true }, error: { code: 'state.conflict', message: 'storage moved on' }, count: 3, until: '2026-11-22T10:00:20Z' },
+    { ...base, id: 'r1', kind: 'rule', principal: { id: 'bob', kind: 'person' }, data: { source: 'rates', part: [], depth: 17, phase: 'skipped' }, error: { code: 'rule.cascade', message: 'state.rates would have been read more than 16 levels below' } },
+    { ...base, id: 'r2', kind: 'rule', principal: { id: 'bob', kind: 'person' }, data: { rule: 'tidy', part: [], depth: 17, phase: 'skipped' }, error: { code: 'rule.cascade', message: 'rule tidy would have run more than 16 levels below' } },
+  ];
+  const expected = [
+    /^40 desk\.changed events were dropped, because too many were waiting, until \S/,
+    /^An event desk\.changed was dropped, because too many were waiting$/,
+    /^A change could not be saved, so it was discarded$/,
+    /^A change made while offline could not be saved, so it was discarded, 3 times until \S/,
+    /^rates was not read, because one change set off too many others$/,
+    /^The rule tidy did not run, because one change set off too many others$/,
+  ];
+  records.forEach((r, i) => {
+    const full = activityLine(e, r, 'alice')?.textContent ?? null;
+    const brief = activityLine(e, outline(r), 'alice')?.textContent ?? null;
+    assert.match(full ?? '', expected[i]!, r.id);
+    assert.equal(brief, full, r.id);
+  });
+  // The audit view shows what each outline holds, its member among it.
+  const shown = auditView(records.slice(0, 5).map((r) => outline(r)), { document: w.document as unknown as Document });
+  const details = Array.from(shown.querySelectorAll('.oad-entry details')).map((d) => d.textContent ?? '');
+  assert.equal(details.length, 5);
+  assert.match(details[0] ?? '', /droppedtrue/);
+  assert.match(details[2] ?? '', /discardedtrue/);
+  assert.match(details[3] ?? '', /offlinetrue/);
+  assert.match(details[4] ?? '', /source“rates”/);
 });
 
 test('the audit view shows a record in outline as what an outline holds, with no stand-in for what it leaves out', () => {

@@ -301,8 +301,9 @@ const INFO: AppInfoSource & { you: string; turned: [string, boolean][] } = {
   }),
   activity: () => ({
     records: [
-      { id: 'a1', at: '2026-11-22T10:40:00Z', app: null, kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
+      // Newest first, as App.audit({ order: 'newest' }) gives them.
       { id: 'a2', at: '2026-11-22T10:42:00Z', app: null, kind: 'operation', data: { capability: 'desk', operation: 'list', phase: 'result' }, outcome: 'ok' },
+      { id: 'a1', at: '2026-11-22T10:40:00Z', app: null, kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
     ],
     next: null,
   }),
@@ -444,12 +445,33 @@ test('a runtime in the page: the support desk fixture with its sections, and a s
   assert.equal(second.app!.ref.instance, first.app!.ref.instance);
   await second.session?.settled();
   await settle();
-  const info = (await import('../src/index.ts')).appInfoFromApp(second.app!, host, { nameOf: (id) => (id === 'alice' ? 'Alice' : id === 'bob' ? 'Bob' : undefined) });
-  // People and the log come from the person's own session, as it reads them, and nothing around it.
+  // App info reads nothing of the host's around the session: its grant store and its log are out of reach.
+  const sealed = new Proxy(host, {
+    get(target, key) {
+      if (key === 'grants' || key === 'audit') throw new Error(`App info read host.${String(key)}`);
+      return Reflect.get(target, key) as unknown;
+    },
+  });
+  const info = (await import('../src/index.ts')).appInfoFromApp(second.app!, sealed, { nameOf: (id) => (id === 'bob' ? 'Bob Example' : undefined) });
+  // Permissions, people and the log come from the person's own session, as it reads them, and nothing around it.
+  const perms = await info.permissions!();
+  const views = second.app!.grants();
+  assert.deepEqual(
+    perms.map((p) => [p.key, p.status, p.allowedBy, p.allowedAt]),
+    views.map((r) => [r.key, r.status, r.allowedBy === undefined ? null : { ...r.allowedBy, name: r.allowedBy.id === 'bob' ? 'Bob Example' : r.allowedBy.name }, r.allowedAt ?? null]),
+  );
+  const held = perms.filter((p) => p.status === 'held' && !p.byUse);
+  assert.ok(held.length > 0);
+  assert.ok(held.every((p) => typeof p.allowedAt === 'string'), 'each held permission says when');
+  assert.ok(held.some((p) => !p.personal && p.allowedBy?.id === 'alice' && p.allowedBy.you === false), 'a member is told the owner allowed the instance’s permission');
   const list = await info.people!();
   assert.deepEqual(list, second.app!.people());
   assert.deepEqual(list.people.map((p) => `${p.id}${p.owner ? ' owner' : ''}${p.id === info.you ? ' you' : ''}`).sort(), ['alice owner', 'bob you']);
-  assert.deepEqual(await info.activity!(), second.app!.audit());
+  // The log newest first: the same records the session reads oldest first, reversed.
+  const newest = await info.activity!();
+  assert.deepEqual(newest, second.app!.audit({ order: 'newest' }));
+  assert.ok(newest.records.length > 1);
+  assert.deepEqual(newest.records, [...second.app!.audit({ limit: newest.records.length + 1 }).records].reverse().slice(0, newest.records.length));
   assert.deepEqual(await info.report!(), second.app!.currentReport());
   assert.equal(info.records, undefined, 'the host’s own view of the log is only there with the developer option');
   assert.equal(typeof (await import('../src/index.ts')).appInfoFromApp(second.app!, host, { developer: true }).records, 'function');

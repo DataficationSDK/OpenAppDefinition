@@ -44,9 +44,9 @@ export interface PermissionEntry {
   answerable: boolean;
   /** What an approver would be shown: its scopes in the catalog's words, limits, provider. */
   request?: ApprovalRequest;
-  /** Who allowed it, when it is held and the host can say. */
-  allowedBy?: { name: string; you: boolean } | null;
-  /** When it was allowed (an ISO 8601 date and time). */
+  /** Who allowed it, when it is held and the session says (`RequestView.allowedBy`): the person themselves (`you`) or the owner. */
+  allowedBy?: { id?: string; name: string; you: boolean } | null;
+  /** When it was allowed, when it is held (`RequestView.allowedAt`, an ISO 8601 date and time). */
   allowedAt?: string | null;
 }
 
@@ -67,10 +67,10 @@ export interface PeoplePage {
 }
 
 /**
- * A page of the audit log as this person may read it, as `App.audit` gives
- * it: records in full or in outline, oldest first. `next` is handed back as
- * `after` to read the following page, never built or read; `error` says
- * that nothing was read.
+ * A page of the audit log as this person may read it, as
+ * `App.audit({ order: 'newest', after })` gives it: records in full or in
+ * outline, newest first. `next` is handed back as `after` to read the page
+ * of older records, never built or read; `error` says that nothing was read.
  */
 export interface ActivityPage {
   records: readonly (AuditView | AuditTombstone)[];
@@ -93,7 +93,7 @@ export interface AppInfoSource {
   setPermission?(key: string, on: boolean): Promise<{ ok: boolean; message?: string }>;
   /** Who uses the instance, a page at a time, as this person's session reads it (`App.people({ after })`). */
   people?(after?: string): Maybe<PeoplePage>;
-  /** The audit log, a page at a time, as this person's session reads it (`App.audit({ after })`). */
+  /** The audit log, newest first, a page at a time, as this person's session reads it (`App.audit({ order: 'newest', after })`). */
   activity?(after?: string): Maybe<ActivityPage>;
   /** For the developer option: the resolution report as it stands now (`App.currentReport()`). */
   report?(): Maybe<ResolutionReport | null>;
@@ -101,10 +101,6 @@ export interface AppInfoSource {
   records?(): Maybe<readonly AuditEntry[]>;
 }
 
-/** Lines Activity shows at first, and each time "Show earlier" is pressed. */
-const ACTIVITY_LINES = 100;
-/** Most pages of the log followed to find its newest; a log kept within its bounds needs far fewer. */
-const MAX_ACTIVITY_PAGES = 1000;
 /** Most people listed, and most pages read for them. */
 const MAX_PEOPLE = 200;
 const MAX_PAGES = 20;
@@ -208,12 +204,11 @@ function activityPhrase(e: Elements, entry: AuditEntry | AuditView, you: string 
   const principal = 'principal' in entry ? entry.principal : undefined;
   const who = principal === undefined ? 'Someone' : principal.id === you && principal.kind === 'person' ? 'You' : principal.kind === 'app' ? 'The app' : clean(typeof principal.name === 'string' && principal.name !== '' ? principal.name : principal.id, 60);
   const failed = entry.outcome !== 'ok';
-  const errorCode = typeof entry.error?.code === 'string' ? entry.error.code : undefined;
   const phrase = (...parts: (string | Node)[]): HTMLElement => h('span', null, ...parts);
   switch (entry.kind) {
     case 'rule': {
-      // A rule not run, or a value not read, because a chain of causes went too deep.
-      if (str('phase') !== 'skipped' && errorCode !== 'rule.cascade') return null;
+      // A rule not run, or a value not read, because a chain of causes went too deep: in full and in outline alike, `phase` says so and `rule` or `source` names what.
+      if (str('phase') !== 'skipped') return null;
       const rule = str('rule');
       const source = str('source');
       if (rule !== undefined) return phrase('The rule ', idText(e, rule, 60), ` did not run, ${CASCADE_WORDS}`);
@@ -221,9 +216,8 @@ function activityPhrase(e: Elements, entry: AuditEntry | AuditView, you: string 
       return phrase(`Something the app would have done next did not run, ${CASCADE_WORDS}`);
     }
     case 'event': {
-      // Events dropped because too many waited. An outline does not carry `dropped`; only a drop records `action.failed` for an event.
-      const dropped = data['dropped'] === true || (outline && errorCode === 'action.failed');
-      if (!dropped) return null;
+      // Events dropped because too many waited, which the record says in full and in outline alike.
+      if (data['dropped'] !== true) return null;
       const cap = str('capability');
       const ev = str('event');
       const n = typeof entry.count === 'number' && Number.isSafeInteger(entry.count) && entry.count > 1 ? entry.count : 1;
@@ -235,9 +229,8 @@ function activityPhrase(e: Elements, entry: AuditEntry | AuditView, you: string 
         : phrase(n === 1 ? 'An event ' : `${n} `, what, n === 1 ? ' was dropped' : ' events were dropped', ', because too many were waiting', until);
     }
     case 'state': {
-      // A write that could not be saved. An outline does not carry `discarded`; a failed write of a binding names its binding.
-      const discarded = data['discarded'] === true || (outline && failed && str('bind') === undefined && str('entry') === undefined);
-      if (!discarded) return null;
+      // A write that could not be saved, which the record says in full and in outline alike, and whether it was made offline.
+      if (data['discarded'] !== true) return null;
       return phrase(data['offline'] === true ? 'A change made while offline could not be saved, so it was discarded' : 'A change could not be saved, so it was discarded');
     }
     case 'action': {
@@ -542,32 +535,12 @@ export function infoPanel(
   const drawActivity = async (): Promise<void> => {
     const read = ctx.source.activity === undefined ? undefined : (after: string | undefined) => safe(() => ctx.source.activity!(after));
     const usable = (p: ActivityPage | undefined): p is ActivityPage => p !== undefined && p !== null && typeof p === 'object' && Array.isArray(p.records) && p.error === undefined;
-    // Pages come oldest first and a cursor only reads forward, so the newest page is found by following `next`,
-    // keeping only each page's cursor; earlier pages are read again with the cursor that read them.
-    const cursors: (string | undefined)[] = [];
-    let newest: ActivityPage | undefined;
-    let unreadable = false;
-    if (read !== undefined) {
-      let after: string | undefined;
-      for (let i = 0; i < MAX_ACTIVITY_PAGES; i++) {
-        const page = await read(after);
-        if (!usable(page)) {
-          unreadable = cursors.length > 0;
-          break;
-        }
-        cursors.push(after);
-        newest = page;
-        if (typeof page.next !== 'string') break;
-        after = page.next;
-      }
-    }
     const list = h('ul', { class: 'oad-info-events' });
     const seen = new Set<string>();
     let shown = 0;
-    let at = cursors.length - 1;
+    // Pages come newest first: one page is read to draw, and each "Show earlier" reads the one its `next` leads to.
     const addPage = (page: ActivityPage): void => {
-      for (let i = page.records.length - 1; i >= 0; i--) {
-        const r = page.records[i];
+      for (const r of page.records) {
         if (r === null || typeof r !== 'object' || typeof r.id !== 'string' || seen.has(r.id)) continue;
         seen.add(r.id);
         const line = activityLine(e, r, ctx.you);
@@ -578,33 +551,35 @@ export function infoPanel(
     };
     const more = h('div', null);
     const note = h('p', { class: 'oad-muted oad-small', attrs: { hidden: true } }, 'Earlier activity could not be read.');
-    // Shows earlier pages until ACTIVITY_LINES more lines are shown or there are none.
-    const earlier = async (target: number): Promise<void> => {
-      while (shown < target && at > 0) {
-        at--;
-        const page = await read!(cursors[at]);
-        if (!usable(page)) {
-          at = 0;
-          setAttr(note, 'hidden', false);
-          break;
-        }
-        addPage(page);
+    // Offers the page `next` leads to, handing the cursor back exactly as it came.
+    const offer = (next: unknown): void => {
+      if (read === undefined || typeof next !== 'string') {
+        more.replaceChildren();
+        setAttr(more, 'hidden', true);
+        return;
       }
-      if (at > 0) {
-        const button = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'earlier' } }, 'Show earlier') as HTMLButtonElement;
-        button.addEventListener('click', () => {
-          button.disabled = true;
-          void earlier(shown + ACTIVITY_LINES);
+      const button = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'earlier' } }, 'Show earlier') as HTMLButtonElement;
+      button.addEventListener('click', () => {
+        button.disabled = true;
+        void read(next).then((page) => {
+          if (!usable(page)) {
+            offer(null);
+            setAttr(note, 'hidden', false);
+            return;
+          }
+          addPage(page);
+          offer(page.next);
         });
-        more.replaceChildren(button);
-      } else more.replaceChildren();
-      setAttr(more, 'hidden', at === 0);
+      });
+      more.replaceChildren(button);
+      setAttr(more, 'hidden', false);
     };
-    if (newest !== undefined) addPage(newest);
-    if (unreadable) setAttr(note, 'hidden', false);
-    else if (read !== undefined) await earlier(ACTIVITY_LINES);
-    else setAttr(more, 'hidden', true);
-    const nothing = shown === 0 && at === 0 && note.hidden;
+    const newest = read === undefined ? undefined : await read(undefined);
+    if (usable(newest)) {
+      addPage(newest);
+      offer(newest.next);
+    } else offer(null);
+    const nothing = usable(newest) && shown === 0 && more.hidden;
     fill('activity', nothing ? h('p', { class: 'oad-muted' }, 'Nothing has happened yet.') : list, nothing ? null : more, nothing ? null : note);
   };
 

@@ -569,7 +569,7 @@ export function createShellRouter(): ShellRouter {
 }
 
 export interface LocalInfoOptions {
-  /** A person's or agent's name by id, for who allowed a permission. */
+  /** A person's name by id, in place of the name the session gives, for who allowed a permission. Asked only of ids the session itself names. */
   nameOf?: (id: string) => string | undefined;
   /** Adds the host's own view of the log (`records`), for App info's developer part. Default off. */
   developer?: boolean;
@@ -579,24 +579,15 @@ export interface LocalInfoOptions {
 export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions = {}): AppInfoSource {
   const ref = app.ref;
   const me = app.session.person?.id;
-  const owner = (): string | undefined => host.grants.owner(ref)?.id;
-  const nameOf = (id: string): string => options.nameOf?.(id) ?? (id === owner() ? 'the owner' : 'another person');
   return {
     ...(me === undefined ? {} : { you: me }),
     explanation: () => explain(app.linked),
+    // Who allowed each and when, exactly as the session says it: the person themselves or the owner, and otherwise no one.
     permissions(): PermissionEntry[] {
       return app.grants().map((r) => {
-        let allowedBy: PermissionEntry['allowedBy'] = null;
-        let allowedAt: string | null = null;
-        if (r.status === 'held') {
-          const live = host.grants.list({ app: ref, request: r.name, part: r.part }).filter((g) => g.revokedAt === undefined && (!r.personal || g.person?.id === me));
-          const g = live[live.length - 1];
-          if (g !== undefined) {
-            allowedBy = { name: nameOf(g.issuer.id), you: g.issuer.id === me };
-            allowedAt = g.issuedAt;
-          }
-        }
-        return { key: r.key, name: r.name, part: r.part, status: r.status, byUse: r.byUse, required: r.required, personal: r.personal, answerable: r.answerable, ...(r.request === undefined ? {} : { request: r.request }), allowedBy, allowedAt };
+        const by = r.allowedBy;
+        const allowedBy: PermissionEntry['allowedBy'] = by === undefined ? null : { id: by.id, name: options.nameOf?.(by.id) ?? by.name, you: by.you };
+        return { key: r.key, name: r.name, part: r.part, status: r.status, byUse: r.byUse, required: r.required, personal: r.personal, answerable: r.answerable, ...(r.request === undefined ? {} : { request: r.request }), allowedBy, allowedAt: r.allowedAt ?? null };
       });
     },
     async setPermission(key, on) {
@@ -615,7 +606,7 @@ export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions =
     },
     // Who uses the instance, what happened and the report, exactly as this person's session reads them.
     people: (after) => app.people(after === undefined ? {} : { after }),
-    activity: (after) => app.audit(after === undefined ? {} : { after }),
+    activity: (after) => app.audit(after === undefined ? { order: 'newest' } : { order: 'newest', after }),
     report: () => app.currentReport(),
     // The host's own view of the log, for the developer option only.
     ...(options.developer === true ? { records: () => host.audit.query({ app: ref }) } : {}),
@@ -637,7 +628,7 @@ export interface LocalAppOptions extends ShellOptions {
   registry?: Registry;
   /** Further options of the presenter's session (control models, limits). */
   session?: Omit<SessionOptions, 'controls' | 'registry' | 'acceptFiles'>;
-  /** For App info: a person's or agent's name by id. */
+  /** For App info: a person's name by id, in place of the name the session gives for who allowed a permission. */
   nameOf?: (id: string) => string | undefined;
 }
 
