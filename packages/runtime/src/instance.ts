@@ -3256,9 +3256,11 @@ export class Instance implements Runtime {
     if (b === undefined) return;
     const personal = b.traits.includes('personal');
     const belongs = personal || belongsToPerson(b.contractId, event);
-    // An event that follows from a call reaches only the definition whose steps made it (`about.from`).
+    // An event its contract says belongs to the work that made the call (a scheduler `wake`) reaches only the
+    // definition whose steps made it (`about.from`). Any other event tells every subscriber what the call changed: it
+    // reaches every definition subscribed to it, here and in other instances, and `about` then gives only its level.
     const from = own(about, 'from');
-    if (from !== undefined && !(Array.isArray(from) && from.length === node.path.length && from.every((x, i) => x === node.path[i]))) return;
+    if (belongsToPerson(b.contractId, event) && from !== undefined && !(Array.isArray(from) && from.length === node.path.length && from.every((x, i) => x === node.path[i]))) return;
     const named = belongs ? own(own(about, 'person'), 'id') : undefined;
     const standIn = belongs ? own(about, 'standIn') : undefined;
     const subscription = `${node.path.join('.')}|${alias}.${event}`;

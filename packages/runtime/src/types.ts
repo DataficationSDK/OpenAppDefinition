@@ -50,10 +50,15 @@ export interface CallContext {
  * delivered only with `person`; so is an event the contract says belongs to
  * a person, such as a scheduler `wake` (the person on whose behalf the wake
  * was scheduled). Any other event leaves `person` out. An event that follows
- * from a call (a scheduler `wake`) is delivered with the `about` of that
- * call (`CallContext.about`), unchanged: it then runs for the principal the
- * call was made for, also one acting for no person, and reaches only the
- * definition named by `from`.
+ * from a call (a scheduler `wake`, a store's `changed` after a write) is
+ * delivered with the `about` of that call (`CallContext.about`), unchanged,
+ * and is then a level of the call's cascade. An event the contract says
+ * belongs to the work that made the call (in the core catalog, the
+ * scheduler `wake`) runs for the principal the call was made for, also one
+ * acting for no person, and reaches only the definition named by `from`.
+ * Any other event reaches every definition subscribed to it, in this
+ * instance and in others, and runs for whom it would run with no `about`
+ * (an event of a `personal` capability for the person it names).
  */
 export interface EventContext {
   person?: { id: string; name?: string };

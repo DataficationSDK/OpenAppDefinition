@@ -1,14 +1,15 @@
 /**
  * What the gate gives providers and takes back from them: a provider that
  * cannot carry an operation out on this host fails with
- * `capability.unavailable`, and an event that follows from a call (a
- * scheduler `wake`) comes back with the call's `about`, so that it runs
- * for exactly the principal the call was made for and reaches only the
- * definition whose steps made the call.
+ * `capability.unavailable`, and an event that follows from a call comes
+ * back with the call's `about`. A scheduler `wake` then runs for exactly
+ * the principal the call was made for and reaches only the definition
+ * whose steps made the call; a store's `changed` reaches every definition
+ * that listens, in every instance, one level below the write.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CORE, FakeProvider, advance, agentFor, alice, bob, def, loadOk, makeHost, openSession, state, testRegistry } from './helpers.ts';
+import { CORE, FakeProvider, TEST, advance, agentFor, alice, bob, def, loadOk, makeHost, openSession, state, testRegistry } from './helpers.ts';
 import { MAX_ABOUT_BYTES } from '../src/index.ts';
 import type { CallContext, EventContext } from '../src/index.ts';
 
@@ -169,4 +170,119 @@ test('about: a wake scheduled for an agent acting for no person comes back to th
   assert.deepEqual(state(owner)['woke'], ['b']);
   void advance;
   void agentFor;
+});
+
+/** A store that says it changed after each write, handing the write's `about` back, to every listener on every connection. */
+const KV = 'org.openappdefinition.test:lookup';
+function sharedStore(bound = 200): FakeProvider {
+  const kv: FakeProvider = new FakeProvider('com.example.kv', KV, {
+    put: (input, ctx) => {
+      if (kv.calls.length > bound) throw new Error('the loop did not settle');
+      kv.emit('changed', { key: input['key'] }, structuredClone(ctx.about));
+      return true;
+    },
+  });
+  return kv;
+}
+
+const kvCaps = { kv: { contract: 't:lookup', description: 'Store.' } };
+const kvGrants = { kv: { capability: 'kv', scopes: ['lookup.read', 'lookup.write'], reason: 'Read and write.' } };
+const put = (key: string) => ({ call: 'kv.put', with: { key, value: 'x' } });
+
+/**
+ * A part that writes to a store: it counts the changes to `x`, answers a
+ * change to `b` by writing `a`, and answers a change to `p` by writing `p`.
+ */
+const book = {
+  oad: '0.2',
+  id: 'com.example.book',
+  version: '1.0.0',
+  meta: { name: 'Book', description: 'Keeps entries.' },
+  uses: { catalogs: { t: TEST } },
+  capabilities: kvCaps,
+  grants: kvGrants,
+  state: { heard: { type: 'integer', scope: 'shared', initial: 0 } },
+  actions: { put: { description: 'P.', input: { key: { type: 'string', description: 'K.' } }, steps: [{ call: 'kv.put', with: { key: '=input.key', value: 'x' } }] } },
+  rules: {
+    hear: { description: 'H.', when: { event: 'kv.changed' }, if: "event.key == 'x'", do: [{ set: 'state.heard', to: '=state.heard + 1' }] },
+    answer: { description: 'A.', when: { event: 'kv.changed' }, if: "event.key == 'b'", do: [put('a')] },
+    loop: { description: 'L.', when: { event: 'kv.changed' }, if: "event.key == 'p'", do: [put('p')] },
+  },
+  exports: { actions: ['put'], state: ['heard'] },
+};
+
+/** An app that includes the part on its own connection to the store, and counts the changes to `x` itself. */
+function ledgerDef() {
+  return def({
+    uses: { catalogs: { core: CORE, t: TEST }, definitions: { book: { id: 'com.example.book', version: '^1.0.0' } } },
+    capabilities: kvCaps,
+    grants: kvGrants,
+    parts: { ledger: { definition: 'book', capabilities: { kv: 'kv' } } },
+    state: { heard: { type: 'integer', scope: 'shared', initial: 0 }, partHeard: { type: 'integer', derive: 'parts.ledger.state.heard' } },
+    actions: { partPut: { description: 'PP.', input: { key: { type: 'string', description: 'K.' } }, steps: [{ run: 'ledger.put', with: { key: '=input.key' } }] } },
+    rules: { hear: { description: 'H.', when: { event: 'kv.changed' }, if: "event.key == 'x'", do: [{ set: 'state.heard', to: '=state.heard + 1' }] } },
+  });
+}
+
+function cascadeRecords(host: import('../src/index.ts').Host): import('../src/index.ts').AuditRecord[] {
+  return host.audit.query({}).filter((r) => r.error?.code === 'rule.cascade');
+}
+
+test('about: a write by a part on a connection it shares with its parent fires the changed rules of both, each one level below the write', async () => {
+  const kv = sharedStore();
+  const { host } = makeHost({ providers: [kv], registry: testRegistry([book]) });
+  const app = await loadOk(host, ledgerDef());
+  await app.open('visual');
+  assert.ok((await app.invoke('partPut', { key: 'x' }, { surface: null })).ok);
+  await app.settled();
+  assert.deepEqual(kv.listeners.get('changed')?.size, 2, 'the app and the part each listen');
+  assert.equal(state(app)['heard'], 1, 'the parent hears the part\'s write');
+  assert.equal(state(app)['partHeard'], 1, 'the part hears its own write');
+  const fires = host.audit.query({ kind: 'rule' }).filter((r) => (r.data as { rule?: string; phase?: string }).rule === 'hear' && (r.data as { phase?: string }).phase === 'fire');
+  assert.deepEqual(fires.map((r) => (r.data as { part: string[] }).part).sort(), [[], ['ledger']]);
+  assert.ok(fires.every((r) => (r.data as { depth?: number }).depth === 1), 'the write was made at level 0');
+});
+
+test('about: an event whose about names a definition the receiving instance does not have is delivered there and counts its level', async () => {
+  const kv = sharedStore();
+  const { host, clock } = makeHost({ providers: [kv], registry: testRegistry([book]) });
+  const start = clock.now();
+  // The part in one instance answers `b` with `a`; the other instance, which has no part, answers `a` with `b`.
+  const one = await loadOk(host, ledgerDef(), alice, 'one');
+  const two = await loadOk(host, def({ capabilities: kvCaps, grants: kvGrants, rules: { answer: { description: 'A.', when: { event: 'kv.changed' }, if: "event.key == 'a'", do: [put('b')] } } }), alice, 'two');
+  await one.open('visual');
+  await two.open('visual');
+  assert.ok((await one.invoke('partPut', { key: 'a' }, { surface: null })).ok);
+  for (let i = 0; i < 3; i++) {
+    await one.settled();
+    await two.settled();
+  }
+  // The part's writes carry `from: ['ledger']`; the other instance hears them all the same, and the ping-pong
+  // across both stops at the limit: the action's write and 16 rule levels.
+  assert.equal(kv.count('put'), 17);
+  assert.ok(kv.calls.filter((c, i) => i % 2 === 1).every((c) => c.input['key'] === 'b'), 'every other write is the other instance\'s');
+  assert.equal(cascadeRecords(host).length, 1);
+  assert.equal(clock.now(), start);
+  // A level carried in `about` is the level the event is delivered at, whatever definition `from` names.
+  kv.emit('changed', { key: 'x' }, { person: { id: 'alice' }, from: ['elsewhere'], cascade: { level: 5, root: 'gone', at: start } });
+  await two.settled();
+  await one.settled();
+  const late = host.audit.query({ kind: 'rule' }).filter((r) => (r.data as { rule?: string; phase?: string }).rule === 'hear' && (r.data as { phase?: string }).phase === 'fire');
+  assert.equal(late.length, 2, 'the app and its part in the first instance');
+  assert.ok(late.every((r) => (r.data as { depth?: number }).depth === 6));
+});
+
+test('about: a part that writes to the store it listens to, on a connection its parent shares, stops at the limit with one rule.cascade record', async () => {
+  const kv = sharedStore();
+  const { host, clock } = makeHost({ providers: [kv], registry: testRegistry([book]) });
+  const start = clock.now();
+  const app = await loadOk(host, ledgerDef());
+  await app.open('visual');
+  assert.ok((await app.invoke('partPut', { key: 'p' }, { surface: null })).ok);
+  await app.settled();
+  assert.equal(kv.count('put'), 17);
+  const recs = cascadeRecords(host);
+  assert.equal(recs.length, 1);
+  assert.deepEqual(recs[0]!.data, { rule: 'loop', part: ['ledger'], depth: 17, phase: 'skipped' });
+  assert.equal(clock.now(), start);
 });
