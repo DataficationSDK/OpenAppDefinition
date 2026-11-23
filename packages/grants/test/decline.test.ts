@@ -182,3 +182,123 @@ describe('decline records stay bounded', () => {
     assert.equal(store.issue(READ_SAVINGS, {}, personalCtx(bob)).person?.id, 'bob');
   });
 });
+
+describe('a revoked grant leaves its request declined', () => {
+  it('the owner\'s revocation of an instance grant is remembered as a decline by the owner', () => {
+    const h = members();
+    const g = h.store.issue(READ_SAVINGS, {}, ctx());
+    h.advance('PT1H');
+    const before = h.log.keptSize;
+    h.store.revoke(g.id, alice);
+    for (const p of [alice, bob, null]) {
+      assert.deepEqual(h.store.declined(asked(p)), { app: APP, request: 'readSavings', basis: 'b1', by: { id: 'alice', kind: 'person' }, at: h.now() });
+    }
+    assert.equal(h.store.held({ app: APP, request: 'readSavings', principal: alice }), false);
+    // One kept record, the revocation's, which says the request is left declined.
+    assert.equal(h.log.keptSize - before, 1);
+    const [revoked] = h.log.query({ kind: 'grant.revoke' });
+    assert.equal((revoked?.data as { declined?: unknown }).declined, true);
+    // A later decline is the same decline, and gives the revocation's record.
+    assert.deepEqual(h.store.decline(READ_SAVINGS, { ...ctx(), answered: true }), { remembered: true, record: revoked?.id });
+    assert.equal(h.log.keptSize - before, 1);
+  });
+
+  it('a person\'s revocation of their personal grant is theirs, and the owner\'s revocation of it names the owner', () => {
+    const h = members();
+    const bobs = h.store.issue(READ_SAVINGS, {}, personalCtx(bob));
+    const carols = h.store.issue(READ_SAVINGS, {}, personalCtx(carol));
+    h.store.revoke(bobs.id, bob);
+    h.store.revoke(carols.id, alice);
+    assert.deepEqual(h.store.declined(askedMine(bob)), { app: APP, request: 'mine', basis: 'b1', person: { id: 'bob', kind: 'person' }, by: { id: 'bob', kind: 'person' }, at: h.now() });
+    assert.deepEqual(h.store.declined(askedMine(carol)), { app: APP, request: 'mine', basis: 'b1', person: { id: 'carol', kind: 'person' }, by: { id: 'alice', kind: 'person' }, at: h.now() });
+    assert.equal(h.store.declined(askedMine(alice)), null, 'only the slot of the revoked grant is declined');
+    // The owner answering the request for herself does not lift carol's decline; carol can.
+    h.store.issue(READ_SAVINGS, {}, personalCtx(alice));
+    assert.ok(h.store.declined(askedMine(carol)));
+    h.store.issue(READ_SAVINGS, {}, personalCtx(carol));
+    assert.equal(h.store.declined(askedMine(carol)), null);
+    assert.ok(h.store.declined(askedMine(bob)));
+  });
+
+  it('applies to code grants and to grants answered under authority', () => {
+    const h = members();
+    const code = h.store.issue(SCORING, {}, codeCtx());
+    h.store.revoke(code.id, alice);
+    assert.deepEqual(h.store.declined({ app: APP, request: 'scoring', principal: alice })?.by, { id: 'alice', kind: 'person' });
+    const bot = agent('bobBot', bob);
+    const auth = h.store.grantAuthority(bot, { contract: CONTRACT, scopes: ['transactions.read', 'balances.read'] }, bob);
+    const answered = h.store.issue(READ_SAVINGS, {}, personalCtx(bot, { authority: auth.id }));
+    h.store.revoke(answered.id, bob);
+    assert.deepEqual(h.store.declined(askedMine(bob))?.by, { id: 'bob', kind: 'person' });
+  });
+
+  it('a declaration that changes or removes the request forgets it', () => {
+    const h = members();
+    h.store.revoke(h.store.issue(READ_SAVINGS, {}, ctx()).id, alice);
+    h.store.revoke(h.store.issue(READ_SAVINGS, {}, ctx({ request: 'kept' })).id, alice);
+    h.store.revoke(h.store.issue(READ_SAVINGS, {}, ctx({ request: 'removed' })).id, alice);
+    const next = declared().filter((d) => d.request !== 'removed').map((d) => (d.request === 'readSavings' && d.part === undefined ? { ...d, basis: 'b2' } : d));
+    const result = h.store.declareRequests(APP, next, { by: alice });
+    assert.equal(result.forgotten.length, 2);
+    assert.equal(h.store.declined(asked(alice, { basis: 'b2' })), null);
+    assert.equal(h.store.declined(asked(alice, { request: 'removed' })), null);
+    assert.ok(h.store.declined(asked(alice, { request: 'kept' })), 'an unchanged request stays declined');
+  });
+
+  it('a snapshot keeps it, and restore accepts it', () => {
+    const h = members();
+    h.store.revoke(h.store.issue(READ_SAVINGS, {}, personalCtx(carol)).id, alice);
+    h.store.revoke(h.store.issue(READ_SAVINGS, {}, ctx()).id, alice);
+    const snap = JSON.parse(JSON.stringify(h.store.snapshot()));
+    assert.equal(snap.declines.length, 2);
+    const copy = new GrantStore({ now: h.now, newId: () => 'copy1' });
+    copy.restore(snap);
+    assert.deepEqual(copy.snapshot(), snap);
+    assert.deepEqual(copy.declined(askedMine(carol)), h.store.declined(askedMine(carol)));
+    assert.deepEqual(copy.declined(asked(alice)), h.store.declined(asked(alice)));
+  });
+
+  it('every other death leaves no decline: replacement, a decline, withdrawal, expiry, purging and a revoked authority', () => {
+    const h = members();
+    // Replacement by a new answer.
+    h.store.issue(READ_SAVINGS, {}, ctx());
+    h.store.issue(READ_SAVINGS, {}, ctx());
+    assert.equal(h.store.declined(asked(alice)), null);
+    // Expiry, and the purging that follows it.
+    h.store.issue({ ...READ_SAVINGS, duration: 'PT1H' }, {}, ctx({ request: 'other' }));
+    h.advance('PT2H');
+    h.store.issue(READ_SAVINGS, {}, ctx({ request: 'kept' }));
+    assert.equal(h.store.list({ app: APP, kind: 'capability' }).some((g) => g.request === 'other'), false, 'the expired grant was purged');
+    assert.equal(h.store.declined(asked(alice, { request: 'other' })), null);
+    // Withdrawal by a changed declaration.
+    h.store.issue(READ_SAVINGS, {}, ctx({ request: 'changed' }));
+    h.store.declareRequests(APP, declared().map((d) => (d.request === 'changed' ? { ...d, basis: 'b3' } : d)), { by: alice });
+    assert.equal(h.store.declined(asked(alice, { request: 'changed', basis: 'b3' })), null);
+    // The revocation of the authority a grant was answered under.
+    const bot = agent('bobBot', bob);
+    const auth = h.store.grantAuthority(bot, { contract: CONTRACT, scopes: ['transactions.read', 'balances.read'] }, bob);
+    const answered = h.store.issue(READ_SAVINGS, {}, personalCtx(bot, { authority: auth.id }));
+    assert.deepEqual(h.store.revoke(auth.id, bob), [auth.id, answered.id]);
+    assert.equal(h.store.held({ app: APP, request: 'mine', principal: bob }), false);
+    assert.equal(h.store.declined(askedMine(bob)), null);
+    // Revoking an access grant revokes nothing that answers a request.
+    const access = h.store.list({ kind: 'access', holder: 'carol', valid: true })[0];
+    h.store.revoke(access?.id as string, alice);
+    assert.equal(h.store.declined(askedMine(carol)), null);
+  });
+
+  it('takes the room of the grant it replaces, and gives it to the answer that lifts it', () => {
+    let n = 0;
+    const store = new GrantStore({ now: () => '2026-01-01T00:00:00Z', newId: () => `g${++n}`, maxPerInstance: 4 });
+    store.install(APP, alice);
+    store.declareRequests(APP, declared(), { by: alice });
+    const grants = ['readSavings', 'other', 'kept'].map((request) => store.issue(READ_SAVINGS, {}, ctx({ request })));
+    for (const g of grants) store.revoke(g.id, alice);
+    assert.equal(store.snapshot().declines.length, 3);
+    assert.equal(store.list({ app: APP }).length, 1, 'only the root access grant is left');
+    // The room is as it was: full, so a new request does not fit, but allowing a declined one again does.
+    assert.throws(() => store.issue(READ_SAVINGS, {}, ctx({ request: 'later' })), (e: unknown) => e instanceof GrantError && e.reason === 'limit');
+    store.issue(READ_SAVINGS, {}, ctx({ request: 'other' }));
+    assert.equal(store.snapshot().declines.length, 2);
+  });
+});

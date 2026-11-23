@@ -14,6 +14,8 @@ describe('property: every snapshot the store writes restores to the same answers
   const many = (n: number) => Array.from({ length: n }, (_, i) => `input.k != ${i}`);
 
   let reached = 0;
+  let leftByRevocation = 0;
+  let issuedByUse = 0;
   for (let seed = 1; seed <= 25; seed++) {
     it(`random history ${seed}`, () => {
       const r = rng(7000 + seed);
@@ -37,6 +39,8 @@ describe('property: every snapshot the store writes restores to the same answers
       };
       let deepest = 0;
       const agents: Principal[] = [];
+      /** Revocations of capability and code grants, to find the declines they left in snapshots. */
+      const revocations = new Set<string>();
       const attempt = (f: () => unknown): void => {
         try {
           f();
@@ -56,7 +60,11 @@ describe('property: every snapshot the store writes restores to the same answers
         } else if (x < 0.2) {
           const request = pick(['readSavings', 'other', 'mine', 'mineToo', 'r0']);
           const narrowing = r() < 0.3 ? { rate: { count: 1 + Math.floor(r() * 3), per: 'P1D' } } : {};
-          attempt(() => store.issue({ ...READ_SAVINGS, rate: { count: 5, per: 'P1D' }, ...(r() < 0.2 ? { where: 'input.k != 1' } : {}) }, narrowing, ctx({ request, issuer: who })));
+          const byUse = r() < 0.25 ? { byUse: true as const } : {};
+          attempt(() => {
+            store.issue({ ...READ_SAVINGS, rate: { count: 5, per: 'P1D' }, ...(r() < 0.2 ? { where: 'input.k != 1' } : {}) }, narrowing, ctx({ request, issuer: who, ...byUse }));
+            if ('byUse' in byUse) issuedByUse++;
+          });
         } else if (x < 0.28) {
           const request = pick(['readSavings', 'other', 'mine', 'gone']);
           attempt(() => store.decline(READ_SAVINGS, { ...ctx({ request, issuer: who }), answered: r() < 0.6 }));
@@ -93,7 +101,16 @@ describe('property: every snapshot the store writes restores to the same answers
           const all = store.list({ app: APP });
           if (all.length === 0) continue;
           const g = pick(all);
-          attempt(() => store.revoke(g.id, pick([alice, bob, carol, g.holder.kind === 'person' ? person(g.holder.id) : alice])));
+          const by = pick([alice, bob, carol, g.holder.kind === 'person' ? person(g.holder.id) : alice]);
+          attempt(() => {
+            store.revoke(g.id, by);
+            if (g.kind === 'capability' || g.kind === 'code') {
+              // A principal's revocation leaves the request declined, by the revoker, until someone entitled allows it.
+              const d = store.snapshot().declines.find((x) => x.request === g.request && JSON.stringify(x.part) === JSON.stringify(g.part) && JSON.stringify(x.person) === JSON.stringify(g.person));
+              assert.deepEqual(d && { by: d.by.id, at: d.at }, { by: by.id, at: now }, `seed ${seed} step ${step}: the revocation left no decline`);
+              revocations.add(`${by.id}|${now}|${g.request}`);
+            }
+          });
         } else if (x < 0.9) {
           for (let k = 0; k < 3; k++) store.authorizeOperation(op('transactions.read', { principal: pick([...PEOPLE, ...agents.slice(-3), null]), input: { k: Math.floor(r() * 3) } }));
         } else {
@@ -104,6 +121,7 @@ describe('property: every snapshot the store writes restores to the same answers
 
         if (step % 25 === 24) {
           const snap = JSON.parse(JSON.stringify(store.snapshot()));
+          leftByRevocation += (snap.declines as { by: { id: string }; at: string; request: string }[]).filter((d) => revocations.has(`${d.by.id}|${d.at}|${d.request}`)).length;
           let m = 0;
           const copy = new GrantStore({ now: () => now, newId: () => `copy${++m}`, maxPerInstance: 60, maxDelegations: 20, maxActs: 40 });
           copy.restore(snap);
@@ -113,7 +131,7 @@ describe('property: every snapshot the store writes restores to the same answers
             void deepest;
             const q = (s: GrantStore) => ({
               held: ['readSavings', 'mine', 'other'].map((request) => s.held({ app: APP, request, principal: p })),
-              declined: ['readSavings', 'mine', 'gone'].map((request) => s.declined({ app: APP, request, principal: p })),
+              declined: ['readSavings', 'other', 'mine', 'mineToo', 'gone'].map((request) => s.declined({ app: APP, request, principal: p })),
               ...(p === null ? {} : { roles: s.roles(APP, p, ['finance']), access: s.effectiveAccess(APP, p), reader: s.auditReader(APP, p, ['a']) }),
               operation: (() => {
                 const res = s.authorizeOperation(op('transactions.read', { principal: p, input: { k: 2 } }));
@@ -130,5 +148,10 @@ describe('property: every snapshot the store writes restores to the same answers
 
   it('reached the depth limit in some history', () => {
     assert.ok(reached >= 17, `the deepest authority answered under was ${reached} grants long`);
+  });
+
+  it('carried declines left by revocation, and issued requests given by use, in some history', () => {
+    assert.ok(leftByRevocation > 0, 'no snapshot held a decline left by a revocation');
+    assert.ok(issuedByUse > 0, 'no request was issued as given by use');
   });
 });

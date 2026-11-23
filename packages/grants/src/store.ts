@@ -188,10 +188,23 @@ export interface IssueContext {
   authority?: string;
   /** Audit record that led to this. */
   cause?: string;
+  /**
+   * `issue` only. Set when the request is given by use: every scope it names
+   * is marked `consent: "use"` by a contract the host trusts, so nobody was
+   * asked, and the person's own act each time is the consent. The issuer is
+   * still the one entitled to answer (the owner for an instance request, the
+   * person for a personal one), and every check on who may answer applies
+   * unchanged. The `grant.issue` record carries `byUse: true`. Refused for a
+   * code request, which always needs an answer, and while a decline of the
+   * request stands for the instance or the person concerned, since a
+   * declined or revoked request is given again only when someone entitled
+   * to answer allows it.
+   */
+  byUse?: true;
 }
 
 /** Context of `decline`. */
-export interface DeclineContext extends IssueContext {
+export interface DeclineContext extends Omit<IssueContext, 'byUse'> {
   /**
    * Required. `true` when a person entitled to answer (or an agent holding
    * their authority) declined: the decline is remembered and the request is
@@ -1669,7 +1682,7 @@ export class GrantStore {
     try {
       ctx = readOnce(context, 'issue context');
       issuer = copyPrincipal(own(ctx, 'issuer'));
-      return this.issueInner(request, decision, this.readContext(ctx, issuer, request, []));
+      return this.issueInner(request, decision, this.readContext(ctx, issuer, request, ['byUse']));
     } catch (e) {
       this.refuseAnswer('issue', ctx, issuer, e);
       throw e;
@@ -1691,9 +1704,18 @@ export class GrantStore {
     const req = c.req;
     const n = readNarrowing(req, decision, 'decision');
     if (n === null) fail('invalid', 'a declined request is recorded with decline(), not issue()');
+    const byUse = own(c.raw, 'byUse');
+    if (byUse !== undefined && byUse !== true) fail('invalid', 'byUse is either true or left out');
+    if (byUse === true && req.code !== undefined) fail('invalid', 'a request to run code always needs an answer, so it is never given by use');
     const now = this.clock();
     this.purgeInstance(c.app, now.ms);
     const { person, authority, answerer } = this.entitlement(c, now);
+    if (byUse === true) {
+      const standing = this.declines.get(declineKey(c.app, c.part, c.requestName, person));
+      if (standing !== undefined && standing.basis === c.declared.basis) {
+        fail('forbidden', 'this request was declined, or its permission was revoked; it is given again only when someone entitled to answer allows it');
+      }
+    }
     const member = this.actsKey(c.inst, answerer, authority);
     this.requireActs(c.inst, member);
 
@@ -1728,7 +1750,8 @@ export class GrantStore {
     const replaced = this.liveAnswers(c.app, c.part, c.requestName, person, now.ms);
     for (const old of replaced) expiresAt = earlier(expiresAt, old.expiresAt);
     if (expiresAt !== undefined && toMs(expiresAt) <= now.ms) fail('invalid', 'the grant would expire immediately');
-    if (replaced.length === 0) this.requireRoom(c.app);
+    // A new answer takes the room of the answer it replaces, or of the decline it forgets.
+    if (replaced.length === 0 && !this.declines.has(declineKey(c.app, c.part, c.requestName, person))) this.requireRoom(c.app);
 
     const id = this.freshId();
     const g: IssuedGrant = {
@@ -1764,7 +1787,7 @@ export class GrantStore {
       kind: 'grant.issue',
       principal: auditOf(c.issuer) as AuditPrincipal,
       ...(c.cause === undefined ? {} : { cause: c.cause }),
-      data: { ...answerData(c, frozen), ...(replaced.length === 0 ? {} : { replaces: replaced.map((r) => r.id) }), grant: cloneJson(frozen) },
+      data: { ...answerData(c, frozen), ...(byUse === true ? { byUse: true } : {}), ...(replaced.length === 0 ? {} : { replaces: replaced.map((r) => r.id) }), grant: cloneJson(frozen) },
       outcome: 'ok',
     });
     this.commit(frozen);
@@ -1890,8 +1913,13 @@ export class GrantStore {
    * declares it now, or `null`: a decline for the instance of an instance
    * request, or the principal's person's own decline of a personal request
    * (an agent's person counts only when that person gave it its access). A
-   * host does not ask again a request for which this gives a decline. Never
-   * throws; anything malformed gives `null`, so the request is asked.
+   * host does not ask again a request for which this gives a decline, and
+   * does not issue it by use. A decline left by a revocation is returned the
+   * same way: `by` is the principal who revoked (the owner, when the owner
+   * revoked a member's personal grant) and `at` the time of the revocation.
+   * A host answers `grants.<name>.declined` from it, together with the
+   * part requests the including definition declined. Never throws; anything
+   * malformed gives `null`, so the request is asked.
    */
   declined(query: DeclineQuery): RememberedDecline | null {
     try {
@@ -2227,6 +2255,31 @@ export class GrantStore {
     return g.kind === 'access' && this.isOwner(g.app, revoker);
   }
 
+  /**
+   * A principal's revocation of a capability or code grant leaves its
+   * request declined (core section 6, rule 4): a decline is remembered for
+   * the grant's answer slot on the current basis, by the revoker, exactly
+   * as an answered decline is, and replaces nothing since no other answer
+   * is in force for the slot. It takes the room the grant held, so it needs
+   * none of its own, and writes no record of its own: the revocation's
+   * record stands for it. Returns the decline's key, or `undefined` for a
+   * grant of another kind or one that no longer answers its request as
+   * declared.
+   */
+  private leaveDeclined(g: IssuedGrant, by: Principal, now: Now): string | undefined {
+    if ((g.kind !== 'capability' && g.kind !== 'code') || g.app === undefined || g.request === undefined) return undefined;
+    const declared = this.declaredFor(g.app, g.part, g.request);
+    if (declared === undefined || staleness(g, declared) !== null) return undefined;
+    const key = declineKey(g.app, g.part, g.request, g.person);
+    const stored: StoredDecline = { app: { ...g.app }, request: g.request, basis: declared.basis, by: { id: by.id, kind: by.kind }, at: now.iso };
+    if (g.part !== undefined) stored.part = [...g.part];
+    if (g.person !== undefined) stored.person = { ...g.person };
+    this.forgetDecline(key);
+    this.declines.set(key, deepFreeze(stored));
+    GrantStore.add(this.declinesByInstance, appKey(g.app), key);
+    return key;
+  }
+
   private setRevoked(g: IssuedGrant, now: Now): void {
     const updated = deepFreeze(inFieldOrder({ ...(cloneJson(g) as IssuedGrant), revokedAt: now.iso }));
     this.grants.set(g.id, updated);
@@ -2245,6 +2298,17 @@ export class GrantStore {
    * revoked and purged) is refused with reason `unknown`. The revocation
    * takes effect even if recording it fails; the recording error is then
    * rethrown.
+   *
+   * Revoking a capability or code grant leaves its request declined (core
+   * section 6, rule 4): a decline by the revoker is remembered for the
+   * grant's answer slot (instance, part, request, person) on the current
+   * basis, as an answered decline is, so `declined` returns it and the host
+   * neither asks nor issues again until someone entitled to answer allows
+   * the request. When the owner revokes a member's personal grant, the
+   * decline names the owner. The revocation's record carries `declined:
+   * true` and stands for the decline. Grants that die otherwise (replaced,
+   * withdrawn, expired, purged, or below a revoked authority) leave no
+   * decline.
    */
   revoke(grantId: string, by: Principal | PrincipalRef, options: AuditOptions = {}): string[] {
     let revokerCopy: Principal | undefined;
@@ -2277,17 +2341,21 @@ export class GrantStore {
     }
     const affected = [g.id, ...this.descendantIds(g.id)];
     if (g.revokedAt !== undefined) return affected;
+    const declinedKey = this.leaveDeclined(g, revokerCopy, now);
     this.setRevoked(g, now);
     if (inst !== undefined) this.spendAct(inst, member);
     try {
-      this.record({
+      const record = this.record({
         app: g.app === undefined ? null : { ...g.app },
         kind: 'grant.revoke',
         principal: auditOf(revokerCopy) as AuditPrincipal,
         ...(cause === undefined ? {} : { cause }),
-        data: { ...(g.request === undefined ? {} : { request: g.request, part: g.part ?? [] }), ...(g.person === undefined ? {} : { person: g.person }), grant: g.id, descendants: affected.slice(1) },
+        data: { ...(g.request === undefined ? {} : { request: g.request, part: g.part ?? [] }), ...(g.person === undefined ? {} : { person: g.person }), grant: g.id, descendants: affected.slice(1), ...(declinedKey === undefined ? {} : { declined: true }) },
         outcome: 'ok',
       });
+      // The revocation's record stands for the decline it leaves, as an answered decline's own record does.
+      const left = declinedKey === undefined ? undefined : this.declines.get(declinedKey);
+      if (left !== undefined && record !== undefined) this.declines.set(declinedKey as string, deepFreeze({ ...(cloneJson(left) as StoredDecline), record }));
     } finally {
       this.purge(affected, now.ms);
     }

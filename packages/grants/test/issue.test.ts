@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { GrantError } from '../src/index.ts';
-import { APP, BASIS, CONTRACT, DIGEST, HTTP, OTHER_APP, READ_SAVINGS, SCORING, START, agent, alice, bob, codeCtx, ctx, harness, installed, op, person, plus } from './helpers.ts';
+import { GrantError, outline } from '../src/index.ts';
+import { APP, BASIS, CONTRACT, DIGEST, HTTP, OTHER_APP, READ_SAVINGS, SCORING, START, agent, alice, bob, codeCtx, ctx, declared, harness, installed, op, person, plus } from './helpers.ts';
 
 function throwsReason(fn: () => unknown, reason: string, code = 'grant.denied'): void {
   assert.throws(fn, (e: unknown) => e instanceof GrantError && e.reason === reason && e.code === code, `expected ${reason}`);
@@ -316,5 +316,72 @@ describe('authorization basics', () => {
     const r = h.store.authorizeOperation(op('balances.read'));
     assert.equal(r.allowed, false);
     assert.equal(!r.allowed && r.code, 'grant.denied');
+  });
+});
+
+describe('issue: a request given by use', () => {
+  it('is issued like any other grant, and its record says that nobody was asked', () => {
+    const h = installed();
+    const plain = h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other' }));
+    const g = h.store.issue(READ_SAVINGS, {}, ctx({ byUse: true }));
+    const strip = (x: object) => {
+      const { id: _id, request: _request, ...rest } = x as { id: string; request: string };
+      return rest;
+    };
+    assert.deepEqual(strip(g), strip(plain), 'nothing about the grant differs');
+    const [issued] = h.log.query({ kind: 'grant.issue' }).filter((r) => (r.data as { grant?: { id: string } }).grant?.id === g.id);
+    assert.equal((issued?.data as { byUse?: unknown }).byUse, true);
+    assert.deepEqual(issued?.principal, { id: 'alice', kind: 'person' }, 'the issuer is still the one entitled to answer');
+    const other = h.log.query({ kind: 'grant.issue' }).find((r) => (r.data as { grant?: { id: string } }).grant?.id === plain.id);
+    assert.equal('byUse' in (other?.data as object), false);
+  });
+
+  it('keeps byUse in the outline of its record', () => {
+    const h = installed();
+    const g = h.store.issue(READ_SAVINGS, {}, ctx({ byUse: true }));
+    const record = h.log.query({ kind: 'grant.issue' }).find((r) => (r.data as { grant?: { id: string } }).grant?.id === g.id);
+    const view = outline(record as never) as { data: Record<string, unknown> };
+    assert.equal(view.data['byUse'], true);
+    assert.equal('grant' in view.data, false);
+  });
+
+  it('applies every check on who may answer unchanged', () => {
+    const h = installed();
+    h.store.grantAccess(APP, bob, { actions: '*', resources: '*' }, alice);
+    // An instance request is still the owner's; a personal one still the person's own.
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ issuer: bob, byUse: true })), 'forbidden');
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ request: 'mine', issuer: person('stranger'), byUse: true })), 'forbidden');
+    const mine = h.store.issue(READ_SAVINGS, {}, ctx({ request: 'mine', issuer: bob, byUse: true }));
+    assert.deepEqual(mine.person, { id: 'bob', kind: 'person' });
+    assert.deepEqual(mine.issuer, { id: 'bob', kind: 'person' });
+  });
+
+  it('is refused for a code request, which always needs an answer, and for any value but true', () => {
+    const h = installed();
+    throwsReason(() => h.store.issue(SCORING, {}, codeCtx({ byUse: true })), 'invalid');
+    for (const bad of [false, 'yes', 1, null]) throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ byUse: bad } as never)), 'invalid');
+    assert.equal(h.store.list({ kind: 'code' }).length, 0);
+    assert.equal(h.store.list({ kind: 'capability' }).length, 0);
+  });
+
+  it('is not given to decline', () => {
+    const h = installed();
+    throwsReason(() => h.store.decline(READ_SAVINGS, { ...ctx(), answered: true, byUse: true } as never), 'invalid');
+    assert.equal(h.store.declined({ app: APP, request: 'readSavings', principal: alice }), null);
+  });
+
+  it('is refused while a decline of the request stands, and allowed once someone entitled allows it', () => {
+    const h = installed();
+    h.store.decline(READ_SAVINGS, { ...ctx(), answered: true });
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ byUse: true })), 'forbidden');
+    const revoked = h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other' }));
+    h.store.revoke(revoked.id, alice);
+    throwsReason(() => h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other', byUse: true })), 'forbidden');
+    // The owner allows it: the decline is forgotten, and the next issue by use is allowed.
+    h.store.issue(READ_SAVINGS, {}, ctx());
+    h.store.issue(READ_SAVINGS, {}, ctx({ byUse: true }));
+    // A changed request is asked again, so a decline of its earlier form does not stand.
+    h.store.declareRequests(APP, declared('b2'), { by: alice });
+    h.store.issue(READ_SAVINGS, {}, ctx({ request: 'other', byUse: true }));
   });
 });
