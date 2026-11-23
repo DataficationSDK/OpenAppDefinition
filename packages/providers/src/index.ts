@@ -29,7 +29,7 @@ export { PERSON_SAMPLES, scriptedProviders, treeBindings, validateSample } from 
 export type { SampleDocument, SampleProblem, Scripted, ScriptedCall, ScriptedContext, ScriptedHandler, ScriptedOptions, TreeBinding } from './scripted.ts';
 export { CORE_CONTRACTS, providersFor } from './choose.ts';
 export type { CoreContract, ProviderSet, ProvidersForOptions, ReferenceProviders } from './choose.ts';
-export { CORE_CATALOG, CORE_VERSION, ONCE_KEEP_MS, ProviderError } from './util.ts';
+export { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, ONCE_KEEP_MS, ProviderError } from './util.ts';
 export type { CallContext, IdSource, ProviderErrorCode } from './util.ts';
 export { OFFLINE_MESSAGE, UNBOUND_MESSAGE, controlProviders, reachesNetwork } from './control.ts';
 export type { ControlledAnswer, ProviderControl, ProviderControlOptions } from './control.ts';

@@ -38,7 +38,7 @@ import { schedulerProvider } from './scheduler.ts';
 import type { SchedulerOptions, SchedulerProvider } from './scheduler.ts';
 import { scriptedProviders, treeBindings } from './scripted.ts';
 import type { Scripted, ScriptedOptions } from './scripted.ts';
-import { CORE_CATALOG, CORE_VERSION, randomIds, readConnect } from './util.ts';
+import { CORE_CATALOG, CORE_VERSION, DEFAULT_PROVIDER_NAMES, MAX_PROVIDER_NAME, randomIds, readConnect } from './util.ts';
 import type { IdSource } from './util.ts';
 
 export interface ProvidersForOptions {
@@ -102,6 +102,20 @@ export interface ProviderSet {
 /** Names of the core contracts this package implements. */
 export const CORE_CONTRACTS = ['notify', 'scheduler', 'http', 'files', 'media', 'location', 'directory', 'records', 'share', 'clipboard'] as const;
 export type CoreContract = (typeof CORE_CONTRACTS)[number];
+
+/**
+ * The name of a provider that answers from sample data where the sample
+ * covers a capability and passes the rest to a reference provider: it says
+ * both, with the reference provider's name (a default one in lower case, as
+ * it is not the start of the name), or, when that does not fit, that another
+ * provider answers.
+ */
+function mixedName(reference: string | undefined): string {
+  if (reference === undefined) return DEFAULT_PROVIDER_NAMES.sample;
+  const known = (Object.values(DEFAULT_PROVIDER_NAMES) as string[]).includes(reference);
+  const both = `Sample data or ${known ? reference.charAt(0).toLowerCase() + reference.slice(1) : reference}`;
+  return [...both].length <= MAX_PROVIDER_NAME ? both : 'Sample data or another provider of this host';
+}
 
 export function providersFor(linked: Linked, options: ProvidersForOptions = {}): ProviderSet {
   const clock = options.clock ?? new SystemClock();
@@ -176,6 +190,8 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
     const sp = scriptedProvider;
     providers.push({
       id: `org.openappdefinition.providers.sample.${name}`,
+      // Every capability of the contract answered from the sample: the sample's name; some by the reference provider: both.
+      name: covered.length === group.length ? (sp.name ?? DEFAULT_PROVIDER_NAMES.sample) : mixedName(ref.name),
       contract: b.contractId,
       version: CORE_VERSION,
       pricing: { model: 'free' },

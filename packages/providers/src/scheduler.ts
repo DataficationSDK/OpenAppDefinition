@@ -52,10 +52,14 @@ import {
   plainJson,
   readString,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 
 export interface SchedulerOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Wake-ups timed by this host". */
+  name?: string;
   clock?: Clock;
   /** Most pending wakes per app instance, whatever definition of it scheduled them. Default 100, the least the contract allows. */
   maxPending?: number;
@@ -451,6 +455,7 @@ export function schedulerProvider(options: SchedulerOptions = {}): SchedulerProv
 
   const provider: SchedulerProvider = {
     id: options.id ?? 'org.openappdefinition.providers.scheduler',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.scheduler),
     contract: `${CORE_CATALOG}:scheduler`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

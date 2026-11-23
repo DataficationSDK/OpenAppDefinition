@@ -42,6 +42,8 @@ import {
   readSignal,
   readString,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 import type { IdSource } from './util.ts';
 
@@ -537,6 +539,8 @@ export class FileStore {
 
 export interface FilesOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Files kept by this host". */
+  name?: string;
   /** The store files live in. Default: a store of the provider's own. */
   store?: FileStore;
   clock?: Clock;
@@ -623,6 +627,7 @@ export function filesProvider(options: FilesOptions = {}): FilesProvider {
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.files',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.files),
     contract: `${CORE_CATALOG}:files`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

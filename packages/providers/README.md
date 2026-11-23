@@ -29,7 +29,7 @@ const host = new Host({ registry, providers: set.providers, approver, clock, isH
 
 | Export | What it is |
 | --- | --- |
-| `notifyProvider`, `schedulerProvider`, `httpProvider`, `filesProvider`, `mediaProvider`, `locationProvider`, `directoryProvider`, `recordsProvider`, `shareProvider`, `clipboardProvider` | One factory per core contract. Each returns a `CapabilityProvider` with `contract: "org.openappdefinition.core:<name>"`, `version: "0.2.0"` and a default id `org.openappdefinition.providers.<name>`. |
+| `notifyProvider`, `schedulerProvider`, `httpProvider`, `filesProvider`, `mediaProvider`, `locationProvider`, `directoryProvider`, `recordsProvider`, `shareProvider`, `clipboardProvider` | One factory per core contract. Each returns a `CapabilityProvider` with `contract: "org.openappdefinition.core:<name>"`, `version: "0.2.0"`, a default id `org.openappdefinition.providers.<name>` and a name (see "Names"). |
 | `InteractionHost`, `Interaction`, `InteractionRequest`, `InteractionResult`, `INTERACTION_KINDS` | The interface a host supplies so that a person completes an interactive operation in the host's own interface (below). |
 | `scriptedInteractions(options)` | A stand-in for the person, for tests and demos, that answers as told and records what it was asked. |
 | `placeholderPhoto()`, `placeholderRecording()` | A one-pixel PNG and a silent WAV, for a scripted person's answers. |
@@ -41,8 +41,29 @@ const host = new Host({ registry, providers: set.providers, approver, clock, isH
 | `controlProviders(linked, providers, options)` | The same providers, steerable while the app runs: capabilities left unbound, offline, events delivered by hand, answers replaced. `reachesNetwork` says which operations need a network. |
 | `treeBindings(linked)` | The capabilities of a definition and its parts that a host connects a provider for. |
 | `ProviderError`, `CallContext` | The error every provider throws, with `code` `capability.failed` or `capability.unavailable`; what a provider is told about each call. |
+| `DEFAULT_PROVIDER_NAMES`, `MAX_PROVIDER_NAME` | The name each provider gives itself when the host gives none, and the longest name (80 characters). |
 | `ONCE_KEEP_MS`, `compareCodePoints`, `compareValues`, `passes` | How long `once` records are kept; the record sort order and filter, for hosts and tests. |
 | `/node`: `readSample`, `readSampleBeside`, `loadRecords`, `saveRecords`, `loadWakes`, `saveWakes` | Reading sample documents, and keeping a record store and a scheduler's wakes in files. |
+
+## Names
+
+Every provider has a `name`, the host's own label for it in plain text, which the runtime carries into a permission request and the permission sheet shows the person who decides, in place of the provider's id. Every factory takes an optional `name` (trimmed; 1 to 80 characters with no control characters, or the factory throws a `TypeError`); without one, the provider names itself by what serves the capability on this host, and claims no more than it does:
+
+| Provider | Default name |
+| --- | --- |
+| notify | Notifications sent by this host |
+| scheduler | Wake-ups timed by this host |
+| http | Requests to the web |
+| files | Files kept by this host |
+| media | Photos and recordings taken through this host |
+| location | This device's location |
+| directory | People listed in this host's directory |
+| records | Records kept by this host |
+| share | Sharing through this host |
+| clipboard | A clipboard kept by this host |
+| scripted (`scriptedProviders`, `name` in its options) | Sample data, not a real service |
+
+Providers that answer from sample data say so, because a person deciding about a permission must know that the service behind it is not the real one. In `providersFor`, a core contract whose capabilities the sample covers only in part is served by one provider that says both, `Sample data or <the reference provider's name>` (a default name in lower case; `Sample data or another provider of this host` when that would pass 80 characters); one whose capabilities the sample covers entirely takes the scripted providers' name. `controlProviders` keeps the names of the providers it wraps.
 
 ## What every provider is told
 
@@ -52,7 +73,7 @@ The runtime connects a provider once per instance (`connect(config, { app, alias
 - `person`: the person on whose behalf the call is made (`{ id, name }`), or `null` when the work acts for no person;
 - `signal`: aborted when the call times out or the instance is disposed;
 - `once`: the key of a call step's `once`, when it has one;
-- `about`: whom the work of the call belongs to, always given: `{ person: { id, name }, from }` for a person, `{ standIn: { id, kind, name }, from }` for a principal acting for no person, where `from` is the part path of the definition whose steps made the call (`[]` for the app itself, `['budget']` for a part). A provider reads `from` and nothing else in it; the whole of it is handed back unchanged as the `EventContext` of an event that follows from the call (a scheduler `wake`).
+- `about`: whom the work of the call belongs to, always given: `{ person: { id, name }, from }` for a person, `{ standIn: { id, kind, name }, from }` for a principal acting for no person, where `from` is the part path of the definition whose steps made the call (`[]` for the app itself, `['budget']` for a part), and `cascade`, where the call stands in its cascade. A provider reads at most `from` and nothing else in it, and hands the whole of it back, a copy unchanged, as the `EventContext` of every event it delivers because of the call, so that the event is a level of the call's cascade. Of the providers here, two deliver events because of a call, and both hand `about` back: the scheduler's `wake` (the `about` of the `wakeAt` call that scheduled it) and the record store's `changed` (the `about` of the `create`, `update` or `delete` call that made the change, to every listener of the collection on every connection). A change or event no call made (a record store restore, a write the host makes on a `RecordStore` directly, an event a host pushes through `controlProviders` `deliver` or a scripted `emit`) carries only the `about` the host gives it, if any.
 
 Every provider takes the person from `CallContext.person` and nowhere else: never from the connection, never from a "current user" of the host. An event a provider delivers names the person it belongs to in `EventContext.person` when the contract says it belongs to one.
 
@@ -167,7 +188,7 @@ When a limit on what is kept is reached, a call that would pass it fails with a 
 
 ### notify
 
-`notifyProvider({ deliver?, canNotify?, outbox?, outboxSize?, outboxBytes?, instanceBytes?, maxRecipients?, maxInstances?, clock?, newId? })`
+`notifyProvider({ name?, deliver?, canNotify?, outbox?, outboxSize?, outboxBytes?, instanceBytes?, maxRecipients?, maxInstances?, clock?, newId? })`
 
 - `send` notifies the person the call is made for; `sendTo` notifies the principal id in `to`, sent on that person's behalf. An agent or the app is never the current user: work that acts for no person fails.
 - **Whom `sendTo` may reach** is `canNotify(to, from, app)`, where `from` is the person sending. By default only `from` themselves, so an app cannot invent recipients; `providersFor` given a directory allows the directory's people.
@@ -176,7 +197,7 @@ When a limit on what is kept is reached, a call that would pass it fails with a 
 
 ### scheduler
 
-`schedulerProvider({ clock?, maxPending?, maxPendingBytes?, maxAheadMs?, adjust? })`
+`schedulerProvider({ name?, clock?, maxPending?, maxPendingBytes?, maxAheadMs?, adjust? })`
 
 - Wakes are kept by the instance, per bound capability (part path and alias), per definition that scheduled them (`about.from`) and per key, and timed on the injected clock. Each is delivered once, as `wake`, to the connection of the instance that listens.
 - **A wake belongs to whom the work that scheduled it belongs.** The wake keeps the `wakeAt` call's `CallContext.about` whole and its event hands it back unchanged as the `EventContext`, so its rules act for that person, or for the stand-in of work that acts for no person. The call that last replaced a key decides whom the wake belongs to.
@@ -192,7 +213,7 @@ When a limit on what is kept is reached, a call that would pass it fails with a 
 
 ### http
 
-`httpProvider({ fetch?, secrets?, allowPrivate?, allowHttp?, maxResponseBytes?, maxRequestBytes?, timeoutMs?, clock? })`
+`httpProvider({ name?, fetch?, secrets?, allowPrivate?, allowHttp?, maxResponseBytes?, maxRequestBytes?, timeoutMs?, clock? })`
 
 Every request goes to the one origin named by `config.origin`, and nowhere else.
 
@@ -206,7 +227,7 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 
 ### files
 
-`filesProvider({ store?, interactions?, appName?, guardFormulas?, clock? })` and `new FileStore({ clock?, maxFileBytes?, maxFiles?, maxBytes?, maxFilesPerInstance?, maxBytesPerInstance?, maxFilesPerPerson?, maxBytesPerPerson?, uriPrefix?, insecureIdsForTests? })`
+`filesProvider({ name?, store?, interactions?, appName?, guardFormulas?, clock? })` and `new FileStore({ clock?, maxFileBytes?, maxFiles?, maxBytes?, maxFilesPerInstance?, maxBytesPerInstance?, maxFilesPerPerson?, maxBytesPerPerson?, uriPrefix?, insecureIdsForTests? })`
 
 - Each file gets an `id` and a separate `uri` (`oad-file:<random>`), each 128 random bits in base64url from the platform's `crypto`, so neither can be guessed. The store never takes them from a host's id source; `insecureIdsForTests` gives predictable ids for tests only, and `providersFor` never passes it.
 - **An instance can read only files issued to it**: picked by one of its people, saved by it, captured for it, or handed over through the host with `store.add(content, app, from?)` or `store.give(id, app, from?)`. Any other reference, copied or guessed, reads as no file (`that file is not available to this app`), so an app cannot even learn that another app's file exists. A reference is presented whole: one with an `id` and no `uri`, or with a `uri` that is not the one issued with its `id`, is refused too. Within the instance, the reference is good for every person of it.
@@ -219,13 +240,13 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 
 ### media
 
-`mediaProvider({ store?, interactions?, appName? })`
+`mediaProvider({ name?, store?, interactions?, appName? })`
 
 `capturePhoto` and `captureAudio` are asked of the person through `interactions` (`capturePhoto` with `facing`, `captureAudio` with `maxDurationMs` from `maxDuration`). The result must be an image or audio file and goes into the file store as handed over by that person, so pass the same store as the files provider's for the app to read it. A person who cancels yields `null`.
 
 ### location
 
-`locationProvider({ source?, maxRemembered?, maxRememberedBytes?, clock? })`
+`locationProvider({ name?, source?, maxRemembered?, maxRememberedBytes?, clock? })`
 
 - The position is that of the device of the person the call is made for: `source({ precision, person, app, alias, principal, signal })` is told who. Without a source, `current` fails with `capability.unavailable`: nothing answers for the person's device.
 - `precision: "approximate"` (the default) snaps the position to the centre of a fixed 0.02 degree grid cell (about 2.2 km north to south) and reports an accuracy of at least 2000 m. The precise value never leaves the provider, and because the grid is fixed, repeated requests from one place give the same answer, so averaging cannot recover the position.
@@ -233,7 +254,7 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 
 ### directory
 
-`directoryProvider({ people })`, where each person is `{ id, name, roles?, manager? }`.
+`directoryProvider({ people, name? })`, where each person is `{ id, name, roles?, manager? }`.
 
 - The directory is the organization's, so every instance connected to one provider sees the same people.
 - **Who `me` is**: the person the call is made for. Agents and the app are never `me`. A call made for no person, or for a person who is not listed, fails from `me` and from `manager` without `of`.
@@ -242,7 +263,7 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 
 ### records
 
-`recordsProvider({ store?, allowCollection?, hostCollection?, clock? })` and `new RecordStore({ newId?, seed?, maxRecords?, maxRecordBytes?, maxCollections?, maxCollectionBytes?, maxInstanceBytes?, maxWork?, maxPageBytes? })`
+`recordsProvider({ name?, store?, allowCollection?, hostCollection?, clock? })` and `new RecordStore({ newId?, seed?, maxRecords?, maxRecordBytes?, maxCollections?, maxCollectionBytes?, maxInstanceBytes?, maxWork?, maxPageBytes? })`
 
 - **The instance's data.** A collection named by `config.collection` belongs to the instance and is read and changed by every person of it; nothing is kept per person. Two instances that name the same collection have two collections, since instances share nothing. A collection the host declares its own with `hostCollection(name, app)` is shared by every instance that names it. `allowCollection(name, app)` restricts which names an instance may use.
 - **Natural order** is creation order. Ids come from the id source; `create` refuses a given `id`, `update` refuses changing it.
@@ -251,14 +272,14 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 - **Work.** A record's list and object fields are prepared for comparison once, when it is written. Each query counts its work as it goes and fails with `capability.failed` once it passes `maxWork`; `store.lastWork` says what the last one did, and `store.bytesOf(app)` what an instance's collections take.
 - **Paging.** `list` declares `paging`. `limit` is 1 to 500 (default 50). `next` is an opaque keyset cursor holding the sort values and natural position of the page's last record, bound to the instance, collection, filter and sort that produced it, and `null` on the last page; a cursor used with another listing is refused. A record that exists throughout the paging and keeps its sort values is listed exactly once; a record created, deleted or re-sorted meanwhile may or may not appear. `total` is the number of matching records at the time of each call. A page stops early, with a cursor, before its records pass `maxPageBytes`.
 - **`count`** returns `{ count }`. **`aggregate`** groups the matching records by `groupBy` (none: one group) and computes `measures` (`count`; `sum` and `avg` of number values; `min` and `max` in the sort order over values that are not `null`; with no such values `sum` is 0 and the others `null`), returning groups in ascending order of their keys and `truncated` when more than `limit` (1 to 1000, default 100) existed.
-- **Events.** `changed` reaches every subscriber of the collection after the write has succeeded and the writer has its result (delivered in a microtask), with `record` for `created` and `updated`, and names no person. Seeding and restoring raise no events.
+- **Events.** `changed` reaches every subscriber of the collection after the write has succeeded and the writer has its result (delivered in a microtask), with `record` for `created` and `updated`, and with the `about` of the write call, whole and unchanged (a copy for each listener), also for the listeners of other connections and, for a collection the host declares its own, of other instances. Records are not personal: the runtime does not take the person in that `about` to mean the change is that person's. A write the host makes on the `RecordStore` directly (`create`, `update` and `delete` take an optional `about`) comes with the `about` it gives, or none. Seeding and restoring raise no events.
 - **Persistence.** `snapshot()` returns the whole store as plain JSON (version 2: each collection with its owner instance, or `null` for the host's own, and its records in natural order); `restore()` checks a snapshot in full and leaves the store unchanged when it is not valid. `seed(collection, records, owner?)` and the `seed` option (the host's own collections) add initial records, keeping given ids.
 
 ### share and clipboard
 
-`shareProvider({ store?, interactions?, appName?, clock? })`: `send` needs at least one of `text`, `url` or `files`. A `url` must be an `http` or `https` address without credentials. Files must be in the store and issued to this instance; without a store, sharing files is refused. The person chooses where to share through `interactions`; the result says whether they completed it.
+`shareProvider({ name?, store?, interactions?, appName?, clock? })`: `send` needs at least one of `text`, `url` or `files`. A `url` must be an `http` or `https` address without credentials. Files must be in the store and issued to this instance; without a store, sharing files is refused. The person chooses where to share through `interactions`; the result says whether they completed it.
 
-`clipboardProvider({ clipboard?, maxText?, maxPeople?, maxTotalText? })`: the clipboard is the person's. The host's `clipboard` is a `{ read(ctx), write(text, ctx) }` told whose clipboard it is (`ctx.person`); by default each person has one in-memory clipboard, which every instance connected to the provider reads and writes for that person, as their device's clipboard is. `text(personId)` reads one for the host. Reading needs the `clipboard.read` grant, which the contract marks high sensitivity.
+`clipboardProvider({ name?, clipboard?, maxText?, maxPeople?, maxTotalText? })`: the clipboard is the person's. The host's `clipboard` is a `{ read(ctx), write(text, ctx) }` told whose clipboard it is (`ctx.person`); by default each person has one in-memory clipboard, which every instance connected to the provider reads and writes for that person, as their device's clipboard is. `text(personId)` reads one for the host. Reading needs the `clipboard.read` grant, which the contract marks high sensitivity.
 
 ## Scripted providers
 
@@ -272,7 +293,7 @@ A sample document maps a capability alias to outputs by operation, as in `exampl
 }
 ```
 
-`scriptedProviders(linked, sample, { handlers?, maxCalls?, maxCallBytes?, idPrefix?, store?, files?, interactions? })` returns one provider per capability contract (and catalog version) that the definition and its included parts use, and a handle:
+`scriptedProviders(linked, sample, { handlers?, maxCalls?, maxCallBytes?, idPrefix?, name?, store?, files?, interactions? })` returns one provider per capability contract (and catalog version) that the definition and its included parts use, and a handle:
 
 - Each call answers with a fresh deep copy of its sample output: the person's own (under `$person.<id>`) when there is one, and otherwise the one for everyone. An operation with no sample fails with `no sample output for <alias>.<operation>`; an operation the contract lacks fails too. Calls are refused once aborted, and a handler that ignores its signal stops being waited for.
 - **Interactive operations** are put to the person first through `interactions`, with the core interaction for the core contracts and `{ kind: "operation", contract, operation, input }` for others. The sample (or handler) answers only when the person completes it; a cancel gives the contract's answer for a cancel (`[]`, `null` or `false`, and a failure for another catalog's operation); with no interaction host the call fails with `capability.unavailable`.
@@ -312,7 +333,7 @@ Options (`ProvidersForOptions`):
 | `clock`, `newId` | The clock of every provider and store it creates, and the id source of notifications and records. File references never use `newId`. |
 | `sample` | The sample document. |
 | `interactions` | The host's `InteractionHost`, used by the files, media and share providers and by the scripted providers. Without it, interactive operations fail with `capability.unavailable`. |
-| `scripted` | `handlers`, `maxCalls`, `idPrefix` and `files` of the scripted providers. |
+| `scripted` | `handlers`, `maxCalls`, `idPrefix`, `name` and `files` of the scripted providers. |
 | `files`, `records` | The `FileStore` and `RecordStore` to use (default: new ones). |
 | `notify`, `scheduler`, `http`, `fileOptions`, `media`, `location`, `directory`, `recordOptions`, `share`, `clipboard` | Each reference provider's own options and host callbacks. The person-facing ones are told the root definition's `meta.name` as the app's name unless `appName` is given. With `directory.people` and no `notify.canNotify`, `sendTo` may reach the directory's people. |
 

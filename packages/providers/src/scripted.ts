@@ -40,7 +40,7 @@ import type { FileContent, FileKind, FileRef } from './files.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from './filerefs.ts';
 import { askPerson } from './interactions.ts';
 import type { Interaction, InteractionHost } from './interactions.ts';
-import { guarded, BoundedLog, CORE_CATALOG, Connection, ProviderError, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
+import { guarded, BoundedLog, CORE_CATALOG, Connection, DEFAULT_PROVIDER_NAMES, ProviderError, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, providerName, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
 
 /**
  * `{ "<alias>": { "<operation>": <output> } }`, with answers for one person
@@ -131,6 +131,13 @@ export interface ScriptedOptions {
   maxCallBytes?: number;
   /** Prefix of provider ids. Default `org.openappdefinition.providers.scripted`. */
   idPrefix?: string;
+  /**
+   * The name a person is shown for these providers when asked for a
+   * permission: plain text, at most 80 characters. Default "Sample data, not
+   * a real service", so that a person deciding knows that what answers is
+   * not the service the capability stands for.
+   */
+  name?: string;
   /** The store issued file references go into. Default: a store of the scripted providers' own. */
   store?: FileStore;
   /** Content for file references in samples, keyed by the sample reference's `uri` (or `id`). */
@@ -235,6 +242,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   const handlers = new Map<string, ScriptedHandler>(Object.entries(options.handlers ?? {}));
   const record = new BoundedLog<ScriptedCall>(limitOption(options.maxCalls, 'maxCalls', 1000), limitOption(options.maxCallBytes, 'maxCallBytes', 8 * 1024 * 1024));
   const prefix = options.idPrefix ?? 'org.openappdefinition.providers.scripted';
+  const name = providerName(options.name, DEFAULT_PROVIDER_NAMES.sample);
   const store = options.store ?? new FileStore();
   const fileContent = new Map<string, { bytes: Uint8Array | string; mediaType: string }>(Object.entries(options.files ?? {}));
   const bindings = treeBindings(linked);
@@ -279,6 +287,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   const makeProvider = (contractId: string, version: string, contract: CapabilityContract, catalog: Catalog): CapabilityProvider => ({
     // A second catalog version of the same contract gets the version in its id, so ids stay unique.
     id: [...groups.values()].some((g) => g.contractId === contractId) ? `${prefix}.${slug(contractId)}.${slug(version)}` : `${prefix}.${slug(contractId)}`,
+    name,
     contract: contractId,
     version,
     pricing: { model: 'free' },

@@ -28,6 +28,8 @@ import {
   readSignal,
   readString,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 
 /** One person in the directory. */
@@ -41,6 +43,8 @@ export interface Person {
 
 export interface DirectoryOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "People listed in this host's directory". */
+  name?: string;
   people?: Person[];
 }
 
@@ -93,6 +97,7 @@ export function directoryProvider(options: DirectoryOptions = {}): DirectoryProv
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.directory',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.directory),
     contract: `${CORE_CATALOG}:directory`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

@@ -13,6 +13,45 @@ export const CORE_CATALOG = 'org.openappdefinition.core';
 /** The core catalog version the reference providers implement. */
 export const CORE_VERSION = '0.2.0';
 
+/**
+ * The name each provider of this package gives itself when the host gives
+ * it none: what serves the capability, as a person would say it, shown to
+ * the person who answers a permission request. Providers that answer from
+ * sample data say so.
+ */
+export const DEFAULT_PROVIDER_NAMES = {
+  notify: 'Notifications sent by this host',
+  scheduler: 'Wake-ups timed by this host',
+  http: 'Requests to the web',
+  files: 'Files kept by this host',
+  media: 'Photos and recordings taken through this host',
+  location: "This device's location",
+  directory: "People listed in this host's directory",
+  records: 'Records kept by this host',
+  share: 'Sharing through this host',
+  clipboard: 'A clipboard kept by this host',
+  sample: 'Sample data, not a real service',
+} as const;
+
+/** Most characters of a provider's name. */
+export const MAX_PROVIDER_NAME = 80;
+
+/**
+ * A provider's name: the host's own when given, trimmed, which must be
+ * plain text of 1 to `MAX_PROVIDER_NAME` characters with no control
+ * characters, or the default.
+ */
+export function providerName(given: unknown, fallback: string): string {
+  if (given === undefined) return fallback;
+  if (typeof given !== 'string') throw new TypeError('name must be text');
+  const name = given.trim();
+  const length = [...name].length;
+  if (length === 0 || length > MAX_PROVIDER_NAME || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+    throw new TypeError(`name must be 1 to ${MAX_PROVIDER_NAME} characters of plain text`);
+  }
+  return name;
+}
+
 /** A source of fresh, unique identifiers. */
 export type IdSource = () => string;
 

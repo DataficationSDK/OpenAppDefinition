@@ -53,6 +53,8 @@ import {
   readSignal,
   throwIfAborted,
   untilAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 
 /** A credential: an `Authorization` header value, or a named header and its value. */
@@ -67,6 +69,8 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface HttpOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Requests to the web". */
+  name?: string;
   /** The `fetch` to send requests with. Default: the platform's. */
   fetch?: FetchLike;
   /**
@@ -509,6 +513,7 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.http',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.http),
     contract: `${CORE_CATALOG}:http`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

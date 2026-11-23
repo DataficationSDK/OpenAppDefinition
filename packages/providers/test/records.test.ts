@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { RecordStore, recordsProvider } from '../src/index.ts';
 import type { RecordChange, RecordPage } from '../src/index.ts';
 import { ManualClock } from '@openappdefinition/runtime';
-import { aborted, agentFor, alice, appA, appB, bob, carol, connect, counter, ctx, refuses, ticks } from './helpers.ts';
+import { aboutOf, aborted, agentFor, alice, appA, appB, bob, carol, connect, counter, ctx, refuses, ticks, withAbout } from './helpers.ts';
 
 const tickets = [
   { id: 'T-1', subject: 'Login fails', priority: 'high', status: 'open', age: 5, tags: ['auth'] },
@@ -236,7 +236,7 @@ test('records: get, create, update and delete', async () => {
   await refuses(limited.call('update', { id: 'id-1', fields: { a: 'x'.repeat(60) } }, ctx()), /larger than 50/);
 });
 
-test('records: changed reaches every subscriber of the collection after the write, and names nobody', async () => {
+test('records: changed reaches every subscriber of the collection after the write, with the write call\'s about', async () => {
   const store = new RecordStore({ newId: counter('rec') });
   const p = recordsProvider({ store });
   const writer = await connect(p, { collection: 'c' }, appA, 'tasks');
@@ -262,7 +262,7 @@ test('records: changed reaches every subscriber of the collection after the writ
   await writer.call('delete', { id: made.id }, ctx());
   await ticks(1);
   assert.deepEqual(heard, ['writer created', 'reader created', 'writer updated', 'reader updated', 'writer deleted', 'reader deleted']);
-  assert.deepEqual(abouts, [undefined, undefined, undefined], 'records are not personal, so a change names no person');
+  assert.deepEqual(abouts, [aboutOf(alice), aboutOf(alice), aboutOf(alice)], 'each change comes with the about of the write that made it');
   assert.deepEqual(seen, [
     { id: 'rec-1', change: 'created', record: { id: 'rec-1', a: 1 } },
     { id: 'rec-1', change: 'updated', record: { id: 'rec-1', a: 2 } },
@@ -274,6 +274,32 @@ test('records: changed reaches every subscriber of the collection after the writ
   await ticks(1);
   assert.equal(heard.filter((h) => h.startsWith('reader')).length, 3);
   assert.equal(writer.subscribe!('other', () => {})(), undefined);
+});
+
+test('records: the listener of another connection, also in another instance, receives the writer\'s about whole and unchanged', async () => {
+  const store = new RecordStore({ newId: counter('rec') });
+  const p = recordsProvider({ store, hostCollection: (c) => c === 'shared' });
+  const writer = await connect(p, { collection: 'shared' }, appA, 'tasks');
+  const sameInstance = await connect(p, { collection: 'shared' }, appA, 'board');
+  const otherInstance = await connect(p, { collection: 'shared' }, appB);
+  const heard: [string, unknown][] = [];
+  for (const [who, conn] of [['writer', writer], ['same instance', sameInstance], ['other instance', otherInstance]] as const) {
+    conn.subscribe!('changed', (_c, about) => heard.push([who, about]));
+  }
+  const about = { person: { id: 'alice', name: 'Alice' }, from: ['ledger'], cascade: { level: 3, root: 'rec-root', at: '2026-03-02T09:00:00Z' }, extra: { kept: [1, 'two', null] } };
+  await writer.call('create', { fields: { a: 1 } }, withAbout(ctx(), about));
+  await ticks(1);
+  assert.deepEqual(heard, [['writer', about], ['same instance', about], ['other instance', about]]);
+  // Each listener has a copy of its own: one that changes what it got changes nothing for the others.
+  (heard[0]![1] as { from: string[] }).from.push('changed');
+  assert.deepEqual(heard[1]![1], about);
+  assert.notEqual(heard[1]![1], heard[2]![1]);
+  // A change no call made comes with no about, and so does one whose call gave none in a form that can be handed back.
+  heard.length = 0;
+  store.create('shared', { a: 2 });
+  await writer.call('create', { fields: { a: 3 } }, withAbout(ctx(), 'not an object'));
+  await ticks(1);
+  assert.deepEqual(heard.map(([, a]) => a), [undefined, undefined, undefined, undefined, undefined, undefined]);
 });
 
 test('records: snapshot and restore as plain JSON, seeding, and collection limits', async () => {

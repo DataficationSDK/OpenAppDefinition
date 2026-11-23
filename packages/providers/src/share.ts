@@ -37,10 +37,14 @@ import {
   readString,
   requirePerson,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 
 export interface ShareOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Sharing through this host". */
+  name?: string;
   /** The store shared files must come from. Without one, sharing files is refused. */
   store?: FileStore;
   /**
@@ -64,6 +68,7 @@ export function shareProvider(options: ShareOptions = {}): ShareProvider {
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.share',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.share),
     contract: `${CORE_CATALOG}:share`,
     version: CORE_VERSION,
     pricing: { model: 'free' },
@@ -142,6 +147,8 @@ export interface Clipboard {
 
 export interface ClipboardOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "A clipboard kept by this host". */
+  name?: string;
   /** The people's clipboards. Default: one in-memory clipboard per person for this provider. */
   clipboard?: Clipboard;
   /** Longest text copied. Default 1 MiB of UTF-16 code units. */
@@ -183,6 +190,7 @@ export function clipboardProvider(options: ClipboardOptions = {}): ClipboardProv
   };
   return {
     id: options.id ?? 'org.openappdefinition.providers.clipboard',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.clipboard),
     contract: `${CORE_CATALOG}:clipboard`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

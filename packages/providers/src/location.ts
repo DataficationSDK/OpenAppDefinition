@@ -35,6 +35,8 @@ import {
   requirePerson,
   unavailable,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 
 export interface GeoPoint {
@@ -55,6 +57,8 @@ export interface PositionRequest {
 
 export interface LocationOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "This device's location". */
+  name?: string;
   clock?: Clock;
   /**
    * Measures the position of the device of `request.person`. The provider
@@ -111,6 +115,7 @@ export function locationProvider(options: LocationOptions = {}): LocationProvide
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.location',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.location),
     contract: `${CORE_CATALOG}:location`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

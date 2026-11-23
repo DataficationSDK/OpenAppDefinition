@@ -28,10 +28,14 @@ import {
   readPrincipal,
   readSignal,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 
 export interface MediaOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Photos and recordings taken through this host". */
+  name?: string;
   /** Where captures are stored. Default: a store of the provider's own. */
   store?: FileStore;
   /**
@@ -91,6 +95,7 @@ export function mediaProvider(options: MediaOptions = {}): MediaProvider {
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.media',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.media),
     contract: `${CORE_CATALOG}:media`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

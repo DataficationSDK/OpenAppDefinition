@@ -9,7 +9,11 @@
  * same collection get two collections, unless the host says a collection is
  * the host's own with `hostCollection`, in which case every instance that
  * names it reads and changes the same records. Every subscriber of a
- * collection hears `changed` after a write has succeeded, whoever made it.
+ * collection hears `changed` after a write has succeeded, whoever made it,
+ * with the `about` of the write call (a copy, whole and unchanged), so that
+ * the change is a level of the cascade that made the write. A change no call
+ * made (a seed, a restore, a write the host makes on the store directly)
+ * comes with none.
  *
  * Paging uses keyset cursors: a cursor remembers the sort values and the
  * natural position of the last record on its page, and the next page starts
@@ -18,13 +22,14 @@
  * exactly once; a record created, deleted or re-sorted meanwhile may or may
  * not be listed, and `total` is counted afresh for each page.
  */
-import { SystemClock } from '@openappdefinition/runtime';
-import type { AppRef, CapabilityProvider, Clock, ProviderInstance } from '@openappdefinition/runtime';
+import { MAX_ABOUT_BYTES, SystemClock } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock, EventContext, ProviderInstance } from '@openappdefinition/runtime';
 import {
   guarded,
   CORE_CATALOG,
   CORE_VERSION,
   Connection,
+  DEFAULT_PROVIDER_NAMES,
   OnceLogs,
   canonical,
   clockMs,
@@ -37,6 +42,7 @@ import {
   limitOption,
   nextId,
   plainJson,
+  providerName,
   randomIds,
   readConnect,
   readEnum,
@@ -548,7 +554,7 @@ function decodeCursor(text: unknown, listing: string, keys: number): Cursor | un
 export class RecordStore {
   private readonly ids: IdSource;
   private readonly collections = new Map<string, Collection>();
-  private readonly listeners = new Map<string, Set<(change: RecordChange) => void>>();
+  private readonly listeners = new Map<string, Set<(change: RecordChange, about?: EventContext) => void>>();
   readonly maxRecords: number;
   readonly maxRecordBytes: number;
   readonly maxCollections: number;
@@ -632,7 +638,7 @@ export class RecordStore {
     return fail('the host could not issue an identifier');
   }
 
-  private emit(owner: CollectionOwner, collection: string, change: RecordChange): void {
+  private emit(owner: CollectionOwner, collection: string, change: RecordChange, about: EventContext | undefined): void {
     const set = this.listeners.get(ownerKey(owner, collection));
     if (set === undefined || set.size === 0) return;
     const targets = [...set];
@@ -641,7 +647,8 @@ export class RecordStore {
       for (const l of targets) {
         if (!set.has(l)) continue;
         try {
-          l(structuredClone(change));
+          if (about === undefined) l(structuredClone(change));
+          else l(structuredClone(change), structuredClone(about));
         } catch {
           // A failing listener does not stop delivery to the others.
         }
@@ -792,7 +799,12 @@ export class RecordStore {
     return e === undefined ? null : structuredClone(e.record);
   }
 
-  create(collection: string, fields: unknown, owner: CollectionOwner = null): RecordValue {
+  /**
+   * Writes raise `changed` for every subscriber of the collection, with
+   * `about` when given: the `about` of the call that made the write, which
+   * each subscriber receives a copy of.
+   */
+  create(collection: string, fields: unknown, owner: CollectionOwner = null, about?: EventContext): RecordValue {
     const v = plainJson(fields, 'fields');
     if (!isObject(v)) fail('fields must be an object');
     if (hasOwn(v, 'id')) fail('the id of a new record is assigned by the provider');
@@ -804,11 +816,11 @@ export class RecordStore {
     this.room(c, bytes);
     c.entries.set(record.id, { seq: c.next++, record, bytes, texts: textsOf(record) });
     this.account(c, bytes);
-    this.emit(owner, collection, { id: record.id, change: 'created', record: structuredClone(record) });
+    this.emit(owner, collection, { id: record.id, change: 'created', record: structuredClone(record) }, about);
     return structuredClone(record);
   }
 
-  update(collection: string, id: string, fields: unknown, owner: CollectionOwner = null): RecordValue {
+  update(collection: string, id: string, fields: unknown, owner: CollectionOwner = null, about?: EventContext): RecordValue {
     const v = plainJson(fields, 'fields');
     if (!isObject(v)) fail('fields must be an object');
     if (hasOwn(v, 'id') && v['id'] !== id) fail('the id of a record cannot be changed');
@@ -823,22 +835,22 @@ export class RecordStore {
     e.record = record;
     e.bytes = bytes;
     e.texts = textsOf(record);
-    this.emit(owner, collection, { id, change: 'updated', record: structuredClone(record) });
+    this.emit(owner, collection, { id, change: 'updated', record: structuredClone(record) }, about);
     return structuredClone(record);
   }
 
-  delete(collection: string, id: string, owner: CollectionOwner = null): boolean {
+  delete(collection: string, id: string, owner: CollectionOwner = null, about?: EventContext): boolean {
     const c = this.collection(owner, collection, false);
     const e = c?.entries.get(id);
     if (c === undefined || e === undefined) return false;
     c.entries.delete(id);
     this.account(c, -e.bytes);
-    this.emit(owner, collection, { id, change: 'deleted' });
+    this.emit(owner, collection, { id, change: 'deleted' }, about);
     return true;
   }
 
-  /** Hears every change to a collection of `owner`, after it has been made. */
-  subscribe(collection: string, listener: (change: RecordChange) => void, owner: CollectionOwner = null): () => void {
+  /** Hears every change to a collection of `owner`, after it has been made, with the `about` of the call that made it, if any. */
+  subscribe(collection: string, listener: (change: RecordChange, about?: EventContext) => void, owner: CollectionOwner = null): () => void {
     const key = ownerKey(owner, collection);
     let set = this.listeners.get(key);
     if (set === undefined) {
@@ -922,6 +934,8 @@ export class RecordStore {
 
 export interface RecordsOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Records kept by this host". */
+  name?: string;
   /** The store collections live in. Default: a store of the provider's own. */
   store?: RecordStore;
   newId?: IdSource;
@@ -940,6 +954,23 @@ export interface RecordsProvider extends CapabilityProvider {
   readonly store: RecordStore;
 }
 
+/**
+ * A copy of the call's `about`, to hand back with the changes the call
+ * makes: a plain JSON object of at most `MAX_ABOUT_BYTES` bytes, kept whole.
+ * Anything else is not handed back, and the change comes with no `about`.
+ */
+function aboutOfCall(ctx: unknown): EventContext | undefined {
+  const given = isObject(ctx) && hasOwn(ctx, 'about') ? ctx['about'] : undefined;
+  if (!isObject(given)) return undefined;
+  try {
+    const about = plainJson(given, 'about');
+    if (!isObject(about) || new TextEncoder().encode(JSON.stringify(about)).length > MAX_ABOUT_BYTES) return undefined;
+    return about as EventContext;
+  } catch {
+    return undefined;
+  }
+}
+
 function asks(fn: ((collection: string, app: AppRef) => boolean) | undefined, collection: string, app: AppRef): boolean | undefined {
   if (fn === undefined) return undefined;
   try {
@@ -955,6 +986,7 @@ export function recordsProvider(options: RecordsOptions = {}): RecordsProvider {
   const once = new OnceLogs(() => clockMs(clock));
   return {
     id: options.id ?? 'org.openappdefinition.providers.records',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.records),
     contract: `${CORE_CATALOG}:records`,
     version: CORE_VERSION,
     pricing: { model: 'free' },
@@ -990,18 +1022,18 @@ export function recordsProvider(options: RecordsOptions = {}): RecordsProvider {
             case 'create': {
               const v = readInput(input, 'create', ['fields']);
               if (!isObject(v['fields'])) fail('fields must be an object');
-              return once.run(app, callCtx, [part, alias, 'create'], v, async () => store.create(collection, v['fields'], owner));
+              return once.run(app, callCtx, [part, alias, 'create'], v, async () => store.create(collection, v['fields'], owner, aboutOfCall(callCtx)));
             }
             case 'update': {
               const v = readInput(input, 'update', ['id', 'fields']);
               const id = readString(v['id'], 'id', ID);
               if (!isObject(v['fields'])) fail('fields must be an object');
-              return once.run(app, callCtx, [part, alias, 'update'], v, async () => store.update(collection, id, v['fields'], owner));
+              return once.run(app, callCtx, [part, alias, 'update'], v, async () => store.update(collection, id, v['fields'], owner, aboutOfCall(callCtx)));
             }
             case 'delete': {
               const v = readInput(input, 'delete', ['id']);
               const id = readString(v['id'], 'id', ID);
-              return once.run(app, callCtx, [part, alias, 'delete'], v, async () => store.delete(collection, id, owner));
+              return once.run(app, callCtx, [part, alias, 'delete'], v, async () => store.delete(collection, id, owner, aboutOfCall(callCtx)));
             }
             default:
               return fail(`records has no operation ${JSON.stringify(String(operation).slice(0, 64))}`);
@@ -1009,11 +1041,13 @@ export function recordsProvider(options: RecordsOptions = {}): RecordsProvider {
         },
         subscribe(event, listener) {
           if (event !== 'changed' || typeof listener !== 'function' || conn.disposed) return () => {};
-          // Records are the instance's, not a person's: a change names nobody.
+          // A change comes with the `about` of the write that made it, also to the listeners of other connections.
           const off = store.subscribe(
             collection,
-            (change) => {
-              if (!conn.disposed) listener(change);
+            (change, about) => {
+              if (conn.disposed) return;
+              if (about === undefined) listener(change);
+              else listener(change, about);
             },
             owner,
           );

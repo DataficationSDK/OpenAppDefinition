@@ -35,6 +35,8 @@ import {
   readString,
   requirePerson,
   throwIfAborted,
+  DEFAULT_PROVIDER_NAMES,
+  providerName,
 } from './util.ts';
 import type { IdSource } from './util.ts';
 import type { Clock } from '@openappdefinition/runtime';
@@ -75,6 +77,8 @@ export interface DeliveryContext {
 
 export interface NotifyOptions {
   id?: string;
+  /** The name a person is shown for this provider when asked for a permission: plain text, at most 80 characters. Default: "Notifications sent by this host". */
+  name?: string;
   clock?: Clock;
   newId?: IdSource;
   /**
@@ -202,6 +206,7 @@ export function notifyProvider(options: NotifyOptions = {}): NotifyProvider {
 
   const provider: NotifyProvider = {
     id: options.id ?? 'org.openappdefinition.providers.notify',
+    name: providerName(options.name, DEFAULT_PROVIDER_NAMES.notify),
     contract: `${CORE_CATALOG}:notify`,
     version: CORE_VERSION,
     pricing: { model: 'free' },

@@ -207,6 +207,7 @@ export function controlProviders(linked: Linked, providers: readonly CapabilityP
   const wrapped = providers.map(
     (p): CapabilityProvider => ({
       id: p.id,
+      ...(p.name === undefined ? {} : { name: p.name }),
       contract: p.contract,
       version: p.version,
       ...(p.pricing === undefined ? {} : { pricing: p.pricing }),
