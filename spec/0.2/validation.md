@@ -149,7 +149,7 @@ A validator infers the static type of every expression, dynamic value and path i
 | `capabilities` | A member for each capability alias: `{ available: boolean }`. |
 | `flows` | A member for each singleton flow: `{ state: string }`. |
 | `parts` | A member for each part: `{ state: S }`, with `S` a member for each state entry the part exports, typed by its `type` in the part. |
-| `grants` | A member for each grant request of this definition: `{ held: boolean }`. |
+| `grants` | A member for each grant request of this definition: `{ held: boolean, declined: boolean }`. |
 | `user` | `{ id: string, kind: string, name: string, roles: list<string>, onBehalfOf: U, person: { id: string, name: string } }`, with `U` this same type. |
 | `env` | `{ now, today, timezone, locale, currency, surface, invocation: string, online: boolean, host: { name: string, version: string } }`. |
 | `input` | In an action's guards and steps and a voice `reply`, the action's input field map. In a grant `where`, the union (`expressions.md`, section "Union") of the input field maps of the operations, and the payload field maps of the events, the request covers. In a part grant `where`, the same for the part's request. |
@@ -298,6 +298,7 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `contract.unknownReference` | error | `labelProp` MUST name a declared prop; `degradeTo` MUST name another control contract of the same catalog, or, written `alias:contractName`, a control contract of a catalog this catalog uses, with `alias` a key of its `uses.catalogs`; `deprecated.replacement` MUST name another contract of the same kind in the same catalog. |
 | `contract.invalidRequires` | error | A `requires` entry's `contract` MUST name a capability contract of the same catalog, or, written `alias:contractName`, of a catalog this catalog uses, with `alias` a key of its `uses.catalogs`; and its `scopes` MUST be scopes that contract declares. |
 | `contract.invalidPaging` | error | An operation that declares `paging` MUST have an `output` that is a map type naming both the `paging.next` and the `paging.items` member; the member `paging.items` names MUST be a list; and `paging.cursor` MUST name an optional field of its `input` whose type is `string` or `string?`. An operation with no `output`, or whose known output type is not a map, is reported. An output type that does not resolve, or a member whose static type is not known, is not checked further. |
+| `contract.invalidConsent` | error | A scope with `consent: "use"` MUST NOT be the scope of an event, and every operation under it that is not `interactive` MUST have `effect: "read"`. Reported once for each event or operation at fault. |
 | `contract.egressWithoutOrigin` | error | A capability contract with the `egress` trait MUST declare a config field named `origin`. *schema* |
 | `contract.outputShadowsProp` | error | A control output MUST NOT share a name with a prop of the same control. |
 | `contract.valueChangeMismatch` | warning | When a control has a bindable prop `value` and a `change` event, the event payload SHOULD have a field `value` of the same type. |
