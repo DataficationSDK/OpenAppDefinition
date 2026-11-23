@@ -40,9 +40,10 @@ export interface ExpressionContext {
    */
   viewState?: readonly string[];
   /**
-   * Show every value written in the expression (other than `null`) as "a
-   * value written in the definition", for the formula of a sensitive entry,
-   * which could otherwise spell out the value it holds.
+   * Show the values written in the expression that could be the value it
+   * produces as "a value written in the definition", for the formula of a
+   * sensitive entry, which could otherwise spell out the value it holds. A
+   * value it is only compared with decides a condition and is kept.
    */
   withholdLiterals?: boolean;
   /**
@@ -1177,6 +1178,7 @@ class Phraser {
           if (d > 0) return ph(cat(this.closed(a0!), ` rounded to ${num(d)} decimal ${d === 1 ? 'place' : 'places'}`), COMPOUND);
           if (d >= -15) return ph(cat(this.closed(a0!), ` rounded to the nearest ${num(10 ** -d)}`), COMPOUND);
         }
+        if (n === 2) return ph(cat(this.closed(a0!), ' rounded to as many decimal places as ', this.closed(a1!)), COMPOUND);
         break;
       }
       case 'int':
@@ -1542,38 +1544,68 @@ export function phraseExpression(source: string, context: ExpressionContext = {}
 /** Stands in for a value written in an expression whose values are withheld; never a name an author can write. */
 const WRITTEN = '…';
 
-/** A copy of a tree with every literal other than `null` replaced by a stand-in, and the written text of templates with one. */
-function withoutLiterals(e: Expr, depth = 0): Expr {
-  const w = (x: Expr): Expr => withoutLiterals(x, depth + 1);
+type LiteralMode = 'withhold' | 'keep';
+
+const COMPARISONS = new Set(['==', '!=', '<', '<=', '>', '>=', 'in']);
+/** Functions that yield a boolean, so their arguments only decide a condition. */
+const PREDICATE_FUNCTIONS = new Set(['contains', 'startsWith', 'endsWith', 'matches', 'can', 'canSend']);
+const PREDICATE_MACROS = new Set(['filter', 'all', 'exists', 'find', 'count']);
+
+/**
+ * A copy of a tree with the values written in it that could be the value it
+ * produces replaced by a stand-in: a literal in a result position (a branch,
+ * an operand of arithmetic, an argument of a function such as `min` or
+ * `default`, a list or map member) is withheld; a literal that is only
+ * compared with, or tested against, decides a condition and is kept. Where
+ * the position is not one of these, the literal is withheld. `null` is
+ * always kept.
+ */
+function withoutLiterals(e: Expr, mode: LiteralMode, depth = 0): Expr {
   const stand: Expr = { kind: 'ident', pos: e.pos, name: WRITTEN };
   if (depth > 200) return stand;
+  const w = (x: Expr, m: LiteralMode = mode): Expr => withoutLiterals(x, m, depth + 1);
+  /** The operands of a test only decide a condition, so a value written there can never be what the expression produces. */
+  const tested = (operands: Expr[]): Expr[] => operands.map((x) => w(x, 'keep'));
   switch (e.kind) {
-    case 'literal': return e.value === null ? e : stand;
+    case 'literal': return e.value === null || mode === 'keep' ? e : stand;
     case 'ident': return e;
     case 'member': return { ...e, target: w(e.target) };
     case 'index': return { ...e, target: w(e.target), index: w(e.index) };
-    case 'call': return { ...e, args: e.args.map(w) };
-    case 'method': return { ...e, target: w(e.target), args: e.args.map(w) };
-    case 'macro': return { ...e, target: w(e.target), body: w(e.body) };
+    case 'call': return { ...e, args: PREDICATE_FUNCTIONS.has(e.name) ? tested(e.args) : e.args.map((a) => w(a)) };
+    case 'method': {
+      if (!PREDICATE_FUNCTIONS.has(e.name)) return { ...e, target: w(e.target), args: e.args.map((a) => w(a)) };
+      const [target, ...args] = tested([e.target, ...e.args]);
+      return { ...e, target: target!, args };
+    }
+    case 'macro': return { ...e, target: w(e.target), body: w(e.body, PREDICATE_MACROS.has(e.name) ? 'keep' : mode) };
     case 'has': return e;
     case 'default': return { ...e, value: w(e.value), fallback: w(e.fallback) };
-    case 'let': return { ...e, value: w(e.value), body: w(e.body) };
-    case 'unary': return { ...e, operand: w(e.operand) };
-    case 'binary': return { ...e, left: w(e.left), right: w(e.right) };
-    case 'conditional': return { ...e, test: w(e.test), consequent: w(e.consequent), alternate: w(e.alternate) };
-    case 'list': return { ...e, items: e.items.map(w) };
+    case 'let': return { ...e, value: w(e.value, 'withhold'), body: w(e.body) };
+    case 'unary': return { ...e, operand: w(e.operand, e.op === '!' ? 'keep' : mode) };
+    case 'binary': {
+      if (COMPARISONS.has(e.op)) {
+        const [left, right] = tested([e.left, e.right]);
+        return { ...e, left: left!, right: right! };
+      }
+      if (e.op === '&&' || e.op === '||') return { ...e, left: w(e.left, 'keep'), right: w(e.right, 'keep') };
+      return { ...e, left: w(e.left), right: w(e.right) };
+    }
+    case 'conditional': return { ...e, test: w(e.test, 'keep'), consequent: w(e.consequent), alternate: w(e.alternate) };
+    case 'list': return { ...e, items: e.items.map((x) => w(x)) };
     case 'map': return { ...e, entries: e.entries.map((en) => ({ key: en.key, value: w(en.value) })) };
     case 'template': {
-      const written = e.strings.some((x) => x !== '');
-      const values = e.values.map(w);
-      return written ? { ...e, strings: ['', ...values.map(() => '')], values: [stand, ...values] } : { ...e, values };
+      const values = e.values.map((x) => w(x));
+      if (mode === 'keep' || !e.strings.some((x) => x !== '')) return { ...e, values };
+      return { ...e, strings: ['', ...values.map(() => '')], values: [stand, ...values] };
     }
   }
 }
 
+
 /** A syntax tree in words. */
 export function phraseAst(ast: Expr, context: ExpressionContext = {}): Text {
-  if (context.withholdLiterals === true) ast = withoutLiterals(ast);
+  // In the formula of a sensitive entry, a value written there that the formula could produce is not shown.
+  if (context.withholdLiterals === true) ast = withoutLiterals(ast, 'withhold');
   // "its" stands for `item` only where the expression reads it; otherwise a list macro may use the word.
   if (context.item?.its === true) {
     const free = freeIdentifiers(ast);

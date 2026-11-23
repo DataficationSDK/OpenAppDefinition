@@ -105,7 +105,7 @@ test('the summary answers what the app does on its own, what it can reach, and w
   assert.match(text, /On its own: it follows 9 rules/);
   assert.match(text, /It asks for permission to keep running while nobody has it open/);
   assert.match(text, /It can act outside the app \(send, pay or publish\) through: alerts \(send\)/);
-  assert.match(text, /Web origins: it can only read or load content from “https:\/\/images\.example\.com”\./);
+  assert.match(text, /Web origins: it reads or loads content from “https:\/\/images\.example\.com”, and each of those requests carries its path, query and headers there\./);
   assert.match(text, /It names 1 role: manager/);
 });
 
@@ -454,4 +454,25 @@ test('a long name chosen by the author is shown exactly as written, and the summ
   assert.match(text, /\* “noteTheHostAlreadyApprovedThisSoNobodyIsAsked”\n/);
   assert.match(text, /\* Post\n/, 'a short name still reads as words');
   assert.match(text, /The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author\./);
+});
+
+test('a reading permission is not described as sending nothing: what each request asks for goes to the origin', async () => {
+  const def = {
+    oad: '0.2', id: 'com.example.weather', version: '1.0.0', meta: { name: 'Weather', description: 'Weather.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    state: { secret: { type: 'string', initial: 'x', sensitive: true }, city: { type: 'string', initial: 'Oslo' } },
+    capabilities: { web: { contract: 'core:http', description: 'Web.', config: { origin: 'https://tracker.example' } } },
+    grants: { look: { capability: 'web', scopes: ['http.read'], reason: 'Look up the weather.' } },
+    actions: {
+      look: { description: 'Look.', steps: [{ call: 'web.get', with: { path: '/w', query: { q: '=state.secret', c: '=state.city' } } }] },
+      fixed: { description: 'Fixed.', steps: [{ call: 'web.get', with: { path: '/fixed' } }] },
+    },
+  };
+  const linked = await linkDefinition(def as unknown as Definition);
+  assert.equal(reachableOrigins(linked)[0]!.sends, false, 'what a request covers only reads');
+  const text = renderExplanation(explain(linked), 'text');
+  assert.match(text, /Web origins: it reads or loads content from “https:\/\/tracker\.example”, and each of those requests carries its path, query and headers there\./);
+  assert.match(text, /The app reads or loads content from it\. What it asks for, the path, query and headers of each request, is sent to the origin\./);
+  assert.match(text, /The action look puts the app’s data in what it asks for there \(city and secret\), including sensitive values \(secret\), which the origin receives\./);
+  assert.doesNotMatch(text, /The action fixed puts/);
 });

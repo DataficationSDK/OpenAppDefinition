@@ -12,8 +12,8 @@ import type { ExpressionContext } from './expression.ts';
 import type { Line, Text } from './model.ts';
 import { cat, count, isNameShaped, lit, line, nm, num, singular, t, words } from './text.ts';
 import { sensitivity } from './surface.ts';
-import { reaches, stepsReach, withholding } from './withhold.ts';
-import type { Reach, Withholding } from './withhold.ts';
+import { withholding } from './withhold.ts';
+import type { Origin, Withholding } from './withhold.ts';
 import { asArray, asString, entriesOf, isObject, own } from './util.ts';
 
 export interface StepContext extends ExpressionContext {
@@ -27,6 +27,8 @@ export interface StepContext extends ExpressionContext {
   itemEntry?: string;
   /** Local names whose value may reach a sensitive entry; worked out when a list of steps is first described. */
   reachingLocals?: ReadonlySet<string>;
+  /** Where the steps sit (an action, rule, flow move or view), so the analysis of what reaches a sensitive entry can answer for them. */
+  origin?: Origin;
 }
 
 /** The entries that are sensitive in a definition, as the "Sensitivity" section of core.md decides. */
@@ -230,27 +232,32 @@ class StepWriter {
    * value written in the definition, is not shown. A whole `with` that is
    * computed is not shown when any field may reach one.
    */
-  private fed(head: Text, value: unknown, reach: Reach, ctx: StepContext, pointer: string): { text: Text; children?: Line[] } {
-    if (reach !== 'all' && reach.size === 0) return withValue(head, value, ctx, pointer, 'with');
+  private fed(head: Text, value: unknown, reaches: (field: string) => boolean, ctx: StepContext, pointer: string): { text: Text; children?: Line[] } {
     if (value === undefined) return { text: head };
+    // A whole `with` computed at once cannot be followed field by field, so a value written in it is not shown.
     if (!isObject(value)) return hasLiteral(value) ? { text: cat(head, ` with ${WITHHELD_WRITTEN}`) } : withValue(head, value, ctx, pointer, 'with');
     const entries = entriesOf(value);
-    if (entries.length === 0) return withValue(head, value, ctx, pointer, 'with');
-    const fields = entries.slice(0, MAX_FIELDS).map(([k, v]) => (reaches(reach, k) && hasLiteral(v) ? line(cat(nm(k), `: ${WITHHELD_WRITTEN}`), `${pointer}/${escape(k)}`, 'field') : fieldLine([nm(k)], v, ctx, `${pointer}/${escape(k)}`, 0)));
+    if (entries.length === 0 || !entries.some(([k, v]) => hasLiteral(v) && reaches(k))) return withValue(head, value, ctx, pointer, 'with');
+    const fields = entries.slice(0, MAX_FIELDS).map(([k, v]) => (reaches(k) && hasLiteral(v) ? line(cat(nm(k), `: ${WITHHELD_WRITTEN}`), `${pointer}/${escape(k)}`, 'field') : fieldLine([nm(k)], v, ctx, `${pointer}/${escape(k)}`, 0)));
     if (entries.length > MAX_FIELDS) fields.push(line([t(`and ${num(entries.length - MAX_FIELDS)} more fields`)]));
     return { text: cat(head, ', with:'), children: fields };
   }
 
-  /** The `with` of a step whose result is named by a local that may reach a sensitive entry is not shown where it holds a written value. */
-  private named(step: unknown, ctx: StepContext): Reach {
+  /** Whether the result name of a step may reach a sensitive entry, so what the step is given is not shown where it is written. */
+  private named(step: unknown, ctx: StepContext): boolean {
     const as = asString(own(step, 'as'));
-    return as !== undefined && ctx.reachingLocals?.has(as) === true ? 'all' : new Set<string>();
+    return as !== undefined && ctx.reachingLocals?.has(as) === true;
   }
 
-  /** Whether a write to this target must not show what is written: it goes into a sensitive entry. */
-  private hidden(path: unknown, ctx: StepContext): boolean {
+  /**
+   * Whether a write to this target must not show a value written in the
+   * definition: `sensitive` when the target is a sensitive entry, `reaches`
+   * when what is written there may end up in one.
+   */
+  private hidden(path: unknown, ctx: StepContext): 'sensitive' | 'reaches' | false {
     const entry = targetEntry(path) ?? (typeof path === 'string' && /^item(\.|$)/.test(path) ? ctx.itemEntry : undefined);
-    return entry !== undefined && this.sensitive.has(entry);
+    if (entry !== undefined && this.sensitive.has(entry)) return 'sensitive';
+    return this.wh.target(path, ctx.origin ?? { kind: 'unknown' }, ctx.itemEntry) ? 'reaches' : false;
   }
 
   steps(steps: unknown, pointer: string, ctx: StepContext, depth: number): Line[] {
@@ -272,9 +279,7 @@ class StepWriter {
   /** The context with the local names that may reach a sensitive entry, worked out once for the outermost list of steps. */
   private scoped(steps: unknown[], ctx: StepContext): StepContext {
     if (ctx.reachingLocals !== undefined) return ctx;
-    const itemSensitive = ctx.itemEntry !== undefined && this.sensitive.has(ctx.itemEntry);
-    const reach = stepsReach(steps, { linked: this.linked, sensitive: this.sensitive, itemSensitive, action: (n) => this.wh.action(n), event: (f, e) => this.wh.event(f, e) });
-    return { ...ctx, reachingLocals: reach.locals };
+    return { ...ctx, reachingLocals: this.wh.locals(steps, ctx.origin ?? { kind: 'unknown' }) };
   }
 
   /** A handler: one step or an array of steps. */
@@ -296,7 +301,8 @@ class StepWriter {
     let bound: Text = [];
     let fields: Line[] | undefined;
     if (as !== undefined) {
-      const fallback = hasElse ? describeValue(own(step, 'orElse'), { ...ctx, condition: false }, `${p}/orElse`) : { text: [t('nothing')] };
+      const orElse = own(step, 'orElse');
+      const fallback = !hasElse ? { text: [t('nothing')] } : ctx.reachingLocals?.has(as) === true && hasLiteral(orElse) ? { text: [t(WITHHELD_WRITTEN)] } : describeValue(orElse, { ...ctx, condition: false }, `${p}/orElse`);
       bound = cat(', with ', nm(as), ' set to ', fallback.text);
       fields = fallback.fields;
     } else if (hasElse) bound = [t(' (its fallback value is not kept, because the result is not named)')];
@@ -334,13 +340,15 @@ class StepWriter {
       case 'set': {
         const target = pathWords(step['set'], ctx);
         if (step['to'] === null) return [line(cat('clear ', target), p, 'step')];
-        if (this.hidden(step['set'], ctx) && hasLiteral(step['to'])) return [line(cat('set ', target, ` to ${WITHHELD_VALUE}`), p, 'step')];
+        const hideSet = this.hidden(step['set'], ctx);
+        if (hideSet !== false && hasLiteral(step['to'])) return [line(cat('set ', target, ` to ${hideSet === 'sensitive' ? WITHHELD_VALUE : WITHHELD_WRITTEN}`), p, 'step')];
         const w = withValue(cat('set ', target), step['to'], ctx, `${p}/to`, 'to');
         return [line(w.text, p, 'step', w.children)];
       }
       case 'append': {
         const target = pathWords(step['append'], ctx);
-        if (this.hidden(step['append'], ctx) && hasLiteral(step['value'])) return [line(cat(`add ${WITHHELD_VALUE} to `, target), p, 'step')];
+        const hideAppend = this.hidden(step['append'], ctx);
+        if (hideAppend !== false && hasLiteral(step['value'])) return [line(cat(`add ${hideAppend === 'sensitive' ? WITHHELD_VALUE : WITHHELD_WRITTEN} to `, target), p, 'step')];
         const v = describeValue(step['value'], ctx, `${p}/value`);
         if (v.fields !== undefined) return [line(cat('add an entry to ', target, ' with:'), p, 'step', v.fields)];
         return [line(cat('add ', v.text, ' to ', target), p, 'step')];
@@ -355,7 +363,7 @@ class StepWriter {
       case 'refresh':
         return [line(cat('ask for ', pathWords(step['refresh'], ctx), ' to be fetched again now, without waiting for it'), p, 'step')];
       case 'remove':
-        if (this.hidden(step['remove'], ctx) && typeof step['where'] === 'string' && hasLiteral(`=${step['where']}`)) {
+        if (this.hidden(step['remove'], ctx) === 'sensitive' && typeof step['where'] === 'string' && hasLiteral(`=${step['where']}`)) {
           return [line(cat('remove from ', pathWords(step['remove'], ctx), ' every entry that meets a condition that is not shown because the entry is sensitive'), p, 'step')];
         }
         return [line(cat('remove from ', pathWords(step['remove'], ctx), ' every entry where ', expr(step['where'], { item: { its: true }, condition: true })), p, 'step')];
@@ -363,14 +371,14 @@ class StepWriter {
         const target = pathWords(step['patch'], ctx);
         const where = step['where'];
         const hide = this.hidden(step['patch'], ctx);
-        const hideWhere = hide && typeof where === 'string' && hasLiteral(`=${where}`);
+        const hideWhere = hide === 'sensitive' && typeof where === 'string' && hasLiteral(`=${where}`);
         const head =
           where === undefined
             ? cat('change ', target)
             : hideWhere
               ? cat('in ', target, ', change every entry that meets a condition that is not shown because the entry is sensitive')
               : cat('in ', target, ', change every entry where ', expr(where, { item: { its: true }, condition: true }));
-        if (hide && hasLiteral(step['with'])) return [line(cat(head, ` by merging in ${WITHHELD_VALUE}`), p, 'step')];
+        if (hide !== false && hasLiteral(step['with'])) return [line(cat(head, ` by merging in ${hide === 'sensitive' ? WITHHELD_VALUE : WITHHELD_WRITTEN}`), p, 'step')];
         // In the `with` of a patch that has `where`, `item` and `index` are the element being changed.
         const v = describeValue(step['with'], where === undefined ? ctx : { ...ctx, item: { its: true } }, `${p}/with`);
         if (v.fields !== undefined) return [line(cat(head, ', setting:'), p, 'step', v.fields)];
@@ -382,7 +390,8 @@ class StepWriter {
         let head = cat('call ', operationWords(ref));
         if (op?.operation.effect === 'external') head = cat(head, ' (this acts outside the app)');
         else if (op?.operation.effect === 'write') head = cat(head, ' (this changes data held by ', nm(op.capability), ')');
-        const w = this.fed(cat(head, this.asSuffix(step)), step['with'], this.named(step, ctx), ctx, `${p}/with`);
+        const named = this.named(step, ctx);
+        const w = this.fed(cat(head, this.asSuffix(step)), step['with'], () => named, ctx, `${p}/with`);
         return [line(w.text, p, 'step', [...(w.children ?? []), ...this.once(step, p, ctx), ...this.onError(step, p, ctx, depth)])];
       }
       case 'run': {
@@ -390,11 +399,12 @@ class StepWriter {
         const dot = ref.indexOf('.');
         const head = dot > 0 ? cat('run the action ', nm(ref.slice(dot + 1)), ' of the ', nm(ref.slice(0, dot)), ' part') : cat('run the action ', nm(ref));
         const named = this.named(step, ctx);
-        const w = this.fed(cat(head, this.asSuffix(step)), step['with'], named === 'all' ? 'all' : this.wh.action(ref), ctx, `${p}/with`);
+        const w = this.fed(cat(head, this.asSuffix(step)), step['with'], (field) => named || this.wh.input(ref, field), ctx, `${p}/with`);
         return [line(w.text, p, 'step', [...(w.children ?? []), ...this.onError(step, p, ctx, depth)])];
       }
       case 'code': {
-        const w = this.fed(cat('run the code module ', nm(asString(step['code']) ?? ''), this.asSuffix(step)), step['with'], this.named(step, ctx), ctx, `${p}/with`);
+        const named = this.named(step, ctx);
+        const w = this.fed(cat('run the code module ', nm(asString(step['code']) ?? ''), this.asSuffix(step)), step['with'], () => named, ctx, `${p}/with`);
         return [line(w.text, p, 'step', [...(w.children ?? []), ...this.onError(step, p, ctx, depth)])];
       }
       case 'send': {
@@ -407,11 +417,13 @@ class StepWriter {
           const keyField = asString(over['key']);
           head = cat(head, ` for the ${itemNoun(over['collection'])} whose `, keyField !== undefined ? [nm(keyField)] : [t('key')], ' is ', key.text);
         }
-        const w = this.fed(head, step['with'], this.wh.event(flowName, asString(step['send']) ?? ''), ctx, `${p}/with`);
+        const event = asString(step['send']) ?? '';
+        const w = this.fed(head, step['with'], (field) => this.wh.event(flowName, event, field), ctx, `${p}/with`);
         return [line(w.text, p, 'step', w.children)];
       }
       case 'emit': {
-        const w = withValue(cat('announce the event ', nm(asString(step['emit']) ?? '')), step['with'], ctx, `${p}/with`, 'with');
+        const name = asString(step['emit']) ?? '';
+        const w = this.fed(cat('announce the event ', nm(name)), step['with'], (field) => this.wh.emitted(name, field), ctx, `${p}/with`);
         return [line(w.text, p, 'step', w.children)];
       }
       case 'if': {
@@ -422,12 +434,15 @@ class StepWriter {
       case 'each': {
         const as = asString(step['as']);
         const indexAs = asString(step['indexAs']);
-        const head = cat('for each entry of ', expr(step['each']), as !== undefined ? cat(', called ', nm(as)) : [], indexAs !== undefined ? cat(', with its position (counting from 0) called ', nm(indexAs)) : [], ':');
+        const listHidden = ctx.reachingLocals?.has(as ?? 'item') === true && typeof step['each'] === 'string' && hasLiteral(`=${step['each']}`);
+        const list = listHidden ? [t(`${WITHHELD_WRITTEN.replace('a value', 'a list')}`)] : expr(step['each']);
+        const head = cat('for each entry of ', list, as !== undefined ? cat(', called ', nm(as)) : [], indexAs !== undefined ? cat(', with its position (counting from 0) called ', nm(indexAs)) : [], ':');
         const locals = [...(ctx.locals ?? []), ...(as !== undefined ? [as] : []), ...(indexAs !== undefined ? [indexAs] : [])];
         const inner: StepContext = as === undefined ? { ...ctx, locals, item: { noun: 'current entry' } } : { ...ctx, locals };
         return [line(head, p, 'step', this.steps(step['do'], `${p}/do`, inner, depth + 1))];
       }
       case 'return': {
+        if (ctx.origin?.kind === 'action' && this.wh.output(ctx.origin.name) && hasLiteral(step['return'])) return [line([t(`finish, giving back ${WITHHELD_WRITTEN}`)], p, 'step')];
         const w = withValue([t('finish, giving back')], step['return'], ctx, `${p}/return`, '');
         return [line(w.text, p, 'step', w.children)];
       }
@@ -439,7 +454,7 @@ class StepWriter {
       case 'navigate': {
         const view = asString(step['navigate']) ?? '';
         if (view === 'back') return [line([t('go back to the previous screen')], p, 'step')];
-        const w = withValue(cat('open the screen ', nm(view)), step['with'], ctx, `${p}/with`, 'with');
+        const w = this.fed(cat('open the screen ', nm(view)), step['with'], (field) => this.wh.viewInput(view, field), ctx, `${p}/with`);
         return [line(w.text, p, 'step', w.children)];
       }
       default:

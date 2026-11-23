@@ -7,7 +7,8 @@
  * then the rest. Where it cannot be told whether a change widens or
  * narrows (a rewritten condition, for example), it is treated as widening.
  */
-import { capabilityContract, deepEqualJson, givenByUse, operation, parseDuration, parseVersion } from '@openappdefinition/core';
+import { capabilityContract, contract, deepEqualJson, givenByUse, operation, originOf, parseDuration, parseVersion, stepKind, walkDefinition } from '@openappdefinition/core';
+import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import type { Linked } from '@openappdefinition/core';
 import { explain, mergedAdjustment, partGrants } from './explain.ts';
 import { phraseExpression } from './expression.ts';
@@ -16,6 +17,7 @@ import type { ManifestRequest } from './manifest.ts';
 import type { Change, ChangeExplanation, ChangeKind, Entry, Explanation, Line, SectionId, Text } from './model.ts';
 import { callSites, sourceSites } from './outside.ts';
 import type { CallSite, SensitiveRead } from './outside.ts';
+import type { Origin } from './withhold.ts';
 import { describeHandler, describeSteps, sensitiveEntries } from './steps.ts';
 import { agentEvents, agentResources, agentTools, reachableOrigins, sensitivity } from './surface.ts';
 import { MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, isNameShaped, joinList, line, lit, nm, num, rateWords, t, words } from './text.ts';
@@ -98,12 +100,14 @@ interface Resolved {
   events: Set<string>;
   traits: Set<string>;
   pricing: string | undefined;
+  /** The pricing terms, when the contract states any. */
+  terms: string | undefined;
 }
 
 const SENSITIVITY = ['low', 'medium', 'high', 'not stated'];
 
 function resolved(holder: Linked, grant: Obj, request: ManifestRequest): Resolved {
-  const out: Resolved = { known: false, byUse: false, sensitivity: 0, operations: new Map(), events: new Set(), traits: new Set(), pricing: undefined };
+  const out: Resolved = { known: false, byUse: false, sensitivity: 0, operations: new Map(), events: new Set(), traits: new Set(), pricing: undefined, terms: undefined };
   if (request.kind !== 'capability') return out;
   const match = capabilityContract(holder, request.capability ?? '');
   if (match === undefined) return out;
@@ -119,8 +123,10 @@ function resolved(holder: Linked, grant: Obj, request: ManifestRequest): Resolve
     if (scopes.includes(asString(own(ev, 'scope')) ?? '') && (request.operations === undefined || request.operations.includes(name))) out.events.add(name);
   }
   for (const trait of strings(own(iface, 'traits'))) out.traits.add(trait);
-  const model = asString(own(own(own(match.contract, 'distribution'), 'pricing'), 'model'));
-  if (model === 'paid' || model === 'metered') out.pricing = model;
+  const pricing = own(own(match.contract, 'distribution'), 'pricing');
+  const model = asString(own(pricing, 'model'));
+  if (model !== undefined) out.pricing = model;
+  out.terms = asString(own(pricing, 'terms'));
   void grant;
   return out;
 }
@@ -224,6 +230,7 @@ class ChangeWriter {
     this.meta();
     this.extensions();
     if (this.depth === 0) this.outside(this.before, this.after, [], undefined, 0);
+    this.remote();
     return this.out;
   }
 
@@ -374,7 +381,18 @@ class ChangeWriter {
     }
     if (br.personal !== ar.personal) {
       changed = true;
+      // One answer from the owner now covers everyone who uses the app, where each person used to answer for themselves.
+      if (br.personal && !ar.personal) widens = true;
       details.push(line([t(ar.personal ? 'It is now answered by each person for themselves.' : 'It is now answered by the app’s owner for everyone who uses this copy of the app.')], a.pointer, 'answeredBy'));
+    }
+    // A granted scope whose description changed may now be shown to approvers as covering more, so it counts as possibly wider.
+    for (const sc of ar.scopes ?? []) {
+      const old = (br.scopes ?? []).find((x) => x.name === sc.name);
+      if (old === undefined || old.description === sc.description) continue;
+      widens = true;
+      changed = true;
+      const ba = this.beforeAfter('Its description', [old.description === undefined ? t('nothing') : author(old.description, `${b.pointer}/scopes`)], [sc.description === undefined ? t('nothing') : author(sc.description, `${a.pointer}/scopes`)], `${a.pointer}/scopes`);
+      details.push(line(cat('The scope ', lit(sc.name), ' is now described differently.'), `${a.pointer}/scopes`, 'scope', ba.children));
     }
     // What the contract makes of the request: the same words can come to mean more when the catalog changes.
     const bf = b.facts;
@@ -413,10 +431,15 @@ class ChangeWriter {
         changed = true;
         details.push(line([t(`Its service now has the ${trait} trait${trait === 'background' ? ', so holding it lets the app run while nobody has it open' : trait === 'egress' ? ', so holding it can let the app load content from the web' : ''}.`)], a.pointer, 'trait'));
       }
-      if (af.pricing !== undefined && bf.pricing === undefined) {
-        widens = true;
+      const charges = (model: string | undefined): boolean => model === 'paid' || model === 'metered';
+      if (af.pricing !== bf.pricing) {
         changed = true;
-        details.push(line([t(`Its service is now marked ${af.pricing}: using it may cost money.`)], a.pointer, 'cost'));
+        // A provider that may charge, and above all one that charges by use, can cost more than before.
+        if ((charges(af.pricing) && !charges(bf.pricing)) || (af.pricing === 'metered' && bf.pricing !== 'metered')) widens = true;
+        details.push(line([t(charges(af.pricing) ? `Its service is now marked ${af.pricing}: using it may cost money${bf.pricing !== undefined ? ` (it was marked ${bf.pricing})` : ''}.` : `Its service is now marked ${af.pricing ?? 'with no pricing'}${bf.pricing !== undefined ? `, where it was marked ${bf.pricing}` : ''}.`)], a.pointer, 'cost'));
+      } else if (af.terms !== bf.terms && charges(af.pricing)) {
+        changed = true;
+        details.push(this.beforeAfter('The pricing terms of its service', [bf.terms === undefined ? t('none stated') : lit(bf.terms)], [af.terms === undefined ? t('none stated') : lit(af.terms)], a.pointer));
       }
     } else if (bf.known !== af.known) {
       changed = true;
@@ -589,11 +612,61 @@ class ChangeWriter {
 
   // Outside effects within existing permissions
 
+  /**
+   * Control props that load content from the web, each control resolved
+   * against the catalog of its own version: a catalog update can make a prop
+   * the definition already uses fetch from the network.
+   */
+  private remote(): void {
+    const sites = (linked: Linked): Map<string, { view: string; control: string; prop: string; value: unknown; pointer: string }> => {
+      const out = new Map<string, { view: string; control: string; prop: string; value: unknown; pointer: string }>();
+      try {
+        walkDefinition(linked, {
+          node: (node, pointer, ctx) => {
+            if (ctx.view === undefined || !Object.hasOwn(node, 'control')) return;
+            const ref = asString(node['control']) ?? '';
+            const props = own(own(contract(linked, ref)?.contract, 'interface'), 'props');
+            for (const [prop, value] of entriesOf(node['props'])) {
+              if (own(own(props, prop), 'remote') === true) out.set(`${pointer}${S}${prop}`, { view: ctx.view, control: ref, prop, value, pointer: `${pointer}/props/${prop.replace(/~/g, '~0').replace(/\//g, '~1')}` });
+            }
+          },
+        });
+      } catch {
+        // A malformed definition is compared as far as the walk got.
+      }
+      return out;
+    };
+    const before = sites(this.before);
+    for (const [key, site] of sites(this.after)) {
+      if (before.has(key)) continue;
+      const origin = staticOrigin(site.value);
+      const reads = this.readsWithheld(site.value);
+      this.add('added', 'surfaces', site.pointer, RANK.outside, cat(
+        'The screen ', nm(site.view), ' now loads content from the web for its ', controlName(site.control), ' control (the ', nm(site.prop), ' prop), ',
+        origin !== undefined ? cat('from ', lit(origin)) : [t('from wherever its value points, within the origins the app may load content from')],
+        '.', reads.length > 0 ? cat(' The address it loads is made from sensitive values (', joinList(reads.map((r) => [nm(r)])), '), which the origin then receives.') : [],
+      ), [], false, false, true);
+    }
+  }
+
+  /** The sensitive entries a dynamic value reads. */
+  private readsWithheld(value: unknown): string[] {
+    const out: string[] = [];
+    try {
+      for (const { source } of valueExpressions(value)) {
+        for (const ref of references(parse(source))) if (ref[0] === 'state' && ref[1] !== undefined && this.withheld.has(ref[1]) && !out.includes(ref[1])) out.push(ref[1]);
+      }
+    } catch {
+      return out;
+    }
+    return out;
+  }
+
   private callDetails(linked: Linked, site: CallSite, label: string): Line {
     const action = site.action;
     const ctx = action !== undefined
-      ? { linked, sensitive: this.withheld, input: 'action' as const, inputFields: own(own(own(linked.definition, 'actions'), action), 'input') as never }
-      : { linked, sensitive: this.withheld, event: 'payload' as const };
+      ? { linked, sensitive: this.withheld, input: 'action' as const, inputFields: own(own(own(linked.definition, 'actions'), action), 'input') as never, origin: { kind: 'action' as const, name: action } }
+      : { linked, sensitive: this.withheld, event: 'payload' as const, origin: originOfPointer(site.owner) };
     return line([t(label)], undefined, label === 'Now:' ? 'after' : 'before', describeHandler(site.step, site.pointer, ctx));
   }
 
@@ -723,7 +796,8 @@ class ChangeWriter {
       if (confirms(own(old, 'confirm')) && confirms(own(action, 'confirm')) && !same(own(old, 'confirm'), own(action, 'confirm'))) {
         aspects.push(...this.entryLines('after', 'action', p).filter((l) => l.topic === 'confirm').map((l) => line(cat('The confirmation changed. ', l.text), l.pointer, 'confirm')));
       }
-      if (!same(own(old, 'steps'), own(action, 'steps'))) aspects.push(...this.stepsChange(own(old, 'steps'), own(action, 'steps'), `${p}/steps`, { input: 'action', inputFields: own(old, 'input') as never }, { input: 'action', inputFields: inputs }));
+      if (!same(own(old, 'steps'), own(action, 'steps'))) this.stepGuards(cat('the action ', nm(name)), own(old, 'steps'), own(action, 'steps'), `${p}/steps`, false, []);
+      if (!same(own(old, 'steps'), own(action, 'steps'))) aspects.push(...this.stepsChange(own(old, 'steps'), own(action, 'steps'), `${p}/steps`, { input: 'action', inputFields: own(old, 'input') as never, origin: { kind: 'action', name } }, { input: 'action', inputFields: inputs, origin: { kind: 'action', name } }));
       if (aspects.length > 0) this.add('changed', 'actions', p, RANK.action, cat('The action ', nm(name), ' changed.'), aspects);
     }
     for (const [name] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'actions', ptr('actions', name), RANK.action, cat('The action ', nm(name), ' was removed.'));
@@ -841,6 +915,10 @@ class ChangeWriter {
       }
       if (same(old, flow)) continue;
       const process = cat('the ', nm(name), ' process');
+      if (!same(own(old, 'over'), own(flow, 'over'))) {
+        // Which list the process runs over, how its entries are told apart and where their stage is kept decide what its checks protect.
+        this.add('changed', 'flows', `${p}/over`, RANK.guard, cat('What ', process, ' runs over changed: ', own(flow, 'over') === undefined ? 'it is now one process for the whole app' : own(old, 'over') === undefined ? 'it now runs once for each entry of a list' : 'its list, the field that tells entries apart or the field that holds their stage is different', ', so the moves and their checks now apply to different data.'), [], true, true);
+      }
       const bInitial = asString(own(old, 'initial'));
       const aInitial = asString(own(flow, 'initial'));
       if (bInitial !== aInitial) {
@@ -868,6 +946,11 @@ class ChangeWriter {
           this.add('removed', 'flows', ptr('flows', name, 'states', stage, 'on'), RANK.guard, cat('The moves on ', nm(event), ' from ', nm(stage), ' in ', process, ' were removed.'), [], true, false);
         }
         this.compareTimers(name, stage, own(ost, 'after'), own(st, 'after'));
+        for (const [key, words_] of [['enter', 'arriving at '], ['exit', 'leaving ']] as const) {
+          if (same(own(ost, key), own(st, key))) continue;
+          const where = cat(words_, 'the stage ', nm(stage), ' of the ', nm(name), ' process');
+          this.stepGuards(where, own(ost, key), own(st, key), ptr('flows', name, 'states', stage, key), true, cat('What happens on ', where, ' changed.'));
+        }
       }
       for (const [stage, ost] of entriesOf(oldStates)) {
         if (own(own(flow, 'states'), stage) !== undefined) continue;
@@ -882,6 +965,38 @@ class ChangeWriter {
       this.add('changed', 'flows', p, RANK.flow, cat('The ', nm(name), ' process changed.'), details);
     }
     for (const [name] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'flows', ptr('flows', name), RANK.flow, cat('The ', nm(name), ' process was removed.'));
+  }
+
+  /**
+   * Two versions of a list of steps. A `fail` the old steps held, under
+   * conditions the new steps do not repeat exactly, was a check that could
+   * refuse; losing or changing it is reported as possibly wider. In a flow
+   * move or a stage's `enter` or `exit`, running an action, calling a
+   * capability, sending to a flow or raising an event the old steps did not
+   * is wider too. Any other change is named with where it happened.
+   */
+  private stepGuards(where: Text, before: unknown, after: unknown, pointer: string, flow: boolean, neutral: Text): void {
+    const b = stepFacts(before);
+    const a = stepFacts(after);
+    const lost = [...b.fails].filter((x) => !a.fails.has(x));
+    const gained = flow ? [...a.effects].filter((x) => !b.effects.has(x)) : [];
+    const subject = lowerFirst(where);
+    if (lost.length > 0) {
+      this.add('changed', flow ? 'flows' : 'actions', pointer, RANK.guard, cat('A check that could refuse ', subject, ' was removed or changed: its steps no longer stop with the same error under the same conditions.'), [], true, true);
+    }
+    const added = [...a.fails].filter((x) => !b.fails.has(x));
+    if (lost.length === 0 && added.length > 0) {
+      this.add('changed', flow ? 'flows' : 'actions', pointer, RANK.guard, cat('A new check can refuse ', subject, ': its steps now stop with an error under conditions they did not before.'), [], true, false);
+    }
+    if (gained.length > 0) {
+      this.add('changed', 'flows', pointer, RANK.guard, cat(capitalized(where), ' now also ', joinList(gained.map(effectWord)), '.'), [], true, true);
+    }
+    if (flow && lost.length === 0 && gained.length === 0 && added.length === 0) {
+      this.add('changed', 'flows', pointer, RANK.flow, neutral, [
+        line([t('Before:')], undefined, 'before', describeSteps(before, pointer, { linked: this.before, sensitive: this.withheld, event: 'payload', origin: originOfPointer(pointer) })),
+        line([t('Now:')], pointer, 'after', describeSteps(after, pointer, { linked: this.after, sensitive: this.withheld, event: 'payload', origin: originOfPointer(pointer) })),
+      ]);
+    }
   }
 
   /** One move a flow event causes, compared with the move at the same place before. */
@@ -905,6 +1020,7 @@ class ChangeWriter {
       if (bif !== aif) parts.push(this.beforeAfter('When it is taken', bif === undefined ? [t('always')] : cat('only if ', this.expr(bif, { linked: this.before, event: 'payload' })), aif === undefined ? [t('always')] : cat('only if ', this.expr(aif, { linked: this.after, event: 'payload' })), `${tp}/if`));
       this.add('changed', 'flows', tp, RANK.guard, cat('Which way the ', move, ' goes changed.'), parts, true, true);
     }
+    if (!same(own(prev, 'do'), own(tr, 'do'))) this.stepGuards(cat('the ', move), own(prev, 'do'), own(tr, 'do'), `${tp}/do`, true, cat('What happens in the ', move, ' changed.'));
     const ba = own(prev, 'allow');
     const aa = own(tr, 'allow');
     if (same(ba, aa)) return;
@@ -1168,6 +1284,88 @@ function lowerFirst(text: Text): Text {
   const first = text[0];
   if (first === undefined || first.type !== 'text' || /^[A-Z][A-Z]/.test(first.text)) return text;
   return [{ type: 'text', text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...text.slice(1)];
+}
+
+/** The origin a prop value names when its address starts with fixed text. */
+function staticOrigin(value: unknown): string | undefined {
+  let text: string | undefined;
+  if (typeof value === 'string' && !value.startsWith('=')) text = value;
+  else if (typeof value === 'string' && value.startsWith('==')) text = value.slice(1);
+  else if (typeof value === 'string' && value.startsWith('=`')) text = value.slice(2).split('${')[0];
+  if (text === undefined) return undefined;
+  const m = /^(https?:\/\/[^/?#\s]+)/.exec(text);
+  return m === null ? undefined : originOf(m[1]!);
+}
+
+/** `core:image` as "image". */
+function controlName(ref: string): Text {
+  const colon = ref.indexOf(':');
+  const name = colon >= 0 ? ref.slice(colon + 1) : ref;
+  return isNameShaped(name) ? [nm(name)] : [lit(ref)];
+}
+
+/** The refusals and outside effects of a list of steps, each with the conditions it sits under. */
+function stepFacts(steps: unknown): { fails: Set<string>; effects: Set<string> } {
+  const fails = new Set<string>();
+  const effects = new Set<string>();
+  let budget = 20000;
+  const walk = (list: unknown, path: string, depth: number): void => {
+    if (!Array.isArray(list) || depth > 40) return;
+    list.forEach((step) => {
+      if (!isObject(step) || --budget <= 0) return;
+      const kind = stepKind(step);
+      if (kind === 'fail') fails.add(`${path}|${JSON.stringify(step['fail'] ?? null)}`);
+      if (kind === 'run') effects.add(`run${S}${asString(step['run']) ?? ''}`);
+      if (kind === 'call') effects.add(`call${S}${asString(step['call']) ?? ''}`);
+      if (kind === 'send') effects.add(`send${S}${asString(step['to']) ?? ''}${S}${asString(step['send']) ?? ''}`);
+      if (kind === 'emit') effects.add(`emit${S}${asString(step['emit']) ?? ''}`);
+      if (kind === 'if') {
+        walk(step['then'], `${path}/if ${JSON.stringify(step['if'] ?? null)}`, depth + 1);
+        walk(step['else'], `${path}/unless ${JSON.stringify(step['if'] ?? null)}`, depth + 1);
+      }
+      if (kind === 'each') walk(step['do'], `${path}/each ${JSON.stringify(step['each'] ?? null)}`, depth + 1);
+      if (Array.isArray(step['onError'])) walk(step['onError'], `${path}/onError ${kind} ${JSON.stringify(step[kind ?? ''] ?? null)}`, depth + 1);
+    });
+  };
+  walk(steps, '', 0);
+  // Past the budget nothing can be told, so every old refusal counts as lost.
+  if (budget <= 0) fails.clear();
+  return { fails, effects };
+}
+
+const S = '\u0000';
+
+function effectWord(effect: string): Text {
+  const [kind, a, b] = effect.split(S);
+  if (kind === 'run') return cat('runs the action ', nm(a ?? ''));
+  if (kind === 'call') {
+    const dot = (a ?? '').indexOf('.');
+    return dot > 0 ? cat('calls ', nm(a!.slice(0, dot)), ' to ', words(a!.slice(dot + 1))) : cat('calls ', lit(a ?? ''));
+  }
+  if (kind === 'send') return cat('sends ', nm(b ?? ''), ' to the ', nm(a ?? ''), ' process');
+  return cat('raises the event ', nm(a ?? ''));
+}
+
+function trimComma(text: Text): Text {
+  const last = text[text.length - 1];
+  if (last !== undefined && last.type === 'text' && last.text.endsWith(',')) return [...text.slice(0, -1), { type: 'text', text: last.text.slice(0, -1) }];
+  return text;
+}
+
+function capitalized(text: Text): Text {
+  const first = text[0];
+  if (first === undefined || first.type !== 'text') return text;
+  return [{ type: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...text.slice(1)];
+}
+
+/** Where the steps at a pointer sit, for the analysis of what reaches a sensitive entry. */
+function originOfPointer(pointer: string): Origin {
+  const tokens = pointer.split('/').slice(1).map((x) => x.replace(/~1/g, '/').replace(/~0/g, '~'));
+  if (tokens[0] === 'actions' && tokens[1] !== undefined) return { kind: 'action', name: tokens[1] };
+  if (tokens[0] === 'rules' && tokens[1] !== undefined) return { kind: 'rule', name: tokens[1] };
+  if (tokens[0] === 'flows' && tokens[1] !== undefined) return { kind: 'flow', flow: tokens[1], ...(tokens[4] === 'on' && tokens[5] !== undefined ? { event: tokens[5] } : tokens[4] === 'after' ? { event: '*' } : {}) };
+  if (tokens[0] === 'surfaces' && tokens[3] !== undefined) return { kind: 'view', view: tokens[3] };
+  return { kind: 'unknown' };
 }
 
 /** How many pages a source reads: `pages`, 1 by default. */

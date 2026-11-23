@@ -13,6 +13,7 @@ import type { ExpressionContext } from './expression.ts';
 import { mergedAdjustment, partGrants } from './explain.ts';
 import { agentEvents, agentResources, agentSurface, agentTools, partExport, sensitivity } from './surface.ts';
 import { asString, entriesOf, isObject, own, setOwn, strings } from './util.ts';
+import { withholding } from './withhold.ts';
 import type { Obj } from './util.ts';
 
 /** The value of the `oadAgentManifest` marker key. */
@@ -147,6 +148,18 @@ export interface ManifestOptions {
   conditions?: boolean;
 }
 
+/** Removes every `default` from a schema, at any depth, in place. */
+function withoutDefaults(schema: unknown, depth = 0): void {
+  if (depth > 64) return;
+  if (Array.isArray(schema)) {
+    for (const x of schema) withoutDefaults(x, depth + 1);
+    return;
+  }
+  if (!isObject(schema)) return;
+  delete schema['default'];
+  for (const value of Object.values(schema)) withoutDefaults(value, depth + 1);
+}
+
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -199,10 +212,19 @@ function isExpression(v: unknown): v is string {
   return typeof v === 'string' && v.startsWith('=') && !v.startsWith('==');
 }
 
-/** What can be known of one payload field across every place the event is raised. */
-function fieldSchema(sites: EmitSite[], key: string): Record<string, unknown> {
+/**
+ * What can be known of one payload field across every place the event is
+ * raised. When the field may end up in a sensitive entry, no value written
+ * in the definition is given for it, neither as `const` nor in its words.
+ */
+function fieldSchema(sites: EmitSite[], key: string, withheld: boolean): Record<string, unknown> {
   const values = sites.map((s) => (s.with as Obj)[key]);
   const prop: Record<string, unknown> = {};
+  if (withheld && values.every((v) => !isExpression(v) && v !== undefined)) {
+    const kinds = new Set(values.map((v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : isObject(v) ? 'object' : typeof v)));
+    if (kinds.size === 1 && !kinds.has('null')) prop['type'] = [...kinds][0];
+    return prop;
+  }
   if (values.every((v) => !isExpression(v) && v !== undefined)) {
     const first = typeof values[0] === 'string' && values[0].startsWith('==') ? values[0].slice(1) : values[0];
     if (values.every((v) => JSON.stringify(typeof v === 'string' && v.startsWith('==') ? v.slice(1) : v) === JSON.stringify(first))) prop['const'] = first;
@@ -217,7 +239,7 @@ function fieldSchema(sites: EmitSite[], key: string): Record<string, unknown> {
   }
   const notes: string[] = [];
   if (values.length === 1 && isExpression(values[0])) {
-    const words = describeExpression(values[0].slice(1), sites[0]!.context);
+    const words = describeExpression(values[0].slice(1), { ...sites[0]!.context, ...(withheld ? { withholdLiterals: true } : {}) });
     notes.push(`${words.charAt(0).toUpperCase()}${words.slice(1)}.`);
   }
   if (kinds.size === 1 && kinds.has('date')) notes.push('A date, or a date and time, in ISO 8601 form.');
@@ -225,14 +247,14 @@ function fieldSchema(sites: EmitSite[], key: string): Record<string, unknown> {
   return prop;
 }
 
-function payloadSchema(sites: EmitSite[]): Record<string, unknown> | undefined {
+function payloadSchema(sites: EmitSite[], withheld: (field: string) => boolean): Record<string, unknown> | undefined {
   if (sites.length === 0 || sites.some((s) => s.with !== undefined && !isObject(s.with))) return undefined;
   if (sites.every((s) => s.with === undefined)) return undefined;
   if (sites.some((s) => s.with === undefined)) return undefined;
   const order: string[] = [];
   for (const s of sites) for (const key of Object.keys(s.with as Obj)) if (!order.includes(key)) order.push(key);
   const properties: Record<string, unknown> = {};
-  for (const key of order) setOwn(properties, key, fieldSchema(sites.filter((s) => Object.hasOwn(s.with as Obj, key)), key));
+  for (const key of order) setOwn(properties, key, fieldSchema(sites.filter((s) => Object.hasOwn(s.with as Obj, key)), key, withheld(key)));
   const required = order.filter((key) => sites.every((s) => Object.hasOwn(s.with as Obj, key)));
   const schema: Record<string, unknown> = { type: 'object', properties };
   if (required.length > 0) schema['required'] = required;
@@ -301,10 +323,14 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
   const agent = agentSurface(linked);
   const def = linked.definition as unknown as Obj;
   const describe = own(own(agent, 'tools'), 'describe');
+  const wh = withholding(linked);
   const tools: ManifestTool[] = agentTools(linked).map((name) => {
     // A part's exported action is described in the part's own terms.
     const found = partExport(linked, name, 'actions');
     const holder = found?.linked ?? linked;
+    const inputSchema = fieldMapToJsonSchema(holder, own(own(own(holder.definition, 'actions'), found?.name ?? name), 'input') as FieldMap | undefined);
+    // A default that may end up in a sensitive entry is a value written in the definition for it.
+    for (const [field, schema] of entriesOf(own(inputSchema, 'properties'))) if (wh.input(name, field)) withoutDefaults(schema);
     const action = own(own(holder.definition, 'actions'), found?.name ?? name) as Obj;
     const override = asString(own(describe, name));
     const output = own(action, 'output');
@@ -313,7 +339,7 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
     return {
       name,
       description: override ?? asString(own(action, 'description')) ?? '',
-      inputSchema: fieldMapToJsonSchema(holder, own(action, 'input') as FieldMap | undefined),
+      inputSchema,
       ...(output !== undefined ? { outputSchema: toJsonSchema(holder, output as TypeRef) } : {}),
       confirm: confirm === true || isObject(confirm),
       ...(allow !== undefined && options.conditions !== false
@@ -332,6 +358,7 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
     const source = asString(own(own(entry, 'source'), 'call'));
     if (source !== undefined) res.source = found !== undefined ? `${found.part}.${source}` : source;
     if (sensitivity(holder).sensitive.has(entryName)) res.sensitive = true;
+    if (found === undefined ? wh.state(entryName) : withholding(holder).state(entryName)) withoutDefaults(res.schema);
     return { name: res.name, ...(res.description !== undefined ? { description: res.description } : {}), schema: res.schema, kind: res.kind, ...(res.source !== undefined ? { source: res.source } : {}), ...(res.sensitive ? { sensitive: true as const } : {}) };
   });
   const emitted = emittedEvents(linked);
@@ -350,7 +377,7 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
       if (found !== undefined) {
         const owners = [...new Set(found.sites.map((s) => s.owner))];
         ev.description = `Raised by ${owners.join(', ')}.`;
-        const payload = payloadSchema(found.sites);
+        const payload = payloadSchema(found.sites, (field) => wh.emitted(name, field));
         if (payload !== undefined) ev.payload = payload;
       }
     }

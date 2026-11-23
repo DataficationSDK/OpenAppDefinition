@@ -6,12 +6,13 @@
  */
 import { capabilityContract, capabilityEvent, contract, givenByUse, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
-import { parse, references } from '@openappdefinition/expr';
+import { parse, references, valueExpressions } from '@openappdefinition/expr';
+import { callSites } from './outside.ts';
 import { phraseExpression } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
 import type { Entry, Explanation, Line, Section, SectionId, Text } from './model.ts';
 import { WITHHELD_WRITTEN, describeHandler, describeSteps, describeValue, hasLiteral, itemNoun, pathWords, sensitiveEntries, targetEntry } from './steps.ts';
-import { reaches, withholding } from './withhold.ts';
+import { withholding } from './withhold.ts';
 import type { Withholding } from './withhold.ts';
 import type { StepContext } from './steps.ts';
 import { agentEvents, agentResources, agentSurface, agentTools, capabilitiesWithTrait, egressOrigins, grantsOn, partExport, permitsEgress, reachableOrigins, sensitivity } from './surface.ts';
@@ -434,7 +435,7 @@ class Explainer {
       const reads = origins.filter((o) => !o.sends);
       const parts: Text[] = [];
       if (sends.length > 0) parts.push(cat('it can send data to ', joinList(sends.map(named))));
-      if (reads.length > 0) parts.push(cat('it can only read or load content from ', joinList(reads.map(named))));
+      if (reads.length > 0) parts.push(cat('it reads or loads content from ', joinList(reads.map(named)), ', and each of those requests carries its path, query and headers there'));
       out.push(line(cat('Web origins: ', joinList(parts, 'and'), '.'), '/capabilities', 'network'));
     }
     const partNames = keysOf(own(def, 'parts'));
@@ -575,10 +576,9 @@ class Explainer {
     if (Object.hasOwn(entry as Obj, 'derive')) {
       const derive = own(entry, 'derive');
       const phrase = this.expr(derive, { condition: false });
-      // The formula of a sensitive entry may spell out its value, so only what it reads is named.
-      if (this.sensitive.has(name) && (typeof derive !== 'string' || hasLiteral(`=${derive}`))) {
-        // The formula of a sensitive entry may spell out its value, so the values written in it are not shown.
-        const hidden = this.expr(derive, { condition: false, withholdLiterals: true });
+      // The formula of a sensitive entry may spell out its value, so the values written in it that it could produce are not shown.
+      const hidden = this.sensitive.has(name) && (typeof derive !== 'string' || hasLiteral(`=${derive}`)) ? this.expr(derive, { condition: false, withholdLiterals: true }) : undefined;
+      if (hidden !== undefined && plain(hidden) !== plain(phrase)) {
         const note = ' The values written in its formula are not shown because the entry is sensitive.';
         if (plain(hidden).length <= LONG_PHRASE) lines.push(line(cat('Calculated: ', hidden, '.', note), `${p}/derive`, 'kind'));
         else lines.push(line(cat('Calculated from ', this.inputsOf(derive), '.', note), `${p}/derive`, 'kind'));
@@ -608,6 +608,8 @@ class Explainer {
       else if (this.sensitive.has(name)) {
         // An explanation is shown and passed around, so it never carries a value of a sensitive entry.
         lines.push(line([t('Stored. It starts with a value that is not shown because the entry is sensitive.')], `${p}/initial`, 'kind'));
+      } else if (this.wh.state(name) && hasLiteral(initial)) {
+        lines.push(line([t(`Stored. It starts with ${WITHHELD_WRITTEN}.`)], `${p}/initial`, 'kind'));
       } else {
         const v = describeValue(initial, ctx, `${p}/initial`);
         if (v.fields !== undefined) lines.push(line(cat('Stored. It starts as ', v.text, ' with:'), `${p}/initial`, 'kind', v.fields));
@@ -703,8 +705,7 @@ class Explainer {
     const fields = entriesOf(input);
     if (fields.length === 0) lines.push(line([t('It needs no input.')], p, 'input'));
     else {
-      const reach = this.wh.action(name);
-      lines.push(line([t('It needs:')], `${p}/input`, 'input', fields.map(([f, field]) => this.fieldLine(f, field, ptr('actions', name, 'input', f), reaches(reach, f)))));
+      lines.push(line([t('It needs:')], `${p}/input`, 'input', fields.map(([f, field]) => this.fieldLine(f, field, ptr('actions', name, 'input', f), this.wh.input(name, f)))));
     }
     const output = own(action, 'output');
     if (output !== undefined) lines.push(line(cat('It gives back ', typeWords(output), '.'), `${p}/output`, 'output'));
@@ -731,7 +732,7 @@ class Explainer {
       for (const w of ways) lines.push(line([t(w)], p, 'exposure'));
     }
     if (this.withSteps) {
-      const steps = describeSteps(own(action, 'steps'), `${p}/steps`, this.stepCtx({ input: 'action', inputFields: input as never }));
+      const steps = describeSteps(own(action, 'steps'), `${p}/steps`, this.stepCtx({ input: 'action', inputFields: input as never, origin: { kind: 'action', name } }));
       lines.push(line([t(steps.length === 0 ? 'It does nothing.' : 'What it does:')], `${p}/steps`, 'steps', steps));
     }
     return { pointer: p, kind: 'action', name, title: [nm(name)], ...this.optDesc(own(action, 'description'), `${p}/description`), lines };
@@ -937,7 +938,7 @@ class Explainer {
     const ctx: ExpressionContext = eventCtx === undefined ? {} : { event: eventCtx };
     const timed = isObject(when) && (Object.hasOwn(when, 'every') || Object.hasOwn(when, 'lifecycle'));
     const sentence = cat(head, cond !== undefined ? cat(', if ', this.expr(cond, { ...ctx, condition: true }), ', then:') : timed ? ', it does this:' : ', then:');
-    const steps = this.withSteps ? describeSteps(own(rule, 'do'), `${p}/do`, this.stepCtx(ctx)) : [];
+    const steps = this.withSteps ? describeSteps(own(rule, 'do'), `${p}/do`, this.stepCtx({ ...ctx, origin: { kind: 'rule', name } })) : [];
     lines.push(line(sentence, `${p}/when`, 'trigger', steps));
     if (isObject(when) && when['initial'] === true) lines.push(line([t('It also runs when someone opens the app while that is already true, for that person.')], `${p}/when/initial`, 'trigger'));
     if (isObject(when) && Object.hasOwn(when, 'becomes') && cond !== undefined) {
@@ -994,7 +995,7 @@ class Explainer {
     } else lines.push(line([t('There is one of this process for the whole app.')], p, 'kind'));
     lines.push(line(cat('It starts at the stage ', nm(asString(own(flow, 'initial')) ?? ''), '.'), `${p}/initial`, 'initial'));
     const itemEntry = collection ? targetEntry(over['collection']) : undefined;
-    const ctx: StepContext = this.stepCtx({ event: 'payload', ...(noun !== undefined ? { item: { noun } } : {}), ...(itemEntry !== undefined ? { itemEntry } : {}) });
+    const ctx: StepContext = this.stepCtx({ event: 'payload', origin: { kind: 'flow', flow: name }, ...(noun !== undefined ? { item: { noun } } : {}), ...(itemEntry !== undefined ? { itemEntry } : {}) });
     const stages: Line[] = [];
     for (const [stage, st] of entriesOf(own(flow, 'states'))) {
       const sp = ptr('flows', name, 'states', stage);
@@ -1006,9 +1007,9 @@ class Explainer {
       for (const [event, transitions] of entriesOf(own(st, 'on'))) {
         const tp = ptr('flows', name, 'states', stage, 'on', event);
         if (Array.isArray(transitions)) {
-          const options = transitions.map((tr, i) => this.transitionLine(tr, `${tp}/${i}`, ctx, true, i === transitions.length - 1));
+          const options = transitions.map((tr, i) => this.transitionLine(tr, `${tp}/${i}`, { ...ctx, origin: { kind: 'flow', flow: name, event } }, true, i === transitions.length - 1));
           children.push(line(cat('On ', nm(event), ', the first of these that applies:'), tp, 'move', options));
-        } else children.push(this.transitionLine(transitions, tp, ctx, false, false, cat('On ', nm(event), ': ')));
+        } else children.push(this.transitionLine(transitions, tp, { ...ctx, origin: { kind: 'flow', flow: name, event } }, false, false, cat('On ', nm(event), ': ')));
       }
       for (const [duration, tr] of entriesOf(own(st, 'after'))) {
         const ap = ptr('flows', name, 'states', stage, 'after', duration);
@@ -1326,12 +1327,12 @@ class Explainer {
     const title = own(view, 'title');
     if (title !== undefined) lines.push(line(cat('Its title is ', describeValue(title, ctx, `${p}/title`).text, '.'), `${p}/title`, 'title'));
     const inputs = entriesOf(own(view, 'input'));
-    if (inputs.length > 0) lines.push(line([t('It is opened with:')], `${p}/input`, 'input', inputs.map(([f, field]) => this.fieldLine(f, field, ptr('surfaces', 'visual', 'views', name, 'input', f)))));
+    if (inputs.length > 0) lines.push(line([t('It is opened with:')], `${p}/input`, 'input', inputs.map(([f, field]) => this.fieldLine(f, field, ptr('surfaces', 'visual', 'views', name, 'input', f), this.wh.viewInput(name, f)))));
     if (viewState.length > 0) {
       lines.push(line([t('It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:')], `${p}/state`, 'viewState', viewState.map(([f, entry]) => {
         const sp = ptr('surfaces', 'visual', 'views', name, 'state', f);
         const initial = own(entry, 'initial');
-        const start = initial === undefined ? [t('it starts empty')] : cat('it starts as ', describeValue(initial, ctx, `${sp}/initial`).text);
+        const start = initial === undefined ? [t('it starts empty')] : this.wh.viewState(name, f) && hasLiteral(initial) ? [t(`it starts as ${WITHHELD_WRITTEN}`)] : cat('it starts as ', describeValue(initial, ctx, `${sp}/initial`).text);
         const description = asString(own(entry, 'description'));
         return line(cat(nm(f), ': ', typeWords(own(entry, 'type')), ' (', start, ')', description !== undefined ? cat('. Described as: ', author(description, `${sp}/description`)) : [], '.'), sp, 'field');
       })));
@@ -1476,7 +1477,7 @@ class Explainer {
       const target = asString(own(inputs, key));
       const entry = targetEntry(target);
       // A value written here is stored in the part; when the part keeps it in a sensitive entry, or where that cannot be told, it is not shown.
-      const hidden = hasLiteral(value) && (entry === undefined || sensitivity(child).sensitive.has(entry));
+      const hidden = hasLiteral(value) && (entry === undefined || this.wh.partInput(name, key));
       const shown = hidden ? [t('a value written in the definition')] : describeValue(value, { linked: this.linked }, ptr('parts', name, 'with', key)).text;
       lines.push(line(cat('Its ', target !== undefined && target.startsWith('state.') ? pathWords(target, {}) : [nm(key)], ' always follows ', shown, ' from this app', hidden ? ' (the value is not shown because the included app may keep it in a sensitive entry).' : '.'), ptr('parts', name, 'with', key), 'input'));
     }
@@ -1505,7 +1506,7 @@ class Explainer {
     if (reachableOrigins(this.linked).length === 0) {
       out.push(line([t('This app names no web origin it may contact or load content from.')], '/capabilities', 'none'));
     } else {
-      out.push(line([t('The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there; where it only reads, it can only read, or load content such as images, from there.')], '/capabilities', 'origins'));
+      out.push(line([t('The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there. Where it only reads, the app reads or loads content such as images from there, but every request still carries what the app asks for, its path, query and headers, to that origin.')], '/capabilities', 'origins'));
     }
     if (keysOf(own(this.def, 'capabilities')).length > 0) {
       out.push(line([t('Outside services are connected by the host, which decides how they reach the network.')], '/capabilities', 'services'));
@@ -1522,7 +1523,8 @@ class Explainer {
       if (conf === undefined) lines.push(line([t('The definition leaves it to the host: the app’s owner or the host’s policy supplies it when the service is connected.')], pointer, 'origin'));
       else lines.push(line(cat('It is set to ', typeof conf === 'string' && conf.startsWith('=') ? phraseExpression(conf.slice(1), { linked: this.linked }) : describeValue(conf, {}, pointer).text, '.'), pointer, 'origin'));
     }
-    lines.push(line([t(o.sends ? 'The app can send data to it.' : 'The app can only read, or load content from, it.')], pointer, 'sends'));
+    lines.push(line([t(o.sends ? 'The app can send data to it.' : 'The app reads or loads content from it. What it asks for, the path, query and headers of each request, is sent to the origin.')], pointer, 'sends'));
+    lines.push(...this.addressLines(o));
     const service = o.part.length > 0 ? cat(nm(o.capability), ' of the included app ', nm(o.part[o.part.length - 1]!)) : [nm(o.capability)];
     lines.push(line(cat('Reached through ', service, ', with the ', o.grants.length === 1 ? 'permission ' : 'permissions ', joinList(o.grants.map((g) => cat(nm(g.name.split('.').pop()!), ' (', g.part.length > 0 ? cat('of the included app ', nm(g.part[g.part.length - 1]!), ', ') : [], g.sends ? 'which can send)' : 'which only reads)'))), '.'), pointer, 'via'));
     if (o.part.length === 0) {
@@ -1535,6 +1537,58 @@ class Explainer {
       if (remote.length > 0 && o.grants.some((g) => g.loads)) lines.push(line([t('Content the screens load from the web, which the host allows only from origins a reading permission covers:')], pointer, 'remote', remote));
     }
     return { pointer, kind: 'origin', name: o.origin ?? o.capability, title, lines };
+  }
+
+  /**
+   * The calls that reach an origin and put the app's data in what they ask
+   * for: a computed `path`, `query` or `headers`, which the origin receives
+   * whatever the permission's effect.
+   */
+  private addressLines(o: ReachableOrigin): Line[] {
+    const out: Line[] = [];
+    // Follow the same capability through every part that maps onto it, as the origins themselves are found.
+    const visit = (current: Linked, path: string[], aliases: Set<string>, depth: number): void => {
+      if (depth > 8) return;
+      for (const site of callSites(current)) {
+        const dot = site.ref.indexOf('.');
+        if (dot <= 0 || !aliases.has(site.ref.slice(0, dot))) continue;
+        const entries: string[] = [];
+        let computed = false;
+        for (const key of ['path', 'query', 'headers']) {
+          const value = own(site.with, key);
+          if (value === undefined || !hasExpression(value)) continue;
+          computed = true;
+          try {
+            for (const { source } of valueExpressions(value)) for (const ref of references(parse(source))) if (ref[0] === 'state' && ref[1] !== undefined && !entries.includes(ref[1])) entries.push(ref[1]);
+          } catch {
+            // What it reads cannot be told; it is still named as computed.
+          }
+        }
+        if (!computed && !(typeof site.with === 'string')) continue;
+        const sens = sensitivity(current).sensitive;
+        const secret = entries.filter((e) => sens.has(e));
+        const who = path.length > 0 ? cat(site.label, ' of the included app ', nm(path[path.length - 1]!)) : site.label;
+        out.push(line(cat(capitalFirst(who), ' puts the app’s data in what it asks for there', entries.length > 0 ? cat(' (', joinList(entries.map((e) => [nm(e)])), ')') : [], secret.length > 0 ? cat(', including sensitive values (', joinList(secret.map((e) => [nm(e)])), '), which the origin receives') : [], '.'), path.length === 0 ? site.pointer : ptr('parts', path[0]!), 'address'));
+      }
+      for (const [name, part] of entriesOf(own(current.definition, 'parts'))) {
+        const child = own(current.parts, name) as Linked | undefined;
+        if (child === undefined) continue;
+        const mapping = own(part, 'capabilities');
+        const inner = new Set<string>();
+        for (const [childAlias, parentAlias] of entriesOf(mapping)) if (typeof parentAlias === 'string' && aliases.has(parentAlias)) inner.add(childAlias);
+        if (path.length + 1 === o.part.length && o.part[path.length] === name) inner.add(o.capability);
+        if (inner.size > 0) visit(child, [...path, name], inner, depth + 1);
+      }
+    };
+    const start = o.part.length === 0 ? new Set([o.capability]) : new Set<string>();
+    if (o.part.length === 0) visit(this.linked, [], start, 0);
+    else {
+      // An origin declared inside a part: start at that part.
+      let holder: Linked | undefined = this.linked;
+      for (const name of o.part) holder = holder === undefined ? undefined : (own(holder.parts, name) as Linked | undefined);
+      if (holder !== undefined) visit(holder, o.part, new Set([o.capability]), o.part.length);
+    }
+    return out.slice(0, 20);
   }
 
   private networkEntries(): Entry[] {
@@ -1552,6 +1606,21 @@ class Explainer {
     const p = ptr('roles', name);
     return { pointer: p, kind: 'role', name, title: cat('the ', nm(name), ' role'), ...this.optDesc(own(role, 'description'), `${p}/description`), lines: [] };
   }
+}
+
+/** Whether a dynamic value holds an expression anywhere. */
+function hasExpression(value: unknown, depth = 0): boolean {
+  if (depth > 40) return true;
+  if (typeof value === 'string') return value.startsWith('=') && !value.startsWith('==');
+  if (Array.isArray(value)) return value.some((v) => hasExpression(v, depth + 1));
+  if (isObject(value)) return Object.values(value).some((v) => hasExpression(v, depth + 1));
+  return false;
+}
+
+function capitalFirst(text: Text): Text {
+  const first = text[0];
+  if (first === undefined || first.type !== 'text') return text;
+  return [{ type: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...text.slice(1)];
 }
 
 /** `core:image` as "the image control". */

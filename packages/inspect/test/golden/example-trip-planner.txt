@@ -161,7 +161,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Funded
     Described as: “Whether enough has been saved to pay for the whole trip.”
-    - Calculated: whether trip cost is more than a value written in the definition and remaining of the savings part is a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
+    - Calculated: whether trip cost is more than 0 and remaining of the savings part is 0.
     - It holds yes or no.
     - Sensitive, because it is calculated from sensitive values (remaining of the included app savings): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.

@@ -140,7 +140,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Progress
     Described as: “The share of the goal saved so far, from 0 to 1.”
-    - Calculated: (the smaller of (saved divided by goal) and a value written in the definition) if goal is more than a value written in the definition; otherwise a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
+    - Calculated: (the smaller of (saved divided by goal) and a value written in the definition) if goal is more than 0; otherwise a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
     - It holds a number.
     - Sensitive, because it is calculated from sensitive values (saved): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
@@ -154,7 +154,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Per week
     Described as: “How much to put aside each week from now on to reach the goal by the target date.”
-    - Calculated: nothing if days left is not set; remaining if days left is less than a value written in the definition; otherwise the formula `round(state.remaining / (state.daysLeft / …), …)`. The values written in its formula are not shown because the entry is sensitive.
+    - Calculated: nothing if days left is not set; remaining if days left is less than 7; otherwise (remaining divided by (days left divided by a value written in the definition)) rounded to as many decimal places as a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
     - It holds a number, or nothing.
     - Sensitive, because it is calculated from sensitive values (remaining): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
@@ -167,7 +167,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * On track
     Described as: “Whether savings are within a tenth of where an even pace would put them today.”
-    - Calculated: whether expected by now is not set or saved is at least expected by now times a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
+    - Calculated: whether expected by now is not set or saved is at least expected by now times 0.9.
     - It holds yes or no.
     - Sensitive, because it is calculated from sensitive values (saved): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.

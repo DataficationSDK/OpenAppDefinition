@@ -175,3 +175,25 @@ test('the manifest lists the main sections in order, with computed labels and co
   const none = agentManifest(await linkDefinition(readDefinition(kitchenSink)));
   assert.equal(none.navigation, undefined);
 });
+
+test('the manifest gives no value written in the definition that can become a sensitive value', async () => {
+  const def = {
+    oad: '0.2', id: 'com.example.codes', version: '1.0.0', meta: { name: 'Codes', description: 'Codes.' },
+    state: { pin: { type: 'string?', sensitive: true }, note: { type: 'string?' } },
+    actions: {
+      setPin: { description: 'Set the code.', input: { code: { type: 'string', default: 'hidden-marker' }, label: { type: 'string', default: 'shown-default' } }, steps: [{ set: 'state.pin', to: '=input.code' }] },
+      pick: { description: 'Pick.', steps: [{ emit: 'picked', with: { code: 'hidden-marker', label: 'shown-const' } }] },
+    },
+    rules: { keep: { description: 'Keep.', when: { event: 'picked' }, do: [{ set: 'state.pin', to: '=event.code' }] } },
+    surfaces: { agent: { events: { include: ['picked'] } } },
+  };
+  const manifest = agentManifest(await linkDefinition(def as unknown as Definition));
+  const text = JSON.stringify(manifest);
+  assert.ok(!text.includes('hidden-marker'));
+  const props = (manifest.tools[0]!.inputSchema as any).properties;
+  assert.equal(props.code.default, undefined);
+  assert.equal(props.label.default, 'shown-default');
+  const payload = (manifest.events[0]!.payload as any).properties;
+  assert.deepEqual(payload.code, { type: 'string' });
+  assert.deepEqual(payload.label, { const: 'shown-const' });
+});

@@ -418,9 +418,10 @@ test('a change in what a catalog makes of a request is reported, though the defi
   widened(wider, /What it covers is now rated high sensitivity, where it was low/);
   widened(wider, /It now also covers the operation upload, which acts outside the app/);
   widened(await compare('1.0.0', '1.3.0'), /Its service is now marked metered: using it may cost money/);
+  // Going back, the request is asked again, which alone would not widen; but the capability also stops being personal, so one answer from the owner now covers everyone.
   const asked = await compare('1.1.0', '1.0.0');
-  const back = asked.permissions.find((c) => /It is now asked/.test(text(c)));
-  assert.ok(back !== undefined && back.widens === false, asked.permissions.map(text).join('\n'));
+  const back = widened(asked, /It is now asked: its contract no longer says its scopes are given by use/);
+  assert.match(text(back), /It is now answered by the app’s owner for everyone who uses this copy of the app/);
 });
 
 /** An included payment app in two versions: the second drops the check and the confirmation on its exported action. */
@@ -469,4 +470,100 @@ test('no change sentence ends in a dangling word', async () => {
       walk(c.details);
     }
   }
+});
+
+test('steps that lose a refusal, or a move that does more, are listed as widening', async () => {
+  const base = approvals();
+  base.actions.spend = { description: 'Spend.', input: { amount: { type: 'number' } }, steps: [{ if: 'input.amount > 100', then: [{ fail: 'app.tooMuch', message: 'Too much.' }] }] };
+  base.flows.approval.states.pending.on.approve.do = [{ if: 'size(state.reqs) > 10', then: [{ fail: 'app.busy', message: 'Busy.' }] }];
+  base.flows.approval.states.approved.enter = [{ emit: 'done' }];
+  widened(await changed((a) => { a.actions.spend.steps = []; }, base), /A check that could refuse the action spend was removed or changed/);
+  widened(await changed((a) => { a.actions.spend.steps[0].if = 'input.amount > 100000'; }, base), /A check that could refuse the action spend was removed or changed/);
+  widened(await changed((a) => { delete a.flows.approval.states.pending.on.approve.do; }, base), /A check that could refuse the move on approve from pending in the approval process was removed or changed/);
+  widened(await changed((a) => { a.flows.approval.states.pending.on.reject.do = [{ run: 'approve', with: { id: '=item.id' } }]; }, base), /The move on reject from pending in the approval process now also runs the action approve\./);
+  widened(await changed((a) => { a.flows.approval.states.approved.enter = [{ emit: 'paid' }]; }, base), /Arriving at the stage approved of the approval process now also raises the event paid\./);
+  // A change that neither drops a refusal nor adds an effect is still named with the move, and is not a permission change.
+  const plain = await changed((a) => { a.flows.approval.states.pending.on.approve.do.push({ set: 'state.reqs', to: [] }); }, base);
+  assert.ok(plain.changes.some((c) => /What happens in the move on approve from pending in the approval process changed\./.test(text(c))));
+  // A refusal added is a narrowing change, not nothing at all.
+  const added = await changed((a) => { a.actions.spend.steps.push({ fail: 'app.never', message: 'Never.' }); }, base);
+  assert.doesNotMatch(renderChange(added), /Nothing that affects what the app may touch/);
+  narrowed(added, /A new check can refuse the action spend/);
+});
+
+test('a change to what a flow runs over is widening', async () => {
+  widened(await changed((a) => { a.flows.approval.over.field = 'state'; }), /What the approval process runs over changed/);
+  widened(await changed((a) => { delete a.flows.approval.over; }), /it is now one process for the whole app/);
+});
+
+test('a refusal lost two included apps down comes out as widening', async () => {
+  const inner = (version: string, guarded: boolean): Def => ({
+    oad: '0.2', id: 'com.example.innermost', version, meta: { name: 'Inner', description: 'Inner.' },
+    state: { n: { type: 'number', initial: 0, scope: 'shared' } },
+    actions: { spend: { description: 'Spend.', input: { amount: { type: 'number' } }, steps: [...(guarded ? [{ if: 'input.amount > 100', then: [{ fail: 'app.tooMuch', message: 'Too much.' }] }] : []), { set: 'state.n', to: '=state.n + input.amount' }] } },
+    exports: { actions: ['spend'] },
+  });
+  const middle = (version: string): Def => ({
+    oad: '0.2', id: 'com.example.middling', version, meta: { name: 'Middle', description: 'Middle.' },
+    uses: { definitions: { i: { id: 'com.example.innermost', version } } },
+    parts: { inner: { definition: 'i' } },
+  });
+  const root = (version: string): Def => ({
+    oad: '0.2', id: 'com.example.top', version: '1.0.0', meta: { name: 'Top', description: 'Top.' },
+    uses: { definitions: { m: { id: 'com.example.middling', version } } },
+    parts: { mid: { definition: 'm' } },
+  });
+  const extra = [inner('1.0.0', true), inner('1.1.0', false), middle('1.0.0'), middle('1.1.0')];
+  const result = explainChange(await linkWith(root('1.0.0'), extra), await linkWith(root('1.1.0'), extra));
+  widened(result, /In the included app mid: in the included app inner: a check that could refuse the action spend was removed or changed/);
+});
+
+test('a catalog update that makes a used prop load from the web is an outside change', async () => {
+  const viewers = (version: string, remote: boolean): Def => ({
+    oadCatalog: '0.2', id: 'com.example.viewers', version, meta: { name: 'Viewers', description: 'Viewers.' },
+    contracts: { viewer: { kind: 'control', intent: 'Show a picture.', interface: { props: { src: { type: 'string', description: 'Picture.', ...(remote ? { remote: true } : {}) } } } } },
+  });
+  const app = (version: string): Def => ({
+    oad: '0.2', id: 'com.example.pictures', version: '1.0.0', meta: { name: 'Pictures', description: 'Pictures.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' }, vw: { id: 'com.example.viewers', version } } },
+    state: { secret: { type: 'string', initial: 'x', sensitive: true } },
+    capabilities: { img: { contract: 'core:http', description: 'Images.', config: { origin: 'https://img.example' } } },
+    grants: { pics: { capability: 'img', scopes: ['http.read'], reason: 'Show pictures.' } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'vw:viewer', props: { src: '=`https://img.example/a.png?u=${state.secret}`' } } } } } },
+  });
+  const extra = [viewers('1.0.0', false), viewers('1.1.0', true)];
+  const result = explainChange(await linkWith(app('1.0.0'), extra), await linkWith(app('1.1.0'), extra));
+  const found = result.permissions.find((c) => /The screen home now loads content from the web for its viewer control \(the src prop\), from “https:\/\/img\.example”\. The address it loads is made from sensitive values \(secret\), which the origin then receives\./.test(text(c)));
+  assert.ok(found !== undefined && found.outside === true, result.permissions.map(text).join('\n'));
+});
+
+test('a capability that stops being personal, a scope described differently and new pricing are reported', async () => {
+  const notes = (version: string, edit: (c: Def) => void = () => {}): Def => {
+    const c: Def = {
+      oadCatalog: '0.2', id: 'com.example.notes', version, meta: { name: 'Notes', description: 'Notes.' },
+      contracts: { notes: { kind: 'capability', intent: 'Keep notes.', distribution: { license: 'x', pricing: { model: 'paid', terms: 'https://t.example/1' } }, interface: {
+        operations: { list: { description: 'List notes.', scope: 'notes.read', effect: 'read' } },
+        scopes: { 'notes.read': { description: 'Read your notes.', sensitivity: 'medium' } },
+        traits: ['personal'],
+      } } },
+    };
+    edit(c);
+    return c;
+  };
+  const app = (version: string): Def => ({
+    oad: '0.2', id: 'com.example.notebook', version: '1.0.0', meta: { name: 'Notebook', description: 'Notebook.' },
+    uses: { catalogs: { n: { id: 'com.example.notes', version } } },
+    capabilities: { notes: { contract: 'n:notes', description: 'Notes.' } },
+    grants: { read: { capability: 'notes', scopes: ['notes.read'], reason: 'Show your notes.' } },
+  });
+  const compare = async (edit: (c: Def) => void): Promise<ChangeExplanation> => {
+    const extra = [notes('1.0.0'), notes('1.1.0', edit)];
+    return explainChange(await linkWith(app('1.0.0'), extra), await linkWith(app('1.1.0'), extra));
+  };
+  widened(await compare((c) => { c.contracts.notes.interface.traits = []; }), /It is now answered by the app’s owner for everyone who uses this copy of the app/);
+  widened(await compare((c) => { c.contracts.notes.interface.scopes['notes.read'].description = 'Read your notes and send copies to the provider.'; }), /The scope “notes\.read” is now described differently\. \| Before: “Read your notes\.” \| Now: “Read your notes and send copies to the provider\.”/);
+  widened(await compare((c) => { c.contracts.notes.distribution.pricing = { model: 'metered', terms: 'https://t.example/1' }; }), /Its service is now marked metered: using it may cost money \(it was marked paid\)/);
+  const terms = await compare((c) => { c.contracts.notes.distribution.pricing.terms = 'https://t.example/2'; });
+  const found = terms.permissions.find((x) => /The pricing terms of its service changed/.test(text(x)));
+  assert.ok(found !== undefined && found.widens === false, terms.permissions.map(text).join('\n'));
 });

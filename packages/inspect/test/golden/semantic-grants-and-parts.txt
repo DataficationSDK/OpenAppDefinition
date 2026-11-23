@@ -15,7 +15,7 @@ SUMMARY
 - People use it on 1 screen.
 - AI agents can call 2 actions and read 2 values.
 - It runs no code of its own.
-- Web origins: it can only read or load content from “https://images.example.com”.
+- Web origins: it reads or loads content from “https://images.example.com”, and each of those requests carries its path, query and headers there.
 - It includes 1 other app: budget.
 
 WHAT IT HOLDS (2)
@@ -200,11 +200,11 @@ An included app keeps its own values. This app sees only what the included app s
 WHERE IT CAN REACH ON THE NETWORK (1)
 -------------------------------------
 
-The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there; where it only reads, it can only read, or load content such as images, from there.
+The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there. Where it only reads, the app reads or loads content such as images from there, but every request still carries what the app asks for, its path, query and headers, to that origin.
 Outside services are connected by the host, which decides how they reach the network.
 
 * The web origin “https://images.example.com”
-    - The app can only read, or load content from, it.
+    - The app reads or loads content from it. What it asks for, the path, query and headers of each request, is sent to the origin.
     - Reached through images, with the permissions gallery (which only reads) and news (which only reads).
     - Content the screens load from the web, which the host allows only from origins a reading permission covers:
         - The screen home loads “https://images.example.com/hero.png” (for the picture control)
