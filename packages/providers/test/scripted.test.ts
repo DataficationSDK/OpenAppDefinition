@@ -348,8 +348,8 @@ test('scripted: an interactive operation is put to the person first; with no int
   assert.deepEqual(
     person.asked().map((a) => [a.person.id, a.agent?.id ?? null, a.app.name]),
     [
-      ['bob', null, 'Site Inspection'],
-      ['carol', 'agent-1', 'Site Inspection'],
+      ['bob', null, 'Site inspection'],
+      ['carol', 'agent-1', 'Site inspection'],
     ],
   );
   // Location is not interactive: its sample answers at once.
