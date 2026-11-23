@@ -203,8 +203,8 @@ async function walk(s: ViewSession, settle: () => Promise<void>, log: string[], 
 
 const examples = visualExamples();
 
-test('there are seven examples with a visual surface', () => {
-  assert.equal(examples.length, 7, examples.join(', '));
+test('there are eight examples with a visual surface', () => {
+  assert.equal(examples.length, 8, examples.join(', '));
 });
 
 for (const name of examples) {
@@ -258,6 +258,9 @@ for (const name of examples) {
 test('the premium chart is drawn by its fallback when the painter draws only core controls', async () => {
   const ex = await loadExample('support-dashboard-premium', { controls: (catalogId: string) => (catalogId === 'org.openappdefinition.core' ? 'full' : 'none') });
   const s = createSession(ex.app);
+  await s.settled();
+  // The chart is on the Overview section, which a person opens from the main navigation.
+  assert.equal(code(await s.chooseSection('overview')), 'ok');
   await s.settled();
   const chart = nodes(s.current()).find((n) => n.id === 'byPriorityBasic');
   assert.ok(chart !== undefined);

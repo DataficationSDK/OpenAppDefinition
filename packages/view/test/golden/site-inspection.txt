@@ -1,11 +1,16 @@
-view home "Site inspections"
+sections: *"Inspections" (home, icon check), "Your details" (profile, icon user)
+view home "Inspections"
 design org.openappdefinition.design.default 0.2.0
 - generic (stack)
-  - note (badge) "Online" success
-  - status (alert) "Add your details first" info "Your name and company are printed on every report."
-  - button (button) "Add your details" low emphasis icon user [variant quiet] [on press]
-  - group (group) "In progress on this device"
-    - list (list) "Inspections in progress" 0 item(s) empty "Nothing in progress."
+  - generic (grid) 3 columns
+    - group (stat) "In progress" value 0
+    - group (stat) "Waiting to send" value 0
+    - group (stat) "Sent" value 0
+  - paragraph (text) "Online: finished inspections are sent at once." caption
+  - group (group) "Add your details first" "Your name and company are printed on every report." [variant card]
+    - generic (stack) horizontal [variant toolbar]
+      - button (button) "Add your details" high emphasis icon user [variant primary] [on press]
+  - group (group) "In progress on this device" "Nothing in progress."
   - group (group) "Sent reports"
     - table (table) "Reports you have sent from any device" 0 row(s) empty "No reports sent yet."
-      columns: "Site" | "Inspected" | "Problems found" | "Report"
+      columns: "Site" | "Problems found" | "Inspected" | "Report"

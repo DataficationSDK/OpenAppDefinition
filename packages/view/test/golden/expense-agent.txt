@@ -1,0 +1,13 @@
+view home "Expenses"
+design org.openappdefinition.design.default 0.2.0
+- generic (stack)
+  - generic (grid) 4 columns
+    - group (stat) "Ready to claim" value 0 currency
+    - group (stat) "Need a reason" value 0
+    - group (stat) "On a claim" value 0
+    - group (stat) "File by" value "Dec 5, 2026"
+  - paragraph (text) "Your agent files receipts here and checks them against the policy. Nothing is claimed until you confirm it." caption
+  - generic (stack) horizontal [variant toolbar]
+    - button (button) "File a receipt" icon add [on press]
+  - grid (table) "Filed expenses" 0 row(s) empty "Nothing filed yet. Ask your agent to file your receipts, or file one yourself." [on select]
+    columns: "Merchant" | "Status" | "Amount" | "Date"

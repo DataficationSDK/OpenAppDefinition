@@ -1,13 +1,13 @@
-view play "Word Builder"
+view play "Play"
 design org.openappdefinition.design.default 0.2.0
 - generic (stack)
-  - application (canvas) "Word Builder board" 15 shape(s) "Ready to start." [on pointer, key]
-  - generic (stack) horizontal [variant toolbar]
-    - button (button) "Start" high emphasis icon play [variant primary] [on press]
   - generic (grid) 3 columns
     - group (stat) "Score" value 0
     - group (stat) "Words found" value 0
     - group (stat) "Best on this device" value 0
+  - application (canvas) "Word builder board" 4 shape(s) "Ready to start." [on pointer, key]
+  - generic (stack) horizontal [variant toolbar]
+    - button (button) "Start" high emphasis icon play [variant primary] [on press]
   - group (group) "Words found"
     - list (list) "Words found this round" 0 item(s) empty "No words yet."
   - slider (slider) "Seconds per round" value 90 [bound value]

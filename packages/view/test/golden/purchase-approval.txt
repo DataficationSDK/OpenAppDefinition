@@ -1,18 +1,9 @@
-view home "Purchase approvals"
+sections: *"Your requests" (home, icon file), "Finance" (finance, icon users)
+view home "Your requests"
 design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - generic (stack) horizontal [variant row]
-    - paragraph (text) "Requests over 500 USD need your manager's approval, then finance's." caption
+    - paragraph (text) "Requests over $500 need your manager's approval, then finance's. Anything at or under it is approved at once." caption
     - button (button) "New request" high emphasis icon add [variant primary] [on press]
-  - group (group) "Your requests"
-    - grid (table) "Your purchase requests" 0 row(s) empty "You have not asked to buy anything yet. Use New request to start." [on select]
-      columns: "Request" | "Amount" | "Status" | "Created"
-  - group (group) "Finance overview"
-    - generic (grid) 3 columns
-      - group (stat) "Approved this month" value 0 currency
-      - group (stat) "Waiting for a decision" value 0
-      - group (stat) "Waiting over five days" value 0
-    - grid (table) "All requests waiting for a decision" 0 row(s) empty "No requests are waiting." [on select]
-      columns: "Request" | "From" | "Manager" | "Stage" | "Amount" | "Submitted"
-    - form (form) "Approval limit" not valid submit "Change limit" [on submit]
-      - spinbutton (numberInput) "Approval limit (now 500)" value null required [problem: Enter a number.] [bound value]
+  - grid (table) "Your purchase requests" 0 row(s) empty "You have not asked to buy anything yet. Use New request to start." [on select]
+    columns: "Request" | "Status" | "Amount" | "Asked"
