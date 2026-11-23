@@ -1,10 +1,10 @@
-App: “Support Dashboard (premium charts)”
-=========================================
+App: “Support plus”
+===================
 
 SUMMARY
 -------
 
-- “Support Dashboard (premium charts)” is an app with the id “com.example.support-dashboard-premium”, version “1.0.0”.
+- “Support plus” is an app with the id “com.example.support-dashboard-premium”, version “1.0.0”.
 - Its author describes it as: “The support dashboard with its priority chart drawn by a commercial chart control that adds a target line, value labels and export. On a host without that control it falls back to the core chart and works the same.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It was made from another app: “com.example.support-dashboard”, version “1.0.0”.
@@ -14,7 +14,7 @@ SUMMARY
 - Permissions: it asks for 2 permissions; 1 is given by use (chart export): nobody is asked for it in advance, because nothing happens under it unless the person does it themselves each time.
 - It can change data held by: files (save).
 - It uses parts marked as paid, which may cost money: “charts:breakdownChart” (paid).
-- People use it on 2 screens.
+- People use it on 3 screens.
 - AI agents can call 1 action and read 6 values.
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
@@ -293,21 +293,32 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (3)
+HOW IT CAN BE USED (5)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
 
+* Main sections
+    - Its main sections, in this order:
+        - The screen home, with the icon “chat”, labelled “Tickets”.
+        - The screen overview, with the icon “star”, labelled “Overview”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
 * The screen home
     - This is the first screen.
-    - Its title is “Support tickets”.
+    - Its title is “Tickets”.
     - From here you can start: filter tickets, clear filters, sort tickets and go to page.
     - It leads to the screens: ticket.
     - It changes these values directly as you use it: search draft.
+
+* The screen overview
+    - Its title is “Overview”.
+    - From here you can start: filter tickets.
+    - It leads to the screens: home.
     - It uses the breakdown chart control, which is marked paid: using it may cost money. Terms: “https://charts.example.com/pricing”.
 
 * The screen ticket
-    - Its title is “Ticket”.
+    - Its title is (“Ticket” if t is not set; otherwise subject of t), where t is the first entry of items of ticket page where its id is the id this screen was opened with.
     - It is opened with:
         - Id: text. Described as: “Which ticket to show.”
 

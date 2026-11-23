@@ -3,7 +3,7 @@
   "id": "com.example.trip-savings",
   "version": "1.0.0",
   "meta": {
-    "name": "Trip Savings",
+    "name": "Trip savings",
     "description": "Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.",
     "license": "Apache-2.0",
     "tags": [
@@ -11,9 +11,9 @@
       "travel",
       "goals"
     ],
-    "icon": "star"
+    "icon": "heart"
   },
-  "instructions": "Amounts are in the user's own currency. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.",
+  "instructions": "Amounts are in US dollars. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.",
   "tools": [
     {
       "name": "setGoal",
@@ -24,7 +24,7 @@
         "properties": {
           "amount": {
             "type": "number",
-            "description": "The new savings target, in your currency."
+            "description": "The new savings target, in US dollars."
           },
           "by": {
             "anyOf": [
@@ -60,7 +60,7 @@
         "properties": {
           "amount": {
             "type": "number",
-            "description": "How much you set aside, in your currency."
+            "description": "How much you set aside, in US dollars."
           },
           "note": {
             "type": "string",
@@ -120,7 +120,7 @@
   "resources": [
     {
       "name": "goal",
-      "description": "How much you want to have saved for the trip, in your own currency.",
+      "description": "How much you want to have saved for the trip, in US dollars.",
       "schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "number"

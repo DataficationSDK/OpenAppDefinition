@@ -3,7 +3,7 @@
   "id": "com.example.purchase-approval",
   "version": "1.0.0",
   "meta": {
-    "name": "Purchase Approvals",
+    "name": "Purchase approvals",
     "description": "Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.",
     "license": "Apache-2.0",
     "tags": [
@@ -1341,6 +1341,19 @@
           "sensitivity": "medium"
         }
       ]
+    }
+  ],
+  "navigation": [
+    {
+      "view": "home",
+      "label": "Your requests",
+      "icon": "file"
+    },
+    {
+      "view": "finance",
+      "label": "Finance",
+      "icon": "users",
+      "offeredWhen": "the user has the finance role"
     }
   ],
   "grants": null

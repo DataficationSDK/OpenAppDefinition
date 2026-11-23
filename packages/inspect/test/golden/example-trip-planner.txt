@@ -1,18 +1,18 @@
-App: “Trip Planner”
+App: “Trip planner”
 ===================
 
 SUMMARY
 -------
 
-- “Trip Planner” is an app with the id “com.example.trip-planner”, version “1.0.0”.
-- Its author describes it as: “Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip Savings, whose goal follows the trip's total cost and whose deadline is the departure date.”
+- “Trip planner” is an app with the id “com.example.trip-planner”, version “1.0.0”.
+- Its author describes it as: “Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip savings, whose goal follows the trip's total cost and whose deadline is the departure date.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 21 values and offers 6 actions.
 - On its own: it follows 4 rules that act without being asked and the app it includes, savings, also acts on its own.
 - Outside services: bank (required) and notify (optional).
 - Permissions: it asks for 2 permissions, 1 of them for apps it includes; 1 covers information rated high sensitivity (read savings deposits). It declines 1 more request on an included app’s behalf.
 - It can act outside the app (send, pay or publish) through: notify (send).
-- People use it on 4 screens.
+- People use it on 5 screens.
 - AI agents can call 6 actions and read 12 values.
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
@@ -174,7 +174,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Cost by category
     Described as: “The trip cost split by category, for the chart.”
-    - Calculated: the formula `['flights', 'lodging', 'food', 'activities', 'transport', 'other'].map(k, {category: k, label: upper(substring(k, 0, 1)) + substring(k, 1), amount: state.costs.filter(c, c.category == k).sumBy(c, c.amount)})` where its amount is more than 0.
+    - Calculated: the formula `['flights', 'lodging', 'food', 'activities', 'transport', 'other'].map(k, {category: k, label: {flights: 'Flights', lodging: 'Lodging', food: 'Food', activities: 'Activities', transport: 'Getting around', other: 'Other'}[k], amount: state.costs.filter(c, c.category == k).sumBy(c, c.amount)})` where its amount is more than 0.
     - It holds a list of values of any kind.
 
 WHAT IT CAN DO (6)
@@ -204,7 +204,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Label: text. Described as: “What it is, such as Return flights.”
         - Category: one of “flights”, “lodging”, “food”, “activities”, “transport” or “other”. Described as: “Which kind of cost it is.”
-        - Amount: a number. Described as: “How much it will cost in total, in your currency.”
+        - Amount: a number. Described as: “How much it will cost in total, in US dollars.”
         - Booked: yes or no (if left out, false). Described as: “Whether it is already booked.”
     - It gives back text.
     - It may be done only when (the length of the label given without spaces at either end) is more than 0 and the amount given is at least 0. Otherwise it is refused.
@@ -259,7 +259,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Save cash
     Described as: “Count cash you set aside for the trip toward the savings goal.”
     - It needs:
-        - Amount: a number. Described as: “How much, in your currency.”
+        - Amount: a number. Described as: “How much, in US dollars.”
         - Note: text (if left out, “Cash for the trip”). Described as: “A short note to recognize it by.”
     - It gives back text.
     - Anyone with access to the app may start it, but it is subject to the checks below.
@@ -302,7 +302,7 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
     - When the included app savings announces fell behind, if departs is set, then:
         - Call notify to send (this acts outside the app), with:
             - Title: “Trip savings are behind”
-            - Body: the text “Set aside about [(the event's per week, or 0 if there is none) rounded to a whole number] a week to have [destination, or “the trip” if there is none] paid for by [departs].”
+            - Body: the text “Set aside about [((the event's per week, or 0 if there is none) rounded to a whole number) written out as an amount of money in the currency “USD” and with 0 digits after the decimal point for display] a week to have [destination, or “the trip” if there is none] paid for by [departs written out for display in long form].”
             - View: “home”
             - If that fails, it carries on with the next step.
 
@@ -362,7 +362,7 @@ These are requests, not permissions already given: you or your host approve them
 
 * Read savings deposits (for the included app savings)
     Reason given: “See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.”
-    - Requested by the included app savings (“Trip Savings”), not by this app itself.
+    - Requested by the included app savings (“Trip savings”), not by this app itself.
     - It asks to use bank for:
         - “transactions.read”: “See transactions on your connected accounts: amounts, dates and descriptions.” Sensitivity: high.
     - This lets it:
@@ -376,7 +376,7 @@ These are requests, not permissions already given: you or your host approve them
 
 * Progress notices (for the included app savings)
     Reason given: “Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.”
-    - Requested by the included app savings (“Trip Savings”), not by this app itself.
+    - Requested by the included app savings (“Trip savings”), not by this app itself.
     - This app declines it, so it is never asked for, and what it covers does not work in the included app.
     - It asks to use notify for:
         - “notify.self”: “Send you notifications.” Sensitivity: low.
@@ -386,7 +386,7 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (5)
+HOW IT CAN BE USED (6)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
@@ -394,10 +394,16 @@ Screens, agents and voice all use the same actions, with the same checks. None o
 * The screen home
     - This is the first screen.
     - Its title is “Plan a trip” if destination is not set; otherwise the text “Trip to [destination]”.
-    - From here you can start: update cost, remove cost and set task done.
-    - It leads to the screens: edit trip, add cost and add cash.
+    - From here you can start: set task done.
+    - It leads to the screens: edit trip, cost, add cost and add cash.
     - It changes these values directly as you use it: draft destination, draft departs, draft returns and draft travelers.
     - It shows the screen summary of the included app savings.
+
+* The screen cost
+    - Its title is (“Cost” if c is not set; otherwise label of c), where c is the first entry of costs where its id is the id this screen was opened with.
+    - It is opened with:
+        - Id: text. Described as: “Which cost to show.”
+    - From here you can start: update cost and remove cost.
 
 * The screen edit trip
     - Its title is “Trip details”.
@@ -415,7 +421,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - It changes these values directly as you use it: draft amount and form error.
 
 * AI agents
-    Instructions for agents: “Amounts are in the user's own currency. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.”
+    Instructions for agents: “Amounts are in US dollars. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.”
     - Agents can call these actions as tools:
         - Plan trip (the tool “planTrip”).
         - Add cost (the tool “addCost”).
@@ -434,7 +440,7 @@ An included app keeps its own values. This app sees only what the included app s
 
 * The included app savings
     - It is the app “com.example.trip-savings” at a version matching “^1.0.0”, pinned to exact content by a digest.
-    - Found version “1.0.0”, named “Trip Savings”.
+    - Found version “1.0.0”, named “Trip savings”.
     - Its author describes it as: “Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.”
     - Its goal always follows trip cost from this app.
     - Its target date always follows departs from this app.

@@ -3,7 +3,7 @@
   "id": "com.example.support-dashboard-premium",
   "version": "1.0.0",
   "meta": {
-    "name": "Support Dashboard (premium charts)",
+    "name": "Support plus",
     "description": "The support dashboard with its priority chart drawn by a commercial chart control that adds a target line, value labels and export. On a host without that control it falls back to the core chart and works the same.",
     "license": "Apache-2.0",
     "tags": [
@@ -11,11 +11,11 @@
       "dashboard",
       "tickets"
     ],
-    "icon": "chat",
+    "icon": "star",
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-10zw1Kroqqvbt8iY_sPVtCn65jFQ6WJWy4vxP7gAGOw"
+      "digest": "sha256-uZoYw1hinwcgyxkg0k_Q1NtbKL2DWHTFtsCS2J8Me0g"
     }
   },
   "instructions": "Use findTickets to look tickets up. The counts by priority come from the 500 most recently updated open tickets; chartIsPartial says whether there are more.",
@@ -244,6 +244,18 @@
         "count": 20,
         "per": "P1D"
       }
+    }
+  ],
+  "navigation": [
+    {
+      "view": "home",
+      "label": "Tickets",
+      "icon": "chat"
+    },
+    {
+      "view": "overview",
+      "label": "Overview",
+      "icon": "star"
     }
   ],
   "grants": null

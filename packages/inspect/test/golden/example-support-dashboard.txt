@@ -1,18 +1,18 @@
-App: “Support Dashboard”
+App: “Support dashboard”
 ========================
 
 SUMMARY
 -------
 
-- “Support Dashboard” is an app with the id “com.example.support-dashboard”, version “1.0.0”.
-- Its author describes it as: “Shows the team's open support tickets by priority, refreshed every hour, with a searchable, sortable list of every ticket.”
+- “Support dashboard” is an app with the id “com.example.support-dashboard”, version “1.0.0”.
+- Its author describes it as: “Shows the team's open support tickets with their counts, a searchable, sortable list with each ticket opened beside it, and an overview by priority, refreshed every hour.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 15 values and offers 5 actions.
 - On its own: it fetches overview and ticket page from outside services again on a schedule. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
 - Outside services: helpdesk (required).
 - Permissions: it asks for 1 permission.
 - None of the permissions it asks for lets it change outside data or send, pay or publish anything.
-- People use it on 2 screens.
+- People use it on 3 screens.
 - AI agents can call 1 action and read 6 values.
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
@@ -271,20 +271,31 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (3)
+HOW IT CAN BE USED (5)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
 
+* Main sections
+    - Its main sections, in this order:
+        - The screen home, with the icon “chat”, labelled “Tickets”.
+        - The screen overview, with the icon “star”, labelled “Overview”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
 * The screen home
     - This is the first screen.
-    - Its title is “Support tickets”.
+    - Its title is “Tickets”.
     - From here you can start: filter tickets, clear filters, sort tickets and go to page.
     - It leads to the screens: ticket.
     - It changes these values directly as you use it: search draft.
 
+* The screen overview
+    - Its title is “Overview”.
+    - From here you can start: filter tickets.
+    - It leads to the screens: home.
+
 * The screen ticket
-    - Its title is “Ticket”.
+    - Its title is (“Ticket” if t is not set; otherwise subject of t), where t is the first entry of items of ticket page where its id is the id this screen was opened with.
     - It is opened with:
         - Id: text. Described as: “Which ticket to show.”
 

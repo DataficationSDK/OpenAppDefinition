@@ -3,8 +3,8 @@
   "id": "com.example.support-dashboard",
   "version": "1.0.0",
   "meta": {
-    "name": "Support Dashboard",
-    "description": "Shows the team's open support tickets by priority, refreshed every hour, with a searchable, sortable list of every ticket.",
+    "name": "Support dashboard",
+    "description": "Shows the team's open support tickets with their counts, a searchable, sortable list with each ticket opened beside it, and an overview by priority, refreshed every hour.",
     "license": "Apache-2.0",
     "tags": [
       "support",
@@ -219,6 +219,18 @@
         "count": 600,
         "per": "PT1H"
       }
+    }
+  ],
+  "navigation": [
+    {
+      "view": "home",
+      "label": "Tickets",
+      "icon": "chat"
+    },
+    {
+      "view": "overview",
+      "label": "Overview",
+      "icon": "star"
     }
   ],
   "grants": null

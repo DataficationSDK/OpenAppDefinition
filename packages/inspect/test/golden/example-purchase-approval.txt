@@ -1,10 +1,10 @@
-App: “Purchase Approvals”
+App: “Purchase approvals”
 =========================
 
 SUMMARY
 -------
 
-- “Purchase Approvals” is an app with the id “com.example.purchase-approval”, version “1.0.0”.
+- “Purchase approvals” is an app with the id “com.example.purchase-approval”, version “1.0.0”.
 - Its author describes it as: “Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 14 values, offers 11 actions and runs 1 multi-step process.
@@ -13,7 +13,7 @@ SUMMARY
 - Permissions: it asks for 3 permissions.
 - It can act outside the app (send, pay or publish) through: notify (send to).
 - It can change data held by: scheduler (wake at and cancel).
-- People use it on 4 screens.
+- People use it on 5 screens.
 - AI agents can call 9 actions and read 5 values.
 - It names 1 role: finance. The host decides who holds each role.
 - It runs no code of its own.
@@ -673,16 +673,27 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (5)
+HOW IT CAN BE USED (7)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
 
+* Main sections
+    - Its main sections, in this order:
+        - The screen home, with the icon “file”, labelled “Your requests”.
+        - The screen finance, with the icon “users”, offered only while the user has the finance role, labelled “Finance”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
 * The screen home
     - This is the first screen.
-    - Its title is “Purchase approvals”.
-    - From here you can start: set approval limit.
+    - Its title is “Your requests”.
     - It leads to the screens: new request and request.
+    - It changes these values directly as you use it: form error.
+
+* The screen finance
+    - Its title is “Finance”.
+    - From here you can start: set approval limit.
+    - It leads to the screens: request.
     - It changes these values directly as you use it: draft limit and form error.
 
 * The screen new request
@@ -691,7 +702,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - It changes these values directly as you use it: draft title, draft amount, draft vendor, draft category, draft description, draft needed by and form error.
 
 * The screen request
-    - Its title is “Purchase request”.
+    - Its title is (“Purchase request” if r is not set; otherwise title of r), where r is the first entry of requests where its id is the id this screen was opened with.
     - It is opened with:
         - Id: text. Described as: “Which request to show.”
     - From here you can start: approve request, send back request, reject request, submit request and withdraw request.

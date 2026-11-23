@@ -146,7 +146,7 @@ test('a removal that breaks other apps without a new major version is called out
   const result = await change(tripSavings, (a) => {
     delete a.actions.removeCashDeposit;
     a.surfaces.agent.tools.include = a.surfaces.agent.tools.include.filter((n: string) => n !== 'removeCashDeposit');
-    a.surfaces.visual.views.home.body.children[6].children[1].slots.cell.on.press = { navigate: 'back' };
+    a.surfaces.visual.views.deposit.body.children[1].children[3].on.press = { navigate: 'back' };
   });
   assert.match(renderChange(result), /That needs a new major version, but the major version did not go up\./);
 });

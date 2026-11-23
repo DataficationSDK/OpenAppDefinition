@@ -121,7 +121,7 @@ test('a part’s permission requests are attributed and show the parent’s narr
 test('markdown and text render the same structure', async () => {
   const explanation = explain(await linkDefinition(readDefinition(tripSavings)));
   const md = renderExplanation(explanation, 'markdown');
-  assert.match(md, /^# App: “Trip Savings”/);
+  assert.match(md, /^# App: “Trip savings”/);
   assert.match(md, /\n## What it holds \(23\)\n/);
   const withPointers = renderExplanation(explanation, 'text', { pointers: true });
   assert.match(withPointers, /\[\/state\/goal\]/);

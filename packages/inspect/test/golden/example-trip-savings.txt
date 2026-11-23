@@ -1,10 +1,10 @@
-App: “Trip Savings”
+App: “Trip savings”
 ===================
 
 SUMMARY
 -------
 
-- “Trip Savings” is an app with the id “com.example.trip-savings”, version “1.0.0”.
+- “Trip savings” is an app with the id “com.example.trip-savings”, version “1.0.0”.
 - Its author describes it as: “Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 23 values and offers 4 actions.
@@ -12,7 +12,7 @@ SUMMARY
 - Outside services: bank (required) and notify (optional).
 - Permissions: it asks for 2 permissions; 1 covers information rated high sensitivity (read savings deposits).
 - It can act outside the app (send, pay or publish) through: notify (send).
-- People use it on 4 screens.
+- People use it on 5 screens.
 - AI agents can call 4 actions and read 9 values.
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
@@ -23,7 +23,7 @@ WHAT IT HOLDS (23)
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
 
 * Goal
-    Described as: “How much you want to have saved for the trip, in your own currency.”
+    Described as: “How much you want to have saved for the trip, in US dollars.”
     - Stored. It starts as 5000.
     - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a number.
@@ -175,7 +175,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Recent deposits
     Described as: “The twenty most recent bank and cash deposits, newest first, for display.”
-    - Calculated: the formula `slice(reverse((default(state.deposits, []).map(d, {id: d.id, date: d.date, description: d.description, amount: d.amount, source: …}) + state.cashDeposits.map(c, {id: c.id, date: c.date, description: c.note, amount: c.amount, source: …})).sortBy(r, r.date)), …, …)`. The values written in its formula are not shown because the entry is sensitive.
+    - Calculated: the formula `slice(reverse((default(state.deposits, []).map(d, {id: d.id, date: d.date, description: d.description, amount: d.amount, source: …, pending: default(d.pending, …)}) + state.cashDeposits.map(c, {id: c.id, date: c.date, description: c.note, amount: c.amount, source: …, pending: …})).sortBy(r, r.date)) [shortened]`. The values written in its formula are not shown because the entry is sensitive.
     - It holds a list of values of any kind.
     - Sensitive, because it is calculated from sensitive values (deposits): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
 
@@ -187,7 +187,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Set goal
     Described as: “Change how much you want to save and, optionally, the date you want it by.”
     - It needs:
-        - Amount: a number. Described as: “The new savings target, in your currency.”
+        - Amount: a number. Described as: “The new savings target, in US dollars.”
         - By: a date, or nothing (optional). Described as: “The new target date. Leave it out to keep the current date.”
     - It gives back a number.
     - It may be done only when the amount given is more than 0 and (the by given is not set or the by given is after today's date). Otherwise it is refused.
@@ -207,7 +207,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Add cash deposit
     Described as: “Count money you set aside outside the bank, such as cash in a jar, toward the goal.”
     - It needs:
-        - Amount: a number. Described as: “How much you set aside, in your currency.”
+        - Amount: a number. Described as: “How much you set aside, in US dollars.”
         - Note: text (if left out, “Cash”). Described as: “A short note to recognize it by, such as Birthday money.”
         - On: a date (optional). Described as: “When you set it aside. Leave it out for today.”
     - It gives back text.
@@ -297,7 +297,7 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
             - Per week: per week
         - Call notify to send (this acts outside the app), with:
             - Title: “A little behind”
-            - Body: the text “Putting aside [per week rounded to a whole number] a week from now on gets you there in time.”
+            - Body: the text “Putting aside [per week written out as an amount of money in the currency “USD” for display] a week from now on gets you there in time.”
             - View: “home”
             - If that fails:
                 - Set notice problem to the error message
@@ -365,17 +365,22 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (5)
+HOW IT CAN BE USED (6)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
 
 * The screen home
     - This is the first screen.
-    - Its title is “Trip savings”.
-    - From here you can start: remove cash deposit.
-    - It leads to the screens: edit goal and add cash.
+    - Its title is “Your savings”.
+    - It leads to the screens: edit goal, add cash and deposit.
     - It changes these values directly as you use it: draft goal and draft date.
+
+* The screen deposit
+    - Its title is (“Deposit” if d is not set; otherwise description of d), where d is the first entry of recent deposits where its id is the id this screen was opened with.
+    - It is opened with:
+        - Id: text. Described as: “Which deposit to show.”
+    - From here you can start: remove cash deposit.
 
 * The screen edit goal
     - Its title is “Change your goal”.
@@ -388,10 +393,10 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - It changes these values directly as you use it: draft cash, draft note and form error.
 
 * The screen summary
-    - Its title is “Trip savings”.
+    - Its title is “Savings”.
 
 * AI agents
-    Instructions for agents: “Amounts are in the user's own currency. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.”
+    Instructions for agents: “Amounts are in US dollars. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.”
     - Agents can call these actions as tools:
         - Set goal (the tool “setGoal”).
         - Add cash deposit (the tool “addCashDeposit”).

@@ -3,8 +3,8 @@
   "id": "com.example.trip-planner",
   "version": "1.0.0",
   "meta": {
-    "name": "Trip Planner",
-    "description": "Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip Savings, whose goal follows the trip's total cost and whose deadline is the departure date.",
+    "name": "Trip planner",
+    "description": "Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip savings, whose goal follows the trip's total cost and whose deadline is the departure date.",
     "license": "Apache-2.0",
     "tags": [
       "travel",
@@ -13,7 +13,7 @@
     ],
     "icon": "calendar"
   },
-  "instructions": "Amounts are in the user's own currency. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.",
+  "instructions": "Amounts are in US dollars. Adding, changing or removing a cost changes the savings goal automatically. Savings progress is read-only here: bank deposits are counted by themselves, and saveCash records cash set aside.",
   "tools": [
     {
       "name": "planTrip",
@@ -83,7 +83,7 @@
           },
           "amount": {
             "type": "number",
-            "description": "How much it will cost in total, in your currency."
+            "description": "How much it will cost in total, in US dollars."
           },
           "booked": {
             "type": "boolean",
@@ -187,7 +187,7 @@
         "properties": {
           "amount": {
             "type": "number",
-            "description": "How much, in your currency."
+            "description": "How much, in US dollars."
           },
           "note": {
             "type": "string",

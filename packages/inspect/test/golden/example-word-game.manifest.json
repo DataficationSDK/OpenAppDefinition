@@ -3,7 +3,7 @@
   "id": "com.example.word-game",
   "version": "1.0.0",
   "meta": {
-    "name": "Word Builder",
+    "name": "Word builder",
     "description": "A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.",
     "license": "Apache-2.0",
     "tags": [
@@ -12,7 +12,7 @@
       "words",
       "travel"
     ],
-    "icon": "star"
+    "icon": "play"
   },
   "tools": [],
   "resources": [],

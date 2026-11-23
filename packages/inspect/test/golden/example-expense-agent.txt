@@ -5,7 +5,7 @@ SUMMARY
 -------
 
 - “Expense filing” is an app with the id “com.example.expense-agent”, version “1.0.0”.
-- Its author describes it as: “Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.”
+- Its author describes it as: “Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent, with a small screen where you see what was filed, what waits for you, and what was paid.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 12 values, offers 7 actions and runs 1 multi-step process.
 - On its own: it follows 4 rules that act without being asked and it fetches policy from outside services again on a schedule. It asks for permission to keep running while nobody has it open (through scheduler), so these can run then: the rule poll claims, the rule deadline reminder and the timed fetch of policy.
@@ -13,6 +13,7 @@ SUMMARY
 - Permissions: it asks for 5 permissions; 1 covers information rated high sensitivity (file claims).
 - It can act outside the app (send, pay or publish) through: claims (submit claim) and notify (send).
 - It can change data held by: scheduler (wake at and cancel).
+- People use it on 4 screens.
 - AI agents can call 6 actions and read 9 values.
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
@@ -106,7 +107,7 @@ WHAT IT CAN DO (7)
 Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
 
 * File expenses
-    Described as: “File one or more receipts as expenses and check each against the expense policy. Returns every filed expense with its status: ready when it is within policy, flagged with the problems found when it is not.”
+    Described as: “File one or more receipts as expenses and check each one against your expense policy. Nothing is sent to your organization yet, and an expense can be withdrawn until it is on a claim.”
     - It needs:
         - Receipts: a list of receipts. Described as: “The receipts to file, as read from the receipt images.”
     - It gives back a list of expenses.
@@ -151,7 +152,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Finish, giving back expenses where (reference for each of the receipts given) includes the expense's reference
 
 * Justify expense
-    Described as: “Explain why a flagged expense should still be paid, which makes it ready to claim. Ask the user for the reason; do not invent one.”
+    Described as: “Give your reason for paying an expense that is outside the policy, so that it can go on the next claim. The reason is sent with the claim and cannot be changed once the claim is filed.”
     - It needs:
         - Reference: text. Described as: “The reference of the flagged expense.”
         - Justification: text. Described as: “The user's reason, in their words, at least ten characters.”
@@ -167,7 +168,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Finish, giving back the first entry of expenses where its reference is the reference given, or nothing if there is none
 
 * Withdraw expense
-    Described as: “Take back an expense that has not been claimed yet, for example a duplicate or a personal purchase.”
+    Described as: “Take back an expense that is not on a claim yet, such as a duplicate or a personal purchase. This cannot be undone, and the same receipt number cannot be filed again.”
     - It needs:
         - Reference: text. Described as: “The reference of the expense to withdraw.”
     - It may be done only when open expenses has an entry where its reference is the reference given. Otherwise it is refused.
@@ -180,7 +181,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Send withdraw to the review process for the expense whose reference is the reference given
 
 * Recheck policy
-    Described as: “Check every open expense against the current policy again, for example after the policy changed.”
+    Described as: “Check every expense that is not on a claim yet against the current policy again. Nothing is sent to your organization.”
     - It needs no input.
     - Anyone with access to the app may start it, but it is subject to the checks below.
     - It sends check to the review process, so it can succeed only where that process allows the move:
@@ -197,7 +198,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
             - Send check to the review process for the expense whose reference is reference of open
 
 * Submit claim
-    Described as: “File one claim for reimbursement covering every ready expense. This sends the expenses to your organization, which cannot be undone, so the user must confirm it.”
+    Described as: “File one claim with your organization, in your name, for every expense that is ready. This cannot be undone: once filed, only your organization can pay or refuse it.”
     - It needs:
         - Purpose: text. Described as: “What the spending was for overall, such as Customer visits in March.”
     - It gives back a claim.
@@ -223,7 +224,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Finish, giving back claim
 
 * Refresh claims
-    Described as: “Ask the expense system where your claims stand and update the expenses on them.”
+    Described as: “Ask your organization's expense system where your claims stand, and mark the expenses on them as paid or refused. Nothing is changed in the expense system.”
     - It needs no input.
     - Anyone with access to the app may start it, but it is subject to the checks below.
     - It sends pay to the review process, so it can succeed only where that process allows the move:
@@ -498,13 +499,46 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (1)
+HOW IT CAN BE USED (5)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
 
+* The screen home
+    - This is the first screen.
+    - Its title is “Expenses”.
+    - It leads to the screens: file receipt, claim and expense.
+
+* The screen expense
+    - Its title is (“Expense” if e is not set; otherwise merchant of e), where e is the first entry of expenses where its reference is the reference this screen was opened with.
+    - It is opened with:
+        - Reference: text. Described as: “Which expense to show.”
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Reason: text, or nothing (it starts empty). Described as: “The reason being typed for an expense outside the policy.”
+        - Problem: text, or nothing (it starts empty). Described as: “Why the last thing tried here did not work.”
+    - From here you can start: justify expense and withdraw expense.
+
+* The screen file receipt
+    - Its title is “File a receipt”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Merchant: text, or nothing (it starts empty). Described as: “Who was paid.”
+        - Amount: a number, or nothing (it starts empty). Described as: “The total paid.”
+        - Date: a date, or nothing (it starts as today's date). Described as: “The date on the receipt.”
+        - Category: text, or nothing (it starts empty). Described as: “What kind of spending it was.”
+        - Purpose: text, or nothing (it starts empty). Described as: “What it was for.”
+        - Reference: text, or nothing (it starts empty). Described as: “The receipt number, if it has one.”
+        - Problem: text, or nothing (it starts empty). Described as: “Why the receipt could not be filed.”
+    - From here you can start: file expenses.
+
+* The screen claim
+    - Its title is “File a claim”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Purpose: text, or nothing (it starts empty). Described as: “What the spending was for overall.”
+        - Problem: text, or nothing (it starts empty). Described as: “Why the claim could not be filed.”
+    - From here you can start: submit claim.
+
 * AI agents
-    Instructions for agents: “Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.”
+    Instructions for agents: “Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification: never invent one. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.”
     - Agents can call these actions as tools:
         - File expenses (the tool “fileExpenses”). Described for agents as: “File receipts you have read. Each needs reference, merchant, date, amount, currency and category; purpose and the receipt file are optional. Returns each expense with status ready or flagged and the policy problems found.”
         - Justify expense (the tool “justifyExpense”).

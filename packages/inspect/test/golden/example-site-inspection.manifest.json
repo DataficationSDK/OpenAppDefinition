@@ -3,7 +3,7 @@
   "id": "com.example.site-inspection",
   "version": "1.0.0",
   "meta": {
-    "name": "Site Inspection",
+    "name": "Site inspection",
     "description": "A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.",
     "license": "Apache-2.0",
     "tags": [
@@ -12,7 +12,7 @@
       "offline",
       "field work"
     ],
-    "icon": "check"
+    "icon": "camera"
   },
   "tools": [],
   "resources": [],
@@ -89,6 +89,18 @@
           "sensitivity": "medium"
         }
       ]
+    }
+  ],
+  "navigation": [
+    {
+      "view": "home",
+      "label": "Inspections",
+      "icon": "check"
+    },
+    {
+      "view": "profile",
+      "label": "Your details",
+      "icon": "user"
     }
   ],
   "grants": null

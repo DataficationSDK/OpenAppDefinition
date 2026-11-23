@@ -1,13 +1,13 @@
-App: “Site Inspection”
+App: “Site inspection”
 ======================
 
 SUMMARY
 -------
 
-- “Site Inspection” is an app with the id “com.example.site-inspection”, version “1.0.0”.
+- “Site inspection” is an app with the id “com.example.site-inspection”, version “1.0.0”.
 - Its author describes it as: “A safety checklist for site inspections that works with no signal. Answer each item, photograph problems, attach documents, and finish; finished inspections wait on the device and are sent as soon as there is a connection.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 20 values and offers 15 actions.
+- It holds 17 values and offers 15 actions.
 - On its own: it follows 2 rules that act without being asked. It asks for permission to keep running while nobody has it open (through scheduler), so these can run then: the rule retry waiting.
 - Outside services: reports (required), location (optional), camera (optional) and scheduler (optional).
 - Permissions: it asks for 4 permissions; 2 cover information rated high sensitivity (site location and problem photos); 1 is given by use (problem photos): nobody is asked for it in advance, because nothing happens under it unless the person does it themselves each time.
@@ -16,7 +16,7 @@ SUMMARY
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
 
-WHAT IT HOLDS (20)
+WHAT IT HOLDS (17)
 ------------------
 
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
@@ -117,24 +117,6 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Draft address
     Described as: “Site address being typed.”
-    - Stored. It starts empty.
-    - Kept only while the app is open (one value for each person on each device), then forgotten.
-    - It holds text, or nothing.
-
-* Draft name
-    Described as: “Your name being typed.”
-    - Stored. It starts empty.
-    - Kept only while the app is open (one value for each person on each device), then forgotten.
-    - It holds text, or nothing.
-
-* Draft company
-    Described as: “Your company being typed.”
-    - Stored. It starts empty.
-    - Kept only while the app is open (one value for each person on each device), then forgotten.
-    - It holds text, or nothing.
-
-* Draft license
-    Described as: “Your license number being typed.”
     - Stored. It starts empty.
     - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
@@ -552,26 +534,37 @@ CODE IT RUNS
 
 It runs no code of its own.
 
-HOW IT CAN BE USED (3)
+HOW IT CAN BE USED (4)
 ----------------------
 
 Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
 
+* Main sections
+    - Its main sections, in this order:
+        - The screen home, with the icon “check”, labelled “Inspections”.
+        - The screen profile, with the icon “user”, labelled “Your details”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
 * The screen home
     - This is the first screen.
-    - Its title is “Site inspections”.
-    - From here you can start: start inspection, resume inspection, discard inspection and send waiting.
+    - Its title is “Inspections”.
+    - From here you can start: start inspection, resume inspection and send waiting.
     - It leads to the screens: profile and inspect.
-    - It changes these values directly as you use it: draft site, draft address, problem, draft name, draft company and draft license.
+    - It changes these values directly as you use it: draft site, draft address and problem.
 
 * The screen profile
     - Its title is “Your details”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Name: text, or nothing (it starts as nothing if profile is not set; otherwise name of profile). Described as: “Your name being typed.”
+        - Company: text, or nothing (it starts as nothing if profile is not set; otherwise company of profile). Described as: “Your company being typed.”
+        - License: text, or nothing (it starts as nothing if profile is not set; otherwise license of profile). Described as: “Your license number being typed.”
     - From here you can start: save profile.
-    - It changes these values directly as you use it: draft name, draft company, draft license and problem.
+    - It leads to the screens: home.
+    - It changes these values directly as you use it: problem.
 
 * The screen inspect
     - Its title is “Inspection” if current is not set; otherwise site name of current.
-    - From here you can start: record location, answer item, note item, take photo, set item photos, set documents and finish inspection.
+    - From here you can start: record location, answer item, note item, take photo, set item photos, set documents, finish inspection and discard inspection.
     - It leads to the screens: home.
     - It changes these values directly as you use it: problem.
     - It shows content named by uri of photo (for the image control). The app has no permission to load anything from the web, so only content the host already holds can appear.

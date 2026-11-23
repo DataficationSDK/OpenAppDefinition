@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "meta": {
     "name": "Expense filing",
-    "description": "Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.",
+    "description": "Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent, with a small screen where you see what was filed, what waits for you, and what was paid.",
     "license": "Apache-2.0",
     "tags": [
       "expenses",
@@ -13,7 +13,7 @@
     ],
     "icon": "file"
   },
-  "instructions": "Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.",
+  "instructions": "Read each receipt yourself: merchant, date, total paid including tax and tip, currency, and the category that fits best. Give each receipt a stable reference such as its receipt number or file name, and pass the receipt file handle when you have one. Call fileExpenses once with all of them. Report anything flagged to the user with its problems, ask whether to justify or withdraw it, and use their own words for a justification: never invent one. Only call submitClaim when the user asks to file the claim; the host will ask them to confirm. Amounts are never converted by this app.",
   "tools": [
     {
       "name": "fileExpenses",
@@ -338,7 +338,7 @@
     },
     {
       "name": "justifyExpense",
-      "description": "Explain why a flagged expense should still be paid, which makes it ready to claim. Ask the user for the reason; do not invent one.",
+      "description": "Give your reason for paying an expense that is outside the policy, so that it can go on the next claim. The reason is sent with the claim and cannot be changed once the claim is filed.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -554,7 +554,7 @@
     },
     {
       "name": "withdrawExpense",
-      "description": "Take back an expense that has not been claimed yet, for example a duplicate or a personal purchase.",
+      "description": "Take back an expense that is not on a claim yet, such as a duplicate or a personal purchase. This cannot be undone, and the same receipt number cannot be filed again.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -574,7 +574,7 @@
     },
     {
       "name": "recheckPolicy",
-      "description": "Check every open expense against the current policy again, for example after the policy changed.",
+      "description": "Check every expense that is not on a claim yet against the current policy again. Nothing is sent to your organization.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -585,7 +585,7 @@
     },
     {
       "name": "submitClaim",
-      "description": "File one claim for reimbursement covering every ready expense. This sends the expenses to your organization, which cannot be undone, so the user must confirm it.",
+      "description": "File one claim with your organization, in your name, for every expense that is ready. This cannot be undone: once filed, only your organization can pay or refuse it.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -667,7 +667,7 @@
     },
     {
       "name": "refreshClaims",
-      "description": "Ask the expense system where your claims stand and update the expenses on them.",
+      "description": "Ask your organization's expense system where your claims stand, and mark the expenses on them as paid or refused. Nothing is changed in the expense system.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
