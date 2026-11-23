@@ -8,7 +8,9 @@
  * ways:
  *
  * - **Given by use.** Every scope is marked `consent: "use"` by a contract
- *   from a catalog the host trusts. Nobody is asked: the grant is issued
+ *   from a catalog the host trusts (the core catalog, and those
+ *   `HostConfig.trustedConsent` names), of a capability with neither the
+ *   `background` nor the `egress` trait. Nobody is asked: the grant is issued
  *   with `byUse: true` as the owner (a request of the instance) or as the
  *   person (a personal request), and again when it changed or its grant
  *   expired, never while a decline of it stands.
@@ -27,6 +29,7 @@
 import { digestBytesSync, digestSync, givenByUse } from '@openappdefinition/core';
 import type { CapabilityGrant, CodeModule, Grant, ScopeDeclaration } from '@openappdefinition/core';
 import { GrantError, attenuateRequest } from '@openappdefinition/grants';
+import { CORE_CATALOG } from './filerefs.ts';
 import type { AppRef, Decision, DeclaredRequest, GrantRequest, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
 import type { AppNode } from './node.ts';
 import type { ApprovalRequest, ApprovalScope, HostConfig, ReportItem, RequestStatus } from './types.ts';
@@ -116,7 +119,8 @@ function highest(levels: readonly string[]): 'low' | 'medium' | 'high' {
  */
 export function describeRequests(root: AppNode, config: HostConfig, items: ReportItem[]): RequestInfo[] {
   const out: RequestInfo[] = [];
-  const untrusted = new Set(Array.isArray(config.untrustedConsent) ? config.untrustedConsent.filter((x) => typeof x === 'string') : []);
+  // The mark is a catalog's promise: only the core catalog's, and those of the catalogs the host was told to trust, count.
+  const trustedCatalogs = new Set([CORE_CATALOG, ...(Array.isArray(config.trustedConsent) ? config.trustedConsent.filter((x) => typeof x === 'string') : [])]);
   const visit = (node: AppNode): void => {
     for (const [name, raw] of entries(node.model.definition.grants)) {
       const req = raw as Grant;
@@ -172,7 +176,8 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
           items.push({ kind: 'grant', name: key, pointer, status: 'missing', note: info.note, detail: { required } });
           continue;
         }
-        const trusted = b.catalog !== undefined && !untrusted.has(b.catalog.id);
+        // A capability that runs in the background or sends data out is never given by use, whatever its contract says.
+        const trusted = b.catalog !== undefined && trustedCatalogs.has(b.catalog.id) && !b.traits.includes('background') && !b.traits.includes('egress');
         const scopes: ApprovalScope[] = (request.scopes ?? []).map((s) => {
           const d = own(b.contract!.interface.scopes, s) as ScopeDeclaration | undefined;
           const consent = trusted && own(d, 'consent') === 'use' ? 'use' : 'asked';

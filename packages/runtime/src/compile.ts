@@ -5,7 +5,7 @@
  * definition; read-only afterwards.
  */
 import { compileValue, parse, parsePath, references } from '@openappdefinition/expr';
-import type { CompiledValue, Expr } from '@openappdefinition/expr';
+import type { CompiledValue, Expr, PathSegment } from '@openappdefinition/expr';
 import { joinPointer, operation, stateKind, triggerKind } from '@openappdefinition/core';
 import type {
   Action,
@@ -48,6 +48,7 @@ export class Compiler {
   private readonly exprs = new Map<string, Expr | Error>();
   private readonly strings = new Map<string, CompiledValue | Error>();
   private readonly objects = new WeakMap<object, CompiledValue | Error>();
+  private readonly paths = new Map<string, readonly PathSegment[] | Error>();
 
   /** A parsed always-expression. Throws the syntax error (which `check` already ruled out). */
   expr(source: string): Expr {
@@ -81,9 +82,24 @@ export class Compiler {
     return hit;
   }
 
+  /** A parsed path that may hold selectors (core section 3.2). Throws the syntax error. */
+  path(source: string): readonly PathSegment[] {
+    let hit = this.paths.get(source);
+    if (hit === undefined) {
+      try {
+        hit = Object.freeze(parsePath(source, { selectors: true }));
+      } catch (e) {
+        hit = e instanceof Error ? e : new Error(String(e));
+      }
+      remember(this.paths, source, hit);
+    }
+    if (hit instanceof Error) throw hit;
+    return hit;
+  }
+
   /** How many strings are cached, for tests. */
   get cachedStrings(): number {
-    return this.exprs.size + this.strings.size;
+    return this.exprs.size + this.strings.size + this.paths.size;
   }
 }
 
@@ -131,13 +147,18 @@ export interface EntryModel {
   name: string;
   kind: 'stored' | 'derived' | 'sourced';
   type: TypeRef;
+  /** The entry sets `sensitive: true`. */
   sensitive: boolean;
+  /** A derived entry that sets `sensitive: false`: its value may be shown, whatever it reads. */
+  shown: boolean;
   scope: 'session' | 'device' | 'user' | 'shared';
   conflict: 'lastWrite' | 'merge' | 'reject';
   key?: string;
   initial?: unknown;
   derive?: string;
   deps: Set<Dep>;
+  /** What a derived entry reads of its parts' exported state: `part.entry`, `part.*` for a whole part, `*` for every part. */
+  partReads?: Set<string>;
   source?: SourceModel;
 }
 
@@ -201,7 +222,12 @@ export interface NodeModel {
   usedCapabilityEvents: Set<string>;
   /** For each action, the input fields that may flow into sensitive state, so audit records redact them. */
   sensitiveInputs: Map<string, Set<string>>;
-  /** Sensitive entries and every derived entry that reads one, directly or through other derived entries. */
+  /**
+   * What is sensitive (core section 7.3): entries that set `sensitive: true`,
+   * and every derived entry that reads one, directly, through other derived
+   * entries or through a part's exported state that is sensitive in the part,
+   * unless it sets `sensitive: false`.
+   */
   sensitiveClosure: Set<string>;
   /** Visual handlers by the JSON Pointer of the value under a node's `on/<event>`. */
   handlers: Map<string, { view: string; steps: unknown[] }>;
@@ -235,21 +261,55 @@ function visualSites(def: Definition): { handlers: NodeModel['handlers']; binds:
   return { handlers, binds };
 }
 
-/** Sensitive entries plus the derived entries that read them, transitively. `state.*` reads everything. */
-function sensitiveClosure(entriesMap: Map<string, EntryModel>, order: string[]): Set<string> {
+/**
+ * What is sensitive in one definition: entries that set `sensitive: true`,
+ * and derived entries that read one (directly, through other derived entries,
+ * through `state` as a whole, or through a part's exported state that is
+ * sensitive in the part), except a derived entry that sets `sensitive: false`.
+ */
+function sensitiveClosure(entriesMap: Map<string, EntryModel>, order: string[], parts: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
   const out = new Set([...entriesMap.values()].filter((e) => e.sensitive).map((e) => e.name));
-  if (out.size === 0) return out;
-  for (let pass = 0; pass < order.length + 1; pass++) {
+  const partSensitive = (read: string): boolean => {
+    if (read === '*') return [...parts.values()].some((s) => s.size > 0);
+    const dot = read.indexOf('.');
+    const set = parts.get(read.slice(0, dot));
+    if (set === undefined) return false;
+    const entry = read.slice(dot + 1);
+    return entry === '*' ? set.size > 0 : set.has(entry);
+  };
+  // `order` puts each derived entry after what it reads; further passes only guard against a cycle check let through.
+  for (let pass = 0; pass <= order.length; pass++) {
     let grew = false;
     for (const name of order) {
-      if (out.has(name)) continue;
-      const deps = entriesMap.get(name)!.deps;
-      if (deps.has('state.*') || [...deps].some((d) => d.startsWith('state.') && out.has(d.slice(6)))) {
+      const e = entriesMap.get(name)!;
+      if (out.has(name) || e.shown) continue;
+      const deps = e.deps;
+      if (
+        (deps.has('state.*') && out.size > 0) ||
+        [...deps].some((d) => d.startsWith('state.') && out.has(d.slice(6))) ||
+        [...(e.partReads ?? [])].some(partSensitive)
+      ) {
         out.add(name);
         grew = true;
       }
     }
     if (!grew) break;
+  }
+  return out;
+}
+
+/** What an expression reads of the parts' exported state, as `EntryModel.partReads` names it. */
+function partReadsOf(source: string, compiler: Compiler): Set<string> {
+  const out = new Set<string>();
+  try {
+    for (const p of references(compiler.expr(source))) {
+      if (p[0] !== 'parts') continue;
+      if (p[1] === undefined) out.add('*');
+      else if (p[2] === undefined || (p[2] === 'state' && p[3] === undefined)) out.add(`${p[1]}.*`);
+      else if (p[2] === 'state') out.add(`${p[1]}.${p[3]}`);
+    }
+  } catch {
+    // Unparseable expressions read nothing; check rejects them before a load.
   }
   return out;
 }
@@ -266,6 +326,7 @@ function stateEntry(name: string, raw: StateEntry, linked: Linked, compiler: Com
     kind,
     type: (own(r, 'type') ?? 'any') as TypeRef,
     sensitive: own(r, 'sensitive') === true,
+    shown: kind === 'derived' && own(r, 'sensitive') === false,
     // A sourced value belongs to a person (core section 7.1); a derived value has no place of its own.
     scope: kind === 'stored' ? scope : kind === 'sourced' ? 'user' : 'session',
     conflict,
@@ -277,6 +338,7 @@ function stateEntry(name: string, raw: StateEntry, linked: Linked, compiler: Com
   if (kind === 'derived') {
     e.derive = String(own(r, 'derive'));
     e.deps = exprDeps(e.derive, compiler);
+    if (e.deps.has('parts')) e.partReads = partReadsOf(e.derive, compiler);
   }
   if (kind === 'sourced') {
     const src = own(r, 'source');
@@ -377,8 +439,14 @@ function sensitiveInputFields(action: Action, sensitive: Set<string>, compiler: 
       for (const kindKey of ['set', 'append', 'patch']) {
         const target = step[kindKey];
         if (typeof target !== 'string') continue;
-        const entry = target.split('.')[1];
-        if (entry === undefined || !sensitive.has(entry)) continue;
+        let entry: unknown;
+        try {
+          const segs = compiler.path(target);
+          entry = segs[0] === 'state' ? segs[1] : undefined;
+        } catch {
+          entry = undefined;
+        }
+        if (typeof entry !== 'string' || !sensitive.has(entry)) continue;
         const valueKey = kindKey === 'set' ? 'to' : kindKey === 'append' ? 'value' : 'with';
         for (const d of collectInputRefs(step[valueKey], compiler)) out.add(d);
       }
@@ -408,7 +476,12 @@ function collectInputRefs(value: unknown, compiler: Compiler): string[] {
   return out;
 }
 
-export function compileNode(linked: Linked): NodeModel {
+/**
+ * Compiles one definition. `parts` gives, for each of its parts, the
+ * exported state entries that are sensitive in the part, so that what the
+ * definition derives from them is sensitive too.
+ */
+export function compileNode(linked: Linked, parts: ReadonlyMap<string, ReadonlySet<string>> = new Map()): NodeModel {
   const def = linked.definition;
   const compiler = new Compiler();
   const entriesMap = new Map<string, EntryModel>();
@@ -461,7 +534,7 @@ export function compileNode(linked: Linked): NodeModel {
     inputs,
     usedCapabilityEvents: usedEvents,
     sensitiveInputs,
-    sensitiveClosure: sensitiveClosure(entriesMap, order),
+    sensitiveClosure: sensitiveClosure(entriesMap, order, parts),
     handlers: sites.handlers,
     binds: sites.binds,
   };

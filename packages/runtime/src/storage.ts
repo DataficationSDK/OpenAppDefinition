@@ -22,8 +22,9 @@
  * initial value, `shared`), `$flow.<flow>` (flow bookkeeping, in the scope of
  * the flow's collection, `shared` for a singleton), `$source.<entry>` (the
  * last value read for a person, `user`), and, for the root, `$installed`,
- * `$owner`, `$definition`, `$people` and `$replaced` (`shared`), `$seen` and
- * `$replaced` (`user`).
+ * `$owner`, `$definition`, `$people`, `$replaced`, `$defaultAccess`,
+ * `$once.<id>` and `$once.index.<n>` (`shared`), `$seen` and `$replaced`
+ * (`user`).
  *
  * What a persistent implementation must do:
  *
@@ -41,6 +42,11 @@
  * - Never let one instance read another's keys: `app` and `instance` are
  *   part of every key and a host must not map two instances to one store
  *   location.
+ * - Keep the records of effects that happen once (`$once.<id>` and
+ *   `$once.index.<n>`) like any other key, across restarts, for at least 30
+ *   days after they were written: they are what keeps a retried action from
+ *   repeating an outside effect (core section 8.3). The runtime itself
+ *   overwrites a record with `null` when it drops it to make room.
  * - Optionally call `subscribe` listeners after every successful save by any
  *   writer, including writers in other processes, so that a runtime sharing
  *   the storage applies changes made elsewhere.
@@ -83,6 +89,12 @@ export interface StateStorage {
    * is stored yet). Otherwise refuses and returns what is stored now.
    */
   save(key: StorageKey, value: unknown, expected: string | null): Promise<SaveResult>;
+  /**
+   * Removes what is stored under the key, if anything, leaving nothing
+   * behind: a later `load` gives undefined and a later `save` expects
+   * `null`. Listeners are not called.
+   */
+  delete(key: StorageKey): Promise<void>;
   /** Calls `listener` after each successful save under the key, by any writer. Optional. */
   subscribe?(key: StorageKey, listener: (record: StoredRecord) => void): () => void;
 }
@@ -133,6 +145,10 @@ export class MemoryStorage implements StateStorage {
     if (this.hold) this.held.push(notify);
     else notify();
     return { ok: true, version: record.version };
+  }
+
+  async delete(key: StorageKey): Promise<void> {
+    this.records.delete(storageKeyString(key));
   }
 
   subscribe(key: StorageKey, listener: (record: StoredRecord) => void): () => void {

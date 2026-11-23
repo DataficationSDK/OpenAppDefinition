@@ -121,7 +121,7 @@ test('a failed action discards its writes; capability calls it made stay in the 
     }),
   );
   const r = await app.invoke('work', {}, ctx);
-  assert.deepEqual(!r.ok && r.error, { code: 'budget.exceeded', message: 'n is 1' });
+  assert.deepEqual(!r.ok && r.error, { code: 'budget.exceeded', message: 'n is 1', by: 'app' });
   assert.equal(state(app)['n'], 0);
   assert.equal(kv.count('put'), 1);
   assert.deepEqual(kv.calls[0]!.input, { key: 'a', value: 1 }, 'steps see their own pending writes');
@@ -236,7 +236,7 @@ test('nested run passes only with, part of the same transaction, and an action c
   assert.equal(err(await app.invoke('addB', { by: 1 }, ctx)), 'action.forbidden');
 });
 
-test('confirm: agents need an approving callback; a refusal stops the action', async () => {
+test('confirm: an agent never confirms for itself; its person is asked, and a refusal stops the action', async () => {
   const { host } = makeHost();
   const d = def({
     state: { paid: { type: 'boolean', initial: false } },
@@ -247,13 +247,22 @@ test('confirm: agents need an approving callback; a refusal stops the action', a
   const agent = agentFor(alice);
   assert.ok(app.delegate(agent, { actions: ['pay'], resources: [] }).ok);
   const ag = await loadOk(host, d, agent, 'pay');
-  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent' })), 'action.forbidden');
-  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent', confirm: async () => false })), 'action.forbidden');
-  assert.equal(state(app)['paid'], false);
+  // Nobody to ask: declined. The agent's own callback is never asked.
+  const own: unknown[] = [];
+  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent', confirm: async (p) => (own.push(p), true) })), 'action.declined');
+  assert.deepEqual(own, []);
+  // Alice's session registers how she is asked; she says no, then yes.
+  let answer = false;
   const prompts: unknown[] = [];
-  const ok = await ag.invoke('pay', {}, { surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
-  assert.ok(ok.ok);
-  assert.deepEqual(prompts, [{ action: 'pay', description: 'Pay.', input: {}, principal: agent }]);
+  const off = app.onConfirm(async (p) => (prompts.push(p), answer));
+  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent' })), 'action.declined');
+  assert.equal(state(app)['paid'], false);
+  answer = true;
+  const ok = await ag.invoke('pay', {}, { surface: 'agent' });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.deepEqual(prompts[1], { action: 'pay', part: [], description: 'Pay.', input: {}, principal: agent });
+  off();
+  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent' })), 'action.declined', 'with the handler removed nobody is asked');
 });
 
 test('access: a principal needs an access grant; an agent only what was delegated to it', async () => {
@@ -270,7 +279,11 @@ test('access: a principal needs an access grant; an agent only what was delegate
   // A member's access covers only what host policy gave them.
   host.admit(app.ref, bob, { actions: ['reset'] });
   const b = await loadOk(host, d, bob, 'acc');
-  assert.equal(err(await b.invoke('inc', {}, { surface: null })), 'grant.denied');
+  // Not covered by the caller's access: refused as an action that does not exist is.
+  const notCovered = await b.invoke('inc', {}, { surface: null });
+  assert.deepEqual(!notCovered.ok && notCovered.error, { code: 'action.forbidden', message: 'this action is not available', by: 'host' });
+  const unknown = await b.invoke('nope', {}, { surface: null });
+  assert.deepEqual(!unknown.ok && unknown.error, !notCovered.ok && notCovered.error);
   const agent = agentFor(alice);
   // An agent with no access cannot open a session at all.
   const none = await host.load(d, { principal: agent, instance: 'acc' });

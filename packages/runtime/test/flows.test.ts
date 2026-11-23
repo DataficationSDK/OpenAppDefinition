@@ -121,3 +121,78 @@ test('after timers wait while no surface is open, then fire once the app is acti
   await advance(clock, app, 0);
   assert.equal((state(app)['reqs'] as { status: string }[])[0]!.status, 'escalated');
 });
+
+const misc = () =>
+  def({
+    state: { tasks: { type: 'any', initial: [] } },
+    actions: {
+      add: { description: 'A.', input: { id: { type: 'string', description: 'i' } }, steps: [{ append: 'state.tasks', value: '={ id: input.id }' }] },
+      readd: { description: 'R.', input: { id: { type: 'string', description: 'i' } }, steps: [{ remove: 'state.tasks', where: 'item.id == input.id' }, { append: 'state.tasks', value: '={ id: input.id }' }] },
+      poke: { description: 'P.', input: { id: { type: 'string', description: 'i' } }, steps: [{ send: 'poke', to: 'work', key: '=input.id' }] },
+      shut: { description: 'S.', input: { id: { type: 'string', description: 'i' } }, steps: [{ send: 'shut', to: 'work', key: '=input.id' }] },
+    },
+    flows: {
+      work: {
+        description: 'W.',
+        over: { collection: 'state.tasks', key: 'id', field: 'status' },
+        initial: 'open',
+        states: {
+          open: { after: { PT1H: { to: 'expired' } }, on: { poke: { to: 'done', do: [{ fail: 'app.nope', message: 'no' }] }, shut: { to: 'done' } } },
+          expired: { final: true },
+          done: { final: true },
+        },
+      },
+    },
+  });
+
+test('an element removed and added again in one action starts at initial, and its after timer counts from then', async () => {
+  const { host, clock } = makeHost();
+  const app = await loadOk(host, misc(), alice, 'readd');
+  await app.open('visual').catch(() => undefined);
+  assert.equal(code(await app.invoke('add', { id: 't1' }, ctx)), 'ok');
+  await advance(clock, app, 50 * 60_000);
+  assert.equal(code(await app.invoke('readd', { id: 't1' }, ctx)), 'ok');
+  await advance(clock, app, 11 * 60_000);
+  assert.deepEqual(state(app)['tasks'], [{ id: 't1', status: 'open' }], 'an hour has not passed since it was added again');
+  await advance(clock, app, 50 * 60_000);
+  assert.deepEqual(state(app)['tasks'], [{ id: 't1', status: 'expired' }]);
+});
+
+test('a transition is recorded once it has succeeded; one whose steps fail is recorded with its error', async () => {
+  const { host } = makeHost();
+  const app = await loadOk(host, misc(), alice, 'rec');
+  assert.equal(code(await app.invoke('add', { id: 't1' }, ctx)), 'ok');
+  assert.equal(code(await app.invoke('poke', { id: 't1' }, ctx)), 'app.nope');
+  assert.equal(code(await app.invoke('shut', { id: 't1' }, ctx)), 'ok');
+  const flows = host.audit.query({ kind: 'flow' }).map((r) => ({ event: (r.data as { event: string }).event, outcome: r.outcome, code: r.error?.code ?? null }));
+  assert.deepEqual(flows, [
+    { event: 'poke', outcome: 'error', code: 'app.nope' },
+    { event: 'shut', outcome: 'ok', code: null },
+  ]);
+  assert.deepEqual(state(app)['tasks'], [{ id: 't1', status: 'done' }]);
+});
+
+test('a final state accepts no event, and says so', async () => {
+  const { host } = makeHost();
+  const app = await loadOk(
+    host,
+    def({
+      actions: {
+        close: { description: 'C.', steps: [{ send: 'close', to: 'door' }] },
+        reopen: { description: 'R.', steps: [{ send: 'reopen', to: 'door' }] },
+      },
+      flows: {
+        door: {
+          description: 'D.',
+          initial: 'open',
+          states: { open: { on: { close: { to: 'shut' }, reopen: { to: 'open' } } }, shut: { final: true } },
+        },
+      },
+    }),
+  );
+  assert.equal(code(await app.invoke('close', {}, ctx)), 'ok');
+  const r = await app.invoke('reopen', {}, ctx);
+  assert.equal(code(r), 'flow.noTransition');
+  assert.match(!r.ok ? r.error.message : '', /door is in shut, which takes no events/);
+  assert.deepEqual(app.snapshot().flows['door'], { state: 'shut' });
+});

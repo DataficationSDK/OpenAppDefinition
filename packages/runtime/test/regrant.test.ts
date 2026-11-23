@@ -323,11 +323,16 @@ test('a declined re-ask leaves no usable grant: the earlier grant stays withdraw
   // Optional: the app runs, and the operation the earlier grant covered is refused. An optional
   // request is not asked at load; it waits for the person's own work to need it.
   const w2 = world();
-  await loaded(w2, bankApp({ grant: { required: false } }), { decisions: {} });
-  const old2 = valid(w2)[0];
-  assert.equal(old2, undefined, 'an optional request is not asked at load');
+  const first = await loaded(w2, bankApp({ grant: { required: false } }), { decisions: {} });
+  assert.equal(valid(w2)[0], undefined, 'an optional request is not asked at load');
+  // The owner allows it in the host's own interface: a grant is held before the change.
+  assert.ok(first.app.allow('read').ok);
+  const old2 = valid(w2)[0]!;
+  assert.ok(old2 !== undefined);
+  assert.equal(await errorOf(first.app, 'list'), null);
   const two = await loaded(w2, bankApp({ grant: { required: false }, use: { config: { accountKind: 'savings' } } }), { decisions: { read: false } });
   assert.equal(two.asked.length, 0);
+  assert.equal(w2.grants.validity(old2.id).valid, false, 'the changed request withdrew the earlier grant');
   assert.equal(await errorOf(two.app, 'list'), 'grant.denied');
 });
 
@@ -337,6 +342,11 @@ test('someone other than the owner presenting a changed definition is refused, a
   const old = valid(w)[0]!;
   const bob = { id: 'bob', kind: 'person' as const, roles: [], onBehalfOf: null };
   const { host } = makeHost({ registry: testRegistry(), clock: w.clock, storage: w.storage, audit: w.audit, grants: w.grants, providers: [bankProvider()] });
+  // Bob is a member: he holds access, so what refuses him is the rule that only the owner updates.
+  host.admit({ id: 'com.example.test', instance: 'home' }, bob, { actions: ['list'] });
+  const same = await host.load(bankApp(), { principal: bob, instance: 'home' });
+  assert.ok(same.ok, 'he may load the definition the instance runs');
+  if (same.ok) await same.app.dispose();
   const r = await host.load(bankApp({ use: { config: { accountKind: 'savings' } } }), { principal: bob, instance: 'home' });
   assert.equal(r.ok, false);
   assert.equal(r.ok ? '' : r.error.code, 'instance.forbidden');

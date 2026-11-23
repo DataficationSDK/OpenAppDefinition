@@ -10,9 +10,9 @@ import type { Transition } from '@openappdefinition/core';
 import { transitionsOf } from './compile.ts';
 import type { FlowModel } from './compile.ts';
 import { REDACTED } from './audit.ts';
-import { RuntimeError } from './errors.ts';
+import { RuntimeError, toAppError } from './errors.ts';
 import { evalGuard } from './scope.ts';
-import { execSteps, flowElement, scopeOf, writePath } from './steps.ts';
+import { execSteps, flowElement, recordable, scopeOf, writePath } from './steps.ts';
 import type { Frame, FlowItem } from './steps.ts';
 import { isObject, own } from './util.ts';
 
@@ -34,6 +34,9 @@ function flowFrame(frame: Frame, flow: FlowModel, key: unknown, payload: unknown
   const f: Frame = { ...frame, roots: { event: payload }, locals: {}, cause };
   delete f.item;
   delete f.index;
+  // A flow's steps are not a visual handler's, and never see `view`.
+  delete f.viewState;
+  f.handler = false;
   if (flow.collection !== undefined) f.item = { kind: 'flow', flow: flow.name, key } satisfies FlowItem;
   return f;
 }
@@ -64,30 +67,54 @@ export async function sendEvent(frame: Frame, flowName: string, event: string, k
   await takeTransition(frame, flow, key, from, chosen, event, payload);
 }
 
-/** Takes a chosen transition. `event` is null for an `after` timer. */
+/** Failures already recorded as a failed transition, so the timer that took it does not record them again. */
+const recordedFailures = new WeakSet<object>();
+
+/** Whether `e` is the failure of a transition, already recorded with its error. */
+export function transitionFailed(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && recordedFailures.has(e);
+}
+
+/**
+ * Takes a chosen transition. `event` is null for an `after` timer. The
+ * `flow` record is written once the transition has succeeded (its steps,
+ * `enter` included, name the work that caused it); a failed one is recorded
+ * with its error.
+ */
 export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown, from: string, t: Transition, event: string | null, payload: unknown): Promise<void> {
   const to = String(t.to);
   const collection = flow.collection?.entry;
   if (collection !== undefined && frame.node.model.sensitiveClosure.has(collection)) frame.taint.on = true;
-  const record = frame.rt.auditor.record({
-    kind: 'flow',
-    principal: frame.principal,
-    surface: frame.surface,
-    cause: frame.cause,
-    data: { flow: flow.name, part: frame.node.path, from, to, event, key: frame.taint.on ? REDACTED : (key ?? null) },
-  });
-  const f = flowFrame(frame, flow, key, payload, record);
-  await execSteps(f, own(own(flow.states, from), 'exit'));
-  await execSteps(f, t.do);
-  if (flow.collection === undefined) {
-    frame.view.setFlow(frame.node, flow.name, to, record);
-  } else {
-    writePath(f, `item.${flow.collection.field}`, () => to);
+  const data = (): Record<string, unknown> => ({ flow: flow.name, part: frame.node.path, from, to, event, key: frame.taint.on ? REDACTED : (key ?? null) });
+  const f = flowFrame(frame, flow, key, payload, frame.cause);
+  const ik = instanceKey(key);
+  const enteredAt = String(frame.env['now']);
+  try {
+    await execSteps(f, own(own(flow.states, from), 'exit'));
+    await execSteps(f, t.do);
+    if (flow.collection === undefined) {
+      frame.view.setFlow(frame.node, flow.name, to, frame.cause);
+    } else {
+      // The flow's own write of the element's state field: the only write of it that is allowed.
+      writePath(f, `item.${flow.collection.field}`, { kind: 'set', value: to }, { flowOwn: { flow: flow.name, key } });
+    }
+    frame.view.setFlowMeta(frame.node, flow.name, ik, { state: to, enteredAt });
+    await execSteps(f, own(own(flow.states, to), 'enter'));
+  } catch (e) {
+    if (!transitionFailed(e)) {
+      frame.rt.auditor.record({ kind: 'flow', principal: frame.principal, surface: frame.surface, cause: frame.cause, data: data(), error: recordable(toAppError(e), frame.taint) });
+      if (typeof e === 'object' && e !== null) recordedFailures.add(e);
+    }
+    throw e;
   }
-  // The bookkeeping remembers this transition, so an `after` timer that later leaves the state names it as its cause.
-  frame.view.setFlowMeta(frame.node, flow.name, instanceKey(key), { state: to, enteredAt: String(frame.env['now']), ...(record === '' ? {} : { cause: record }) });
-  await execSteps(f, own(own(flow.states, to), 'enter'));
-  frame.view.raise({ node: frame.node, name: `flow:${flow.name}`, payload: { from, to, event, key: key ?? null }, cause: record, tainted: frame.taint.on });
+  const record = frame.rt.auditor.record({ kind: 'flow', principal: frame.principal, surface: frame.surface, cause: frame.cause, data: data() });
+  // The bookkeeping remembers this transition, so an `after` timer that later leaves the state names it as its cause,
+  // unless the `enter` steps moved the instance on again.
+  const meta = frame.view.flowMeta(frame.node, flow.name, ik);
+  if (record !== '' && meta !== undefined && meta.state === to && meta.enteredAt === enteredAt && meta.cause === undefined) {
+    frame.view.setFlowMeta(frame.node, flow.name, ik, { state: to, enteredAt, cause: record });
+  }
+  frame.view.raise({ node: frame.node, name: `flow:${flow.name}`, payload: { from, to, event, key: key ?? null }, cause: record === '' ? frame.cause : record, tainted: frame.taint.on });
 }
 
 /**

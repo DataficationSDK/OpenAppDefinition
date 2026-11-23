@@ -13,7 +13,8 @@ export { MemoryStorage, storageKeyString } from './storage.ts';
 export type { MemoryStorageOptions, SaveResult, StateStorage, StorageKey, StorageScope, StoredRecord } from './storage.ts';
 export { resolveConflict } from './conflict.ts';
 export type { ConflictInput, ConflictOutcome, ConflictPolicy } from './conflict.ts';
-export { ERROR_CODES, NotImplementedError, RuntimeError } from './errors.ts';
+export { ACTION_REFUSAL, ERROR_CODES, NotImplementedError, RuntimeError } from './errors.ts';
+export { ONCE_KEPT_MS } from './once.ts';
 export type { AppError, ErrorCode, RuntimeDiagnostic } from './errors.ts';
 export { MAX_CASCADE } from './instance.ts';
 export type {
@@ -31,7 +32,9 @@ export type {
   CapabilityProvider,
   CodeRunner,
   ConfigContext,
+  ConfirmMessage,
   ConfirmPrompt,
+  ConfirmRequest,
   ConnectContext,
   Decision,
   DefinitionChange,
@@ -48,12 +51,15 @@ export type {
   InvokeContext,
   LoadOptions,
   LoadResult,
+  Navigation,
   PersonRef,
   Principal,
   PrincipalRef,
   ProviderInstance,
   ReportItem,
   ReportKind,
+  SessionEnd,
+  SessionEndReason,
   RequestStatus,
   RequestView,
   ResolutionReport,
@@ -61,4 +67,6 @@ export type {
   SessionInfo,
   Snapshot,
   Surface,
+  ViewStateResult,
+  WriteContext,
 } from './types.ts';

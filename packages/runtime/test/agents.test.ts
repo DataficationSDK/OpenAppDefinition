@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { FakeProvider, agentFor, alice, assertNoSensitiveInAudit, bob, def, here, loadOk, makeHost, readJson, state } from './helpers.ts';
+import { CORE, FakeProvider, TEST, agentFor, alice, assertNoSensitiveInAudit, bob, def, here, loadOk, makeHost, openSession, readJson, state, testRegistry } from './helpers.ts';
 import type { AuditRecord } from '@openappdefinition/grants';
 import type { App, Principal } from '../src/index.ts';
 import type { TestHost } from './helpers.ts';
@@ -132,7 +132,7 @@ test('an agent cannot tell an unknown resource from an unexposed, sensitive or u
   const ended = errorOf(ag.read('plain'));
   assert.equal(ended?.code, 'grant.denied');
   assert.deepEqual(errorOf(ag.read('nope')), ended);
-  assert.deepEqual(errorOf(await ag.invoke('tool', { x: 1 }, { surface: 'agent' })), ended);
+  assert.deepEqual(errorOf(await ag.invoke('tool', { x: 1 }, { surface: 'agent' })), { ...ended, by: 'host' });
   void unknownAction;
 });
 
@@ -148,58 +148,84 @@ test('an app without an agent surface refuses agents the same way', async () => 
   assert.deepEqual(errorOf(ag.read('a')), errorOf(other.read('nope')));
 });
 
-test('persons keep the specific messages', async () => {
+test('persons are refused alike too: a name that does not exist, an internal action and one the surface does not expose', async () => {
   const { app, host } = await setup();
   const ctx = { surface: null } as const;
-  assert.match(errorOf(await app.invoke('nope', {}, ctx))!.message, /has no action nope/);
-  assert.match(errorOf(await app.invoke('inner', {}, ctx))!.message, /internal/);
-  assert.match(errorOf(await app.invoke('both', {}, { surface: 'agent' }))!.message, /not a tool of the agent surface/);
-  assert.match(errorOf(app.read('nope'))!.message, /there is no resource nope/);
-  // A member whose access covers only some actions and resources is told what they may not do.
+  const refusals = [await app.invoke('nope', {}, ctx), await app.invoke('inner', {}, ctx), await app.invoke('both', {}, { surface: 'agent' })].map(errorOf);
+  for (const e of refusals) assert.deepEqual(e, { code: 'action.forbidden', message: 'this action is not available', by: 'host' });
+  assert.equal(errorOf(app.read('nope'))?.code, 'action.forbidden');
   // A limit on resources binds agents only: a person who holds access sees what the surfaces show.
   assert.throws(() => host.admit(app.ref, bob, { actions: ['both'], resources: ['n'] }), /binds agents only/);
   host.admit(app.ref, bob, { actions: ['both'] });
   const b = await loadOk(host, surfaceDef, bob, 'surface');
-  assert.equal(errorOf(await b.invoke('tool', { x: 1 }, ctx))?.code, 'grant.denied');
+  // An action the member's access does not cover is refused in the same words as one that does not exist.
+  assert.deepEqual(errorOf(await b.invoke('tool', { x: 1 }, ctx)), refusals[0]);
   assert.deepEqual(b.read('plain'), { ok: true, value: 1 });
 });
 
-test('an agent using a part directly is refused alike whatever the reason', async () => {
+/** The trip planner with an agent surface that exposes some of its part's exports as `part.name`. */
+function tripWithAgent(): Record<string, unknown> {
+  const trip = readJson(join(here, 'fixtures/trip-planner.oad.json')) as Record<string, unknown>;
+  const surfaces = { ...(trip['surfaces'] as Record<string, unknown>), agent: { tools: { include: ['budget.logDeposit'] }, resources: { include: ['budget.logged'] } } };
+  return { ...trip, surfaces };
+}
+
+test('an agent reaches a part only as part.name on the root handle, and the part handles refuse it alike', async () => {
   const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => [] });
   const { host } = makeHost({ providers: [bank] });
-  const trip = readJson(join(here, 'fixtures/trip-planner.oad.json'));
+  const trip = tripWithAgent();
   const app = await loadOk(host, trip, alice, 'trip');
   const narrow = agentFor(alice, 'agent-narrow');
   assert.ok(app.delegate(narrow, { actions: ['deposit'], resources: ['left'] }).ok);
   const full = agentFor(alice, 'agent-full');
   assert.ok(app.delegate(full, {}).ok);
-  const fullPart = (await loadOk(host, trip, full, 'trip')).parts['budget']!;
-  const narrowPart = (await loadOk(host, trip, narrow, 'trip')).parts['budget']!;
+  const fullRoot = await loadOk(host, trip, full, 'trip');
+  const narrowRoot = await loadOk(host, trip, narrow, 'trip');
+  const fullPart = fullRoot.parts['budget']!;
   const errors = [
-    await fullPart.invoke('nope', {}, { surface: 'agent' }),
-    await fullPart.invoke('secretThing', {}, { surface: 'agent' }),
-    await narrowPart.invoke('logDeposit', { amount: 1 }, { surface: 'agent' }),
+    await fullRoot.invoke('budget.nope', {}, { surface: 'agent' }),
+    await fullRoot.invoke('budget.setGoal', { amount: 1 }, { surface: 'agent' }),
+    await narrowRoot.invoke('budget.logDeposit', { amount: 1 }, { surface: 'agent' }),
+    // A part's handle refuses an agent whatever it asks.
+    await fullPart.invoke('logDeposit', { amount: 1 }, { surface: 'agent' }),
   ].map(errorOf);
   for (const e of errors) assert.deepEqual(e, errors[0]);
   assert.equal(errors[0]!.code, 'action.forbidden');
-  assert.ok((await fullPart.invoke('logDeposit', { amount: 1 }, { surface: 'agent' })).ok);
-  const reads = [fullPart.read('nope'), fullPart.read('secret'), narrowPart.read('logged')].map(errorOf);
+  assert.ok((await fullRoot.invoke('budget.logDeposit', { amount: 1 }, { surface: 'agent' })).ok);
+  assert.deepEqual(fullRoot.read('budget.logged'), { ok: true, value: 1 });
+  const reads = [fullRoot.read('budget.nope'), fullRoot.read('budget.goal'), narrowRoot.read('budget.logged'), fullPart.read('logged')].map(errorOf);
   for (const e of reads) assert.deepEqual(e, reads[0]);
-  assert.deepEqual(fullPart.read('logged'), { ok: true, value: 1 });
+  assert.deepEqual(fullPart.snapshot().state, {});
+  assert.deepEqual(fullRoot.snapshot().state, { 'budget.logged': 1 });
+  assert.deepEqual(app.parts['budget']!.snapshot().state['logged'], 1, 'the work acts at the place of the agent\'s person, as a run of the part\'s action does');
+});
+
+test('an app without an agent surface lets an agent reach none of its parts', async () => {
+  const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => [] });
+  const { host } = makeHost({ providers: [bank] });
+  const trip = readJson(join(here, 'fixtures/trip-planner.oad.json'));
+  const app = await loadOk(host, trip, alice, 'trip');
+  assert.ok(app.delegate(agentFor(alice), {}).ok);
+  const ag = await loadOk(host, trip, agentFor(alice), 'trip');
+  assert.equal((await ag.invoke('budget.logDeposit', { amount: 2 }, { surface: 'agent' })).ok, false);
+  assert.equal((await ag.parts['budget']!.invoke('logDeposit', { amount: 2 }, { surface: 'agent' })).ok, false);
+  assert.equal(ag.parts['budget']!.read('logged').ok, false);
+  assert.deepEqual(ag.parts['budget']!.snapshot().state, {});
+  assert.equal(app.parts['budget']!.snapshot().state['logged'], 0);
 });
 
 test('holding access follows the grant store, including the onBehalfOf chain', async () => {
   const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => [] });
   const { host } = makeHost({ providers: [bank] });
-  const trip = readJson(join(here, 'fixtures/trip-planner.oad.json'));
+  const trip = tripWithAgent();
   const app = await loadOk(host, trip, alice, 'trip');
   // The agent holds full access that Alice delegated; it may use it only while acting for Alice.
   assert.ok(app.delegate(agentFor(alice), {}).ok);
   const forAlice = await loadOk(host, trip, agentFor(alice), 'trip');
-  assert.ok((await forAlice.parts['budget']!.invoke('logDeposit', { amount: 2 }, { surface: 'agent' })).ok);
+  assert.ok((await forAlice.invoke('budget.logDeposit', { amount: 2 }, { surface: 'agent' })).ok);
   const forBob = await host.load(trip, { principal: agentFor(bob), instance: 'trip' });
   assert.equal(!forBob.ok && forBob.error.code, 'instance.forbidden');
-  assert.deepEqual(forAlice.parts['budget']!.read('logged'), { ok: true, value: 2 });
+  assert.deepEqual(forAlice.read('budget.logged'), { ok: true, value: 2 });
   // A person never acts on behalf of anyone: such a principal cannot load.
   const carol: Principal = { id: 'carol', kind: 'person', name: 'Carol', roles: [], onBehalfOf: null };
   host.admit(app.ref, carol, { actions: '*', resources: '*' });
@@ -212,4 +238,83 @@ test('holding access follows the grant store, including the onBehalfOf chain', a
   assert.equal(state(c)['tripCost'], 500);
   assert.equal(state(app)['tripCost'], 300);
   assertNoSensitiveInAudit(host, app);
+});
+
+test('a derived entry that reads a sensitive value is sensitive on the agent surface, unless it says sensitive: false', async () => {
+  const vault = def(
+    {
+      state: {
+        code: { type: 'string', scope: 'shared', initial: 'VAULT-CODE-1', sensitive: true, description: 'C.' },
+        codeCopy: { type: 'string', derive: 'state.code', description: 'Copy.' },
+        label: { type: 'string', scope: 'shared', initial: 'Vault', description: 'L.' },
+      },
+      exports: { state: ['codeCopy', 'label'] },
+    },
+    'com.example.vault',
+  );
+  const d = def({
+    uses: { catalogs: { core: CORE, t: TEST }, definitions: { vault: { id: 'com.example.vault', version: '^1.0.0' } } },
+    parts: { vault: { definition: 'vault' } },
+    state: {
+      pin: { type: 'string', scope: 'shared', initial: 'PIN-55443', sensitive: true, description: 'P.' },
+      pinCopy: { type: 'string', derive: 'state.pin', description: 'Reads the PIN.' },
+      pinCopyCopy: { type: 'string', derive: "state.pinCopy + '!'", description: 'Reads the copy.' },
+      pinLength: { type: 'integer', derive: 'size(state.pin)', sensitive: false, description: 'May be shown.' },
+      marked: { type: 'string', derive: "'plain'", sensitive: true, description: 'Sensitive on its own account.' },
+      fromPart: { type: 'string', derive: 'parts.vault.state.codeCopy', description: 'Reads the part.' },
+      wholePart: { type: 'any', derive: 'parts.vault', description: 'Reads the whole part.' },
+      labelOf: { type: 'string', derive: 'parts.vault.state.label', description: 'Reads what the part shows.' },
+      shown: { type: 'string', derive: "'x'", description: 'Harmless.' },
+    },
+    actions: { touch: { description: 'T.', steps: [{ set: 'state.pin', to: 'PIN-99881' }] } },
+    surfaces: { agent: {} },
+  });
+  const { host } = makeHost({ registry: testRegistry([vault]) });
+  const a = await loadOk(host, d, alice, 'x');
+  const b = await openSession(host, a, bob);
+  const ag = await openSession(host, a, agentFor(bob, 'bobs-agent'), { via: b });
+  const refused = { ok: false, error: { code: 'action.forbidden', message: 'this resource is not available to the agent' } };
+  for (const name of ['pin', 'pinCopy', 'pinCopyCopy', 'marked', 'fromPart', 'wholePart']) assert.deepEqual(ag.read(name), refused, name);
+  assert.deepEqual(ag.read('pinLength'), { ok: true, value: 9 });
+  assert.deepEqual(ag.read('labelOf'), { ok: true, value: 'Vault' });
+  assert.deepEqual(Object.keys(ag.snapshot().state).sort(), ['labelOf', 'pinLength', 'shown']);
+  // Bob, a person, sees what his surfaces show.
+  assert.deepEqual(b.read('pinCopy'), { ok: true, value: 'PIN-55443' });
+  const changed: string[][] = [];
+  ag.subscribe((c) => changed.push(c.changed));
+  assert.ok((await a.invoke('touch', {}, { surface: null })).ok);
+  await a.settled();
+  assert.ok(!JSON.stringify(changed).includes('pinCopy'), JSON.stringify(changed));
+  assert.deepEqual(changed.flat().filter((n) => n.startsWith('state.')), []);
+  assertNoSensitiveInAudit(host, a);
+});
+
+test('resources.include is the only way to expose a derived sensitive entry, at the root and as part.name', async () => {
+  const vault = def(
+    {
+      state: {
+        code: { type: 'string', scope: 'shared', initial: 'VAULT-CODE-2', sensitive: true, description: 'C.' },
+        codeCopy: { type: 'string', derive: 'state.code', description: 'Copy.' },
+      },
+      exports: { state: ['codeCopy'] },
+    },
+    'com.example.vault',
+  );
+  const d = def({
+    uses: { catalogs: { core: CORE, t: TEST }, definitions: { vault: { id: 'com.example.vault', version: '^1.0.0' } } },
+    parts: { vault: { definition: 'vault' } },
+    state: {
+      pin: { type: 'string', scope: 'shared', initial: 'PIN-1', sensitive: true, description: 'P.' },
+      pinCopy: { type: 'string', derive: 'state.pin', description: 'Reads the PIN.' },
+      other: { type: 'string', derive: 'state.pin', description: 'Not named.' },
+    },
+    surfaces: { agent: { resources: { include: ['pinCopy', 'vault.codeCopy'] } } },
+  });
+  const { host } = makeHost({ registry: testRegistry([vault]) });
+  const a = await loadOk(host, d, alice, 'x');
+  const ag = await openSession(host, a, agentFor(alice, 'h'), { via: a });
+  assert.deepEqual(ag.read('pinCopy'), { ok: true, value: 'PIN-1' });
+  assert.deepEqual(ag.read('vault.codeCopy'), { ok: true, value: 'VAULT-CODE-2' });
+  assert.equal(ag.read('other').ok, false);
+  assert.deepEqual(Object.keys(ag.snapshot().state).sort(), ['pinCopy', 'vault.codeCopy']);
 });

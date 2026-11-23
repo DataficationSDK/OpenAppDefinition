@@ -30,6 +30,7 @@ import { Auditor } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
 import { compileNode } from './compile.ts';
+import type { NodeModel } from './compile.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import { Instance, isDynamic } from './instance.ts';
 import { AppNode } from './node.ts';
@@ -45,6 +46,7 @@ import type { ApprovalRequest, CapabilityProvider, DefinitionChange, EnvConfig, 
 import { deepEqual, deepFreeze, entries, isObject, messageOf, own } from './util.ts';
 import { AppImpl } from './app.ts';
 import { normalizePrincipal } from './principal.ts';
+import { EffectRecords } from './once.ts';
 
 export interface HostServices {
   config: HostConfig;
@@ -59,6 +61,74 @@ export interface HostServices {
   instances: Map<string, Instance>;
   /** Loads in progress, by instance, so that two loads of one instance run one after the other. */
   locks: Map<string, Promise<unknown>>;
+  /**
+   * Ids of the access grants given as the default member access, by
+   * instance (`$defaultAccess` in storage): only these follow an update.
+   * Access given with a list, or delegated with `App.delegate`, never does.
+   */
+  defaults: Map<string, Set<string>>;
+  /**
+   * The records of effects that happen once, by instance, kept across the
+   * instance's rebuilds and updates: a call in progress under an identity
+   * holds later calls under it on whichever instance runs next.
+   */
+  effects: Map<string, EffectRecords>;
+}
+
+/** The records of effects that happen once of an instance, made on first use. */
+export function effectsOf(h: HostServices, app: AppRef): EffectRecords {
+  const key = JSON.stringify([app.id, app.instance]);
+  let e = h.effects.get(key);
+  if (e === undefined) {
+    e = new EffectRecords({
+      app,
+      storage: h.storage,
+      clock: h.clock,
+      maxRecords: Math.max(1, h.config.maxEffectRecordsPerPerson ?? 1000),
+      maxBytes: Math.max(1, h.config.maxEffectBytesPerPerson ?? 1_048_576),
+    });
+    h.effects.set(key, e);
+  }
+  return e;
+}
+
+/** The ids of the access grants of an instance given as the default member access, read from storage once. */
+export async function defaultsOf(h: HostServices, app: AppRef): Promise<Set<string>> {
+  const key = JSON.stringify([app.id, app.instance]);
+  let set = h.defaults.get(key);
+  if (set === undefined) {
+    set = new Set();
+    h.defaults.set(key, set);
+    const stored = own(await loadInternal(h, app, '$defaultAccess'), 'grants');
+    if (Array.isArray(stored)) for (const id of stored) if (typeof id === 'string') set.add(id);
+  }
+  return set;
+}
+
+/** Records that an access grant was given as the default member access. */
+export function markDefault(h: HostServices, app: AppRef, grantId: string, previous?: string): void {
+  const key = JSON.stringify([app.id, app.instance]);
+  void (async () => {
+    const set = await defaultsOf(h, app);
+    if (previous !== undefined) set.delete(previous);
+    set.add(grantId);
+    await saveDefaults(h, app, set);
+  })();
+  // Known at once, before storage has it, so an update that follows sees it.
+  let now = h.defaults.get(key);
+  if (now === undefined) {
+    now = new Set();
+    h.defaults.set(key, now);
+  }
+  if (previous !== undefined) now.delete(previous);
+  now.add(grantId);
+}
+
+async function saveDefaults(h: HostServices, app: AppRef, set: Set<string>): Promise<void> {
+  // Only grants still in force are kept, so the list stays as long as the instance's members.
+  const valid = new Set(h.grants.list({ kind: 'access', app, valid: true }).map((g) => g.id));
+  for (const id of [...set]) if (!valid.has(id)) set.delete(id);
+  await saveInternal(h, app, '$defaultAccess', { grants: [...set] });
 }
 
 const ALL_SURFACES: Surface[] = ['visual', 'voice', 'agent'];
@@ -97,8 +167,25 @@ function forbidden(message: string): LoadResult {
   return failure([], message, [], 'instance.forbidden');
 }
 
-function buildTree(linked: Linked, path: string[], parent: AppNode | undefined, part: Part | undefined): AppNode {
-  const node = new AppNode(compileNode(linked), path, parent, part);
+interface CompiledTree {
+  model: NodeModel;
+  parts: Map<string, CompiledTree>;
+}
+
+/** Compiles a linked tree, parts first: what a definition derives from a part's sensitive exported state is sensitive too. */
+function compileTree(linked: Linked): CompiledTree {
+  const parts = new Map<string, CompiledTree>();
+  const sensitive = new Map<string, Set<string>>();
+  for (const [name, childLinked] of Object.entries(linked.parts)) {
+    const child = compileTree(childLinked);
+    parts.set(name, child);
+    sensitive.set(name, new Set(child.model.exportedState.filter((e) => child.model.sensitiveClosure.has(e))));
+  }
+  return { model: compileNode(linked, sensitive), parts };
+}
+
+function buildTree(linked: Linked, path: string[], parent: AppNode | undefined, part: Part | undefined, compiled: CompiledTree = compileTree(linked)): AppNode {
+  const node = new AppNode(compiled.model, path, parent, part);
   if (part !== undefined && isObject(part.with)) {
     for (const input of Object.keys(part.with)) {
       const p = node.model.inputs.get(input);
@@ -107,7 +194,7 @@ function buildTree(linked: Linked, path: string[], parent: AppNode | undefined, 
   }
   for (const [name, childLinked] of Object.entries(linked.parts)) {
     const decl = own(linked.definition.parts, name) as Part | undefined;
-    node.children.set(name, buildTree(childLinked, [...path, name], node, decl));
+    node.children.set(name, buildTree(childLinked, [...path, name], node, decl, compiled.parts.get(name)));
   }
   return node;
 }
@@ -127,9 +214,7 @@ export function identityOf(linked: Linked): Identity {
     for (const [name, child] of Object.entries(l.parts)) visit(child, [...path, name]);
   };
   visit(linked, []);
-  const memberActionsOf = entries(linked.definition.actions)
-    .filter(([, a]) => !(isObject(a) && a['internal'] === true))
-    .map(([n]) => n);
+  const memberActionsOf = defaultMemberActions(linked);
   return { id: linked.definition.id, version: linked.definition.version, digest: digestSync(linked.definition), parts, entries: entriesOf, memberActions: memberActionsOf };
 }
 
@@ -504,7 +589,7 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
   if (instance === undefined || updating) {
     if (updating && live !== undefined) {
       // The instance stops running the old definition: every session on it ends.
-      await live.dispose();
+      await live.dispose('updated');
       h.instances.delete(key);
     }
     const ownerEnv = makeEnv(h.clock, isPerson(ownerRef) ? sessionEnvConfig : h.env);
@@ -526,7 +611,8 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
       // A person the host's policy names as owner admits the loading principal as a member by the same policy.
       if (!isPerson(ownerRef)) {
         try {
-          admitDefault(h.grants, instance, principal, personPrincipal(ownerRef, ownerName), loadRecord);
+          const given = admitDefault(h.grants, instance, principal, personPrincipal(ownerRef, ownerName), loadRecord);
+          markDefault(h, app, given.id);
         } catch (e) {
           await instance.dispose();
           return failed(`the loading principal could not be admitted: ${messageOf(e)}`, built.get(instance)!.items);
@@ -559,19 +645,24 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
       await instance.dispose();
       return failed(`the grant requests could not be declared: ${messageOf(e)}`, built.get(instance)?.items ?? []);
     }
-    // A member admitted with the default access holds the new definition's default.
-    if (updating && runningIdentity !== undefined && Array.isArray(runningIdentity.memberActions)) {
+    // A member admitted with the default access holds the new definition's default. Only grants recorded as
+    // given by default follow: access given with a list, and every delegation, keep exactly what they hold.
+    if (updating) {
       const ownerP = personPrincipal(ownerRef, ownerName);
       const fresh = memberActions(instance);
+      const defaults = await defaultsOf(h, app);
       for (const g of h.grants.list({ kind: 'access', app, valid: true })) {
-        if (g.issuer.id !== ownerRef.id || g.issuer.kind !== 'person' || (g.holder.id === ownerRef.id && g.holder.kind === 'person')) continue;
-        if (!sameNames(g.actions, runningIdentity.memberActions) || sameNames(g.actions, fresh)) continue;
+        if (!defaults.has(g.id) || g.issuer.id !== ownerRef.id || g.issuer.kind !== 'person') continue;
+        if (sameNames(g.actions, fresh)) continue;
         try {
-          replaceAccess(h.grants, app, ownerP, { id: g.holder.id, kind: g.holder.kind, roles: [], onBehalfOf: null }, { actions: fresh, resources: g.resources ?? '*', roles: g.roles ?? [], ...(g.expiresAt === undefined ? {} : { expiresAt: g.expiresAt }) }, loadRecord);
+          const made = replaceAccess(h.grants, app, ownerP, { id: g.holder.id, kind: g.holder.kind, roles: [], onBehalfOf: null }, { actions: fresh, resources: g.resources ?? '*', roles: g.roles ?? [], ...(g.expiresAt === undefined ? {} : { expiresAt: g.expiresAt }) }, loadRecord);
+          defaults.delete(g.id);
+          defaults.add(made.id);
         } catch (e) {
           instance.diag(undefined, `the default access of a member could not follow the update: ${messageOf(e)}`);
         }
       }
+      await saveDefaults(h, app, defaults);
     }
     try {
       await instance.initState(ownerEnv);
@@ -590,8 +681,14 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
 
   // The session.
   const inst = instance;
-  const mine = [...inst.sessions.values()].filter((x) => x.live() && x.place.key === placeOf(principal, null, null).key).length;
-  if (inst.sessions.size >= inst.maxSessions || mine >= inst.maxSessionsPerPerson) {
+  // Sessions are counted as they stand now: one whose access ended does not count. A principal acting
+  // for no person counts against the person who gave it its access, and the owner is never shut out
+  // by members: the owner is held only to the per-person bound.
+  const going = [...inst.sessions.values()].filter((x) => x.live());
+  const share = inst.shareOfPrincipal(principal);
+  const mine = going.filter((x) => inst.shareOf(x) === share).length;
+  const isOwner = share === refKey(inst.owner);
+  if ((going.length >= inst.maxSessions && !isOwner) || mine >= inst.maxSessionsPerPerson) {
     if (fresh && inst.sessions.size === 0) await inst.dispose();
     const message = mine >= inst.maxSessionsPerPerson
       ? `this person has as many sessions open on this app instance as this host allows (${inst.maxSessionsPerPerson})`
@@ -728,9 +825,28 @@ async function saveInternal(h: HostServices, app: AppRef, entry: string, value: 
   }
 }
 
-/** The actions a member holds by default: every action that is not `internal` (core section 6.4). */
+/** The actions a member holds by default (core section 6.4), as `defaultMemberActions` gives them for the running definition. */
 export function memberActions(instance: Instance): string[] {
-  return [...instance.root.model.actions].filter(([, a]) => a.internal !== true).map(([n]) => n);
+  return defaultMemberActions(instance.root.model.linked);
+}
+
+/**
+ * A member's default access (core section 6.4): every action of the root
+ * that is not `internal`, and, as `part.action`, the actions its parts
+ * export.
+ */
+function defaultMemberActions(linked: Linked): string[] {
+  const out = entries(linked.definition.actions)
+    .filter(([, a]) => !(isObject(a) && a['internal'] === true))
+    .map(([n]) => n);
+  for (const [part, child] of Object.entries(linked.parts)) {
+    const actions = child.definition.actions;
+    for (const name of child.definition.exports?.actions ?? []) {
+      const a = own(actions, name);
+      if (isObject(a) && a['internal'] !== true) out.push(`${part}.${name}`);
+    }
+  }
+  return out;
 }
 
 /** A list or `'*'`, as access grants hold actions, resources and roles. */
@@ -790,7 +906,7 @@ export function replaceAccess(store: GrantStore, app: AppRef, owner: Principal, 
   return grant;
 }
 
-/** Gives a principal the access the text gives a member by default, from the owner: every action that is not `internal`, every resource, no roles. */
+/** Gives a principal the access the text gives a member by default, from the owner: every action that is not `internal` and every exported action of a part, every resource, no roles. */
 export function admitDefault(store: GrantStore, instance: Instance, to: Principal | PrincipalRef, owner: Principal, cause: string): IssuedGrant {
   return store.grantAccess(instance.app, to, { actions: memberActions(instance), resources: '*', roles: [] }, owner, cause === '' ? {} : { cause });
 }
@@ -866,6 +982,7 @@ async function buildInstance(
     timeoutMs: h.config.callTimeoutMs ?? 30_000,
     minIntervalMs: h.config.minIntervalMs ?? 16,
     maxSteps: h.config.maxSteps ?? 100_000,
+    maxWriteWork: h.config.maxWriteWork ?? 10_000_000,
     confirmTimeoutMs: h.config.confirmTimeoutMs ?? 120_000,
     askTimeoutMs: h.config.askTimeoutMs ?? 60_000,
     maxSessions: h.config.maxSessions ?? 64,
@@ -873,9 +990,13 @@ async function buildInstance(
     maxListeners: h.config.maxListeners ?? 256,
     maxQueuedPerSession: h.config.maxQueuedPerSession ?? 64,
     maxQueued: h.config.maxQueued ?? 1024,
+    maxQueuedPerPerson: h.config.maxQueuedPerPerson ?? 256,
     maxPeople: h.config.maxPeople ?? 1000,
     isHostReference: h.config.isHostReference ?? (() => false),
     fileRefs: h.config.fileRefs,
+    effects: effectsOf(h, app),
+    served: h.config.surfaces ?? ALL_SURFACES,
+    confirm: h.config.confirm,
     onDispose: (i) => {
       const k = JSON.stringify([i.app.id, i.app.instance]);
       if (h.instances.get(k) === i) h.instances.delete(k);

@@ -7,10 +7,12 @@
  * failures come back as an `ActionResult` with a code from the core error
  * list.
  */
-import { parsePath } from '@openappdefinition/expr';
-import type { Definition, Linked } from '@openappdefinition/core';
+import { evaluateSelectors, hasSelectors } from '@openappdefinition/expr';
+import type { Questions, ResolvedSegment } from '@openappdefinition/expr';
+import type { Definition, Linked, ViewStateEntry } from '@openappdefinition/core';
 import type { AppRef, Decision, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
-import { RuntimeError, notImplemented, toAppError } from './errors.ts';
+import { ACTION_REFUSAL, ActionRefusal, REFUSED_WORDS, RuntimeError, actionRefusal, toAppError } from './errors.ts';
+import { ONCE_UNREADABLE } from './once.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import type { Instance, UnitOutcome } from './instance.ts';
 import type { AppNode } from './node.ts';
@@ -18,29 +20,36 @@ import { normalizePrincipal } from './principal.ts';
 import { approvalFor, approves, issueAnswer, recordDecline, statusOf } from './requests.ts';
 import type { RequestInfo } from './requests.ts';
 import { buildScope, evalGuard, evalValue } from './scope.ts';
+import { QuestionCache } from './questions.ts';
+import { typeProblem } from './fields.ts';
 import type { Session } from './session.ts';
 import { Layer } from './state.ts';
-import { admitAction, allowHolds, askConfirmation, confirmKey, execSteps, newUnit, recordable, runAction, writePath } from './steps.ts';
-import type { Admitted, Caller, Origin, Taint } from './steps.ts';
+import { admitAction, askConfirmation, asksConfirmation, execSteps, newUnit, precheck, readAt, recordable, runAction, viewRoot, writePath, writeViewState } from './steps.ts';
+import type { Admitted, Caller, Origin, Taint, ViewStateCell } from './steps.ts';
 import { REDACTED } from './audit.ts';
 import type {
   ActionResult,
   AnswerResult,
   App,
   AskResult,
+  ConfirmPrompt,
+  SessionEnd,
   DelegationSpec,
   DispatchContext,
   EvalResult,
   EvalScope,
   InvokeContext,
+  Navigation,
   RequestView,
   ResolutionReport,
   SessionEnvironmentPatch,
   SessionInfo,
   Snapshot,
   Surface,
+  ViewStateResult,
+  WriteContext,
 } from './types.ts';
-import { deepFreeze, define, isObject, messageOf, own } from './util.ts';
+import { deepFreeze, define, hasOwn, isObject, messageOf, own, toJson } from './util.ts';
 import { fileRefsIn } from './filerefs.ts';
 import { withTimeout } from './clock.ts';
 
@@ -53,8 +62,11 @@ const SURFACES: Surface[] = ['visual', 'voice', 'agent'];
  * access does not cover it. The same code and text in every case, so a
  * refusal never tells an agent whether a name exists.
  */
-export const AGENT_ACTION_REFUSAL: AppError = Object.freeze({ code: 'action.forbidden', message: 'this action is not available to the agent' });
+export const AGENT_ACTION_REFUSAL: AppError = ACTION_REFUSAL;
 export const AGENT_RESOURCE_REFUSAL: AppError = Object.freeze({ code: 'action.forbidden', message: 'this resource is not available to the agent' });
+
+/** What a call beyond the bounds on work waiting is told. */
+const TOO_MUCH: AppError = Object.freeze({ code: 'action.failed', message: 'too much work of this app is waiting already; try again when it has finished' });
 
 /** The refusal of an agent's input holding a file reference the host did not issue. It says no more than that. */
 export const FOREIGN_FILE_REF: AppError = Object.freeze({ code: 'action.invalidInput', message: 'a file reference in the input is not one this host issued' });
@@ -63,6 +75,34 @@ export const FOREIGN_FILE_REF: AppError = Object.freeze({ code: 'action.invalidI
 export const ACCESS_ENDED: AppError = Object.freeze({ code: 'grant.denied', message: 'this session has ended: its principal no longer holds access to the app' });
 /** What a session that ended is told. */
 export const SESSION_ENDED: AppError = Object.freeze({ code: 'action.failed', message: 'the session has ended' });
+
+/** The host's words for a message an agent is not told. */
+export const WITHHELD_FROM_AGENT = 'this did not succeed; the reason is not shown because it may carry a value this agent cannot read';
+
+/** Refusals in the host's own fixed words, which carry nothing the app computed. */
+function fixedRefusal(e: AppError): boolean {
+  if (e.by === 'app') return false;
+  const fixed = [ACTION_REFUSAL, TOO_MUCH, FOREIGN_FILE_REF, ACCESS_ENDED, SESSION_ENDED];
+  if (fixed.some((f) => f.code === e.code && f.message === e.message)) return true;
+  if (e.message === REFUSED_WORDS || e.message === ONCE_UNREADABLE) return true;
+  // An action's name, never a value: `allow` that did not hold, a confirmation not given.
+  return (
+    (e.code === 'action.forbidden' && /^[^\s]{1,256} is not allowed$/u.test(e.message)) ||
+    (e.code === 'action.declined' && /^[^\s]{1,256} was not confirmed$/u.test(e.message))
+  );
+}
+
+/**
+ * What an agent is told of a failure (core section 7.3, "Messages and
+ * outputs"): a message computed from a sensitive value the agent cannot
+ * read is replaced by the host's words, and the code is kept. Today the rule
+ * goes by the work, not by the value: when the work that failed read a
+ * sensitive value, every message but the host's fixed refusals is replaced.
+ */
+function forAgent(error: AppError, taint: Taint): AppError {
+  if (!taint.on || fixedRefusal(error)) return error;
+  return { code: error.code, message: error.code === 'action.refused' ? REFUSED_WORDS : WITHHELD_FROM_AGENT, by: 'host' };
+}
 
 function refuseAnswer(code: string, message: string): AnswerResult {
   return { ok: false, error: { code, message } };
@@ -124,27 +164,46 @@ export class AppImpl implements App {
     if (!SURFACES.includes(surface) || this.gone() !== undefined || !this.served.includes(surface)) return;
     const k = this.k;
     const s = this.s;
-    const wasClosed = s.open.size === 0;
-    s.open.add(surface);
-    k.timers.resync();
-    if (!wasClosed) return;
-    // `open` runs when the session's first surface opens.
-    const rec = k.auditor.record({ kind: 'lifecycle', principal: s.principal, surface, cause: s.loadRecord, data: { event: 'open' } });
-    const done = k.fireLifecycle('open', s, rec);
-    k.refreshOnOpen(s, rec);
-    await done;
+    if (s.open.has(surface)) return;
+    // Opening counts against the bounds on work waiting, like any other call; beyond them it is refused.
+    const release = k.admitWork(s);
+    if (release === undefined) return;
+    try {
+      const wasClosed = s.open.size === 0;
+      s.open.add(surface);
+      k.timers.resync();
+      if (!wasClosed) return;
+      // `open` runs when the session's first surface opens.
+      const rec = k.auditor.record({ kind: 'lifecycle', principal: s.principal, surface, cause: s.loadRecord, data: { event: 'open' } });
+      const done = k.fireLifecycle('open', s, rec);
+      k.refreshOnOpen(s, rec);
+      await done;
+    } finally {
+      release();
+    }
   }
 
   async close(surface: Surface): Promise<void> {
+    return this.closing(surface, false);
+  }
+
+  /** Closes a surface; when the session is ending (`ending`), even beyond the bounds on work waiting. */
+  private async closing(surface: Surface, ending: boolean): Promise<void> {
     const k = this.k;
     const s = this.s;
     if (!s.open.has(surface) || this.gone() !== undefined) return;
-    s.open.delete(surface);
-    // Closing the last person's surface stops timed work even while an agent stays connected.
-    k.timers.resync();
-    if (s.open.size > 0) return;
-    const rec = k.auditor.record({ kind: 'lifecycle', principal: s.principal, surface, cause: s.loadRecord, data: { event: 'close' } });
-    await k.fireLifecycle('close', s, rec);
+    const release = k.admitWork(s) ?? (ending ? () => {} : undefined);
+    if (release === undefined) return;
+    try {
+      s.open.delete(surface);
+      // Closing the last person's surface stops timed work even while an agent stays connected.
+      k.timers.resync();
+      if (s.open.size > 0) return;
+      const rec = k.auditor.record({ kind: 'lifecycle', principal: s.principal, surface, cause: s.loadRecord, data: { event: 'close' } });
+      await k.fireLifecycle('close', s, rec);
+    } finally {
+      release();
+    }
   }
 
   async dispose(): Promise<void> {
@@ -156,7 +215,7 @@ export class AppImpl implements App {
       // A listener that throws while aborting does not stop the ending.
     }
     // A session that ends with a surface open closes it first, so its `close` rules run at its place.
-    if (this.gone() === undefined) for (const surface of [...this.s.open]) await this.close(surface);
+    if (this.gone() === undefined) for (const surface of [...this.s.open]) await this.closing(surface, true);
     await this.k.endSession(this.s);
   }
 
@@ -165,7 +224,8 @@ export class AppImpl implements App {
   }
 
   diagnostics(): RuntimeDiagnostic[] {
-    return this.k.diagnostics();
+    if (this.gone() !== undefined) return [];
+    return this.k.diagnosticsFor(this.s);
   }
 
   setEnvironment(patch: SessionEnvironmentPatch): void {
@@ -176,31 +236,32 @@ export class AppImpl implements App {
   // Reading
 
   snapshot(): Snapshot {
-    if (this.gone() !== undefined) return deepFreeze({ state: {}, sources: {}, flows: {}, capabilities: {}, grants: {}, parts: {}, env: this.s.env });
+    const empty = (): Snapshot => deepFreeze({ state: {}, sources: {}, flows: {}, capabilities: {}, grants: {}, parts: {}, env: this.s.env });
+    if (this.gone() !== undefined) return empty();
+    if (this.principal.kind !== 'agent') return this.k.snapshot(this.node, this.s) as unknown as Snapshot;
+    // An agent sees only what `read` would give it, on the root handle; a part's handle shows it nothing.
+    if (this.node.path.length > 0) return empty();
     const full = this.k.snapshot(this.node, this.s) as unknown as Snapshot;
-    if (this.principal.kind !== 'agent') return full;
-    // An agent sees only what `read` would give it: the resources the agent surface exposes and its access covers.
     const state: Record<string, unknown> = {};
     const sources: Record<string, unknown> = {};
     for (const name of Object.keys(full.state)) {
-      if (!this.agentSees(name)) continue;
+      if (this.k.agentReach(this.principal, 'resource', name) === undefined) continue;
       define(state, name, full.state[name]);
       if (Object.hasOwn(full.sources, name)) define(sources, name, full.sources[name]);
+    }
+    // An exposed entry of a part, as `part.name`.
+    for (const [partName, child] of this.node.children) {
+      for (const e of child.model.exportedState) {
+        const name = `${partName}.${e}`;
+        if (this.k.agentReach(this.principal, 'resource', name) === undefined) continue;
+        define(state, name, own(this.k.committed(child, this.s.place, this.k.reader(this.principal), this.s.env).values, e) ?? null);
+      }
     }
     return deepFreeze({ state, sources, flows: {}, capabilities: {}, grants: {}, parts: {}, env: full.env });
   }
 
-  /** Whether an agent's snapshot shows an entry: as `read` would allow it, and on a part only when the agent surface exposes it as `part.name`. */
-  private agentSees(name: string): boolean {
-    if (!this.agentMayRead(name, this.principal)) return false;
-    if (this.node.path.length === 0) return true;
-    const root = this.k.root.model.definition.surfaces?.agent;
-    const include = root?.resources?.include;
-    return this.served.includes('agent') && Array.isArray(include) && include.includes(`${this.path.join('.')}.${name}`);
-  }
-
   subscribe(listener: (change: { changed: string[] }) => void): () => void {
-    if (this.gone() !== undefined) return () => {};
+    if (this.gone() !== undefined || (this.principal.kind === 'agent' && this.node.path.length > 0)) return () => {};
     this.countListener();
     let set = this.s.changeListeners.get(this.node);
     if (set === undefined) {
@@ -229,8 +290,9 @@ export class AppImpl implements App {
     };
   }
 
-  onEvent(listener: (event: { name: string; payload: unknown }) => void): () => void {
-    if (this.gone() !== undefined) return () => {};
+  onEvent(listener: (event: { name: string; payload: unknown; at?: string }) => void): () => void {
+    // An agent hears events on the root handle only, as the agent surface lists them.
+    if (this.gone() !== undefined || (this.principal.kind === 'agent' && this.node.path.length > 0)) return () => {};
     this.countListener();
     let set = this.s.eventListeners.get(this.node);
     if (set === undefined) {
@@ -252,72 +314,23 @@ export class AppImpl implements App {
     if (ended !== undefined) return { ok: false, error: ended };
     const principal = this.principal;
     if (principal.kind === 'agent') {
-      if (!this.agentMayRead(resource, principal)) return { ok: false, error: { ...AGENT_RESOURCE_REFUSAL } };
-      if (this.node.path.length === 0) {
-        const auth = this.k.grants.authorizeResource({ app: this.k.app, principal, resource });
-        if (!auth.allowed) return { ok: false, error: { ...AGENT_RESOURCE_REFUSAL } };
-      }
-      return { ok: true, value: own(this.values(), resource) ?? null };
+      // The one way in: the root handle, and names the agent surface exposes (`part.name` for a part's).
+      const reach = this.node.path.length === 0 ? this.k.agentReach(principal, 'resource', resource) : undefined;
+      if (reach === undefined) return { ok: false, error: { ...AGENT_RESOURCE_REFUSAL } };
+      // Access names a part's exported entry as `part.name`, the name the agent used.
+      const auth = this.k.grants.authorizeResource({ app: this.k.app, principal, resource });
+      if (!auth.allowed) return { ok: false, error: { ...AGENT_RESOURCE_REFUSAL } };
+      return { ok: true, value: own(this.k.committed(reach.node, this.s.place, this.k.reader(principal), this.s.env).values, reach.name) ?? null };
     }
     const entry = typeof resource === 'string' ? this.node.model.entries.get(resource) : undefined;
-    if (entry === undefined) return refuse('action.forbidden', `there is no resource ${String(resource)}`);
+    if (entry === undefined) return refuse('action.forbidden', 'this resource is not available');
     if (this.node.path.length > 0) {
-      if (!this.node.model.exportedState.includes(resource)) return refuse('action.forbidden', `${resource} is not exported by ${this.node.label}`);
-      if (!this.k.holdsAccess(principal, true)) return refuse('grant.denied', 'reading a part directly needs full access to the app');
+      if (!this.node.model.exportedState.includes(resource) || !this.k.holdsAccess(principal, false)) return refuse('action.forbidden', 'this resource is not available');
     } else {
       const auth = this.k.grants.authorizeResource({ app: this.k.app, principal, resource });
-      if (!auth.allowed) return refuse(auth.code, auth.reason);
+      if (!auth.allowed) return refuse('action.forbidden', 'this resource is not available');
     }
     return { ok: true, value: own(this.values(), resource) ?? null };
-  }
-
-  /**
-   * The agent surface's resources (core.md section 12.1): every entry that
-   * is neither sensitive nor internal, or exactly those in `include`, then
-   * less `exclude`.
-   */
-  private agentExposesResource(resource: string): boolean {
-    const agent = this.definition.surfaces?.agent;
-    if (agent === undefined || !this.served.includes('agent')) return false;
-    const entry = this.node.model.entries.get(resource);
-    if (entry === undefined) return false;
-    if (own(own(this.definition.state, resource), 'internal') === true) return false;
-    const include = agent.resources?.include;
-    const exclude = agent.resources?.exclude ?? [];
-    const included = Array.isArray(include) ? include.includes(resource) : !entry.sensitive;
-    return included && !(Array.isArray(exclude) && exclude.includes(resource));
-  }
-
-  /** The agent surface's tools: every action that is not internal, or exactly those in `include`, then less `exclude`. */
-  private agentExposesTool(action: string): boolean {
-    const agent = this.definition.surfaces?.agent;
-    if (agent === undefined || !this.served.includes('agent')) return false;
-    const a = this.node.model.actions.get(action);
-    if (a === undefined || a.internal === true) return false;
-    const include = agent.tools?.include;
-    const exclude = agent.tools?.exclude ?? [];
-    const included = Array.isArray(include) ? include.includes(action) : true;
-    return included && !(Array.isArray(exclude) && exclude.includes(action));
-  }
-
-  /**
-   * Whether an agent may read a resource: the agent surface exposes it (for
-   * a part, the part exports it) and the agent's access covers it (for a
-   * part, full access). Every other case is refused alike.
-   */
-  private agentMayRead(resource: unknown, principal: Principal): boolean {
-    if (typeof resource !== 'string' || !this.node.model.entries.has(resource)) return false;
-    if (this.node.path.length > 0) return this.node.model.exportedState.includes(resource) && this.k.holdsAccess(principal, true);
-    return this.agentExposesResource(resource) && this.k.accessCovers(principal, 'resource', resource);
-  }
-
-  /** As `agentMayRead`, for invoking an action. An agent is held to the agent surface whatever surface it names. */
-  private agentMayInvoke(action: unknown, principal: Principal): boolean {
-    if (typeof action !== 'string') return false;
-    const a = this.node.model.actions.get(action);
-    if (a === undefined || a.internal === true) return false;
-    if (this.node.path.length > 0) return this.node.model.exportedActions.has(action) && this.k.holdsAccess(principal, true);
-    return this.agentExposesTool(action) && this.k.accessCovers(principal, 'action', action);
   }
 
   /**
@@ -325,8 +338,8 @@ export class AppImpl implements App {
    * host issued, as `HostConfig.fileRefs.accepts` says. Without the hook,
    * an agent's input may hold no file reference at all.
    */
-  private fileRefsAccepted(admitted: Admitted, principal: Principal): boolean {
-    const refs = fileRefsIn(this.node.model.linked, admitted.action.input, admitted.input);
+  private fileRefsAccepted(node: AppNode, admitted: Admitted, principal: Principal): boolean {
+    const refs = fileRefsIn(node.model.linked, admitted.action.input, admitted.input);
     if (refs.length === 0) return true;
     const hook = this.k.fileRefs;
     if (hook === undefined) return false;
@@ -346,7 +359,27 @@ export class AppImpl implements App {
     return true;
   }
 
-  private scopeFor(scope: EvalScope | undefined, withEvent: boolean): Record<string, unknown> {
+  /**
+   * Answers to `can` and `canSend` kept while everything they depend on is
+   * unchanged: one evaluation pass. The pass is keyed on committed state,
+   * the session's environment and the surface it is evaluated for, what is
+   * granted, and the principal's roles, so an answer is never served for
+   * another surface or after a role changed.
+   */
+  private pass: { gen: number; env: Record<string, unknown>; key: string; cache: QuestionCache } | undefined;
+
+  private questionCache(env: Record<string, unknown>): QuestionCache {
+    const gen = this.k.generation;
+    const key = JSON.stringify([env['surface'] ?? null, this.k.reader(this.principal).key, this.k.grantsRoot(this.node, this.principal)]);
+    const p = this.pass;
+    if (p !== undefined && p.gen === gen && p.env === this.s.env && p.key === key) return p.cache;
+    const cache = new QuestionCache();
+    this.pass = { gen, env: this.s.env, key, cache };
+    return cache;
+  }
+
+  /** The scope and the questions of a read made for the session's principal against committed state. */
+  private scopeFor(scope: EvalScope | undefined, withEvent: boolean): { scope: Record<string, unknown>; questions: Questions } {
     const surface = SURFACES.includes(scope?.surface as Surface) ? (scope!.surface as Surface) : null;
     const env = surface === null ? this.s.env : Object.freeze({ ...this.s.env, surface });
     const reader = this.k.reader(this.principal);
@@ -354,7 +387,13 @@ export class AppImpl implements App {
     if (isObject(scope?.locals)) parts.locals = scope.locals;
     if (scope?.view !== undefined || this.definition.surfaces?.visual !== undefined) parts.view = scope?.view ?? {};
     if (withEvent || scope?.event !== undefined) parts.event = scope?.event ?? null;
-    return buildScope(this.k.view(this.s.place, reader, this.s.env), this.node, parts, this.k.capabilities(this.node));
+    // A voice intent's `reply` sees the action's input and output.
+    if (scope !== undefined && ('input' in scope || 'output' in scope)) {
+      parts.input = scope.input ?? {};
+      parts.output = scope.output ?? null;
+    }
+    const view = this.k.view(this.s.place, reader, this.s.env);
+    return { scope: buildScope(view, this.node, parts, this.k.capabilities(this.node)), questions: this.k.questions(view, this.node, this.principal, env, undefined, this.questionCache(env)) };
   }
 
   evaluate(value: unknown, scope?: EvalScope): unknown {
@@ -368,7 +407,8 @@ export class AppImpl implements App {
     // An agent uses tools, resources and events, and nothing else.
     if (this.principal.kind === 'agent') return { ok: false, error: { ...AGENT_RESOURCE_REFUSAL } };
     try {
-      return { ok: true, value: evalValue(this.node, value, this.scopeFor(scope, false)) };
+      const at = this.scopeFor(scope, false);
+      return { ok: true, value: evalValue(this.node, value, at.scope, { questions: at.questions }) };
     } catch (e) {
       const error = toAppError(e, 'expression.error');
       this.k.diag(this.node, `a value could not be evaluated: ${error.message}`, error.code);
@@ -379,7 +419,8 @@ export class AppImpl implements App {
   test(expression: string, scope?: EvalScope): boolean {
     if (typeof expression !== 'string' || this.gone() !== undefined || this.principal.kind === 'agent') return false;
     try {
-      return evalGuard(this.node, expression, this.scopeFor(scope, false), (m) => this.k.diag(this.node, m, 'expression.error'));
+      const at = this.scopeFor(scope, false);
+      return evalGuard(this.node, expression, at.scope, (m) => this.k.diag(this.node, m, 'expression.error'), at.questions);
     } catch (e) {
       this.k.diag(this.node, messageOf(e), 'expression.error');
       return false;
@@ -398,31 +439,37 @@ export class AppImpl implements App {
 
   // Changing
 
-  private exposure(action: string, surface: Surface | null): string | undefined {
+  /**
+   * Whether the surface an invocation comes through exposes the action
+   * (core section 8, check 1). A part's handle exposes what the part
+   * exports; the agent and voice surfaces expose the tools and intents they
+   * list; no surface named is the host's own call.
+   */
+  private exposed(action: string, surface: Surface | null): boolean {
     const s = this.definition.surfaces;
-    if (this.node.path.length > 0) return this.node.model.exportedActions.has(action) ? undefined : `${action} is not exported by ${this.node.label}`;
-    if (surface === null) return undefined;
-    if (!this.served.includes(surface) || s?.[surface] === undefined) return `the app has no ${surface} surface on this host`;
+    if (this.node.path.length > 0) return this.node.model.exportedActions.has(action);
+    if (surface === null) return true;
+    if (!this.served.includes(surface) || s?.[surface] === undefined) return false;
     if (surface === 'agent') {
       const tools = s.agent?.tools;
-      if (tools?.include !== undefined && !tools.include.includes(action)) return `${action} is not a tool of the agent surface`;
-      if (tools?.exclude?.includes(action) === true) return `${action} is not a tool of the agent surface`;
+      if (tools?.include !== undefined && !tools.include.includes(action)) return false;
+      if (tools?.exclude?.includes(action) === true) return false;
     }
     if (surface === 'voice') {
       const intents = Object.values(s.voice?.intents ?? {});
-      if (!intents.some((i) => isObject(i) && i.action === action)) return `${action} is not reachable by voice`;
+      if (!intents.some((i) => isObject(i) && i.action === action)) return false;
     }
-    return undefined;
+    return true;
   }
 
-  private finish(out: UnitOutcome, record: string, surface: Surface | null, data: Record<string, unknown>, taint: Taint, withOutput = true): ActionResult {
+  private finish(out: UnitOutcome, record: string, surface: Surface | null, data: Record<string, unknown>, taint: Taint, input?: unknown): ActionResult {
     const k = this.k;
     const payload: Record<string, unknown> = { ...data, phase: 'result' };
-    if (withOutput && out.ok && out.output !== undefined && out.output !== null) payload['output'] = taint.on ? REDACTED : out.output;
+    if (out.ok && out.output !== undefined && out.output !== null) payload['output'] = taint.on ? REDACTED : out.output;
     const final = k.auditor.record({ kind: 'action', principal: this.principal, surface, cause: record, data: payload, ...(out.ok ? {} : { error: recordable(out.error, taint) }) });
     const id = final || record;
-    if (!withOutput) return out.ok ? { ok: true, record: id } : { ok: false, error: out.error, record: id };
-    return out.ok ? { ok: true, output: out.output ?? null, record: id } : { ok: false, error: out.error, record: id };
+    if (!out.ok) return { ok: false, error: this.principal.kind === 'agent' ? forAgent(out.error, taint) : out.error, record: id };
+    return { ok: true, output: out.output ?? null, record: id, ...(input === undefined ? {} : { input }) };
   }
 
   /** The person's own surface the work starts from, when it is a person's visual or voice surface. */
@@ -446,11 +493,12 @@ export class AppImpl implements App {
   }
 
   /**
-   * An invocation from outside the definition, as the session's principal.
-   * Before anything is queued: exposure and access are checked (which uses
-   * the access), the input is validated and, for an action marked
-   * `confirm`, the caller is asked. So a pending answer never holds up other
-   * work, and a refusal queues nothing.
+   * An invocation from outside the definition, as the session's principal
+   * (core section 8, "Invoking an action"). Before anything is queued:
+   * exposure and access are checked (which uses the access) and the input is
+   * validated; for an action with `confirm` whose `allow` and `require` hold
+   * now, the person is asked, so a pending answer holds up no other work.
+   * A refusal queues nothing. In the unit, checks 1 to 4 are made again.
    */
   async invoke(action: string, input: unknown, ctx: InvokeContext = { surface: null }): Promise<ActionResult> {
     return this.bounded(this.principal.kind === 'agent' ? 'agent' : (ctx?.surface ?? null), 'action', () => this.invokeTaken(action, input, ctx));
@@ -458,23 +506,24 @@ export class AppImpl implements App {
 
   /**
    * Runs one piece of work of the session within the bounds on work waiting:
-   * per session and per instance. Beyond them the work is refused at once,
-   * before its input is read or anything is queued.
+   * per session, per person and per instance. Beyond them the work is
+   * refused at once, before its input is read or anything is queued.
    */
   private async bounded(surface: Surface | null, kind: 'action' | 'handler' | 'state', work: () => Promise<ActionResult>): Promise<ActionResult> {
     const ended = this.gone();
-    if (ended !== undefined) return { ok: false, error: ended, record: this.k.auditor.record({ kind, principal: this.principal, surface, data: { part: this.path }, error: ended }) };
-    if (this.s.pending >= this.k.maxQueuedPerSession || this.k.pending >= this.k.maxQueued) {
-      const error = { code: 'action.failed', message: 'too much work of this app is waiting already; try again when it has finished' };
+    if (ended !== undefined) return { ok: false, error: { ...ended, by: 'host' }, record: this.k.auditor.record({ kind, principal: this.principal, surface, data: { part: this.path }, error: ended }) };
+    const release = this.k.admitWork(this.s);
+    if (release === undefined) {
+      const error: AppError = { ...TOO_MUCH, by: 'host' };
       return { ok: false, error, record: this.k.auditor.record({ kind, principal: this.principal, surface, data: { part: this.path }, error }) };
     }
-    this.s.pending++;
-    this.k.pending++;
     try {
-      return await work();
+      const out = await work();
+      // Whose words: the app's only where a `fail` step or a `require` entry made the error; the host's otherwise.
+      if (!out.ok && out.error.by !== 'app') return { ...out, error: { code: out.error.code, message: out.error.message, by: 'host' } };
+      return out;
     } finally {
-      this.s.pending--;
-      this.k.pending--;
+      release();
     }
   }
 
@@ -489,20 +538,29 @@ export class AppImpl implements App {
     };
     const ended = this.gone();
     if (ended !== undefined) return refuse(ended);
+    // Check 1, before anything else: every refusal the same, so none tells whether the name exists.
+    let node = this.node;
+    let name = action;
     if (principal.kind === 'agent') {
-      if (!this.agentMayInvoke(action, principal)) return refuse({ ...AGENT_ACTION_REFUSAL });
-    } else {
-      const exposed = typeof action === 'string' ? this.exposure(action, surface) : 'the action must be a name';
-      if (exposed !== undefined) return refuse({ code: 'action.forbidden', message: exposed });
+      // An agent reaches the app through the agent surface only, on the root handle; a part's action as `part.name`.
+      const reach = this.node.path.length === 0 ? k.agentReach(principal, 'tool', action) : undefined;
+      if (reach === undefined) return refuse({ ...ACTION_REFUSAL });
+      node = reach.node;
+      name = reach.name;
+    } else if (typeof action !== 'string' || !this.exposed(action, surface)) {
+      return refuse({ ...ACTION_REFUSAL });
     }
-    const caller: Caller = { principal, surface, ...(typeof ctx?.confirm === 'function' ? { confirm: ctx.confirm } : {}) };
+    // An agent never confirms for itself: its person is asked instead.
+    const caller: Caller = { principal, surface, ...(principal.kind === 'person' && typeof ctx?.confirm === 'function' ? { confirm: ctx.confirm } : {}) };
     const origin = this.origin(surface);
     let record = '';
     const taint: Taint = { on: false };
     let admitted: Admitted;
     const unit = newUnit();
+    unit.stop = this.s.stopWaits.signal;
+    const recorded = { action: name, part: node.path };
     try {
-      admitted = admitAction(k, this.node, action, input, {
+      admitted = admitAction(k, node, name, input, {
         principal,
         surface,
         cause: '',
@@ -515,28 +573,27 @@ export class AppImpl implements App {
         },
       });
     } catch (e) {
-      return this.finish({ ok: false, error: toAppError(e) }, record, surface, { action, part: this.path }, taint);
+      // A refusal of check 1 records the name as given and nothing else, whatever the reason.
+      if (e instanceof ActionRefusal && record === '') return refuse({ ...ACTION_REFUSAL });
+      return this.finish({ ok: false, error: toAppError(e) }, record, surface, recorded, taint);
     }
-    if (principal.kind === 'agent' && !this.fileRefsAccepted(admitted, principal)) {
-      return this.finish({ ok: false, error: { ...FOREIGN_FILE_REF } }, record, surface, { action, part: this.path }, taint);
+    if (principal.kind === 'agent' && !this.fileRefsAccepted(node, admitted, principal)) {
+      return this.finish({ ok: false, error: { ...FOREIGN_FILE_REF } }, record, surface, recorded, taint);
     }
+    const invocation = record === '' ? null : record;
+    // Asked ahead of the work when `allow` and `require` hold now; otherwise asked when the action runs.
     let confirmed = false;
-    if (isObject(admitted.action.confirm)) {
-      try {
-        notImplemented('confirm with a message');
-      } catch (e) {
-        return this.finish({ ok: false, error: toAppError(e) }, record, surface, { action, part: this.path }, taint);
-      }
-    }
-    if (admitted.action.confirm === true) {
+    if (asksConfirmation(admitted.action)) {
       const reader = k.reader(principal);
-      const now = { view: k.view(this.s.place, reader, this.s.env), env: { ...this.s.env, surface }, principal, place: this.s.place, origin, caller, surface, unit, taint };
-      if (typeof caller.confirm !== 'function' || allowHolds(k, this.node, admitted, now)) {
+      const env = deepFreeze({ ...this.s.env, surface, invocation });
+      const now = { view: k.view(this.s.place, reader, this.s.env), env, principal, place: this.s.place, origin, caller, surface, unit, taint };
+      const pre = precheck(k, node, admitted, now);
+      if (pre.holds) {
         try {
-          await askConfirmation(k, caller, this.node, action, admitted.action, admitted.input, this.s.stopWaits.signal);
+          await askConfirmation(k, caller, { place: this.s.place, origin, stop: this.s.stopWaits.signal }, node, name, admitted.action, admitted.input, pre.message);
           confirmed = true;
         } catch (e) {
-          return this.finish({ ok: false, error: toAppError(e) }, record, surface, { action, part: this.path }, taint);
+          return this.finish({ ok: false, error: toAppError(e) }, record, surface, recorded, taint);
         }
       }
     }
@@ -544,12 +601,11 @@ export class AppImpl implements App {
       this.s.place,
       async (c) => {
         c.unit.stop = this.s.stopWaits.signal;
-        if (confirmed) c.unit.confirmed.add(confirmKey(this.node, action));
         const txn = new Layer();
         const view = k.view(c.place, k.reader(principal), c.env, [c.layer, txn]);
-        const r = await runAction(k, this.node, action, input, {
+        const r = await runAction(k, node, name, input, {
           view,
-          env: deepFreeze({ ...c.env, surface }),
+          env: deepFreeze({ ...c.env, surface, invocation }),
           principal,
           place: c.place,
           origin,
@@ -561,6 +617,7 @@ export class AppImpl implements App {
           external: true,
           deferResult: true,
           admitted,
+          confirmed,
         });
         while (view.layers.length > 2) view.pop();
         k.commit(c, txn, 0, r.record);
@@ -568,7 +625,33 @@ export class AppImpl implements App {
       },
       { origin, cause: () => record },
     );
-    return this.finish(out, record, surface, { action, part: this.path }, taint);
+    return this.finish(out, record, surface, recorded, taint, admitted.input);
+  }
+
+  /** The declaration of a view of this definition. */
+  private viewDef(view: string): { input?: unknown; state?: Record<string, ViewStateEntry> } | undefined {
+    const v = own(own(this.definition.surfaces?.visual, 'views'), view);
+    return isObject(v) ? (v as { input?: unknown; state?: Record<string, ViewStateEntry> }) : undefined;
+  }
+
+  /**
+   * The view state of one visit of a view, as the presenter holds it: each
+   * declared entry from `given` (plain data only), or null.
+   */
+  private cellOf(view: string, ctx: WriteContext | undefined): ViewStateCell {
+    const entries = (isObject(this.viewDef(view)?.state) ? this.viewDef(view)!.state : {}) as Record<string, ViewStateEntry>;
+    const data = (v: unknown): Record<string, unknown> => {
+      try {
+        const j = toJson(v ?? {});
+        return isObject(j) ? (deepFreeze(j) as Record<string, unknown>) : {};
+      } catch {
+        return {};
+      }
+    };
+    const given = data(ctx?.viewState);
+    const values: Record<string, unknown> = {};
+    for (const k of Object.keys(entries)) define(values, k, hasOwn(given, k) ? given[k] : null);
+    return { view, entries, inputs: data(ctx?.view), values };
   }
 
   /**
@@ -593,20 +676,26 @@ export class AppImpl implements App {
     const surface: Surface = 'visual';
     const origin = this.origin(surface);
     const record = k.auditor.record({ kind: 'handler', principal, surface, data: { ...data, phase: 'invoke' } });
-    const navigations: { target: string; input: unknown }[] = [];
+    const navigations: Navigation[] = [];
+    const ignored: Navigation[] = [];
     const taint: Taint = { on: false };
+    // The handler works on a copy of the view state; it is returned only when the handler succeeds.
+    const cell = this.cellOf(handler!.view, ctx);
     const out = await k.serial(
       this.s.place,
       async (c) => {
-        if (!k.holdsAccess(principal, this.node.path.length > 0)) throw new RuntimeError('grant.denied', 'the caller holds no access to this app');
+        // A person's handler needs access to the instance, in an embedded part view too; what it runs is checked as it runs.
+        if (!k.holdsAccess(principal, false)) throw actionRefusal();
         c.unit.stop = this.s.stopWaits.signal;
         c.unit.navigations = navigations;
+        c.unit.ignoredNavigations = ignored;
         const txn = new Layer();
         const view = k.view(c.place, k.reader(principal), c.env, [c.layer, txn]);
         const caller: Caller = { principal, surface, ...(typeof ctx.confirm === 'function' ? { confirm: ctx.confirm } : {}) };
-        const roots: { event: unknown; view?: unknown } = { event: ctx.event ?? null };
-        roots.view = isObject(ctx.view) ? ctx.view : {};
-        const frame = k.callerFrame(c, this.node, view, record, caller, roots, true);
+        const frame = k.callerFrame(c, this.node, view, record, caller, { event: ctx.event ?? null }, true);
+        // The handler is the outermost invocation of what it runs.
+        frame.env = deepFreeze({ ...frame.env, invocation: record === '' ? null : record });
+        frame.viewState = cell;
         frame.taint = taint;
         if (isObject(ctx.locals)) frame.locals = { ...ctx.locals };
         await execSteps(frame, handler!.steps);
@@ -617,29 +706,43 @@ export class AppImpl implements App {
       { origin, cause: () => record },
     );
     const final = k.auditor.record({ kind: 'handler', principal, surface, cause: record, data: { ...data, phase: 'result' }, ...(out.ok ? {} : { error: recordable(out.error, taint) }) });
-    const result: ActionResult = out.ok ? { ok: true, record: final || record } : { ok: false, error: out.error, record: final || record };
-    if (result.ok && typeof ctx.navigate === 'function') {
+    if (!out.ok) return { ok: false, error: out.error, record: final || record };
+    if (typeof ctx.navigate === 'function') {
       for (const n of navigations) {
         try {
           ctx.navigate(n.target, n.input);
         } catch {
-          // A renderer that fails to navigate does not undo the work.
+          // A presenter that fails to navigate does not undo the work.
         }
       }
     }
-    return result;
+    return {
+      ok: true,
+      record: final || record,
+      viewState: cell.values,
+      navigations: navigations.map((n) => ({ ...n })),
+      ...(ignored.length === 0 ? {} : { ignoredNavigations: ignored.map((n) => ({ ...n })) }),
+    };
+  }
+
+  /** A binding's path, resolved in the scope of its node: the root, and the names and selectors after it. */
+  private bindingPath(path: string, cell: ViewStateCell, ctx: WriteContext | undefined): ResolvedSegment[] {
+    const segs = this.node.model.compiler.path(path);
+    if (!hasSelectors(segs)) return segs as string[];
+    const at = this.scopeFor({ ...(isObject(ctx?.locals) ? { locals: ctx!.locals } : {}), view: viewRoot(cell), surface: 'visual' }, false);
+    return evaluateSelectors(segs, at.scope, { questions: at.questions });
   }
 
   /**
-   * A two-way binding or a control output writing stored state, named by the
-   * JSON Pointer of an entry of a node's `bind` map. The state path comes
-   * from the definition. A binding never writes `shared` state.
+   * A two-way binding or a control output writing stored state or view
+   * state, named by the JSON Pointer of an entry of a node's `bind` map. The
+   * path comes from the definition. A binding never writes `shared` state.
    */
-  async write(pointer: string, value: unknown, ctx: InvokeContext): Promise<ActionResult> {
+  async write(pointer: string, value: unknown, ctx: WriteContext): Promise<ActionResult> {
     return this.bounded(ctx?.surface ?? null, 'state', () => this.writeTaken(pointer, value, ctx));
   }
 
-  private async writeTaken(pointer: string, value: unknown, ctx: InvokeContext): Promise<ActionResult> {
+  private async writeTaken(pointer: string, value: unknown, ctx: WriteContext): Promise<ActionResult> {
     const k = this.k;
     const principal = this.principal;
     const data = { bind: typeof pointer === 'string' ? pointer.slice(0, 2048) : null, part: this.path };
@@ -651,34 +754,52 @@ export class AppImpl implements App {
     }
     const surface: Surface = 'visual';
     const path = bind!.path;
-    const record = k.auditor.record({ kind: 'state', principal, surface, data: { ...data, phase: 'invoke' } });
-    let segs: string[] = [];
+    const cell = this.cellOf(bind!.view, ctx);
+    let root: unknown;
     try {
-      segs = parsePath(path);
+      root = this.node.model.compiler.path(path)[0];
     } catch {
-      segs = [];
+      root = undefined;
     }
-    const entry = segs[0] === 'state' ? segs[1] : undefined;
+    if (root === 'view') {
+      // View state belongs to the visit of the view: nothing is queued or recorded, and the presenter keeps the result.
+      try {
+        const segs = this.bindingPath(path, cell, ctx);
+        writeViewState({ node: this.node, unit: newUnit(), rt: this.k }, cell, segs, { kind: 'set', value }, path);
+      } catch (e) {
+        return { ok: false, error: toAppError(e, 'expression.error'), record: '' };
+      }
+      return { ok: true, record: '', viewState: cell.values };
+    }
+    const record = k.auditor.record({ kind: 'state', principal, surface, data: { ...data, phase: 'invoke' } });
+    let entry: string | undefined;
+    try {
+      const segs = this.node.model.compiler.path(path);
+      entry = segs[0] === 'state' && typeof segs[1] === 'string' ? segs[1] : undefined;
+    } catch {
+      entry = undefined;
+    }
     const taint: Taint = { on: entry !== undefined && this.node.model.sensitiveClosure.has(entry) };
     const out = await k.serial(
       this.s.place,
       async (c) => {
-        if (entry === undefined) {
-          if (path.startsWith('view.') || path.includes('[')) writePath(k.callerFrame(c, this.node, c.view, record, { principal, surface }, {}, false), path, () => value);
-          throw new RuntimeError('state.readonly', `${path} is not stored state`);
-        }
+        if (entry === undefined) throw new RuntimeError('state.readonly', `${path} is not stored state`);
         // Shared state changes only through actions (core section 8.1).
         if (this.node.model.entries.get(entry)?.scope === 'shared') throw new RuntimeError('state.readonly', `state.${entry} is shared and is changed only by actions`);
+        // A person's binding needs access to the instance, in an embedded part view too; every refusal is the same.
         if (this.node.path.length > 0) {
-          if (!k.holdsAccess(principal, true)) throw new RuntimeError('grant.denied', 'writing a part directly needs full access to the app');
+          if (!k.holdsAccess(principal, false)) throw actionRefusal();
         } else {
           const auth = k.grants.authorizeResource({ app: k.app, principal, resource: entry, ...(record === '' ? {} : { cause: record }) });
-          if (!auth.allowed) throw new RuntimeError(auth.code, auth.reason);
+          if (!auth.allowed) throw actionRefusal();
         }
         const txn = new Layer();
         const view = k.view(c.place, k.reader(principal), c.env, [c.layer, txn]);
         const frame = k.callerFrame(c, this.node, view, record, { principal, surface }, {}, false);
-        writePath(frame, path, () => value);
+        // The binding's selectors see the node's names and the view.
+        frame.viewState = cell;
+        if (isObject(ctx?.locals)) frame.locals = { ...ctx.locals };
+        writePath(frame, path, { kind: 'set', value });
         k.commit(c, txn, 0, record);
         return { ok: true };
       },
@@ -686,6 +807,93 @@ export class AppImpl implements App {
     );
     const final = k.auditor.record({ kind: 'state', principal, surface, cause: record, data: { ...data, phase: 'result' }, ...(out.ok ? {} : { error: recordable(out.error, taint) }) });
     return out.ok ? { ok: true, record: final || record } : { ok: false, error: out.error, record: final || record };
+  }
+
+  readBinding(pointer: string, ctx?: WriteContext): EvalResult {
+    const refusal = this.visualCaller({ surface: 'visual' });
+    if (refusal !== undefined) return { ok: false, error: refusal };
+    const bind = typeof pointer === 'string' ? this.node.model.binds.get(pointer) : undefined;
+    if (bind === undefined) return { ok: false, error: { code: 'action.forbidden', message: `${JSON.stringify(pointer)} is not a binding of ${this.node.label}` } };
+    const cell = this.cellOf(bind.view, ctx);
+    let segs: ResolvedSegment[];
+    try {
+      segs = this.bindingPath(bind.path, cell, ctx);
+    } catch (e) {
+      return { ok: false, error: toAppError(e, 'expression.error') };
+    }
+    const name = segs[1];
+    if (typeof name !== 'string') return { ok: false, error: { code: 'state.readonly', message: `${bind.path} is not a binding path` } };
+    let base: unknown;
+    if (segs[0] === 'view') base = hasOwn(cell.values, name) ? cell.values[name] : hasOwn(cell.inputs, name) ? cell.inputs[name] : null;
+    else if (segs[0] === 'state') base = own(this.values(), name) ?? null;
+    else return { ok: false, error: { code: 'state.readonly', message: `${bind.path} is not a binding path` } };
+    const r = readAt(base, segs.slice(2));
+    if (!r.found) return { ok: false, error: { code: 'state.noElement', message: `${bind.path} selects no element` } };
+    return { ok: true, value: r.value ?? null };
+  }
+
+  initialViewState(view: string, input?: Record<string, unknown>): ViewStateResult {
+    const refusal = this.visualCaller({ surface: 'visual' });
+    if (refusal !== undefined) return { ok: false, error: refusal };
+    const def = typeof view === 'string' ? this.viewDef(view) : undefined;
+    if (def === undefined) return { ok: false, error: { code: 'action.forbidden', message: `${JSON.stringify(view)} is not a view of ${this.node.label}` } };
+    const cell = this.cellOf(view, { surface: 'visual', view: input ?? {} });
+    const reader = this.k.reader(this.principal);
+    const env = deepFreeze({ ...this.s.env, surface: 'visual' as const });
+    const committed = this.k.view(this.s.place, reader, this.s.env);
+    // A view state `initial` sees `env`, `state`, `user` and the view's inputs.
+    const scope: Record<string, unknown> = {};
+    define(scope, 'env', env);
+    define(scope, 'state', committed.state(this.node));
+    define(scope, 'user', reader.user(this.node));
+    define(scope, 'view', cell.inputs);
+    const questions = this.k.questions(committed, this.node, this.principal, env, undefined, this.questionCache(env));
+    const state: Record<string, unknown> = {};
+    for (const [name, entry] of Object.entries(cell.entries)) {
+      let v: unknown = null;
+      if (isObject(entry) && entry.initial !== undefined) {
+        try {
+          v = evalValue(this.node, entry.initial, scope, { questions });
+          const problem = typeProblem(this.node.model.linked, entry.type, v);
+          if (problem !== undefined) {
+            this.k.diag(this.node, `the initial value of view.${name} of the view ${view} does not match its type (${problem}); it starts as null`, 'state.invalidValue');
+            v = null;
+          }
+        } catch (e) {
+          this.k.diag(this.node, `the initial value of view.${name} of the view ${view} failed: ${messageOf(e)}`, 'expression.error');
+          v = null;
+        }
+      }
+      define(state, name, v);
+    }
+    return { ok: true, state: deepFreeze(state) };
+  }
+
+  onConfirm(handler: (prompt: ConfirmPrompt, signal: AbortSignal) => Promise<boolean>): () => void {
+    if (typeof handler !== 'function' || this.gone() !== undefined || this.principal.kind !== 'person') return () => {};
+    this.countListener();
+    this.s.confirmers.add(handler);
+    return this.release(this.s.confirmers, handler);
+  }
+
+  get ended(): boolean {
+    return this.gone() !== undefined;
+  }
+
+  onEnd(listener: (end: SessionEnd) => void): () => void {
+    if (typeof listener !== 'function') return () => {};
+    if (this.gone() !== undefined) {
+      // A session that ended already: told at once.
+      try {
+        listener({ reason: this.s.endReason ?? 'stopped' });
+      } catch {
+        // A listener that throws changes nothing.
+      }
+      return () => {};
+    }
+    this.countListener();
+    this.s.endListeners.add(listener);
+    return this.release(this.s.endListeners, listener);
   }
 
   // Grants

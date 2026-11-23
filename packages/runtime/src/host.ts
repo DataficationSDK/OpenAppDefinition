@@ -12,12 +12,13 @@ import type { Instance } from './instance.ts';
 import { normalizePrincipal } from './principal.ts';
 import { SystemRandom } from './random.ts';
 import type { RandomSource } from './random.ts';
-import { loadApp, memberActions, replaceAccess } from './resolution.ts';
+import { loadApp, markDefault, memberActions, replaceAccess } from './resolution.ts';
 import type { HostServices } from './resolution.ts';
 import { MemoryStorage } from './storage.ts';
 import type { StateStorage } from './storage.ts';
 import type { AdmitSpec, EnvConfig, EnvironmentPatch, HostConfig, LoadOptions, LoadResult } from './types.ts';
 import { messageOf } from './util.ts';
+import type { EffectRecords } from './once.ts';
 
 export class Host {
   readonly grants: GrantStore;
@@ -30,6 +31,8 @@ export class Host {
   private readonly env: EnvConfig;
   private readonly instances = new Map<string, Instance>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly defaults = new Map<string, Set<string>>();
+  private readonly effects = new Map<string, EffectRecords>();
 
   constructor(config: HostConfig) {
     if (config === null || typeof config !== 'object' || config.registry === undefined) throw new TypeError('Host needs a registry');
@@ -43,7 +46,7 @@ export class Host {
   }
 
   private services(): HostServices {
-    return { config: this.config, clock: this.clock, random: this.random, grants: this.grants, audit: this.audit, storage: this.storage, env: this.env, instances: this.instances, locks: this.locks };
+    return { config: this.config, clock: this.clock, random: this.random, grants: this.grants, audit: this.audit, storage: this.storage, env: this.env, instances: this.instances, locks: this.locks, defaults: this.defaults, effects: this.effects };
   }
 
   /**
@@ -88,7 +91,8 @@ export class Host {
    * access to an instance and roles in it, as host policy decides who
    * joins (core section 6.4). The owner gives it, through the grant store.
    * The default is what the text gives a member: every action that is not
-   * `internal`, every resource and no role; `actions` must be given when
+   * `internal`, the actions its parts export (as `part.action`), every
+   * resource and no role; `actions` must be given when
    * the instance is not running here. A member admitted with the default
    * holds the default of the definition the instance runs after an update.
    * A limit on resources binds agents only: a person who holds access sees
@@ -111,6 +115,8 @@ export class Host {
     if (to.kind === 'person' && spec.resources !== undefined && spec.resources !== '*') throw new TypeError('a person who holds access sees what the surfaces show: a limit on resources binds agents only');
     const ownerPrincipal: Principal = { id: owner.id, kind: owner.kind, roles: [], onBehalfOf: null };
     const grant = replaceAccess(this.grants, ref, ownerPrincipal, to, { actions, resources: spec.resources ?? '*', roles: spec.roles ?? [], ...(spec.expiresAt === undefined ? {} : { expiresAt: spec.expiresAt }) });
+    // Only access given as the default follows a later update; access given with a list keeps that list.
+    if (spec.actions === undefined) markDefault(this.services(), { id: ref.id, instance: ref.instance }, grant.id);
     running?.grantsChanged();
     return grant;
   }
@@ -125,11 +131,16 @@ export class Host {
     if (owner === undefined) return [];
     const ownerPrincipal: Principal = { id: owner.id, kind: owner.kind, roles: [], onBehalfOf: null };
     const out: string[] = [];
-    for (const g of this.grants.list({ kind: 'access', app: ref, holder: person.id, valid: true })) {
-      if (g.holder.kind !== person.kind || g.holder.id === owner.id) continue;
-      out.push(...this.grants.revoke(g.id, ownerPrincipal));
-    }
-    this.running(ref)?.grantsChanged();
+    const revoke = (): void => {
+      for (const g of this.grants.list({ kind: 'access', app: ref, holder: person.id, valid: true })) {
+        if (g.holder.kind !== person.kind || g.holder.id === owner.id) continue;
+        out.push(...this.grants.revoke(g.id, ownerPrincipal));
+      }
+    };
+    const running = this.running(ref);
+    if (running === undefined) revoke();
+    else running.dismissing(revoke);
+    running?.grantsChanged();
     return out;
   }
 }

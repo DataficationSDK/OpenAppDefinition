@@ -56,7 +56,7 @@ test('an action returning a sensitive value: the caller gets it, the audit log d
 test('a failure whose message reads sensitive state is recorded with the message withheld', async () => {
   const { app, host } = await load();
   const r = await app.invoke('failPin', {}, ctx);
-  assert.deepEqual(!r.ok && r.error, { code: 'action.failed', message: PIN });
+  assert.deepEqual(!r.ok && r.error, { code: 'action.failed', message: PIN, by: 'app' });
   const rec = host.audit.get(r.record) as { error: { code: string; message: string } };
   assert.equal(rec.error.code, 'action.failed');
   assert.match(rec.error.message, /withheld/);

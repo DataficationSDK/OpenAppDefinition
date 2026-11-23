@@ -77,7 +77,7 @@ test('dispatch runs a handler of the definition by pointer: internal actions, na
   const { app, host } = await load();
   const nav: unknown[] = [] as unknown[];
   const r = await app.dispatch(GO, { ...visual, view: { id: 'h', amount: 7 }, navigate: (t, i) => void nav.push([t, i]) });
-  assert.deepEqual(r, { ok: true, record: r.record });
+  assert.deepEqual(r, { ok: true, record: r.record, viewState: {}, navigations: [{ target: 'other', input: { id: 'h' } }] });
   assert.deepEqual(nav, [['other', { id: 'h' }]]);
   assert.equal(state(app)['hits'], 1);
   assert.equal(state(app)['goal'], 7);

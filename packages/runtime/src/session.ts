@@ -10,7 +10,7 @@ import type { PersonRef, Principal } from '@openappdefinition/grants';
 import type { AppNode } from './node.ts';
 import type { Place } from './place.ts';
 import type { Committed } from './state.ts';
-import type { EnvConfig, Surface } from './types.ts';
+import type { ConfirmPrompt, EnvConfig, SessionEnd, SessionEndReason, Surface } from './types.ts';
 
 export class Session {
   readonly id: string;
@@ -29,7 +29,7 @@ export class Session {
   envSeen: Record<string, unknown>;
   readonly open = new Set<Surface>();
   readonly changeListeners = new Map<AppNode, Set<(c: { changed: string[] }) => void>>();
-  readonly eventListeners = new Map<AppNode, Set<(e: { name: string; payload: unknown }) => void>>();
+  readonly eventListeners = new Map<AppNode, Set<(e: { name: string; payload: unknown; at?: string }) => void>>();
   /** What each node's listeners were last told about. */
   readonly seen = new Map<AppNode, { state: Committed; env: Record<string, unknown> }>();
   /** Authority grants an agent presented when it loaded. */
@@ -47,8 +47,18 @@ export class Session {
   readonly stopWaits = new AbortController();
   /** Aborted when the session ends: work it started and waits it holds end with it. */
   readonly ended = new AbortController();
+  /** Handlers registered with `App.onConfirm`: how this session's person is asked to confirm work made for them elsewhere. */
+  readonly confirmers = new Set<(prompt: ConfirmPrompt, signal: AbortSignal) => Promise<boolean>>();
+  /** Listeners registered with `App.onEnd`, told once when the session ends. */
+  readonly endListeners = new Set<(end: SessionEnd) => void>();
+  /** Why the session ended, once it has. */
+  endReason: SessionEndReason | undefined = undefined;
   /** Invocations, handlers and binding writes of this session not finished yet. */
   pending = 0;
+  /** Environment changes merged into the one environment unit of this session waiting in the queue, if any. */
+  envPatch: Record<string, unknown> | undefined = undefined;
+  /** Whose share of the instance's bounds this session counts against (`Instance.shareOf`). */
+  share: string | undefined = undefined;
   /** Listeners registered on the session's handles, all nodes together. */
   listeners = 0;
   /**
@@ -67,6 +77,21 @@ export class Session {
     this.env = o.env;
     this.envSeen = o.env;
     this.authority = o.authority;
+  }
+
+  /** Records why the session ended and tells its end listeners, once. */
+  markEnded(reason: SessionEndReason): void {
+    if (this.endReason !== undefined) return;
+    this.endReason = reason;
+    const listeners = [...this.endListeners];
+    this.endListeners.clear();
+    for (const l of listeners) {
+      try {
+        l({ reason });
+      } catch {
+        // A listener that throws does not stop the others being told.
+      }
+    }
   }
 
   /** A person has a visual or voice surface of this session open. An agent's connection is not a person. */

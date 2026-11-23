@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeProvider, agentFor, alice, approveAll, bob, carol, def, loadOk, makeHost, openSession, state } from './helpers.ts';
+import { FakeProvider, advance, agentFor, alice, approveAll, bob, carol, def, loadOk, makeHost, openSession, state } from './helpers.ts';
 import type { App, Principal } from '../src/index.ts';
 
 const VISUAL = { surface: 'visual' } as const;
@@ -153,10 +153,30 @@ test('an agent acting for a person reads and writes that person\'s values, as it
   // An agent claiming a person who gave it nothing cannot load.
   const liar = await host.load(places(), { principal: agentFor(carol, 'liar'), instance: 'team' });
   assert.equal(!liar.ok && liar.error.code, 'instance.forbidden');
-  // An agent's session never makes the app active.
+  // An agent's surfaces open (that it never makes the app active is shown below).
   await ag.open('agent');
   await ag.open('visual');
   assert.equal(ag.session.person?.id, 'bob');
+});
+
+test('an agent\'s open session does not make the app active', async () => {
+  const { host, clock } = makeHost();
+  const d = def({
+    state: { ticks: { type: 'integer', scope: 'shared', initial: 0 } },
+    actions: { go: { description: 'G.', steps: [] } },
+    rules: { tick: { description: 'T.', when: { every: 'PT1M', foreground: true }, do: [{ set: 'state.ticks', to: '=state.ticks + 1' }] } },
+    surfaces: { agent: {}, visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'Hi' } } } } } },
+  });
+  const a = await loadOk(host, d, alice, 'active');
+  const helper = agentFor(alice, 'active-helper');
+  const ag = await openSession(host, a, helper, { via: a });
+  await ag.open('agent');
+  await ag.open('visual');
+  await advance(clock, a, 5 * 60_000);
+  assert.equal(state(a)['ticks'], 0, 'nothing timed ran while only the agent was connected');
+  await a.open('visual');
+  await advance(clock, a, 5 * 60_000);
+  assert.equal(state(a)['ticks'], 5, 'a person\'s open surface makes it active');
 });
 
 test('initial is evaluated once, when the instance is created, and stored', async () => {

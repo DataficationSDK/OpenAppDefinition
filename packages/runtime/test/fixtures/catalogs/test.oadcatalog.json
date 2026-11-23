@@ -156,6 +156,23 @@
             "scope": "lookup.read",
             "effect": "read"
           },
+          "mark": {
+            "description": "Mark a key.",
+            "input": {
+              "key": {
+                "type": "string",
+                "description": "Key."
+              },
+              "mode": {
+                "type": "string",
+                "description": "How to mark it.",
+                "default": "plain"
+              }
+            },
+            "output": "boolean",
+            "scope": "lookup.write",
+            "effect": "write"
+          },
           "put": {
             "description": "Store a value.",
             "input": {

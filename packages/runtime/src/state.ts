@@ -86,6 +86,30 @@ export class Layer {
    * can name it as its cause.
    */
   readonly writers = new Map<StateNode, Map<string, string>>();
+  /**
+   * For each node and collection flow, the keys of elements the writes of
+   * this layer added (`write.ts`): their bookkeeping starts again, so an
+   * element removed and added again starts its state's timers anew.
+   */
+  readonly added = new Map<StateNode, Map<string, Set<string>>>();
+
+  /** Notes the keys a write added. */
+  addKeys(node: StateNode, keys: ReadonlyMap<string, ReadonlySet<string>>): void {
+    if (keys.size === 0) return;
+    let m = this.added.get(node);
+    if (m === undefined) {
+      m = new Map();
+      this.added.set(node, m);
+    }
+    for (const [flow, set] of keys) {
+      let mine = m.get(flow);
+      if (mine === undefined) {
+        mine = new Set();
+        m.set(flow, mine);
+      }
+      for (const k of set) mine.add(k);
+    }
+  }
 
   /** Notes which record's work wrote a key; an empty id leaves the key unattributed. */
   attribute(node: StateNode, key: string, cause: string | undefined): void {
@@ -128,6 +152,7 @@ export class Layer {
       for (const [k, v] of d.sources) t.sources.set(k, v);
     }
     for (const [node, m] of this.writers) for (const [k, cause] of m) below.attribute(node, k, cause);
+    for (const [node, m] of this.added) below.addKeys(node, m);
     below.events.push(...this.events);
   }
 }
@@ -148,6 +173,11 @@ export class View {
     this.layers = layers;
     this.base = base;
     this.derive = derive;
+  }
+
+  /** Changes whenever this view's layers change: what it shows may differ from what it showed before. */
+  get generation(): number {
+    return this.gen;
   }
 
   /** Call after any write to a layer of this view, or after pushing or popping one. */
@@ -174,9 +204,11 @@ export class View {
    * Writes an entry value (stored or sourced) into the top layer. The value
    * is frozen. `cause` is the audit record of the work whose step wrote it.
    */
-  write(node: StateNode, name: string, value: unknown, cause?: string): void {
+  write(node: StateNode, name: string, value: unknown, cause?: string, added?: ReadonlyMap<string, ReadonlySet<string>>): void {
+    // A value already frozen at its root (what `write.ts` makes) is not walked again.
     this.top.delta(node).values.set(name, deepFreeze(value));
     this.top.attribute(node, `state.${name}`, cause);
+    if (added !== undefined) this.top.addKeys(node, added);
     this.touch();
   }
 

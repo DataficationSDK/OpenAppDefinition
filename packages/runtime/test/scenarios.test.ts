@@ -105,12 +105,12 @@ test('purchase approvals: roles, two principals sharing state, timed escalation 
   assert.equal(state(m)['waiting'], 2);
   assert.deepEqual(sent.map((s) => s['title']), ['Approved: Mouse']);
 
-  // Ann cannot approve; Max can, but rejecting needs his confirmation.
+  // Ann cannot approve; Max can, but rejecting needs his confirmation, which nobody can give here.
   const self = await a.invoke('approve', { id: String(big.ok && big.output) }, { surface: null });
   assert.equal(self.ok ? null : self.error.code, 'flow.forbidden');
   assert.ok((await m.invoke('approve', { id: String(big.ok && big.output) }, { surface: 'agent' })).ok);
   const noConfirm = await m.invoke('reject', { id: String(later.ok && later.output), reason: 'no' }, { surface: 'agent' });
-  assert.equal(noConfirm.ok ? null : noConfirm.error.code, 'action.forbidden');
+  assert.equal(noConfirm.ok ? null : noConfirm.error.code, 'action.declined');
   await a.settled();
   assert.deepEqual(status(a), ['Mouse:approved', 'Laptop:approved', 'Desk:managerReview']);
   assert.equal((state(a)['requests'] as Record<string, unknown>[])[1]!['decidedBy'], 'max');

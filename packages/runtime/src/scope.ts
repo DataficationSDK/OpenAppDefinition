@@ -6,6 +6,7 @@
  * `expression.error`.
  */
 import { evaluate, evaluateValue } from '@openappdefinition/expr';
+import type { Questions } from '@openappdefinition/expr';
 import { personOf } from '@openappdefinition/grants';
 import type { Principal } from '@openappdefinition/grants';
 import { RuntimeError, toAppError } from './errors.ts';
@@ -63,6 +64,8 @@ export interface ScopeParts {
   /** `grants.<name>`: `{ held, declined }` of each request of the node, for the principal acting. */
   grants: Record<string, unknown>;
   input?: unknown;
+  /** The output of the action a voice intent ran, for its `reply`. */
+  output?: unknown;
   event?: unknown;
   view?: unknown;
   error?: unknown;
@@ -86,6 +89,7 @@ export function buildScope(view: View, node: AppNode, parts: ScopeParts, capabil
   define(s, 'grants', parts.grants);
   define(s, 'user', parts.user);
   if ('input' in parts) define(s, 'input', parts.input ?? null);
+  if ('output' in parts) define(s, 'output', parts.output ?? null);
   if ('event' in parts) define(s, 'event', parts.event ?? null);
   if ('view' in parts) define(s, 'view', parts.view ?? {});
   if ('error' in parts) define(s, 'error', parts.error ?? null);
@@ -94,11 +98,29 @@ export function buildScope(view: View, node: AppNode, parts: ScopeParts, capabil
   return s;
 }
 
+/**
+ * What an evaluation may use beyond its scope: `random()` and `uuid()` in
+ * step expressions, and the answers to `can()` and `canSend()` wherever
+ * `user` is a root, except in `derive` and in the guards those questions
+ * evaluate (core section 8.4). Without them those functions fail.
+ */
+export interface EvalUse {
+  effects?: RandomSource | undefined;
+  questions?: Questions | undefined;
+}
+
+function options(use: EvalUse): { effects?: RandomSource; questions?: Questions } {
+  const o: { effects?: RandomSource; questions?: Questions } = {};
+  if (use.effects !== undefined) o.effects = use.effects;
+  if (use.questions !== undefined) o.questions = use.questions;
+  return o;
+}
+
 /** Evaluates an always-expression. Throws `RuntimeError` (`expression.error` or `expression.syntax`). */
-export function evalExpr(node: AppNode, source: string, scope: Record<string, unknown>, effects?: RandomSource): unknown {
+export function evalExpr(node: AppNode, source: string, scope: Record<string, unknown>, use: EvalUse = {}): unknown {
   try {
     const expr = node.model.compiler.expr(source);
-    return evaluate(expr, scope, effects === undefined ? {} : { effects });
+    return evaluate(expr, scope, options(use));
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, err.message);
@@ -106,11 +128,11 @@ export function evalExpr(node: AppNode, source: string, scope: Record<string, un
 }
 
 /** Evaluates a dynamic value. Throws `RuntimeError`. */
-export function evalValue(node: AppNode, value: unknown, scope: Record<string, unknown>, effects?: RandomSource): unknown {
+export function evalValue(node: AppNode, value: unknown, scope: Record<string, unknown>, use: EvalUse = {}): unknown {
   if (value === undefined) return null;
   try {
     const compiled = node.model.compiler.value(value);
-    return evaluateValue(compiled, scope, effects === undefined ? {} : { effects });
+    return evaluateValue(compiled, scope, options(use));
   } catch (e) {
     const err = toAppError(e, 'expression.error');
     throw new RuntimeError(err.code, err.message);
@@ -121,9 +143,9 @@ export function evalValue(node: AppNode, value: unknown, scope: Record<string, u
  * Evaluates a guard. Only exactly `true` passes. A failure, or a value that
  * is not a boolean, counts as not true and is reported through `onProblem`.
  */
-export function evalGuard(node: AppNode, source: string, scope: Record<string, unknown>, onProblem: (message: string) => void): boolean {
+export function evalGuard(node: AppNode, source: string, scope: Record<string, unknown>, onProblem: (message: string) => void, questions?: Questions): boolean {
   try {
-    const v = evalExpr(node, source, scope);
+    const v = evalExpr(node, source, scope, { questions });
     if (typeof v !== 'boolean') {
       onProblem(`the guard ${JSON.stringify(source)} produced a ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}, not a boolean`);
       return false;

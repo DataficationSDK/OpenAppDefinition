@@ -63,7 +63,8 @@ function world(config: Partial<HostConfig> = {}): { host: ReturnType<typeof make
   const vault = new FakeProvider('test.vault', 'org.openappdefinition.test:vault', { peek: () => 'p', stash: () => true, choose: () => 'chosen' });
   const desk = new FakeProvider('test.desk', 'org.openappdefinition.test:desk', { status: () => 'open' });
   desk.pricing = { model: 'metered', terms: 'One cent a call.' };
-  const { host, clock } = makeHost({ providers: [vault, desk], approver, ...config });
+  // The test catalog marks `vault.choose` as given by use; this host trusts it to.
+  const { host, clock } = makeHost({ providers: [vault, desk], approver, trustedConsent: ['org.openappdefinition.test'], ...config });
   return { host, clock, approver, vault, desk };
 }
 
@@ -194,6 +195,45 @@ test('a required request nobody entitled is present to answer fails the load, is
   const again = await w.host.load(app(), { principal: helper, instance: 'x' });
   assert.ok(again.ok, !again.ok ? again.error.message : '');
   assert.equal(again.ok && again.app.grants().find((g) => g.key === 'peek')?.status, 'held');
+});
+
+test('a request put to an approver that gives no decision is declined for that use only and asked again; only an answer of no stands', async () => {
+  const w = world();
+  const a = await loadOk(w.host, app(), alice, 'x');
+  w.host.admit(a.ref, bob);
+  // The approver returns nothing for Bob's required personal request.
+  w.approver.answers['bob/peek'] = undefined;
+  const first = await w.host.load(app(), { principal: bob, instance: 'x' });
+  assert.equal(first.ok, false);
+  assert.match(!first.ok ? first.error.message : '', /peek received no answer/);
+  assert.equal(w.host.grants.declined({ app: a.ref, request: 'peek', principal: bob }), null, 'not remembered as declined');
+  const deny = w.host.audit.query({ app: a.ref, kind: 'grant.deny' }).filter((x) => (x.data as Record<string, unknown>)['request'] === 'peek');
+  assert.equal((deny.at(-1)?.data as Record<string, unknown>)['answered'], false);
+  // No answer in time is the same.
+  w.approver.hang = true;
+  const pending = w.host.load(app(), { principal: bob, instance: 'x' });
+  await ticks();
+  w.clock.advance(60_000);
+  const second = await pending;
+  assert.equal(second.ok, false);
+  assert.equal(w.host.grants.declined({ app: a.ref, request: 'peek', principal: bob }), null);
+  // Asked again, and answered this time.
+  w.approver.hang = false;
+  delete w.approver.answers['bob/peek'];
+  const calls = w.approver.calls.length;
+  const b = await loadOk(w.host, app(), bob, 'x');
+  assert.deepEqual(w.approver.keys(calls), ['peek']);
+  assert.deepEqual(b.evaluate('=grants.peek'), { held: true, declined: false });
+  // An optional request put to the approver with no decision is neither held nor declined, and is put again.
+  w.approver.answers['bob/stash'] = undefined;
+  const asked = await b.ask(['stash']);
+  assert.deepEqual(asked.asked, ['stash']);
+  assert.deepEqual(b.evaluate('=grants.stash'), { held: false, declined: false });
+  w.approver.answers['bob/stash'] = false;
+  await b.ask(['stash']);
+  assert.deepEqual(b.evaluate('=grants.stash'), { held: false, declined: true }, 'an answer of no stands');
+  const third = await b.ask(['stash']);
+  assert.deepEqual(third.asked, [], 'and is not asked again');
 });
 
 test('an optional request waits, and is asked when the person\'s own work from an active surface needs it, while the call waits', async () => {

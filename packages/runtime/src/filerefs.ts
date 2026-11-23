@@ -9,7 +9,8 @@ import { definitionTypeContext, resolveTypeRef, validateValue } from '@openappde
 import type { FieldMap, Linked, ResolvedType, TypeContext, TypeRef, TypeSchema } from '@openappdefinition/core';
 import { isObject } from './util.ts';
 
-const CORE_CATALOG = 'org.openappdefinition.core';
+/** The id of the core catalog. */
+export const CORE_CATALOG = 'org.openappdefinition.core';
 const MAX_DEPTH = 32;
 
 function isCoreFileRef(t: ResolvedType): boolean {

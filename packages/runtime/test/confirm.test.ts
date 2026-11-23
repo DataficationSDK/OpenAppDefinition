@@ -1,8 +1,9 @@
 /**
- * Confirmation of actions marked `confirm` (core.md section 8): asked before
- * the work is queued when the action is invoked directly, so a pending
- * answer holds up nothing else; asked where it is reached, with a time
- * limit, when the action runs inside other work.
+ * Confirmation of actions marked `confirm` (core.md section 8): asked of the
+ * person of the calling principal, before the work is queued when the action
+ * is invoked directly and its guards hold, so a pending answer holds up
+ * nothing else; asked where it is reached, with a time limit, otherwise. A
+ * declined or unanswered confirmation is `action.declined`.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,8 +31,8 @@ const payBody = {
       input: { amount: { type: 'integer', description: 'a' } },
       steps: [{ run: 'pay', with: { amount: '=input.amount' } }, { run: 'fee', with: { of: 1 } }, { run: 'fee', with: { of: 2 } }],
     },
-    viaRun: { description: 'Runs pay.', input: { amount: { type: 'integer', description: 'a' } }, steps: [{ run: 'pay', with: { amount: '=input.amount' } }] },
-    revealPin: { description: 'Runs pay with a sensitive amount.', steps: [{ run: 'tag', with: { label: '=state.pin' } }] },
+    viaRun: { description: 'Runs pay.', confirm: true, input: { amount: { type: 'integer', description: 'a' } }, steps: [{ run: 'pay', with: { amount: '=input.amount' } }] },
+    revealPin: { description: 'Runs tag with a sensitive label.', confirm: { message: '=`The label will be ${state.pin}.`' }, steps: [{ run: 'tag', with: { label: '=state.pin' } }] },
     tag: { description: 'Tag.', confirm: true, input: { label: { type: 'string', description: 'l' } }, steps: [{ fail: 'action.failed', message: '=input.label' }] },
     inc: { description: 'Inc.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
     close: { description: 'Close.', steps: [{ set: 'state.open', to: false }] },
@@ -40,11 +41,8 @@ const payBody = {
   rules: { tick: { description: 'T.', when: { every: 'PT1S' }, do: [{ set: 'state.ticks', to: '=state.ticks + 1' }] } },
 };
 
-/** Without the actions that run a confirmed action from an unconfirmed one, which a 0.2 definition may not do. */
-const payDef = def({ ...payBody, actions: Object.fromEntries(Object.entries(payBody.actions).filter(([n]) => n !== 'viaRun' && n !== 'revealPin')) });
-
-/** With them: such a definition fails its checks (`action.confirmBypassed`) until these tests move to confirmation as 0.2 defines it. */
-const nestedDef = def(payBody);
+const payDef = def(payBody);
+const nestedDef = payDef;
 
 /** A confirm callback whose answers the test gives. */
 function pendingConfirm(): { confirm: (p: ConfirmPrompt) => Promise<boolean>; prompts: ConfirmPrompt[]; answer: (yes: boolean) => void } {
@@ -81,17 +79,18 @@ test('a pending confirmation of an invoked action does not delay another invocat
   assert.equal(c.prompts.length, 1, 'an approval is not asked again when the action runs');
 });
 
-test('the prompt names the action, its input and who is asking', async () => {
+test('the prompt names the action, its input and who is asking, and is put to the agent\'s person', async () => {
   const { host } = makeHost();
-  const withAgents = def({ ...payDef, surfaces: { agent: {} } } as never);
+  const withAgents = def({ ...payBody, surfaces: { agent: {} } });
   const app = await loadOk(host, withAgents, alice, 'pay');
   const agent = agentFor(alice);
   assert.ok(app.delegate(agent, { actions: ['pay'], resources: [] }).ok);
   const ag = await loadOk(host, withAgents, agent, 'pay');
   const prompts: ConfirmPrompt[] = [];
-  const r = await ag.invoke('pay', { amount: 3 }, { surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
+  app.onConfirm(async (p) => (prompts.push(p), true));
+  const r = await ag.invoke('pay', { amount: 3 }, { surface: 'agent' });
   assert.ok(r.ok);
-  assert.deepEqual(prompts, [{ action: 'pay', description: 'Pay.', input: { amount: 3 }, principal: agent }]);
+  assert.deepEqual(prompts, [{ action: 'pay', part: [], description: 'Pay.', input: { amount: 3 }, principal: agent }]);
   assert.ok(Object.isFrozen(prompts[0]), 'the host cannot change what the runtime holds');
 });
 
@@ -105,15 +104,15 @@ test('a refusal, a missing callback or no answer in time queues nothing and chan
   const states = () => host.audit.query({ kind: 'state' }).length;
   const before = states();
   const refused = await app.invoke('pay', { amount: 5 }, { ...ctx, confirm: async () => false });
-  assert.deepEqual(!refused.ok && refused.error, { code: 'action.forbidden', message: 'pay was not confirmed' });
+  assert.deepEqual(!refused.ok && refused.error, { code: 'action.declined', message: 'pay was not confirmed', by: 'host' });
   const missing = await app.invoke('pay', { amount: 5 }, ctx);
-  assert.equal(!missing.ok && missing.error.code, 'action.forbidden');
+  assert.equal(!missing.ok && missing.error.code, 'action.declined');
   const c = pendingConfirm();
   const late = app.invoke('pay', { amount: 5 }, { ...ctx, confirm: c.confirm });
   await ticks();
   clock.advance(5000);
   const lateResult = await late;
-  assert.equal(!lateResult.ok && lateResult.error.code, 'action.forbidden');
+  assert.equal(!lateResult.ok && lateResult.error.code, 'action.declined');
   c.answer(true);
   await ticks();
   await app.settled();
@@ -137,7 +136,7 @@ test('access and input are checked before anyone is asked', async () => {
   host.admit(app.ref, bob, { actions: ['inc'] });
   const b = await loadOk(host, payDef, bob, 'pay');
   const denied = await b.invoke('pay', { amount: 1 }, { surface: null, confirm });
-  assert.equal(!denied.ok && denied.error.code, 'grant.denied');
+  assert.deepEqual(!denied.ok && denied.error, { code: 'action.forbidden', message: 'this action is not available', by: 'host' });
   assert.deepEqual(prompts, []);
   void host;
 });
@@ -172,51 +171,126 @@ test('allow is decided when the action runs; nobody is asked about a call that c
   void host;
 });
 
-test('an action reached through run is asked about where it is reached, each one once', async () => {
+test('a confirmed action that runs other confirmed actions is asked about once', async () => {
   const { host } = makeHost();
   const app = await loadOk(host, nestedDef);
   const prompts: ConfirmPrompt[] = [];
   const r = await app.invoke('payWithFee', { amount: 7 }, { ...ctx, confirm: async (p) => (prompts.push(p), true) });
   assert.ok(r.ok, JSON.stringify(r));
-  assert.deepEqual(prompts.map((p) => [p.action, p.input]), [['payWithFee', { amount: 7 }], ['pay', { amount: 7 }], ['fee', { of: 1 }]]);
+  assert.deepEqual(prompts.map((p) => [p.action, p.input]), [['payWithFee', { amount: 7 }]]);
   assert.deepEqual([state(app)['paid'], state(app)['fees']], [7, 3]);
   const viaRun: ConfirmPrompt[] = [];
   assert.ok((await app.invoke('viaRun', { amount: 1 }, { ...ctx, confirm: async (p) => (viaRun.push(p), true) })).ok);
-  assert.deepEqual(viaRun.map((p) => p.action), ['pay']);
+  assert.deepEqual(viaRun.map((p) => p.action), ['viaRun']);
   assert.equal(state(app)['paid'], 8);
   void host;
 });
 
-test('a confirmation asked inside other work times out as a refusal', async () => {
+test('a confirmation asked inside other work holds the queue, and no answer in time is a decline', async () => {
   const { host, clock } = makeHost({ confirmTimeoutMs: 2000 });
   const app = await loadOk(host, nestedDef);
+  assert.ok((await app.invoke('close', {}, ctx)).ok);
+  // `allow` does not hold yet, so the question waits until the action runs, after `reopen`.
+  const reopening = app.invoke('reopen', {}, ctx);
   const c = pendingConfirm();
-  const running = app.invoke('viaRun', { amount: 9 }, { ...ctx, confirm: c.confirm });
+  const running = app.invoke('pay', { amount: 9 }, { ...ctx, confirm: c.confirm });
+  await reopening;
   await ticks();
   assert.deepEqual(c.prompts.map((p) => p.action), ['pay']);
+  // Work queued behind the question waits for it.
+  const behind = app.invoke('inc', {}, ctx);
+  await ticks();
+  assert.equal(state(app)['n'], 0);
   clock.advance(2000);
   const r = await running;
-  assert.deepEqual(!r.ok && r.error, { code: 'action.forbidden', message: 'pay was not confirmed' });
+  assert.deepEqual(!r.ok && r.error, { code: 'action.declined', message: 'pay was not confirmed', by: 'host' });
+  assert.ok((await behind).ok);
   c.answer(true);
   await app.settled();
   assert.equal(state(app)['paid'], 0);
-  // The same nested question answered in time lets the work finish.
-  const d = pendingConfirm();
-  const again = app.invoke('viaRun', { amount: 9 }, { ...ctx, confirm: d.confirm });
-  await ticks();
-  d.answer(true);
-  assert.ok((await again).ok);
-  assert.equal(state(app)['paid'], 9);
+  void host;
 });
 
-test('a nested confirmation that reads sensitive state leaves no sensitive value in the audit log', async () => {
+test('a confirmation asked inside other work and answered yes in time lets the work finish, then the work behind it', async () => {
+  const { host } = makeHost({ confirmTimeoutMs: 2000 });
+  const app = await loadOk(host, nestedDef);
+  assert.ok((await app.invoke('close', {}, ctx)).ok);
+  const reopening = app.invoke('reopen', {}, ctx);
+  const c = pendingConfirm();
+  const running = app.invoke('pay', { amount: 9 }, { ...ctx, confirm: c.confirm });
+  await reopening;
+  await ticks();
+  assert.deepEqual(c.prompts.map((p) => p.action), ['pay'], 'asked inside the unit, once the action runs');
+  const behind = app.invoke('inc', {}, ctx);
+  await ticks();
+  assert.equal(state(app)['n'], 0, 'the work behind it waits');
+  c.answer(true);
+  const r = await running;
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.ok((await behind).ok);
+  assert.equal(state(app)['paid'], 9);
+  assert.equal(state(app)['n'], 1);
+  void host;
+});
+
+test('a confirmation that reads sensitive state shows the message to the person and leaves no sensitive value in the audit log', async () => {
   const { host } = makeHost();
   const app = await loadOk(host, nestedDef);
   const prompts: ConfirmPrompt[] = [];
   const r = await app.invoke('revealPin', {}, { ...ctx, confirm: async (p) => (prompts.push(p), true) });
-  assert.deepEqual(!r.ok && r.error, { code: 'action.failed', message: 'PIN-90817' }, 'the caller still gets the real message');
-  assert.deepEqual(prompts[0]!.input, { label: 'PIN-90817' }, 'the host callback is shown what it confirms');
+  assert.deepEqual(!r.ok && r.error, { code: 'action.failed', message: 'PIN-90817', by: 'app' }, 'the caller still gets the real message');
+  assert.deepEqual(prompts.map((p) => [p.action, p.message]), [['revealPin', { text: 'The label will be PIN-90817.', by: 'app' }]], 'asked once, with the app\'s words');
   const refused = await app.invoke('revealPin', {}, { ...ctx, confirm: async () => false });
-  assert.equal(!refused.ok && refused.error.code, 'action.forbidden');
+  assert.equal(!refused.ok && refused.error.code, 'action.declined');
   assertNoSensitiveInAudit(host, app);
+});
+
+test('a confirm callback and an onConfirm handler are told by a signal when the runtime stops waiting for their answer', async () => {
+  const { host, clock } = makeHost({ confirmTimeoutMs: 2000 });
+  const d = def({
+    state: { paid: { type: 'integer', scope: 'shared', initial: 0 } },
+    actions: { pay: { description: 'Pay.', confirm: true, steps: [{ set: 'state.paid', to: '=state.paid + 1' }] } },
+    surfaces: { agent: {}, visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'Hi' } } } } } },
+  });
+  const app = await loadOk(host, d, alice, 'signals');
+  const signals: AbortSignal[] = [];
+  const answers: ((yes: boolean) => void)[] = [];
+  const never = (_p: ConfirmPrompt, signal: AbortSignal) => {
+    signals.push(signal);
+    return new Promise<boolean>((resolve) => answers.push(resolve));
+  };
+  // 1. The time allowed runs out: the person's own callback is told, and a late yes is not used.
+  const first = app.invoke('pay', {}, { surface: 'visual', confirm: never });
+  await ticks();
+  assert.equal(signals[0]!.aborted, false);
+  clock.advance(2000);
+  assert.equal((await first).ok, false);
+  assert.equal(signals[0]!.aborted, true);
+  answers[0]!(true);
+  await app.settled();
+  assert.equal(state(app)['paid'], 0);
+  // 2. The session asked ends while the agent's invocation waits on its handler.
+  const asked = await loadOk(host, d, alice, 'signals', { device: 'tablet' });
+  asked.onConfirm(never);
+  assert.ok(app.delegate(agentFor(alice)).ok);
+  const ag = await loadOk(host, d, agentFor(alice), 'signals');
+  const second = ag.invoke('pay', {});
+  await ticks();
+  assert.equal(signals.length, 2);
+  await asked.dispose();
+  assert.equal(signals[1]!.aborted, true, 'the asked session ended');
+  assert.equal((await second).ok, false);
+  // 3. The session that asked ends while its handler waits.
+  app.onConfirm(never);
+  const third = ag.invoke('pay', {});
+  await ticks();
+  assert.equal(signals.length, 3);
+  await ag.dispose();
+  assert.equal(signals[2]!.aborted, true, 'the asking session ended');
+  assert.equal((await third).ok, false);
+  // 4. A yes in time: the signal fires once the answer is no longer wanted, after it was used.
+  const ok = await app.invoke('pay', {}, { surface: 'visual', confirm: async (_p, signal) => (signals.push(signal), true) });
+  assert.ok(ok.ok);
+  assert.equal(signals[3]!.aborted, true);
+  assert.equal(state(app)['paid'], 1);
 });

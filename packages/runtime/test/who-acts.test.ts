@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeProvider, advance, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, state, ticks } from './helpers.ts';
+import { CORE, FakeProvider, TEST, advance, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, state, testRegistry, ticks } from './helpers.ts';
 import type { App, CallContext, HostConfig } from '../src/index.ts';
 
 const VISUAL = { surface: 'visual' } as const;
@@ -510,4 +510,145 @@ test('an agent\'s handle shows only what read allows it, and evaluates nothing',
   assert.equal(ag.tryEvaluate('=state.mine').ok, false);
   assert.equal(ag.test('true'), false);
   assert.deepEqual(ag.read('board'), { ok: true, value: [] });
+});
+
+const padPart = () =>
+  def(
+    {
+      state: {
+        notes: { type: 'integer', scope: 'shared', initial: 0 },
+        draft: { type: 'string', scope: 'user', initial: '' },
+      },
+      actions: {
+        note: { description: 'N.', steps: [{ set: 'state.notes', to: '=state.notes + 1' }] },
+        tidy: { description: 'T.', steps: [{ set: 'state.notes', to: '=state.notes + 10' }] },
+        hidden: { description: 'H.', internal: true, steps: [{ set: 'state.notes', to: '=state.notes + 100' }] },
+      },
+      exports: { state: ['notes'], actions: ['note'], views: ['card'] },
+      surfaces: {
+        visual: {
+          start: 'card',
+          views: {
+            card: {
+              body: {
+                control: 'core:stack',
+                children: [
+                  { control: 'core:textInput', props: { label: 'Draft' }, bind: { value: 'state.draft' } },
+                  { control: 'core:button', props: { label: 'Note' }, on: { press: { run: 'note' } } },
+                  { control: 'core:button', props: { label: 'Tidy' }, on: { press: { run: 'tidy' } } },
+                  { control: 'core:button', props: { label: 'Hidden' }, on: { press: { run: 'hidden' } } },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+    'com.example.pad',
+  );
+
+const padHost = () =>
+  def({
+    uses: { catalogs: { core: CORE, t: TEST }, definitions: { pad: { id: 'com.example.pad', version: '^1.0.0' } } },
+    parts: { pad: { definition: 'pad' } },
+    state: { n: { type: 'integer', scope: 'shared', initial: 0 } },
+    actions: {
+      price: { description: 'P.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
+      bump: { description: 'B.', internal: true, steps: [{ set: 'state.n', to: '=state.n + 10' }] },
+    },
+    surfaces: {
+      agent: {},
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            body: {
+              control: 'core:stack',
+              children: [
+                { part: 'pad', view: 'card' },
+                { control: 'core:button', props: { label: 'Note' }, on: { press: { run: 'pad.note' } } },
+                { control: 'core:button', props: { label: 'Bump' }, on: { press: { run: 'bump' } } },
+                { control: 'core:button', props: { label: 'Price' }, on: { press: { run: 'price' } } },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+
+const ROOT_PRESS = (i: number) => `/surfaces/visual/views/home/body/children/${i}/on/press`;
+const PAD_PRESS = (i: number) => `/surfaces/visual/views/card/body/children/${i}/on/press`;
+const PAD_DRAFT = '/surfaces/visual/views/card/body/children/0/bind/value';
+const REFUSED = { code: 'action.forbidden', message: 'this action is not available', by: 'host' };
+
+test('a member uses what the app\'s views run: a part\'s exported action by access, an action access cannot name by access to the instance', async () => {
+  const { host } = makeHost({ registry: testRegistry([padPart()]) });
+  const a = await loadOk(host, padHost(), alice, 'pad');
+  const b = await openSession(host, a, bob);
+  const c = await openSession(host, a, carol, { admit: { actions: ['price'] } });
+  const outcome = async (r: Promise<{ ok: boolean; error?: unknown }>) => {
+    const x = await r;
+    return x.ok ? 'ok' : x.error;
+  };
+  for (const [who, app] of [['alice', a], ['bob', b]] as const) {
+    assert.equal(await outcome(app.dispatch(ROOT_PRESS(1), VISUAL)), 'ok', `${who}: root handler runs pad.note`);
+    assert.equal(await outcome(app.dispatch(ROOT_PRESS(2), VISUAL)), 'ok', `${who}: root handler runs the internal bump`);
+    assert.equal(await outcome(app.dispatch(ROOT_PRESS(3), VISUAL)), 'ok', `${who}: root handler runs price`);
+    const pad = app.parts['pad']!;
+    assert.equal(await outcome(pad.dispatch(PAD_PRESS(1), VISUAL)), 'ok', `${who}: part view runs its exported note`);
+    assert.equal(await outcome(pad.dispatch(PAD_PRESS(2), VISUAL)), 'ok', `${who}: part view runs tidy, which it does not export`);
+    assert.equal(await outcome(pad.dispatch(PAD_PRESS(3), VISUAL)), 'ok', `${who}: part view runs its internal hidden`);
+    assert.equal(await outcome(pad.write(PAD_DRAFT, `${who}'s`, VISUAL)), 'ok', `${who}: part view binding`);
+    assert.equal(await outcome(pad.invoke('note', {}, VISUAL)), 'ok', `${who}: invoke the exported note on the part's handle`);
+  }
+  assert.equal(state(a)['n'], 22);
+  assert.equal(state(a.parts['pad']!)['notes'], 2 * (1 + 1 + 10 + 100 + 1));
+  assert.equal(state(b.parts['pad']!)['draft'], "bob's");
+  // Carol holds a list: a named action outside it is refused from a handler as from invoke, alike.
+  assert.deepEqual(await outcome(c.dispatch(ROOT_PRESS(1), VISUAL)), REFUSED);
+  assert.deepEqual(await outcome(c.parts['pad']!.dispatch(PAD_PRESS(1), VISUAL)), REFUSED);
+  assert.deepEqual(await outcome(c.parts['pad']!.invoke('note', {}, VISUAL)), REFUSED);
+  assert.deepEqual(await outcome(c.parts['pad']!.invoke('tidy', {}, VISUAL)), REFUSED, 'an action access cannot name is never invoked from outside');
+  assert.deepEqual(await outcome(c.invoke('bump', {}, VISUAL)), REFUSED);
+  // What access cannot name, and what her list covers, she uses.
+  assert.equal(await outcome(c.dispatch(ROOT_PRESS(2), VISUAL)), 'ok');
+  assert.equal(await outcome(c.dispatch(ROOT_PRESS(3), VISUAL)), 'ok');
+  assert.equal(await outcome(c.parts['pad']!.dispatch(PAD_PRESS(2), VISUAL)), 'ok');
+  assert.equal(await outcome(c.parts['pad']!.dispatch(PAD_PRESS(3), VISUAL)), 'ok');
+  assert.equal(await outcome(c.parts['pad']!.write(PAD_DRAFT, 'carol', VISUAL)), 'ok');
+  // An agent never runs a handler or writes a binding.
+  const ag = await openSession(host, a, agentFor(bob, 'bobs-agent'), { via: b });
+  assert.equal((await ag.dispatch(ROOT_PRESS(2), VISUAL)).ok, false);
+  assert.equal((await ag.parts['pad']!.write(PAD_DRAFT, 'x', VISUAL)).ok, false);
+  // A member admitted with the default access holds the parts' exported actions as `part.action`.
+  const access = host.grants.list({ kind: 'access', app: a.ref, holder: 'bob', valid: true });
+  assert.deepEqual([...(access[0]!.actions as string[])].sort(), ['pad.note', 'price']);
+});
+
+test('a refusal of check 1 records the name as given and nothing else, whatever the reason', async () => {
+  const { host } = makeHost({ registry: testRegistry([padPart()]) });
+  const a = await loadOk(host, padHost(), alice, 'pad');
+  const c = await openSession(host, a, carol, { admit: { actions: ['price'] } });
+  const seen: unknown[] = [];
+  for (const [app, name] of [
+    [c, 'nope'],
+    [c, 'bump'],
+    [c, 'pad.note'],
+    [a, 'nope'],
+    [a, 'bump'],
+  ] as const) {
+    const mark = host.audit.query({}).length;
+    const r = await app.invoke(name, { secret: 'INPUT-9' }, VISUAL);
+    assert.deepEqual(!r.ok && r.error, REFUSED, name);
+    const records = host.audit.query({}).slice(mark);
+    assert.equal(records.length, 1, `${name}: one record`);
+    assert.ok(!JSON.stringify(records).includes('INPUT-9'), `${name}: no input recorded`);
+    seen.push({ kind: records[0]!.kind, data: records[0]!.data, error: records[0]!.error, outcome: records[0]!.outcome });
+  }
+  assert.deepEqual(seen[0], { kind: 'action', data: { action: 'nope', part: [] }, error: { code: 'action.forbidden', message: 'this action is not available' }, outcome: 'error' });
+  assert.deepEqual(seen[1], { ...(seen[0] as object), data: { action: 'bump', part: [] } });
+  assert.deepEqual(seen[2], { ...(seen[0] as object), data: { action: 'pad.note', part: [] } });
+  assert.deepEqual(seen[3], seen[0]);
+  assert.deepEqual(seen[4], seen[1]);
 });

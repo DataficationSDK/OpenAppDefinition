@@ -23,6 +23,8 @@ import { textDigest } from './requests.ts';
 import { personJson } from './scope.ts';
 import type { CodeRunner, HostReferenceContext, Surface } from './types.ts';
 import { define, isObject, messageOf, own, toJson } from './util.ts';
+import { EffectRecords, ONCE_UNREADABLE } from './once.ts';
+import type { EffectCall } from './once.ts';
 
 export { withTimeout };
 
@@ -59,6 +61,10 @@ export interface GateHost {
   workAlive(place: Place, origin: Origin | null): boolean;
   /** Signals aborted when work at a place, started from `origin`, must end: the instance stops or a session ends. */
   stopSignals(place: Place, origin: Origin | null): AbortSignal[];
+  /** The instance's records of effects that happen once (core section 8.3). */
+  readonly effects: EffectRecords;
+  /** Whose share of the instance a principal's work counts against, as the queue counts it. */
+  shareOfPrincipal(principal: Principal): string;
 }
 
 /** The refusal of work whose session ended or whose instance stopped while it waited. */
@@ -84,6 +90,12 @@ export interface CallOptions {
   patterns?: PatternBudget;
   /** Aborted when the session whose handle started the work is ending. */
   stop?: AbortSignal;
+  /**
+   * The step's `once` key (core section 8.3), already checked to be a
+   * string of 1 to 200 code points. `tainted` is told when a repeated call
+   * returns an output that was computed from sensitive values.
+   */
+  once?: { key: string; tainted: () => void };
 }
 
 function catalogCtx(node: AppNode, b: Binding): TypeContext | undefined {
@@ -151,8 +163,61 @@ export class Gate {
     if (op.interactive === true && !this.host.personActive(opts.place.key)) {
       return fail('capability.unavailable', `${ref} asks a person for something and needs an open surface of theirs`, { input: recordedInput });
     }
+    // An effect that happens once: a record under the call's identity decides whether the provider is called at all.
+    let effect: EffectCall | undefined;
+    if (opts.once !== undefined) {
+      const personal = b.traits.includes('personal');
+      const person = personal ? (personJson(opts.principal)?.id ?? null) : null;
+      try {
+        effect = await this.host.effects.begin({ part: [...node.path], alias, operation: opName, key: opts.once.key, person }, EffectRecords.digestOf(input), this.host.shareOfPrincipal(opts.principal));
+      } catch (e) {
+        // Whether it was done already cannot be told: nothing is called.
+        return fail('capability.failed', e instanceof RuntimeError ? e.message : ONCE_UNREADABLE, { input: recordedInput });
+      }
+    }
+    try {
+      return await this.callOnce(node, ref, alias, opName, op, b, ctx, input, recordedInput, base, opts, effect, fail);
+    } finally {
+      effect?.release();
+    }
+  }
+
+  private async callOnce(
+    node: AppNode,
+    ref: string,
+    alias: string,
+    opName: string,
+    op: Operation,
+    b: Binding,
+    ctx: TypeContext,
+    input: Record<string, unknown>,
+    recordedInput: unknown,
+    base: Record<string, unknown>,
+    opts: CallOptions,
+    effect: EffectCall | undefined,
+    fail: (code: string, message: string, extra?: Record<string, unknown>) => never,
+  ): Promise<unknown> {
+    if (effect?.lookup.kind === 'mismatch') {
+      return fail('capability.onceMismatch', `${ref} was already done under this once key with a different input`, { input: recordedInput });
+    }
+    const repeat = effect?.lookup.kind === 'repeat' ? effect.lookup : undefined;
     const authorize = (): AuthorizationResult =>
-      this.host.grants.authorizeOperation({
+      repeat !== undefined
+        ? // A repeat still needs a grant that covers it, and does not count against its rate: the store's
+          // unmetered check, with the same candidates and conditions as an operation's (the operation's name
+          // stands for the event's).
+          this.host.grants.authorizeEvent({
+            app: this.host.app,
+            principal: opts.principal,
+            capability: alias,
+            event: opName,
+            scope: op.scope,
+            payload: input,
+            env: opts.env,
+            part: node.path,
+            contract: b.contractId,
+          })
+        : this.host.grants.authorizeOperation({
         app: this.host.app,
         principal: opts.principal,
         capability: alias,
@@ -173,50 +238,107 @@ export class Gate {
       if (issued) auth = authorize();
     }
     // The message never names a grant; the record keeps the id of the grant that came closest.
-    if (!auth.allowed) return fail(auth.code, auth.reason, { input: recordedInput, ...(auth.grantId === undefined ? {} : { grant: auth.grantId }) });
+    if (!auth.allowed) {
+      const reason = repeat !== undefined ? `no permission this app holds covers ${ref}` : auth.reason;
+      return fail(auth.code, reason, { input: recordedInput, ...(auth.grantId === undefined ? {} : { grant: auth.grantId }) });
+    }
     base['grant'] = auth.grant.id;
     base['provider'] = b.provider?.id ?? null;
-    let raw: unknown;
+    if (repeat !== undefined) {
+      // The recorded output, recorded in the audit log as repeated; protected as the original was.
+      if (repeat.tainted) opts.once?.tainted();
+      this.host.auditor.record({
+        kind: 'operation',
+        principal: opts.principal,
+        surface: opts.surface,
+        cause: opts.cause,
+        data: { ...base, input: recordedInput, repeated: true, ...(repeat.tainted || opts.redactOutput === true ? { output: REDACTED } : {}) },
+      });
+      return repeat.output;
+    }
+    // A full table of records younger than 30 days fails the call before the provider is called.
+    if (effect !== undefined && !(await effect.room())) {
+      return fail('capability.failed', `${ref} cannot be done once more: this app keeps as many records of such effects as it may`, { input: recordedInput });
+    }
     if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
     const controller = new AbortController();
-    this.inFlight.add(controller);
+    const instance = b.instance!;
+    const person = personJson(opts.principal);
+    const callCtx = { principal: opts.principal, person, signal: controller.signal, ...(opts.once === undefined ? {} : { once: opts.once.key }) };
+    // The provider's answer, as data that matches the contract, within the call's time limit.
+    const answer = async (work: Promise<unknown>): Promise<unknown> => {
+      let raw: unknown;
+      try {
+        raw = await withTimeout(this.host.clock, this.host.timeoutMs, work, () => {
+          controller.abort(new RuntimeError('capability.failed', 'the call timed out'));
+          return new RuntimeError('capability.failed', `${ref} did not answer within ${this.host.timeoutMs} ms`);
+        });
+      } catch (e) {
+        throw new RuntimeError('capability.failed', e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`);
+      }
+      let output: unknown;
+      try {
+        output = raw === undefined ? null : toJson(raw);
+      } catch (e) {
+        throw new RuntimeError('capability.failed', `${ref} returned something that is not data: ${messageOf(e)}`);
+      }
+      if (op.output !== undefined) {
+        const problem = typeProblem(ctx, op.output, output, opts.patterns);
+        if (problem !== undefined) throw new RuntimeError('capability.failed', `${ref} returned a value that does not match the contract (${problem})`);
+      }
+      return output;
+    };
     const stops = [...this.host.stopSignals(opts.place, opts.origin), ...(opts.stop === undefined ? [] : [opts.stop])];
-    const stop = (): void => controller.abort(new RuntimeError('action.failed', WORK_ENDED));
-    for (const sig of stops) {
-      if (sig.aborted) stop();
-      else sig.addEventListener('abort', stop, { once: true });
-    }
-    try {
-      const instance = b.instance;
-      const person = personJson(opts.principal);
-      const called = Promise.resolve().then(() => instance.call(opName, input, { principal: opts.principal, person, signal: controller.signal }));
-      // An abort (dispose) ends the wait even when the provider ignores its signal.
-      const aborted = new Promise<never>((_, reject) => {
-        controller.signal.addEventListener('abort', () => reject(new RuntimeError('capability.failed', `${ref} was cancelled: ${messageOf(controller.signal.reason)}`)), { once: true });
+    let stop!: () => void;
+    let output: unknown;
+    if (effect !== undefined) {
+      // Under `once`, the provider's outcome is followed to its end whatever becomes of the work that made the call
+      // (its session ends, the instance stops or is replaced): the identity stays in progress until the provider
+      // settles or the time limit passes, and a success is recorded whenever it arrives. Only the step is abandoned.
+      const tainted = opts.redactInput || opts.redactOutput === true;
+      const followed = answer(Promise.resolve().then(() => instance.call(opName, input, callCtx))).then(async (out) => {
+        await effect.record(out, tainted);
+        return out;
       });
-      const work = Promise.race([called, aborted]);
-      raw = await withTimeout(this.host.clock, this.host.timeoutMs, work, () => {
-        controller.abort(new RuntimeError('capability.failed', 'the call timed out'));
-        return new RuntimeError('capability.failed', `${ref} did not answer within ${this.host.timeoutMs} ms`);
+      effect.follow(followed);
+      const ended = new Promise<never>((_, reject) => {
+        stop = () => reject(new RuntimeError('action.failed', WORK_ENDED));
       });
-    } catch (e) {
-      return fail('capability.failed', e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
-    } finally {
-      this.inFlight.delete(controller);
-      for (const sig of stops) sig.removeEventListener('abort', stop);
+      for (const sig of stops) {
+        if (sig.aborted) stop();
+        else sig.addEventListener('abort', stop, { once: true });
+      }
+      try {
+        output = await Promise.race([followed, ended]);
+      } catch (e) {
+        const code = e instanceof RuntimeError && e.code === 'action.failed' ? 'action.failed' : 'capability.failed';
+        return fail(code, e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
+      } finally {
+        for (const sig of stops) sig.removeEventListener('abort', stop);
+      }
+    } else {
+      this.inFlight.add(controller);
+      stop = (): void => controller.abort(new RuntimeError('action.failed', WORK_ENDED));
+      for (const sig of stops) {
+        if (sig.aborted) stop();
+        else sig.addEventListener('abort', stop, { once: true });
+      }
+      try {
+        const called = Promise.resolve().then(() => instance.call(opName, input, callCtx));
+        // An abort (dispose) ends the wait even when the provider ignores its signal.
+        const aborted = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener('abort', () => reject(new RuntimeError('capability.failed', `${ref} was cancelled: ${messageOf(controller.signal.reason)}`)), { once: true });
+        });
+        output = await answer(Promise.race([called, aborted]));
+      } catch (e) {
+        return fail('capability.failed', e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
+      } finally {
+        this.inFlight.delete(controller);
+        for (const sig of stops) sig.removeEventListener('abort', stop);
+      }
     }
     // An answer that arrives after the work ended is not used.
     if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
-    let output: unknown;
-    try {
-      output = raw === undefined ? null : toJson(raw);
-    } catch (e) {
-      return fail('capability.failed', `${ref} returned something that is not data: ${messageOf(e)}`, { input: recordedInput });
-    }
-    if (op.output !== undefined) {
-      const problem = typeProblem(ctx, op.output, output, opts.patterns);
-      if (problem !== undefined) return fail('capability.failed', `${ref} returned a value that does not match the contract (${problem})`, { input: recordedInput });
-    }
     this.host.auditor.record({
       kind: 'operation',
       principal: opts.principal,

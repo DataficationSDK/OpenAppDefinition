@@ -44,7 +44,7 @@ import { resolveConflict } from './conflict.ts';
 import { NotImplementedError, RuntimeError, notImplemented, toAppError } from './errors.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import { typeProblem } from './fields.ts';
-import { afterElapsed, instanceKey } from './flows.ts';
+import { afterElapsed, instanceKey, transitionFailed } from './flows.ts';
 import { Gate } from './gate.ts';
 import type { SeekGrant } from './gate.ts';
 import type { AppNode } from './node.ts';
@@ -53,16 +53,21 @@ import type { Place, Scope, Slot } from './place.ts';
 import type { RandomSource } from './random.ts';
 import { approvalFor, approves, issueAnswer, issueByUse, recordDecline, statusOf } from './requests.ts';
 import type { RequestInfo } from './requests.ts';
-import { buildScope, capabilitiesRoot, evalExpr, evalGuard, evalValue, principalJson } from './scope.ts';
+import { buildScope, capabilitiesRoot, evalExpr, evalGuard, evalValue, personJson, principalJson } from './scope.ts';
 import type { Session } from './session.ts';
 import { Layer, View, changedEntries } from './state.ts';
 import type { Committed, FlowMeta, RaisedEvent, SourceStatus, StateNode } from './state.ts';
 import { execSteps, newUnit, recordable } from './steps.ts';
-import type { Caller, Frame, Origin, Runtime, UnitState } from './steps.ts';
+import { flowFieldsWhole } from './write.ts';
+import type { Caller, Confirmer, Frame, Origin, Runtime, UnitState } from './steps.ts';
 import type { StateStorage, StorageKey, StorageScope, StoredRecord } from './storage.ts';
-import { addDuration, dateIn } from './time.ts';
+import { addDuration, dateIn, msFromIso } from './time.ts';
 import { Timers } from './timers.ts';
-import type { ApprovalRequest, Approver, CodeRunner, EnvConfig, EventContext, FileRefPolicy, HostReferenceContext, Surface } from './types.ts';
+import type { ConfirmPrompt, SessionEndReason } from './types.ts';
+import type { ApprovalRequest, Approver, CodeRunner, ConfirmRequest, EnvConfig, EventContext, FileRefPolicy, HostReferenceContext, Surface } from './types.ts';
+import { EffectRecords } from './once.ts';
+import { QuestionCache, questionsFor } from './questions.ts';
+import type { Questions } from '@openappdefinition/expr';
 import { deepEqual, deepFreeze, define, getAt, hasOwn, isObject, messageOf, own } from './util.ts';
 import { SerialQueue } from './queue.ts';
 
@@ -94,6 +99,7 @@ export interface InstanceOptions {
   timeoutMs: number;
   minIntervalMs: number;
   maxSteps: number;
+  maxWriteWork: number;
   confirmTimeoutMs: number;
   askTimeoutMs: number;
   maxSessions: number;
@@ -102,11 +108,18 @@ export interface InstanceOptions {
   maxPeople: number;
   /** Most listeners one session may register. */
   maxListeners: number;
-  /** Most invocations, handlers and binding writes waiting or running, per session and per instance. */
+  /** Most units of work sessions cause, waiting or running, per session, per person and per instance. */
   maxQueuedPerSession: number;
+  maxQueuedPerPerson: number;
   maxQueued: number;
   isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
   fileRefs?: FileRefPolicy | undefined;
+  /** The records of effects that happen once, kept by the host across the instance's rebuilds. */
+  effects: EffectRecords;
+  /** The surfaces the host serves. */
+  served: Surface[];
+  /** The host's way of asking a person to confirm when no session of theirs can. */
+  confirm?: ((request: ConfirmRequest) => Promise<boolean>) | undefined;
   /** Told once when the instance stops. */
   onDispose?: (instance: Instance) => void;
 }
@@ -202,6 +215,12 @@ interface CompositeEntry {
   result: Committed;
 }
 
+/** Most units of one timer waiting in the queue at once. */
+const TIMER_BACKLOG = 64;
+
+/** What work is told whose saves were cut short because its instance stopped or was updated. */
+const STOPPED_SAVING: AppError = Object.freeze({ code: 'action.failed', message: 'the app stopped or was updated while this work was being saved; it was not saved' });
+
 const IDLE: SourceStatus = Object.freeze({ status: 'idle', error: null, updatedAt: null });
 
 export class Instance implements Runtime {
@@ -223,6 +242,7 @@ export class Instance implements Runtime {
   readonly approver: Approver | undefined;
   readonly timeoutMs: number;
   readonly maxSteps: number;
+  readonly maxWriteWork: number;
   readonly confirmTimeoutMs: number;
   readonly askTimeoutMs: number;
   readonly maxSessions: number;
@@ -230,21 +250,31 @@ export class Instance implements Runtime {
   readonly maxListeners: number;
   readonly maxQueuedPerSession: number;
   readonly maxQueued: number;
-  /** Invocations, handlers and binding writes waiting or running on the instance. */
+  /** Units of work sessions caused, waiting or running on the instance. */
   pending = 0;
+  /** As `pending`, per person: their sessions' and their agents' together (`shareOf`). */
+  private readonly pendingByPerson = new Map<string, number>();
+  readonly maxQueuedPerPerson: number;
   readonly maxPeople: number;
   readonly gate: Gate;
   readonly queue = new SerialQueue();
   readonly timers: Timers;
   readonly isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
   readonly fileRefs: FileRefPolicy | undefined;
+  /** Records of effects that happen once (core section 8.3). */
+  readonly effects: EffectRecords;
+  private readonly confirmHook: ((request: ConfirmRequest) => Promise<boolean>) | undefined;
+  /** The surfaces the host serves. */
+  readonly served: Surface[];
   readonly sessions = new Map<string, Session>();
   private readonly onDispose: ((instance: Instance) => void) | undefined;
   private readonly hostEnvConfig: EnvConfig;
   /** The environment of work with no session, and the one its triggers were last tested with. */
   hostEnv: Record<string, unknown>;
   private hostEnvSeen: Record<string, unknown>;
-  private readonly diags: RuntimeDiagnostic[] = [];
+  private readonly diags: { d: RuntimeDiagnostic; placeKey: string | undefined; provider: boolean }[] = [];
+  /** The place of the unit running now, which diagnostics are kept with. */
+  private workPlace: Place | undefined;
   private readonly caps = new Map<AppNode, Record<string, unknown>>();
   private readonly unsubscribe: (() => void)[] = [];
   /** Storage subscriptions of each slot, by slot key. */
@@ -296,6 +326,7 @@ export class Instance implements Runtime {
     this.approver = o.approver;
     this.timeoutMs = o.timeoutMs;
     this.maxSteps = o.maxSteps;
+    this.maxWriteWork = o.maxWriteWork;
     this.confirmTimeoutMs = o.confirmTimeoutMs;
     this.askTimeoutMs = o.askTimeoutMs;
     this.maxSessions = o.maxSessions;
@@ -303,9 +334,14 @@ export class Instance implements Runtime {
     this.maxListeners = o.maxListeners;
     this.maxQueuedPerSession = o.maxQueuedPerSession;
     this.maxQueued = o.maxQueued;
+    this.maxQueuedPerPerson = o.maxQueuedPerPerson;
     this.maxPeople = o.maxPeople;
     this.isHostReference = o.isHostReference;
     this.fileRefs = o.fileRefs;
+    this.confirmHook = o.confirm;
+    this.served = [...o.served];
+    this.effects = o.effects;
+    this.effects.attach((m) => this.diag(undefined, m));
     this.onDispose = o.onDispose;
     this.hostEnvConfig = o.hostEnv;
     this.hostEnv = this.makeEnv(o.hostEnv);
@@ -326,16 +362,34 @@ export class Instance implements Runtime {
     return c;
   }
 
-  diag(node: AppNode | undefined, message: string, code = 'action.failed', pointer?: string): void {
+  /**
+   * Keeps a diagnostic with the place it arose at: the place of the unit
+   * running (or the one given), or none for a problem of the definition or
+   * of storage. `provider` marks one that may carry a provider's text and
+   * arose at no place, which no session is shown.
+   */
+  diag(node: AppNode | undefined, message: string, code = 'action.failed', pointer?: string, at: { place?: Place | null; provider?: boolean } = {}): void {
     const d: RuntimeDiagnostic = { code, message, at: this.clock.now() };
     if (node !== undefined && node.path.length > 0) d.part = [...node.path];
     if (pointer !== undefined) d.pointer = pointer;
-    this.diags.push(d);
+    const place = at.place === undefined ? this.workPlace : (at.place ?? undefined);
+    this.diags.push({ d, placeKey: place?.key, provider: at.provider === true });
     if (this.diags.length > MAX_DIAGNOSTICS) this.diags.splice(0, this.diags.length - MAX_DIAGNOSTICS);
   }
 
+  /**
+   * The diagnostics a session is shown: those that arose at its person's
+   * place, and those of the definition and of storage that carry no
+   * provider's text. An agent's session is shown none.
+   */
+  diagnosticsFor(session: Session): RuntimeDiagnostic[] {
+    if (session.principal.kind === 'agent' || !this.check(session)) return [];
+    return this.diags.filter((x) => (x.placeKey === undefined ? !x.provider : x.placeKey === session.place.key)).map((x) => ({ ...x.d }));
+  }
+
+  /** Every diagnostic, for the host's own inspection. */
   diagnostics(): RuntimeDiagnostic[] {
-    return this.diags.map((d) => ({ ...d }));
+    return this.diags.map((x) => ({ ...x.d }));
   }
 
   private readonly taintCache = new Map<AppNode, { exprs: Map<string, boolean>; strings: Map<string, boolean>; objects: WeakMap<object, boolean> }>();
@@ -400,6 +454,204 @@ export class Instance implements Runtime {
     const a = this.access(principal);
     const list = what === 'action' ? a.actions : a.resources;
     return list === '*' || list.includes(name);
+  }
+
+  /**
+   * The one way an agent reaches the app (core section 12.1): what the root
+   * definition's agent surface exposes, on a host that serves it, and what
+   * the agent's access covers. A part's exported action, state entry or
+   * event is reached as `part.name`, only when the surface names it in its
+   * `include` list and the part exports it. Returns the node and the name in
+   * it, or undefined for every refusal alike.
+   */
+  agentReach(principal: Principal, what: 'tool' | 'resource' | 'event', name: unknown): { node: AppNode; name: string } | undefined {
+    if (typeof name !== 'string' || name === '' || name.length > 2048) return undefined;
+    const surface = this.root.model.definition.surfaces?.agent;
+    if (surface === undefined || !this.served.includes('agent')) return undefined;
+    if (!this.holdsAccess(principal, false)) return undefined;
+    const list = what === 'tool' ? surface.tools : what === 'resource' ? surface.resources : surface.events;
+    const include = isObject(list) && Array.isArray(list.include) ? list.include : undefined;
+    const exclude = isObject(list) && Array.isArray((list as { exclude?: unknown }).exclude) ? ((list as { exclude: unknown[] }).exclude) : [];
+    if (exclude.includes(name)) return undefined;
+    const dot = name.indexOf('.');
+    // Events are named in `events.include` only; app events of a part are reached as `part.name` too.
+    if (dot >= 0 && !name.startsWith('flow:')) {
+      const child = this.root.children.get(name.slice(0, dot));
+      const local = name.slice(dot + 1);
+      if (child === undefined || include === undefined || !include.includes(name)) return undefined;
+      if (what === 'tool' && (!child.model.exportedActions.has(local) || !child.model.actions.has(local))) return undefined;
+      if (what === 'resource' && (!child.model.exportedState.includes(local) || !child.model.entries.has(local))) return undefined;
+      if (what === 'event' && !child.model.exportedEvents.has(local)) return undefined;
+      if (what !== 'event' && !this.accessCovers(principal, what === 'tool' ? 'action' : 'resource', name)) return undefined;
+      return { node: child, name: local };
+    }
+    const model = this.root.model;
+    if (what === 'tool') {
+      const a = model.actions.get(name);
+      if (a === undefined || a.internal === true) return undefined;
+      if (include !== undefined && !include.includes(name)) return undefined;
+      return this.accessCovers(principal, 'action', name) ? { node: this.root, name } : undefined;
+    }
+    if (what === 'resource') {
+      const e = model.entries.get(name);
+      if (e === undefined || own(own(model.definition.state, name), 'internal') === true) return undefined;
+      if (include !== undefined ? !include.includes(name) : model.sensitiveClosure.has(name)) return undefined;
+      return this.accessCovers(principal, 'resource', name) ? { node: this.root, name } : undefined;
+    }
+    // An action completion is never an agent's event; only what `events.include` names is.
+    if (include === undefined || !include.includes(name) || name.startsWith('action:')) return undefined;
+    return { node: this.root, name };
+  }
+
+  /**
+   * Whose share of the instance a session counts against: its person, or,
+   * for a principal acting for no person, the first person up the chain of
+   * the access grant it uses: the member who gave it their access, so that
+   * a member's agents count against the member. The owner's share, and the
+   * owner's exemption from the instance-wide bounds, are for the owner's
+   * person and the agents acting for the owner: a principal for no person
+   * whose access comes from the owner (one the host admitted, by policy)
+   * counts against a share of its own. Computed once per session.
+   */
+  shareOf(session: Session): string {
+    session.share ??= this.shareOfPrincipal(session.principal);
+    return session.share;
+  }
+
+  /** As `shareOf`, for a principal. */
+  shareOfPrincipal(principal: Principal): string {
+    const place = placeOfRef({ id: principal.id, kind: principal.kind === 'person' ? 'person' : 'agent' }, '');
+    const own = personJson(principal);
+    if (own !== null) return refKey({ id: own.id, kind: 'person' });
+    let share = place.key;
+    try {
+      let g = this.grants.list({ kind: 'access', app: this.app, holder: principal.id, valid: true }).find((x) => x.holder.kind === principal.kind);
+      // The principal for no person nearest the person the chain reaches.
+      let last = place.key;
+      for (let i = 0; g !== undefined && i < 32; i++) {
+        if (g.holder.kind === 'person') {
+          const person = refKey({ id: g.holder.id, kind: 'person' });
+          share = person === refKey(this.owner) ? last : person;
+          break;
+        }
+        last = placeOfRef({ id: g.holder.id, kind: 'agent' }, '').key;
+        const parent = g.parent === undefined ? undefined : this.grants.get(g.parent);
+        if (parent === undefined) {
+          share = last;
+          break;
+        }
+        g = parent;
+      }
+    } catch {
+      // A store that fails leaves the principal counted on its own.
+    }
+    return share;
+  }
+
+  /**
+   * Admits one unit of work a session causes (an invocation, a handler, a
+   * binding write, a surface opening or closing, a change of its
+   * environment) within the bounds on work waiting: per session, per person
+   * (their agents included) and per instance. The owner is never shut out
+   * by members: the owner's work is held only to the per-session and
+   * per-person bounds. Returns the release, or undefined when refused.
+   */
+  admitWork(session: Session): (() => void) | undefined {
+    const share = this.shareOf(session);
+    const owner = share === refKey(this.owner);
+    const mine = this.pendingByPerson.get(share) ?? 0;
+    if (session.pending >= this.maxQueuedPerSession || mine >= this.maxQueuedPerPerson) return undefined;
+    if (this.pending >= this.maxQueued && !owner) return undefined;
+    session.pending++;
+    this.pending++;
+    this.pendingByPerson.set(share, mine + 1);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      session.pending--;
+      this.pending--;
+      const n = (this.pendingByPerson.get(share) ?? 1) - 1;
+      if (n <= 0) this.pendingByPerson.delete(share);
+      else this.pendingByPerson.set(share, n);
+    };
+  }
+
+  /** A `refresh` step: the person's value of a sourced entry is read again after the work that asked (core section 7.1). */
+  refresh(node: AppNode, name: string, place: Place, cause: string): void {
+    this.requestRefresh(node, name, place, cause);
+  }
+
+  /**
+   * How the person of a calling principal is asked to confirm (core section
+   * 8, "Confirmation"). A person's own invocation uses the callback their
+   * surface gave. Otherwise, and always for an agent, which never confirms
+   * for itself: a handler registered with `App.onConfirm` by a session of
+   * that same person (an active one first), then the host's
+   * `HostConfig.confirm`. A principal with no person has nobody to ask.
+   */
+  confirmer(caller: Caller): Confirmer | undefined {
+    const person = personJson(caller.principal);
+    if (person === null) return undefined;
+    const own = caller.confirm;
+    if (caller.principal.kind === 'person' && caller.principal.id === person.id && typeof own === 'function') return (prompt, signal) => own(prompt, signal);
+    let chosen: { handler: Confirmer; session: Session } | undefined;
+    for (const s of [...this.sessions.values()]) {
+      if (s.principal.kind !== 'person' || s.principal.id !== person.id || s.confirmers.size === 0 || !this.check(s)) continue;
+      const handler = [...s.confirmers].pop()!;
+      if (s.isActive()) {
+        chosen = { handler, session: s };
+        break;
+      }
+      chosen ??= { handler, session: s };
+    }
+    if (chosen !== undefined) {
+      const { handler, session } = chosen;
+      // The wait ends when the session asked ends too; the handler's signal says so.
+      return (prompt, signal) => {
+        const c = new AbortController();
+        const stop = (): void => c.abort(new RuntimeError('action.failed', 'the answer is no longer wanted'));
+        const sources = [signal, session.ended.signal];
+        for (const x of sources) {
+          if (x.aborted) stop();
+          else x.addEventListener('abort', stop, { once: true });
+        }
+        const gone = new Promise<boolean>((resolve) => {
+          if (c.signal.aborted) resolve(false);
+          else c.signal.addEventListener('abort', () => resolve(false), { once: true });
+        });
+        return Promise.race([Promise.resolve().then(() => handler(prompt, c.signal)), gone]).finally(() => {
+          for (const x of sources) x.removeEventListener('abort', stop);
+          stop();
+        });
+      };
+    }
+    const hook = this.confirmHook;
+    if (hook === undefined) return undefined;
+    return (prompt, signal) => hook({ app: { ...this.app }, person: { id: person.id, name: person.name }, prompt, signal });
+  }
+
+  /**
+   * The answers to `can` and `canSend` for a reader at a place, against a
+   * view (core section 8.4), kept in `cache` for one evaluation pass.
+   */
+  questions(view: View, node: AppNode, principal: Principal, env: Record<string, unknown>, unit: UnitState | undefined, cache: QuestionCache = new QuestionCache()): Questions {
+    const reader = unit === undefined ? this.reader(principal) : undefined;
+    return questionsFor({
+      node,
+      view,
+      env,
+      user: (n) => (unit === undefined ? reader!.user(n) : this.userOf(n, principal, unit)),
+      grants: (n) => (unit === undefined ? this.grantsRoot(n, principal) : this.grantsOf(n, principal, unit)),
+      capabilities: (n) => this.capabilities(n),
+      patterns: unit?.patterns,
+      cache,
+    });
+  }
+
+  /** Bumped whenever committed values change anywhere: answers kept for a pass are good while it stays. */
+  get generation(): number {
+    return this.gen;
   }
 
   /** The roles a principal holds in a node's definition (core section 6.4.3). The app principal holds none. */
@@ -576,6 +828,42 @@ export class Instance implements Runtime {
   attach(session: Session): void {
     session.allowed = () => !this.disposed && this.holdsAccess(session.principal, false);
     this.sessions.set(session.id, session);
+    this.watchExpiry();
+  }
+
+  private expiryTimer: unknown = undefined;
+  private expiryAt = Number.POSITIVE_INFINITY;
+
+  /**
+   * Ends sessions at the moment access runs out, not only when they are
+   * next used: one timer at the earliest expiry among the instance's access
+   * grants, set again whenever the store changes through the runtime and
+   * when a session opens.
+   */
+  private watchExpiry(): void {
+    if (this.disposed) return;
+    let next = Number.POSITIVE_INFINITY;
+    try {
+      for (const g of this.grants.list({ kind: 'access', app: this.app, valid: true })) {
+        if (g.expiresAt !== undefined) next = Math.min(next, msFromIso(g.expiresAt));
+      }
+    } catch {
+      next = Number.POSITIVE_INFINITY;
+    }
+    if (next === this.expiryAt && this.expiryTimer !== undefined) return;
+    if (this.expiryTimer !== undefined) this.clock.clearTimer(this.expiryTimer);
+    this.expiryTimer = undefined;
+    this.expiryAt = next;
+    if (next === Number.POSITIVE_INFINITY || this.sessions.size === 0) return;
+    const wait = next - msFromIso(this.clock.now());
+    this.expiryTimer = this.clock.setTimer(
+      () => {
+        this.expiryTimer = undefined;
+        this.expiryAt = Number.POSITIVE_INFINITY;
+        this.grantsChanged();
+      },
+      wait > 0 ? wait : 1,
+    );
   }
 
   /** Some session of a person (or of the principal standing in) is active. */
@@ -755,12 +1043,12 @@ export class Instance implements Runtime {
         const v = evalExpr(node, entry.derive, scope);
         const problem = typeProblem(node.model.linked, entry.type, v);
         if (problem !== undefined) {
-          this.diag(node, `derived state.${name} does not match its type (${problem}); it is null`, 'state.invalidValue', `/state/${name}/derive`);
+          this.diag(node, `derived state.${name} does not match its type (${problem}); it is null`, 'state.invalidValue', `/state/${name}/derive`, { place });
           return null;
         }
         return v;
       } catch (e) {
-        this.diag(node, `derived state.${name} failed: ${messageOf(e)}`, 'expression.error', `/state/${name}/derive`);
+        this.diag(node, `derived state.${name} failed: ${messageOf(e)}`, 'expression.error', `/state/${name}/derive`, { place });
         return null;
       }
     };
@@ -799,7 +1087,7 @@ export class Instance implements Runtime {
 
   /** Saves an internal record, retrying against a newer version a few times. Never throws. */
   async saveInternal(key: StorageKey, update: (current: unknown) => unknown): Promise<boolean> {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
       const rec = await this.load(key);
       try {
         const r = await this.storage.save(key, update(rec?.value), rec?.version ?? null);
@@ -1058,6 +1346,16 @@ export class Instance implements Runtime {
     const actor = this.appActor(place, this.standingIn(place));
     const c = new Cascade(this.view(place, actor, env), env, place, session, actor, origin);
     c.view.layers.push(c.layer);
+    const outer = this.workPlace;
+    this.workPlace = place;
+    try {
+      return await this.runCascade(c, body, actor, cause);
+    } finally {
+      this.workPlace = outer;
+    }
+  }
+
+  private async runCascade(c: Cascade, body: (c: Cascade) => Promise<UnitOutcome>, actor: Reader, cause?: () => string): Promise<UnitOutcome> {
     let out: UnitOutcome;
     try {
       out = await body(c);
@@ -1101,6 +1399,7 @@ export class Instance implements Runtime {
       unit: c.unit,
       taint: { on: false },
       handler: false,
+      confirmed: false,
     };
   }
 
@@ -1122,6 +1421,7 @@ export class Instance implements Runtime {
       unit: c.unit,
       taint: { on: false },
       handler,
+      confirmed: false,
     };
   }
 
@@ -1134,7 +1434,7 @@ export class Instance implements Runtime {
       const m = new Map<string, boolean>();
       for (const r of n.model.rules) {
         if (r.kind !== 'becomes' || r.becomes === undefined) continue;
-        m.set(r.name, evalGuard(n, r.becomes, this.baseScope(view, n, c.actor, env, c.unit), (msg) => this.diag(n, msg, 'expression.error', `/rules/${r.name}/when/becomes`)));
+        m.set(r.name, evalGuard(n, r.becomes, this.baseScope(view, n, c.actor, env, c.unit), (msg) => this.diag(n, msg, 'expression.error', `/rules/${r.name}/when/becomes`), this.questions(view, n, c.actor.principal, env, c.unit)));
       }
       out.set(n, m);
     }
@@ -1308,10 +1608,13 @@ export class Instance implements Runtime {
   private normalize(c: Cascade): void {
     for (const node of this.nodes) for (const child of node.children.values()) this.drive(c, c.view, node, child);
     for (const node of this.nodes) {
+      // Elements the transaction added (also ones removed and added again) start their state's bookkeeping anew.
+      const added = c.layer.added.get(node);
       for (const flow of node.model.flows.values()) {
-        if (flow.collection !== undefined) this.reconcileFlow(c.view, node, flow, String(c.env['now']));
+        if (flow.collection !== undefined) this.reconcileFlow(c.view, node, flow, String(c.env['now']), added?.get(flow.name));
       }
     }
+    c.layer.added.clear();
   }
 
   /** Writes a part's driven inputs from the parent's `with`, evaluated as the app acting at the place. */
@@ -1325,7 +1628,7 @@ export class Instance implements Runtime {
       scope ??= this.baseScope(view, parent, c.actor, c.env, c.unit);
       let v: unknown;
       try {
-        v = evalValue(parent, expr, scope);
+        v = evalValue(parent, expr, scope, { questions: this.questions(view, parent, c.actor.principal, c.env, c.unit) });
       } catch (e) {
         this.diag(parent, `the input ${input} of part ${child.name} could not be evaluated: ${messageOf(e)}`, 'expression.error', `/parts/${child.name}/with/${input}`);
         continue;
@@ -1341,18 +1644,25 @@ export class Instance implements Runtime {
         this.diag(parent, `the input ${input} of part ${child.name} cannot be written: ${messageOf(e)}`, 'state.invalidValue');
         continue;
       }
+      // A driven input never changes the state of a flow over a collection it holds.
+      const fields = flowFieldsWhole(child, entry, raw, next);
+      if ('problem' in fields) {
+        this.diag(parent, `the input ${input} of part ${child.name} is not written: ${fields.problem}`, 'flow.fieldWrite', `/parts/${child.name}/with/${input}`);
+        continue;
+      }
+      next = fields.value;
       const model = child.model.entries.get(entry);
       const problem = model === undefined ? 'no such entry' : typeProblem(child.model.linked, model.type, next, c.unit.patterns);
       if (problem !== undefined) {
         this.diag(parent, `the input ${input} of part ${child.name} does not match its type (${problem})`, 'state.invalidValue', `/parts/${child.name}/with/${input}`);
         continue;
       }
-      view.write(child, entry, next);
+      view.write(child, entry, next, undefined, 'added' in fields ? fields.added : undefined);
     }
   }
 
   /** Fills the state field of new elements and records when each element entered its state. */
-  reconcileFlow(view: View, node: AppNode, flow: FlowModel, now: string): void {
+  reconcileFlow(view: View, node: AppNode, flow: FlowModel, now: string, restart?: ReadonlySet<string>): void {
     const col = flow.collection!;
     const entryValue = view.state(node)[col.entry];
     const list = col.path.length === 0 ? entryValue : getAt(entryValue, col.path);
@@ -1368,7 +1678,7 @@ export class Instance implements Runtime {
       if (!hasOwn(el, col.field)) fill = true;
       const st = typeof raw === 'string' ? raw : flow.initial;
       const m = own(metas, k) as FlowMeta | undefined;
-      if (m === undefined || m.state !== st) view.setFlowMeta(node, flow.name, k, { state: st, enteredAt: now });
+      if (m === undefined || m.state !== st || (restart?.has(k) === true && m.enteredAt !== now)) view.setFlowMeta(node, flow.name, k, { state: st, enteredAt: now });
     }
     for (const k of Object.keys(metas)) if (!seen.has(k)) view.setFlowMeta(node, flow.name, k, null);
     if (!fill) return;
@@ -1407,7 +1717,7 @@ export class Instance implements Runtime {
     const roots: Frame['roots'] = t.hasEvent ? { event: t.event } : { event: null };
     if (typeof rule.rule.if === 'string') {
       const scope = this.baseScope(c.view, node, c.actor, c.env, c.unit, { event: roots.event ?? null });
-      const ok = evalGuard(node, rule.rule.if, scope, (m) => this.diag(node, m, 'expression.error', `/rules/${rule.name}/if`));
+      const ok = evalGuard(node, rule.rule.if, scope, (m) => this.diag(node, m, 'expression.error', `/rules/${rule.name}/if`), this.questions(c.view, node, c.actor.principal, c.env, c.unit));
       if (!ok) return;
     }
     // A rule whose guard holds at a depth past the bound would extend the cascade too far.
@@ -1424,6 +1734,8 @@ export class Instance implements Runtime {
     const txn = new Layer();
     const view = this.view(c.place, c.actor, c.env, [...c.view.layers, txn]);
     const frame = this.appFrame(c, node, view, fired, roots);
+    // The rule firing is the outermost invocation of its steps.
+    frame.env = deepFreeze({ ...c.env, invocation: fired === '' ? null : fired });
     frame.taint.on = t.tainted === true || (typeof rule.rule.if === 'string' && this.taints(node, rule.rule.if, true));
     try {
       await execSteps(frame, rule.rule.do);
@@ -1455,7 +1767,7 @@ export class Instance implements Runtime {
       for (const node of this.nodes) {
         for (const r of node.model.rules) {
           if (r.kind !== 'becomes' || !r.initial || r.becomes === undefined) continue;
-          const holds = evalGuard(node, r.becomes, this.baseScope(c.view, node, c.actor, c.env, c.unit), (m) => this.diag(node, m, 'expression.error', `/rules/${r.name}/when/becomes`));
+          const holds = evalGuard(node, r.becomes, this.baseScope(c.view, node, c.actor, c.env, c.unit), (m) => this.diag(node, m, 'expression.error', `/rules/${r.name}/when/becomes`), this.questions(c.view, node, c.actor.principal, c.env, c.unit));
           if (holds) c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause, trigger: 'becomes' });
         }
       }
@@ -1496,7 +1808,8 @@ export class Instance implements Runtime {
       const previous = w.slot!.bases.get(w.name) ?? null;
       const r = await this.persist(w.node, w.name, key, w.value, w.slot!);
       if (!r.ok) {
-        for (const s of saved.reverse()) {
+        // Saves already made are taken back, unless the instance stopped: what replaced it owns storage now.
+        for (const s of this.disposed ? [] : saved.reverse()) {
           try {
             const back = await this.storage.save(s.key, s.previous, s.w.slot!.versions.get(s.w.name) ?? null);
             if (back.ok) {
@@ -1539,6 +1852,8 @@ export class Instance implements Runtime {
     let expected = slot.versions.get(name) ?? null;
     let candidate = value;
     for (let attempt = 0; attempt < 8; attempt++) {
+      // An instance that stopped, or was replaced by an update, while this work was saving saves nothing more.
+      if (this.disposed) return { ok: false, error: { ...STOPPED_SAVING } };
       let r;
       try {
         r = await this.storage.save(key, candidate, expected);
@@ -1580,7 +1895,7 @@ export class Instance implements Runtime {
         // Saving what storage already holds would echo changes between hosts forever.
         if (deepEqual(stripClaim(slot.bases.get(entry)), record)) continue;
         const key = this.storageKey(node, entry, scope, c.place);
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
           try {
             const r = await this.storage.save(key, record, slot.versions.get(entry) ?? null);
             if (r.ok) {
@@ -1606,20 +1921,28 @@ export class Instance implements Runtime {
   private notify(c: Cascade, env: boolean): void {
     this.tellSessions(env);
     if (c.events.length === 0) return;
+    const at = String(c.env['now']);
     for (const s of [...this.sessions.values()]) {
       if (s.place.key !== c.place.key || !this.check(s)) continue;
       for (const ev of c.events) {
         const n = ev.node as AppNode;
+        if (s.principal.kind === 'agent') {
+          // An agent observes only the events the agent surface lists, on the root handle, by name and time:
+          // an app event of the root, or a part's exported event as `part.name`; never a payload.
+          const name = n === this.root ? ev.name : n.parent === this.root && n.model.exportedEvents.has(ev.name) ? `${n.name}.${ev.name}` : undefined;
+          if (name !== undefined && this.agentReach(s.principal, 'event', name) !== undefined) this.deliver(s, this.root, name, null, at);
+          continue;
+        }
         this.deliver(s, n, ev.name, ev.payload);
         if (n.parent !== undefined && n.model.exportedEvents.has(ev.name)) this.deliver(s, n.parent, `${n.name}.${ev.name}`, ev.payload);
       }
     }
   }
 
-  private deliver(session: Session, node: AppNode, name: string, payload: unknown): void {
+  private deliver(session: Session, node: AppNode, name: string, payload: unknown, at?: string): void {
     for (const l of [...(session.eventListeners.get(node) ?? [])]) {
       try {
-        l({ name, payload });
+        l(at === undefined ? { name, payload } : { name, payload, at });
       } catch {
         // A listener that throws does not affect the app.
       }
@@ -1635,6 +1958,7 @@ export class Instance implements Runtime {
     this.releasePeople();
     this.timers.resync();
     this.tellSessions();
+    this.watchExpiry();
   }
 
   /**
@@ -1648,7 +1972,7 @@ export class Instance implements Runtime {
       if (!this.check(s)) continue;
       for (const [node, listeners] of s.changeListeners) {
         if (listeners.size === 0) continue;
-        const keys = this.changesFor(s, node, env);
+        const keys = s.principal.kind === 'agent' ? this.agentChanges(s, node, env) : this.changesFor(s, node, env);
         if (keys.length === 0) continue;
         for (const l of [...listeners]) {
           try {
@@ -1659,6 +1983,29 @@ export class Instance implements Runtime {
         }
       }
     }
+  }
+
+  /**
+   * What an agent's session is told changed: only resources the agent may
+   * read through the agent surface (a part's as `state.part.name`), with
+   * their sources, and its environment; nothing of flows or of parts it
+   * cannot read. Only on the root handle.
+   */
+  private agentChanges(session: Session, node: AppNode, env: boolean): string[] {
+    if (node !== this.root) return [];
+    const out: string[] = [];
+    for (const k of this.changesFor(session, node, env)) {
+      if (k.startsWith('env.')) out.push(k);
+      else if ((k.startsWith('state.') || k.startsWith('sources.')) && this.agentReach(session.principal, 'resource', k.slice(k.indexOf('.') + 1)) !== undefined) out.push(k);
+    }
+    for (const [partName, child] of node.children) {
+      for (const k of this.changesFor(session, child, false)) {
+        if (!k.startsWith('state.')) continue;
+        const name = `${partName}.${k.slice(6)}`;
+        if (this.agentReach(session.principal, 'resource', name) !== undefined) out.push(`state.${name}`);
+      }
+    }
+    return out;
   }
 
   /** What a session sees differently of a node since it was last told, and remembers the new state. */
@@ -1734,7 +2081,7 @@ export class Instance implements Runtime {
           await this.refreshOnce(node, name, st);
         } while (st.again && !this.disposed);
       } catch (e) {
-        this.diag(node, `refreshing state.${name} failed unexpectedly: ${messageOf(e)}`);
+        this.diag(node, `refreshing state.${name} failed unexpectedly: ${messageOf(e)}`, 'action.failed', undefined, { place, provider: true });
       } finally {
         this.refreshing.delete(key);
       }
@@ -1769,7 +2116,7 @@ export class Instance implements Runtime {
         if (src.when !== undefined) notImplemented('source.when');
         if (src.pages !== undefined && src.pages !== 1) notImplemented('source.pages');
         // `source.with` is evaluated as the app acting on behalf of the person whose value is read.
-        input = src.with === undefined ? {} : evalValue(node, src.with, this.baseScope(view, node, c.actor, c.env, c.unit));
+        input = src.with === undefined ? {} : evalValue(node, src.with, this.baseScope(view, node, c.actor, c.env, c.unit), { questions: this.questions(view, node, c.actor.principal, c.env, c.unit) });
         if (st.ifChanged && this.lastInput.has(lastKey) && deepEqual(this.lastInput.get(lastKey), input)) {
           skip = true;
           return { ok: true };
@@ -1834,7 +2181,7 @@ export class Instance implements Runtime {
     const key = this.storageKey(node, entry, 'user', place);
     const slot = this.slotAt(node, 'user', place)!;
     let expected = slot.versions.get(entry) ?? null;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
       try {
         const r = await this.storage.save(key, { value, updatedAt }, expected);
         if (r.ok) {
@@ -1889,10 +2236,12 @@ export class Instance implements Runtime {
           active: unattended,
           fire: () => {
             if (!unattended()) return;
-            void this.serial(this.ownerPlace, async (c) => {
-              c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: '', trigger: `every:${r.every}` });
-              return { ok: true };
-            });
+            this.queueOnce(`instance:rule:${JSON.stringify([node.path, r.name])}`, () =>
+              this.serial(this.ownerPlace, async (c) => {
+                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: '', trigger: `every:${r.every}` });
+                return { ok: true };
+              }),
+            );
           },
         });
       }
@@ -1921,7 +2270,7 @@ export class Instance implements Runtime {
       }
     }
     if (this.readsEnv()) {
-      this.timers.add({ id: 'instance:env', every: 'PT1M', gated: true, active: unattended, fire: () => void this.queue.run(() => this.envTick(null)) });
+      this.timers.add({ id: 'instance:env', every: 'PT1M', gated: true, active: unattended, fire: () => this.queueOnce('instance:env', () => this.queue.run(() => this.envTick(null))) });
     }
     this.syncFlowTimers();
   }
@@ -1938,16 +2287,38 @@ export class Instance implements Runtime {
           gated: true,
           active: () => session.isActive(),
           fire: () => {
-            void this.serial(session.place, async (c) => {
-              c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: '', trigger: `every:${r.every}` });
-              return { ok: true };
-            });
+            this.queueOnce(JSON.stringify(['session', session.id, 'rule', node.path, r.name]), () =>
+              this.serial(session.place, async (c) => {
+                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: '', trigger: `every:${r.every}` });
+                return { ok: true };
+              }),
+            );
           },
         });
       }
     }
     // While any surface of the session is open (an agent's included), its environment moves on each minute.
-    this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected(), fire: () => void this.queue.run(() => this.envTick(session)) });
+    this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected(), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), () => this.queue.run(() => this.envTick(session))) });
+  }
+
+  /** Timer units waiting in the queue, by timer. */
+  private readonly queuedTimers = new Map<string, number>();
+
+  /**
+   * Queues a timer's unit unless as many of the same timer as a timer may
+   * hold are still waiting (`TIMER_BACKLOG`): a schedule that keeps falling
+   * due while the queue is held adds no more, so each timer adds a bounded
+   * number of units to the queue.
+   */
+  private queueOnce(id: string, run: () => Promise<unknown>): void {
+    const n = this.queuedTimers.get(id) ?? 0;
+    if (n >= TIMER_BACKLOG || this.disposed) return;
+    this.queuedTimers.set(id, n + 1);
+    void run().finally(() => {
+      const left = (this.queuedTimers.get(id) ?? 1) - 1;
+      if (left <= 0) this.queuedTimers.delete(id);
+      else this.queuedTimers.set(id, left);
+    });
   }
 
   /** Whether anything reads `env` outside a unit's own evaluation: a derived entry, a `becomes` or a source's `with`. */
@@ -1972,20 +2343,40 @@ export class Instance implements Runtime {
     });
   }
 
-  /** A session's environment changed. */
+  /**
+   * A session's environment changed. Changes coalesce: a session has at
+   * most one environment unit waiting, and a later change is merged into
+   * it. That unit counts against the bounds on work waiting; a change made
+   * when they are reached is refused.
+   */
   setSessionEnvironment(session: Session, patch: Record<string, unknown>): void {
     if (this.disposed || session.disposed) return;
-    void this.queue.run(() => {
-      for (const f of ['online', 'timezone', 'locale', 'currency'] as const) {
-        if (!hasOwn(patch, f)) continue;
-        const v = patch[f];
-        if (f === 'online' && typeof v !== 'boolean') continue;
-        if ((f === 'timezone' || f === 'locale') && typeof v !== 'string') continue;
-        if (f === 'currency' && v !== null && typeof v !== 'string') continue;
-        (session.envConfig as Record<string, unknown>)[f] = v;
-        session.ownEnv.add(f);
+    const merged: Record<string, unknown> = session.envPatch ?? {};
+    for (const f of ['online', 'timezone', 'locale', 'currency'] as const) {
+      if (!hasOwn(patch, f)) continue;
+      const v = patch[f];
+      if (f === 'online' && typeof v !== 'boolean') continue;
+      if ((f === 'timezone' || f === 'locale') && typeof v !== 'string') continue;
+      if (f === 'currency' && v !== null && typeof v !== 'string') continue;
+      merged[f] = v;
+    }
+    if (session.envPatch !== undefined) return;
+    const release = this.admitWork(session);
+    if (release === undefined) return;
+    session.envPatch = merged;
+    void this.queue.run(async () => {
+      try {
+        const p = session.envPatch ?? {};
+        session.envPatch = undefined;
+        if (session.disposed) return { ok: true };
+        for (const f of Object.keys(p)) {
+          (session.envConfig as Record<string, unknown>)[f] = p[f];
+          session.ownEnv.add(f as keyof EnvConfig);
+        }
+        return await this.envTick(session);
+      } finally {
+        release();
       }
-      return this.envTick(session);
     });
   }
 
@@ -2167,11 +2558,13 @@ export class Instance implements Runtime {
   private async afterTimer(c: Cascade, node: AppNode, flow: FlowModel, scope: Scope, key: unknown, state: string, enteredAt: string, duration: string, cause: string): Promise<UnitOutcome> {
     if (scope !== 'session' && !(await this.claimTimer(node, flow, scope, c.place, key, state, enteredAt, duration))) return { ok: true };
     // The timer firing is recorded; the transition it takes names, as its cause, the transition that entered the state.
-    this.auditor.record({ kind: 'timer', principal: c.actor.principal, cause, data: { flow: flow.name, part: node.path, after: duration } });
+    const fired = this.auditor.record({ kind: 'timer', principal: c.actor.principal, cause, data: { flow: flow.name, part: node.path, after: duration } });
     const timer = cause;
     const txn = new Layer();
     const view = this.view(c.place, c.actor, c.env, [c.layer, txn]);
     const frame = this.appFrame(c, node, view, timer, { event: null });
+    // The timer is the outermost invocation of the transition it takes.
+    frame.env = deepFreeze({ ...c.env, invocation: fired === '' ? null : fired });
     try {
       const took = await afterElapsed(frame, flow, key, state, enteredAt, duration);
       if (took) this.commit(c, txn, 0, timer);
@@ -2179,7 +2572,8 @@ export class Instance implements Runtime {
     } catch (e) {
       const error = toAppError(e);
       this.diag(node, `the ${duration} timer of flow ${flow.name} failed: ${error.code}: ${error.message}`, error.code, `/flows/${flow.name}`);
-      this.auditor.record({ kind: 'flow', principal: c.actor.principal, cause: timer, data: { flow: flow.name, part: node.path, from: state, key: frame.taint.on ? '[redacted]' : (key ?? null), after: duration }, error: recordable(error, frame.taint) });
+      // A transition that failed in its steps has recorded its failure already.
+      if (!transitionFailed(e)) this.auditor.record({ kind: 'flow', principal: c.actor.principal, cause: timer, data: { flow: flow.name, part: node.path, from: state, key: frame.taint.on ? '[redacted]' : (key ?? null), after: duration }, error: recordable(error, frame.taint) });
       return { ok: false, error };
     }
   }
@@ -2198,6 +2592,15 @@ export class Instance implements Runtime {
         slot.versions.set(name, rec.version);
         slot.bases.set(name, stripClaim(rec.value));
         if (flow === undefined || !isObject(rec.value)) return;
+        // A collection value refused because this bookkeeping had not arrived yet is looked at again.
+        const c = flow.collection;
+        if (c !== undefined) {
+          const retry = this.rejectedRemote.get(JSON.stringify([slotName, c.entry]));
+          if (retry !== undefined) {
+            this.rejectedRemote.delete(JSON.stringify([slotName, c.entry]));
+            queueMicrotask(() => void this.applyRemote(retry.node, retry.slotName, retry.name, retry.key));
+          }
+        }
         const st = own(rec.value, 'state');
         if (flow.collection === undefined && typeof st === 'string' && hasOwn(flow.states, st)) slot.flows.set(flow.name, st);
         const meta = own(rec.value, 'meta');
@@ -2213,18 +2616,51 @@ export class Instance implements Runtime {
         const entry = node.model.entries.get(name);
         if (entry === undefined) return;
         const problem = typeProblem(node.model.linked, entry.type, rec.value);
-        slot.versions.set(name, rec.version);
         if (problem !== undefined) {
+          slot.versions.set(name, rec.version);
           this.diag(node, `a stored value of state.${name} does not match its type and was ignored (${problem})`, 'state.invalidValue');
           return;
         }
+        // The state field of a collection flow changes only by the flow: another host's value is taken
+        // only where the flow's bookkeeping it saved records the new state.
+        const fields = await this.remoteFlowFields(node, slot, name, rec.value);
+        const pendingKey = JSON.stringify([slotName, name]);
+        if ('problem' in fields) {
+          this.rejectedRemote.set(pendingKey, { node, slotName, name, key });
+          this.diag(node, `a stored value of state.${name} saved elsewhere was ignored: ${fields.problem}`, 'flow.fieldWrite');
+          return;
+        }
+        this.rejectedRemote.delete(pendingKey);
+        slot.versions.set(name, rec.version);
         slot.bases.set(name, rec.value);
-        slot.values.set(name, deepFreeze(rec.value));
+        slot.values.set(name, deepFreeze(fields.value));
       }
       this.gen++;
       this.tellSessions();
       this.syncFlowTimers();
     });
+  }
+
+  /** Collection values another host saved and this one refused, until that host's flow bookkeeping arrives (bounded). */
+  private readonly rejectedRemote = new Map<string, { node: AppNode; slotName: string; name: string; key: StorageKey }>();
+
+  /**
+   * Checks a value another host saved against the flows over the entry: a
+   * changed or added element's state is taken only where the `$flow`
+   * bookkeeping saved in storage records that state for the element.
+   */
+  private async remoteFlowFields(node: AppNode, slot: Slot, name: string, value: unknown): Promise<{ value: unknown } | { problem: string }> {
+    const flows = [...node.model.flows.values()].filter((f) => f.collection?.entry === name);
+    if (flows.length === 0) return { value };
+    const metas = new Map<string, unknown>();
+    for (const f of flows) {
+      const scope = this.flowScope(node, f);
+      if (scope === 'session') continue;
+      const rec = await this.load(this.storageKey(node, `$flow.${f.name}`, scope, slot.place));
+      metas.set(f.name, own(rec?.value, 'meta'));
+    }
+    if (this.rejectedRemote.size > 256) this.rejectedRemote.clear();
+    return flowFieldsWhole(node, name, slot.values.has(name) ? slot.values.get(name) : this.initialOf(node, name), value, (flow, key, state) => own(own(metas.get(flow), key), 'state') === state);
   }
 
   // Capability events
@@ -2242,7 +2678,7 @@ export class Instance implements Runtime {
           });
           if (typeof off === 'function') this.unsubscribe.push(off);
         } catch (e) {
-          this.diag(node, `${ref} cannot be subscribed to: ${messageOf(e)}`, 'capability.failed');
+          this.diag(node, `${ref} cannot be subscribed to: ${messageOf(e)}`, 'capability.failed', undefined, { place: null, provider: true });
         }
       }
     }
@@ -2480,7 +2916,7 @@ export class Instance implements Runtime {
   /** Ends a session: its timers, its values and its listeners. The instance stops with its last session. */
   async endSession(session: Session): Promise<void> {
     if (session.disposed) return;
-    this.closeSession(session);
+    this.closeSession(session, 'disposed');
     if (this.sessions.size === 0) await this.dispose();
   }
 
@@ -2489,7 +2925,7 @@ export class Instance implements Runtime {
    * listeners hear nothing more, and its `session` values (and its device's,
    * when it was the person's last session there) are dropped.
    */
-  private closeSession(session: Session): void {
+  private closeSession(session: Session, reason: SessionEndReason): void {
     if (session.disposed) return;
     session.disposed = true;
     try {
@@ -2514,8 +2950,10 @@ export class Instance implements Runtime {
     if (!sameDevice) this.dropSlot(deviceSlot(session.place.key, session.device), { person: session.place.key, device: session.device });
     session.changeListeners.clear();
     session.eventListeners.clear();
+    session.confirmers.clear();
     session.seen.clear();
     session.listeners = 0;
+    session.markEnded(reason);
   }
 
   /**
@@ -2527,7 +2965,7 @@ export class Instance implements Runtime {
     if (session.disposed) return false;
     if (session.allowed()) return true;
     session.lostAccess = true;
-    this.closeSession(session);
+    this.closeSession(session, this.endingAs ?? 'access');
     this.timers.resync();
     if (this.sessions.size === 0) void this.dispose();
     return false;
@@ -2583,9 +3021,27 @@ export class Instance implements Runtime {
     for (const s of [...this.sessions.values()]) this.check(s);
   }
 
-  async dispose(): Promise<void> {
+  /** While set, why a session that loses access ends (`dismissed` while `Host.dismiss` takes access away). */
+  private endingAs: SessionEndReason | undefined = undefined;
+
+  /** Runs a change of the grant store made by dismissing someone: the sessions it ends, end as dismissed. */
+  dismissing(change: () => void): void {
+    const before = this.endingAs;
+    this.endingAs = 'dismissed';
+    try {
+      change();
+      this.checkSessions();
+    } finally {
+      this.endingAs = before;
+    }
+  }
+
+  /** Stops the instance: every session still on it ends, for `reason` (`updated` when an update replaces it). */
+  async dispose(reason: SessionEndReason = 'stopped'): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.expiryTimer !== undefined) this.clock.clearTimer(this.expiryTimer);
+    this.expiryTimer = undefined;
     try {
       this.stopped.abort(new RuntimeError('action.failed', 'the app stopped'));
     } catch {
@@ -2602,6 +3058,8 @@ export class Instance implements Runtime {
       s.disposed = true;
       s.changeListeners.clear();
       s.eventListeners.clear();
+      s.confirmers.clear();
+      s.markEnded(reason);
     }
     this.sessions.clear();
     try {
@@ -2611,6 +3069,8 @@ export class Instance implements Runtime {
     }
     this.timers.dispose();
     this.gate.abortAll('the app was disposed');
+    // Records of effects that happen once whose save failed are saved again.
+    void this.effects.flush();
     for (const off of this.unsubscribe.splice(0)) {
       try {
         off();

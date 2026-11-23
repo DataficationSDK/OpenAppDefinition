@@ -22,6 +22,13 @@ export interface CallContext {
   person: PersonRef | null;
   /** Aborted when the call times out or the instance is disposed; the runtime has stopped waiting by then. */
   signal: AbortSignal;
+  /**
+   * The `once` key of the call step (core section 8.3), present only when
+   * the step gives one. A provider that can recognize a repeated effect
+   * performs it once per key and answers a repeat as it answered the first
+   * call (contracts section 4).
+   */
+  once?: string;
 }
 
 /**
@@ -216,6 +223,14 @@ export interface HostConfig {
   /** Most steps one outermost unit may execute. Default 100000. */
   maxSteps?: number;
   /**
+   * Most values one outermost unit's writes may convert, check, compare and
+   * copy: the nodes of each value written, the nodes on each write's path,
+   * the elements of a collection flow compared, and a whole entry when it
+   * must be checked whole. Beyond it the work fails with `action.failed`, as
+   * beyond `maxSteps`. Default 10000000.
+   */
+  maxWriteWork?: number;
+  /**
    * Longest wait for an answer to a confirmation asked while other work runs
    * (an action marked `confirm` reached through a `run` step), and for one
    * asked before an invocation starts, in ms. A missing answer counts as a
@@ -238,10 +253,12 @@ export interface HostConfig {
    */
   askTimeoutMs?: number;
   /**
-   * Ids of catalogs whose `consent: "use"` marks this host does not trust:
-   * their scopes are treated as asked.
+   * Ids of catalogs, beside the core catalog, whose `consent: "use"` marks
+   * this host trusts (core section 6, "Given by use"). A scope marked by any
+   * other catalog is asked like any other scope. Default none: only the core
+   * catalog's marks count.
    */
-  untrustedConsent?: string[];
+  trustedConsent?: string[];
   /**
    * Supplies a required capability `config` field a definition leaves out
    * (core section 5), as host policy or from the owner. Returns the value,
@@ -261,10 +278,41 @@ export interface HostConfig {
    * before its input is read. Default 64.
    */
   maxQueuedPerSession?: number;
-  /** As `maxQueuedPerSession`, for the whole instance. Default 1024. */
+  /**
+   * As `maxQueuedPerSession`, for one person's sessions and those of the
+   * agents acting for them or given access by them, together. Default 256.
+   */
+  maxQueuedPerPerson?: number;
+  /**
+   * As `maxQueuedPerSession`, for the whole instance. The owner's work is
+   * held only to the per-session and per-person bounds, so members never
+   * shut the owner out. Default 1024.
+   */
   maxQueued?: number;
   /** Most people (and principals standing in for one) whose values one instance keeps. Default 1000. */
   maxPeople?: number;
+  /**
+   * Most records of effects that happen once (core section 8.3) one
+   * instance keeps for one share: the person on whose behalf the calls were
+   * made (a principal acting for no person counts as the queue counts it).
+   * Each record is kept at least 30 days; a call is made only while its
+   * share holds fewer records than this and fewer bytes than
+   * `maxEffectBytesPerPerson`, the share's own records older than 30 days
+   * making room; otherwise it fails with `capability.failed` before the
+   * provider is called, and only that share's calls fail. Default 1000.
+   */
+  maxEffectRecordsPerPerson?: number;
+  /** Most bytes (UTF-8 JSON) of records of effects that happen once one share holds; see `maxEffectRecordsPerPerson`. Default 1048576. */
+  maxEffectBytesPerPerson?: number;
+  /**
+   * Asks a person to confirm an invocation when no surface of theirs can
+   * (core section 8, "Confirmation"): an agent's invocation whose person has
+   * no session with a handler registered by `App.onConfirm`, or a person's
+   * own invocation that gave no `confirm` callback. Resolves `true` only for
+   * a clear yes. Without it, and with no session to ask, the invocation is
+   * declined.
+   */
+  confirm?: (request: ConfirmRequest) => Promise<boolean>;
   /**
    * Whether a value of a `remote` prop that is not an http or https URL is a
    * reference this host issued (a file reference's `uri`, a bundled asset
@@ -360,32 +408,109 @@ export type LoadResult =
   | { ok: true; app: App; report: ResolutionReport; changed?: DefinitionChange }
   | { ok: false; report: ResolutionReport; diagnostics: Diagnostic[]; error: AppError };
 
-export type ActionResult = { ok: true; output?: unknown; record: string } | { ok: false; error: AppError; record: string };
+/** One `navigate` step a visual handler ran: a view's name with its input, or `back`. */
+export interface Navigation {
+  target: string;
+  input: unknown;
+}
+
+export type ActionResult =
+  | {
+      ok: true;
+      output?: unknown;
+      record: string;
+      /** For an invocation: the input after validation and defaults, as a voice `reply` reads it. */
+      input?: unknown;
+      /** For a visual handler or a binding written to view state: every view state entry of the view after it. */
+      viewState?: Record<string, unknown>;
+      /** For a visual handler: its `navigate` steps, in the order they ran. */
+      navigations?: Navigation[];
+      /**
+       * For a handler of an embedded part view whose `navigate` steps were
+       * ignored (an embedded view does not navigate): those steps, in the
+       * order they ran. Present only when there was one.
+       */
+      ignoredNavigations?: Navigation[];
+    }
+  | { ok: false; error: AppError; record: string };
+
+/** The message of an action whose `confirm` is `{ "message" }`. */
+export interface ConfirmMessage {
+  text: string;
+  /**
+   * `app`: the app's own words, which the host shows marked as such. `host`:
+   * the host's words, which replace a message that could not be evaluated.
+   */
+  by: 'app' | 'host';
+}
 
 /**
- * What a `confirm` callback is shown. `input` is the action's input as an
- * audit record would hold it: fields that flow into sensitive state, or the
- * whole input when the work asking has read sensitive values, are
- * `[redacted]`. `principal` is who is invoking.
+ * What a person is shown when asked to confirm an invocation (core section
+ * 8, "Confirmation"): the action, its input after defaults, who is asking
+ * and, for `confirm: { "message" }`, the message evaluated just before
+ * asking. Frozen.
  */
 export interface ConfirmPrompt {
   action: string;
+  /** Part path of the definition whose action it is; `[]` for the root. */
+  part: string[];
   description: string;
   input: unknown;
+  /** Who is asking: the principal invoking (a person, or an agent acting for the person asked). */
   principal: Principal;
+  message?: ConfirmMessage;
 }
 
-/** How an invocation reached the app. The principal is always the session's. */
+/** A confirmation put to a person through `HostConfig.confirm`. */
+export interface ConfirmRequest {
+  app: AppRef;
+  /** The person asked: the person of the principal invoking. Never anyone else. */
+  person: PersonRef;
+  prompt: ConfirmPrompt;
+  /** Aborted when the answer is no longer wanted: the time limit passed, or the work ended. */
+  signal: AbortSignal;
+}
+
+/**
+ * How an invocation reached the app. The principal is always the session's.
+ * `confirm` asks the session's person at the control they used; it is
+ * ignored on an agent's session, since an agent never confirms for itself:
+ * its person is asked instead (`App.onConfirm`, `HostConfig.confirm`).
+ */
 export interface InvokeContext {
   surface: Surface | null;
-  confirm?: (prompt: ConfirmPrompt) => Promise<boolean>;
+  /**
+   * Asks the session's person. `signal` fires when the runtime stops
+   * waiting for the answer (the time allowed ran out, the work ended, the
+   * session ended or the app stopped); an answer after it is not used.
+   */
+  confirm?: (prompt: ConfirmPrompt, signal: AbortSignal) => Promise<boolean>;
+}
+
+/**
+ * Why a session ended: `disposed` (`App.dispose`), `access` (its principal's
+ * access was taken away or ran out), `dismissed` (`Host.dismiss` took away
+ * its person's access, or the access its agent was given from it),
+ * `updated` (the instance was replaced by an update) or `stopped` (the
+ * instance stopped).
+ */
+export type SessionEndReason = 'disposed' | 'access' | 'dismissed' | 'updated' | 'stopped';
+
+/** What a listener registered with `App.onEnd` is told, once. */
+export interface SessionEnd {
+  reason: SessionEndReason;
 }
 
 /** Data for a read made for the session's principal. */
 export interface EvalScope {
   locals?: Record<string, unknown>;
+  /** The view's input values and view state, read as `view.<name>`. */
   view?: Record<string, unknown>;
   event?: unknown;
+  /** `input`, for a voice intent's `reply`: the input of the action it ran, as `ActionResult.input` gives it, or `{}`. */
+  input?: unknown;
+  /** `output`, for a voice intent's `reply`: the action's output, or `null`. */
+  output?: unknown;
   /** The surface evaluating, seen as `env.surface`. Default `null`. */
   surface?: Surface | null;
 }
@@ -393,14 +518,28 @@ export interface EvalScope {
 /** The result of `App.tryEvaluate`. */
 export type EvalResult = { ok: true; value: unknown } | { ok: false; error: AppError };
 
-/** Data a renderer supplies when it runs a handler: never steps. */
-export interface DispatchContext extends InvokeContext {
-  /** Names in scope at the node: `item` and `index` of an `each`, the local named by `as`, and slot variables. */
+/**
+ * Data a presenter supplies when it writes through a binding: never paths.
+ * Selectors in the binding's path see these names.
+ */
+export interface WriteContext extends InvokeContext {
+  /** Names in scope at the node: `item` and `index` of an `each`, the locals named by `as` and `indexAs`, and slot variables. */
   locals?: Record<string, unknown>;
+  /** The view's input values, read as `view.<name>`. */
   view?: Record<string, unknown>;
+  /** The view's state as the presenter holds it now (`initialViewState`, then the results of handlers and bindings). */
+  viewState?: Record<string, unknown>;
+}
+
+/** Data a presenter supplies when it runs a handler: never steps. */
+export interface DispatchContext extends WriteContext {
   event?: unknown;
+  /** Told each `navigate` step, in order, once the handler succeeded; `target` is a view's name or `back`. */
   navigate?: (target: string, input: unknown) => void;
 }
+
+/** The view state a view opens with (`App.initialViewState`). */
+export type ViewStateResult = { ok: true; state: Record<string, unknown> } | { ok: false; error: AppError };
 
 export interface Snapshot {
   state: Record<string, unknown>;
@@ -480,7 +619,7 @@ export interface DelegationSpec {
 
 /** Access host policy gives a member of an instance (`Host.admit`). */
 export interface AdmitSpec {
-  /** Default every action that is not `internal`. */
+  /** Default every action that is not `internal`, and the actions the instance's parts export as `part.action`. */
   actions?: string[] | '*';
   /** Default every state entry. */
   resources?: string[] | '*';
@@ -510,8 +649,20 @@ export interface App {
   dispose(): Promise<void>;
   snapshot(): Snapshot;
   subscribe(listener: (change: { changed: string[] }) => void): () => void;
-  onEvent(listener: (event: { name: string; payload: unknown }) => void): () => void;
+  /**
+   * App events raised by work done for this session's person. On an agent's
+   * session, only the events the agent surface lists (a part's as
+   * `part.name`), told on the root handle by name and time (`at`) with a
+   * null payload.
+   */
+  onEvent(listener: (event: { name: string; payload: unknown; at?: string }) => void): () => void;
+  /**
+   * Invokes an action as the session's principal. On an agent's session,
+   * only on the root handle, and a part's exported action as `part.name`
+   * when the agent surface lists it.
+   */
   invoke(action: string, input: unknown, ctx?: InvokeContext): Promise<ActionResult>;
+  /** Reads a state entry. On an agent's session, as `invoke`: a part's exported entry as `part.name`. */
   read(resource: string): { ok: true; value: unknown } | { ok: false; error: AppError };
   /** Evaluates a dynamic value against committed state, for the session's principal. A failure yields `null` and a diagnostic. */
   evaluate(value: unknown, scope?: EvalScope): unknown;
@@ -521,15 +672,51 @@ export interface App {
   /**
    * Runs a visual handler of this app's definition, named by the JSON Pointer
    * of the value under a node's `on/<event>`. Only a person's session on the
-   * visual surface may. The result carries no output.
+   * visual surface may. The result carries no output; a handler that
+   * succeeded carries the view state after it and its navigation.
    */
   dispatch(pointer: string, ctx: DispatchContext): Promise<ActionResult>;
   /**
    * Writes through a binding of this app's definition, named by the JSON
    * Pointer of an entry of a node's `bind` map. Only a person's session on
-   * the visual surface may.
+   * the visual surface may. A binding to view state is not queued and
+   * returns the view state after the write.
    */
-  write(pointer: string, value: unknown, ctx: InvokeContext): Promise<ActionResult>;
+  write(pointer: string, value: unknown, ctx: WriteContext): Promise<ActionResult>;
+  /**
+   * Reads the value a binding shows, through its path's selectors. A
+   * selector that matches no element, or fails, gives `state.noElement` or
+   * `expression.error`: the control is shown empty and disabled.
+   */
+  readBinding(pointer: string, ctx?: WriteContext): EvalResult;
+  /**
+   * The view state a view opens with: each entry's `initial` evaluated with
+   * the view's `input`, `state`, `user` and `env` (a failing or
+   * non-conforming one gives `null`). The presenter holds it while the view
+   * is on its navigation stack; the runtime never stores it.
+   */
+  initialViewState(view: string, input?: Record<string, unknown>): ViewStateResult;
+  /**
+   * Registers how this session's person is asked to confirm an invocation
+   * made for them elsewhere: by an agent acting for them, or by them on a
+   * surface that gave no `confirm` callback. Only a person's session may;
+   * counts as a listener. `signal` fires when the runtime stops waiting for
+   * the answer (the time allowed ran out, the work ended, the session that
+   * asked or this one ended, the app stopped); an answer after it is not
+   * used. Returns the function that removes it.
+   */
+  onConfirm(handler: (prompt: ConfirmPrompt, signal: AbortSignal) => Promise<boolean>): () => void;
+  /**
+   * Whether this handle's session has ended, for any reason. Reading it
+   * notices access that ended, as every use of the handle does.
+   */
+  readonly ended: boolean;
+  /**
+   * Registers a listener told once, with the reason, when this handle's
+   * session ends; on a session that ended already it is told at once. Counts
+   * as a listener. Returns the function that removes it.
+   */
+  onEnd(listener: (end: SessionEnd) => void): () => void;
   /** Core section 6.3: whether the renderer may load a `remote` prop's value; `record` is the audit record of the decision. */
   egress(url: string): { allowed: boolean; code?: string; record: string };
   /** Changes this session's environment; what reads it is brought up to date at once. */
@@ -557,6 +744,11 @@ export interface App {
   /** The session's person takes back what they gave an agent. */
   undelegate(agent: Principal): AnswerResult;
   settled(): Promise<void>;
-  /** Problems contained while running: expression errors, refused provider data, storage failures. */
+  /**
+   * Problems contained while running (expression errors, refused provider
+   * data, storage failures): those that arose for this session's person and
+   * those of the definition and of storage that carry no provider's text.
+   * None on an agent's session or a session that ended.
+   */
   diagnostics(): RuntimeDiagnostic[];
 }
