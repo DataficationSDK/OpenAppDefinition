@@ -28,7 +28,7 @@ test('the root has a shadow root, base styles, tokens, an app region and a dialo
   assert.ok(root.element.contains(root.app) && root.element.contains(root.layer));
   assert.equal(root.app.nextElementSibling, root.layer);
   assert.equal((root.shadow as unknown as { adoptedStyleSheets: unknown[] }).adoptedStyleSheets.length, 1);
-  assert.equal(root.element.style.getPropertyValue('--oad-color-accent'), '#2a5bd7');
+  assert.equal(root.element.style.getPropertyValue('--oad-color-accent'), '#0f6e6e');
   assert.equal(root.mode, 'light');
   // Styles of the embedding page do not reach inside.
   assert.equal(d.document.querySelector('.oad-root'), null);
@@ -47,7 +47,7 @@ test('modes switch tokens; a design system with hostile tokens is reported and s
   const root = createHostRoot(d.container, { mode: 'dark' });
   assert.equal(root.mode, 'dark');
   assert.equal(root.element.getAttribute('data-mode'), 'dark');
-  assert.equal(root.element.style.getPropertyValue('--oad-color-surface'), '#17191c');
+  assert.equal(root.element.style.getPropertyValue('--oad-color-surface'), '#1b1e24');
   root.setMode('light');
   assert.equal(root.element.style.getPropertyValue('--oad-color-surface'), '#ffffff');
   const problems = root.setDesign({ tokens: { color: { surface: '#fff; } * { color: red', text: '#111111' } } });

@@ -28,7 +28,8 @@ import { coreRenderers } from '../controls/index.ts';
 import { iconElement } from '../controls/icons.ts';
 import { createFormats } from './format.ts';
 import { MAX_DEPTH, isNode, isPlain } from './tree.ts';
-import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pacer, RenderContext, RequestOptions } from './types.ts';
+import { installFonts } from './fonts.ts';
+import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pacer, RenderContext, RequestOptions, SimplifiedPart } from './types.ts';
 
 const TOKEN_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
@@ -162,16 +163,18 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const formats = createFormats({ locale: options.locale, timeZone: options.timeZone, currency: options.currency });
   const delay = typeof options.inputDelayMs === 'number' && Number.isFinite(options.inputDelayMs) && options.inputDelayMs >= 0 ? Math.min(options.inputDelayMs, 5000) : 300;
 
+  // The typefaces of the design, from the host's own origin when it says where the package's assets are served.
+  if (options.assets !== undefined) installFonts(doc, options.assets);
+
   // The surface: a bar with the way back and the title, messages, the view, and the overlay layer.
-  const titleEl = h('h1', { class: 'oad-surface-title oad-h2', attrs: { tabindex: -1 } });
+  const titleEl = h('h1', { class: 'oad-surface-title', attrs: { tabindex: -1, dir: 'auto' } });
   const backButton = h('button', { class: 'oad-btn oad-btn--quiet oad-surface-back', attrs: { type: 'button', hidden: true, 'data-action': 'back' } }, iconElement(e, 'back'), h('span', null, 'Back'));
-  const notes = h('details', { class: 'oad-surface-notes', attrs: { hidden: true } });
   const bar = h('div', { class: 'oad-surface-bar' }, backButton, titleEl);
   const messages = h('div', { class: 'oad-surface-messages', attrs: { 'aria-live': 'assertive' } });
   const content = h('div', { class: 'oad-surface-content' });
   const empty = h('p', { class: 'oad-muted oad-surface-empty', attrs: { hidden: true } }, 'There is nothing to show here.');
   const overlays = h('div', { class: 'oad-surface-overlays' });
-  const main = h('div', { class: 'oad-surface-main' }, bar, notes, messages, content, empty);
+  const main = h('div', { class: 'oad-surface-main' }, bar, messages, content, empty);
   const surface = h('div', { class: 'oad-surface', attrs: { 'data-oad-surface': true } }, main, overlays);
   root.app.appendChild(surface);
 
@@ -184,8 +187,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const reported = new Set<string>();
   let seen = new Set<string>();
   let afterPaint: (() => void)[] = [];
-  let noteItems: { label: string; note: string }[] = [];
-  let notesShown = '';
+  let noteItems: SimplifiedPart[] = [];
+  let simplified: readonly SimplifiedPart[] = Object.freeze([]);
+  let notesShown = '[]';
 
   const reportRender = (v: { key: string; node: ViewNode }, message: string): void => {
     if (reported.has(v.key)) return;
@@ -328,9 +332,10 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     setAttr(el, 'data-oad-replaced', node.replaced === null ? null : clean(node.replaced.by, 32));
     if (degraded && !node.hidden) {
       const label = node.accessibility.label !== null && node.accessibility.label.trim() !== '' ? clean(node.accessibility.label, 120) : 'A part of this view';
-      if (node.replaced !== null && node.replaced.by !== 'placeholder') noteItems.push({ label, note: node.replaced.by === 'fallback' ? 'is shown with the app’s simpler alternative.' : 'is shown with a simpler control.' });
-      else if (node.replaced !== null) noteItems.push({ label, note: 'cannot be shown by this host.' });
-      if (node.degraded.length > 0) noteItems.push({ label, note: `is shown with less detail: ${node.degraded.map((d) => clean(d, 200)).join('; ')}` });
+      const key = node.key;
+      if (node.replaced !== null && node.replaced.by !== 'placeholder') noteItems.push({ key, label, note: node.replaced.by === 'fallback' ? 'is shown with the app’s simpler alternative.' : 'is shown with a simpler control.' });
+      else if (node.replaced !== null) noteItems.push({ key, label, note: 'cannot be shown by this host.' });
+      if (node.degraded.length > 0) noteItems.push({ key, label, note: `is shown with less detail: ${node.degraded.map((d) => clean(d, 200)).join('; ')}` });
     }
   };
 
@@ -389,6 +394,11 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         let n = 0;
         for (let p = v.parent; p !== undefined; p = p.parent) if (p.node.control === control) n++;
         return n;
+      },
+      ancestors() {
+        const out: ViewNode[] = [];
+        for (let p = v.parent; p !== undefined; p = p.parent) out.push(p.node);
+        return out;
       },
       format: formats as Formats,
       files: options.files,
@@ -600,20 +610,20 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     reconcile(content, rootNode === null || rootNode === undefined ? [] : [rootNode], undefined);
     setAttr(empty, 'hidden', rootNode !== null && rootNode !== undefined);
 
-    // Parts drawn in a simpler form, listed quietly once.
-    // Rebuilt only when what it says changes, so a person reading or focusing it is not disturbed.
+    // Parts drawn in a simpler form are not described inside the app's view: they are handed to whoever mounted
+    // the painter, so the host can say so in its own interface. The callback runs only when the list changes.
     const noteText = JSON.stringify(noteItems.slice(0, 50));
     if (noteText !== notesShown) {
       notesShown = noteText;
-      notes.replaceChildren();
+      simplified = Object.freeze(noteItems.slice(0, 50).map((x) => Object.freeze({ ...x })));
+      if (options.onSimplified !== undefined) {
+        try {
+          options.onSimplified(simplified);
+        } catch {
+          // A failing callback changes nothing here.
+        }
+      }
     }
-    if (noteItems.length > 0 && notes.firstChild === null) {
-      notes.append(
-        h('summary', { class: 'oad-small' }, noteItems.length === 1 ? '1 part of this view is shown in a simpler form' : `${noteItems.length} parts of this view are shown in a simpler form`),
-        h('ul', { class: 'oad-lines oad-small' }, noteItems.slice(0, 50).map((n) => h('li', null, h('span', { class: 'oad-strong' }, n.label), ' ', n.note))),
-      );
-    }
-    setAttr(notes, 'hidden', noteItems.length === 0);
 
     // Focus survives moves; a new view moves focus to its title when focus was in the surface.
     if (active !== null && active.isConnected && surface.contains(active) && deepActive(root) !== active && typeof (active as HTMLElement).focus === 'function') {
@@ -687,6 +697,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
   const unsubscribe = session.subscribe((view) => schedule(view));
 
   return {
+    get simplified() {
+      return simplified;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

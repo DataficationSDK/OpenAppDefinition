@@ -1,0 +1,89 @@
+/**
+ * The typefaces of the default design system, Inter for text and Space
+ * Grotesk for headings and figures, declared for the page from the address
+ * where the host serves this package's assets.
+ *
+ * Fonts are only ever loaded from the page's own origin: the address must
+ * be http or https on the same origin as the document, with no credentials,
+ * and is written into the rules only after it passed those checks and a
+ * strict character check, so nothing can reach outside the `url()`. Without
+ * an acceptable address nothing is declared and the families fall back to
+ * system fonts. A Content Security Policy needs `font-src 'self'` for them.
+ */
+
+export interface FontFile {
+  family: string;
+  file: string;
+  weight: string;
+}
+
+/** The files the build copies into `fonts/` under the assets address. */
+export const FONT_FILES: readonly FontFile[] = Object.freeze([
+  Object.freeze({ family: 'Inter', file: 'fonts/InterVariable.woff2', weight: '100 900' }),
+  Object.freeze({ family: 'Space Grotesk', file: 'fonts/SpaceGrotesk-Variable.woff2', weight: '300 700' }),
+]);
+
+// Characters an address may hold once the URL parser normalized it. Quotes, backslashes, parentheses and white space are not among them.
+const SAFE_ADDRESS = /^https?:\/\/[A-Za-z0-9.:[\]-]+(?:\/[A-Za-z0-9\-._~!$&*+,;=:@%/]*)?$/;
+
+/**
+ * The base address for the package's assets, resolved against the
+ * document, or undefined when it is not acceptable: another origin, another
+ * scheme, credentials, a query or fragment, or characters that a CSS
+ * string could not hold as they are.
+ */
+export function assetsBase(doc: Document, assets: unknown): string | undefined {
+  if (typeof assets !== 'string' || assets === '' || assets.length > 2048) return undefined;
+  let base: URL;
+  let url: URL;
+  try {
+    base = new URL(doc.baseURI);
+    url = new URL(assets, base);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  if (url.origin !== base.origin || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') return undefined;
+  const href = url.href.endsWith('/') ? url.href : `${url.href}/`;
+  return SAFE_ADDRESS.test(href) ? href : undefined;
+}
+
+/** The `@font-face` rules for an accepted base address, with `font-display: swap`. */
+export function fontFaceRules(base: string): string {
+  return FONT_FILES.map((f) => `@font-face { font-family: "${f.family}"; src: url("${base}${f.file}") format("woff2"); font-weight: ${f.weight}; font-style: normal; font-display: swap; }`).join('\n');
+}
+
+const installed = new WeakMap<Document, Set<string>>();
+
+/**
+ * Declares the typefaces for the document once per base address. Font
+ * faces belong to the document, so they also serve text inside a shadow
+ * root. Returns whether the address was accepted.
+ */
+export function installFonts(doc: Document, assets: unknown): boolean {
+  const base = assetsBase(doc, assets);
+  if (base === undefined) return false;
+  const done = installed.get(doc) ?? new Set<string>();
+  if (done.has(base)) return true;
+  const win = doc.defaultView as (typeof globalThis & { CSSStyleSheet?: { new (): CSSStyleSheet; prototype: CSSStyleSheet } }) | null;
+  const Sheet = win?.CSSStyleSheet;
+  const adopter = doc as unknown as { adoptedStyleSheets?: CSSStyleSheet[] };
+  try {
+    if (Sheet !== undefined && typeof Sheet.prototype.replaceSync === 'function' && Array.isArray(adopter.adoptedStyleSheets)) {
+      const sheet = new Sheet();
+      sheet.replaceSync(fontFaceRules(base));
+      adopter.adoptedStyleSheets = [...adopter.adoptedStyleSheets, sheet];
+    } else {
+      // Without constructable stylesheets the same faces are added through the font loading interface.
+      const Face = (win as unknown as { FontFace?: new (family: string, source: string, descriptors: Record<string, string>) => FontFace } | null)?.FontFace;
+      const fonts = (doc as unknown as { fonts?: { add(face: FontFace): unknown } }).fonts;
+      if (Face === undefined || fonts === undefined) return false;
+      for (const f of FONT_FILES) fonts.add(new Face(f.family, `url("${base}${f.file}") format("woff2")`, { weight: f.weight, style: 'normal', display: 'swap' }));
+    }
+  } catch {
+    return false;
+  }
+  done.add(base);
+  installed.set(doc, done);
+  return true;
+}

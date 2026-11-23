@@ -40,9 +40,37 @@ export interface MountOptions {
   currency?: string;
   /** How long a text field waits after the last keystroke before it sends its value. Default 300 ms. */
   inputDelayMs?: number;
+  /**
+   * Where the host serves this package's assets (the `fonts/` folder the
+   * build writes), as an address on the page's own origin, such as `/oad/`.
+   * The typefaces of the default design are then declared with
+   * `font-display: swap`. An address on another origin, or one that is not
+   * http or https, is refused and the text falls back to system fonts.
+   * Without it nothing is loaded and the system fonts are used.
+   */
+  assets?: string;
+  /**
+   * Called with the parts of the view that are shown in a simpler form, each
+   * time that list changes (an empty list when there are none any more).
+   * The painter does not describe them inside the app's view; a host shows
+   * them in its own interface.
+   */
+  onSimplified?: (parts: readonly SimplifiedPart[]) => void;
+}
+
+/** A part of the view shown in a simpler form than its definition asked for. */
+export interface SimplifiedPart {
+  /** The node's key. */
+  readonly key: string;
+  /** The part's accessible label, or "A part of this view". */
+  readonly label: string;
+  /** What is different, as words that follow the label: "is shown with a simpler control." */
+  readonly note: string;
 }
 
 export interface Mounted {
+  /** The parts of the current view shown in a simpler form, as `onSimplified` last received them. */
+  readonly simplified: readonly SimplifiedPart[];
   dispose(): void;
 }
 
@@ -54,6 +82,8 @@ export interface Formats {
   number(value: number, format?: unknown, currency?: unknown, options?: { maximumFractionDigits?: number; compact?: boolean }): string;
   /** An ISO date (`2026-03-01`), UTC timestamp or time of day, as the person reads it. Unparseable text is returned cleaned. */
   date(value: string, mode: 'date' | 'datetime' | 'time'): string;
+  /** The same in a compact form for dense places such as table cells: the year only when it is not this year (`Mar 1`, `Nov 12, 9:41 AM`). */
+  shortDate(value: string, mode: 'date' | 'datetime' | 'time'): string;
   /** The currency symbol for a currency code, or the code itself. */
   currencySymbol(currency?: unknown): { symbol: string; before: boolean; code: string };
 }
@@ -106,6 +136,8 @@ export interface RenderContext {
   ancestor(control: string): ViewNode | undefined;
   /** How many enclosing nodes are drawn with this control. */
   depth(control: string): number;
+  /** The enclosing nodes, nearest first. */
+  ancestors(): ViewNode[];
   readonly format: Formats;
   readonly files: FileAccess | undefined;
   /** The default currency code. */

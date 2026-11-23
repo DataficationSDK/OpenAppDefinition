@@ -1,6 +1,7 @@
 /** Renderers of the layout and content controls, against hand-built nodes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { groupEmphasis } from '../src/index.ts';
 import { node, paint, press, settle, view } from './paint-helpers.ts';
 
 test('stack: children in order, with direction, gap and alignment from fixed words', async () => {
@@ -195,16 +196,17 @@ test('icon: a known name draws the fixed SVG; an unknown name draws nothing but 
   await p.close();
 });
 
-test('badge: a note with its tone shown as a class and a mark', async () => {
+test('badge: a note with its tone shown as a class and given in words, never by colour alone', async () => {
   const p = paint(view(node('badge', { label: 'High', tone: 'warning' }, { key: '/b' })));
   const el = p.el('/b');
   assert.equal(el.getAttribute('role'), 'note');
   assert.ok(el.classList.contains('oad-badge--warning'));
-  assert.equal(el.textContent, '!High');
-  assert.equal(el.querySelector('[aria-hidden="true"]')?.textContent, '!');
+  assert.equal(el.textContent, 'High');
+  assert.equal(el.getAttribute('aria-description'), 'Warning');
   p.session.push(view(node('badge', { label: 'Plain', tone: 'purple' }, { key: '/b' })));
   await settle();
   assert.equal(el.textContent, 'Plain');
+  assert.equal(el.getAttribute('aria-description'), null);
   assert.ok(!el.className.includes('oad-badge--'));
   await p.close();
 });
@@ -267,4 +269,28 @@ test('alert: status or alert by tone, a symbol, and dismiss only when allowed', 
   await settle();
   assert.deepEqual(p.session.requests, [{ kind: 'event', key: '/b', name: 'dismiss', payload: {} }]);
   await p.close();
+});
+
+test('group: a card never sits inside a card; the rule is decided in one place', async () => {
+  const g = (emphasis: string | undefined, key: string, children: ReturnType<typeof node>[] = []) => node('group', { title: key, ...(emphasis === undefined ? {} : { emphasis }) }, { key, children });
+  const deepest = g('high', '/a/b/c');
+  const tree = g('high', '/a', [g('medium', '/a/b', [deepest]), g('low', '/a/low', [g('high', '/a/low/card')])]);
+  const p = paint(view(node('stack', {}, { key: '/', children: [tree, g('low', '/plain', [g('high', '/plain/card')]), g(undefined, '/section', [g('high', '/section/card')])] })));
+  const emphasis = (key: string) => p.el(key).getAttribute('data-emphasis');
+  assert.equal(emphasis('/a'), 'high');
+  assert.equal(emphasis('/a/b'), 'medium');
+  assert.equal(emphasis('/a/b/c'), 'medium', 'asked for a card inside a card, drawn as a section');
+  assert.equal(p.el('/a/b/c').getAttribute('data-asked'), 'high');
+  assert.equal(emphasis('/a/low'), 'low');
+  assert.equal(emphasis('/a/low/card'), 'medium', 'a plain group in between does not make room for a second card');
+  assert.equal(emphasis('/plain/card'), 'high', 'a card inside a plain group is the only box');
+  assert.equal(emphasis('/section/card'), 'high', 'a card inside a section is the only box');
+  // Exactly the cards that are drawn have no drawn card around them.
+  for (const card of p.qa('[data-emphasis="high"]')) assert.equal(card.parentElement?.closest('[data-emphasis="high"]'), null);
+  await p.close();
+  // In a dialog, which is a box of its own, a card is a section as well.
+  assert.equal(groupEmphasis('high', [node('dialog', { open: true })]), 'medium');
+  assert.equal(groupEmphasis('high', []), 'high');
+  assert.equal(groupEmphasis('loud', []), 'medium');
+  assert.equal(groupEmphasis('low', [node('group', { emphasis: 'high' })]), 'low');
 });

@@ -5,6 +5,7 @@
  * word lists.
  */
 import { setAttr, setStyle } from '../dom.ts';
+import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, field, fieldNum, int, oneOf } from '../paint/tree.ts';
 import { CORE, arrowMove, keyed, labelOf, setText, text } from './common.ts';
@@ -38,11 +39,29 @@ export const grid: ControlRenderer = (ctx) => {
   };
 };
 
+export type Emphasis = (typeof EMPHASIS)[number];
+
+/**
+ * How a group is drawn, decided in this one place. High emphasis is a card,
+ * and a card never sits inside another box: a group that asks for high
+ * emphasis inside a group that asks for it too (at any depth), or inside an
+ * in-app dialog, is drawn as a titled section (medium) instead. The
+ * outermost group that asks for a card always gets one, so every nested
+ * request is answered by a box that is already there. `ancestors` are the
+ * enclosing nodes, nearest first.
+ */
+export function groupEmphasis(requested: unknown, ancestors: readonly ViewNode[]): Emphasis {
+  const asked = oneOf(requested, EMPHASIS, 'medium');
+  if (asked !== 'high') return asked;
+  const boxed = ancestors.some((a) => a.control === `${CORE}dialog` || (a.control === `${CORE}group` && a.props['emphasis'] === 'high'));
+  return boxed ? 'medium' : 'high';
+}
+
 export const group: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const level = Math.min(4, 2 + ctx.depth(`${CORE}group`) + ctx.depth(`${CORE}dialog`));
   const headingId = ctx.id('group');
-  const heading = h(`h${level}` as 'h2', { class: level === 2 ? 'oad-h3' : 'oad-h4', attrs: { id: headingId } });
+  const heading = h(`h${level}` as 'h2', { class: 'oad-c-group-title', attrs: { id: headingId, dir: 'auto' } });
   const description = h('p', { class: 'oad-muted oad-c-group-description', attrs: { dir: 'auto' } });
   const head = h('div', { class: 'oad-c-group-head' }, heading, description);
   const body = h('div', { class: 'oad-c-group-body' });
@@ -59,7 +78,9 @@ export const group: ControlRenderer = (ctx) => {
       setAttr(head, 'hidden', title === '' && desc === '');
       setAttr(element, 'aria-labelledby', title === '' ? null : headingId);
       setAttr(element, 'role', title === '' ? 'group' : null);
-      setAttr(element, 'data-emphasis', oneOf(node.props['emphasis'], EMPHASIS, 'medium'));
+      const emphasis = groupEmphasis(node.props['emphasis'], ctx.ancestors());
+      setAttr(element, 'data-emphasis', emphasis);
+      setAttr(element, 'data-asked', oneOf(node.props['emphasis'], EMPHASIS, 'medium') === emphasis ? null : 'high');
       ctx.children(body, node.children);
     },
   };

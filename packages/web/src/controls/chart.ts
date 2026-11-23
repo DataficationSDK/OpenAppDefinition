@@ -92,9 +92,11 @@ export const chart: ControlRenderer = (ctx) => {
   const captionId = ctx.id('chart');
   const caption = h('figcaption', { class: 'oad-c-chart-title', attrs: { id: captionId, dir: 'auto' } });
   const legend = h('ul', { class: 'oad-c-legend', attrs: { 'aria-label': 'Legend' } });
-  const plot = h('div', { class: 'oad-c-chart-plot', attrs: { role: 'group', 'aria-roledescription': 'chart', 'aria-labelledby': captionId, tabindex: 0 } });
+  const hintId = ctx.id('chart-hint');
+  // How to use the plot's keys is read with it, and shown only while the plot has keyboard focus: it is the host's help, not the app's content.
+  const plot = h('div', { class: 'oad-c-chart-plot', attrs: { role: 'group', 'aria-roledescription': 'chart', 'aria-labelledby': captionId, 'aria-describedby': hintId, tabindex: 0 } });
   const live = h('p', { class: 'oad-visually-hidden', attrs: { 'aria-live': 'polite' } });
-  const hint = h('p', { class: 'oad-help oad-c-chart-hint' });
+  const hint = h('p', { class: 'oad-help oad-small oad-c-chart-hint', attrs: { id: hintId } });
   const tableBody = h('tbody', null);
   const tableHead = h('tr', null);
   const dataTable = h('table', { class: 'oad-c-table-grid oad-c-chart-table' }, h('thead', null, tableHead), tableBody);
@@ -218,7 +220,8 @@ export const chart: ControlRenderer = (ctx) => {
         axis.append(s('text', { class: 'oad-c-chart-tick', attrs: { x: xx, y: H - bottom + 18, 'text-anchor': 'middle' } }, ctx.format.number(Number(t.toPrecision(12)), 'plain', undefined, { compact: Math.abs(xDom.max) >= 10000 })));
       }
     } else {
-      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / (rotate ? 22 : 64)))));
+      const longestShown = Math.min(longest, 16);
+      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / (rotate ? 22 : Math.max(28, Math.min(72, longestShown * 7 + 14)))))));
       const maxChars = rotate ? 14 : Math.max(4, Math.floor(band / 7.5));
       d.categories.forEach((c, i) => {
         if (i % every !== 0) return;
@@ -232,7 +235,7 @@ export const chart: ControlRenderer = (ctx) => {
     const marksG = s('g', { class: 'oad-c-chart-marks' });
     const m = d.series.length;
     if (d.kind === 'bar') {
-      const inner = band * 0.78;
+      const inner = Math.min(band * 0.7, 56 * (d.stacked ? 1 : m));
       const barW = d.stacked ? inner : inner / m;
       d.values.forEach((row, i) => {
         let pos = 0;
@@ -253,7 +256,9 @@ export const chart: ControlRenderer = (ctx) => {
           }
           const x = left + band * i + (band - inner) / 2 + (d.stacked ? 0 : barW * si);
           const id = markId(i, si);
-          const rect = s('rect', { class: 'oad-c-mark oad-c-bar', styles: { fill: colorOf(si) }, attrs: { id, role: 'img', 'aria-label': pointWords(i, si), x: r1(x), y: r1(Math.min(y0, y1)), width: r1(Math.max(1, barW - (d.stacked || m === 1 ? 0 : 2))), height: r1(Math.max(1, Math.abs(y1 - y0))), 'data-index': i, 'data-series': si } });
+          // Side by side bars are set apart by a gap; stacked segments by a hairline of the surface.
+          const w = Math.max(1, barW - (d.stacked || m === 1 ? 0 : Math.min(2, barW * 0.25)));
+          const rect = s('rect', { class: 'oad-c-mark oad-c-bar', styles: { fill: colorOf(si) }, attrs: { id, role: 'img', 'aria-label': pointWords(i, si), x: r1(x), y: r1(Math.min(y0, y1)), width: r1(w), height: r1(Math.max(1, Math.abs(y1 - y0))), rx: d.stacked ? 0 : r1(Math.min(4, w / 4)), 'data-index': i, 'data-series': si } });
           rect.append(s('title', null, pointWords(i, si)));
           marks.set(id, rect);
           marksG.append(rect);
@@ -454,6 +459,7 @@ export const chart: ControlRenderer = (ctx) => {
     legend.replaceChildren();
     if (data === undefined) return;
     if (data.kind === 'pie') {
+      if (data.categories.length === 0) return;
       const total = data.values.reduce((a, row) => a + Math.max(0, row[0] ?? 0), 0);
       data.categories.forEach((c, i) => {
         const v = data!.values[i]?.[0];
@@ -461,6 +467,8 @@ export const chart: ControlRenderer = (ctx) => {
       });
       return;
     }
+    // One series needs no legend: the title names it.
+    if (data.series.length < 2 || data.categories.length === 0) return;
     data.series.forEach((series, si) => {
       const shape = SHAPES[si % SHAPES.length] as string;
       legend.append(h('li', null, h('span', { class: ['oad-c-swatch', `oad-c-swatch--${data!.kind === 'bar' ? 'square' : shape}`], styles: { 'background-color': colorOf(si) }, attrs: { 'aria-hidden': 'true' } }), h('span', { attrs: { dir: 'auto' } }, series.label)));
@@ -491,10 +499,13 @@ export const chart: ControlRenderer = (ctx) => {
       if (active !== undefined && (data.values[active.i]?.[active.s] === undefined)) active = undefined;
       setText(hint, data.categories.length > 0 ? (selectable ? 'Use the arrow keys to move between values and Enter to pick one.' : 'Use the arrow keys to move between values.') : '');
       setAttr(hint, 'hidden', data.categories.length === 0);
+      setAttr(plot, 'aria-describedby', data.categories.length === 0 ? null : hintId);
       setAttr(plot, 'data-selectable', selectable);
+      setAttr(plot, 'data-stacked', data.stacked);
       if (width === 0) width = Math.round(plot.clientWidth) || 600;
       draw();
       drawLegend();
+      setAttr(legend, 'hidden', legend.children.length === 0);
       drawTable();
       setAttr(details, 'hidden', data.categories.length === 0);
     },

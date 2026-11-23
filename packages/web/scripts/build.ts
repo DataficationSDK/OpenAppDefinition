@@ -11,7 +11,11 @@
  *   the examples in the browser, also importing host.js, and
  *   examples/<name>.json: each example's definition, the registry
  *   documents it needs and its sample data, read from the repository's
- *   examples/ and catalogs/.
+ *   examples/ and catalogs/;
+ * - look.html, look.css and look.js: the look page, which draws hand-built
+ *   views with the real painter and no runtime, also importing host.js;
+ * - fonts/: the typefaces of the default design and their licences, which
+ *   a host serves from its own origin (the painter's `assets` option).
  *
  * Sourcemaps are written for every bundle. The build fails if a Node
  * built-in module would end up in a browser bundle.
@@ -60,12 +64,12 @@ const workspaceSideEffectFree: Plugin = {
   },
 };
 
-/** The gallery and the playground import the package from the built host.js, so the pages exercise the real bundle. */
+/** The gallery, the playground and the look page import the package from the built host.js, so the pages exercise the real bundle. */
 const pagesUseHostBundle: Plugin = {
   name: 'pages-use-host-bundle',
   setup(b) {
     b.onResolve({ filter: /\/src\/index\.ts$/ }, (args) => {
-      if (args.importer.includes(`${join(pkg, 'gallery')}`) || args.importer.includes(`${join(pkg, 'playground')}`)) return { path: './host.js', external: true };
+      if (['gallery', 'playground', 'look'].some((page) => args.importer.includes(join(pkg, page)))) return { path: './host.js', external: true };
       return undefined;
     });
   },
@@ -171,6 +175,20 @@ async function main(): Promise<void> {
   });
   checkInputs('code-worker.js', worker.metafile as Metafile);
 
+  // The look page and the typefaces come first: they need nothing from the runtime.
+  const look = await build({
+    ...common,
+    entryPoints: { look: join(pkg, 'look/look.ts') },
+    outdir: dist,
+    plugins: [pagesUseHostBundle, noNodeBuiltins, workspaceSideEffectFree],
+    loader: { '.json': 'json' },
+  });
+  checkInputs('look.js', look.metafile as Metafile);
+  copyFileSync(join(pkg, 'look/look.html'), join(dist, 'look.html'));
+  copyFileSync(join(pkg, 'look/look.css'), join(dist, 'look.css'));
+  mkdirSync(join(dist, 'fonts'), { recursive: true });
+  for (const f of readdirSync(join(pkg, 'assets/fonts'))) if (/\.(woff2|txt)$/.test(f)) copyFileSync(join(pkg, 'assets/fonts', f), join(dist, 'fonts', f));
+
   const require = createRequire(join(pkg, '../sandbox/package.json'));
   const wasm = require.resolve('@jitl/quickjs-wasmfile-release-sync/wasm');
   copyFileSync(wasm, join(dist, 'quickjs.wasm'));
@@ -190,7 +208,7 @@ async function main(): Promise<void> {
     plugins: [pagesUseHostBundle, noNodeBuiltins, workspaceSideEffectFree],
   });
   checkInputs('playground.js', playground.metafile as Metafile);
-  writeFileSync(join(dist, 'meta.json'), JSON.stringify({ host: host.metafile, worker: worker.metafile, gallery: gallery.metafile, playground: playground.metafile }));
+  writeFileSync(join(dist, 'meta.json'), JSON.stringify({ host: host.metafile, worker: worker.metafile, look: look.metafile, gallery: gallery.metafile, playground: playground.metafile }));
   copyFileSync(join(pkg, 'gallery/gallery.html'), join(dist, 'gallery.html'));
   copyFileSync(join(pkg, 'gallery/gallery.css'), join(dist, 'gallery.css'));
   copyFileSync(join(pkg, 'playground/playground.html'), join(dist, 'playground.html'));
@@ -199,7 +217,7 @@ async function main(): Promise<void> {
 
   // What a Content Security Policy must allow: anything that compiles code from strings at run time.
   const report: string[] = [];
-  for (const file of ['host.js', 'code-worker.js', 'gallery.js', 'playground.js']) {
+  for (const file of ['host.js', 'code-worker.js', 'look.js', 'gallery.js', 'playground.js']) {
     const text = readFileSync(join(dist, file), 'utf8');
     const found = [
       /\bnew Function\s*\(/.test(text) || /[^.\w$]Function\s*\(\s*["'`]/.test(text) ? 'Function constructor' : '',
@@ -210,6 +228,7 @@ async function main(): Promise<void> {
     report.push(`${file.padEnd(40)} ${String(statSync(join(dist, file)).size).padStart(9)} bytes${found.length > 0 ? `  uses: ${found.join(', ')}` : ''}`);
   }
   report.push(`${'quickjs.wasm'.padEnd(40)} ${String(statSync(join(dist, 'quickjs.wasm')).size).padStart(9)} bytes`);
+  for (const f of readdirSync(join(dist, 'fonts')).filter((x) => x.endsWith('.woff2')).sort()) report.push(`${`fonts/${f}`.padEnd(40)} ${String(statSync(join(dist, 'fonts', f)).size).padStart(9)} bytes`);
   for (const name of examples) {
     const file = `examples/${name}.json`;
     report.push(`${file.padEnd(40)} ${String(statSync(join(dist, file)).size).padStart(9)} bytes`);

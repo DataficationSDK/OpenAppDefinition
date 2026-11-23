@@ -18,11 +18,12 @@ test('valid tokens become custom properties', () => {
   const map = new Map(declarations);
   assert.equal(map.get('--oad-color-surface-raised'), '#f5f6f8');
   assert.equal(map.get('--oad-space-medium'), '16px');
-  assert.equal(map.get('--oad-radius-large'), '16px');
+  assert.equal(map.get('--oad-radius-large'), '20px');
   assert.equal(map.get('--oad-motion-quick'), '120ms');
-  assert.equal(map.get('--oad-type-body-family'), 'system-ui, sans-serif');
-  assert.equal(map.get('--oad-type-body-size'), '16px');
-  assert.equal(map.get('--oad-type-heading1-weight'), '700');
+  assert.equal(map.get('--oad-type-body-family'), '"Inter", system-ui, sans-serif');
+  assert.equal(map.get('--oad-type-heading1-family'), '"Space Grotesk", system-ui, sans-serif');
+  assert.equal(map.get('--oad-type-body-size'), '15px');
+  assert.equal(map.get('--oad-type-heading1-weight'), '600');
   assert.equal(map.get('--oad-type-caption-line-height'), '1.4');
   assert.equal(tokenProperty('color', 'onAccent'), '--oad-color-on-accent');
 });
@@ -95,7 +96,7 @@ test('applyTokens sets properties through the CSS object model and removes stale
 
 test('modes override base tokens and may not introduce new ones', () => {
   const r = resolveTokens(DEFAULT_DESIGN, 'dark');
-  assert.equal(r.tokens.color?.['surface'], '#17191c');
+  assert.equal(r.tokens.color?.['surface'], '#1b1e24');
   assert.equal(r.tokens.space?.['small'], 8);
   assert.deepEqual(r.problems, []);
   const extra = resolveTokens({ tokens: { color: { surface: '#ffffff' } }, modes: { dark: { color: { surface: '#000000', sneaky: '#ff0000' } } } }, 'dark');

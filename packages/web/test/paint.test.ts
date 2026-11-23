@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webControls } from '../src/index.ts';
-import type { ControlRenderer } from '../src/index.ts';
+import type { ControlRenderer, SimplifiedPart } from '../src/index.ts';
 import { fire, node, paint, settle, type, view, wait } from './paint-helpers.ts';
 
 const text = (k: string, v: string) => node('text', { value: v }, { key: k });
@@ -161,12 +161,14 @@ test('onError receives refusals instead of the view, and a session that throws i
   await p.close();
 });
 
-test('placeholders show the accessible label; replaced and degraded parts are listed quietly', async () => {
-  const p = paint(stack([
+test('placeholders show the accessible label; replaced and degraded parts are handed to the mounter, not written into the view', async () => {
+  const handed: (readonly SimplifiedPart[])[] = [];
+  const tree = (degraded: boolean) => stack([
     node('x', {}, { key: '/p', control: null, accessibility: { role: 'note', label: 'Revenue chart', keyboard: [] }, replaced: { requested: 'com.example:chart', by: 'placeholder', note: 'missing' } }),
     node('com.example.other:widget', { label: 'Widget' }, { key: '/w' }),
-    node('text', { value: 'Simpler' }, { key: '/r', replaced: { requested: 'com.example:fancy', by: 'fallback', note: 'n' }, accessibility: { role: 'paragraph', label: 'Fancy text', keyboard: [] } }),
-  ]));
+    node('text', { value: 'Simpler' }, { key: '/r', replaced: degraded ? { requested: 'com.example:fancy', by: 'fallback', note: 'n' } : null, accessibility: { role: 'paragraph', label: 'Fancy text', keyboard: [] } }),
+  ]);
+  const p = paint(tree(true), { onSimplified: (parts) => handed.push(parts) });
   assert.equal(p.el('/p').getAttribute('role'), 'note');
   assert.match(p.el('/p').textContent ?? '', /Revenue chart/);
   assert.equal(p.el('/p').getAttribute('data-oad-placeholder'), 'placeholder');
@@ -174,10 +176,23 @@ test('placeholders show the accessible label; replaced and degraded parts are li
   assert.match(p.el('/w').textContent ?? '', /Widget/);
   assert.equal(p.el('/r').textContent, 'Simpler');
   assert.equal(p.el('/r').getAttribute('data-oad-replaced'), 'fallback');
-  const notes = p.q('.oad-surface-notes');
-  assert.equal(notes.hidden, false);
-  assert.match(notes.textContent ?? '', /2 parts of this view are shown in a simpler form/);
-  assert.match(notes.textContent ?? '', /Fancy text/);
+  // Nothing in the app's view speaks about it.
+  assert.doesNotMatch(p.root.app.textContent ?? '', /simpler form|simpler alternative/);
+  assert.equal(p.qa('details').length, 0);
+  // The same facts go to whoever mounted the painter, once per change.
+  assert.equal(handed.length, 1);
+  assert.deepEqual(handed[0], [
+    { key: '/p', label: 'Revenue chart', note: 'cannot be shown by this host.' },
+    { key: '/r', label: 'Fancy text', note: 'is shown with the app’s simpler alternative.' },
+  ]);
+  assert.deepEqual(p.mounted.simplified, handed[0]);
+  p.session.push(tree(true));
+  await settle();
+  assert.equal(handed.length, 1, 'an unchanged list is not handed over again');
+  p.session.push(tree(false));
+  await settle();
+  assert.equal(handed.length, 2);
+  assert.deepEqual(p.mounted.simplified.map((x) => x.key), ['/p']);
   await p.close();
 });
 

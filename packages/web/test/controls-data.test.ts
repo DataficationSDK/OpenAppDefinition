@@ -1,7 +1,7 @@
 /** Renderers of list, table, chart and canvas, against hand-built nodes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hitTest, shapesOf } from '../src/index.ts';
+import { BASE_CSS, hitTest, shapesOf } from '../src/index.ts';
 import { fire, node, paint, press, settle, view } from './paint-helpers.ts';
 
 const itemNode = (id: string, text: string) => ({ id, nodes: [node('text', { value: text }, { key: `/l/item[${id}]` })] });
@@ -81,8 +81,14 @@ test('table: real table markup, sortable headings with aria-sort, formatted cell
   const rows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[];
   assert.equal(rows.length, 2);
   const cells = (r: HTMLElement) => Array.from(r.querySelectorAll('td')).slice(1).map((td) => td.textContent);
-  assert.deepEqual(cells(rows[0]!), ['Flights', '$320.00', 'Mar 1, 2026', 'Badge Flights']);
-  assert.deepEqual(cells(rows[1]!), ['Hotel', '$1,200.50', 'Mar 1, 2026', 'Badge Hotel']);
+  // Dates are compact: the year only when it is not this year, the full date in the element's title.
+  const compact = /^Mar 1(, 2026)?$/;
+  assert.deepEqual(cells(rows[0]!).filter((_, i) => i !== 2), ['Flights', '$320.00', 'Badge Flights']);
+  assert.match(cells(rows[0]!)[2] ?? '', compact);
+  assert.deepEqual(cells(rows[1]!).filter((_, i) => i !== 2), ['Hotel', '$1,200.50', 'Badge Hotel']);
+  const time = rows[0]!.querySelector('td time') as HTMLElement;
+  assert.equal(time.getAttribute('datetime'), '2026-03-01');
+  assert.equal(time.getAttribute('title'), 'Mar 1, 2026');
   assert.equal((rows[1]!.querySelector('input') as HTMLInputElement).checked, true);
   assert.equal(rows[1]!.hasAttribute('data-selected'), true);
   (heads[2]!.querySelector('button') as HTMLButtonElement).click();
@@ -103,7 +109,7 @@ test('table: real table markup, sortable headings with aria-sort, formatted cell
     ['select', { index: 4 }],
   ]);
   assert.equal((p.el('/t').querySelector('[data-action="previous-page"]') as HTMLButtonElement).disabled, true);
-  assert.match(p.el('/t').querySelector('.oad-c-pager-text')?.textContent ?? '', /Page 1 of 3/);
+  assert.equal(p.el('/t').querySelector('.oad-c-pager-text')?.textContent, '1 to 2 of 6');
   // Rows keep their elements across a new order.
   p.session.push(tableView([{ id: '"b"', index: 1, name: 'Hotel', amount: 1200.5 }, { id: '"a"', index: 4, name: 'Flights', amount: 320 }]));
   await settle();
@@ -122,7 +128,109 @@ test('table: without a handler, a binding or several allowed, rows are not offer
   (v.root as { props: Record<string, unknown> }).props = { ...v.root!.props, selection: 'single' };
   const p = paint(v);
   assert.equal(p.el('/t').querySelectorAll('input[type="checkbox"]').length, 0);
+  const table = p.el('/t').querySelector('table') as HTMLElement;
+  assert.equal(table.getAttribute('role'), null, 'a table nobody can pick from keeps the table role');
+  const row = table.querySelector('tbody tr') as HTMLElement;
+  assert.equal(row.getAttribute('aria-selected'), null);
+  assert.equal(row.getAttribute('tabindex'), null);
   await p.close();
+});
+
+function singleView(selected: string | null) {
+  const v = tableView([{ id: '"a"', index: 0, name: 'Flights', amount: 320, selected: selected === 'a' }, { id: '"b"', index: 1, name: 'Hotel', amount: 1200.5, selected: selected === 'b' }, { id: '"c"', index: 2, name: 'Taxi', amount: 40 }], { pageCount: 1, pageSize: null });
+  (v.root as { props: Record<string, unknown> }).props = { ...v.root!.props, selection: 'single' };
+  return v;
+}
+
+test('table: with single selection the grid role, the whole row as the target, aria-selected and row keys, and no checkbox column', async () => {
+  const p = paint(singleView('b'));
+  const table = p.el('/t').querySelector('table') as HTMLElement;
+  assert.equal(table.getAttribute('role'), 'grid');
+  assert.equal(table.getAttribute('aria-multiselectable'), null);
+  assert.equal(table.querySelectorAll('input[type="checkbox"]').length, 0);
+  assert.equal(table.querySelectorAll('thead th').length, 4, 'no column for checkboxes');
+  const rows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[];
+  assert.deepEqual(rows.map((r) => r.getAttribute('aria-selected')), ['false', 'true', 'false']);
+  // One row takes focus: the selected one.
+  assert.deepEqual(rows.map((r) => r.getAttribute('tabindex')), ['-1', '0', '-1']);
+  rows[1]!.focus();
+  press(p.window, rows[1]!, 'ArrowDown');
+  assert.equal(p.root.activeElement(), rows[2]);
+  assert.deepEqual(rows.map((r) => r.getAttribute('tabindex')), ['-1', '-1', '0']);
+  press(p.window, rows[2]!, 'Enter');
+  press(p.window, rows[2]!, 'Home');
+  assert.equal(p.root.activeElement(), rows[0]);
+  press(p.window, rows[0]!, ' ');
+  (rows[1]!.querySelector('td') as HTMLElement).click();
+  await settle();
+  assert.deepEqual(p.session.requests.map((c) => [c.name, c.payload]), [['select', { index: 2 }], ['select', { index: 0 }], ['select', { index: 1 }]]);
+  // Without a selection the first row is the one to Tab to.
+  p.session.push(singleView(null));
+  await settle();
+  (p.root.activeElement() as HTMLElement | null)?.blur();
+  p.session.push(singleView(null));
+  await settle();
+  assert.equal(rows[0]!.getAttribute('tabindex'), '0');
+  await p.close();
+});
+
+test('table: multiple selection adds a slim checkbox column and marks the grid as multi-selectable', async () => {
+  const p = paint(tableView([{ id: '"a"', index: 0, name: 'Flights', amount: 320, selected: true }, { id: '"b"', index: 1, name: 'Hotel', amount: 1200.5 }]));
+  const table = p.el('/t').querySelector('table') as HTMLElement;
+  assert.equal(table.getAttribute('role'), 'grid');
+  assert.equal(table.getAttribute('aria-multiselectable'), 'true');
+  assert.ok(p.el('/t').hasAttribute('data-multiple'));
+  const rows = Array.from(table.querySelectorAll('tbody tr')) as HTMLElement[];
+  assert.deepEqual(rows.map((r) => r.getAttribute('aria-selected')), ['true', 'false']);
+  assert.deepEqual(rows.map((r) => (r.querySelector('input') as HTMLInputElement).getAttribute('aria-label')), ['Select Flights', 'Select Hotel']);
+  assert.equal(rows[0]!.getAttribute('tabindex'), null, 'the checkboxes take focus, not the rows');
+  await p.close();
+});
+
+test('table: cells by format: numbers right-aligned, booleans as a mark with words, long text kept whole in a title, empty values named', async () => {
+  const cols = [
+    { field: 'name', label: 'Name' },
+    { field: 'n', label: 'Count', format: 'number' },
+    { field: 'paid', label: 'Paid', format: 'boolean' },
+    { field: 'at', label: 'At', format: 'datetime' },
+  ];
+  const long = 'A finding that goes on for a long while, long enough that the cell cannot show all of it on two lines of a narrow column.';
+  const v = view(node('table', { label: 'Things', columns: cols as never }, {
+    key: '/t',
+    display: { rows: [{ id: '1', index: 0, selected: false, cells: [{ field: 'name', value: long, slot: null }, { field: 'n', value: 1234.5, slot: null }, { field: 'paid', value: true, slot: null }, { field: 'at', value: '2026-03-01T09:30:00Z', slot: null }] }, { id: '2', index: 1, selected: false, cells: [{ field: 'name', value: 'Short', slot: null }, { field: 'n', value: null, slot: null }, { field: 'paid', value: false, slot: null }, { field: 'at', value: null, slot: null }] }], count: 2, page: 1, pageCount: 1, pageSize: null, total: 2, sort: null, complete: true } as never,
+  }));
+  const p = paint(v, { locale: 'en-US', timeZone: 'UTC' });
+  const rows = Array.from(p.el('/t').querySelectorAll('tbody tr')) as HTMLElement[];
+  const td = (r: number, c: number) => rows[r]!.querySelectorAll('td')[c] as HTMLElement;
+  assert.equal(td(0, 0).getAttribute('data-first'), '');
+  assert.equal(td(0, 0).querySelector('.oad-c-cell-text')?.getAttribute('title'), long);
+  assert.ok(td(0, 0).hasAttribute('data-long'));
+  assert.equal(td(1, 0).hasAttribute('data-long'), false);
+  assert.equal(td(0, 1).getAttribute('data-numeric'), '');
+  assert.equal(td(0, 1).textContent, '1,234.5');
+  assert.equal((p.el('/t').querySelectorAll('thead th')[1] as HTMLElement).getAttribute('data-numeric'), '');
+  assert.ok(td(0, 2).querySelector('svg[data-icon="check"]') !== null);
+  assert.equal(td(0, 2).textContent, 'Yes');
+  assert.equal(td(1, 2).textContent, 'No');
+  assert.equal(td(1, 2).querySelector('svg'), null);
+  assert.match(td(0, 3).textContent ?? '', /^Mar 1(, 2026)?, 9:30 AM$/);
+  assert.equal(td(1, 1).textContent, 'none');
+  await p.close();
+});
+
+test('table: one compact paging line, and a table that is the main content scrolls inside its own box', async () => {
+  const p = paint(tableView([{ id: '"a"', index: 0, name: 'A', amount: 1 }, { id: '"b"', index: 1, name: 'B', amount: 2 }], { page: 2, pageCount: null, total: null }));
+  assert.equal(p.el('/t').querySelector('.oad-c-pager-text')?.textContent, '3 to 4');
+  assert.equal((p.el('/t').querySelector('[data-action="previous-page"]') as HTMLElement).getAttribute('aria-label'), 'Previous page');
+  assert.ok(p.el('/t').hasAttribute('data-main'));
+  await p.close();
+  const inCard = paint(view(node('group', { title: 'Costs', emphasis: 'high' }, { key: '/g', children: [tableView([]).root!] })));
+  assert.equal(inCard.el('/t').hasAttribute('data-main'), false, 'inside a card the table sits flush and the page scrolls');
+  // An empty table says so inside the same box, under its header.
+  const box = inCard.el('/t').querySelector('.oad-c-table-box') as HTMLElement;
+  assert.ok(box.contains(inCard.el('/t').querySelector('.oad-c-empty')));
+  assert.equal((inCard.el('/t').querySelector('thead') as HTMLElement).hidden, false);
+  await inCard.close();
 });
 
 function chartView(kind: string, extra: Record<string, unknown> = {}) {
@@ -175,6 +283,22 @@ test('chart: series colours name design tokens through custom properties; nothin
   await settle();
   assert.equal(p.session.requests.length, 0);
   assert.match(p.el('/c').textContent ?? '', /Use the arrow keys to move between values\./);
+  await p.close();
+});
+
+test('chart: help for the keys is given to assistive technology and is not part of the drawing until the plot has keyboard focus', async () => {
+  const p = paint(chartView('line'));
+  const plot = p.el('/c').querySelector('.oad-c-chart-plot') as HTMLElement;
+  const hint = p.el('/c').querySelector('.oad-c-chart-hint') as HTMLElement;
+  assert.equal(plot.getAttribute('aria-describedby'), hint.id);
+  assert.equal(hint.textContent, 'Use the arrow keys to move between values and Enter to pick one.');
+  // The base stylesheet hides it unless the plot before it has keyboard focus.
+  assert.match(BASE_CSS, /\.oad-c-chart-hint:not\(\.oad-c-chart-plot:focus-visible ~ \.oad-c-chart-hint\) \{ position: absolute !important;[^}]*clip-path: inset\(50%\)/);
+  assert.match(BASE_CSS, /\.oad-c-chart-plot:focus-visible ~ \.oad-c-chart-hint \{/);
+  // One series needs no legend.
+  p.session.push(view(node('chart', { kind: 'bar', label: 'One', category: 'label', items: [{ label: 'a', v: 1 }] as never, series: [{ field: 'v', label: 'V' }] as never }, { key: '/c' })));
+  await settle();
+  assert.equal((p.el('/c').querySelector('.oad-c-legend') as HTMLElement).hidden, true);
   await p.close();
 });
 

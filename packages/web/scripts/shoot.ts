@@ -17,6 +17,15 @@
  * interaction per example (typing into a field and pressing a button) is
  * driven through the protocol and checked.
  *
+ * The look page is opened for each of its scenes, in light and dark at 1280
+ * pixels and in light at 390, with the second design system as well, and in
+ * a few states a person reaches by hand (a row selected, the second page,
+ * keyboard focus on a button, a field and a table row). Each is checked for
+ * something drawn, no control that failed to draw, no sideways scrolling at
+ * 390 pixels, text contrast of at least 4.5 to 1 against what is behind it,
+ * and pointer targets at least 44 pixels in one dimension. `--only look`
+ * runs only these.
+ *
  * Usage, from packages/web after `node scripts/build.ts`:
  *   node scripts/shoot.ts --out <dir> --profile <dir> [--chrome <path>] [--only <name part>]
  */
@@ -50,6 +59,7 @@ const TYPES: Record<string, string> = {
   '.json': 'application/json',
   '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 
 function serve(): Promise<{ url: string; close(): Promise<void> }> {
@@ -429,6 +439,163 @@ async function playgroundShots(cdp: Protocol, base: string, failures: string[], 
   }
 }
 
+
+const LOOK_SCENES = ['workspace', 'cards', 'form', 'nested', 'controls', 'charts', 'tables'];
+
+/**
+ * Checks of a look page in the real browser, run in the page: what was
+ * drawn, controls that failed, the worst text contrast pairs and pointer
+ * targets smaller than 44 pixels in both dimensions. Colours are read back
+ * through a 1 by 1 canvas, so any CSS colour form the browser computes works.
+ */
+const LOOK_CHECK = `(() => {
+  const host = document.querySelector('.oad-host');
+  const s = host && host.shadowRoot;
+  const app = s && s.querySelector('.oad-app');
+  if (!app) return { nodes: 0, failed: [], contrast: [], targets: [], width: document.documentElement.scrollWidth };
+  const canvas = document.createElement('canvas'); canvas.width = 1; canvas.height = 1;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  const rgba = (css) => { g.clearRect(0, 0, 1, 1); g.fillStyle = '#000'; g.fillStyle = css; g.fillRect(0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (top, under) => { const a = top[3]; return [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a)).concat(1); };
+  const background = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement || (e.getRootNode() && e.getRootNode().host) || null) {
+      const c = rgba(getComputedStyle(e).backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 1) break;
+    }
+    let base = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+    return base;
+  };
+  const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+  const shown = (el) => { if (el.closest('[hidden], .oad-visually-hidden, [aria-hidden="true"]')) return false; const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; const st = getComputedStyle(el); return st.visibility !== 'hidden' && st.opacity !== '0' && st.clip !== 'rect(0px, 0px, 0px, 0px)' && st.clipPath !== 'inset(50%)'; };
+  const disabled = (el) => !!el.closest(':disabled, [aria-disabled="true"], [data-oad-disabled], fieldset:disabled');
+  const pairs = new Map();
+  const consider = (el, what) => {
+    if (!shown(el) || disabled(el)) return;
+    const st = getComputedStyle(el);
+    const fg = rgba(st.color);
+    const bg = background(el);
+    const r = ratio(over(fg, bg), bg);
+    const key = hex(fg) + ' on ' + hex(bg) + ' (' + Math.round(parseFloat(st.fontSize)) + 'px ' + st.fontWeight + ')';
+    const prev = pairs.get(key);
+    if (!prev) pairs.set(key, { pair: key, ratio: Math.round(r * 100) / 100, sample: what.slice(0, 40) });
+  };
+  const walker = document.createTreeWalker(app, NodeFilter.SHOW_TEXT);
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) if (t.textContent.trim() !== '' && t.parentElement) consider(t.parentElement, t.textContent.trim());
+  for (const el of app.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), select, textarea')) if (el.value) consider(el, el.value);
+  const contrast = [...pairs.values()].sort((a, b) => a.ratio - b.ratio);
+  const targets = [];
+  const interactive = app.querySelectorAll('button, a[href], [role=link], input:not([type=hidden]), select, textarea, summary, [tabindex="0"]');
+  for (const el of interactive) {
+    if (el.closest('[hidden], [inert]') || el.getAttribute('aria-hidden') === 'true' || (el.localName === 'input' && el.type === 'file')) continue;
+    let box = el;
+    if (el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) box = el.closest('label, tr') || el;
+    const r = box.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    if (r.width < 44 && r.height < 44) targets.push((el.getAttribute('aria-label') || el.textContent || el.localName).trim().slice(0, 40) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+  }
+  return {
+    nodes: app.querySelectorAll('[data-oad-key]').length,
+    failed: [...app.querySelectorAll('[data-oad-placeholder]')].filter((p) => !(p.getAttribute('data-oad-key') || '').startsWith('/look/expected-failure')).map((p) => p.getAttribute('data-oad-placeholder') + ':' + p.getAttribute('data-oad-key')).filter((x) => x.startsWith('failed') || x.startsWith('malformed')),
+    contrast,
+    targets,
+    width: document.documentElement.scrollWidth,
+  };
+})()`;
+
+interface LookResult {
+  nodes: number;
+  failed: string[];
+  contrast: { pair: string; ratio: number; sample: string }[];
+  targets: string[];
+  width: number;
+}
+
+async function lookShots(cdp: Protocol, base: string, failures: string[], log: string[]): Promise<void> {
+  const runs: { name: string; query: string; width: number; height: number; mode: 'light' | 'dark'; after?: string; focus?: string }[] = [];
+  for (const scene of LOOK_SCENES) {
+    runs.push({ name: `look-${scene}-light`, query: `scene=${scene}&mode=light`, width: 1280, height: 900, mode: 'light' });
+    runs.push({ name: `look-${scene}-dark`, query: `scene=${scene}&mode=dark`, width: 1280, height: 900, mode: 'dark' });
+    runs.push({ name: `look-${scene}-narrow-light`, query: `scene=${scene}&mode=light`, width: 390, height: 844, mode: 'light' });
+  }
+  for (const scene of ['workspace', 'cards', 'controls', 'form']) {
+    runs.push({ name: `look-${scene}-brand-light`, query: `scene=${scene}&mode=light&design=brand`, width: 1280, height: 900, mode: 'light' });
+    runs.push({ name: `look-${scene}-brand-dark`, query: `scene=${scene}&mode=dark&design=brand`, width: 1280, height: 900, mode: 'dark' });
+  }
+  // States a person reaches by hand.
+  runs.push({ name: 'look-workspace-selected-light', query: 'scene=workspace&mode=light', width: 1280, height: 900, mode: 'light', after: `(() => { const s = document.querySelector('.oad-host').shadowRoot; const rows = s.querySelectorAll('.oad-c-table tbody tr'); const td = rows[2] && rows[2].querySelector('td:last-child'); if (!td) return false; td.click(); return true; })()` });
+  runs.push({ name: 'look-workspace-selected-dark', query: 'scene=workspace&mode=dark', width: 1280, height: 900, mode: 'dark', after: `(() => { const s = document.querySelector('.oad-host').shadowRoot; const rows = s.querySelectorAll('.oad-c-table tbody tr'); const td = rows[2] && rows[2].querySelector('td:last-child'); if (!td) return false; td.click(); return true; })()` });
+  runs.push({ name: 'look-workspace-page2-light', query: 'scene=workspace&mode=light', width: 1280, height: 900, mode: 'light', after: `(() => { const b = document.querySelector('.oad-host').shadowRoot.querySelector('[data-action="next-page"]'); if (!b) return false; b.click(); return true; })()` });
+  runs.push({ name: 'look-workspace-page2-narrow-light', query: 'scene=workspace&mode=light', width: 390, height: 844, mode: 'light', after: `(() => { const b = document.querySelector('.oad-host').shadowRoot.querySelector('[data-action="next-page"]'); if (!b) return false; b.click(); return true; })()` });
+  const focusOn = (selector: string): string => `(() => { const el = document.querySelector('.oad-host').shadowRoot.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.focus(); return true; })()`;
+  runs.push({ name: 'look-controls-focus-button-light', query: 'scene=controls&mode=light', width: 1280, height: 900, mode: 'light', focus: focusOn('[data-oad-key="/k/b2"]') });
+  runs.push({ name: 'look-controls-focus-input-light', query: 'scene=controls&mode=light', width: 1280, height: 900, mode: 'light', focus: focusOn('[data-oad-key="/k/t1"] input') });
+  runs.push({ name: 'look-controls-focus-row-light', query: 'scene=controls&mode=light', width: 1280, height: 900, mode: 'light', focus: focusOn('[data-oad-key="/k/table-small"] tbody tr') });
+  runs.push({ name: 'look-controls-focus-button-dark', query: 'scene=controls&mode=dark', width: 1280, height: 900, mode: 'dark', focus: focusOn('[data-oad-key="/k/b2"]') });
+  runs.push({ name: 'look-controls-focus-row-dark', query: 'scene=controls&mode=dark', width: 1280, height: 900, mode: 'dark', focus: focusOn('[data-oad-key="/k/table-small"] tbody tr') });
+  runs.push({ name: 'look-charts-focus-plot-light', query: 'scene=charts&mode=light', width: 1280, height: 900, mode: 'light', focus: focusOn('[data-oad-key="/ch/bar3"] .oad-c-chart-plot') });
+
+  for (const run of runs) {
+    if (only !== '' && !run.name.includes(only)) continue;
+    const t = await openTarget(cdp, `${base}look.html?${run.query}`, run.width, run.height, run.mode);
+    try {
+      const ready = await waitFor(t.evaluate, "document.body && document.body.dataset.ready === 'yes'", 15000);
+      if (!ready) {
+        failures.push(`${run.name}: the look page did not become ready`);
+        continue;
+      }
+      await t.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true');
+      await wait(500);
+      if (run.after !== undefined) {
+        const done = await t.evaluate(run.after);
+        if (done !== true) failures.push(`${run.name}: could not reach the state to capture`);
+        await wait(500);
+      }
+      const check = (await t.evaluate(LOOK_CHECK)) as LookResult;
+      const worst = check.contrast.slice(0, 3);
+      log.push(`${run.name}: ${check.nodes} nodes, worst contrast ${JSON.stringify(worst)}, small targets ${JSON.stringify(check.targets.slice(0, 6))}`);
+      if (check.nodes === 0) failures.push(`${run.name}: nothing was drawn`);
+      if (check.failed.length > 0) failures.push(`${run.name}: a control could not be drawn: ${check.failed.join(' ')}`);
+      const low = check.contrast.filter((c) => c.ratio < 4.5);
+      // The second design system's own colours are its author's choice: its pairs are reported, not failed.
+      if (low.length > 0) (run.query.includes('design=brand') ? log : failures).push(`${run.name}: text below 4.5:1: ${JSON.stringify(low.slice(0, 6))}`);
+      if (check.targets.length > 0) failures.push(`${run.name}: pointer targets under 44 pixels: ${check.targets.slice(0, 8).join('; ')}`);
+      if (run.width < 500 && check.width > run.width + 1) {
+        const wide = await t.evaluate(`(() => { const out = []; const visit = (root) => { for (const el of root.querySelectorAll('*')) { const r = el.getBoundingClientRect(); if (r.right > ${run.width} + 1 && r.width > 0 && !el.closest('.oad-c-table-wrap')) out.push(el.localName + '.' + [...el.classList].join('.') + ' ' + Math.round(r.left) + '..' + Math.round(r.right)); if (el.shadowRoot) visit(el.shadowRoot); } }; visit(document); return out.slice(0, 8); })()`);
+        failures.push(`${run.name}: the page is ${check.width}px wide at ${run.width}px: ${JSON.stringify(wide)}`);
+      }
+      if (run.focus !== undefined) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 }, t.sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 }, t.sessionId);
+        const focused = await t.evaluate(run.focus);
+        if (focused !== true) failures.push(`${run.name}: nothing to focus`);
+        await wait(300);
+        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }, t.sessionId);
+        writeFileSync(join(outDir, `${run.name}.png`), Buffer.from(shot.data, 'base64'));
+        log.push(`${run.name}: ${join(outDir, `${run.name}.png`)}`);
+        continue;
+      }
+      await t.evaluate('window.scrollTo(0, 0)');
+      await wait(150);
+      const metrics = await cdp.send<{ cssContentSize: { width: number; height: number } }>('Page.getLayoutMetrics', {}, t.sessionId);
+      const height = Math.min(9000, Math.ceil(metrics.cssContentSize.height));
+      const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: run.width, height, scale: 1 } }, t.sessionId);
+      writeFileSync(join(outDir, `${run.name}.png`), Buffer.from(shot.data, 'base64'));
+      log.push(`${run.name}: ${join(outDir, `${run.name}.png`)}`);
+    } finally {
+      for (const p of t.problems) {
+        log.push(`${run.name}: ${p}`);
+        failures.push(`${run.name}: ${p}`);
+      }
+      await t.close();
+    }
+  }
+}
+
 async function main(): Promise<number> {
   if (!existsSync(join(dist, 'gallery.html'))) throw new Error('dist/gallery.html is missing: run node scripts/build.ts first');
   mkdirSync(outDir, { recursive: true });
@@ -596,6 +763,7 @@ async function main(): Promise<number> {
       await cdp.send('Target.closeTarget', { targetId });
     }
     if (existsSync(join(dist, 'playground.html'))) await playgroundShots(cdp, server.url, failures, log);
+    if (existsSync(join(dist, 'look.html'))) await lookShots(cdp, server.url, failures, log);
     await cdp.send('Browser.close').catch(() => undefined);
     await Promise.race([exited, wait(10000)]);
   } finally {

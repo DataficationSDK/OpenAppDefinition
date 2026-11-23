@@ -7,7 +7,7 @@
 import { clean, safeUrl, setAttr } from '../dom.ts';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, fieldStr, int, num, obj, oneOf, str } from '../paint/tree.ts';
-import { TONES, TONE_ICON, TONE_MARK, TONE_WORDS, labelOf, setText, text } from './common.ts';
+import { TONES, TONE_ICON, TONE_WORDS, labelOf, setText, text } from './common.ts';
 import type { Tone } from './common.ts';
 
 export const textControl: ControlRenderer = (ctx) => {
@@ -177,8 +177,10 @@ export const badge: ControlRenderer = (ctx) => {
     update(node) {
       const tone = oneOf(node.props['tone'], TONES, 'neutral');
       for (const t of TONES) element.classList.toggle(`oad-badge--${t}`, t === tone && t !== 'neutral');
-      setText(mark, TONE_MARK[tone]);
-      setAttr(mark, 'hidden', TONE_MARK[tone] === '');
+      // The tone is told apart by lightness as well as hue (a problem is a solid fill), and given in words to assistive technology.
+      setText(mark, '');
+      setAttr(mark, 'hidden', true);
+      setAttr(element, 'aria-description', TONE_WORDS[tone] === '' ? null : TONE_WORDS[tone]);
       setText(label, text(node, 'label', 200));
     },
   };
@@ -203,7 +205,9 @@ export const stat: ControlRenderer = (ctx) => {
     update(node) {
       setText(label, labelOf(node));
       const v = node.props['value'];
-      const shown = typeof v === 'number' && Number.isFinite(v) ? ctx.format.number(v, node.props['format'], node.props['currency'], { maximumFractionDigits: 2 }) : typeof v === 'string' ? clean(v, 200) : '';
+      // A whole amount of money is shown without cents, as a figure reads best.
+      const digits = node.props['format'] === 'currency' && typeof v === 'number' && Number.isInteger(v) && Math.abs(v) >= 100 ? 0 : 2;
+      const shown = typeof v === 'number' && Number.isFinite(v) ? ctx.format.number(v, node.props['format'], node.props['currency'], { maximumFractionDigits: digits }) : typeof v === 'string' ? clean(v, 200) : '';
       setText(value, shown);
       const t = obj(node.props, 'trend');
       const direction = oneOf(t?.['direction'], ['up', 'down', 'flat'], 'flat');
@@ -242,7 +246,9 @@ export const progress: ControlRenderer = (ctx) => {
       const clamped = Math.min(m, Math.max(0, v));
       setAttr(bar, 'value', clamped);
       const pct = ctx.format.number(clamped / m, 'percent', undefined, { maximumFractionDigits: 0 });
-      const words = m === 100 ? pct : `${ctx.format.number(v, 'plain', undefined, { maximumFractionDigits: 2 })} of ${ctx.format.number(m, 'plain', undefined, { maximumFractionDigits: 2 })} (${pct})`;
+      const fmt = node.props['format'] === 'currency' ? 'currency' : 'plain';
+      const money = (x: number): string => ctx.format.number(x, fmt, node.props['currency'], { maximumFractionDigits: fmt === 'currency' && Number.isInteger(v) && Number.isInteger(m) ? 0 : 2 });
+      const words = m === 100 && fmt === 'plain' ? pct : `${money(v)} of ${money(m)} (${pct})`;
       setText(amount, words);
       setAttr(bar, 'aria-valuetext', words);
     },

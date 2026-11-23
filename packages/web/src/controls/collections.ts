@@ -5,9 +5,9 @@
  */
 import { clean, setAttr } from '../dom.ts';
 import type { ViewNode } from '@openappdefinition/view';
-import type { ControlRenderer } from '../paint/types.ts';
+import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { field, fieldNum, fieldStr, isPlain, list, oneOf, records, slot } from '../paint/tree.ts';
-import { formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
+import { CORE, formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
 
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
@@ -121,30 +121,44 @@ function rowsOf(node: ViewNode): Row[] {
   return out;
 }
 
+/** Text cells longer than this keep their full text in a tooltip, since the cell shows at most two lines. */
+const LONG_CELL = 80;
+
 /**
- * A table. Sortable column headings are buttons inside headers carrying
- * `aria-sort`. Rows can be picked when the author handles `select`, binds
- * the selection or allows several: each row then has a checkbox, Enter or
- * Space on it picks the row, and the arrow keys move between rows. On
- * narrow screens each row is shown as a card with the column names.
+ * A table, drawn as a data grid: one box with a pinned header row, rows
+ * with hairline separators, and one compact paging line under it. It stays
+ * a real table for assistive technology. Sortable column headings are
+ * buttons inside headers carrying `aria-sort`. When rows can be picked (the
+ * author handles `select`, binds the selection or allows several) the table
+ * takes the grid role and each row carries `aria-selected`: with single
+ * selection the whole row is the target and takes focus (Enter or Space
+ * picks it, the arrow keys, Home and End move between rows); with multiple
+ * selection a slim column of checkboxes is added as well. Cells are drawn by
+ * their column's format: numbers right-aligned in tabular figures, dates in
+ * a compact form, booleans as a mark with words for assistive technology,
+ * and `custom` cells by the cell slot. On a narrow screen the grid scrolls
+ * sideways inside its box with the first column pinned.
  */
 export const table: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
-  const caption = h('caption', { class: 'oad-c-table-caption', attrs: { dir: 'auto' } });
+  const caption = h('caption', { class: 'oad-c-table-caption oad-visually-hidden', attrs: { dir: 'auto' } });
   const headRow = h('tr', null);
   const thead = h('thead', null, headRow);
   const tbody = h('tbody', null);
   const tableEl = h('table', { class: 'oad-c-table-grid' }, caption, thead, tbody);
   const wrap = h('div', { class: 'oad-c-table-wrap' }, tableEl);
-  const empty = h('p', { class: 'oad-c-empty oad-muted', attrs: { hidden: true, dir: 'auto' } });
-  const prev = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'previous-page' } }, ctx.icon('back'), h('span', null, 'Previous'));
-  const next = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'next-page' } }, h('span', null, 'Next'), ctx.icon('forward'));
+  const empty = h('p', { class: 'oad-c-empty', attrs: { hidden: true, dir: 'auto' } });
+  const prev = h('button', { class: 'oad-btn oad-icon-btn', attrs: { type: 'button', 'data-action': 'previous-page', 'aria-label': 'Previous page' } }, ctx.icon('back'));
+  const next = h('button', { class: 'oad-btn oad-icon-btn', attrs: { type: 'button', 'data-action': 'next-page', 'aria-label': 'Next page' } }, ctx.icon('forward'));
   const pageText = h('span', { class: 'oad-c-pager-text', attrs: { 'aria-live': 'polite' } });
-  const pager = h('nav', { class: 'oad-c-pager', attrs: { hidden: true } }, prev, pageText, next);
-  const element = h('div', { class: 'oad-c-table' }, wrap, empty, pager);
+  const pager = h('nav', { class: 'oad-c-pager', attrs: { hidden: true } }, pageText, prev, next);
+  const box = h('div', { class: 'oad-c-table-box' }, wrap, empty, pager);
+  const element = h('div', { class: 'oad-c-table' }, box);
   const heads = new Map<string, HTMLElement>();
   const rows = new Map<string, HTMLElement>();
+  const drawn = new WeakMap<HTMLElement, string>();
   let selectable = false;
+  let multiple = false;
   let page = 1;
 
   const goTo = (p: number): void => {
@@ -164,20 +178,33 @@ export const table: ControlRenderer = (ctx) => {
     if (tr === null || tr.parentElement !== tbody || fromInteractive(event, tr)) return;
     pick(tr);
   });
+  /** Moves focus to a row (single selection) or its checkbox (multiple). */
+  const focusRow = (tr: Element | null | undefined): void => {
+    if (tr === null || tr === undefined) return;
+    const target = multiple ? (tr.querySelector('.oad-c-row-pick') as HTMLElement | null) : (tr as HTMLElement);
+    if (target === null) return;
+    if (!multiple) for (const r of Array.from(tbody.children)) setAttr(r, 'tabindex', r === tr ? 0 : -1);
+    target.focus();
+  };
   tbody.addEventListener('keydown', (event) => {
+    if (!selectable) return;
     const t = event.target as HTMLElement;
-    if (!selectable || !t.classList.contains('oad-c-row-pick')) return;
-    const tr = t.closest('tr') as HTMLElement | null;
+    const onRow = !multiple && t.localName === 'tr' && t.parentElement === tbody;
+    const onBox = multiple && t.classList.contains('oad-c-row-pick');
+    if (!onRow && !onBox) return;
+    const tr = (onRow ? t : t.closest('tr')) as HTMLElement | null;
     if (tr === null) return;
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' || (onRow && event.key === ' ')) {
       event.preventDefault();
       pick(tr);
       return;
     }
-    const sibling = event.key === 'ArrowDown' ? tr.nextElementSibling : event.key === 'ArrowUp' ? tr.previousElementSibling : null;
-    if (sibling !== null) {
+    const list = Array.from(tbody.children);
+    const at = list.indexOf(tr);
+    const to = event.key === 'ArrowDown' ? list[at + 1] : event.key === 'ArrowUp' ? list[at - 1] : event.key === 'Home' ? list[0] : event.key === 'End' ? list[list.length - 1] : undefined;
+    if (to !== undefined) {
       event.preventDefault();
-      (sibling.querySelector('.oad-c-row-pick') as HTMLElement | null)?.focus();
+      focusRow(to);
     }
   });
 
@@ -189,15 +216,23 @@ export const table: ControlRenderer = (ctx) => {
       const sort = field(d, 'sort');
       const sortField = fieldStr(sort, 'field');
       const sortDir = fieldStr(sort, 'direction');
-      const multiple = node.props['selection'] === 'multiple';
+      multiple = node.props['selection'] === 'multiple';
       selectable = ctx.can('select') && (ctx.handles('select') || node.writable['selected'] === 'bound' || multiple);
       const label = labelOf(node);
       setText(caption, label);
       setAttr(caption, 'hidden', label === '');
       setAttr(pager, 'aria-label', label === '' ? 'Pages' : `Pages of ${label}`);
       setAttr(element, 'data-selectable', selectable);
+      setAttr(element, 'data-multiple', selectable && multiple);
+      setAttr(element, 'data-disabled', node.disabled);
+      setAttr(tableEl, 'role', selectable ? 'grid' : null);
+      setAttr(tableEl, 'aria-multiselectable', selectable && multiple ? 'true' : null);
+      setAttr(tableEl, 'aria-readonly', selectable ? 'true' : null);
+      // A table that is the main content of its view, not one inside a card, a dialog or an item, scrolls inside its own box.
+      setAttr(element, 'data-main', !ctx.ancestors().some((a) => a.control === `${CORE}dialog` || a.control === `${CORE}list` || a.control === `${CORE}table` || (a.control === `${CORE}group` && a.props['emphasis'] === 'high')));
 
-      const headItems: { id: string; item: Column | null }[] = selectable ? [{ id: '\u0000pick', item: null }] : [];
+      const firstField = columns[0]?.field;
+      const headItems: { id: string; item: Column | null }[] = selectable && multiple ? [{ id: '\u0000pick', item: null }] : [];
       for (const c of columns) headItems.push({ id: `f:${c.field}`, item: c });
       keyed(
         headRow,
@@ -214,6 +249,7 @@ export const table: ControlRenderer = (ctx) => {
             return;
           }
           setAttr(th, 'data-numeric', NUMERIC.has(c.format));
+          setAttr(th, 'data-first', c.field === firstField);
           const sorted = c.field === sortField ? (sortDir === 'desc' ? 'descending' : 'ascending') : null;
           const canSort = c.sortable && ctx.can('sort');
           setAttr(th, 'aria-sort', canSort || sorted !== null ? (sorted ?? 'none') : null);
@@ -236,7 +272,14 @@ export const table: ControlRenderer = (ctx) => {
           setAttr(th, 'data-field', c.field);
           if (b !== null) {
             setText(b.querySelector('.oad-c-sort-label') as HTMLElement, c.label);
-            setText(b.querySelector('.oad-c-sort-mark') as HTMLElement, sorted === 'ascending' ? '\u25B2' : sorted === 'descending' ? '\u25BC' : '\u21C5');
+            const mark = b.querySelector('.oad-c-sort-mark') as HTMLElement;
+            const shown = sorted === 'ascending' ? 'up' : sorted === 'descending' ? 'down' : 'none';
+            if (mark.getAttribute('data-sort') !== shown) {
+              mark.replaceChildren();
+              const svg = ctx.icon(shown === 'none' ? 'sort' : shown);
+              if (svg !== null) mark.append(svg);
+              setAttr(mark, 'data-sort', shown);
+            }
             setAttr(b, 'data-next', sorted === 'ascending' ? 'desc' : 'asc');
             b.disabled = node.disabled;
           } else setText(th.firstElementChild as HTMLElement, c.label);
@@ -247,6 +290,9 @@ export const table: ControlRenderer = (ctx) => {
       const shown = rowsOf(node);
       const cells = new Map(slot(node, 'cell').map((i) => [i.id, i.nodes]));
       const byField = new Map(columns.map((c) => [c.field, c]));
+      // One row takes focus at a time: the selected one, otherwise the first.
+      const focusId = selectable && !multiple ? (shown.find((r) => r.selected) ?? shown[0])?.id : undefined;
+      const active = tbody.contains(tbody.ownerDocument.activeElement) || tbody.contains((tbody.getRootNode() as Document | ShadowRoot).activeElement ?? null);
       keyed(
         tbody,
         rows,
@@ -255,9 +301,14 @@ export const table: ControlRenderer = (ctx) => {
         (tr, row) => {
           setAttr(tr, 'data-index', row.index);
           setAttr(tr, 'data-selected', row.selected);
+          setAttr(tr, 'aria-selected', selectable ? (row.selected ? 'true' : 'false') : null);
+          // While focus is on a row it stays where it is; otherwise the selected or first row is the one to Tab to.
+          if (!selectable || multiple) setAttr(tr, 'tabindex', null);
+          else if (!active) setAttr(tr, 'tabindex', row.id === focusId ? 0 : -1);
+          else if (!tr.hasAttribute('tabindex')) setAttr(tr, 'tabindex', -1);
           const tdMap = new Map<string, HTMLElement>();
           for (const td of Array.from(tr.children) as HTMLElement[]) tdMap.set(td.getAttribute('data-cell') ?? '', td);
-          const items: { id: string; item: { cell: Row['cells'][number] | null } }[] = selectable ? [{ id: '\u0000pick', item: { cell: null } }] : [];
+          const items: { id: string; item: { cell: Row['cells'][number] | null } }[] = selectable && multiple ? [{ id: '\u0000pick', item: { cell: null } }] : [];
           for (const c of row.cells) if (byField.has(c.field)) items.push({ id: `f:${c.field}`, item: { cell: c } });
           const firstText = row.cells.find((c) => typeof c.value === 'string' || typeof c.value === 'number');
           keyed(
@@ -268,40 +319,43 @@ export const table: ControlRenderer = (ctx) => {
               const td = h('td', { attrs: { 'data-cell': id } });
               if (cell === null) {
                 td.classList.add('oad-c-pick-col');
-                const box = h('input', { class: 'oad-c-row-pick', attrs: { type: 'checkbox' } });
-                box.addEventListener('change', () => {
+                const pickBox = h('input', { class: 'oad-c-row-pick', attrs: { type: 'checkbox' } });
+                pickBox.addEventListener('change', () => {
                   // The checkbox shows the tree's selection until the session answers.
-                  box.checked = tr.getAttribute('data-selected') !== null;
+                  pickBox.checked = tr.getAttribute('data-selected') !== null;
                   pick(tr);
                 });
-                td.append(box);
+                td.append(pickBox);
               }
               return td;
             },
             (td, { cell }) => {
               if (cell === null) {
-                const box = td.querySelector('input') as HTMLInputElement;
-                box.checked = row.selected;
-                box.disabled = node.disabled;
+                const pickBox = td.querySelector('input') as HTMLInputElement;
+                pickBox.checked = row.selected;
+                pickBox.disabled = node.disabled;
                 const name = firstText === undefined ? `row ${row.index + 1}` : formatCell(ctx, firstText.value, byField.get(firstText.field)?.format ?? 'text', byField.get(firstText.field)?.currency).slice(0, 80);
-                setAttr(box, 'aria-label', `Select ${name}`);
+                setAttr(pickBox, 'aria-label', `Select ${name}`);
                 return;
               }
               const col = byField.get(cell.field) as Column;
               setAttr(td, 'data-label', col.label);
               setAttr(td, 'data-numeric', NUMERIC.has(col.format));
+              setAttr(td, 'data-format', col.format);
+              setAttr(td, 'data-first', col.field === firstField);
               if (cell.slot !== null) {
                 const nodes = cells.get(cell.slot);
                 if (nodes !== undefined) {
+                  if (drawn.has(td)) {
+                    drawn.delete(td);
+                    td.replaceChildren();
+                  }
                   ctx.children(td, nodes);
                   return;
                 }
               }
               ctx.children(td, []);
-              const t = formatCell(ctx, cell.value, col.format, col.currency ?? ctx.currency);
-              if (t === '') {
-                td.replaceChildren(h('span', { class: 'oad-visually-hidden' }, 'none'));
-              } else if (td.childNodes.length !== 1 || td.firstChild?.nodeType !== 3 || td.textContent !== t) td.replaceChildren(t);
+              drawCell(td, cell.value, col);
             },
             (td) => ctx.children(td, []),
           );
@@ -314,19 +368,59 @@ export const table: ControlRenderer = (ctx) => {
       const count = fieldNum(d, 'count') ?? shown.length;
       const isEmpty = shown.length === 0;
       setText(empty, text(node, 'empty', 500) || 'No rows to show.');
-      setAttr(empty, 'hidden', !isEmpty || count > 0);
-      setAttr(wrap, 'hidden', isEmpty && count === 0);
+      setAttr(empty, 'hidden', !isEmpty);
+      setAttr(tbody, 'hidden', isEmpty);
 
       page = fieldNum(d, 'page') ?? 1;
       const pageCount = field(d, 'pageCount');
       const pageSize = fieldNum(d, 'pageSize');
+      const total = fieldNum(d, 'total');
       const known = typeof pageCount === 'number' && Number.isFinite(pageCount);
       const paged = (known && (pageCount as number) > 1) || (pageCount === null && pageSize !== undefined);
       const canPage = ctx.can('page') || ctx.canWrite('page');
       setAttr(pager, 'hidden', !paged);
-      setText(pageText, known ? `Page ${page} of ${pageCount as number}` : `Page ${page}`);
+      setText(pageText, pagerWords(ctx, page, pageSize, shown.length, total ?? (known && pageSize === undefined ? count : undefined)));
       prev.disabled = !canPage || page <= 1;
       next.disabled = !canPage || (known ? page >= (pageCount as number) : pageSize === undefined || shown.length < pageSize);
     },
   };
+
+  /** A cell's value by its column's format. Everything is text: nothing from the value becomes markup. */
+  function drawCell(td: HTMLElement, value: unknown, col: Column): void {
+    const sig = JSON.stringify([value ?? null, col.format, col.currency ?? null]);
+    if (drawn.get(td) === sig) return;
+    drawn.set(td, sig);
+    const t = formatCell(ctx, value, col.format, col.currency ?? ctx.currency);
+    if (t === '') {
+      td.replaceChildren(h('span', { class: 'oad-visually-hidden' }, 'none'));
+      return;
+    }
+    if (col.format === 'boolean' && (value === true || value === false)) {
+      // A mark for yes and nothing for no, with the word for assistive technology.
+      td.replaceChildren(value ? h('span', { class: 'oad-c-cell-yes', attrs: { 'aria-hidden': 'true' } }, ctx.icon('check')) : '', h('span', { class: 'oad-visually-hidden' }, t));
+      return;
+    }
+    if ((col.format === 'date' || col.format === 'datetime') && typeof value === 'string') {
+      const short = ctx.format.shortDate(value, col.format);
+      td.replaceChildren(h('time', { attrs: { datetime: value.slice(0, 40), title: t } }, short));
+      return;
+    }
+    if (col.format === 'text' || col.format === 'custom') {
+      // Short text stays on one line; long text wraps to at most two.
+      setAttr(td, 'data-long', [...t].length > 32);
+      td.replaceChildren(h('span', { class: 'oad-c-cell-text', attrs: { dir: 'auto', title: [...t].length > LONG_CELL ? t.slice(0, 1000) : null } }, t));
+      return;
+    }
+    td.replaceChildren(t);
+  }
 };
+
+/** "1 to 50 of 2,847", or "51 to 100" when the total is not known. */
+function pagerWords(ctx: RenderContext, page: number, pageSize: number | undefined, shown: number, total: number | undefined): string {
+  if (pageSize === undefined) return total === undefined ? `Page ${ctx.format.number(page)}` : `${ctx.format.number(total)} rows`;
+  if (shown === 0) return total === undefined ? `Page ${ctx.format.number(page)}` : `None of ${ctx.format.number(total)}`;
+  const from = (page - 1) * pageSize + 1;
+  const to = from + shown - 1;
+  const range = `${ctx.format.number(from)} to ${ctx.format.number(to)}`;
+  return total === undefined ? range : `${range} of ${ctx.format.number(total)}`;
+}
