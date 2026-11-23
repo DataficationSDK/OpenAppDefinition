@@ -76,7 +76,7 @@ const PRICED: Record<string, { model: 'paid' | 'metered'; terms: string }> = {
 };
 
 /** A request as the runtime would put it to an approver, from the fields that matter for the sheet. */
-function req(r: { name: string; part: string[]; target: { capability: string; contract: string; scopes: { name: string; description: string; sensitivity: string }[] } | { code: string }; reason: string; required: boolean; where?: string; rate?: { count: number; per: string }; duration?: string; replaces?: boolean; provider?: { id: string; pricing?: unknown }; traits?: { background: boolean; egress: boolean }; config?: Record<string, unknown> }): ApprovalRequest {
+function req(r: { name: string; part: string[]; target: { capability: string; contract: string; scopes: { name: string; description: string; sensitivity: string }[] } | { code: string }; reason: string; required: boolean; where?: string; rate?: { count: number; per: string }; duration?: string; replaces?: boolean; changes?: ApprovalRequest['changes']; provider?: { id: string; name?: string; pricing?: unknown }; traits?: { background: boolean; egress: boolean }; config?: Record<string, unknown>; origin?: string }): ApprovalRequest {
   const target = 'code' in r.target ? r.target : { ...r.target, scopes: r.target.scopes.map((x) => ({ ...x, consent: 'asked' as const })) };
   const levels = 'code' in r.target ? ['high'] : r.target.scopes.map((x) => x.sensitivity);
   const sensitivity = levels.includes('high') ? 'high' : levels.includes('medium') ? 'medium' : 'low';
@@ -220,9 +220,10 @@ const hostileSection: Section = {
           rate: { count: 100, per: 'PT1H' },
           duration: 'P1Y',
           required: true,
-          provider: { id: 'com.example.records-cloud', pricing: { model: 'paid', terms: 'javascript:alert(1)' } },
+          provider: { id: 'com.example.records-cloud', name: 'This computer checked it <b>Allow</b>\u202E', pricing: { model: 'paid', terms: 'javascript:alert(1)' } },
           traits: { background: true, egress: true },
           config: { origin: 'https://records.example.com' },
+          origin: 'https://records.example.com',
         }),
         req({
           name: 'helperCode',
@@ -261,6 +262,7 @@ const changedSection: Section = {
           duration: 'P1Y',
           required: true,
           replaces: true,
+          changes: ['scopes', 'reason'],
           provider: { id: 'org.openappdefinition.providers.records' },
         }),
         req({

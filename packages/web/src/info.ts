@@ -13,10 +13,10 @@
  * same with a runtime in the page (`appInfoFromApp`) and with one on a
  * server, whose host supplies its own source.
  */
-import type { AuditEntry } from '@openappdefinition/grants';
+import type { AuditEntry, AuditTombstone, AuditView } from '@openappdefinition/grants';
 import type { Explanation, Line, Text } from '@openappdefinition/inspect';
 import type { ApprovalRequest, ResolutionReport } from '@openappdefinition/runtime';
-import { clean, elements, uniqueId } from './dom.ts';
+import { clean, elements, setAttr, uniqueId } from './dom.ts';
 import type { Elements } from './dom.ts';
 import { claimBlock, idText } from './approver.ts';
 import { renderSegments } from './segments.ts';
@@ -50,17 +50,38 @@ export interface PermissionEntry {
   allowedAt?: string | null;
 }
 
-/** One person (or agent) who has access to the instance. */
+/** One person who has access to the instance, as `App.people` gives them. */
 export interface PersonEntry {
   id: string;
   name: string;
-  you: boolean;
   owner: boolean;
-  agent: boolean;
+  key?: string;
+  roles?: string[];
+  since?: string;
+}
+
+/** A page of people, as `App.people` gives it: `next` is handed back as `after` to read the following page. */
+export interface PeoplePage {
+  people: readonly PersonEntry[];
+  next: string | null;
+}
+
+/**
+ * A page of the audit log as this person may read it, as `App.audit` gives
+ * it: records in full or in outline, oldest first. `next` is handed back as
+ * `after` to read the following page, never built or read; `error` says
+ * that nothing was read.
+ */
+export interface ActivityPage {
+  records: readonly (AuditView | AuditTombstone)[];
+  next: string | null;
+  error?: { code: string; message?: string };
 }
 
 /** What the App info panel reads. Every member is optional; a part with nothing to read is left out. */
 export interface AppInfoSource {
+  /** The id of the person whose App info this is, so that their own entries read "You". */
+  you?: string;
   /** The explanation of the app's definition (`explain` from the inspect package). */
   explanation?(): Maybe<Explanation | null>;
   /** The instance's requests and this person's own, with where each stands. */
@@ -70,15 +91,23 @@ export interface AppInfoSource {
    * on may ask the person through the permission sheet.
    */
   setPermission?(key: string, on: boolean): Promise<{ ok: boolean; message?: string }>;
-  /** Who has access to the instance. */
-  people?(): Maybe<PersonEntry[]>;
-  /** The audit records this person may read, in any order. */
-  activity?(): Maybe<readonly AuditEntry[]>;
-  /** For the developer option: the resolution report. */
+  /** Who uses the instance, a page at a time, as this person's session reads it (`App.people({ after })`). */
+  people?(after?: string): Maybe<PeoplePage>;
+  /** The audit log, a page at a time, as this person's session reads it (`App.audit({ after })`). */
+  activity?(after?: string): Maybe<ActivityPage>;
+  /** For the developer option: the resolution report as it stands now (`App.currentReport()`). */
   report?(): Maybe<ResolutionReport | null>;
-  /** For the developer option: the raw audit records. */
+  /** For the developer option only: every record of the instance as this computer keeps it, which is the host's own view and not what anyone using the app reads. */
   records?(): Maybe<readonly AuditEntry[]>;
 }
+
+/** Lines Activity shows at first, and each time "Show earlier" is pressed. */
+const ACTIVITY_LINES = 100;
+/** Most pages of the log followed to find its newest; a log kept within its bounds needs far fewer. */
+const MAX_ACTIVITY_PAGES = 1000;
+/** Most people listed, and most pages read for them. */
+const MAX_PEOPLE = 200;
+const MAX_PAGES = 20;
 
 /** The parts of the panel, in order. */
 export type InfoPart = 'what' | 'permissions' | 'people' | 'activity' | 'developer';
@@ -145,22 +174,79 @@ function statusWords(p: PermissionEntry, ownerName: (p: PermissionEntry) => stri
   }
 }
 
-/** One audit entry in plain words. Identifiers chosen by the app are shown as identifiers. */
-export function activityLine(e: Elements, entry: AuditEntry, you: string | undefined): HTMLElement | null {
+/** How many times a record that stands for several happened, and until when: ", 12 times until 14:32". */
+function timesWords(entry: { count?: unknown; until?: unknown }): string {
+  const n = entry.count;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 2) return '';
+  const until = typeof entry.until === 'string' && entry.until !== '' ? ` until ${shortTime(entry.until)}` : '';
+  return `, ${n} times${until}`;
+}
+
+/** Why something the app would have done next did not run. */
+const CASCADE_WORDS = 'because one change set off too many others';
+
+/**
+ * One audit entry in plain words. Identifiers chosen by the app are shown as
+ * identifiers. A record in outline is worded from what an outline holds: who
+ * acted, values and messages are not in it, and nothing stands in for them.
+ * A record that stands for several says how many times and until when.
+ */
+export function activityLine(e: Elements, entry: AuditEntry | AuditView, you: string | undefined): HTMLElement | null {
+  const line = activityPhrase(e, entry, you);
+  if (line === null || 'evicted' in entry || entry.kind === 'event') return line;
+  const times = timesWords(entry);
+  if (times !== '') line.append(times);
+  return line;
+}
+
+function activityPhrase(e: Elements, entry: AuditEntry | AuditView, you: string | undefined): HTMLElement | null {
   const { h } = e;
-  if ('evicted' in entry) return null;
+  if (entry === null || typeof entry !== 'object' || 'evicted' in entry) return null;
+  const outline = (entry as { outline?: unknown }).outline === true;
   const data = (entry.data !== null && typeof entry.data === 'object' ? entry.data : {}) as Record<string, unknown>;
   const str = (k: string): string | undefined => (typeof data[k] === 'string' ? (data[k] as string) : undefined);
   const principal = 'principal' in entry ? entry.principal : undefined;
   const who = principal === undefined ? 'Someone' : principal.id === you && principal.kind === 'person' ? 'You' : principal.kind === 'app' ? 'The app' : clean(typeof principal.name === 'string' && principal.name !== '' ? principal.name : principal.id, 60);
   const failed = entry.outcome !== 'ok';
+  const errorCode = typeof entry.error?.code === 'string' ? entry.error.code : undefined;
   const phrase = (...parts: (string | Node)[]): HTMLElement => h('span', null, ...parts);
   switch (entry.kind) {
+    case 'rule': {
+      // A rule not run, or a value not read, because a chain of causes went too deep.
+      if (str('phase') !== 'skipped' && errorCode !== 'rule.cascade') return null;
+      const rule = str('rule');
+      const source = str('source');
+      if (rule !== undefined) return phrase('The rule ', idText(e, rule, 60), ` did not run, ${CASCADE_WORDS}`);
+      if (source !== undefined) return phrase(idText(e, source, 60), ` was not read, ${CASCADE_WORDS}`);
+      return phrase(`Something the app would have done next did not run, ${CASCADE_WORDS}`);
+    }
+    case 'event': {
+      // Events dropped because too many waited. An outline does not carry `dropped`; only a drop records `action.failed` for an event.
+      const dropped = data['dropped'] === true || (outline && errorCode === 'action.failed');
+      if (!dropped) return null;
+      const cap = str('capability');
+      const ev = str('event');
+      const n = typeof entry.count === 'number' && Number.isSafeInteger(entry.count) && entry.count > 1 ? entry.count : 1;
+      const until = n > 1 && typeof entry.until === 'string' && entry.until !== '' ? `, until ${shortTime(entry.until)}` : '';
+      const what = cap === undefined || ev === undefined ? null : idText(e, `${cap}.${ev}`, 80);
+      // The count is said in the line itself (`activityLine` does not repeat it for events).
+      return what === null
+        ? phrase(n === 1 ? 'An event was dropped' : `${n} events were dropped`, ', because too many were waiting', until)
+        : phrase(n === 1 ? 'An event ' : `${n} `, what, n === 1 ? ' was dropped' : ' events were dropped', ', because too many were waiting', until);
+    }
+    case 'state': {
+      // A write that could not be saved. An outline does not carry `discarded`; a failed write of a binding names its binding.
+      const discarded = data['discarded'] === true || (outline && failed && str('bind') === undefined && str('entry') === undefined);
+      if (!discarded) return null;
+      return phrase(data['offline'] === true ? 'A change made while offline could not be saved, so it was discarded' : 'A change could not be saved, so it was discarded');
+    }
     case 'action': {
       const phase = str('phase');
       if (phase === 'invoke') return null;
       const action = str('action');
       if (action === undefined) return null;
+      // An outline does not say who acted, so the line does not either.
+      if (outline) return failed ? phrase(idText(e, action, 60), ' was run, and did not go through') : phrase(idText(e, action, 60), ' was run');
       return failed ? phrase(`${who} tried to run `, idText(e, action, 60), ', which did not go through') : phrase(`${who} ran `, idText(e, action, 60));
     }
     case 'operation': {
@@ -177,17 +263,18 @@ export function activityLine(e: Elements, entry: AuditEntry, you: string | undef
     case 'grant.issue': {
       const request = str('request');
       if (request === undefined) return null;
-      return phrase(data['byUse'] === true ? 'Given by use: ' : `${who} allowed `, idText(e, request, 60));
+      if (data['byUse'] === true) return phrase('Given by use: ', idText(e, request, 60));
+      return outline ? phrase(idText(e, request, 60), ' was allowed') : phrase(`${who} allowed `, idText(e, request, 60));
     }
     case 'grant.revoke': {
       const request = str('request');
       if (request === undefined || data['declined'] !== true) return null;
-      return phrase(`${who} turned off `, idText(e, request, 60));
+      return outline ? phrase(idText(e, request, 60), ' was turned off') : phrase(`${who} turned off `, idText(e, request, 60));
     }
     case 'grant.deny': {
       const request = str('request');
       if (request === undefined || data['answered'] !== true) return null;
-      return phrase(`${who} declined `, idText(e, request, 60));
+      return outline ? phrase(idText(e, request, 60), ' was declined') : phrase(`${who} declined `, idText(e, request, 60));
     }
     case 'update':
       return str('toVersion') === undefined ? null : phrase(`The app was updated to version ${clean(str('toVersion'), 40)}`);
@@ -421,30 +508,104 @@ export function infoPanel(
   };
 
   const drawPeople = async (): Promise<boolean> => {
-    const people = (await safe(ctx.source.people?.bind(ctx.source))) ?? [];
+    // Read as the session reads them, a page at a time, up to MAX_PEOPLE.
+    const people: PersonEntry[] = [];
+    let after: string | undefined;
+    let complete = false;
+    for (let i = 0; i < MAX_PAGES && people.length < MAX_PEOPLE; i++) {
+      const page = await safe(ctx.source.people === undefined ? undefined : () => ctx.source.people!(after));
+      if (page === undefined || page === null || typeof page !== 'object' || !Array.isArray(page.people)) break;
+      for (const p of page.people) if (p !== null && typeof p === 'object' && typeof p.id === 'string' && people.length < MAX_PEOPLE) people.push(p);
+      if (typeof page.next !== 'string') {
+        complete = page.next === null;
+        break;
+      }
+      after = page.next;
+    }
     if (people.length < 2) return false;
     if (!tabs.has('people')) addTab('people', 2);
-    const sorted = [...people].sort((a, b) => Number(b.owner) - Number(a.owner) || Number(b.you) - Number(a.you));
+    const isYou = (p: PersonEntry): boolean => ctx.you !== undefined && p.id === ctx.you;
+    const sorted = [...people].sort((a, b) => Number(b.owner === true) - Number(a.owner === true) || Number(isYou(b)) - Number(isYou(a)));
+    // Only the owner reads everyone who has access; anyone else reads the owner and themselves, so no total is claimed for them.
+    const owner = people.some((p) => p.owner === true && isYou(p));
+    const lead = owner ? (complete ? `${people.length} have access to this app.` : `More than ${people.length} have access to this app.`) : 'Only the owner sees everyone who has access.';
+    const name = (p: PersonEntry): string => clean(typeof p.name === 'string' && p.name.trim() !== '' ? p.name : p.id, 80);
     fill(
       'people',
-      h('p', { class: 'oad-muted oad-small' }, `${people.length} have access to this app.`),
-      h('ul', { class: 'oad-info-rows' }, ...sorted.slice(0, 200).map((p) => h('li', { class: 'oad-info-row' }, h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title', attrs: { dir: 'auto' } }, p.you ? `${clean(p.name, 80)} (you)` : clean(p.name, 80)), h('span', { class: 'oad-info-row-note' }, p.owner ? 'Owner' : p.agent ? 'An agent' : 'Member'))))),
+      h('p', { class: 'oad-muted oad-small' }, lead),
+      h('ul', { class: 'oad-info-rows' }, ...sorted.map((p) => h('li', { class: 'oad-info-row' }, h('div', { class: 'oad-info-row-text' }, h('span', { class: 'oad-info-row-title', attrs: { dir: 'auto' } }, isYou(p) ? `${name(p)} (you)` : name(p)), h('span', { class: 'oad-info-row-note' }, p.owner === true ? 'Owner' : 'Member'))))),
     );
     if (tabs.get('people') !== undefined) tabs.get('people')!.panel.hidden = current !== 'people';
     return true;
   };
 
   const drawActivity = async (): Promise<void> => {
-    const records = (await safe(ctx.source.activity?.bind(ctx.source))) ?? [];
-    const lines: HTMLElement[] = [];
-    const sorted = [...records].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    for (const r of sorted) {
-      if (lines.length >= 100) break;
-      const line = activityLine(e, r, ctx.you);
-      if (line === null) continue;
-      lines.push(h('li', { class: 'oad-info-event' }, h('time', { class: 'oad-info-time', attrs: { datetime: clean(r.at, 40), title: timeWords(r.at) } }, shortTime(r.at)), line));
+    const read = ctx.source.activity === undefined ? undefined : (after: string | undefined) => safe(() => ctx.source.activity!(after));
+    const usable = (p: ActivityPage | undefined): p is ActivityPage => p !== undefined && p !== null && typeof p === 'object' && Array.isArray(p.records) && p.error === undefined;
+    // Pages come oldest first and a cursor only reads forward, so the newest page is found by following `next`,
+    // keeping only each page's cursor; earlier pages are read again with the cursor that read them.
+    const cursors: (string | undefined)[] = [];
+    let newest: ActivityPage | undefined;
+    let unreadable = false;
+    if (read !== undefined) {
+      let after: string | undefined;
+      for (let i = 0; i < MAX_ACTIVITY_PAGES; i++) {
+        const page = await read(after);
+        if (!usable(page)) {
+          unreadable = cursors.length > 0;
+          break;
+        }
+        cursors.push(after);
+        newest = page;
+        if (typeof page.next !== 'string') break;
+        after = page.next;
+      }
     }
-    fill('activity', lines.length === 0 ? h('p', { class: 'oad-muted' }, 'Nothing has happened yet.') : h('ul', { class: 'oad-info-events' }, ...lines));
+    const list = h('ul', { class: 'oad-info-events' });
+    const seen = new Set<string>();
+    let shown = 0;
+    let at = cursors.length - 1;
+    const addPage = (page: ActivityPage): void => {
+      for (let i = page.records.length - 1; i >= 0; i--) {
+        const r = page.records[i];
+        if (r === null || typeof r !== 'object' || typeof r.id !== 'string' || seen.has(r.id)) continue;
+        seen.add(r.id);
+        const line = activityLine(e, r, ctx.you);
+        if (line === null) continue;
+        shown++;
+        list.append(h('li', { class: 'oad-info-event' }, h('time', { class: 'oad-info-time', attrs: { datetime: clean(r.at, 40), title: timeWords(r.at) } }, shortTime(r.at)), line));
+      }
+    };
+    const more = h('div', null);
+    const note = h('p', { class: 'oad-muted oad-small', attrs: { hidden: true } }, 'Earlier activity could not be read.');
+    // Shows earlier pages until ACTIVITY_LINES more lines are shown or there are none.
+    const earlier = async (target: number): Promise<void> => {
+      while (shown < target && at > 0) {
+        at--;
+        const page = await read!(cursors[at]);
+        if (!usable(page)) {
+          at = 0;
+          setAttr(note, 'hidden', false);
+          break;
+        }
+        addPage(page);
+      }
+      if (at > 0) {
+        const button = h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button', 'data-action': 'earlier' } }, 'Show earlier') as HTMLButtonElement;
+        button.addEventListener('click', () => {
+          button.disabled = true;
+          void earlier(shown + ACTIVITY_LINES);
+        });
+        more.replaceChildren(button);
+      } else more.replaceChildren();
+      setAttr(more, 'hidden', at === 0);
+    };
+    if (newest !== undefined) addPage(newest);
+    if (unreadable) setAttr(note, 'hidden', false);
+    else if (read !== undefined) await earlier(ACTIVITY_LINES);
+    else setAttr(more, 'hidden', true);
+    const nothing = shown === 0 && at === 0 && note.hidden;
+    fill('activity', nothing ? h('p', { class: 'oad-muted' }, 'Nothing has happened yet.') : list, nothing ? null : more, nothing ? null : note);
   };
 
   const drawDeveloper = async (): Promise<void> => {
@@ -454,6 +615,7 @@ export function infoPanel(
       'developer',
       report === undefined || report === null ? null : reportView(report, { document: e.document, headingLevel: 3 }),
       h('h3', { class: 'oad-h4' }, 'Audit records'),
+      h('p', { class: 'oad-muted oad-small', attrs: { 'data-note': 'host-view' } }, 'This computer’s own view of the log: every record, in full. Nobody using the app reads it like this; Activity shows what you may read.'),
       auditView([...records].reverse(), { document: e.document, limit: 200 }),
     );
   };

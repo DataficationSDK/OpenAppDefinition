@@ -3,7 +3,7 @@
  * principal and outcome, what it was about, and on request the chain of
  * causes back to what started it. Redacted values are shown as redacted.
  */
-import type { AuditEntry, AuditRecord } from '@openappdefinition/grants';
+import type { AuditEntry, AuditRecord, AuditView } from '@openappdefinition/grants';
 import { REDACTED } from '@openappdefinition/grants';
 import { clean, defaultDocument, elements, uniqueId } from '../dom.ts';
 import type { Elements } from '../dom.ts';
@@ -12,7 +12,7 @@ import { principalWords, quotedText, timeWords } from '../words.ts';
 export interface AuditViewOptions {
   document?: Document;
   /** The cause chain of a record, root first, as `AuditLog.why` returns it. */
-  why?: (id: string) => readonly AuditEntry[];
+  why?: (id: string) => readonly (AuditEntry | AuditView)[];
   /** Level of the view's heading. Default 2. */
   headingLevel?: 1 | 2 | 3 | 4;
   /** Most records shown. Default 500. */
@@ -38,8 +38,22 @@ const KIND_WORDS: Record<string, string> = {
 const MAX_DEPTH = 3;
 const MAX_KEYS = 30;
 
-function isTombstone(entry: AuditEntry): entry is Extract<AuditEntry, { evicted: true }> {
+type Shown = AuditEntry | AuditView;
+
+function isTombstone(entry: Shown): entry is Extract<AuditEntry, { evicted: true }> {
   return (entry as { evicted?: unknown }).evicted === true;
+}
+
+/** A record given in outline: what happened, when and to what, without who acted, values or messages. */
+function isOutline(entry: Shown): boolean {
+  return (entry as { outline?: unknown }).outline === true;
+}
+
+/** For a record that stands for several: how many, and when the last was. */
+function timesText(entry: Shown): string {
+  const r = entry as { count?: unknown; until?: unknown };
+  if (typeof r.count !== 'number' || !Number.isSafeInteger(r.count) || r.count < 2) return '';
+  return `${r.count} times${typeof r.until === 'string' && r.until !== '' ? `, the last ${timeWords(r.until)}` : ''}`;
 }
 
 function str(v: unknown): string | undefined {
@@ -47,7 +61,7 @@ function str(v: unknown): string | undefined {
 }
 
 /** What a record is about in a few words, from the fields the runtime and grant store write. */
-function subject(entry: AuditEntry): string | undefined {
+function subject(entry: Shown): string | undefined {
   if (isTombstone(entry)) return undefined;
   const data = (entry as AuditRecord).data as Record<string, unknown> | null;
   if (data === null || typeof data !== 'object') return undefined;
@@ -98,45 +112,47 @@ function dataNode(e: Elements, value: unknown, depth: number): Node {
   return e.text('a value that cannot be shown');
 }
 
-function outcomeNode(e: Elements, entry: AuditEntry): HTMLElement {
+function outcomeNode(e: Elements, entry: Shown): HTMLElement {
   const ok = entry.outcome === 'ok';
-  const error = isTombstone(entry) ? undefined : (entry as AuditRecord).error;
+  const error = isTombstone(entry) ? undefined : (entry as { error?: { code?: unknown; message?: unknown } }).error;
   return e.h(
     'span',
     { class: ok ? 'oad-tone-success' : 'oad-tone-danger' },
     e.h('span', { class: 'oad-status-mark', attrs: { 'aria-hidden': 'true' } }, ok ? '✓' : '✕'),
     ' ',
     e.h('span', { class: 'oad-strong' }, ok ? 'Succeeded' : 'Failed'),
-    error !== undefined ? e.fragment(': ', e.h('code', { class: 'oad-id' }, clean(error.code, 80)), ' ', e.h('span', { attrs: { dir: 'auto' } }, clean(error.message, 400))) : null,
+    error !== undefined && error !== null ? e.fragment(': ', e.h('code', { class: 'oad-id' }, clean(error.code, 80)), typeof error.message === 'string' ? e.fragment(' ', e.h('span', { attrs: { dir: 'auto' } }, clean(error.message, 400))) : null) : null,
   );
 }
 
-function headline(e: Elements, entry: AuditEntry): HTMLElement {
+function headline(e: Elements, entry: Shown): HTMLElement {
   const kind = Object.hasOwn(KIND_WORDS, entry.kind) ? (KIND_WORDS[entry.kind] as string) : 'Record';
   const about = subject(entry);
+  const times = timesText(entry);
   return e.h(
     'div',
     { class: 'oad-audit-meta' },
     e.h('time', { class: 'oad-small oad-muted', attrs: { datetime: clean(entry.at, 64) } }, timeWords(entry.at)),
     e.h('span', { class: 'oad-strong' }, kind),
     about !== undefined ? e.h('code', { class: 'oad-id', attrs: { dir: 'ltr' } }, clean(about, 200)) : null,
+    times === '' ? null : e.h('span', { class: 'oad-small oad-muted', attrs: { 'data-times': 'true' } }, times),
   );
 }
 
-function principalLine(e: Elements, entry: AuditEntry): HTMLElement {
-  const p = entry.principal;
+function principalLine(e: Elements, entry: Shown): HTMLElement {
+  const p = (entry as { principal?: AuditRecord['principal'] }).principal;
   const surface = isTombstone(entry) ? undefined : (entry as AuditRecord).surface;
   return e.h(
     'p',
     { class: 'oad-small' },
-    p === undefined ? 'No principal recorded' : `By ${principalWords(p)}${p.kind === 'person' || p.kind === 'agent' ? ` (${p.kind})` : ''}`,
+    isOutline(entry) ? 'Given in outline: who acted, the values and the messages are not shown' : p === undefined ? 'No principal recorded' : `By ${principalWords(p)}${p.kind === 'person' || p.kind === 'agent' ? ` (${p.kind})` : ''}`,
     typeof surface === 'string' ? `, on the ${surface} surface` : '',
     '. ',
     outcomeNode(e, entry),
   );
 }
 
-function chainView(e: Elements, chain: readonly AuditEntry[]): HTMLElement {
+function chainView(e: Elements, chain: readonly Shown[]): HTMLElement {
   const ol = e.h('ol', { class: 'oad-chain' });
   chain.forEach((c, i) => {
     ol.append(
@@ -153,15 +169,18 @@ function chainView(e: Elements, chain: readonly AuditEntry[]): HTMLElement {
   return ol;
 }
 
-function recordView(e: Elements, entry: AuditEntry, why: AuditViewOptions['why']): HTMLElement {
+function recordView(e: Elements, entry: Shown, why: AuditViewOptions['why']): HTMLElement {
   const { h } = e;
   const item = h('article', { class: 'oad-entry', attrs: { 'data-kind': Object.hasOwn(KIND_WORDS, entry.kind) ? entry.kind.replace('.', '-') : undefined } }, headline(e, entry), principalLine(e, entry));
   if (isTombstone(entry)) {
     item.append(h('p', { class: 'oad-small oad-muted' }, 'Details of this record are no longer kept.'));
   } else {
     const data = (entry as AuditRecord).data;
-    if (data !== null && data !== undefined) {
-      const details = h('details', null, h('summary', { class: 'oad-small' }, 'Recorded details'), dataNode(e, data, 0));
+    const outline = isOutline(entry);
+    // An outline holds only what happened and to what; with nothing of that, nothing stands in for the rest.
+    const empty = outline && (data === null || typeof data !== 'object' || Object.keys(data).length === 0);
+    if (data !== null && data !== undefined && !empty) {
+      const details = h('details', null, h('summary', { class: 'oad-small' }, outline ? 'What the outline holds' : 'Recorded details'), dataNode(e, data, 0));
       item.append(details);
     }
   }
@@ -174,7 +193,7 @@ function recordView(e: Elements, entry: AuditEntry, why: AuditViewOptions['why']
       const expanded = button.getAttribute('aria-expanded') === 'true';
       if (!expanded && !loaded) {
         loaded = true;
-        let chain: readonly AuditEntry[] = [];
+        let chain: readonly Shown[] = [];
         let failed = false;
         try {
           const r = why(entry.id);
@@ -195,7 +214,7 @@ function recordView(e: Elements, entry: AuditEntry, why: AuditViewOptions['why']
 }
 
 /** The audit records as a section element, in the order given. */
-export function auditView(records: readonly AuditEntry[], options: AuditViewOptions = {}): HTMLElement {
+export function auditView(records: readonly (AuditEntry | AuditView)[], options: AuditViewOptions = {}): HTMLElement {
   const e = elements(defaultDocument(options.document));
   const level = options.headingLevel ?? 2;
   const tag = `h${level}` as 'h2';

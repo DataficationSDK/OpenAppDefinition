@@ -476,6 +476,8 @@ const SCENARIOS: { name: string; query: string; width: number; height: number; m
   { name: 'scene-panel-support-desk-light', query: 'example=support-desk', width: 1280, height: 900, mode: 'light', steps: [{ row: 0 }] },
   { name: 'scene-panel-support-desk-dark', query: 'example=support-desk', width: 1280, height: 900, mode: 'dark', steps: [{ row: 0 }] },
   { name: 'scene-panel-support-dashboard-light', query: 'example=support-dashboard', width: 1280, height: 900, mode: 'light', steps: [{ row: 0 }] },
+  // An app with one section: the bar keeps the content's edges when a record opens beside its list.
+  { name: 'scene-panel-expense-agent-light', query: 'example=expense-agent', width: 1280, height: 900, mode: 'light', steps: [{ press: 'File a receipt' }, { type: 'Harbor Grill', into: 'Merchant' }, { type: '142.80', into: 'Amount' }, { choose: 'Meals', in: 'Category' }, { press: 'File' }, { row: 0 }] },
   { name: 'scene-panel-support-desk-narrow-light', query: 'example=support-desk', width: 390, height: 844, mode: 'light', steps: [{ row: 0 }] },
   { name: 'scene-sections-support-desk-narrow-light', query: 'example=support-desk', width: 390, height: 844, mode: 'light', steps: [] },
   { name: 'scene-later-site-inspection-light', query: 'example=site-inspection', width: 1280, height: 900, mode: 'light', steps: [{ press: 'Add your details' }, { type: 'Sam Lee', into: 'Your name' }, { type: 'Acme Surveys', into: 'Company' }, { press: 'Save' }, { type: '12 Harbour Street', into: 'Site name' }, { type: '12 Harbour Street, Leith', into: 'Site address' }, { press: 'Start' }], wait: '!!window.__oad.dialog()', approve: false },
@@ -795,7 +797,7 @@ async function main(): Promise<number> {
           const a = row('readNotes'); const b = row('remind');
           const sw = b && b.querySelector('input[role=switch]');
           return {
-            tag: !!a && a.textContent.includes('Changed since you last allowed it'),
+            tag: !!a && a.textContent.includes('It asks for something different'),
             off: !!sw && !sw.checked,
             lead: (s.querySelector('.oad-sheet-lead') || {}).textContent || '',
           };

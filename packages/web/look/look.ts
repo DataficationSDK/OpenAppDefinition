@@ -83,10 +83,13 @@ if (scene === undefined) {
       { key: 'saveChart', name: 'saveChart', part: [], status: 'held', byUse: true, required: false, personal: true, answerable: true },
     ],
     setPermission: async () => ({ ok: true }),
-    activity: () => [
-      { id: 'l1', at: '2026-11-20T09:42:00Z', app: null, kind: 'operation', data: { capability: 'helpdesk', operation: 'list', phase: 'result' }, outcome: 'ok' },
-      { id: 'l2', at: '2026-11-20T10:40:00Z', app: null, kind: 'action', principal: { id: 'pat', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
-    ],
+    activity: () => ({
+      records: [
+        { id: 'l1', at: '2026-11-20T09:42:00Z', app: null, kind: 'operation', data: { capability: 'helpdesk', operation: 'list', phase: 'result' }, outcome: 'ok' },
+        { id: 'l2', at: '2026-11-20T10:40:00Z', app: null, kind: 'action', principal: { id: 'pat', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
+      ],
+      next: null,
+    }),
   };
   if (shell !== undefined) {
     if (state === 'closed') shell.showClosed(`“${appName}” did not open: a capability it needs is not available on this computer.`);

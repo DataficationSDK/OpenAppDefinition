@@ -14,9 +14,8 @@
  * `Host` and wires everything itself.
  */
 import { explain } from '@openappdefinition/inspect';
-import type { AuditEntry } from '@openappdefinition/grants';
 import type { FileRef, FileStore, InteractionHost, InteractionRequest, InteractionResult } from '@openappdefinition/providers';
-import type { App, ApprovalContext, ApprovalRequest, Approver, Decision, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
+import type { App, ApprovalContext, ApprovalRequest, Approver, Decision, DeclinedAtLoad, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
 import { connectSession, createSession } from '@openappdefinition/view';
 import type { LocalSession, Question, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
 import type { Registry } from '@openappdefinition/core';
@@ -28,14 +27,14 @@ import { createConfirm } from './confirm.ts';
 import { iconElement } from './controls/icons.ts';
 import { webControls } from './controls/index.ts';
 import { infoPanel, permissionTitle } from './info.ts';
-import type { AppInfoSource, InfoPart, PermissionEntry, PersonEntry } from './info.ts';
+import type { AppInfoSource, InfoPart, PermissionEntry } from './info.ts';
 import { createInteractionHost, hostLine } from './interactions.ts';
 import { mount } from './paint/mount.ts';
 import { installFonts } from './paint/fonts.ts';
 import type { FileAccess, FileRefLike, MountOptions, Mounted, SimplifiedPart } from './paint/types.ts';
 import { ACTIVATION_DELAY_MS, createHostRoot } from './root.ts';
 import type { AnchorRect, HostRoot, HostRootOptions } from './root.ts';
-import { endedWords, quotedName, splitContract, titleCase } from './words.ts';
+import { endedWords, quotedName, titleCase } from './words.ts';
 
 /** The app's own name and semantic icon, for the shell and for the page's title and icon. */
 export interface AppIdentity {
@@ -113,12 +112,14 @@ export interface Shell {
   showEnded(reason?: string | null): void;
   /**
    * The app did not open because permissions it needs are turned off. Names
-   * each (`title`, as the permission sheet words it) and offers one button
-   * that turns them on and opens the app: `turnOn` is called with their keys
-   * after a deliberate press, and must load again allowing them. Without
-   * `turnOn`, it only says that they could not be turned on here.
+   * each that this person may turn on (`title`, as the permission sheet words
+   * it) and offers one button that turns them on and opens the app: `turnOn`
+   * is called with their keys after a deliberate press, and must load again
+   * allowing them. Without `turnOn`, it only says that they could not be
+   * turned on here. With `others`, it also says, naming nothing, that
+   * something else it needs was turned off by the person who answers for it.
    */
-  showTurnedOff(needed: readonly TurnedOffPermission[], turnOn?: (keys: string[]) => void | Promise<void>): void;
+  showTurnedOff(needed: readonly TurnedOffPermission[], turnOn?: (keys: string[]) => void | Promise<void>, others?: boolean): void;
   /** The control the person last pressed in the app, for anchoring a prompt next to it. */
   lastPressed(): Element | null;
   dispose(): void;
@@ -397,17 +398,21 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     main.replaceChildren(h('div', { class: 'oad-shell-closed oad-hosted' }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, clean(text, 600))));
   };
 
-  const showTurnedOff = (needed: readonly TurnedOffPermission[], turnOn?: (keys: string[]) => void | Promise<void>): void => {
+  const showTurnedOff = (needed: readonly TurnedOffPermission[], turnOn?: (keys: string[]) => void | Promise<void>, others = false): void => {
     if (disposed) return;
     const list = (Array.isArray(needed) ? needed : []).filter((n) => n !== null && typeof n === 'object' && typeof n.key === 'string').slice(0, 20);
     frame.setAttribute('data-state', 'closed');
     const app = quotedName(identity.name);
     const one = list.length === 1;
-    const lead = turnOn === undefined
-      ? `${app} did not open because ${one ? 'something it needs is' : 'things it needs are'} turned off, and ${one ? 'it' : 'they'} could not be turned on here:`
-      : `${app} did not open because ${one ? 'something it needs is' : 'things it needs are'} turned off:`;
-    const items = h('ul', { class: 'oad-lines oad-shell-closed-list' }, ...list.map((n) => h('li', { attrs: { dir: 'auto', 'data-permission': clean(n.key, 120) } }, clean(n.title, 200).trim() || titleCase(clean(n.key, 120)))));
-    const box = h('div', { class: 'oad-shell-closed oad-hosted', attrs: { 'data-closed': 'turned-off' } }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, lead), items);
+    // What someone else answers for is said without naming it.
+    const elsewhere = others === true ? 'Something else it needs was turned off by the person who answers for it.' : null;
+    const lead = list.length === 0
+      ? `${app} did not open because something it needs was turned off by the person who answers for it.`
+      : turnOn === undefined
+        ? `${app} did not open because ${one ? 'something it needs is' : 'things it needs are'} turned off, and ${one ? 'it' : 'they'} could not be turned on here:`
+        : `${app} did not open because ${one ? 'something it needs is' : 'things it needs are'} turned off:`;
+    const items = list.length === 0 ? null : h('ul', { class: 'oad-lines oad-shell-closed-list' }, ...list.map((n) => h('li', { attrs: { dir: 'auto', 'data-permission': clean(n.key, 120) } }, clean(n.title, 200).trim() || titleCase(clean(n.key, 120)))));
+    const box = h('div', { class: 'oad-shell-closed oad-hosted', attrs: { 'data-closed': 'turned-off' } }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, lead), items, list.length > 0 && elsewhere !== null ? h('p', { class: 'oad-shell-closed-text', attrs: { 'data-note': 'others' } }, elsewhere) : null);
     let keep: HTMLButtonElement | undefined;
     if (turnOn !== undefined && list.length > 0) {
       const keys = list.map((n) => n.key);
@@ -486,7 +491,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       void refreshMissing();
     },
     showClosed: (text) => showClosed(text),
-    showTurnedOff: (needed, turnOn) => showTurnedOff(needed, turnOn),
+    showTurnedOff: (needed, turnOn, others) => showTurnedOff(needed, turnOn, others),
     setConnection(online) {
       banner.replaceChildren(online ? '' : 'The connection to this app was lost. Trying again…');
       banner.hidden = online;
@@ -513,7 +518,8 @@ export function createShell(container: Element, options: ShellOptions = {}): She
 
 /** The person whose App info this is, when the source says. */
 function youOf(info: AppInfoSource | undefined): string | undefined {
-  return (info as { you?: string } | undefined)?.you;
+  const you = info?.you;
+  return typeof you === 'string' ? you : undefined;
 }
 
 /**
@@ -563,18 +569,20 @@ export function createShellRouter(): ShellRouter {
 }
 
 export interface LocalInfoOptions {
-  /** A person's or agent's name by id, for People and for who allowed a permission. */
+  /** A person's or agent's name by id, for who allowed a permission. */
   nameOf?: (id: string) => string | undefined;
+  /** Adds the host's own view of the log (`records`), for App info's developer part. Default off. */
+  developer?: boolean;
 }
 
 /** What App info reads, from a session on a runtime in the page. */
-export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions = {}): AppInfoSource & { you: string | undefined } {
+export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions = {}): AppInfoSource {
   const ref = app.ref;
   const me = app.session.person?.id;
   const owner = (): string | undefined => host.grants.owner(ref)?.id;
   const nameOf = (id: string): string => options.nameOf?.(id) ?? (id === owner() ? 'the owner' : 'another person');
   return {
-    you: me,
+    ...(me === undefined ? {} : { you: me }),
     explanation: () => explain(app.linked),
     permissions(): PermissionEntry[] {
       return app.grants().map((r) => {
@@ -605,23 +613,12 @@ export function appInfoFromApp(app: App, host: Host, options: LocalInfoOptions =
       const asked = await app.ask([key]);
       return { ok: asked.held.includes(key) };
     },
-    people(): PersonEntry[] {
-      const own = owner();
-      const seen = new Map<string, PersonEntry>();
-      for (const g of host.grants.list({ app: ref, kind: 'access' })) {
-        if (g.revokedAt !== undefined || seen.has(g.holder.id)) continue;
-        seen.set(g.holder.id, { id: g.holder.id, name: options.nameOf?.(g.holder.id) ?? g.holder.id, you: g.holder.id === me, owner: g.holder.id === own, agent: g.holder.kind !== 'person' });
-      }
-      return [...seen.values()];
-    },
-    activity(): readonly AuditEntry[] {
-      const actions = Object.keys((app.definition as { actions?: Record<string, unknown> }).actions ?? {});
-      const reader = host.grants.auditReader(ref, app.session.principal, actions);
-      if (reader === null) return [];
-      return host.audit.readFor(ref, reader, {}) as readonly AuditEntry[];
-    },
-    report: () => app.report,
-    records: () => host.audit.query({ app: ref }),
+    // Who uses the instance, what happened and the report, exactly as this person's session reads them.
+    people: (after) => app.people(after === undefined ? {} : { after }),
+    activity: (after) => app.audit(after === undefined ? {} : { after }),
+    report: () => app.currentReport(),
+    // The host's own view of the log, for the developer option only.
+    ...(options.developer === true ? { records: () => host.audit.query({ app: ref }) } : {}),
   };
 }
 
@@ -700,15 +697,29 @@ export function fileAccessFor(store: FileStore, app: App, options: { maxFileByte
   };
 }
 
-/** The required requests a failed load names as standing declined, from its report. */
-export function turnedOffKeys(loaded: LoadResult): string[] {
-  if (loaded.ok) return [];
-  const items = Array.isArray(loaded.report?.items) ? loaded.report.items : [];
-  return items
-    .filter((i) => i !== null && typeof i === 'object' && i.kind === 'grant' && i.status === 'missing' && i.note === 'declined' && (i.detail as { required?: unknown } | undefined)?.required === true)
-    .map((i) => i.name)
-    .filter((k): k is string => typeof k === 'string')
-    .slice(0, 20);
+/**
+ * What a load that failed on a decline says (`LoadResult.declined`), as the
+ * notice that the app did not open shows it: the requests this person may
+ * turn on, each titled as the permission sheet titles it, and whether
+ * something else was declined by the person who answers for it. Undefined
+ * when the load did not fail on a decline.
+ */
+export function declinedPermissions(declined: DeclinedAtLoad | undefined | null): { needed: TurnedOffPermission[]; others: boolean } | undefined {
+  if (declined === undefined || declined === null || typeof declined !== 'object') return undefined;
+  const requests = Array.isArray(declined.requests) ? declined.requests : [];
+  const needed: TurnedOffPermission[] = [];
+  for (const r of requests.slice(0, 20)) {
+    if (r === null || typeof r !== 'object' || typeof r.key !== 'string') continue;
+    let title: string;
+    try {
+      title = permissionTitle(r, typeof r.name === 'string' ? r.name : r.key);
+    } catch {
+      title = titleCase(clean(r.key, 120));
+    }
+    needed.push({ key: r.key, title });
+  }
+  const others = declined.others === true;
+  return needed.length === 0 && !others ? undefined : { needed, others };
 }
 
 /** Whether a failed load left a required request unanswered (the person said "Not now"). */
@@ -716,41 +727,6 @@ function leftUnanswered(loaded: LoadResult): boolean {
   if (loaded.ok) return false;
   const items = Array.isArray(loaded.report?.items) ? loaded.report.items : [];
   return items.some((i) => i !== null && typeof i === 'object' && i.kind === 'grant' && i.status === 'missing' && i.note === 'not asked yet' && (i.detail as { required?: unknown } | undefined)?.required === true);
-}
-
-const own = (o: unknown, k: string): unknown => (o !== null && typeof o === 'object' && Object.hasOwn(o, k) ? (o as Record<string, unknown>)[k] : undefined);
-
-/**
- * Titles for requests of a definition as the permission sheet words them:
- * the catalog's words for the request's scopes, or what a code request asks.
- * A request of an included part, or one whose catalog the registry does not
- * hold, is titled by its name.
- */
-export function requestTitles(definition: unknown, registry: Registry | undefined, keys: readonly string[]): TurnedOffPermission[] {
-  return keys.map((key) => {
-    const name = key.split('.').at(-1) ?? key;
-    const req = key.includes('.') ? undefined : own(own(definition, 'grants'), key);
-    if (req === undefined || req === null || typeof req !== 'object') return { key, title: permissionTitle(undefined, name) };
-    if (!Object.hasOwn(req, 'capability')) return { key, title: permissionTitle({ target: { code: key } } as unknown as ApprovalRequest, name) };
-    const contract = own(own(own(definition, 'capabilities'), String(own(req, 'capability'))), 'contract');
-    let scopes: { description: string }[] = [];
-    try {
-      const { catalog: alias, name: contractName } = splitContract(typeof contract === 'string' ? contract : '');
-      const use = own(own(own(definition, 'uses'), 'catalogs'), alias);
-      const id = own(use, 'id');
-      const range = own(use, 'version');
-      const catalog = registry !== undefined && typeof id === 'string' && typeof range === 'string' ? registry.catalog(id, range) : undefined;
-      const declared = own(own(own(own(catalog, 'contracts'), contractName), 'interface'), 'scopes');
-      const asked = own(req, 'scopes');
-      scopes = (Array.isArray(asked) ? asked : []).filter((x): x is string => typeof x === 'string').map((x) => {
-        const d = own(own(declared, x), 'description');
-        return { description: typeof d === 'string' ? d : x };
-      });
-    } catch {
-      scopes = [];
-    }
-    return { key, title: permissionTitle({ target: { scopes } } as unknown as ApprovalRequest, name) };
-  });
 }
 
 /**
@@ -788,11 +764,11 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     }
     loaded = result;
     if (!result.ok) {
-      const off = turnedOffKeys(result);
-      if (off.length > 0) {
+      const off = declinedPermissions(result.declined);
+      if (off !== undefined) {
         // Allowed once from here and still off: this person cannot turn them on, so the button is not offered again.
-        const tried = allow !== undefined && off.some((k) => allow.includes(k));
-        shell.showTurnedOff(requestTitles(options.definition, options.registry, off), tried ? undefined : (keys) => open(keys));
+        const tried = allow !== undefined && off.needed.some((n) => allow.includes(n.key));
+        shell.showTurnedOff(off.needed, tried || off.needed.length === 0 ? undefined : (keys) => open(keys), off.others);
         return;
       }
       const name = quotedName(shell.identity.name);
@@ -812,7 +788,7 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
     session = made;
     access = files === undefined ? undefined : fileAccessFor(files, opened);
     // The presenter's surface says when, and why, the session ended; the shell shows it from there.
-    shell.connect(made, appInfoFromApp(opened, options.host, options.nameOf === undefined ? {} : { nameOf: options.nameOf }), access === undefined ? {} : { files: access });
+    shell.connect(made, appInfoFromApp(opened, options.host, { ...(options.nameOf === undefined ? {} : { nameOf: options.nameOf }), developer: options.developer === true }), access === undefined ? {} : { files: access });
   };
   await open(undefined);
 
@@ -843,8 +819,8 @@ export async function mountLocalApp(container: Element, options: LocalAppOptions
 export type RemoteOpen =
   /** It opened: the channel to the new presenter session, and what App info reads. */
   | { transport: ViewTransport; info?: AppInfoSource }
-  /** It did not open because required permissions stand turned off (the load's report names them as declined). */
-  | { turnedOff: TurnedOffPermission[] }
+  /** It did not open because required permissions stand declined: the failed load's `declined`, as the runtime gave it. */
+  | { declined: DeclinedAtLoad }
   /** It did not open for another reason, in the host's words. */
   | { closed: string };
 
@@ -854,11 +830,13 @@ export interface RemoteAppOptions extends ShellOptions {
   /** What App info reads, over the host's own channel. */
   info?: AppInfoSource;
   /**
-   * The load failed because these required permissions stand turned off
-   * (declined, and not changed since): the shell names them instead of
-   * connecting, and offers to turn them on when `reopen` is given.
+   * The load failed because required permissions stand declined: the failed
+   * load's `declined` (`LoadResult.declined`), as the runtime gave it. The
+   * shell names the requests this person may turn on instead of connecting,
+   * offers to turn them on when `reopen` is given, and says without naming
+   * anything when something else was declined by the person who answers for it.
    */
-  turnedOff?: TurnedOffPermission[];
+  declined?: DeclinedAtLoad;
   /**
    * Loads the app again on the host with `LoadOptions.allow` naming `allow`,
    * after the person pressed the button that turns those permissions on.
@@ -893,14 +871,15 @@ export function mountRemoteApp(container: Element, options: RemoteAppOptions): S
       shell.connect(connectSession(r.transport), r.info);
       return;
     }
-    if ('turnedOff' in r && Array.isArray(r.turnedOff)) {
-      const again = r.turnedOff.some((n) => tried.includes(n?.key));
-      shell.showTurnedOff(r.turnedOff, reopen === undefined || again ? undefined : turnOn(tried));
+    const off = 'declined' in r ? declinedPermissions(r.declined) : undefined;
+    if (off !== undefined) {
+      const again = off.needed.some((n) => tried.includes(n.key));
+      shell.showTurnedOff(off.needed, reopen === undefined || again || off.needed.length === 0 ? undefined : turnOn(tried), off.others);
       return;
     }
     shell.showClosed('closed' in r && typeof r.closed === 'string' ? r.closed : `${quotedName(shell.identity.name)} did not open.`);
   };
   if (options.transport !== undefined) shell.connect(connectSession(options.transport), options.info);
-  else if (Array.isArray(options.turnedOff)) show({ turnedOff: options.turnedOff }, []);
+  else if (options.declined !== undefined) show({ declined: options.declined }, []);
   return shell;
 }

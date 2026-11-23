@@ -292,14 +292,20 @@ const INFO: AppInfoSource & { you: string; turned: [string, boolean][] } = {
     INFO.turned.push([key, on]);
     return { ok: true };
   },
-  people: () => [
-    { id: 'alice', name: 'Alice', you: true, owner: true, agent: false },
-    { id: 'bob', name: 'Bob', you: false, owner: false, agent: false },
-  ],
-  activity: () => [
-    { id: 'a1', at: '2026-11-22T10:40:00Z', app: null, kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
-    { id: 'a2', at: '2026-11-22T10:42:00Z', app: null, kind: 'operation', data: { capability: 'desk', operation: 'list', phase: 'result' }, outcome: 'ok' },
-  ],
+  people: () => ({
+    people: [
+      { id: 'alice', name: 'Alice', owner: true },
+      { id: 'bob', name: 'Bob', owner: false },
+    ],
+    next: null,
+  }),
+  activity: () => ({
+    records: [
+      { id: 'a1', at: '2026-11-22T10:40:00Z', app: null, kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok' },
+      { id: 'a2', at: '2026-11-22T10:42:00Z', app: null, kind: 'operation', data: { capability: 'desk', operation: 'list', phase: 'result' }, outcome: 'ok' },
+    ],
+    next: null,
+  }),
   report: () => ({ ok: true, items: [{ kind: 'capability', name: 'chartExport', status: 'missing' }] }),
   records: () => [],
 };
@@ -393,7 +399,7 @@ test('the person’s own steps: each says which app asked, never completes by it
   assert.deepEqual(await sharing, { done: true });
   assert.deepEqual(shared, [{ text: 'All checks passed.', url: 'https://example.com/r/1' }]);
   const controller = new AbortController();
-  const saving = host.ask({ ...base, signal: controller.signal, interaction: { kind: 'saveFile', name: 'report.csv', mediaType: 'text/csv', size: 2048 } });
+  const saving = host.ask({ ...base, signal: controller.signal, interaction: { kind: 'saveFile', name: 'report.csv', mediaType: 'text/csv', size: 2048, bytes: new Uint8Array(2048) } });
   assert.match(shell.root.layer.querySelector('dialog')?.textContent ?? '', /2 KB/);
   controller.abort();
   assert.deepEqual(await saving, { done: false });
@@ -439,8 +445,14 @@ test('a runtime in the page: the support desk fixture with its sections, and a s
   await second.session?.settled();
   await settle();
   const info = (await import('../src/index.ts')).appInfoFromApp(second.app!, host, { nameOf: (id) => (id === 'alice' ? 'Alice' : id === 'bob' ? 'Bob' : undefined) });
+  // People and the log come from the person's own session, as it reads them, and nothing around it.
   const list = await info.people!();
-  assert.deepEqual(list.map((p) => `${p.name}${p.owner ? ' owner' : ''}${p.you ? ' you' : ''}`).sort(), ['Alice owner', 'Bob you']);
+  assert.deepEqual(list, second.app!.people());
+  assert.deepEqual(list.people.map((p) => `${p.id}${p.owner ? ' owner' : ''}${p.id === info.you ? ' you' : ''}`).sort(), ['alice owner', 'bob you']);
+  assert.deepEqual(await info.activity!(), second.app!.audit());
+  assert.deepEqual(await info.report!(), second.app!.currentReport());
+  assert.equal(info.records, undefined, 'the host’s own view of the log is only there with the developer option');
+  assert.equal(typeof (await import('../src/index.ts')).appInfoFromApp(second.app!, host, { developer: true }).records, 'function');
   await second.dispose();
   await first.dispose();
 });

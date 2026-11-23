@@ -1,0 +1,167 @@
+/**
+ * App info's People, Activity and Developer parts: read a page at a time
+ * through what the person's session gives, worded from what each record
+ * holds (in full or in outline), with records that stand for several said
+ * once, and the host's own view of the log kept apart.
+ */
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Window } from 'happy-dom';
+import { activityLine, auditView, createShell, elements } from '../src/index.ts';
+import type { ActivityPage, AppInfoSource, HostRoot, Shell } from '../src/index.ts';
+import { ScriptedSession, node, settle, view } from './paint-helpers.ts';
+
+const windows: Window[] = [];
+after(async () => {
+  for (const w of windows) await w.happyDOM.close();
+});
+
+function open(info: AppInfoSource, developer = false): { w: Window; shell: Shell; root: HostRoot } {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const doc = w.document as unknown as Document;
+  const container = doc.createElement('div');
+  doc.body.appendChild(container);
+  const shell = createShell(container, { mode: 'light', app: { name: 'Support desk', icon: 'chat' }, activationDelayMs: 0, developer });
+  shell.connect(new ScriptedSession(view(node('text', { value: 'x' }, { key: '1:/' }))), info, { inputDelayMs: 0, onRenderError: () => {} });
+  return { w, shell, root: shell.root };
+}
+
+async function panel(t: { shell: Shell; root: HostRoot }, part: 'people' | 'activity' | 'developer'): Promise<HTMLElement> {
+  t.shell.openInfo(part);
+  await settle(16);
+  const dialog = t.root.layer.querySelector('dialog') as HTMLElement;
+  const found = dialog.querySelector(`[role="tabpanel"][data-part="${part}"]`) as HTMLElement | null;
+  assert.ok(found !== null, `App info has ${part}`);
+  return found;
+}
+
+const action = (id: string, at: string, name: string): ActivityPage['records'][number] => ({ id, at, app: null, kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: name, phase: 'result' }, outcome: 'ok' });
+
+test('Activity reads the log a page at a time, newest first, and "Show earlier" reads earlier pages with the cursor it was given', async () => {
+  // Three pages, oldest first, as App.audit gives them; each cursor is opaque and handed back exactly.
+  const pages = new Map<string | undefined, ActivityPage>();
+  const at = (i: number): string => `2026-11-22T10:${String(i).padStart(2, '0')}:00Z`;
+  const page = (from: number, count: number, next: string | null): ActivityPage => ({ records: Array.from({ length: count }, (_, i) => action(`r${from + i}`, at((from + i) % 60), `step${from + i}`)), next });
+  pages.set(undefined, page(0, 100, 'opaque:1'));
+  pages.set('opaque:1', page(100, 100, '§ two'));
+  pages.set('§ two', page(200, 30, null));
+  const asked: (string | undefined)[] = [];
+  const t = open({ you: 'alice', activity: (after) => (asked.push(after), pages.get(after) ?? { records: [], next: null, error: { code: 'action.invalidInput' } }) });
+  const activity = await panel(t, 'activity');
+  const lines = (): string[] => Array.from(activity.querySelectorAll('.oad-info-event')).map((x) => x.textContent ?? '');
+  assert.equal(lines().length, 130, 'the newest page and enough of the one before it for a first screen');
+  assert.match(lines()[0] ?? '', /You ran step229$/, 'newest first');
+  assert.match(lines()[129] ?? '', /You ran step100$/);
+  assert.deepEqual(asked, [undefined, 'opaque:1', '§ two', 'opaque:1'], 'each cursor is handed back exactly as it came');
+  const earlier = activity.querySelector('button[data-action="earlier"]') as HTMLButtonElement;
+  assert.equal(earlier.textContent, 'Show earlier');
+  earlier.click();
+  await settle(8);
+  assert.equal(lines().length, 230);
+  assert.match(lines()[229] ?? '', /You ran step0$/);
+  assert.equal(activity.querySelector('button[data-action="earlier"]'), null, 'nothing earlier is left');
+  assert.deepEqual(asked.slice(4), [undefined]);
+});
+
+test('Activity says when earlier records could not be read, and shows nothing it was not given', async () => {
+  let calls = 0;
+  const t = open({
+    activity: (after) => {
+      calls++;
+      if (after === undefined) return { records: [action('a', '2026-11-22T10:00:00Z', 'first')], next: 'c1' };
+      return { records: [], next: null, error: { code: 'action.invalidInput', message: 'not a cursor' } };
+    },
+  });
+  const activity = await panel(t, 'activity');
+  assert.equal(activity.querySelectorAll('.oad-info-event').length, 1);
+  assert.match(activity.textContent ?? '', /Earlier activity could not be read\./);
+  assert.doesNotMatch(activity.textContent ?? '', /not a cursor/, 'the error’s own words are not shown');
+  assert.equal(calls, 2);
+});
+
+test('People: the owner reads how many have access; anyone else is not told a total', async () => {
+  const owner = open({ you: 'pat', people: () => ({ people: [{ id: 'pat', name: 'Pat', owner: true }, { id: 'sam', name: 'Sam', owner: false }, { id: 'kim', name: 'Kim', owner: false }], next: null }) });
+  const forOwner = await panel(owner, 'people');
+  assert.match(forOwner.textContent ?? '', /^3 have access to this app\.Pat \(you\)OwnerSamMemberKimMember$/);
+  const seen: (string | undefined)[] = [];
+  const member = open({
+    you: 'sam',
+    people: (after) => {
+      seen.push(after);
+      return { people: [{ id: 'pat', name: 'Pat', owner: true }, { id: 'sam', name: '<b>Sam</b>\u202e', owner: false }], next: null };
+    },
+  });
+  const forMember = await panel(member, 'people');
+  assert.match(forMember.textContent ?? '', /^Only the owner sees everyone who has access\.Pat.*Owner<b>Sam<\/b> \(you\)Member$/);
+  assert.equal(forMember.querySelector('b'), null, 'a name is text');
+  assert.deepEqual(seen, [undefined]);
+  // A page with more after it is followed with its cursor.
+  const paged = open({ you: 'pat', people: (after) => (after === undefined ? { people: [{ id: 'pat', name: 'Pat', owner: true }], next: 'k1' } : { people: [{ id: 'lee', name: 'Lee', owner: false }], next: null }) });
+  assert.match((await panel(paged, 'people')).textContent ?? '', /^2 have access/);
+});
+
+test('Developer: the host’s own view of the log says so', async () => {
+  const t = open({ records: () => [{ id: 'x', at: '2026-11-22T10:00:00Z', app: null, kind: 'action', data: { action: 'go' }, outcome: 'ok' }] }, true);
+  const dev = await panel(t, 'developer');
+  assert.match(dev.querySelector('[data-note="host-view"]')?.textContent ?? '', /This computer’s own view of the log: every record, in full\. Nobody using the app reads it like this/);
+});
+
+test('activity lines: records that stand for several, cascades cut short, dropped events and discarded writes, in full and in outline', () => {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const e = elements(w.document as unknown as Document);
+  const line = (r: unknown): string | null => activityLine(e, r as never, 'alice')?.textContent ?? null;
+  const base = { app: null, at: '2026-11-22T10:00:00Z', outcome: 'ok' as const };
+  // A record that stands for several says how many times and until when, once.
+  assert.match(line({ ...base, id: '1', kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: 'save', phase: 'result' }, count: 12, until: '2026-11-22T10:00:50Z' }) ?? '', /^You ran save, 12 times until \S/);
+  assert.equal(line({ ...base, id: '1b', kind: 'action', principal: { id: 'alice', kind: 'person' }, data: { action: 'save', phase: 'result' }, count: 1 }), 'You ran save');
+  // A rule or a read cut short because a chain of causes went too deep.
+  const cascade = { ...base, outcome: 'error' as const, error: { code: 'rule.cascade', message: 'rule tidy would have run more than 16 levels below' } };
+  assert.equal(line({ ...cascade, id: '2', kind: 'rule', principal: { id: 'alice', kind: 'person' }, data: { rule: 'tidy', part: [], depth: 17, phase: 'skipped' } }), 'The rule tidy did not run, because one change set off too many others');
+  assert.equal(line({ ...cascade, id: '3', kind: 'rule', data: { source: 'rates', part: [], depth: 17, phase: 'skipped' } }), 'rates was not read, because one change set off too many others');
+  assert.equal(line({ ...cascade, id: '4', outline: true, kind: 'rule', data: { part: [], depth: 17, phase: 'skipped' }, error: { code: 'rule.cascade' } }), 'Something the app would have done next did not run, because one change set off too many others');
+  assert.equal(line({ ...base, id: '5', kind: 'rule', data: { rule: 'tidy', phase: 'fire' } }), null, 'a rule that ran is not a line of its own');
+  // Events dropped because too many waited, with how many.
+  const dropped = { ...base, outcome: 'error' as const, kind: 'event', count: 40, until: '2026-11-22T10:00:59Z' };
+  assert.match(line({ ...dropped, id: '6', data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed', message: 'more desk.changed events arrived' } }) ?? '', /^40 desk\.changed events were dropped, because too many were waiting, until .+$/);
+  assert.match(line({ ...dropped, id: '7', outline: true, data: { capability: 'desk', event: 'changed', part: [] }, error: { code: 'action.failed' } }) ?? '', /^40 desk\.changed events were dropped/);
+  assert.equal(line({ ...dropped, id: '8', count: 1, data: { capability: 'desk', event: 'changed', part: [], dropped: true }, error: { code: 'action.failed', message: 'x' } }), 'An event desk.changed was dropped, because too many were waiting');
+  assert.equal(line({ ...base, id: '9', kind: 'event', data: { capability: 'desk', event: 'changed' } }), null, 'an event delivered is not a line');
+  // A write that could not be saved.
+  const discarded = { ...base, outcome: 'error' as const, kind: 'state', error: { code: 'state.conflict', message: 'storage moved on' } };
+  assert.equal(line({ ...discarded, id: '10', data: { discarded: true } }), 'A change could not be saved, so it was discarded');
+  assert.equal(line({ ...discarded, id: '11', data: { discarded: true, offline: true }, count: 3, until: '2026-11-22T10:00:20Z' })?.startsWith('A change made while offline could not be saved, so it was discarded, 3 times until '), true);
+  assert.equal(line({ ...discarded, id: '12', outline: true, data: {}, error: { code: 'state.conflict' } }), 'A change could not be saved, so it was discarded');
+  assert.equal(line({ ...discarded, id: '13', outline: true, data: { bind: 'title' }, error: { code: 'state.invalidValue' } }), null, 'a refused binding write is not a discarded one');
+  // An outline does not say who acted, so neither does its line; nothing stands in for what it leaves out.
+  assert.equal(line({ ...base, id: '14', outline: true, kind: 'action', data: { action: 'assignToMe', phase: 'result' } }), 'assignToMe was run');
+  assert.equal(line({ ...base, id: '15', outline: true, kind: 'grant.issue', data: { request: 'readTickets' } }), 'readTickets was allowed');
+  assert.equal(line({ ...base, id: '16', outline: true, kind: 'grant.revoke', data: { request: 'readTickets', declined: true } }), 'readTickets was turned off');
+  // Identifiers with markup and direction characters stay identifiers.
+  const hostile = activityLine(e, { ...cascade, id: '17', kind: 'rule', data: { rule: '<img src=x onerror=alert(1)>\u202eevil', phase: 'skipped' } } as never, 'alice') as HTMLElement;
+  assert.equal(hostile.querySelector('img'), null);
+  assert.equal(hostile.querySelector('code')?.textContent, '<img src=x onerror=alert(1)>evil');
+});
+
+test('the audit view shows a record in outline as what an outline holds, with no stand-in for what it leaves out', () => {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const doc = w.document as unknown as Document;
+  const shown = auditView(
+    [
+      { id: 'o1', outline: true, at: '2026-11-22T10:00:00Z', app: null, kind: 'state', data: {}, outcome: 'error', error: { code: 'state.conflict' } },
+      { id: 'o2', outline: true, at: '2026-11-22T10:01:00Z', app: null, kind: 'action', data: { action: 'assignToMe', phase: 'result' }, outcome: 'ok', count: 3, until: '2026-11-22T10:01:40Z' },
+    ],
+    { document: doc },
+  );
+  const entries = Array.from(shown.querySelectorAll('.oad-entry'));
+  assert.equal(entries.length, 2);
+  const first = entries[0]?.textContent ?? '';
+  assert.match(first, /Given in outline: who acted, the values and the messages are not shown/);
+  assert.doesNotMatch(first, /No principal recorded|undefined|none/);
+  assert.match(first, /state\.conflict/);
+  assert.equal(entries[0]?.querySelector('details'), null, 'an outline holding nothing has no details');
+  assert.match(entries[1]?.querySelector('summary')?.textContent ?? '', /What the outline holds/);
+  assert.match(entries[1]?.textContent ?? '', /3 times, the last /);
+});

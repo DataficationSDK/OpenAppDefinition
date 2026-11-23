@@ -13,6 +13,7 @@ import { Window } from 'happy-dom';
 import { check } from '@openappdefinition/core';
 import type { Definition } from '@openappdefinition/core';
 import { providersFor } from '@openappdefinition/providers';
+import type { Principal } from '@openappdefinition/grants';
 import type { InteractionRequest } from '@openappdefinition/providers';
 import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
 import type { Question, ResolvedSurface, ViewNode } from '@openappdefinition/view';
@@ -33,7 +34,7 @@ import {
   unquoted,
   webControls,
 } from '../src/index.ts';
-import type { AppInfoSource, HostRoot, Shell } from '../src/index.ts';
+import type { AppInfoSource, HostRoot, RemoteOpen, SavedFile, Shell } from '../src/index.ts';
 import { HOST_VARIABLES, hostVariable } from '../src/styles.ts';
 import { askActWords } from '../src/paint/mount.ts';
 import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
@@ -527,8 +528,9 @@ test('copying puts exactly the text shown on the clipboard', async () => {
 test('a file is saved only under a name the person saw', async () => {
   const { box: container } = win();
   const root = createHostRoot(container, { mode: 'light' });
-  const steps = createInteractionHost(root, { activationDelayMs: 0 });
-  const asked = steps.ask({ app: { name: 'Notes' }, person: { id: 'alice', kind: 'person' }, interaction: { kind: 'saveFile', name: 'report:\u200b2026?.txt', mediaType: 'text/plain', size: 10 } } as unknown as InteractionRequest);
+  const saved: SavedFile[] = [];
+  const steps = createInteractionHost(root, { activationDelayMs: 0, save: (f) => void saved.push(f) });
+  const asked = steps.ask({ app: { name: 'Notes' }, person: { id: 'alice', kind: 'person' }, interaction: { kind: 'saveFile', name: 'report:\u200b2026?.txt', mediaType: 'text/plain', size: 10, bytes: new TextEncoder().encode('ten bytes!') } } as unknown as InteractionRequest);
   await settle();
   const dialog = root.layer.querySelector('dialog') as HTMLElement;
   const field = dialog.querySelector('input.oad-input') as HTMLInputElement;
@@ -540,8 +542,63 @@ test('a file is saved only under a name the person saw', async () => {
   await settle();
   assert.ok(root.layer.querySelector('dialog') !== null, 'not saved under a name that was not shown');
   assert.equal(field.value, 'my_notes.txt');
+  assert.equal(saved.length, 0, 'nothing is handed to the browser before the name is confirmed');
   save.click();
   assert.deepEqual(await asked, { done: true, name: 'my_notes.txt' });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0]?.name, 'my_notes.txt', 'saved under the name the person confirmed');
+  root.dispose();
+});
+
+test('saving hands the browser exactly the bytes offered, releases the object address, and a cancelled save offers nothing', async () => {
+  const { w, box: container } = win();
+  const root = createHostRoot(container, { mode: 'light' });
+  // The browser's own way of saving, watched: what goes into the object address, and when it is released.
+  const blobs: Blob[] = [];
+  const created: string[] = [];
+  const released: string[] = [];
+  const clicked: { href: string | null; download: string | null }[] = [];
+  const urls = (w as unknown as { URL: typeof URL }).URL;
+  urls.createObjectURL = (b: Blob) => {
+    blobs.push(b);
+    const address = `blob:http://localhost/${created.length + 1}`;
+    created.push(address);
+    return address;
+  };
+  urls.revokeObjectURL = (address: string) => void released.push(address);
+  root.layer.addEventListener('click', (event) => {
+    const a = event.target as HTMLAnchorElement;
+    if (a.localName !== 'a') return;
+    clicked.push({ href: a.getAttribute('href'), download: a.getAttribute('download') });
+    event.preventDefault();
+  }, true);
+  const steps = createInteractionHost(root, { activationDelayMs: 0 });
+  const offered = new Uint8Array(4096).map((_, i) => (i * 37 + 11) % 256);
+  const request = (bytes: Uint8Array): InteractionRequest => ({ app: { name: 'Notes' }, person: { id: 'alice', kind: 'person' }, interaction: { kind: 'saveFile', name: 'data.bin', mediaType: 'application/octet-stream', size: bytes.byteLength, bytes } }) as unknown as InteractionRequest;
+  // Cancelled: nothing is offered to the browser.
+  const cancelled = steps.ask(request(offered));
+  await settle();
+  (root.layer.querySelector('dialog [data-action="decline"]') as HTMLButtonElement).click();
+  assert.deepEqual(await cancelled, { done: false });
+  assert.equal(blobs.length, 0);
+  assert.equal(clicked.length, 0);
+  // Saved: exactly those bytes, under the confirmed name, and the address is released.
+  const asked = steps.ask(request(offered));
+  await settle();
+  (root.layer.querySelector('dialog [data-action="approve"]') as HTMLButtonElement).click();
+  assert.deepEqual(await asked, { done: true, name: 'data.bin' });
+  assert.equal(blobs.length, 1);
+  assert.deepEqual(new Uint8Array(await blobs[0]!.arrayBuffer()), offered, 'the bytes that arrive are the bytes offered');
+  assert.deepEqual(clicked, [{ href: 'blob:http://localhost/1', download: 'data.bin' }]);
+  assert.equal(root.layer.querySelector('a'), null, 'the link is gone');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(released, created, 'the object address is released');
+  // Without content, or with more than the host takes, there is nothing to save.
+  const empty = steps.ask({ ...request(offered), interaction: { kind: 'saveFile', name: 'x', mediaType: 'text/plain', size: 1 } } as unknown as InteractionRequest);
+  assert.deepEqual(await empty, { done: false });
+  const small = createInteractionHost(root, { activationDelayMs: 0, maxFileBytes: 16 });
+  assert.deepEqual(await small.ask(request(new Uint8Array(17))), { done: false });
+  assert.equal(blobs.length, 1);
   root.dispose();
 });
 
@@ -592,7 +649,7 @@ test('App info with nothing to read never says the app asks for no permissions',
 
 // ---------------------------------------------------------------- a permission the app needs, turned off
 
-async function supportDesk(): Promise<{ doc: Document; open(box: HTMLElement, opts?: { clock?: () => number }): Promise<Awaited<ReturnType<typeof mountLocalApp>>>; host: Host }> {
+async function supportDesk(): Promise<{ doc: Document; open(box: HTMLElement, opts?: { clock?: () => number; principal?: Principal }): Promise<Awaited<ReturnType<typeof mountLocalApp>>>; host: Host }> {
   const { doc } = win();
   const reg = registry();
   const definition = readJson(join(repo, 'packages/web/fixtures/support-desk/support-desk.oad.json')) as Definition;
@@ -603,8 +660,8 @@ async function supportDesk(): Promise<{ doc: Document; open(box: HTMLElement, op
   let n = 0;
   const set = providersFor(checked.linked!, { clock, newId: () => `id-${++n}`, sample: sample as never, interactions: router.interactions });
   const host = new Host({ registry: reg, providers: set.providers, approver: router.approver, clock, random: new SeededRandom(3), storage: new MemoryStorage(), controls: webControls, isHostReference: set.isHostReference });
-  const open = async (container: HTMLElement, opts: { clock?: () => number } = {}): Promise<Awaited<ReturnType<typeof mountLocalApp>>> => {
-    const loading = mountLocalApp(container, { host, router, definition, load: { principal: alice, instance: 'team' }, files: set.files, registry: reg, mode: 'light', ...(opts.clock === undefined ? { activationDelayMs: 0 } : { activationDelayMs: 500, now: opts.clock }) });
+  const open = async (container: HTMLElement, opts: { clock?: () => number; principal?: Principal } = {}): Promise<Awaited<ReturnType<typeof mountLocalApp>>> => {
+    const loading = mountLocalApp(container, { host, router, definition, load: { principal: opts.principal ?? alice, instance: 'team' }, files: set.files, registry: reg, mode: 'light', ...(opts.clock === undefined ? { activationDelayMs: 0 } : { activationDelayMs: 500, now: opts.clock }) });
     for (let i = 0; i < 60; i++) {
       const sheet = container.querySelector('.oad-host')?.shadowRoot?.querySelector('dialog');
       if (sheet !== null && sheet !== undefined && opts.clock === undefined) {
@@ -671,15 +728,58 @@ test('a required permission turned off in App info: the app says what is off, an
   await second.dispose();
 });
 
+test('something the owner turned off is not named to a member, and the member is offered nothing to turn on', async () => {
+  const desk = await supportDesk();
+  const a = desk.doc.createElement('div');
+  desk.doc.body.append(a);
+  const first = await desk.open(a);
+  assert.ok(first.app !== undefined);
+  const bob: Principal = { id: 'bob', kind: 'person', name: 'Bob', roles: [], onBehalfOf: null };
+  desk.host.admit(first.app!.ref, bob);
+  assert.equal(first.app!.revoke('readTickets').ok, true, 'the owner turns off what the app needs');
+  await first.dispose();
+  const b = desk.doc.createElement('div');
+  desk.doc.body.append(b);
+  const second = await desk.open(b, { principal: bob });
+  assert.equal(second.app, undefined);
+  assert.equal(second.loaded.ok === false && second.loaded.declined?.others, true);
+  const notice = (second.shell.root.shadow as ShadowRoot).querySelector('.oad-shell-closed[data-closed="turned-off"]') as HTMLElement;
+  assert.equal(notice.querySelector('.oad-shell-closed-text')?.textContent, '“Support desk” did not open because something it needs was turned off by the person who answers for it.');
+  assert.equal(notice.querySelector('li'), null, 'nothing is named');
+  assert.equal(notice.querySelector('button'), null, 'nothing is offered');
+  assert.doesNotMatch(notice.textContent ?? '', /readTickets|Read records/);
+  await second.dispose();
+});
+
+const declinedRequest = (over: Record<string, unknown> = {}): never =>
+  ({ key: 'readTickets', name: 'readTickets', part: [], target: { capability: 'desk', contract: 'org.openappdefinition.core:records', scopes: [{ name: 'records.read', description: 'Read records in the collection.', sensitivity: 'medium', consent: 'asked' }] }, reason: 'x', required: true, askedOf: { id: 'alice', kind: 'person' }, personal: true, replaces: false, sensitivity: 'medium', traits: { background: false, egress: false }, code: false, ...over }) as never;
+
+test('a host on a server: what was declined is named from the failed load as the runtime gave it, with the rest unnamed', () => {
+  const { box: container } = win();
+  const shell = mountRemoteApp(container, { mode: 'light', app: { name: 'Desk' }, activationDelayMs: 0, declined: { requests: [declinedRequest()], others: true }, reopen: async () => ({ closed: 'x' }) });
+  const notice = (shell.root.shadow as ShadowRoot).querySelector('.oad-shell-closed') as HTMLElement;
+  assert.equal(notice.querySelector('li[data-permission="readTickets"]')?.textContent, 'Read records in the collection');
+  assert.equal(notice.querySelector('[data-note="others"]')?.textContent, 'Something else it needs was turned off by the person who answers for it.');
+  assert.ok(notice.querySelector('[data-action="turn-on"]') !== null, 'the way back is offered for what this person may answer');
+  shell.dispose();
+  // A malformed answer from the host's channel names nothing it cannot read.
+  const { box: other } = win();
+  const odd = mountRemoteApp(other, { mode: 'light', app: { name: 'Desk' }, activationDelayMs: 0, declined: { requests: [null, { key: 5 }, declinedRequest({ key: 'x<b>y</b>', target: null })] as never, others: false } });
+  const items = Array.from((odd.root.shadow as ShadowRoot).querySelectorAll('.oad-shell-closed li')).map((x) => x.textContent);
+  assert.deepEqual(items, ['X<b>y</b>'], 'a request it cannot title is named by its key, as text');
+  assert.equal((odd.root.shadow as ShadowRoot).querySelector('.oad-shell-closed b'), null);
+  odd.dispose();
+});
+
 test('a host on a server: the shell names what is off and asks the host to load again allowing it', async () => {
   const { box: container } = win();
   const calls: string[][] = [];
-  const answers = [{ turnedOff: [{ key: 'readTickets', title: 'Read records in the collection' }] }, { closed: 'It could not be opened.' }];
+  const answers: RemoteOpen[] = [{ declined: { requests: [declinedRequest()], others: false } }, { closed: 'It could not be opened.' }];
   const shell = mountRemoteApp(container, {
     mode: 'light',
     app: { name: 'Desk' },
     activationDelayMs: 0,
-    turnedOff: [{ key: 'readTickets', title: 'Read records in the collection' }],
+    declined: { requests: [declinedRequest()], others: false },
     reopen: async (allow) => {
       calls.push(allow);
       return answers.shift()!;

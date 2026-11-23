@@ -787,6 +787,8 @@ const RULES = `
 .oad-root .oad-shell-main > .oad-surface { min-height: 0; flex: 1 1 auto; }
 .oad-root .oad-shell[data-nav="top"] .oad-surface-main { padding-top: 20px; }
 .oad-root .oad-shell[data-nav="side"] .oad-surface-main, .oad-root .oad-surface[data-shown="2"] .oad-surface-main { max-width: none; }
+/* The top area keeps the edges of what is shown: when a view and a panel beside it take the whole width, so does the bar. */
+.oad-root .oad-shell[data-nav="top"]:has(> .oad-shell-main > .oad-surface[data-shown="2"]) .oad-shell-nav { max-width: none; }
 .oad-root .oad-surface-close { color: var(--oad-ui-secondary); }
 /* While the sheet is up and the app loads: a quiet placeholder of a view, in the frame the app will have. */
 .oad-root .oad-shell-loading { width: 100%; max-width: 76rem; margin: 0 auto; padding: var(--oad-ui-l) 28px 40px; display: flex; flex-direction: column; gap: 14px; }

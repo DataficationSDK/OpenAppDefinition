@@ -236,32 +236,98 @@ function iconFor(e: Entry): string {
   return known[contract] ?? 'lock';
 }
 
-/** Where a request sends data, when its configuration names a web address. */
+/** The mark of a request that replaces an earlier answer, when the host cannot say what changed. */
+export const CHANGED_MARK = 'Changed since you last allowed it';
+
+/**
+ * What changed in a request that replaces an earlier answer
+ * (`ApprovalRequest.changes`), in plain words, most important first. The
+ * same words stand for members a person would not tell apart.
+ */
+const CHANGE_WORDS: readonly (readonly [string, string])[] = [
+  ['expired', 'Your earlier answer ran out'],
+  ['scopes', 'It asks for something different'],
+  ['operations', 'It asks for something different'],
+  ['contract', 'It asks for something different'],
+  ['module', 'Its code changed'],
+  ['origin', 'It goes to a different place'],
+  ['provider', 'It goes through a different provider'],
+  ['pricing', 'What it may cost changed'],
+  ['where', 'Its limits changed'],
+  ['rate', 'Its limits changed'],
+  ['duration', 'Its limits changed'],
+  ['required', 'Whether the app needs it changed'],
+  ['config', 'Its settings changed'],
+  ['reason', 'The app’s reason changed'],
+  ['catalog', 'Its description changed'],
+];
+
+/**
+ * What changed, in plain words and without repeats, most important first:
+ * empty when the request does not replace an answer, when it does not say
+ * (`changes` absent), and for members this host does not know.
+ */
+export function changeWords(r: ApprovalRequest): string[] {
+  if ((r as { replaces?: unknown }).replaces !== true) return [];
+  const changes = (r as { changes?: unknown }).changes;
+  if (!Array.isArray(changes)) return [];
+  const named = new Set(changes.slice(0, 64).filter((c): c is string => typeof c === 'string'));
+  const out: string[] = [];
+  for (const [member, words] of CHANGE_WORDS) if (named.has(member) && !out.includes(words)) out.push(words);
+  return out;
+}
+
+/** Where a request sends data, exactly as the request names it (`origin`), cleaned; undefined when it names none. */
 function placeOf(r: ApprovalRequest): string | undefined {
-  const config = r.config;
-  if (config === undefined || config === null || typeof config !== 'object') return undefined;
-  for (const k of ['origin', 'url', 'baseUrl', 'endpoint']) {
-    const v = (config as Record<string, unknown>)[k];
-    const href = safeUrl(v, ['https', 'http']);
-    if (href !== undefined) return new URL(href).host;
+  const origin = (r as { origin?: unknown }).origin;
+  if (typeof origin !== 'string') return undefined;
+  const shown = clean(origin, 200).trim();
+  return shown === '' ? undefined : shown;
+}
+
+/** The name the host gives the request's provider, cleaned; undefined when there is none. */
+function providerName(r: ApprovalRequest): string | undefined {
+  const name = (r.provider as { name?: unknown } | undefined)?.name;
+  if (typeof name !== 'string') return undefined;
+  const shown = clean(name, 80).replace(/\s+/g, ' ').trim();
+  return shown === '' ? undefined : shown;
+}
+
+/** A mark: its words, and a place it names, which is shown apart as an identifier. */
+interface Mark {
+  text: string;
+  place?: string;
+}
+
+/** The words before the place in the mark that says where data is sent. */
+const SENDS_TO = 'Sends data to ';
+
+function tagsOf(r: ApprovalRequest): Mark[] {
+  const out: Mark[] = [];
+  if ((r as { replaces?: unknown }).replaces === true) {
+    const changed = changeWords(r);
+    out.push({ text: changed.length === 0 ? CHANGED_MARK : changed.length === 1 ? (changed[0] as string) : `${changed[0] as string}, and more` });
   }
-  return undefined;
+  if ('code' in r.target) out.push({ text: 'Runs its own code' });
+  else if (r.sensitivity === 'high') out.push({ text: 'Reads sensitive data' });
+  if (r.traits?.egress === true) {
+    const place = placeOf(r);
+    out.push(place === undefined ? { text: 'Sends data out of this computer' } : { text: SENDS_TO, place });
+  }
+  const pricing = pricingWords(r.provider?.pricing);
+  if (r.provider?.pricing !== undefined && (pricing === undefined || pricing.model !== 'free')) out.push({ text: 'Can cost money' });
+  if (r.traits?.background === true) out.push({ text: 'Runs while the app is closed' });
+  return out;
 }
 
 /** Why a request deserves a closer look, as short plain tags. */
 export function requestTags(r: ApprovalRequest): string[] {
-  const out: string[] = [];
-  if ((r as { replaces?: unknown }).replaces === true) out.push('Changed since you last allowed it');
-  if ('code' in r.target) out.push('Runs its own code');
-  else if (r.sensitivity === 'high') out.push('Reads sensitive data');
-  if (r.traits?.egress === true) {
-    const place = placeOf(r);
-    out.push(place === undefined ? 'Sends data out of this computer' : `Sends data to ${place}`);
-  }
-  const pricing = pricingWords(r.provider?.pricing);
-  if (r.provider?.pricing !== undefined && (pricing === undefined || pricing.model !== 'free')) out.push('Can cost money');
-  if (r.traits?.background === true) out.push('Runs while the app is closed');
-  return out;
+  return tagsOf(r).map((t) => (t.place === undefined ? t.text : `${t.text}${t.place}`));
+}
+
+/** A mark's content: its words, with a place it names set apart as an identifier. */
+function markContent(e: Elements, t: Mark): (string | Node)[] {
+  return t.place === undefined ? [t.text] : [t.text, idText(e, t.place, 200)];
 }
 
 /** The request's limits as short plain phrases. */
@@ -279,9 +345,9 @@ function limitsOf(e: Entry): string[] {
 export const NARROWER_MARK = 'With limits';
 
 /** The marks a row carries up front: what deserves a closer look, and that a condition narrows it. */
-function marksOf(entry: Entry): string[] {
-  const out = requestTags(entry.request).filter((t) => !(entry.kind === 'code' && t === 'Runs its own code'));
-  if (typeof entry.request.where === 'string' && entry.request.where !== '') out.push(NARROWER_MARK);
+function marksOf(entry: Entry): Mark[] {
+  const out = tagsOf(entry.request).filter((t) => !(entry.kind === 'code' && t.text === 'Runs its own code'));
+  if (typeof entry.request.where === 'string' && entry.request.where !== '') out.push({ text: NARROWER_MARK });
   return out;
 }
 
@@ -341,7 +407,7 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
     const draw = (): void => {
       const marks = compact ? [] : marksOf(entry);
       list.replaceChildren(
-        ...marks.map((t) => h('li', { class: t === NARROWER_MARK ? 'oad-request-limit' : 'oad-request-tag' }, t)),
+        ...marks.map((t) => h('li', { class: t.text === NARROWER_MARK ? 'oad-request-limit' : 'oad-request-tag' }, ...markContent(e, t))),
         ...limitsOf(entry).map((t) => h('li', { class: 'oad-request-limit' }, t)),
       );
       setAttr(list, 'hidden', list.childElementCount === 0);
@@ -357,7 +423,9 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
   const through = (): HTMLElement | null => {
     if (r.provider === undefined) return null;
     const pricing = pricingWords(r.provider.pricing);
-    const served = h('div', { class: 'oad-request-fact' }, h('span', { class: 'oad-request-fact-label' }, 'Through'), h('span', null, idText(e, r.provider.id, 160)));
+    // The provider's name for people where the host gives one (its identifier is in the details), its identifier otherwise.
+    const named = providerName(r);
+    const served = h('div', { class: 'oad-request-fact', attrs: { 'data-fact': 'provider' } }, h('span', { class: 'oad-request-fact-label' }, 'Through'), named === undefined ? h('span', null, idText(e, r.provider.id, 160)) : h('span', { class: 'oad-request-provider', attrs: { dir: 'auto' } }, named));
     if (pricing !== undefined) {
       served.append(h('span', { class: pricing.model === 'free' ? 'oad-request-fact-note' : 'oad-request-fact-note oad-strong' }, pricing.text));
       const href = safeUrl((r.provider.pricing as { terms?: unknown } | undefined)?.terms, ['https', 'http']);
@@ -397,8 +465,16 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
     if ('capability' in r.target) p.append(' for ', idText(e, r.target.capability, 80), ' (', idText(e, r.target.contract, 160), ')');
     else p.append(' to run ', idText(e, r.target.code, 80));
     if (r.part.length > 0) p.append(', asked by the included part ', idText(e, r.part.join(' › '), 200));
+    if (r.provider !== undefined && providerName(r) !== undefined) p.append(', through the provider ', idText(e, r.provider.id, 160));
     if (ctx.fullName !== undefined) p.append(`, for ${ctx.fullName}`);
     return p;
+  };
+
+  // What changed since the earlier answer, each in plain words, when the request says.
+  const changed = (): HTMLElement | null => {
+    const list = changeWords(r);
+    if (list.length === 0) return null;
+    return h('div', { class: 'oad-request-fact', attrs: { 'data-fact': 'changes' } }, h('span', { class: 'oad-request-fact-label' }, 'What changed'), h('ul', { class: 'oad-lines' }, ...list.map((w) => h('li', null, w))));
   };
 
   // The parts one step away, by mode.
@@ -409,9 +485,9 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
   };
   if (ctx.mode === 'card') {
     const long = words.lines.join(' ').length > 160;
-    add(long ? h('div', { class: 'oad-request-fact' }, h('span', { class: 'oad-request-fact-label' }, 'What it allows'), linesBlock(false)) : null, condition(), ids());
-  } else if (ctx.mode === 'row') add(linesBlock(false), limitsList(), condition(), reason(), through(), keep(), ids());
-  else add(linesBlock(false), condition(), reason(), through(), keep(), ids());
+    add(long ? h('div', { class: 'oad-request-fact' }, h('span', { class: 'oad-request-fact-label' }, 'What it allows'), linesBlock(false)) : null, changed(), condition(), ids());
+  } else if (ctx.mode === 'row') add(linesBlock(false), limitsList(), changed(), condition(), reason(), through(), keep(), ids());
+  else add(linesBlock(false), changed(), condition(), reason(), through(), keep(), ids());
 
   let control: HTMLElement | null = null;
   if (ctx.optionalSwitch && !entry.required) {
@@ -439,7 +515,7 @@ function requestRow(e: Elements, entry: Entry, ctx: RowContext): HTMLElement {
       'button',
       { class: 'oad-request-open', attrs: { type: 'button', 'aria-expanded': 'false', 'aria-controls': detailsId, 'data-action': 'details' } },
       icon,
-      h('span', { class: 'oad-request-text' }, title, about, marks.length === 0 ? null : h('span', { class: 'oad-request-marks' }, ...marks.map((t) => h('span', { class: t === NARROWER_MARK ? 'oad-request-mark' : 'oad-request-mark oad-request-mark--look' }, t))), locked, optionalNote),
+      h('span', { class: 'oad-request-text' }, title, about, marks.length === 0 ? null : h('span', { class: 'oad-request-marks' }, ...marks.map((t) => h('span', { class: t.text === NARROWER_MARK ? 'oad-request-mark' : 'oad-request-mark oad-request-mark--look' }, ...markContent(e, t)))), locked, optionalNote),
       h('span', { class: 'oad-request-chevron', attrs: { 'aria-hidden': 'true' } }, iconElement(e, 'down', undefined, true) ?? ''),
     );
     opener.addEventListener('click', () => {

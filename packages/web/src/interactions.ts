@@ -16,7 +16,7 @@
  */
 import type { FileKind, InteractionHost, InteractionRequest, InteractionResult } from '@openappdefinition/providers';
 import type { FileContent } from '@openappdefinition/providers';
-import { clean, displayText, elements, uniqueId } from './dom.ts';
+import { clean, displayText, elements, safeUrl, uniqueId } from './dom.ts';
 import type { Elements } from './dom.ts';
 import { ACTIVATION_DELAY_MS } from './root.ts';
 import type { DialogControl, HostRoot } from './root.ts';
@@ -38,6 +38,62 @@ export interface InteractionOptions {
   share?: ((data: { title?: string; text?: string; url?: string }) => Promise<void>) | null;
   /** Writes text to the clipboard for the share dialog's fallback. Default `navigator.clipboard.writeText`. */
   copy?: ((text: string) => Promise<void>) | null;
+  /**
+   * Hands a file to the browser's own way of saving it, under the name the
+   * person confirmed. Default: a download of exactly these bytes through an
+   * object address that is released straight after.
+   */
+  save?: (file: SavedFile) => void | Promise<void>;
+}
+
+/** What a save hands to the browser: exactly the bytes the app offered, under the name the person confirmed. */
+export interface SavedFile {
+  name: string;
+  mediaType: string;
+  bytes: Uint8Array;
+}
+
+/** A plain media type, or none: anything else is not passed on to the browser. */
+function mediaTypeOf(value: unknown): string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/i.test(value) ? value : 'application/octet-stream';
+}
+
+/**
+ * The browser's own way of saving a file: a download of the bytes, through
+ * an object address released as soon as the download has started. Nothing
+ * is kept, recorded or sent anywhere else.
+ */
+function browserSave(root: HostRoot, e: Elements): (file: SavedFile) => void {
+  return (file) => {
+    const win = root.document.defaultView as (Window & typeof globalThis) | null;
+    const urls = win?.URL;
+    const BlobOf = win?.Blob;
+    if (urls === undefined || typeof urls.createObjectURL !== 'function' || BlobOf === undefined) throw new Error('This browser cannot save files.');
+    const address = urls.createObjectURL(new BlobOf([file.bytes as BlobPart], { type: file.mediaType }));
+    const release = (): void => {
+      try {
+        urls.revokeObjectURL(address);
+      } catch {
+        // Released already.
+      }
+    };
+    try {
+      const href = safeUrl(address, ['blob']);
+      if (href === undefined) throw new Error('This browser cannot save files.');
+      const link = e.h('a', { href, attrs: { download: file.name, hidden: true } }) as HTMLAnchorElement;
+      root.layer.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+      }
+    } catch (err) {
+      release();
+      throw err;
+    }
+    // The download has its own hold on the content once it started; the address is released after this turn.
+    win!.setTimeout(release, 0);
+  };
 }
 
 const ACCEPT: Record<string, string> = {
@@ -113,6 +169,7 @@ export function createInteractionHost(root: HostRoot, options: InteractionOption
   const delay = options.activationDelayMs ?? ACTIVATION_DELAY_MS;
   const maxFiles = Math.max(1, Math.min(100, Math.trunc(options.maxFiles ?? 20)));
   const maxBytes = Math.max(1, options.maxFileBytes ?? 25 * 1024 * 1024);
+  const save = options.save ?? browserSave(root, elements(root.document));
 
   const ask = (request: InteractionRequest): Promise<InteractionResult> => {
     if (root.disposed) return Promise.resolve({ done: false });
@@ -178,20 +235,24 @@ export function createInteractionHost(root: HostRoot, options: InteractionOption
           };
         }
         case 'saveFile': {
+          // The content is exactly what the app offered; without it, or beyond the bound, there is nothing to save.
+          const bytes = interaction.bytes;
+          if (!(bytes instanceof Uint8Array) || bytes.byteLength > maxBytes) return undefined;
+          const mediaType = mediaTypeOf(interaction.mediaType);
           const fieldId = uniqueId('oad-save-name');
           // One cleaning for the name shown and the name saved, so what is saved is exactly what the person saw.
           const raw = typeof interaction.name === 'string' ? interaction.name : '';
           const suggested = fileName(raw) || 'file';
           const field = h('input', { class: 'oad-input', attrs: { id: fieldId, type: 'text', autocomplete: 'off', spellcheck: false, value: suggested } }) as HTMLInputElement;
           field.value = suggested;
-          const size = sizeWords(interaction.size);
+          const size = sizeWords(bytes.byteLength);
           const note = h('p', { class: 'oad-small', attrs: { 'data-note': 'name', hidden: suggested === raw } }, 'The name the app suggests was changed so that it can be saved. What you see is what is saved.');
           return {
             heading: `${name} asks to save a file for you`,
             lead: size === '' ? 'Choose the name to save it under.' : `The file is ${size}. Choose the name to save it under.`,
             body: [claimBlock(e, 'The name the app suggests', suggested, 200), h('div', { class: 'oad-field' }, h('label', { class: 'oad-label', attrs: { for: fieldId } }, 'Save as'), field), note],
             act: 'Save',
-            complete: () => {
+            complete: async () => {
               const typed = field.value.trim();
               const chosen = fileName(typed);
               if (chosen === '') return undefined;
@@ -199,6 +260,13 @@ export function createInteractionHost(root: HostRoot, options: InteractionOption
                 // Not saved under a name the person did not see: the field shows the name that would be saved, and they press again.
                 field.value = chosen;
                 note.textContent = 'Some characters cannot be in a file name and were replaced. Check the name, then press Save again.';
+                note.hidden = false;
+                return undefined;
+              }
+              try {
+                await save({ name: chosen, mediaType, bytes });
+              } catch {
+                note.textContent = 'This browser could not save the file. Nothing was saved.';
                 note.hidden = false;
                 return undefined;
               }

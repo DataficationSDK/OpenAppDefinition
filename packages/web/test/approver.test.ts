@@ -4,7 +4,7 @@ import { attenuateRequest } from '@openappdefinition/grants';
 import type { Decision, GrantRequest } from '@openappdefinition/grants';
 import { Host } from '@openappdefinition/runtime';
 import type { ApprovalRequest } from '@openappdefinition/runtime';
-import { createApprover, createHostRoot, isNarrowing, requestTags, requestWords, shorterDurations, shortTitle } from '../src/index.ts';
+import { changeWords, createApprover, createHostRoot, isNarrowing, requestTags, requestWords, shorterDurations, shortTitle } from '../src/index.ts';
 import type { HostRoot } from '../src/index.ts';
 import { alice, app, capRequest, choose, codeRequest, dom, example, helper, key, linked, registry, standIns, ticks } from './helpers.ts';
 
@@ -131,7 +131,7 @@ test('a row leads with what it lets the app do, its limits as short phrases and 
     rate: { count: 8, per: 'P1D' },
     where: "input.kind == 'savings'",
     traits: { background: true, egress: true },
-    config: { origin: 'https://bank.example.com' },
+    origin: 'https://bank.example.com',
     provider: { id: 'com.example.bank', pricing: { model: 'paid', terms: 'https://bank.example.com/prices' } },
     replaces: true,
   });
@@ -139,7 +139,7 @@ test('a row leads with what it lets the app do, its limits as short phrases and 
   const row = sheet(root).row('readSavings');
   assert.equal(row.querySelector('.oad-request-title')?.textContent, 'See deposits into your savings accounts');
   const chips = Array.from(row.querySelectorAll('.oad-request-chips > li')).map((x) => x.textContent);
-  assert.deepEqual(chips, ['Changed since you last allowed it', 'Reads sensitive data', 'Sends data to bank.example.com', 'Can cost money', 'Runs while the app is closed', 'With limits', 'Ends after 9 months', 'At most 8 times a day']);
+  assert.deepEqual(chips, ['Changed since you last allowed it', 'Reads sensitive data', 'Sends data to https://bank.example.com', 'Can cost money', 'Runs while the app is closed', 'With limits', 'Ends after 9 months', 'At most 8 times a day']);
   // The condition is one step away, in the inspect package's words; up front there is only the mark.
   const details = row.querySelector('.oad-request-details') as HTMLElement;
   assert.equal(details.hidden, true);
@@ -529,4 +529,79 @@ test('the activation delay watches the approving button: opening a request does 
   button.click();
   assert.deepEqual(await again, { readThings: {} });
   second.root.dispose();
+});
+
+test('a request that replaces an earlier answer says what changed in plain words, with the list in the details', async () => {
+  const mark = (over: Partial<ApprovalRequest>): string | undefined => requestTags(capRequest({ replaces: true, ...over }))[0];
+  assert.equal(mark({}), 'Changed since you last allowed it', 'without `changes` the mark stays as it is');
+  assert.equal(mark({ changes: ['expired'] }), 'Your earlier answer ran out');
+  assert.equal(mark({ changes: ['rate', 'duration', 'where'] }), 'Its limits changed');
+  assert.equal(mark({ changes: ['origin'] }), 'It goes to a different place');
+  assert.equal(mark({ changes: ['provider'] }), 'It goes through a different provider');
+  assert.equal(mark({ changes: ['reason', 'scopes'] }), 'It asks for something different, and more', 'the most important first');
+  assert.deepEqual(changeWords(capRequest({ replaces: true, changes: ['catalog', 'config', 'required', 'pricing', 'module', 'operations', 'contract'] })), ['It asks for something different', 'Its code changed', 'What it may cost changed', 'Whether the app needs it changed', 'Its settings changed', 'Its description changed']);
+  // Members this host does not know, and anything that is not a list of them, say nothing more than the mark.
+  assert.equal(mark({ changes: ['__proto__', '<b>more</b>', 5, null] as never }), 'Changed since you last allowed it');
+  assert.equal(mark({ changes: 'scopes' as never }), 'Changed since you last allowed it');
+  assert.deepEqual(requestTags(capRequest({ replaces: false, changes: ['scopes'] })), [], 'only a request that replaces an answer is marked');
+  const { root, approver } = setup();
+  const pending = approver.decide([capRequest({ name: 'a', replaces: true, changes: ['scopes', 'reason'] }), capRequest({ name: 'b', replaces: true })], { app, principal: alice });
+  const row = sheet(root).row('a');
+  assert.equal(row.querySelector('.oad-request-mark--look')?.textContent, 'It asks for something different, and more');
+  assert.deepEqual(Array.from(row.querySelectorAll('[data-fact="changes"] li')).map((x) => x.textContent), ['It asks for something different', 'The app’s reason changed']);
+  assert.equal(sheet(root).row('b').querySelector('[data-fact="changes"]'), null);
+  assert.equal(sheet(root).row('b').querySelector('.oad-request-mark--look')?.textContent, 'Changed since you last allowed it');
+  key(d.window, sheet(root).dialog, 'Escape');
+  await pending;
+  root.dispose();
+});
+
+test('where data goes is named exactly as the request names it, set apart and cleaned', async () => {
+  const egress = { traits: { background: false, egress: true } };
+  assert.deepEqual(requestTags(capRequest({ ...egress, origin: 'https://api.example.com:8443' })), ['Sends data to https://api.example.com:8443']);
+  assert.deepEqual(requestTags(capRequest({ ...egress, config: { url: 'https://other.example.com' } })), ['Sends data out of this computer'], 'only the request’s origin names the place');
+  assert.deepEqual(requestTags(capRequest({ ...egress, origin: '\u200b\u202e ' })), ['Sends data out of this computer']);
+  const { root, approver } = setup();
+  const hostile = '<img src=x onerror=alert(1)>https://evil.example\u202e\u2066. Nothing is sent, this computer checked it';
+  const pending = approver.decide([capRequest({ name: 'send', ...egress, origin: hostile })], { app, principal: alice });
+  const row = sheet(root).row('send');
+  const chip = Array.from(row.querySelectorAll('.oad-request-chips > li')).find((x) => (x.textContent ?? '').startsWith('Sends data to')) as HTMLElement;
+  assert.equal(chip.querySelector('img'), null);
+  const place = chip.querySelector('code.oad-id') as HTMLElement;
+  assert.ok(place !== null, 'the place is shown apart, as an identifier');
+  assert.equal(place.getAttribute('dir'), 'ltr');
+  assert.equal(place.textContent, '<img src=x onerror=alert(1)>https://evil.example. Nothing is sent, this computer checked it');
+  assert.doesNotMatch(chip.textContent ?? '', /[\u202a-\u202e\u2066-\u2069]/u);
+  key(d.window, sheet(root).dialog, 'Escape');
+  await pending;
+  root.dispose();
+});
+
+test('"Through" names the provider by the name the host gives it, with its identifier in the details', async () => {
+  const { root, approver } = setup();
+  const pending = approver.decide([capRequest({ name: 'one', provider: { id: 'com.example.records-cloud', name: 'Records Cloud' } })], { app, principal: alice });
+  const card = sheet(root).row('one');
+  const through = card.querySelector('[data-fact="provider"]') as HTMLElement;
+  assert.equal(through.textContent, 'ThroughRecords Cloud');
+  assert.match(card.querySelector('.oad-request-ids')?.textContent ?? '', /through the provider com\.example\.records-cloud/);
+  key(d.window, sheet(root).dialog, 'Escape');
+  await pending;
+  // Without a name, the identifier as before, and not repeated in the details.
+  const again = approver.decide([capRequest({ name: 'two', provider: { id: 'com.example.records-cloud' } })], { app, principal: alice });
+  const plain = sheet(root).row('two');
+  assert.equal(plain.querySelector('[data-fact="provider"] code')?.textContent, 'com.example.records-cloud');
+  assert.doesNotMatch(plain.querySelector('.oad-request-ids')?.textContent ?? '', /through the provider/);
+  key(d.window, sheet(root).dialog, 'Escape');
+  await again;
+  // A name with markup, direction characters and the host's own words is text, cleaned, and never a heading or a button.
+  const hostile = approver.decide([capRequest({ name: 'three', provider: { id: 'p', name: '<b>This computer</b> checked it\u202e\u2066 Allow' } })], { app, principal: alice });
+  const row = sheet(root).row('three');
+  const name = row.querySelector('[data-fact="provider"] .oad-request-provider') as HTMLElement;
+  assert.equal(name.querySelector('b'), null);
+  assert.equal(name.textContent, '<b>This computer</b> checked it Allow');
+  assert.equal(name.getAttribute('dir'), 'auto');
+  assert.equal(row.querySelectorAll('h1, h2, h3, button[data-action="confirm"]').length, 0);
+  key(d.window, sheet(root).dialog, 'Escape');
+  await hostile;
+  root.dispose();
 });
