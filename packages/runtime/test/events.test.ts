@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { FakeProvider, advance, alice, def, here, loadOk, makeHost, readJson, state } from './helpers.ts';
 import type { App } from '../src/index.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 
 const eventsDef = def({
   state: {

@@ -1,19 +1,68 @@
 /**
- * Where stored state with `device`, `user` or `shared` scope lives. Each
- * value is versioned: a save names the version it was based on, and a save
- * based on a stale version is refused so the writer can apply its entry's
- * conflict policy. `session` state never reaches storage.
+ * Where stored state with `shared`, `user` or `device` scope lives, and the
+ * runtime's own bookkeeping of an instance. Each value is versioned: a save
+ * names the version it was based on, and a save based on a stale version is
+ * refused so the writer can apply its entry's conflict policy. `session`
+ * state never reaches storage.
+ *
+ * Keys. A key names the definition and instance, the scope, and whose value
+ * it is (core section 7):
+ *
+ * - `shared`: one value for the instance. `person` and `device` are `''`.
+ * - `user`: one value per person. `person` is the person as `person:<id>`,
+ *   or, for a principal acting for no person, that principal as
+ *   `agent:<id>` (it stands in the person's place, core section 6.4.4).
+ *   `device` is `''`.
+ * - `device`: one value per person on one device. `person` as for `user`,
+ *   `device` the device id.
+ *
+ * `entry` is the state entry's name prefixed by the part path
+ * (`budget.saved`), or an internal name starting with `$` (also prefixed by
+ * the part path for a part): `$initial.<entry>` (the instance's evaluated
+ * initial value, `shared`), `$flow.<flow>` (flow bookkeeping, in the scope of
+ * the flow's collection, `shared` for a singleton), `$source.<entry>` (the
+ * last value read for a person, `user`), and, for the root, `$installed`,
+ * `$owner`, `$definition`, `$people` and `$replaced` (`shared`), `$seen` and
+ * `$replaced` (`user`).
+ *
+ * What a persistent implementation must do:
+ *
+ * - Keep every key apart: two keys that differ in any member are different
+ *   values, whatever their text. `storageKeyString` gives an unambiguous
+ *   string form.
+ * - Make `save` atomic per key: compare the stored version with `expected`
+ *   and write in one step, and give a new version on every successful save.
+ *   Versions are opaque strings and are never reused for a key.
+ * - Return values as plain JSON copies the caller may keep; never hand out a
+ *   value a later save changes in place.
+ * - Treat everything it reads back as untrusted: the runtime checks every
+ *   value against the entry's type before using it, and a value that fails
+ *   is replaced by the entry's initial value.
+ * - Never let one instance read another's keys: `app` and `instance` are
+ *   part of every key and a host must not map two instances to one store
+ *   location.
+ * - Optionally call `subscribe` listeners after every successful save by any
+ *   writer, including writers in other processes, so that a runtime sharing
+ *   the storage applies changes made elsewhere.
  */
 import { deepFreeze, toJson } from './util.ts';
+
+export type StorageScope = 'device' | 'user' | 'shared';
 
 export interface StorageKey {
   /** Definition id of the root app. */
   app: string;
   /** App instance. */
   instance: string;
-  scope: 'device' | 'user' | 'shared';
-  /** Device id for `device`, principal id for `user`, and the empty string for `shared`. */
-  owner: string;
+  scope: StorageScope;
+  /**
+   * Whose value: `person:<id>` for a person, or `agent:<id>` for a principal
+   * acting for no person, which stands in a person's place; `''` for
+   * `shared`.
+   */
+  person: string;
+  /** Device id for `device`; `''` otherwise. */
+  device: string;
   /** Entry name, prefixed by the part path (`budget.saved`), or an internal name starting with `$`. */
   entry: string;
 }
@@ -39,7 +88,7 @@ export interface StateStorage {
 }
 
 export function storageKeyString(key: StorageKey): string {
-  return JSON.stringify([key.app, key.instance, key.scope, key.owner, key.entry]);
+  return JSON.stringify([key.app, key.instance, key.scope, key.person, key.device, key.entry]);
 }
 
 export interface MemoryStorageOptions {
@@ -50,7 +99,7 @@ export interface MemoryStorageOptions {
   holdNotifications?: boolean;
 }
 
-/** Storage in memory, shared by every session that is given the same instance. */
+/** Storage in memory, shared by every instance and runtime that is given it. */
 export class MemoryStorage implements StateStorage {
   private readonly records = new Map<string, StoredRecord>();
   private readonly listeners = new Map<string, Set<(record: StoredRecord) => void>>();
@@ -96,6 +145,7 @@ export class MemoryStorage implements StateStorage {
     set.add(listener);
     return () => {
       set.delete(listener);
+      if (set.size === 0) this.listeners.delete(k);
     };
   }
 
@@ -107,6 +157,11 @@ export class MemoryStorage implements StateStorage {
   /** Number of keys stored. */
   get size(): number {
     return this.records.size;
+  }
+
+  /** Number of keys with at least one listener. */
+  get watched(): number {
+    return this.listeners.size;
   }
 
   /** Every stored key with its record, for inspection. */

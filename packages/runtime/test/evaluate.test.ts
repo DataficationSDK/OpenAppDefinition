@@ -110,7 +110,8 @@ test('env.now and env.today move on for open views of an app whose derived state
   await advance(clock, app, 60_000);
   assert.deepEqual(changes, [['env.now', 'env.today']]);
   await advance(clock, app, 60_000);
-  assert.deepEqual(changes, [['env.now', 'env.today'], ['state.late'], ['env.now']]);
+  // One notice per change: the derived value and the environment it read moved together.
+  assert.deepEqual(changes, [['env.now', 'env.today'], ['state.late', 'env.now']]);
   assert.equal(state(app)['late'], true);
 });
 

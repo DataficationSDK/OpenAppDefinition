@@ -21,10 +21,10 @@ test('a minimal app loads, runs an action and derives state', async () => {
   });
   const app = await loadOk(host, d);
   assert.equal(state(app)['remaining'], 100);
-  const r = await app.invoke('save', { amount: 30 }, { principal: alice, surface: null });
+  const r = await app.invoke('save', { amount: 30 }, { surface: null });
   assert.deepEqual(r.ok && r.output, 70);
   assert.equal(state(app)['remaining'], 70);
-  const bad = await app.invoke('save', { amount: -1 }, { principal: alice, surface: null });
+  const bad = await app.invoke('save', { amount: -1 }, { surface: null });
   assert.equal(!bad.ok && bad.error.code, 'action.forbidden');
   await app.dispose();
 });

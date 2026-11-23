@@ -8,10 +8,13 @@ import type {
   App,
   ApprovalRequest,
   Approver,
+  CallContext,
   CapabilityProvider,
+  EventContext,
   ConnectContext,
   Decision,
   HostConfig,
+  LoadOptions,
   Principal,
   ProviderInstance,
 } from '../src/index.ts';
@@ -62,9 +65,10 @@ export function def(body: Record<string, unknown>, id = 'com.example.test'): Def
 
 export const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice', roles: [], onBehalfOf: null };
 export const bob: Principal = { id: 'bob', kind: 'person', name: 'Bob', roles: [], onBehalfOf: null };
+export const carol: Principal = { id: 'carol', kind: 'person', name: 'Carol', roles: [], onBehalfOf: null };
 export const agentFor = (p: Principal, id = 'agent-1'): Principal => ({ id, kind: 'agent', name: 'Helper', roles: [], onBehalfOf: p });
 
-export type Handler = (input: Record<string, unknown>, ctx: { principal: Principal; signal: AbortSignal }) => unknown;
+export type Handler = (input: Record<string, unknown>, ctx: CallContext) => unknown;
 
 /** A scripted provider: each operation runs a handler; events are emitted by the test. */
 export class FakeProvider implements CapabilityProvider {
@@ -73,8 +77,8 @@ export class FakeProvider implements CapabilityProvider {
   readonly version: string;
   pricing?: { model: 'free' | 'paid' | 'metered'; terms?: string };
   handlers: Record<string, Handler>;
-  readonly calls: { op: string; input: Record<string, unknown>; principal: Principal; signal: AbortSignal }[] = [];
-  readonly listeners = new Map<string, Set<(p: unknown) => void>>();
+  readonly calls: { op: string; input: Record<string, unknown>; principal: Principal; person: { id: string; name: string } | null; signal: AbortSignal }[] = [];
+  readonly listeners = new Map<string, Set<(p: unknown, about?: EventContext) => void>>();
   connects: unknown[] = [];
   /** The context of each connection, in order. */
   contexts: ConnectContext[] = [];
@@ -92,7 +96,7 @@ export class FakeProvider implements CapabilityProvider {
     if (ctx !== undefined) this.contexts.push(ctx);
     return {
       call: async (op, input, ctx) => {
-        this.calls.push({ op, input: input as Record<string, unknown>, principal: ctx.principal, signal: ctx.signal });
+        this.calls.push({ op, input: input as Record<string, unknown>, principal: ctx.principal, person: ctx.person, signal: ctx.signal });
         const h = this.handlers[op];
         if (h === undefined) throw new Error(`no handler for ${op}`);
         return h(input as Record<string, unknown>, ctx);
@@ -112,8 +116,8 @@ export class FakeProvider implements CapabilityProvider {
     };
   }
 
-  emit(event: string, payload: unknown): void {
-    for (const l of [...(this.listeners.get(event) ?? [])]) l(payload);
+  emit(event: string, payload: unknown, about?: EventContext): void {
+    for (const l of [...(this.listeners.get(event) ?? [])]) l(payload, about);
   }
 
   count(op: string): number {
@@ -165,13 +169,35 @@ export function makeHost(config: Partial<HostConfig> = {}, start = '2026-03-02T0
   return { host, clock, storage };
 }
 
-export async function loadOk(host: Host, definition: unknown, principal: Principal = alice, instance?: string): Promise<App> {
-  const r = await host.load(definition, { principal, ...(instance === undefined ? {} : { instance }) });
+export async function loadOk(host: Host, definition: unknown, principal: Principal = alice, instance?: string, options: Partial<LoadOptions> = {}): Promise<App> {
+  const r = await host.load(definition, { principal, ...(instance === undefined ? {} : { instance }), ...options });
   if (!r.ok) {
     throw new Error(`load failed: ${r.error.message}\n${JSON.stringify(r.diagnostics, null, 1)}\n${JSON.stringify(r.report.items.filter((i) => i.status !== 'satisfied'), null, 1)}`);
   }
   await r.app.settled();
   return r.app;
+}
+
+/**
+ * Opens another session on the instance of `app` for a principal: a person
+ * the owner admits by host policy first when they hold no access, or an
+ * agent whose person delegates to it (`delegate`: the access and roles it
+ * gets; default every action and resource the person holds).
+ */
+export async function openSession(host: Host, app: App, principal: Principal, options: Partial<LoadOptions> & { admit?: Parameters<Host['admit']>[2]; via?: App } = {}): Promise<App> {
+  const { admit, via, ...load } = options;
+  if (principal.kind === 'person' && principal.id !== app.session.principal.id) {
+    try {
+      host.admit(app.ref, principal, admit ?? {});
+    } catch {
+      // Already admitted, or the owner.
+    }
+  }
+  if (principal.kind === 'agent' && via !== undefined) {
+    const r = via.delegate(principal, admit === undefined ? {} : { ...(admit.actions === undefined ? {} : { actions: admit.actions }), ...(admit.resources === undefined ? {} : { resources: admit.resources }), ...(admit.roles === undefined ? {} : { roles: admit.roles }) });
+    if (!r.ok) throw new Error(`delegation failed: ${r.error.message}`);
+  }
+  return loadOk(host, app.definition, principal, app.ref.instance, load);
 }
 
 /** Lets pending promise callbacks run without involving any timer. */

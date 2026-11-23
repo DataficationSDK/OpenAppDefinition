@@ -6,21 +6,38 @@
  * past the gate: every failure becomes a `RuntimeError` with a code from the
  * core error list.
  */
-import { catalogTypeContext, definitionTypeContext, originOf } from '@openappdefinition/core';
-import type { CapabilityEvent, CodeModule, Operation } from '@openappdefinition/core';
-import type { AppRef, GrantStore, Principal } from '@openappdefinition/grants';
+import { catalogContext, definitionTypeContext, originOf } from '@openappdefinition/core';
+import type { CapabilityEvent, CodeModule, Operation, PatternBudget, TypeContext } from '@openappdefinition/core';
+import type { AppRef, AuthorizationResult, GrantStore, Principal } from '@openappdefinition/grants';
 import type { Auditor } from './audit.ts';
 import { REDACTED } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
 import { RuntimeError } from './errors.ts';
 import { WITHHELD } from './steps.ts';
+import type { Origin } from './steps.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import type { AppNode, Binding } from './node.ts';
+import type { Place } from './place.ts';
+import { textDigest } from './requests.ts';
+import { personJson } from './scope.ts';
 import type { CodeRunner, HostReferenceContext, Surface } from './types.ts';
 import { define, isObject, messageOf, own, toJson } from './util.ts';
 
 export { withTimeout };
+
+/** A call refused for want of a grant, which a request might still cover. */
+export interface SeekGrant {
+  node: AppNode;
+  alias: string;
+  operation: string;
+  scope: string;
+  principal: Principal;
+  origin: Origin | null;
+  cause: string;
+  /** Aborted when the session whose handle started the work is ending. */
+  stop?: AbortSignal;
+}
 
 export interface GateHost {
   readonly app: AppRef;
@@ -29,12 +46,31 @@ export interface GateHost {
   readonly clock: Clock;
   readonly timeoutMs: number;
   readonly codeRunner: CodeRunner | undefined;
-  anySurfaceOpen(): boolean;
+  /** Whether the person (or the principal standing in) of a place has an active surface. */
+  personActive(placeKey: string): boolean;
+  /**
+   * A call was refused for want of a grant: issues a request given by use
+   * that covers it, or holds the call while the person entitled asks
+   * (core section 6, "When a request is asked"). Resolves true when a grant
+   * that may cover the call was issued; never rejects.
+   */
+  seekGrant(seek: SeekGrant): Promise<boolean>;
+  /** Whether work at a place, started from `origin`, may go on: its instance runs and its session goes on. */
+  workAlive(place: Place, origin: Origin | null): boolean;
+  /** Signals aborted when work at a place, started from `origin`, must end: the instance stops or a session ends. */
+  stopSignals(place: Place, origin: Origin | null): AbortSignal[];
 }
 
+/** The refusal of work whose session ended or whose instance stopped while it waited. */
+export const WORK_ENDED = 'the work was stopped: its session ended or the app stopped while it waited';
+
 export interface CallOptions {
-  /** The principal the provider sees: the acting user, or the app acting for the user. */
+  /** The principal acting (core section 6.4.4): checked by the grant store and seen by the provider. */
   principal: Principal;
+  /** Whose values the work reads and writes. */
+  place: Place;
+  /** The person's surface that started the work, when one did. */
+  origin: Origin | null;
   surface: Surface | null;
   cause: string;
   env: Record<string, unknown>;
@@ -44,10 +80,14 @@ export interface CallOptions {
   redactOutput?: boolean;
   /** For a sourced entry, its name. */
   source?: string;
+  /** The pattern budget of the work making the call. */
+  patterns?: PatternBudget;
+  /** Aborted when the session whose handle started the work is ending. */
+  stop?: AbortSignal;
 }
 
-function catalogCtx(b: Binding): ReturnType<typeof catalogTypeContext> | undefined {
-  return b.catalog === undefined ? undefined : catalogTypeContext(b.catalog);
+function catalogCtx(node: AppNode, b: Binding): TypeContext | undefined {
+  return b.catalog === undefined ? undefined : catalogContext(node.model.linked, b.catalog);
 }
 
 export class Gate {
@@ -95,11 +135,11 @@ export class Gate {
     if (!isObject(op)) return fail('capability.unavailable', `the contract of ${alias} has no operation ${opName}`);
     base['contract'] = b.contractId;
     base['scope'] = op.scope;
-    const ctx = catalogCtx(b);
+    const ctx = catalogCtx(node, b);
     if (ctx === undefined) return fail('capability.unavailable', `the catalog of ${alias} is not resolved`);
     let input: Record<string, unknown>;
     try {
-      const checked = validateFields(ctx, op.input, toJson(rawInput ?? {}));
+      const checked = validateFields(ctx, op.input, toJson(rawInput ?? {}), opts.patterns);
       if (!checked.ok) return fail('capability.failed', `the input of ${ref} does not match the contract: ${checked.message}`);
       input = checked.value;
     } catch (e) {
@@ -107,29 +147,49 @@ export class Gate {
       return fail('capability.failed', `the input of ${ref} is not data: ${messageOf(e)}`);
     }
     const recordedInput = opts.redactInput ? REDACTED : input;
-    if (op.interactive === true && !this.host.anySurfaceOpen()) {
-      return fail('capability.unavailable', `${ref} asks a person for something and needs an open surface`, { input: recordedInput });
+    // An interactive operation is asked of the acting principal's person, on an active surface of theirs.
+    if (op.interactive === true && !this.host.personActive(opts.place.key)) {
+      return fail('capability.unavailable', `${ref} asks a person for something and needs an open surface of theirs`, { input: recordedInput });
     }
-    const auth = this.host.grants.authorizeOperation({
-      app: this.host.app,
-      capability: alias,
-      scope: op.scope,
-      input,
-      env: opts.env,
-      part: node.path,
-      contract: b.contractId,
-      ...(opts.cause === '' ? {} : { cause: opts.cause }),
-    });
+    const authorize = (): AuthorizationResult =>
+      this.host.grants.authorizeOperation({
+        app: this.host.app,
+        principal: opts.principal,
+        capability: alias,
+        operation: opName,
+        scope: op.scope,
+        input,
+        env: opts.env,
+        part: node.path,
+        contract: b.contractId,
+        ...(opts.cause === '' ? {} : { cause: opts.cause }),
+      });
+    let auth = authorize();
+    // No grant covers the call: a request given by use is issued, or the person entitled is asked while the call waits.
+    if (!auth.allowed && auth.code !== 'grant.rateLimited') {
+      const issued = await this.host.seekGrant({ node, alias, operation: opName, scope: op.scope, principal: opts.principal, origin: opts.origin, cause: opts.cause, ...(opts.stop === undefined ? {} : { stop: opts.stop }) });
+      // Nothing is called once the session that started the work ended, or the instance stopped, during the wait.
+      if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
+      if (issued) auth = authorize();
+    }
     // The message never names a grant; the record keeps the id of the grant that came closest.
     if (!auth.allowed) return fail(auth.code, auth.reason, { input: recordedInput, ...(auth.grantId === undefined ? {} : { grant: auth.grantId }) });
     base['grant'] = auth.grant.id;
     base['provider'] = b.provider?.id ?? null;
     let raw: unknown;
+    if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
     const controller = new AbortController();
     this.inFlight.add(controller);
+    const stops = [...this.host.stopSignals(opts.place, opts.origin), ...(opts.stop === undefined ? [] : [opts.stop])];
+    const stop = (): void => controller.abort(new RuntimeError('action.failed', WORK_ENDED));
+    for (const sig of stops) {
+      if (sig.aborted) stop();
+      else sig.addEventListener('abort', stop, { once: true });
+    }
     try {
       const instance = b.instance;
-      const called = Promise.resolve().then(() => instance.call(opName, input, { principal: opts.principal, signal: controller.signal }));
+      const person = personJson(opts.principal);
+      const called = Promise.resolve().then(() => instance.call(opName, input, { principal: opts.principal, person, signal: controller.signal }));
       // An abort (dispose) ends the wait even when the provider ignores its signal.
       const aborted = new Promise<never>((_, reject) => {
         controller.signal.addEventListener('abort', () => reject(new RuntimeError('capability.failed', `${ref} was cancelled: ${messageOf(controller.signal.reason)}`)), { once: true });
@@ -143,7 +203,10 @@ export class Gate {
       return fail('capability.failed', e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
     } finally {
       this.inFlight.delete(controller);
+      for (const sig of stops) sig.removeEventListener('abort', stop);
     }
+    // An answer that arrives after the work ended is not used.
+    if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
     let output: unknown;
     try {
       output = raw === undefined ? null : toJson(raw);
@@ -151,7 +214,7 @@ export class Gate {
       return fail('capability.failed', `${ref} returned something that is not data: ${messageOf(e)}`, { input: recordedInput });
     }
     if (op.output !== undefined) {
-      const problem = typeProblem(ctx, op.output, output);
+      const problem = typeProblem(ctx, op.output, output, opts.patterns);
       if (problem !== undefined) return fail('capability.failed', `${ref} returned a value that does not match the contract (${problem})`, { input: recordedInput });
     }
     this.host.auditor.record({
@@ -176,8 +239,10 @@ export class Gate {
    * host filtering, so a condition that is not true leaves no record, and a
    * missing grant is recorded at most once per subscription until an event
    * is delivered again. Delivery does not count against a grant's rate.
+   * `principal` is who the event is delivered for: the person it concerns
+   * on a personal capability, otherwise the app acting for a place, or null.
    */
-  admitEvent(node: AppNode, alias: string, eventName: string, rawPayload: unknown, principal: Principal, env: Record<string, unknown>): { payload: unknown; record: string } | undefined {
+  admitEvent(node: AppNode, alias: string, eventName: string, rawPayload: unknown, principal: Principal | null, env: Record<string, unknown>, patterns?: PatternBudget): { payload: unknown; record: string } | undefined {
     const b = node.bindings.get(alias);
     const data: Record<string, unknown> = { capability: alias, event: eventName, part: node.path };
     if (b === undefined || b.contract === undefined || b.catalog === undefined) return undefined;
@@ -187,7 +252,7 @@ export class Gate {
     data['contract'] = b.contractId;
     let payload: Record<string, unknown>;
     try {
-      const checked = validateFields(catalogTypeContext(b.catalog), ev.payload, toJson(rawPayload ?? {}));
+      const checked = validateFields(catalogContext(node.model.linked, b.catalog), ev.payload, toJson(rawPayload ?? {}), patterns);
       if (!checked.ok) {
         this.host.auditor.record({ kind: 'operation', principal, data, error: { code: 'capability.failed', message: `the payload of ${alias}.${eventName} does not match the contract: ${checked.message}` } });
         return undefined;
@@ -198,7 +263,7 @@ export class Gate {
       return undefined;
     }
     const subscription = `${node.path.join('.')}|${alias}.${eventName}`;
-    const auth = this.host.grants.authorizeEvent({ app: this.host.app, capability: alias, scope: ev.scope, payload, env, part: node.path, contract: b.contractId });
+    const auth = this.host.grants.authorizeEvent({ app: this.host.app, principal, capability: alias, event: eventName, scope: ev.scope, payload, env, part: node.path, contract: b.contractId });
     if (!auth.allowed) {
       // Only to choose whether to record: a refusal with no covering grant at all is worth one record;
       // a condition that is not true for this payload is ordinary filtering.
@@ -218,7 +283,7 @@ export class Gate {
   }
 
   /** Runs a code module of a node. Resolves with the validated output. */
-  async runCode(node: AppNode, name: string, rawInput: unknown, opts: { principal: Principal; surface: Surface | null; cause: string; redact?: boolean }): Promise<unknown> {
+  async runCode(node: AppNode, name: string, rawInput: unknown, opts: { principal: Principal; place: Place; origin: Origin | null; surface: Surface | null; cause: string; redact?: boolean; patterns?: PatternBudget }): Promise<unknown> {
     const data: Record<string, unknown> = { module: name, part: node.path };
     const fail = (code: string, message: string): never => {
       this.host.auditor.record({ kind: 'code', principal: opts.principal, surface: opts.surface, cause: opts.cause, data, error: { code, message: opts.redact === true ? WITHHELD : message } });
@@ -231,7 +296,8 @@ export class Gate {
     const runner = this.host.codeRunner;
     const source = own(mod, 'source');
     if (runner === undefined || typeof source !== 'string') return fail('code.unsupported', `this host cannot run the code module ${name}`);
-    const auth = this.host.grants.authorizeCode({ app: this.host.app, module: name, part: node.path, ...(opts.cause === '' ? {} : { cause: opts.cause }) });
+    // The text about to run is checked against the text the grant was issued for (core section 6, rule 2).
+    const auth = this.host.grants.authorizeCode({ app: this.host.app, module: name, digest: textDigest(source), part: node.path, ...(opts.cause === '' ? {} : { cause: opts.cause }) });
     if (!auth.allowed) {
       if (auth.grantId !== undefined) data['grant'] = auth.grantId;
       return fail(auth.code, auth.reason);
@@ -240,7 +306,7 @@ export class Gate {
     const tctx = definitionTypeContext(node.model.linked);
     let input: Record<string, unknown>;
     try {
-      const checked = validateFields(tctx, mod.input, toJson(rawInput ?? {}));
+      const checked = validateFields(tctx, mod.input, toJson(rawInput ?? {}), opts.patterns);
       if (!checked.ok) return fail('code.failed', `the input of ${name} does not match its declaration: ${checked.message}`);
       input = checked.value;
     } catch (e) {
@@ -258,6 +324,7 @@ export class Gate {
       const detail = own(e, 'detail');
       return fail(known, `${name}: ${messageOf(e)}${typeof detail === 'string' ? ` (${detail})` : ''}`);
     }
+    if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED);
     let output: unknown;
     try {
       output = raw === undefined ? null : toJson(raw);
@@ -265,7 +332,7 @@ export class Gate {
       return fail('code.failed', `${name} returned something that is not data: ${messageOf(e)}`);
     }
     if (mod.output !== undefined) {
-      const problem = typeProblem(tctx, mod.output, output);
+      const problem = typeProblem(tctx, mod.output, output, opts.patterns);
       if (problem !== undefined) return fail('code.failed', `${name} returned a value that does not match its declared output (${problem})`);
     }
     this.host.auditor.record({ kind: 'code', principal: opts.principal, surface: opts.surface, cause: opts.cause, data });
@@ -324,23 +391,25 @@ export class Gate {
       return refuse('the address cannot be parsed');
     }
     data['origin'] = origin;
-    // The read scopes of this node's egress capabilities are the scopes that permit a fetch.
-    const scopes = new Set<string>();
+    // The read operations of this node's egress capabilities, with their scopes, are what may permit a fetch.
+    const reads: { operation: string; scope: string }[] = [];
+    const seen = new Set<string>();
     for (const b of node.bindings.values()) {
       if (!b.traits.includes('egress') || b.contract === undefined) continue;
-      for (const op of Object.values(b.contract.interface.operations ?? {})) if (op.effect === 'read') scopes.add(op.scope);
-    }
-    if (scopes.size === 0) return refuse('no capability of this app permits fetching remote content');
-    let last: { code: string; reason: string } | undefined;
-    for (const scope of scopes) {
-      const r = this.host.grants.authorizeEgress({ app: this.host.app, origin, path, ...(query === undefined ? {} : { query }), env, scope, part: node.path });
-      if (r.allowed) {
-        data['grant'] = r.grant.id;
-        const record = this.host.auditor.record({ kind: 'egress', principal, data });
-        return { allowed: true, record };
+      for (const [operation, op] of Object.entries(b.contract.interface.operations ?? {})) {
+        const k = `${operation}\u0000${op.scope}`;
+        if (op.effect !== 'read' || seen.has(k)) continue;
+        seen.add(k);
+        reads.push({ operation, scope: op.scope });
       }
-      last = { code: r.code, reason: r.reason };
     }
-    return refuse(last?.reason ?? 'no grant permits this request');
+    if (reads.length === 0) return refuse('no capability of this app permits fetching remote content');
+    const r = this.host.grants.authorizeEgress({ app: this.host.app, principal, origin, path, ...(query === undefined ? {} : { query }), env, reads, part: node.path });
+    if (r.allowed) {
+      data['grant'] = r.grant.id;
+      const record = this.host.auditor.record({ kind: 'egress', principal, data });
+      return { allowed: true, record };
+    }
+    return refuse(r.reason);
   }
 }

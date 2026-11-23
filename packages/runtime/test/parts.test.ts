@@ -4,7 +4,7 @@ import { FakeProvider, alice, approver, loadOk, makeHost, readJson, here, state 
 import type { ApprovalRequest } from '../src/index.ts';
 import { join } from 'node:path';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 const trip = readJson(join(here, 'fixtures/trip-planner.oad.json'));
 const tx = (id: string) => ({ id, amount: 1, date: '2026-03-01' });
 
@@ -27,7 +27,8 @@ test('a part loads as a child app with isolated state, mapped capabilities and a
   assert.equal(g.length, 1);
   assert.equal(g[0]!.request, 'readSavings');
   assert.ok(app.report.items.some((i) => i.kind === 'part' && i.name === 'budget' && i.status === 'satisfied'));
-  assert.ok(app.report.items.some((i) => i.kind === 'grant' && i.name === 'budget.readSavings' && i.status === 'degraded'));
+  // Attenuated by the parent and granted as shown: satisfied (core section 14).
+  assert.ok(app.report.items.some((i) => i.kind === 'grant' && i.name === 'budget.readSavings' && i.status === 'satisfied'));
   assert.equal(state(app)['left'], 300);
   assert.deepEqual(app.snapshot().parts, { budget: { state: { logged: 0, remaining: 300 } } });
   assert.equal(state(app.parts['budget']!)['secret'], 'private');

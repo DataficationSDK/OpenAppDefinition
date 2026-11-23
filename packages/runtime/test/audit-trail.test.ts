@@ -11,7 +11,7 @@ import { FakeProvider, advance, alice, approver, def, loadOk, makeHost, state } 
 import type { AuditRecord } from '@openappdefinition/grants';
 import type { App } from '../src/index.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 const BANK = 'org.openappdefinition.test:bank';
 
 function invokeOf(records: AuditRecord[], action: string): AuditRecord {
@@ -104,9 +104,12 @@ test('a request the approver declines is recorded, with the request, the decisio
   const bank = new FakeProvider('com.example.bank', BANK, {});
   const { host } = makeHost({ providers: [bank], approver: approver({ read: false }) });
   const app: App = await loadOk(host, grantDef(false));
+  // An optional request is asked when the host puts it to the person.
+  assert.equal(host.audit.query({ app: app.ref, kind: 'grant.deny' }).length, 0);
+  assert.deepEqual((await app.ask()).declined, ['read']);
   const denied = host.audit.query({ app: app.ref, kind: 'grant.deny' });
   assert.equal(denied.length, 1);
-  assert.deepEqual(denied[0]!.data, { check: 'issue', request: 'read', part: [], decision: 'declined' });
+  assert.deepEqual(denied[0]!.data, { check: 'issue', request: 'read', part: [], personal: false, capability: 'bank', decision: 'declined' });
   assert.equal(denied[0]!.principal?.id, 'alice');
 });
 
@@ -117,13 +120,14 @@ test('a request nobody answers is recorded as declined, and a load it fails is r
   assert.equal(r.ok, false);
   const records = host.audit.query({ app: { id: 'com.example.test', instance: 'x' } });
   const denied = records.find((x) => x.kind === 'grant.deny')!;
-  assert.deepEqual(denied.data, { check: 'issue', request: 'read', part: [], decision: 'declined', answered: false });
+  assert.deepEqual(denied.data, { check: 'issue', request: 'read', part: [], personal: false, capability: 'bank', decision: 'declined', answered: false });
   const load = records.find((x) => x.kind === 'lifecycle' && (x.data as Record<string, unknown>)['event'] === 'load' && x.outcome === 'ok')!;
   const failed = records.find((x) => x.kind === 'lifecycle' && x.outcome === 'error')!;
   assert.deepEqual(failed.data, { event: 'load', phase: 'result' });
   assert.equal(failed.error?.code, 'resolution.failed');
-  assert.match(failed.error!.message, /the required grant read was declined/);
-  assert.equal(failed.cause, load.id);
+  assert.match(failed.error!.message, /the required grant read received no answer/);
+  // The failed load names the decline that failed it, which the load caused.
+  assert.equal(failed.cause, denied.id);
   assert.equal(denied.cause, load.id);
 });
 

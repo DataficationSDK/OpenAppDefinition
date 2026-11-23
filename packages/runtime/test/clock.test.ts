@@ -29,7 +29,7 @@ test('SeededRandom is deterministic', () => {
 
 test('MemoryStorage versions saves and refuses stale ones', async () => {
   const s = new MemoryStorage();
-  const key = { app: 'a.b', instance: 'i', scope: 'shared' as const, owner: '', entry: 'x' };
+  const key = { app: 'a.b', instance: 'i', scope: 'shared' as const, person: '', device: '', entry: 'x' };
   const seen: unknown[] = [];
   s.subscribe(key, (r) => seen.push(r.value));
   const first = await s.save(key, 1, null);

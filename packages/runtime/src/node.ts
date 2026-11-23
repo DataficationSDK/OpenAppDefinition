@@ -1,13 +1,14 @@
 /**
- * One definition instance in a running app tree: the root definition or an
- * included part. Holds its compiled model, its committed state, its bound
- * capabilities and its storage bookkeeping. Parts have isolated state; they
- * are wired to their parent only through exports, driven inputs and mapped
- * capabilities.
+ * One definition in a running instance: the root definition or an included
+ * part. Holds its compiled model, its committed values (in slots, one per
+ * scope owner, see `place.ts`), its instance's initial values and its bound
+ * capabilities. Parts have isolated state; they are wired to their parent
+ * only through exports, driven inputs and mapped capabilities.
  */
 import type { CapabilityContract, Catalog, Part } from '@openappdefinition/core';
 import type { NodeModel } from './compile.ts';
-import type { Committed, StateNode } from './state.ts';
+import type { Slot } from './place.ts';
+import type { StateNode } from './state.ts';
 import type { CapabilityProvider, ProviderInstance } from './types.ts';
 
 export interface Binding {
@@ -29,6 +30,8 @@ export interface Binding {
    * part's capability mapped to its parent's carries the parent's.
    */
   declared?: { part: string[]; alias: string; config: unknown };
+  /** Configuration fields the host supplied because the definition leaves them out (core section 5). */
+  supplied?: Record<string, unknown>;
   traits: string[];
   note?: string;
 }
@@ -41,12 +44,11 @@ export class AppNode implements StateNode {
   readonly children = new Map<string, AppNode>();
   /** The parent's declaration of this part. */
   readonly part: Part | undefined;
-  committed: Committed;
+  /** Committed values by slot key (see `slotKey` in `place.ts`). */
+  readonly slots = new Map<string, Slot>();
+  /** The instance's initial value of each stored entry, evaluated once (core section 7). */
+  readonly initials = new Map<string, unknown>();
   readonly bindings = new Map<string, Binding>();
-  /** Storage version of each persisted entry (`null`: nothing stored yet). */
-  readonly versions = new Map<string, string | null>();
-  /** Last value read from or written to storage, the base of a merge. */
-  readonly bases = new Map<string, unknown>();
   /** Paths (after `state`) the parent drives through `with`. */
   readonly driven: string[][] = [];
   /** Code modules that cannot run here, with the reason. */
@@ -58,7 +60,6 @@ export class AppNode implements StateNode {
     this.name = path[path.length - 1] ?? '';
     this.parent = parent;
     this.part = part;
-    this.committed = { values: Object.freeze({}), flows: Object.freeze({}), flowMeta: Object.freeze({}), sources: Object.freeze({}) };
   }
 
   /** This node and every node below it, parents first. */

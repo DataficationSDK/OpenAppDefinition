@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { advance, alice, def, loadOk, makeHost, state } from './helpers.ts';
 import type { App } from '../src/index.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 const code = (r: Awaited<ReturnType<App['invoke']>>) => (r.ok ? 'ok' : r.error.code);
 
 test('singleton flow: order of exit, do, state change and enter in one transaction; final; noTransition', async () => {
@@ -77,9 +77,11 @@ test('collection flow: elements start in initial, if picks the transition, allow
   await app.invoke('act', { id: 'r1', e: 'submit' }, ctx);
   await app.invoke('act', { id: 'r2', e: 'submit' }, ctx);
   assert.deepEqual((state(app)['reqs'] as { status: string }[]).map((r) => r.status), ['approved', 'review']);
-  const nobody = { id: 'carol', kind: 'person' as const, roles: ['finance'], onBehalfOf: null };
-  host.grants.grantAccess(app.ref, nobody, { actions: '*', resources: '*' }, alice);
-  assert.equal(code(await app.invoke('approve', { id: 'r2' }, { principal: nobody, surface: null })), 'flow.forbidden');
+  // Carol presents a role the store never gave her; as a member she holds `finance` only, not `manager`.
+  const nobody = { id: 'carol', kind: 'person' as const, roles: ['manager'], onBehalfOf: null };
+  host.admit(app.ref, nobody, { roles: ['finance'] });
+  const carolSession = await loadOk(host, approvalDef, nobody, app.ref.instance);
+  assert.equal(code(await carolSession.invoke('approve', { id: 'r2' }, { surface: null })), 'flow.forbidden');
   assert.equal(code(await app.invoke('approve', { id: 'nope' }, ctx)), 'flow.noTransition');
   assert.equal(code(await app.invoke('approve', { id: 'r2' }, ctx)), 'ok');
   assert.deepEqual(state(app)['reqs'], [{ id: 'r1', amount: 100, status: 'approved' }, { id: 'r2', amount: 900, status: 'approved', note: 'by alice' }]);

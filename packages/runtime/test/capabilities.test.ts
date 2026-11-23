@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeProvider, alice, def, loadOk, makeHost, state, ticks } from './helpers.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 const BANK = 'org.openappdefinition.test:bank';
 const tx = (id: string, amount: number, extra: Record<string, unknown> = {}) => ({ id, amount, date: '2026-03-01', ...extra });
 
@@ -160,6 +160,8 @@ test('capability events: a grant condition narrows delivery to rules and refresh
   const bank = new FakeProvider('com.example.bank', BANK, { listTransactions: () => [tx('s1', 1)] });
   const { host } = makeHost({ providers: [bank] });
   const app = await loadOk(host, eventDef("input.accountKind == 'savings'", { count: 1, per: 'P1D' }));
+  // An event that concerns no person reaches each active session (core section 6.4.4).
+  await app.open('visual');
   bank.emit('transactionPosted', { transaction: tx('a', 1), accountKind: 'savings' });
   bank.emit('transactionPosted', { transaction: tx('b', 1), accountKind: 'checking' });
   bank.emit('transactionPosted', { transaction: tx('c', 1) });
@@ -180,6 +182,7 @@ test('delivering events does not count against the grant rate', async () => {
   const d = eventDef(undefined, { count: 1, per: 'P1D' }) as unknown as { state: Record<string, unknown> };
   delete d.state['txs'];
   const app = await loadOk(host, { ...d, actions: { list: { description: 'L.', steps: [{ call: 'bank.listTransactions' }] } } });
+  await app.open('visual');
   for (const id of ['a', 'b', 'c']) bank.emit('transactionPosted', { transaction: tx(id, 1) });
   await app.settled();
   assert.deepEqual(state(app)['seen'], ['a', 'b', 'c']);
@@ -192,6 +195,7 @@ test('capability events stop when the grant is revoked or expires, recorded once
   const bank = new FakeProvider('com.example.bank', BANK, { listTransactions: () => [] });
   const { host, clock } = makeHost({ providers: [bank] });
   const app = await loadOk(host, eventDef(undefined));
+  await app.open('visual');
   bank.emit('transactionPosted', { transaction: tx('a', 1) });
   await app.settled();
   const g = host.grants.list({ kind: 'capability', app: app.ref })[0]!;
@@ -205,6 +209,7 @@ test('capability events stop when the grant is revoked or expires, recorded once
 
   const { host: h2, clock: c2 } = makeHost({ providers: [bank] });
   const app2 = await loadOk(h2, def({ ...eventDef(undefined), grants: { read: { capability: 'bank', scopes: ['transactions.read'], reason: 'Read.', duration: 'PT1H' } } }));
+  await app2.open('visual');
   bank.emit('transactionPosted', { transaction: tx('x', 1) });
   await app2.settled();
   c2.advance(3_600_001);

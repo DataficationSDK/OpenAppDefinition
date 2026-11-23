@@ -26,7 +26,8 @@ test('savings tracker: sourced and derived state, an edge-triggered rule, a rend
   let deposits = [tx('t1', 400), tx('t2', 100, true)];
   const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => deposits });
   const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { send: () => 'n' }, '0.2.0');
-  const { host, clock } = makeHost({ providers: [bank, notify] });
+  // The optional notification request is asked with the required ones: a rule's call never waits for an answer.
+  const { host, clock } = makeHost({ providers: [bank, notify], askOptional: 'load' });
   const app = await loadOk(host, fixture('savings-tracker'));
   assert.deepEqual(bank.connects, [{ accountKind: 'savings' }]);
 
@@ -35,8 +36,8 @@ test('savings tracker: sourced and derived state, an edge-triggered rule, a rend
   await app.settled();
   assert.equal(app.evaluate('=state.saved'), 400, 'pending deposits do not count');
   assert.equal(app.evaluate('=`${round(state.progress * 100)}%`'), '40%');
-  assert.ok((await app.write('/surfaces/visual/views/home/body/children/1/bind/value', 450, { principal: alice, surface: 'visual' })).ok);
-  const press = await app.dispatch('/surfaces/visual/views/home/body/children/2/on/press', { principal: alice, surface: 'visual' });
+  assert.ok((await app.write('/surfaces/visual/views/home/body/children/1/bind/value', 450, { surface: 'visual' })).ok);
+  const press = await app.dispatch('/surfaces/visual/views/home/body/children/2/on/press', { surface: 'visual' });
   assert.ok(press.ok);
   assert.equal(state(app)['goal'], 450);
   assert.equal(state(app)['celebrations'], 0);
@@ -60,18 +61,21 @@ test('savings tracker: sourced and derived state, an edge-triggered rule, a rend
 
   // An agent with delegated access uses the tools and resources of the agent surface.
   const agent = agentFor(alice);
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  host.grants.delegate(access.id, agent, { actions: ['addCash'], resources: ['saved', 'remaining'] }, alice);
-  const r = await app.invoke('addCash', { amount: 25 }, { principal: agent, surface: 'agent' });
+  assert.ok(app.delegate(agent, { actions: ['addCash'], resources: ['saved', 'remaining'] }).ok);
+  const ag = await loadOk(host, fixture('savings-tracker'), agent, app.ref.instance);
+  const r = await ag.invoke('addCash', { amount: 25 }, { surface: 'agent' });
   assert.deepEqual(r.ok && r.output, 0);
-  assert.deepEqual(app.read('saved', { principal: agent }), { ok: true, value: 525 });
-  assert.equal(app.read('deposits', { principal: agent }).ok, false, 'sensitive state is not a resource');
-  assert.equal(app.read('goal', { principal: agent }).ok, false, 'not delegated');
-  const tool = await app.invoke('setGoal', { amount: 1 }, { principal: agent, surface: 'agent' });
+  assert.deepEqual(ag.read('saved'), { ok: true, value: 525 });
+  assert.equal(ag.read('deposits').ok, false, 'sensitive state is not a resource');
+  assert.equal(ag.read('goal').ok, false, 'not delegated');
+  const tool = await ag.invoke('setGoal', { amount: 1 }, { surface: 'agent' });
   assert.equal(tool.ok ? null : tool.error.code, 'action.forbidden', 'a tool the agent\'s access does not cover is refused like any unknown name');
   assert.ok(!JSON.stringify(host.audit.snapshot()).includes('t1'), 'sensitive source output is never recorded');
   assertNoSensitiveInAudit(host, app);
+  // The instance stops, and its providers with it, when its last session ends.
   await app.dispose();
+  assert.equal(bank.disposed, 0);
+  await ag.dispose();
   assert.equal(bank.disposed, 1);
 });
 
@@ -80,19 +84,20 @@ test('purchase approvals: roles, two principals sharing state, timed escalation 
   const notify = new FakeProvider('com.example.notify', 'org.openappdefinition.core:notify', { sendTo: (i) => (sent.push(i), 'n') }, '0.2.0');
   const wake = new FakeProvider('com.example.scheduler', 'org.openappdefinition.core:scheduler', {}, '0.2.0');
   const { host, clock } = makeHost({ providers: [notify, wake] });
-  const ann: Principal = { id: 'ann', kind: 'person', name: 'Ann', roles: ['requester'], onBehalfOf: null };
-  const max: Principal = { id: 'max', kind: 'person', name: 'Max', roles: ['manager'], onBehalfOf: null };
+  const ann: Principal = { id: 'ann', kind: 'person', name: 'Ann', roles: [], onBehalfOf: null };
+  const max: Principal = { id: 'max', kind: 'person', name: 'Max', roles: [], onBehalfOf: null };
   const def = fixture('purchase-approvals');
+  // Ann owns the instance and holds every role; Max is a member whom host policy gives the manager role.
   const a = await loadOk(host, def, ann, 'acme');
-  host.grants.grantAccess(a.ref, max, { actions: '*', resources: '*' }, ann);
+  host.admit(a.ref, max, { roles: ['manager'] });
   const m = await loadOk(host, def, max, 'acme');
   await a.open('visual');
   await m.open('agent');
   assert.equal(a.snapshot().env['surface'], null);
 
-  const small = await a.invoke('request', { title: 'Mouse', amount: 20 }, { principal: ann, surface: null });
-  const big = await a.invoke('request', { title: 'Laptop', amount: 1800 }, { principal: ann, surface: null });
-  const later = await a.invoke('request', { title: 'Desk', amount: 700 }, { principal: ann, surface: null });
+  const small = await a.invoke('request', { title: 'Mouse', amount: 20 }, { surface: null });
+  const big = await a.invoke('request', { title: 'Laptop', amount: 1800 }, { surface: null });
+  const later = await a.invoke('request', { title: 'Desk', amount: 700 }, { surface: null });
   assert.ok(small.ok && big.ok && later.ok, JSON.stringify([small, big, later, a.diagnostics()]));
   await m.settled();
   const status = (app: typeof a) => (state(app)['requests'] as { title: string; status: string }[]).map((r) => `${r.title}:${r.status}`);
@@ -101,10 +106,10 @@ test('purchase approvals: roles, two principals sharing state, timed escalation 
   assert.deepEqual(sent.map((s) => s['title']), ['Approved: Mouse']);
 
   // Ann cannot approve; Max can, but rejecting needs his confirmation.
-  const self = await a.invoke('approve', { id: String(big.ok && big.output) }, { principal: ann, surface: null });
+  const self = await a.invoke('approve', { id: String(big.ok && big.output) }, { surface: null });
   assert.equal(self.ok ? null : self.error.code, 'flow.forbidden');
-  assert.ok((await m.invoke('approve', { id: String(big.ok && big.output) }, { principal: max, surface: 'agent' })).ok);
-  const noConfirm = await m.invoke('reject', { id: String(later.ok && later.output), reason: 'no' }, { principal: max, surface: 'agent' });
+  assert.ok((await m.invoke('approve', { id: String(big.ok && big.output) }, { surface: 'agent' })).ok);
+  const noConfirm = await m.invoke('reject', { id: String(later.ok && later.output), reason: 'no' }, { surface: 'agent' });
   assert.equal(noConfirm.ok ? null : noConfirm.error.code, 'action.forbidden');
   await a.settled();
   assert.deepEqual(status(a), ['Mouse:approved', 'Laptop:approved', 'Desk:managerReview']);
@@ -126,7 +131,7 @@ test('purchase approvals: roles, two principals sharing state, timed escalation 
   // Revoking the background grant stops unattended work.
   const bg = host.grants.list({ kind: 'capability', capability: 'wake' })[0]!;
   host.grants.revoke(bg.id, ann);
-  const d2 = await a.invoke('request', { title: 'Chair', amount: 900 }, { principal: ann, surface: null });
+  const d2 = await a.invoke('request', { title: 'Chair', amount: 900 }, { surface: null });
   assert.ok(d2.ok);
   await advance(clock, a, 3 * 86_400_000);
   await m.settled();
@@ -139,7 +144,7 @@ test('trip planner with a budget part: attenuated grant, driven input, exported 
   const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => [tx('a', 1)] });
   const { host } = makeHost({ providers: [bank], approver: approveAll });
   const app = await loadOk(host, fixture('trip-planner'));
-  const ctx = { principal: alice, surface: null } as const;
+  const ctx = { surface: null } as const;
   await app.invoke('price', { cost: 120 }, ctx);
   await app.invoke('deposit', { amount: 100 }, ctx);
   assert.equal(state(app)['left'], 20);
@@ -159,7 +164,7 @@ test('word blitz: a timer-driven game loop with a sandboxed code module', async 
   try {
     const { host, clock } = makeHost({ codeRunner: runner });
     const app = await loadOk(host, fixture('word-blitz'));
-    const ctx = { principal: alice, surface: 'visual' } as const;
+    const ctx = { surface: 'visual' } as const;
     assert.equal(app.report.items.find((i) => i.kind === 'code')?.status, 'satisfied');
     await app.open('visual');
     assert.ok((await app.dispatch('/surfaces/visual/views/game/body/children/2/on/press', ctx)).ok);
@@ -203,9 +208,9 @@ test('weather board: an optional capability that is missing', async () => {
   const src = app.snapshot().sources['here'] as { status: string; error: { code: string } };
   assert.equal(src.status, 'error');
   assert.equal(src.error.code, 'capability.unavailable');
-  await app.invoke('locate', {}, { principal: alice, surface: null });
+  await app.invoke('locate', {}, { surface: null });
   assert.equal(state(app)['lastProblem'], 'capability.unavailable');
-  assert.ok((await app.invoke('note', { text: 'sunny' }, { principal: alice, surface: null })).ok);
+  assert.ok((await app.invoke('note', { text: 'sunny' }, { surface: null })).ok);
   assertNoSensitiveInAudit(host, app);
 });
 
@@ -216,25 +221,27 @@ test('expense records: an operation denied, then rate limited, then revoked mid-
     list: () => ({ items: [{ id: 'r1' }] }),
   }, '0.2.0');
   const { host, clock } = makeHost({ providers: [sheet] });
-  const app = await loadOk(host, fixture('expense-records'));
+  const app = await loadOk(host, fixture('expense-records'), alice, 'expenses');
   const agent = agentFor(alice);
   const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  host.grants.delegate(access.id, agent, { actions: ['file', 'count'], resources: ['filed'], duration: 'P1D' }, alice);
-  const ctx = { principal: agent, surface: 'agent' } as const;
+  assert.ok(app.delegate(agent, { actions: ['file', 'count'], resources: ['filed'], duration: 'P1D' }).ok);
+  const ag = await loadOk(host, fixture('expense-records'), agent, 'expenses');
+  const ctx = { surface: 'agent' } as const;
   const codeOf = (r: Awaited<ReturnType<typeof app.invoke>>) => (r.ok ? 'ok' : r.error.code);
-  assert.equal(codeOf(await app.invoke('file', { title: 'Hotel', amount: 1200 }, ctx)), 'grant.denied');
-  for (const t of ['Taxi', 'Lunch', 'Train']) assert.equal(codeOf(await app.invoke('file', { title: t, amount: 30 }, ctx)), 'ok');
-  assert.equal(codeOf(await app.invoke('file', { title: 'Coffee', amount: 4 }, ctx)), 'grant.rateLimited');
+  assert.equal(codeOf(await ag.invoke('file', { title: 'Hotel', amount: 1200 }, ctx)), 'grant.denied');
+  for (const t of ['Taxi', 'Lunch', 'Train']) assert.equal(codeOf(await ag.invoke('file', { title: t, amount: 30 }, ctx)), 'ok');
+  assert.equal(codeOf(await ag.invoke('file', { title: 'Coffee', amount: 4 }, ctx)), 'grant.rateLimited');
   await advance(clock, app, 3_600_000);
-  assert.equal(codeOf(await app.invoke('file', { title: 'Coffee', amount: 4 }, ctx)), 'ok');
-  assert.equal(codeOf(await app.invoke('count', {}, ctx)), 'ok');
+  assert.equal(codeOf(await ag.invoke('file', { title: 'Coffee', amount: 4 }, ctx)), 'ok');
+  assert.equal(codeOf(await ag.invoke('count', {}, ctx)), 'ok');
   const write = host.grants.list({ kind: 'capability', app: app.ref }).find((g) => g.request === 'fileSmall')!;
   host.grants.revoke(write.id, alice);
-  assert.equal(codeOf(await app.invoke('file', { title: 'Snack', amount: 2 }, ctx)), 'grant.denied');
-  assert.equal(codeOf(await app.invoke('count', {}, ctx)), 'ok', 'other grants are unaffected');
-  host.grants.revoke(access.id, alice);
-  assert.equal(codeOf(await app.invoke('count', {}, ctx)), 'action.forbidden', 'revoking the person\'s access revokes the agent\'s, refused as any name the agent cannot use');
+  assert.equal(codeOf(await ag.invoke('file', { title: 'Snack', amount: 2 }, ctx)), 'grant.denied');
+  assert.equal(codeOf(await ag.invoke('count', {}, ctx)), 'ok', 'other grants are unaffected');
   assert.deepEqual(state(app)['filed'], ['r1', 'r2', 'r3', 'r4']);
+  host.grants.revoke(access.id, alice);
+  assert.equal(codeOf(await ag.invoke('count', {}, ctx)), 'grant.denied', 'revoking the person\'s access revokes the agent\'s, and its session ends');
+  assert.deepEqual(state(app), {}, 'the owner revoked her own access: her session ended too');
   assert.equal(sheet.count('create'), 4);
   const kinds = host.audit.query({ app: app.ref }).map((r) => r.kind);
   for (const k of ['action', 'operation', 'grant.issue', 'grant.delegate', 'grant.deny', 'grant.revoke', 'state', 'lifecycle']) assert.ok(kinds.includes(k as never), k);

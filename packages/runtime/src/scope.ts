@@ -6,6 +6,7 @@
  * `expression.error`.
  */
 import { evaluate, evaluateValue } from '@openappdefinition/expr';
+import { personOf } from '@openappdefinition/grants';
 import type { Principal } from '@openappdefinition/grants';
 import { RuntimeError, toAppError } from './errors.ts';
 import type { AppNode } from './node.ts';
@@ -13,11 +14,28 @@ import type { RandomSource } from './random.ts';
 import type { View } from './state.ts';
 import { deepFreeze, define } from './util.ts';
 
-/** The JSON form of a principal as expressions see it in `user`. */
-export function principalJson(p: Principal, depth = 0): Record<string, unknown> {
-  const roles = Array.isArray(p.roles) ? p.roles.filter((r) => typeof r === 'string') : [];
-  const behalf = p.onBehalfOf !== null && p.onBehalfOf !== undefined && depth < 16 ? principalJson(p.onBehalfOf, depth + 1) : null;
-  return deepFreeze({ id: String(p.id), kind: String(p.kind), name: typeof p.name === 'string' ? p.name : null, roles: [...roles], onBehalfOf: behalf });
+/** `user.person` of a principal, or null when it acts for no person or cannot be read. */
+export function personJson(p: Principal): { id: string; name: string } | null {
+  try {
+    return personOf(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The JSON form of a principal as expressions see it in `user` (core section
+ * 6.1): `{ id, kind, name, roles, onBehalfOf, person }`. `roles` are the
+ * roles the principal holds in the instance, which the caller looks up;
+ * a principal it acts on behalf of lends it nothing, so the principals of
+ * `onBehalfOf` show no roles. `as` gives the app principal the id and name
+ * of the definition whose work is running (a part's own inside a part).
+ */
+export function principalJson(p: Principal, roles: readonly string[] = [], as?: { id: string; name: string }, depth = 0): Record<string, unknown> {
+  const behalf = p.onBehalfOf !== null && p.onBehalfOf !== undefined && depth < 16 ? principalJson(p.onBehalfOf, [], undefined, depth + 1) : null;
+  const id = as?.id ?? String(p.id);
+  const name = as !== undefined ? as.name : typeof p.name === 'string' ? p.name : null;
+  return deepFreeze({ id, kind: String(p.kind), name, roles: [...roles].filter((r) => typeof r === 'string'), onBehalfOf: behalf, person: personJson(p) });
 }
 
 export function capabilitiesRoot(node: AppNode): Record<string, unknown> {
@@ -42,6 +60,8 @@ export function flowsRoot(view: View, node: AppNode): Record<string, unknown> {
 export interface ScopeParts {
   env: Record<string, unknown>;
   user: Record<string, unknown>;
+  /** `grants.<name>`: `{ held, declined }` of each request of the node, for the principal acting. */
+  grants: Record<string, unknown>;
   input?: unknown;
   event?: unknown;
   view?: unknown;
@@ -63,6 +83,7 @@ export function buildScope(view: View, node: AppNode, parts: ScopeParts, capabil
   define(s, 'capabilities', capabilities);
   define(s, 'flows', flowsRoot(view, node));
   define(s, 'parts', view.parts(node));
+  define(s, 'grants', parts.grants);
   define(s, 'user', parts.user);
   if ('input' in parts) define(s, 'input', parts.input ?? null);
   if ('event' in parts) define(s, 'event', parts.event ?? null);

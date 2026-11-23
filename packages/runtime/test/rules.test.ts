@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeProvider, advance, alice, def, loadOk, makeHost, state } from './helpers.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 
 test('becomes is edge-triggered on committed state, and initial fires once at load', async () => {
   const { host } = makeHost();

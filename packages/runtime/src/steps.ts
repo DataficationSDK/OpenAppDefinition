@@ -12,20 +12,21 @@ import type { Auditor } from './audit.ts';
 import { REDACTED, redactFields } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
-import { RuntimeError, toAppError } from './errors.ts';
+import { RuntimeError, notImplemented, toAppError } from './errors.ts';
 import type { AppError } from './errors.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import { sendEvent } from './flows.ts';
 import type { Gate } from './gate.ts';
 import type { AppNode } from './node.ts';
+import type { Place } from './place.ts';
 import type { RandomSource } from './random.ts';
 import { buildScope, evalExpr, evalGuard, evalValue } from './scope.ts';
 import { Layer } from './state.ts';
 import type { View } from './state.ts';
 import { normalizePrincipal } from './principal.ts';
 import type { ConfirmPrompt, Surface } from './types.ts';
-import { deepFreeze, define, getAt, isObject, messageOf, own, toJson } from './util.ts';
-import { definitionTypeContext } from '@openappdefinition/core';
+import { deepFreeze, define, getAt, hasOwn, isObject, messageOf, own, toJson } from './util.ts';
+import { PatternBudget, definitionTypeContext } from '@openappdefinition/core';
 
 /** What the executor needs from the session it runs in. */
 export interface Runtime {
@@ -46,6 +47,22 @@ export interface Runtime {
   holdsAccess(principal: Principal, full: boolean): boolean;
   /** Whether the principal's valid access covers an action or a resource, without using it. */
   accessCovers(principal: Principal, what: 'action' | 'resource', name: string): boolean;
+  /** `user` as expressions of a node see the principal (core sections 6.1 and 6.4.4). */
+  userOf(node: AppNode, principal: Principal, unit: UnitState): Record<string, unknown>;
+  /** `grants` as expressions of a node see it for the principal acting (core section 6). */
+  grantsOf(node: AppNode, principal: Principal, unit: UnitState): Record<string, unknown>;
+  /** Whether work at a place, started from `origin`, may go on after a wait. */
+  workAlive(place: Place, origin: Origin | null): boolean;
+}
+
+/**
+ * A person's own surface that started a piece of work: the work may hold a
+ * call for the answer to a request only while this surface is still active
+ * (core section 6, "When a request is asked").
+ */
+export interface Origin {
+  session: { readonly id: string; readonly principal: Principal; isActive(): boolean; live(): boolean; readonly disposed: boolean; readonly ended: AbortController };
+  surface: Surface;
 }
 
 /** A person or agent who started the outermost unit, for confirmation. */
@@ -60,6 +77,19 @@ export interface UnitState {
   steps: number;
   confirmed: Set<string>;
   navigations: { target: string; input: unknown }[] | null;
+  /** One pattern budget for every value checked in the unit. */
+  patterns: PatternBudget;
+  /** `user` of each node and principal, looked up once per unit. */
+  users: Map<string, Record<string, unknown>>;
+  /** `grants` of each node and principal, looked up once per unit and forgotten when an answer changes. */
+  grants: Map<string, Record<string, unknown>>;
+  /** Aborted when the session whose handle started the work is ending: the work's waits end. */
+  stop?: AbortSignal;
+}
+
+/** A fresh unit state. */
+export function newUnit(): UnitState {
+  return { steps: 0, confirmed: new Set(), navigations: null, patterns: new PatternBudget(), users: new Map(), grants: new Map() };
 }
 
 /** The element a collection flow's steps work on: written through to the collection. */
@@ -95,10 +125,16 @@ export interface Frame {
   node: AppNode;
   view: View;
   env: Record<string, unknown>;
-  /** The acting principal: what providers see and audit records name. */
+  /**
+   * The acting principal (core section 6.4.4): what grant checks name,
+   * providers see and audit records hold. `user` in expressions is derived
+   * from it for each node.
+   */
   principal: Principal;
-  /** `user` in expressions. */
-  user: Record<string, unknown>;
+  /** Whose values the work reads and writes. */
+  place: Place;
+  /** The person's surface that started the work, when one did. */
+  origin: Origin | null;
   caller: Caller | null;
   surface: Surface | null;
   roots: { input?: unknown; event?: unknown; view?: unknown; error?: unknown };
@@ -133,7 +169,12 @@ export function flowElement(frame: Frame, ref: FlowItem): { list: unknown[]; ind
 }
 
 export function scopeOf(frame: Frame): Record<string, unknown> {
-  const parts: Parameters<typeof buildScope>[2] = { env: frame.env, user: frame.user, locals: frame.locals };
+  const parts: Parameters<typeof buildScope>[2] = {
+    env: frame.env,
+    user: frame.rt.userOf(frame.node, frame.principal, frame.unit),
+    grants: frame.rt.grantsOf(frame.node, frame.principal, frame.unit),
+    locals: frame.locals,
+  };
   if ('input' in frame.roots) parts.input = frame.roots.input;
   if ('event' in frame.roots) parts.event = frame.roots.event;
   if ('view' in frame.roots) parts.view = frame.roots.view;
@@ -171,6 +212,8 @@ function invalid(message: string): never {
 
 /** Writes `next(current)` to a path: `state.<stored>...` or, in a collection flow, `item...`. */
 export function writePath(frame: Frame, path: string, next: (current: unknown) => unknown): void {
+  if (typeof path === 'string' && path.includes('[')) notImplemented('a path that selects a list element');
+  if (typeof path === 'string' && (path === 'view' || path.startsWith('view.'))) notImplemented('view state');
   let segs: string[];
   try {
     segs = parsePath(path);
@@ -225,7 +268,7 @@ function commitEntry(frame: Frame, name: string, value: unknown, path: string): 
   } catch (e) {
     return invalid(`the value for ${path} is not data: ${messageOf(e)}`);
   }
-  const problem = typeProblem(frame.node.model.linked, entry.type, data);
+  const problem = typeProblem(frame.node.model.linked, entry.type, data, frame.unit.patterns);
   if (problem !== undefined) invalid(`the value for ${path} does not match the type of state.${name} (${problem})`);
   // The record of the change names the work whose step wrote it, such as a nested action.
   frame.view.write(frame.node, name, data, frame.cause);
@@ -304,6 +347,8 @@ async function execStep(frame: Frame, step: unknown): Promise<StepResult> {
     return NEXT;
   }
   if ('call' in step || 'run' in step || 'code' in step) return guarded(frame, step);
+  if ('let' in step) notImplemented('the let step');
+  if ('refresh' in step) notImplemented('the refresh step');
   if ('send' in step) {
     const payload = step['with'] === undefined ? null : value(frame, step['with']);
     const key = step['key'] === undefined ? undefined : value(frame, step['key']);
@@ -325,13 +370,13 @@ async function execStep(frame: Frame, step: unknown): Promise<StepResult> {
     const list = evalExpr(frame.node, String(step['each']), scopeOf(frame), frame.rt.random);
     if (!Array.isArray(list)) throw new RuntimeError('expression.error', `type: each needs a list, got ${list === null ? 'null' : typeof list}`);
     const as = typeof step['as'] === 'string' ? step['as'] : undefined;
+    const indexAs = typeof step['indexAs'] === 'string' ? step['indexAs'] : undefined;
     for (let i = 0; i < list.length; i++) {
-      const f: Frame = { ...frame, index: i };
+      const f: Frame = indexAs === undefined ? { ...frame, index: i } : { ...frame };
       if (as === undefined) f.item = { kind: 'value', value: list[i] };
-      else {
-        f.locals = { ...frame.locals };
-        define(f.locals, as, list[i]);
-      }
+      if (as !== undefined || indexAs !== undefined) f.locals = { ...frame.locals };
+      if (as !== undefined) define(f.locals, as, list[i]);
+      if (indexAs !== undefined) define(f.locals, indexAs, i);
       const r = await execSteps(f, step['do']);
       if (r.returned) return { kind: 'return', value: r.value };
     }
@@ -359,6 +404,8 @@ async function execStep(frame: Frame, step: unknown): Promise<StepResult> {
 
 /** `call`, `run` and `code`, with `onError`. */
 async function guarded(frame: Frame, step: Record<string, unknown>): Promise<StepResult> {
+  if (hasOwn(step, 'orElse')) notImplemented('orElse');
+  if ('call' in step && hasOwn(step, 'once')) notImplemented('once on a call step');
   const as = typeof step['as'] === 'string' ? step['as'] : undefined;
   let out: unknown;
   try {
@@ -366,13 +413,17 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
     if ('call' in step) {
       out = await frame.rt.gate.call(frame.node, String(step['call']), input, {
         principal: frame.principal,
+        place: frame.place,
+        origin: frame.origin,
         surface: frame.surface,
         cause: frame.cause,
         env: frame.env,
         redactInput: frame.taint.on,
+        patterns: frame.unit.patterns,
+        ...(frame.unit.stop === undefined ? {} : { stop: frame.unit.stop }),
       });
     } else if ('code' in step) {
-      out = await frame.rt.gate.runCode(frame.node, String(step['code']), input, { principal: frame.principal, surface: frame.surface, cause: frame.cause, redact: frame.taint.on });
+      out = await frame.rt.gate.runCode(frame.node, String(step['code']), input, { principal: frame.principal, place: frame.place, origin: frame.origin, surface: frame.surface, cause: frame.cause, redact: frame.taint.on, patterns: frame.unit.patterns });
     } else {
       out = await runStep(frame, String(step['run']), input);
     }
@@ -400,7 +451,8 @@ async function runStep(frame: Frame, target: string, input: unknown): Promise<un
     view: frame.view,
     env: frame.env,
     principal: frame.principal,
-    user: frame.user,
+    place: frame.place,
+    origin: frame.origin,
     caller: frame.caller,
     surface: frame.surface,
     cause: frame.cause,
@@ -416,7 +468,8 @@ export interface RunOptions {
   view: View;
   env: Record<string, unknown>;
   principal: Principal;
-  user: Record<string, unknown>;
+  place: Place;
+  origin: Origin | null;
   caller: Caller | null;
   surface: Surface | null;
   cause: string;
@@ -469,7 +522,7 @@ function recordedInput(node: AppNode, name: string, input: unknown): unknown {
  * caller's access covers it, which uses the access. Then validates the
  * input. Throws `RuntimeError`.
  */
-export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: Pick<RunOptions, 'principal' | 'surface' | 'cause' | 'taint' | 'external' | 'fromHandler' | 'caller' | 'onRecord'>): Admitted {
+export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: Pick<RunOptions, 'principal' | 'surface' | 'cause' | 'taint' | 'external' | 'fromHandler' | 'caller' | 'onRecord'> & { patterns: PatternBudget }): Admitted {
   const action = own(node.model.definition.actions, name) as Action | undefined;
   const invoke = rt.auditor.record({
     kind: 'action',
@@ -493,7 +546,7 @@ export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: 
   }
   let input: Record<string, unknown>;
   try {
-    const checked = validateFields(definitionTypeContext(node.model.linked), action.input, toJson(rawInput ?? {}));
+    const checked = validateFields(definitionTypeContext(node.model.linked), action.input, toJson(rawInput ?? {}), o.patterns);
     if (!checked.ok) throw new RuntimeError('action.invalidInput', `${name}: ${checked.message}`);
     input = checked.value;
   } catch (e) {
@@ -514,7 +567,7 @@ export function confirmKey(node: AppNode, name: string): string {
  * person the input; the runtime records no prompt. Throws
  * `action.forbidden` unless the answer is exactly `true`.
  */
-export async function askConfirmation(rt: Runtime, caller: Caller, node: AppNode, name: string, action: Action, input: unknown): Promise<void> {
+export async function askConfirmation(rt: Runtime, caller: Caller, node: AppNode, name: string, action: Action, input: unknown, stop?: AbortSignal): Promise<void> {
   const ask = caller.confirm;
   if (typeof ask !== 'function') throw new RuntimeError('action.forbidden', `${name} needs confirmation from a person, and the caller cannot ask for it`);
   let shown: unknown;
@@ -529,7 +582,13 @@ export async function askConfirmation(rt: Runtime, caller: Caller, node: AppNode
   let yes = false;
   try {
     const answer = Promise.resolve().then(() => ask(prompt));
-    yes = (await withTimeout(rt.clock, rt.confirmTimeoutMs, answer, () => new Error('no answer in time'))) === true;
+    // The wait also ends when the session that asks is ending.
+    const ended = new Promise<boolean>((resolve) => {
+      if (stop === undefined) return;
+      if (stop.aborted) resolve(false);
+      else stop.addEventListener('abort', () => resolve(false), { once: true });
+    });
+    yes = (await withTimeout(rt.clock, rt.confirmTimeoutMs, Promise.race([answer, ended]), () => new Error('no answer in time'))) === true;
   } catch {
     yes = false;
   }
@@ -542,7 +601,7 @@ export async function askConfirmation(rt: Runtime, caller: Caller, node: AppNode
  * call that cannot run; the guard is evaluated again when the action runs.
  * Problems are not reported here, since the run reports them.
  */
-export function allowHolds(rt: Runtime, node: AppNode, admitted: Admitted, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'user' | 'caller' | 'surface' | 'unit' | 'taint'>): boolean {
+export function allowHolds(rt: Runtime, node: AppNode, admitted: Admitted, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'place' | 'origin' | 'caller' | 'surface' | 'unit' | 'taint'>): boolean {
   const allow = admitted.action.allow;
   if (typeof allow !== 'string') return true;
   const frame: Frame = {
@@ -551,7 +610,8 @@ export function allowHolds(rt: Runtime, node: AppNode, admitted: Admitted, o: Pi
     view: o.view,
     env: o.env,
     principal: o.principal,
-    user: o.user,
+    place: o.place,
+    origin: o.origin,
     caller: o.caller,
     surface: o.surface,
     roots: { input: admitted.input },
@@ -580,6 +640,7 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     if (admitted === undefined) {
       admitted = admitAction(rt, node, name, rawInput, {
         ...o,
+        patterns: o.unit.patterns,
         onRecord: (id) => {
           invoke = id;
           o.onRecord?.(id);
@@ -601,7 +662,8 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
       view: o.view,
       env: o.env,
       principal: o.principal,
-      user: o.user,
+      place: o.place,
+      origin: o.origin,
       caller: o.caller,
       surface: o.surface,
       roots: { input },
@@ -613,12 +675,16 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     };
     // The refusal never carries the guard's text, which may describe state the caller cannot see.
     if (typeof action.allow === 'string' && !guard(frame, action.allow)) throw new RuntimeError('action.forbidden', `${name} is not allowed`);
+    if (hasOwn(action, 'require')) notImplemented('require on an action');
+    if (isObject(action.confirm)) notImplemented('confirm with a message');
     if (action.confirm === true && o.caller !== null) {
       // Reached inside other work: asked here, where the input is known. An approval given before
       // the invocation was queued is remembered under the same key.
       const key = confirmKey(node, name);
       if (!o.unit.confirmed.has(key)) {
-        await askConfirmation(rt, o.caller, node, name, action, input);
+        await askConfirmation(rt, o.caller, node, name, action, input, o.unit.stop);
+        // The work does not go on once its session ended or the app stopped during the wait.
+        if (!rt.workAlive(o.place, o.origin)) throw new RuntimeError('action.failed', 'the work was stopped: its session ended or the app stopped while it waited');
         o.unit.confirmed.add(key);
       }
     }
@@ -627,7 +693,7 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     const r = await execSteps(frame, action.steps);
     const output = r.returned ? r.value : null;
     if (r.returned && action.output !== undefined) {
-      const problem = typeProblem(node.model.linked, action.output, output);
+      const problem = typeProblem(node.model.linked, action.output, output, o.unit.patterns);
       if (problem !== undefined) throw new RuntimeError('action.failed', `${name} returned a value that does not match its output type (${problem})`);
     }
     o.view.raise({ node, name: `action:${name}`, payload: { input, output }, cause: invoke, tainted: o.taint.on });

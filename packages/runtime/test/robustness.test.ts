@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { FakeProvider, advance, alice, def, loadOk, makeHost, state, ticks } from './helpers.ts';
 import type { CodeRunner } from '../src/index.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 
 test('prototype-named keys and names stay data', async () => {
   const { host } = makeHost();
@@ -26,7 +26,7 @@ test('prototype-named keys and names stay data', async () => {
   assert.equal(({} as Record<string, unknown>)['polluted'], undefined);
   assert.equal(state(app)['toString'], 6);
   assert.deepEqual(Object.keys(state(app)['bag'] as object).sort(), ['__proto__', 'constructor']);
-  assert.equal(app.read('__proto__', { principal: alice }).ok, false);
+  assert.equal(app.read('__proto__').ok, false);
   const missing = await app.invoke('__proto__', {}, ctx);
   assert.equal(missing.ok ? null : missing.error.code, 'action.forbidden');
 });
@@ -63,7 +63,7 @@ test('expression errors everywhere are contained', async () => {
       state: {
         zero: { type: 'number', initial: 0 },
         bad: { type: 'number?', derive: 'state.zero / state.zero' },
-        log: { type: 'string[]', initial: [] },
+        log: { type: 'any[]', initial: [] },
       },
       actions: {
         step: { description: 'S.', steps: [{ set: 'state.log', to: '=[string(1 / state.zero)]' }] },
@@ -161,7 +161,7 @@ test('disposing an app cancels every timer, subscription and provider, and later
   assert.equal(kv.disposed, 1);
   assert.equal(kv.listeners.get('changed')?.size ?? 0, 0);
   kv.emit('changed', { key: 'a' });
-  await storage.save({ app: 'com.example.test', instance: app.ref.instance, scope: 'shared', owner: '', entry: 'n' }, 99, (await storage.load({ app: 'com.example.test', instance: app.ref.instance, scope: 'shared', owner: '', entry: 'n' }))?.version ?? null);
+  await storage.save({ app: 'com.example.test', instance: app.ref.instance, scope: 'shared', person: '', device: '', entry: 'n' }, 99, (await storage.load({ app: 'com.example.test', instance: app.ref.instance, scope: 'shared', person: '', device: '', entry: 'n' }))?.version ?? null);
   const r = await app.invoke('noop', {}, ctx);
   assert.equal(r.ok ? null : r.error.code, 'action.failed');
   assert.notEqual(state(app)['n'], 99);

@@ -46,7 +46,7 @@ test('a missing required capability fails the load; nothing stays connected', as
   assert.ok(!r.ok && r.report.items.some((i) => i.kind === 'capability' && i.status === 'missing'));
 });
 
-test('a declined required grant fails the load and revokes what was issued; an optional one does not', async () => {
+test('a declined required grant fails the load; an optional one does not, and is not asked at load', async () => {
   const bank = new FakeProvider('com.b', BANK, { listTransactions: () => [] });
   const notify = new FakeProvider('com.n', 'org.openappdefinition.core:notify', { send: () => 'x' }, '0.2.0');
   const { host } = makeHost({ providers: [bank, notify], approver: approver({ readSavings: false }) });
@@ -70,7 +70,7 @@ test('approvers see scopes, sensitivity, limits and the provider', async () => {
   const { host } = makeHost({ providers: [bank], approver: approver({}, seen) });
   await loadOk(host, savings);
   const req = seen[0]!.find((r) => r.name === 'readSavings')!;
-  assert.deepEqual(req.target, { capability: 'bank', contract: BANK, scopes: [{ name: 'transactions.read', description: 'Read your transactions.', sensitivity: 'high' }] });
+  assert.deepEqual(req.target, { capability: 'bank', contract: BANK, scopes: [{ name: 'transactions.read', description: 'Read your transactions.', sensitivity: 'high', consent: 'asked' }] });
   assert.deepEqual(req.rate, { count: 50, per: 'P1D' });
   assert.deepEqual(req.provider, { id: 'com.b', pricing: { model: 'paid', terms: 'https://example.com/terms' } });
   assert.equal(seen[0]!.some((r) => r.name === 'celebrate'), false, 'requests for a missing capability are not asked');
@@ -93,7 +93,7 @@ test('the report covers catalogs, controls with degradation, surfaces and code',
   assert.equal(by('surface', 'agent')?.status, 'missing');
   assert.equal(by('surface', 'visual')?.status, 'satisfied');
   assert.equal(app.report.ok, true);
-  const r = await app.invoke('setGoal', { amount: 5 }, { principal: alice, surface: 'agent' });
+  const r = await app.invoke('setGoal', { amount: 5 }, { surface: 'agent' });
   assert.equal(r.ok ? null : r.error.code, 'action.forbidden', 'a surface the host does not serve is not served');
 
   const code = def({ code: { f: { description: 'F.', runtime: 'js', source: 'export default () => 1' } }, grants: { f: { code: 'f', reason: 'Run f.' } } });
@@ -101,7 +101,7 @@ test('the report covers catalogs, controls with degradation, surfaces and code',
   assert.equal(noRunner.report.items.find((i) => i.kind === 'code')?.status, 'missing');
 });
 
-test('the loading person gets full access and every declared role; a second person needs access given to them', async () => {
+test('the loading person installs and holds every action and declared role; a second person needs access given to them, and roles come from the grant store only', async () => {
   const { host } = makeHost();
   const d = def({
     roles: { manager: { description: 'M.' }, clerk: { description: 'C.' } },
@@ -109,15 +109,19 @@ test('the loading person gets full access and every declared role; a second pers
     actions: { whoami: { description: 'W.', steps: [{ set: 'state.who', to: '=user.roles' }] } },
   });
   const a = await loadOk(host, d, alice, 'shop');
-  await a.invoke('whoami', {}, { principal: alice, surface: null });
+  await a.invoke('whoami', {}, { surface: null });
   assert.deepEqual(state(a)['who'], ['manager', 'clerk']);
+  // Without access the load is refused and shows nothing.
   const r = await host.load(d, { principal: bob, instance: 'shop' });
-  assert.ok(r.ok);
-  assert.ok(r.ok && r.report.items.some((i) => i.name === 'access' && i.status === 'missing'));
-  const denied = r.ok ? await r.app.invoke('whoami', {}, { principal: bob, surface: null }) : undefined;
-  assert.equal(denied && !denied.ok && denied.error.code, 'grant.denied');
+  assert.equal(!r.ok && r.error.code, 'instance.forbidden');
+  assert.deepEqual(!r.ok && r.report.items, []);
+  host.admit(a.ref, bob, { roles: ['clerk'] });
+  const b = await loadOk(host, d, bob, 'shop');
+  await b.invoke('whoami', {}, { surface: null });
+  assert.deepEqual(state(b)['who'], ['clerk']);
+  // Roles a principal carries are never taken: Carol installs her own instance and holds what the store gives the owner.
   const carol = { id: 'carol', kind: 'person' as const, roles: ['clerk'], onBehalfOf: null };
-  const c = await loadOk(host, d, carol, 'other');
-  await c.invoke('whoami', {}, { principal: carol, surface: null });
-  assert.deepEqual(state(c)['who'], ['clerk'], 'a principal that carries roles keeps them');
+  const c = await loadOk(host, d, carol, 'other', { ownerRoles: ['manager'] });
+  await c.invoke('whoami', {}, { surface: null });
+  assert.deepEqual(state(c)['who'], ['manager'], 'the owner holds the roles host policy assigns');
 });

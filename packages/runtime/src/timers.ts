@@ -1,11 +1,11 @@
 /**
  * Timers for `every` rules, flow `after` transitions, sourced entries'
  * `refresh.every` and the environment refresh. A gated timer runs only while
- * the app is active (a surface is open, or the app holds a grant on a
- * capability with the `background` trait). A gated timer that falls due while
- * the app is inactive is suspended; when the app becomes active again,
- * repeating timers restart their interval and one-shot timers that are past
- * due fire once.
+ * its own condition holds (core section 6.4.4 says whose activity counts for
+ * each: a session being active, any session of a person, the app, or a
+ * `background` grant). A gated timer that falls due while its condition does
+ * not hold is suspended; when it holds again, a repeating timer restarts its
+ * interval and a one-shot timer that is past due fires once.
  */
 import type { Clock } from './clock.ts';
 import { intervalMs } from './compile.ts';
@@ -18,7 +18,7 @@ export interface TimerSpec {
   /** Fire once at a datetime. */
   at?: string;
   gated: boolean;
-  /** For a gated timer, when it counts as active instead of the app's activity. */
+  /** For a gated timer, whether it may run now. Required for a gated timer; one without it never runs. */
   active?: () => boolean;
   fire(): void;
 }
@@ -31,14 +31,12 @@ interface Entry {
 
 export class Timers {
   private readonly clock: Clock;
-  private readonly isActive: () => boolean;
   private readonly minIntervalMs: number;
   private readonly entries = new Map<string, Entry>();
   private disposed = false;
 
-  constructor(clock: Clock, isActive: () => boolean, minIntervalMs: number) {
+  constructor(clock: Clock, minIntervalMs: number) {
     this.clock = clock;
-    this.isActive = isActive;
     this.minIntervalMs = minIntervalMs;
   }
 
@@ -66,11 +64,10 @@ export class Timers {
     this.entries.delete(id);
   }
 
-  /** Schedules suspended timers when active, and suspends gated timers when not. */
+  /** Schedules suspended timers whose condition holds, and suspends gated timers whose condition does not. */
   resync(): void {
-    const active = this.isActive();
     for (const e of this.entries.values()) {
-      if (e.spec.gated && !this.activeFor(e, active)) {
+      if (e.spec.gated && !this.activeFor(e)) {
         if (e.scheduled) {
           this.clock.clearTimer(e.handle);
           e.scheduled = false;
@@ -81,15 +78,18 @@ export class Timers {
     }
   }
 
-  private activeFor(e: Entry, appActive?: boolean): boolean {
-    if (e.spec.active !== undefined) {
-      try {
-        return e.spec.active() === true;
-      } catch {
-        return false;
-      }
+  private activeFor(e: Entry): boolean {
+    if (e.spec.active === undefined) return false;
+    try {
+      return e.spec.active() === true;
+    } catch {
+      return false;
     }
-    return appActive ?? this.isActive();
+  }
+
+  /** Removes every timer whose id starts with `prefix`. */
+  removeAll(prefix: string): void {
+    for (const id of [...this.entries.keys()]) if (id.startsWith(prefix)) this.remove(id);
   }
 
   private schedule(e: Entry): void {

@@ -3,25 +3,48 @@
  * and the interface of a running app.
  */
 import type { Definition, Diagnostic, Linked, Registry } from '@openappdefinition/core';
-import type { AppRef, AuditLog, Decision, GrantStore, Principal } from '@openappdefinition/grants';
+import type { AppRef, AuditLog, Decision, GrantStore, IssuedGrant, PersonRef, Principal, PrincipalRef } from '@openappdefinition/grants';
 import type { Clock } from './clock.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import type { RandomSource } from './random.ts';
 import type { StateStorage } from './storage.ts';
 
-export type { AppRef, Principal, Decision };
+export type { AppRef, Principal, PrincipalRef, PersonRef, Decision };
 
 export type Surface = 'visual' | 'voice' | 'agent';
 
-/** Where a provider runs operations for one bound capability. */
+
+/** What a provider is told about the work that makes a call. */
+export interface CallContext {
+  /** The principal acting (core section 6.4.4): a person, an agent, or the app on behalf of someone. */
+  principal: Principal;
+  /** The person the call is made for (`user.person`), or null when the work acts for no person. */
+  person: PersonRef | null;
+  /** Aborted when the call times out or the instance is disposed; the runtime has stopped waiting by then. */
+  signal: AbortSignal;
+}
+
+/**
+ * What a provider says about one event it delivers. An event of a capability
+ * whose contract has the `personal` trait concerns one person, and is
+ * delivered only with `person`; so is an event the contract says belongs to
+ * a person, such as a scheduler `wake` (the person on whose behalf the wake
+ * was scheduled). Any other event leaves `person` out.
+ */
+export interface EventContext {
+  person?: { id: string; name?: string };
+}
+
+/** Where a provider runs operations for one bound capability of one instance. */
 export interface ProviderInstance {
   /**
-   * Runs an operation. `signal` is aborted when the call times out or the app
-   * is disposed; the runtime has stopped waiting by then, and a provider
-   * should stop its work.
+   * Runs an operation. `signal` is aborted when the call times out or the
+   * instance is disposed; the runtime has stopped waiting by then, and a
+   * provider should stop its work.
    */
-  call(operation: string, input: unknown, ctx: { principal: Principal; signal: AbortSignal }): Promise<unknown>;
-  subscribe?(event: string, listener: (payload: unknown) => void): () => void;
+  call(operation: string, input: unknown, ctx: CallContext): Promise<unknown>;
+  /** Delivers events. `about` names the person an event concerns or belongs to (see `EventContext`). */
+  subscribe?(event: string, listener: (payload: unknown, about?: EventContext) => void): () => void;
   dispose?(): void;
 }
 
@@ -36,10 +59,11 @@ export interface CapabilityProvider {
   /** Pricing shown to approvers, as a contract's `distribution.pricing`. */
   pricing?: { model: 'free' | 'paid' | 'metered'; terms?: string };
   /**
-   * Connects the provider for one capability of one app. `alias` is the
-   * capability's alias in the definition that declares it and `part` the
-   * path of part names from the root to that definition (`[]` for the root
-   * app), so a provider serving several parts can tell them apart.
+   * Connects the provider for one capability of one instance, once, when
+   * the capability is bound. `alias` is the capability's alias in the
+   * definition that declares it and `part` the path of part names from the
+   * root to that definition (`[]` for the root app), so a provider serving
+   * several parts can tell them apart.
    */
   connect(config: unknown, ctx: ConnectContext): ProviderInstance | Promise<ProviderInstance>;
 }
@@ -60,38 +84,59 @@ export interface ApprovalScope {
   name: string;
   description: string;
   sensitivity: string;
+  /** `use` when the contract marks the scope given by use and the host trusts its catalog; otherwise `asked`. */
+  consent: 'asked' | 'use';
 }
 
-/** One grant request shown to an approver. */
+/**
+ * One grant request put to an approver. Everything asked at one moment
+ * comes in one `Approver.decide` call, so a host can show one summary and
+ * take one act as the answer to all of it.
+ */
 export interface ApprovalRequest {
+  /** The key decisions are given under: part path and name joined with dots (`readSavings`, `budget.readSavings`). */
+  key: string;
   /** The request's name in its definition's `grants`. */
   name: string;
   /** Part path when the request came from an included definition; `[]` for the root. */
   part: string[];
-  target: { capability: string; contract: string; scopes: ApprovalScope[] } | { code: string };
+  target: { capability: string; contract: string; scopes: ApprovalScope[]; operations?: string[] } | { code: string };
   reason: string;
   where?: string;
   rate?: { count: number; per: string };
   duration?: string;
   required: boolean;
+  /** Who is being asked: the owner for a request of the instance, the person for a personal request. */
+  askedOf: PrincipalRef & { name?: string };
+  /** A personal request: it is answered by each person for themselves and covers only what is done on their behalf. */
+  personal: boolean;
+  /** The request replaces one the approver answered before: it changed, or the grant that answered it expired. */
+  replaces: boolean;
+  /** The highest sensitivity among its scopes (`high` for code). */
+  sensitivity: 'low' | 'medium' | 'high';
+  /** Whether its capability has the `background` or `egress` trait. */
+  traits: { background: boolean; egress: boolean };
+  /** A request to run a code module. */
+  code: boolean;
   provider?: { id: string; pricing?: unknown };
-  /** An earlier grant for this request was withdrawn because what the app asks for changed. */
-  changed?: true;
+  /** Configuration the host supplied for the capability, which the approver answers too (core section 5). */
+  config?: Record<string, unknown>;
 }
 
 /**
- * Decides on grant requests. The result maps each request's key (its part
- * path and name joined with dots: `readSavings`, `budget.readSavings`) to a
+ * Decides on grant requests. The result maps each request's key to a
  * decision: `false` declines, an object approves and may narrow. A request
- * with no decision counts as declined.
+ * with no decision stays unanswered: it is not remembered as declined, and
+ * a required one fails the load.
  */
 export interface Approver {
   decide(requests: ApprovalRequest[], ctx: ApprovalContext): Promise<Record<string, Decision>>;
 }
 
-/** Who is loading which app, passed to an approver with the requests. */
+/** Who is being asked about which app, and when. */
 export interface ApprovalContext {
   app: AppRef;
+  /** The principal at the host's interface who answers: a person, or an agent presenting authority. */
   principal: Principal;
   /**
    * What the root definition calls itself, from its `meta`. This runtime
@@ -99,6 +144,13 @@ export interface ApprovalContext {
    * directly need not.
    */
   meta?: { name: string; description: string };
+  /**
+   * When the question is put: as the app loads (`load`), as the owner
+   * updates it (`update`), when the host puts unanswered requests to the
+   * person (`ask`), or while a call the request would cover waits for the
+   * answer (`call`).
+   */
+  moment?: 'load' | 'update' | 'ask' | 'call';
 }
 
 /** The app whose view is loading a value, passed to `HostConfig.isHostReference`. */
@@ -125,6 +177,18 @@ export interface EnvConfig {
   host?: { name: string; version: string };
 }
 
+/** What a host is asked when a required capability `config` field is left out of the definition. */
+export interface ConfigContext {
+  app: AppRef;
+  /** Part path of the definition that declares the capability; `[]` for the root. */
+  part: string[];
+  alias: string;
+  /** `catalogId:contractName`. */
+  contract: string;
+  /** The config field the definition leaves out. */
+  field: string;
+}
+
 export interface HostConfig {
   registry: Registry;
   providers?: CapabilityProvider[];
@@ -133,6 +197,7 @@ export interface HostConfig {
   codeRunner?: CodeRunner;
   clock?: Clock;
   random?: RandomSource;
+  /** The host's own environment, which sessions start from and work with no session sees. */
   env?: EnvConfig;
   /** Surfaces this host serves. Default: all three. */
   surfaces?: Surface[];
@@ -142,7 +207,7 @@ export interface HostConfig {
   bindings?: Record<string, string>;
   grants?: GrantStore;
   audit?: AuditLog;
-  /** Device id used to key `device` state. Default `device`. */
+  /** Device id of a session that names none. Default `device`. */
   device?: string;
   /** Longest wait for a provider call or provider connection, in ms. Default 30000. */
   callTimeoutMs?: number;
@@ -158,12 +223,55 @@ export interface HostConfig {
    */
   confirmTimeoutMs?: number;
   /**
+   * When optional grant requests that need an answer are asked: `load`, with
+   * the required ones as the app loads, or `later` (the default): when the
+   * host puts them to the person (`App.ask`), or when the person's own work
+   * first makes a call one of them would cover.
+   */
+  askOptional?: 'load' | 'later';
+  /**
+   * Longest wait, in ms, for the answer to a request asked while a call it
+   * would cover waits. With no answer in time the call fails with
+   * `grant.denied` and the request stays unanswered. While a call waits,
+   * every later unit of work on the instance waits behind it; reads do not.
+   * Default 60000.
+   */
+  askTimeoutMs?: number;
+  /**
+   * Ids of catalogs whose `consent: "use"` marks this host does not trust:
+   * their scopes are treated as asked.
+   */
+  untrustedConsent?: string[];
+  /**
+   * Supplies a required capability `config` field a definition leaves out
+   * (core section 5), as host policy or from the owner. Returns the value,
+   * or undefined when the host has none, which leaves the capability
+   * `missing`. Called once per field when the capability is bound.
+   */
+  config?: (ctx: ConfigContext) => unknown;
+  /** Most sessions one instance may have open at once. Default 64. */
+  maxSessions?: number;
+  /** Most sessions one person (or a principal acting for no person) may have open on one instance. Default 8. */
+  maxSessionsPerPerson?: number;
+  /** Most listeners (`subscribe` and `onEvent` together) one session may register. Default 256. */
+  maxListeners?: number;
+  /**
+   * Most invocations, handlers and binding writes of one session waiting or
+   * running at once. A further one is refused at once with `action.failed`,
+   * before its input is read. Default 64.
+   */
+  maxQueuedPerSession?: number;
+  /** As `maxQueuedPerSession`, for the whole instance. Default 1024. */
+  maxQueued?: number;
+  /** Most people (and principals standing in for one) whose values one instance keeps. Default 1000. */
+  maxPeople?: number;
+  /**
    * Whether a value of a `remote` prop that is not an http or https URL is a
    * reference this host issued (a file reference's `uri`, a bundled asset
    * name) to the app named in `ctx`. A reference is good only for the app
    * instance it was issued to, so a host should answer for that instance.
-   * Loading such a value is not egress. Implementations that take only the
-   * value keep working. Default: nothing is, so every such value is refused.
+   * Loading such a value is not egress. Default: nothing is, so every such
+   * value is refused.
    */
   isHostReference?: (value: string, ctx: HostReferenceContext) => boolean;
   /**
@@ -184,20 +292,49 @@ export interface FileRefPolicy {
   accepts(ref: { uri: string; id?: string }, principal: Principal): boolean;
 }
 
-/** A change of the host's environment, applied to every app it has loaded. */
+/** A change of the host's environment, applied to every session and to work with no session. */
 export interface EnvironmentPatch {
   /** Whether the host has network connectivity, seen as `env.online`. */
   online?: boolean;
 }
 
-export interface LoadOptions {
-  principal: Principal;
-  instance?: string;
-  /** Ids of authority grants an agent principal presents to approve capability requests. */
-  authority?: string[];
+/** A change of one session's environment. */
+export interface SessionEnvironmentPatch {
+  online?: boolean;
+  timezone?: string;
+  locale?: string;
+  currency?: string | null;
 }
 
-export type ReportKind = 'catalog' | 'control' | 'capability' | 'part' | 'surface' | 'grant' | 'code' | 'design';
+export interface LoadOptions {
+  /** The principal whose session this is. Its `roles` are ignored: roles come from the grant store. */
+  principal: Principal;
+  /** The instance's name. Each definition id and name is one instance on a host. Default: a new name. */
+  instance?: string;
+  /**
+   * The owner host policy names, used only when this load installs the
+   * instance. Without it the owner is the loading principal's person. A
+   * person the policy names who is not the loading principal's person
+   * admits the loading principal as a member, by the same policy.
+   */
+  owner?: PrincipalRef & { name?: string };
+  /** The roles the owner holds when this load installs the instance. Default every declared role. */
+  ownerRoles?: string[];
+  /** The device this session runs on. Default `HostConfig.device`. */
+  device?: string;
+  /** The session's environment, over the host's. */
+  env?: Omit<EnvConfig, 'host'>;
+  /** Ids of authority grants an agent principal presents to answer capability requests. */
+  authority?: string[];
+  /**
+   * Keys of requests the loading person declined before and now allows, in
+   * the host's own interface (a decline stands until the person changes
+   * it, and a required one keeps the app from loading until then).
+   */
+  allow?: string[];
+}
+
+export type ReportKind = 'catalog' | 'control' | 'capability' | 'part' | 'surface' | 'grant' | 'code' | 'design' | 'state' | 'flow';
 
 export interface ReportItem {
   kind: ReportKind;
@@ -213,8 +350,14 @@ export interface ResolutionReport {
   items: ReportItem[];
 }
 
+/** That the definition an instance runs changed since this session's person last used it. */
+export interface DefinitionChange {
+  fromVersion: string | null;
+  toVersion: string;
+}
+
 export type LoadResult =
-  | { ok: true; app: App; report: ResolutionReport }
+  | { ok: true; app: App; report: ResolutionReport; changed?: DefinitionChange }
   | { ok: false; report: ResolutionReport; diagnostics: Diagnostic[]; error: AppError };
 
 export type ActionResult = { ok: true; output?: unknown; record: string } | { ok: false; error: AppError; record: string };
@@ -232,17 +375,17 @@ export interface ConfirmPrompt {
   principal: Principal;
 }
 
+/** How an invocation reached the app. The principal is always the session's. */
 export interface InvokeContext {
-  principal: Principal;
   surface: Surface | null;
   confirm?: (prompt: ConfirmPrompt) => Promise<boolean>;
 }
 
+/** Data for a read made for the session's principal. */
 export interface EvalScope {
   locals?: Record<string, unknown>;
   view?: Record<string, unknown>;
   event?: unknown;
-  principal?: Principal;
   /** The surface evaluating, seen as `env.surface`. Default `null`. */
   surface?: Surface | null;
 }
@@ -264,10 +407,93 @@ export interface Snapshot {
   sources: Record<string, unknown>;
   flows: Record<string, unknown>;
   capabilities: Record<string, unknown>;
+  grants: Record<string, unknown>;
   parts: Record<string, unknown>;
   env: Record<string, unknown>;
 }
 
+/** Who a session is for. */
+export interface SessionInfo {
+  id: string;
+  principal: Principal;
+  /** The session's person, or null when its principal acts for no person. */
+  person: PersonRef | null;
+  device: string;
+  /** Whether the session's person owns the instance. */
+  owner: boolean;
+}
+
+/** Where a grant request stands for the session's person, or for the instance. */
+export type RequestStatus =
+  /** A grant for it is in force. */
+  | 'held'
+  /** Someone entitled to answer said no, or revoked its grant, and nobody entitled has allowed it since. */
+  | 'declined'
+  /** Nobody entitled has answered it yet (or it changed, or its grant expired). */
+  | 'unanswered'
+  /** The including definition declined it with `false`; it is never asked. */
+  | 'declinedByParent'
+  /** Its capability or code module is not available here; it is not asked. */
+  | 'unavailable';
+
+/** One grant request of the instance as a session's handle shows it. */
+export interface RequestView {
+  key: string;
+  name: string;
+  part: string[];
+  personal: boolean;
+  required: boolean;
+  /** Every scope is given by use: nobody is asked. */
+  byUse: boolean;
+  status: RequestStatus;
+  /** Whether the session's person may answer it, change the answer or revoke it. */
+  answerable: boolean;
+  /** What an approver would be shown, when it can be asked. */
+  request?: ApprovalRequest;
+}
+
+/** The outcome of putting requests to a person (`App.ask`). */
+export interface AskResult {
+  /** Keys of the requests put to the approver. */
+  asked: string[];
+  /** Keys of the requests a grant is now held for. */
+  held: string[];
+  /** Keys of the requests now declined. */
+  declined: string[];
+}
+
+/** The outcome of changing an answer. */
+export type AnswerResult = { ok: true; grant?: IssuedGrant } | { ok: false; error: AppError };
+
+/** Access a person gives an agent (`App.delegate`). */
+export interface DelegationSpec {
+  /** Actions the agent may invoke. Default: those of the person. */
+  actions?: string[] | '*';
+  /** State entries the agent may read. Default: those of the person. */
+  resources?: string[] | '*';
+  /** Roles the agent holds, among the person's. Default none. */
+  roles?: string[];
+  expiresAt?: string;
+  /** Lifetime from now (an ISO 8601 duration). */
+  duration?: string;
+}
+
+/** Access host policy gives a member of an instance (`Host.admit`). */
+export interface AdmitSpec {
+  /** Default every action that is not `internal`. */
+  actions?: string[] | '*';
+  /** Default every state entry. */
+  resources?: string[] | '*';
+  /** Default none. */
+  roles?: string[];
+  expiresAt?: string;
+}
+
+/**
+ * One session's handle on an instance (or on a part of it). Every read
+ * through it is made for the session's principal, with the session's
+ * values and environment, and every invocation acts as that principal.
+ */
 export interface App {
   readonly ref: AppRef;
   /** Part path of this app inside its root; `[]` for the root. */
@@ -276,33 +502,60 @@ export interface App {
   readonly linked: Linked;
   readonly report: ResolutionReport;
   readonly parts: Record<string, App>;
+  readonly session: SessionInfo;
+  /** A surface of this session opens. A person's visual or voice surface makes the session active. */
   open(surface: Surface): Promise<void>;
   close(surface: Surface): Promise<void>;
+  /** Ends the session. The instance stops when its last session ends. */
   dispose(): Promise<void>;
   snapshot(): Snapshot;
   subscribe(listener: (change: { changed: string[] }) => void): () => void;
   onEvent(listener: (event: { name: string; payload: unknown }) => void): () => void;
-  invoke(action: string, input: unknown, ctx: InvokeContext): Promise<ActionResult>;
-  read(resource: string, ctx: { principal: Principal }): { ok: true; value: unknown } | { ok: false; error: AppError };
-  /** Evaluates a dynamic value against committed state. A failure yields `null` and a diagnostic. */
+  invoke(action: string, input: unknown, ctx?: InvokeContext): Promise<ActionResult>;
+  read(resource: string): { ok: true; value: unknown } | { ok: false; error: AppError };
+  /** Evaluates a dynamic value against committed state, for the session's principal. A failure yields `null` and a diagnostic. */
   evaluate(value: unknown, scope?: EvalScope): unknown;
   /** As `evaluate`, telling a failure apart from a value that is `null`. */
   tryEvaluate(value: unknown, scope?: EvalScope): EvalResult;
   test(expression: string, scope?: EvalScope): boolean;
   /**
    * Runs a visual handler of this app's definition, named by the JSON Pointer
-   * of the value under a node's `on/<event>`. Only a person on the visual
-   * surface may. The result carries no output.
+   * of the value under a node's `on/<event>`. Only a person's session on the
+   * visual surface may. The result carries no output.
    */
   dispatch(pointer: string, ctx: DispatchContext): Promise<ActionResult>;
   /**
    * Writes through a binding of this app's definition, named by the JSON
-   * Pointer of an entry of a node's `bind` map. Only a person on the visual
-   * surface may.
+   * Pointer of an entry of a node's `bind` map. Only a person's session on
+   * the visual surface may.
    */
   write(pointer: string, value: unknown, ctx: InvokeContext): Promise<ActionResult>;
   /** Core section 6.3: whether the renderer may load a `remote` prop's value; `record` is the audit record of the decision. */
   egress(url: string): { allowed: boolean; code?: string; record: string };
+  /** Changes this session's environment; what reads it is brought up to date at once. */
+  setEnvironment(patch: SessionEnvironmentPatch): void;
+  /** The instance's grant requests and this session's person's personal ones, with where each stands. */
+  grants(): RequestView[];
+  /**
+   * Puts this session's person's unanswered requests to them, all of them or
+   * the keys given, in one `Approver.decide` call: personal requests, and
+   * requests of the instance when the person is the owner.
+   */
+  ask(keys?: string[]): Promise<AskResult>;
+  /** The person entitled to answer allows a request, declined or unanswered, as given or narrowed. */
+  allow(key: string, decision?: Decision): AnswerResult;
+  /** The person entitled to answer declines an unanswered request. */
+  decline(key: string): AnswerResult;
+  /**
+   * Revokes a grant in force, which leaves its request declined. A personal
+   * grant is revoked by its person or by the owner (`person` names whose);
+   * a grant for the instance by the owner.
+   */
+  revoke(key: string, person?: PrincipalRef): AnswerResult;
+  /** The session's person gives an agent part of their access. */
+  delegate(agent: Principal, spec?: DelegationSpec): AnswerResult;
+  /** The session's person takes back what they gave an agent. */
+  undelegate(agent: Principal): AnswerResult;
   settled(): Promise<void>;
   /** Problems contained while running: expression errors, refused provider data, storage failures. */
   diagnostics(): RuntimeDiagnostic[];

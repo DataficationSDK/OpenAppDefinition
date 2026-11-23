@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeProvider, alice, assertNoSensitiveInAudit, def, loadOk, makeHost, state } from './helpers.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 const PIN = 'PIN-1234';
 
 async function load() {

@@ -1,15 +1,20 @@
 /**
- * The state store and transactions.
+ * Transactions over committed state.
  *
- * Each app node (the root definition or an included part) has committed
- * state: every entry's value (stored, derived and sourced), the current
- * state of each singleton flow, flow bookkeeping, and the status of each
- * sourced entry. Writes never touch committed state directly. They go into
- * a `Layer`; layers stack (a cascade layer, an action's layer, a savepoint
- * for each nested run) and a `View` reads through the stack. Committing a
- * layer merges it into the one below; discarding it drops it. Derived
- * entries are recomputed per view from what the layers changed, so steps see
- * their own pending writes and nothing is ever stale.
+ * What an app node (the root definition or an included part) holds depends
+ * on where it is read (core section 7): `shared` values belong to the
+ * instance, `user` values and sourced values to a person, `device` values to
+ * a person on one device and `session` values to one session, and a derived
+ * value is computed for the principal reading it. A `View` is always for one
+ * place and one reader: it reads committed state through a function that
+ * gives the node's state as that reader sees it there (`Committed`).
+ *
+ * Writes never touch committed state directly. They go into a `Layer`;
+ * layers stack (a cascade layer, an action's layer, a savepoint for each
+ * nested run) and a `View` reads through the stack. Committing a layer
+ * merges it into the one below; discarding it drops it. Derived entries are
+ * recomputed per view from what the layers changed, so steps see their own
+ * pending writes and nothing is ever stale.
  */
 import { affectedDerived } from './compile.ts';
 import type { Dep, NodeModel } from './compile.ts';
@@ -29,6 +34,7 @@ export interface FlowMeta {
   cause?: string;
 }
 
+/** A node's committed state as one reader sees it at one place. */
 export interface Committed {
   /** Every entry by name: stored, derived and sourced. Frozen. */
   values: Readonly<Record<string, unknown>>;
@@ -44,8 +50,10 @@ export interface StateNode {
   readonly model: NodeModel;
   readonly children: ReadonlyMap<string, StateNode>;
   readonly parent: StateNode | undefined;
-  committed: Committed;
 }
+
+/** Gives a node's committed state at the place and for the reader of a view. */
+export type BaseFn = (node: StateNode) => Committed;
 
 export interface NodeDelta {
   values: Map<string, unknown>;
@@ -131,11 +139,14 @@ export type DeriveFn = (node: StateNode, name: string, view: View, state: Record
 export class View {
   readonly layers: Layer[];
   private readonly derive: DeriveFn;
+  /** The committed state this view reads through its layers. */
+  readonly base: BaseFn;
   private gen = 0;
   private readonly cache = new Map<StateNode, { gen: number; state: Readonly<Record<string, unknown>> }>();
 
-  constructor(layers: Layer[], derive: DeriveFn) {
+  constructor(layers: Layer[], base: BaseFn, derive: DeriveFn) {
     this.layers = layers;
+    this.base = base;
     this.derive = derive;
   }
 
@@ -218,11 +229,12 @@ export class View {
       const d = this.layers[i]!.deltas.get(node);
       if (d !== undefined && d.values.has(name)) return d.values.get(name);
     }
-    return Object.prototype.hasOwnProperty.call(node.committed.values, name) ? node.committed.values[name] : null;
+    const values = this.base(node).values;
+    return Object.prototype.hasOwnProperty.call(values, name) ? values[name] : null;
   }
 
   flowState(node: StateNode, flow: string): string | undefined {
-    return this.find(node, (d) => d.flows.get(flow)) ?? (own(node.committed.flows, flow) as string | undefined);
+    return this.find(node, (d) => d.flows.get(flow)) ?? (own(this.base(node).flows, flow) as string | undefined);
   }
 
   flowMeta(node: StateNode, flow: string, key: string): FlowMeta | undefined {
@@ -230,13 +242,13 @@ export class View {
       const m = this.layers[i]!.deltas.get(node)?.flowMeta.get(flow);
       if (m !== undefined && m.has(key)) return m.get(key) ?? undefined;
     }
-    return own(own(node.committed.flowMeta, flow), key) as FlowMeta | undefined;
+    return own(own(this.base(node).flowMeta, flow), key) as FlowMeta | undefined;
   }
 
   /** Every instance's bookkeeping for a flow. */
   flowMetaAll(node: StateNode, flow: string): Record<string, FlowMeta> {
     const out: Record<string, FlowMeta> = {};
-    const c = (own(node.committed.flowMeta, flow) ?? {}) as Record<string, FlowMeta>;
+    const c = (own(this.base(node).flowMeta, flow) ?? {}) as Record<string, FlowMeta>;
     for (const k of Object.keys(c)) define(out, k, c[k]);
     for (const l of this.layers) {
       const m = l.deltas.get(node)?.flowMeta.get(flow);
@@ -252,8 +264,9 @@ export class View {
   sources(node: StateNode): Readonly<Record<string, SourceStatus>> {
     let changed = false;
     for (const l of this.layers) if ((l.deltas.get(node)?.sources.size ?? 0) > 0) changed = true;
-    if (!changed) return node.committed.sources;
-    const out: Record<string, SourceStatus> = { ...node.committed.sources };
+    const base = this.base(node).sources;
+    if (!changed) return base;
+    const out: Record<string, SourceStatus> = { ...base };
     for (const l of this.layers) for (const [k, v] of l.deltas.get(node)?.sources ?? []) define(out, k, v);
     return Object.freeze(out);
   }
@@ -261,8 +274,9 @@ export class View {
   flows(node: StateNode): Readonly<Record<string, string>> {
     let changed = false;
     for (const l of this.layers) if ((l.deltas.get(node)?.flows.size ?? 0) > 0) changed = true;
-    if (!changed) return node.committed.flows;
-    const out: Record<string, string> = { ...node.committed.flows };
+    const base = this.base(node).flows;
+    if (!changed) return base;
+    const out: Record<string, string> = { ...base };
     for (const l of this.layers) for (const [k, v] of l.deltas.get(node)?.flows ?? []) define(out, k, v);
     return Object.freeze(out);
   }
@@ -307,10 +321,10 @@ export class View {
     const changed = this.changedDeps(node);
     let result: Readonly<Record<string, unknown>>;
     if (changed.size === 0) {
-      result = node.committed.values;
+      result = this.base(node).values;
     } else {
       const out: Record<string, unknown> = {};
-      const base = node.committed.values;
+      const base = this.base(node).values;
       for (const k of Object.keys(base)) define(out, k, base[k]);
       for (const l of this.layers) for (const [k, v] of l.deltas.get(node)?.values ?? []) define(out, k, v);
       for (const name of affectedDerived(node.model, changed)) define(out, name, deepFreeze(this.derive(node, name, this, out)));

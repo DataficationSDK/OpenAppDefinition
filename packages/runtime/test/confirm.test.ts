@@ -10,9 +10,9 @@ import { advance, agentFor, alice, assertNoSensitiveInAudit, def, loadOk, makeHo
 import type { AuditRecord } from '@openappdefinition/grants';
 import type { ConfirmPrompt } from '../src/index.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 
-const payDef = def({
+const payBody = {
   state: {
     paid: { type: 'integer', initial: 0 },
     fees: { type: 'integer', initial: 0 },
@@ -38,7 +38,13 @@ const payDef = def({
     reopen: { description: 'Reopen.', steps: [{ set: 'state.open', to: true }] },
   },
   rules: { tick: { description: 'T.', when: { every: 'PT1S' }, do: [{ set: 'state.ticks', to: '=state.ticks + 1' }] } },
-});
+};
+
+/** Without the actions that run a confirmed action from an unconfirmed one, which a 0.2 definition may not do. */
+const payDef = def({ ...payBody, actions: Object.fromEntries(Object.entries(payBody.actions).filter(([n]) => n !== 'viaRun' && n !== 'revealPin')) });
+
+/** With them: such a definition fails its checks (`action.confirmBypassed`) until these tests move to confirmation as 0.2 defines it. */
+const nestedDef = def(payBody);
 
 /** A confirm callback whose answers the test gives. */
 function pendingConfirm(): { confirm: (p: ConfirmPrompt) => Promise<boolean>; prompts: ConfirmPrompt[]; answer: (yes: boolean) => void } {
@@ -77,11 +83,13 @@ test('a pending confirmation of an invoked action does not delay another invocat
 
 test('the prompt names the action, its input and who is asking', async () => {
   const { host } = makeHost();
-  const app = await loadOk(host, def({ ...payDef, surfaces: { agent: {} } } as never));
+  const withAgents = def({ ...payDef, surfaces: { agent: {} } } as never);
+  const app = await loadOk(host, withAgents, alice, 'pay');
   const agent = agentFor(alice);
-  host.grants.delegate(host.grants.list({ kind: 'access', holder: 'alice' })[0]!.id, agent, { actions: ['pay'], resources: [] }, alice);
+  assert.ok(app.delegate(agent, { actions: ['pay'], resources: [] }).ok);
+  const ag = await loadOk(host, withAgents, agent, 'pay');
   const prompts: ConfirmPrompt[] = [];
-  const r = await app.invoke('pay', { amount: 3 }, { principal: agent, surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
+  const r = await ag.invoke('pay', { amount: 3 }, { surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
   assert.ok(r.ok);
   assert.deepEqual(prompts, [{ action: 'pay', description: 'Pay.', input: { amount: 3 }, principal: agent }]);
   assert.ok(Object.isFrozen(prompts[0]), 'the host cannot change what the runtime holds');
@@ -121,12 +129,14 @@ test('a refusal, a missing callback or no answer in time queues nothing and chan
 
 test('access and input are checked before anyone is asked', async () => {
   const { host } = makeHost();
-  const app = await loadOk(host, payDef);
+  const app = await loadOk(host, payDef, alice, 'pay');
   const prompts: unknown[] = [];
   const confirm = async (p: unknown) => (prompts.push(p), true);
   assert.equal((await app.invoke('pay', { amount: 'x' }, { ...ctx, confirm })).ok, false);
   const bob = { id: 'bob', kind: 'person' as const, roles: [], onBehalfOf: null };
-  const denied = await app.invoke('pay', { amount: 1 }, { principal: bob, surface: null, confirm });
+  host.admit(app.ref, bob, { actions: ['inc'] });
+  const b = await loadOk(host, payDef, bob, 'pay');
+  const denied = await b.invoke('pay', { amount: 1 }, { surface: null, confirm });
   assert.equal(!denied.ok && denied.error.code, 'grant.denied');
   assert.deepEqual(prompts, []);
   void host;
@@ -164,7 +174,7 @@ test('allow is decided when the action runs; nobody is asked about a call that c
 
 test('an action reached through run is asked about where it is reached, each one once', async () => {
   const { host } = makeHost();
-  const app = await loadOk(host, payDef);
+  const app = await loadOk(host, nestedDef);
   const prompts: ConfirmPrompt[] = [];
   const r = await app.invoke('payWithFee', { amount: 7 }, { ...ctx, confirm: async (p) => (prompts.push(p), true) });
   assert.ok(r.ok, JSON.stringify(r));
@@ -179,7 +189,7 @@ test('an action reached through run is asked about where it is reached, each one
 
 test('a confirmation asked inside other work times out as a refusal', async () => {
   const { host, clock } = makeHost({ confirmTimeoutMs: 2000 });
-  const app = await loadOk(host, payDef);
+  const app = await loadOk(host, nestedDef);
   const c = pendingConfirm();
   const running = app.invoke('viaRun', { amount: 9 }, { ...ctx, confirm: c.confirm });
   await ticks();
@@ -201,7 +211,7 @@ test('a confirmation asked inside other work times out as a refusal', async () =
 
 test('a nested confirmation that reads sensitive state leaves no sensitive value in the audit log', async () => {
   const { host } = makeHost();
-  const app = await loadOk(host, payDef);
+  const app = await loadOk(host, nestedDef);
   const prompts: ConfirmPrompt[] = [];
   const r = await app.invoke('revealPin', {}, { ...ctx, confirm: async (p) => (prompts.push(p), true) });
   assert.deepEqual(!r.ok && r.error, { code: 'action.failed', message: 'PIN-90817' }, 'the caller still gets the real message');

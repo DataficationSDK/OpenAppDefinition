@@ -4,7 +4,7 @@ import { FakeProvider, alice, bob, def, loadOk, makeHost, state, ticks } from '.
 import { MemoryStorage } from '../src/index.ts';
 import type { App } from '../src/index.ts';
 
-const ctxA = { principal: alice, surface: null } as const;
+const ctxA = { surface: null } as const;
 
 const scoped = def({
   state: {
@@ -35,16 +35,18 @@ test('scopes: session is memory only; device, user and shared persist; user is p
   assert.deepEqual([state(a2)['s'], state(a2)['d'], state(a2)['u'], state(a2)['sh']], [1, 2, 2, 2]);
   await shareWith(a2, host);
   const b = await loadOk(host, scoped, bob, 'inst');
-  assert.deepEqual([state(b)['d'], state(b)['u'], state(b)['sh']], [2, 1, 2]);
+  // A device value belongs to one person on one device: Bob on the same device does not see Alice's.
+  assert.deepEqual([state(b)['d'], state(b)['u'], state(b)['sh']], [1, 1, 2]);
   const keys = storage.dump().map((x) => JSON.parse(x.key) as string[]);
-  assert.ok(keys.some((k) => k[2] === 'user' && k[3] === 'alice' && k[4] === 'u'));
-  assert.ok(keys.some((k) => k[2] === 'shared' && k[3] === '' && k[4] === 'sh'));
-  assert.ok(!keys.some((k) => k[4] === 's'));
+  assert.ok(keys.some((k) => k[2] === 'user' && k[3] === 'person:alice' && k[4] === '' && k[5] === 'u'));
+  assert.ok(keys.some((k) => k[2] === 'device' && k[3] === 'person:alice' && k[4] === 'device' && k[5] === 'd'));
+  assert.ok(keys.some((k) => k[2] === 'shared' && k[3] === '' && k[5] === 'sh'));
+  assert.ok(!keys.some((k) => k[5] === 's'));
 });
 
 test('stored values that do not match their type are refused, and garbage in storage is ignored', async () => {
   const storage = new MemoryStorage();
-  await storage.save({ app: 'com.example.test', instance: 'g', scope: 'shared', owner: '', entry: 'sh' }, 'not a number', null);
+  await storage.save({ app: 'com.example.test', instance: 'g', scope: 'shared', person: '', device: '', entry: 'sh' }, 'not a number', null);
   const { host } = makeHost({ storage });
   const app = await loadOk(host, scoped, alice, 'g');
   assert.equal(state(app)['sh'], 1);
@@ -59,10 +61,11 @@ test('derived entries recompute in dependency order; a failing derive yields nul
       state: {
         a: { type: 'number', initial: 2 },
         b: { type: 'number', initial: 0 },
+        loose: { type: 'any', initial: 2 },
         ratio: { type: 'number?', derive: 'state.a / state.b' },
         doubled: { type: 'number', derive: 'state.a * 2' },
         quad: { type: 'number', derive: 'state.doubled * 2' },
-        wrongType: { type: 'string', derive: 'state.a' },
+        wrongType: { type: 'string', derive: 'state.loose' },
       },
       actions: { setB: { description: 'S.', input: { v: { type: 'number', description: 'v' } }, steps: [{ set: 'state.b', to: '=input.v' }, { set: 'state.a', to: '=input.v * 3' }] } },
     }),
@@ -120,12 +123,12 @@ test('sensitive values are redacted in audit records and hidden from agents', as
   assert.ok(text.includes('"note":"hi"'));
   const op = host.audit.query({ kind: 'operation' })[0]!;
   assert.equal((op.data as Record<string, unknown>)['input'], '[redacted]');
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
   const agent = { id: 'ag', kind: 'agent' as const, roles: [], onBehalfOf: alice };
-  host.grants.delegate(access.id, agent, {}, alice);
-  assert.equal(app.read('pin', { principal: agent }).ok, false);
-  assert.deepEqual(app.read('note', { principal: agent }), { ok: true, value: 'hi' });
-  assert.deepEqual(app.read('pin', { principal: alice }), { ok: true, value: '1234' });
+  assert.ok(app.delegate(agent, {}).ok);
+  const ag = await loadOk(host, app.definition, agent, app.ref.instance);
+  assert.equal(ag.read('pin').ok, false);
+  assert.deepEqual(ag.read('note'), { ok: true, value: 'hi' });
+  assert.deepEqual(app.read('pin'), { ok: true, value: '1234' });
 });
 
 const sharedDef = (conflict: string, extra: Record<string, unknown> = {}) =>
@@ -152,12 +155,12 @@ test('two sessions of one instance see each other\'s shared writes', async () =>
   assert.deepEqual(state(b)['board'], [{ id: 'x', v: 1 }]);
   assert.equal(state(b)['total'], 1);
   assert.deepEqual(seen, [['state.board', 'state.total']]);
-  await b.invoke('add', { id: 'y', v: 2 }, { principal: bob, surface: null });
+  await b.invoke('add', { id: 'y', v: 2 }, { surface: null });
   await a.settled();
   assert.deepEqual(state(a)['board'], [{ id: 'x', v: 1 }, { id: 'y', v: 2 }]);
 });
 
-test('conflict policies apply to stale shared writes: reject, merge and lastWrite', async () => {
+test('conflict policies apply to stale shared writes from another host sharing the storage: reject, merge and lastWrite', async () => {
   for (const [policy, expectA, expectB] of [
     ['reject', 'state.conflict', [{ id: 'b', v: 2 }]],
     ['merge', null, [{ id: 'b', v: 2 }, { id: 'a', v: 1 }]],
@@ -167,8 +170,10 @@ test('conflict policies apply to stale shared writes: reject, merge and lastWrit
     const { host } = makeHost({ storage });
     const a = await loadOk(host, sharedDef(policy), alice, `c-${policy}`);
     await shareWith(a, host);
-    const b = await loadOk(host, sharedDef(policy), bob, `c-${policy}`);
-    assert.ok((await b.invoke('add', { id: 'b', v: 2 }, { principal: bob, surface: null })).ok);
+    // A second host runs the same instance on the same storage and grant store.
+    const { host: other } = makeHost({ storage, grants: host.grants, audit: host.audit, clock: host.clock as never });
+    const b = await loadOk(other, sharedDef(policy), bob, `c-${policy}`);
+    assert.ok((await b.invoke('add', { id: 'b', v: 2 }, { surface: null })).ok);
     const r = await a.invoke('add', { id: 'a', v: 1 }, ctxA);
     assert.equal(r.ok ? null : r.error.code, expectA, policy);
     storage.deliver();

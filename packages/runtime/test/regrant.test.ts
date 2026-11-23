@@ -23,7 +23,7 @@ function world() {
 type World = ReturnType<typeof world>;
 
 const BANK = 'org.openappdefinition.test:bank';
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 
 /** A copy of the test catalog under another id: a contract `bank` with the same scopes. */
 const otherCatalog = { ...(readJson(join(here, 'fixtures/catalogs/test.oadcatalog.json')) as Record<string, unknown>), id: 'com.example.otherbank' };
@@ -96,12 +96,12 @@ async function askedAgain(first: unknown, second: unknown, opts: LoadOpts = {}, 
   const w = world();
   const one = await loaded(w, first, opts);
   assert.equal(one.asked.length, 1);
-  assert.equal(one.asked[0]!.changed, undefined, 'a first request is not marked as changed');
+  assert.equal(one.asked[0]!.replaces, false, 'a first request replaces no earlier answer');
   const old = valid(w)[0] ?? valid(w, 'code')[0]!;
   assert.match(String(old.basis), /^sha256-/);
   const two = await loaded(w, second, secondOpts);
   assert.equal(two.asked.length, 1, 'the changed request is asked again');
-  assert.equal(two.asked[0]!.changed, true);
+  assert.equal(two.asked[0]!.replaces, true);
   assert.equal(w.grants.validity(old.id).valid, false, 'the earlier grant is withdrawn');
   const item = grantItem(two.report, two.asked[0]!.name);
   assert.equal(item?.detail?.['replaced'], old.id);
@@ -109,7 +109,9 @@ async function askedAgain(first: unknown, second: unknown, opts: LoadOpts = {}, 
   const revoked = w.audit.query({ kind: 'grant.revoke' }).find((rec) => (rec.data as { grant: string }).grant === old.id);
   assert.ok(revoked, 'the withdrawal is recorded');
   assert.equal(revoked.principal?.id, 'alice', 'the loading person withdraws it');
-  assert.ok(revoked.cause !== undefined && w.audit.get(revoked.cause)?.kind === 'lifecycle', 'the load is its cause');
+  // The withdrawal is caused by the changed declaration, an update of the instance, which the load caused.
+  assert.ok(revoked.cause !== undefined && w.audit.get(revoked.cause)?.kind === 'update', 'the changed declaration is its cause');
+  assert.ok(w.audit.why(revoked.id).some((r) => r.kind === 'lifecycle'), 'the load starts the chain');
   return { w, old, one, two };
 }
 
@@ -168,9 +170,16 @@ test('changed scopes, where, rate, duration, reason or required are asked again'
     { rate: { count: 5, per: 'P1D' } },
     { duration: 'P30D' },
     { reason: 'Read your transactions to chart your spending.' },
-    { required: false },
   ];
   for (const grant of variants) await askedAgain(bankApp(), bankApp({ grant }));
+  // A request that becomes optional is withdrawn too; it is asked again when the person's work needs it.
+  const w = world();
+  await loaded(w, bankApp());
+  const old = valid(w)[0]!;
+  const two = await loaded(w, bankApp({ grant: { required: false } }));
+  assert.equal(two.asked.length, 0);
+  assert.equal(w.grants.validity(old.id).valid, false);
+  assert.equal(grantItem(two.report, 'read')?.detail?.['replaced'], old.id);
 });
 
 test('a different provider or pricing is asked again', async () => {
@@ -209,7 +218,7 @@ test('a request removed from the definition has its grant withdrawn', async () =
   assert.equal(two.asked.length, 0);
   assert.equal(w.grants.validity(read.id).valid, true);
   assert.equal(w.grants.validity(move.id).valid, false);
-  const write = w.grants.authorizeOperation({ app: two.app.ref, capability: 'bank', scope: 'transactions.write', contract: BANK, part: [] });
+  const write = w.grants.authorizeOperation({ app: two.app.ref, principal: alice, capability: 'bank', operation: 'transfer', scope: 'transactions.write', contract: BANK, part: [] });
   assert.equal(write.allowed, false, 'nothing lets the app write any more');
   assert.equal(await errorOf(two.app, 'list'), null);
   assert.ok(w.grants.list({ kind: 'access', valid: true }).length > 0, 'access grants are left alone');
@@ -260,9 +269,9 @@ test('a part request is asked again when its including app adjusts it differentl
   const w = world();
   await loaded(w, withPart({}), { extra: [child] });
   const two = await loaded(w, withPart({ grants: { readSavings: { rate: { count: 2, per: 'P1D' } } } }), { extra: [child] });
-  assert.deepEqual(two.asked.map((r) => [r.part.join('.'), r.name, r.changed]), [['kid', 'readSavings', true]]);
+  assert.deepEqual(two.asked.map((r) => [r.part.join('.'), r.name, r.replaces]), [['kid', 'readSavings', true]]);
   const three = await loaded(w, withPart({ grants: { readSavings: { rate: { count: 2, per: 'P1D' } } } }, { accountKind: 'savings' }), { extra: [child] });
-  assert.deepEqual(three.asked.map((r) => [r.part.join('.'), r.name, r.changed]), [['', 'readBank', true], ['kid', 'readSavings', true]]);
+  assert.deepEqual(three.asked.map((r) => [r.part.join('.'), r.name, r.replaces]), [['', 'readBank', true], ['kid', 'readSavings', true]]);
 });
 
 test('a grant the person narrowed is reused while the definition is unchanged', async () => {
@@ -279,23 +288,22 @@ test('a grant the person narrowed is reused while the definition is unchanged', 
   assert.equal(await errorOf(two.app, 'list'), null);
 });
 
-test('a grant restored from a snapshot without a basis is asked again', async () => {
+test('a snapshot holding a grant without a basis is refused, and the request is asked again of the owner', async () => {
   const w = world();
   await loaded(w, bankApp());
   const snap = JSON.parse(JSON.stringify(w.grants.snapshot()));
   for (const g of snap.grants) delete g.basis;
-  const restored = { ...w, grants: new GrantStore({ now: () => w.clock.now(), newId: (() => {
+  const fresh = new GrantStore({ now: () => w.clock.now(), newId: (() => {
     let n = 0;
     return () => `h${++n}`;
-  })(), audit: w.audit }) };
-  restored.grants.restore(snap);
-  const old = valid(restored)[0]!;
-  assert.equal(old.basis, undefined);
+  })(), audit: w.audit });
+  assert.throws(() => fresh.restore(snap));
+  // A store that lost the instance installs it again only for the owner storage names, who is asked again.
+  const restored = { ...w, grants: fresh };
   const two = await loaded(restored, bankApp());
   assert.equal(two.asked.length, 1);
-  assert.equal(two.asked[0]!.changed, true);
-  assert.equal(restored.grants.validity(old.id).valid, false);
-  assert.equal(grantItem(two.report, 'read')?.detail?.['replaced'], old.id);
+  assert.equal(two.asked[0]!.name, 'read');
+  assert.deepEqual(fresh.owner({ id: 'com.example.test', instance: 'home' }), { id: 'alice', kind: 'person' });
 });
 
 test('a declined re-ask leaves no usable grant: the earlier grant stays withdrawn', async () => {
@@ -312,17 +320,18 @@ test('a declined re-ask leaves no usable grant: the earlier grant stays withdraw
   assert.equal(item?.status, 'missing');
   assert.equal(item?.detail?.['replaced'], old.id);
 
-  // Optional: the app runs, and the operation the earlier grant covered is refused.
+  // Optional: the app runs, and the operation the earlier grant covered is refused. An optional
+  // request is not asked at load; it waits for the person's own work to need it.
   const w2 = world();
-  await loaded(w2, bankApp({ grant: { required: false } }));
-  const old2 = valid(w2)[0]!;
+  await loaded(w2, bankApp({ grant: { required: false } }), { decisions: {} });
+  const old2 = valid(w2)[0];
+  assert.equal(old2, undefined, 'an optional request is not asked at load');
   const two = await loaded(w2, bankApp({ grant: { required: false }, use: { config: { accountKind: 'savings' } } }), { decisions: { read: false } });
-  assert.equal(two.asked[0]!.changed, true);
-  assert.equal(w2.grants.validity(old2.id).valid, false);
+  assert.equal(two.asked.length, 0);
   assert.equal(await errorOf(two.app, 'list'), 'grant.denied');
 });
 
-test('a load fails rather than run under an earlier grant it cannot withdraw', async () => {
+test('someone other than the owner presenting a changed definition is refused, and the earlier grant stays', async () => {
   const w = world();
   await loaded(w, bankApp());
   const old = valid(w)[0]!;
@@ -330,6 +339,6 @@ test('a load fails rather than run under an earlier grant it cannot withdraw', a
   const { host } = makeHost({ registry: testRegistry(), clock: w.clock, storage: w.storage, audit: w.audit, grants: w.grants, providers: [bankProvider()] });
   const r = await host.load(bankApp({ use: { config: { accountKind: 'savings' } } }), { principal: bob, instance: 'home' });
   assert.equal(r.ok, false);
-  assert.match(r.ok ? '' : r.error.message, /could not be withdrawn/);
-  assert.equal(w.grants.validity(old.id).valid, true, 'only a principal entitled to revoke it can withdraw it');
+  assert.equal(r.ok ? '' : r.error.code, 'instance.forbidden');
+  assert.equal(w.grants.validity(old.id).valid, true, 'only the owner updates, so only the owner withdraws it');
 });

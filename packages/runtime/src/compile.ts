@@ -25,7 +25,7 @@ import { entries, hasOwn, isObject, own } from './util.ts';
 /** Dependency keys: `state.<name>` for an entry, or a whole root such as `sources`, `flows`, `parts`, `env`, `user`, `capabilities`. */
 export type Dep = string;
 
-export const GROUP_ROOTS = ['sources', 'flows', 'parts', 'capabilities', 'env', 'user'] as const;
+export const GROUP_ROOTS = ['sources', 'flows', 'parts', 'capabilities', 'grants', 'env', 'user'] as const;
 
 /** Most strings each cache of a `Compiler` keeps; the oldest is forgotten first. */
 export const COMPILE_CACHE_STRINGS = 10_000;
@@ -151,6 +151,10 @@ export interface SourceModel {
   onOpen: boolean;
   onChange: boolean;
   events: string[];
+  /** `source.when`, when given. */
+  when?: string;
+  /** `source.pages`, when given. */
+  pages?: number;
 }
 
 export interface RuleModel {
@@ -162,6 +166,8 @@ export interface RuleModel {
   changes?: string[];
   event?: string;
   every?: string;
+  /** An `every` trigger with `foreground: true`: it runs only while a surface is active, whatever grant is held. */
+  foreground: boolean;
   lifecycle?: 'install' | 'open' | 'close';
 }
 
@@ -260,7 +266,8 @@ function stateEntry(name: string, raw: StateEntry, linked: Linked, compiler: Com
     kind,
     type: (own(r, 'type') ?? 'any') as TypeRef,
     sensitive: own(r, 'sensitive') === true,
-    scope: kind === 'stored' ? scope : 'session',
+    // A sourced value belongs to a person (core section 7.1); a derived value has no place of its own.
+    scope: kind === 'stored' ? scope : kind === 'sourced' ? 'user' : 'session',
     conflict,
     deps: new Set(),
   };
@@ -289,6 +296,10 @@ function stateEntry(name: string, raw: StateEntry, linked: Linked, compiler: Com
     if (op !== undefined) s.operation = op;
     if (hasOwn(src, 'with')) s.with = own(src, 'with');
     if (typeof every === 'string') s.every = every;
+    const when = own(src, 'when');
+    if (typeof when === 'string') s.when = when;
+    const pages = own(src, 'pages');
+    if (typeof pages === 'number') s.pages = pages;
     e.source = s;
   }
   return e;
@@ -319,7 +330,7 @@ function derivedOrder(entriesMap: Map<string, EntryModel>): string[] {
 function ruleModel(name: string, rule: Rule): RuleModel {
   const when = rule.when as unknown as Record<string, unknown>;
   const kind = triggerKind(when) ?? 'event';
-  const m: RuleModel = { name, rule, kind, initial: own(when, 'initial') === true };
+  const m: RuleModel = { name, rule, kind, initial: own(when, 'initial') === true, foreground: own(when, 'foreground') === true };
   if (kind === 'becomes') m.becomes = String(when['becomes']);
   if (kind === 'changes') {
     try {

@@ -136,7 +136,7 @@ export async function runExample(name: string): Promise<ExampleOutcome> {
     if (a.internal === true) continue;
     const fields = Object.values(a.input ?? {});
     if (fields.some((f) => f.required !== false && !Object.hasOwn(f, 'default'))) continue;
-    const res = await app.invoke(action, {}, { principal: alice, surface: null, confirm: async () => true });
+    const res = await app.invoke(action, {}, { surface: null, confirm: async () => true });
     if (!res.ok && res.error.code !== 'action.forbidden') problems.push(`action ${action}: ${res.error.code} ${res.error.message}`);
   }
   await app.settled();
@@ -172,7 +172,7 @@ export async function runExample(name: string): Promise<ExampleOutcome> {
     walk((v as { body: unknown }).body, `/surfaces/visual/views/${view}/body`, false);
     for (const h of handlers) {
       if (h.scoped) continue;
-      const r = await app.dispatch(h.pointer, { principal: alice, surface: 'visual', view: {}, event: h.payload, confirm: async () => true, navigate: () => {} });
+      const r = await app.dispatch(h.pointer, { surface: 'visual', view: {}, event: h.payload, confirm: async () => true, navigate: () => {} });
       handlerResults.push(`${r.ok ? 'ok' : r.error.code}`);
       if (!r.ok) problems.push(`handler ${h.pointer}: ${r.error.code} ${r.error.message}`);
     }
@@ -229,7 +229,7 @@ test('the scripted providers answer each alias from its own samples, even when t
   assert.equal(providers.length, 2);
   const { host } = makeHost({ registry: reg, providers, bindings });
   const app = await loadOk(host, d);
-  const r = await app.invoke('both', {}, { principal: alice, surface: null });
+  const r = await app.invoke('both', {}, { surface: null });
   assert.ok(r.ok, JSON.stringify(r));
   assert.deepEqual(state(app)['got'], ['from left', 'from right']);
 });

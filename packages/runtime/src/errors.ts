@@ -7,23 +7,29 @@ import { ExprEvalError, ExprSyntaxError } from '@openappdefinition/expr';
 import { messageOf } from './util.ts';
 
 export const ERROR_CODES = [
-  'action.forbidden',
   'action.invalidInput',
+  'action.forbidden',
+  'action.refused',
+  'action.declined',
   'action.failed',
+  'instance.forbidden',
   'grant.denied',
   'grant.expired',
   'grant.rateLimited',
   'capability.unavailable',
   'capability.failed',
+  'capability.onceMismatch',
   'code.unsupported',
   'code.limit',
   'code.failed',
   'flow.forbidden',
   'flow.noTransition',
+  'flow.fieldWrite',
   'rule.cascade',
   'state.conflict',
   'state.readonly',
   'state.invalidValue',
+  'state.noElement',
   'egress.denied',
   'expression.syntax',
   'expression.error',
@@ -54,6 +60,27 @@ export class RuntimeError extends Error {
 
 export function fail(code: ErrorCode, message: string): never {
   throw new RuntimeError(code, message);
+}
+
+/**
+ * A construct of the definition this runtime does not carry out yet. It
+ * fails the step, read or invocation that meets it with `action.failed`
+ * and a message naming the construct, so a definition that uses it is never
+ * run wrongly or with the construct silently skipped.
+ */
+export class NotImplementedError extends RuntimeError {
+  readonly construct: string;
+
+  constructor(construct: string) {
+    super('action.failed', `${construct} is not supported by this host yet`);
+    this.name = 'NotImplementedError';
+    this.construct = construct;
+  }
+}
+
+/** Fails where the runtime meets a construct it does not carry out yet (see `NotImplementedError`). */
+export function notImplemented(construct: string): never {
+  throw new NotImplementedError(construct);
 }
 
 /** Maps anything thrown to an app error. Unknown failures become `action.failed`. */

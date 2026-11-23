@@ -79,8 +79,9 @@ test('a timed source refresh that fell due several times while the clock jumped 
   assert.equal(b.count('listTransactions'), 2, 'one read for the whole jump, not one per missed hour');
   const timed = host.audit.query({ app: app.ref, kind: 'operation' }).at(-1)!;
   const cause = host.audit.query({ app: app.ref }).find((r) => r.id === timed.cause);
-  assert.equal(cause?.kind, 'lifecycle');
-  assert.deepEqual(cause?.data, { event: 'timer', source: 'txs', part: [], every: 'PT1H' });
+  // A timed source refresh firing is a `timer` record (core section 15).
+  assert.equal(cause?.kind, 'timer');
+  assert.deepEqual(cause?.data, { source: 'txs', part: [], every: 'PT1H' });
   await advance(clock, app, HOUR);
   assert.equal(b.count('listTransactions'), 3, 'and an hour later, the next');
 });
@@ -145,14 +146,14 @@ const timedDef = () =>
 test('an open agent surface alone runs no timed work, while the agent can still call the app', async () => {
   const b = bank();
   const { host, clock } = makeHost({ providers: [b] });
-  const app = await loadOk(host, timedDef());
+  const app = await loadOk(host, timedDef(), alice, 'timed');
   const agent = agentFor(alice);
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  host.grants.delegate(access.id, agent, { actions: ['bump'], resources: [] }, alice);
-  await app.open('agent');
+  assert.ok(app.delegate(agent, { actions: ['bump'], resources: [] }).ok);
+  const ag = await loadOk(host, timedDef(), agent, 'timed');
+  await ag.open('agent');
   await app.settled();
   const reads = b.count('listTransactions');
-  const r = await app.invoke('bump', {}, { principal: agent, surface: 'agent' });
+  const r = await ag.invoke('bump', {}, { surface: 'agent' });
   assert.ok(r.ok, JSON.stringify(r));
   await advance(clock, app, 10 * MINUTE);
   assert.equal(state(app)['n'], 100, 'no every rule ran');
@@ -169,7 +170,7 @@ test('an open agent surface alone runs no timed work, while the agent can still 
   const n = state(app)['n'];
   await advance(clock, app, 10 * MINUTE);
   assert.equal(state(app)['n'], n, 'closing the page stops it, though the agent is still connected');
-  assert.ok((await app.invoke('bump', {}, { principal: agent, surface: 'agent' })).ok);
+  assert.ok((await ag.invoke('bump', {}, { surface: 'agent' })).ok);
 });
 
 test('a host can take its apps offline: env.online changes for every loaded app, and sets work off only where a person is present', async () => {
@@ -232,18 +233,20 @@ async function envSetup(background: boolean) {
   const b = bank();
   const ticker = new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
   const t = makeHost({ providers: [b, ticker] }, '2026-03-02T23:55:00Z');
-  const app = await loadOk(t.host, envDef(background));
+  const app = await loadOk(t.host, envDef(background), alice, 'env');
   const agent = agentFor(alice);
-  const access = t.host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  t.host.grants.delegate(access.id, agent, { actions: [], resources: ['stamp'] }, alice);
-  return { ...t, app, agent, b };
+  assert.ok(app.delegate(agent, { actions: [], resources: ['stamp'] }).ok);
+  const ag = await loadOk(t.host, envDef(background), agent, 'env');
+  return { ...t, app, agent, ag, b };
 }
 
 const since = (b: FakeProvider): unknown[] => b.calls.map((c) => c.input['since']);
 
 test('with only an agent connected, a change of env fires no rule and reads no source, and opening a page later fires no late edge', async () => {
-  const { host, clock, app, agent, b } = await envSetup(false);
+  const { host, clock, app, ag, b } = await envSetup(false);
+  // Alice's session opens without a page; her agent connects.
   await app.open('agent');
+  await ag.open('agent');
   await app.settled();
   assert.deepEqual(since(b), ['2026-03-02'], 'the open read');
   const records = host.audit.query({ app: app.ref }).length;
@@ -251,7 +254,7 @@ test('with only an agent connected, a change of env fires no rule and reads no s
   assert.equal(state(app)['late'], 0, 'the deadline passed with nobody there: no rule');
   assert.deepEqual(since(b), ['2026-03-02'], 'midnight passed: no read');
   assert.equal(host.audit.query({ app: app.ref }).length, records, 'and nothing recorded');
-  const read = app.read('stamp', { principal: agent });
+  const read = ag.read('stamp');
   assert.deepEqual(read, { ok: true, value: '2026-03-03T00:05:00Z' }, 'what the agent reads is current');
 
   await app.open('visual');

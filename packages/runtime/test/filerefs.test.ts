@@ -24,7 +24,7 @@ const fileDef = def({
 const issued = { id: 'f1', name: 'a.png', mediaType: 'image/png', uri: 'host-file:f1' };
 const forged = { id: 'f9', name: 'b.png', mediaType: 'image/png', uri: 'host-file:f9' };
 
-async function setup(fileRefs?: FileRefPolicy): Promise<{ app: App; agent: Principal; seen: unknown[] }> {
+async function setup(fileRefs?: FileRefPolicy): Promise<{ app: App; ag: App; agent: Principal; seen: unknown[] }> {
   const seen: unknown[] = [];
   const policy: FileRefPolicy | undefined =
     fileRefs === undefined
@@ -36,18 +36,18 @@ async function setup(fileRefs?: FileRefPolicy): Promise<{ app: App; agent: Princ
           },
         };
   const { host } = makeHost(policy === undefined ? {} : { fileRefs: policy });
-  const app = await loadOk(host, fileDef);
+  const app = await loadOk(host, fileDef, alice, 'files');
   const agent = agentFor(alice);
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  host.grants.delegate(access.id, agent, { actions: ['attach', 'file'], resources: [] }, alice);
-  return { app, agent, seen };
+  assert.ok(app.delegate(agent, { actions: ['attach', 'file'], resources: [] }).ok);
+  const ag = await loadOk(host, fileDef, agent, 'files');
+  return { app, ag, agent, seen };
 }
 
 const onlyIssued: FileRefPolicy = { accepts: (ref) => ref.uri === issued.uri && ref.id === issued.id };
 
 test('an agent may pass only file references the host accepts, at any depth of the declared input', async () => {
-  const { app, agent, seen } = await setup(onlyIssued);
-  const as = { principal: agent, surface: 'agent' } as const;
+  const { ag: app, agent, seen } = await setup(onlyIssued);
+  const as = { surface: 'agent' } as const;
   assert.ok((await app.invoke('attach', { file: issued }, as)).ok);
   assert.deepEqual(seen, [{ ref: { uri: issued.uri, id: issued.id }, principal: agent.id }]);
 
@@ -64,8 +64,8 @@ test('an agent may pass only file references the host accepts, at any depth of t
 });
 
 test('without the hook an agent may pass no file reference; a person is not checked here', async () => {
-  const { app, agent } = await setup();
-  const refused = await app.invoke('attach', { file: issued }, { principal: agent, surface: 'agent' });
+  const { app, ag } = await setup();
+  const refused = await ag.invoke('attach', { file: issued }, { surface: 'agent' });
   assert.equal(!refused.ok && refused.error.code, 'action.invalidInput');
-  assert.ok((await app.invoke('attach', { file: forged }, { principal: alice, surface: null })).ok);
+  assert.ok((await app.invoke('attach', { file: forged }, { surface: null })).ok);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { FakeProvider, agentFor, alice, bob, def, loadOk, makeHost, state } from './helpers.ts';
 import type { App } from '../src/index.ts';
 
-const ctx = { principal: alice, surface: null } as const;
+const ctx = { surface: null } as const;
 
 function err(r: Awaited<ReturnType<App['invoke']>>): string | undefined {
   return r.ok ? undefined : r.error.code;
@@ -64,7 +64,7 @@ test('every write step kind, with nested paths and type checks', async () => {
             { set: 'state.count', to: '=size(state.items)' },
           ],
         },
-        badType: { description: 'Bad.', steps: [{ set: 'state.count', to: 1.5 }] },
+        badType: { description: 'Bad.', input: { v: { type: 'any', description: 'v' } }, steps: [{ set: 'state.count', to: '=input.v' }] },
         badPath: { description: 'Bad.', steps: [{ set: 'state.count', to: 1 }, { set: 'state.form.name.first', to: 'x' }] },
       },
     }),
@@ -74,7 +74,7 @@ test('every write step kind, with nested paths and type checks', async () => {
   assert.deepEqual(s['items'], [{ id: 'a', n: 1 }, { id: 'c', n: 3, done: true }]);
   assert.deepEqual(s['form'], { address: { city: 'Paris' }, name: 'Ada' });
   assert.equal(s['count'], 2);
-  assert.equal(err(await app.invoke('badType', {}, ctx)), 'state.invalidValue');
+  assert.equal(err(await app.invoke('badType', { v: 1.5 }, ctx)), 'state.invalidValue');
   assert.equal(err(await app.invoke('badPath', {}, ctx)), 'state.invalidValue');
   assert.equal(state(app)['count'], 2, 'a failed action commits nothing');
 });
@@ -88,7 +88,7 @@ test('allow guards, failing guards count as false, return and output', async () 
       actions: {
         guarded: { description: 'G.', input: { x: { type: 'number', description: 'x' } }, allow: 'input.x > state.n', output: 'number', steps: [{ return: '=input.x * 2' }] },
         broken: { description: 'B.', allow: 'state.n / 0 > 1', steps: [] },
-        wrongOutput: { description: 'W.', output: 'string', steps: [{ return: 5 }] },
+        wrongOutput: { description: 'W.', input: { v: { type: 'any', description: 'v' } }, output: 'string', steps: [{ return: '=input.v' }] },
       },
     }),
   );
@@ -97,7 +97,7 @@ test('allow guards, failing guards count as false, return and output', async () 
   assert.equal(err(await app.invoke('guarded', { x: 0 }, ctx)), 'action.forbidden');
   assert.equal(err(await app.invoke('broken', {}, ctx)), 'action.forbidden');
   assert.ok(app.diagnostics().some((d) => d.code === 'expression.error'));
-  assert.equal(err(await app.invoke('wrongOutput', {}, ctx)), 'action.failed');
+  assert.equal(err(await app.invoke('wrongOutput', { v: 5 }, ctx)), 'action.failed');
   assert.equal(err(await app.invoke('nope', {}, ctx)), 'action.forbidden');
 });
 
@@ -243,45 +243,50 @@ test('confirm: agents need an approving callback; a refusal stops the action', a
     actions: { pay: { description: 'Pay.', confirm: true, steps: [{ set: 'state.paid', to: true }] } },
     surfaces: { agent: {} },
   });
-  const app = await loadOk(host, d);
+  const app = await loadOk(host, d, alice, 'pay');
   const agent = agentFor(alice);
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  host.grants.delegate(access.id, agent, { actions: ['pay'], resources: [] }, alice);
-  assert.equal(err(await app.invoke('pay', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
-  assert.equal(err(await app.invoke('pay', {}, { principal: agent, surface: 'agent', confirm: async () => false })), 'action.forbidden');
+  assert.ok(app.delegate(agent, { actions: ['pay'], resources: [] }).ok);
+  const ag = await loadOk(host, d, agent, 'pay');
+  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent' })), 'action.forbidden');
+  assert.equal(err(await ag.invoke('pay', {}, { surface: 'agent', confirm: async () => false })), 'action.forbidden');
   assert.equal(state(app)['paid'], false);
   const prompts: unknown[] = [];
-  const ok = await app.invoke('pay', {}, { principal: agent, surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
+  const ok = await ag.invoke('pay', {}, { surface: 'agent', confirm: async (p) => (prompts.push(p), true) });
   assert.ok(ok.ok);
   assert.deepEqual(prompts, [{ action: 'pay', description: 'Pay.', input: {}, principal: agent }]);
 });
 
 test('access: a principal needs an access grant; an agent only what was delegated to it', async () => {
   const { host } = makeHost();
-  const app = await loadOk(
-    host,
-    def({
-      state: { n: { type: 'number', initial: 0 } },
-      actions: {
-        inc: { description: 'I.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
-        reset: { description: 'R.', steps: [{ set: 'state.n', to: 0 }] },
-      },
-      surfaces: { agent: { tools: { exclude: ['reset'] } } },
-    }),
-  );
-  assert.equal(err(await app.invoke('inc', {}, { principal: bob, surface: null })), 'grant.denied');
+  const d = def({
+    state: { n: { type: 'number', scope: 'shared', initial: 0 } },
+    actions: {
+      inc: { description: 'I.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
+      reset: { description: 'R.', steps: [{ set: 'state.n', to: 0 }] },
+    },
+    surfaces: { agent: { tools: { exclude: ['reset'] } } },
+  });
+  const app = await loadOk(host, d, alice, 'acc');
+  // A member's access covers only what host policy gave them.
+  host.admit(app.ref, bob, { actions: ['reset'] });
+  const b = await loadOk(host, d, bob, 'acc');
+  assert.equal(err(await b.invoke('inc', {}, { surface: null })), 'grant.denied');
   const agent = agentFor(alice);
-  // An agent's refusals do not say whether a name exists, so missing access reads like any other.
-  assert.equal(err(await app.invoke('inc', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  const delegated = host.grants.delegate(access.id, agent, { actions: ['inc'], resources: ['n'] }, alice);
-  assert.ok((await app.invoke('inc', {}, { principal: agent, surface: 'agent' })).ok);
-  assert.equal(err(await app.invoke('reset', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
-  assert.equal(err(await app.invoke('reset', {}, { principal: agent, surface: null })), 'action.forbidden', 'an agent is held to the agent surface whatever surface it names');
-  assert.deepEqual(app.read('n', { principal: agent }), { ok: true, value: 1 });
-  host.grants.revoke(delegated.id, alice);
-  assert.equal(err(await app.invoke('inc', {}, { principal: agent, surface: 'agent' })), 'action.forbidden');
-  assert.equal(app.read('n', { principal: agent }).ok, false);
+  // An agent with no access cannot open a session at all.
+  const none = await host.load(d, { principal: agent, instance: 'acc' });
+  assert.equal(!none.ok && none.error.code, 'instance.forbidden');
+  const delegated = app.delegate(agent, { actions: ['inc'], resources: ['n'] });
+  assert.ok(delegated.ok);
+  const ag = await loadOk(host, d, agent, 'acc');
+  assert.ok((await ag.invoke('inc', {}, { surface: 'agent' })).ok);
+  assert.equal(err(await ag.invoke('reset', {}, { surface: 'agent' })), 'action.forbidden');
+  assert.equal(err(await ag.invoke('reset', {}, { surface: null })), 'action.forbidden', 'an agent is held to the agent surface whatever surface it names');
+  assert.deepEqual(ag.read('n'), { ok: true, value: 1 });
+  assert.ok(app.undelegate(agent).ok);
+  // Access taken away ends the agent's session at once: it can do and read nothing more.
+  assert.equal(err(await ag.invoke('inc', {}, { surface: 'agent' })), 'grant.denied');
+  assert.equal(ag.read('n').ok, false);
+  assert.deepEqual(ag.snapshot().state, {});
 });
 
 test('actions run one at a time in arrival order, and rules run after commit and before the next action', async () => {

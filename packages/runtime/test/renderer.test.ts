@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { FakeProvider, advance, agentFor, alice, bob, def, here, loadOk, makeHost, readJson, state } from './helpers.ts';
 import type { App, Principal } from '../src/index.ts';
 
-const visual = { principal: alice, surface: 'visual' } as const;
+const visual = { surface: 'visual' } as const;
 const HOME = '/surfaces/visual/views/home/body';
 const GO = `${HOME}/children/0/on/press`;
 const DRAFT = `${HOME}/children/1/bind/value`;
@@ -35,11 +35,11 @@ const app0 = def({
       start: 'home',
       views: {
         home: {
-          input: { id: { type: 'string', description: 'i', required: false } },
+          input: { id: { type: 'string', description: 'i', required: false }, amount: { type: 'any', description: 'a', required: false } },
           body: {
             control: 'core:stack',
             children: [
-              { control: 'core:button', props: { label: 'Go' }, on: { press: [{ run: 'hit' }, { run: 'setGoal', with: { amount: '=event.value' } }, { navigate: 'other', with: { id: '=view.id' } }] } },
+              { control: 'core:button', props: { label: 'Go' }, on: { press: [{ run: 'hit' }, { run: 'setGoal', with: { amount: '=view.amount' } }, { navigate: 'other', with: { id: '=view.id' } }] } },
               { control: 'core:numberInput', props: { label: 'Draft' }, bind: { value: 'state.draft' } },
               { control: 'core:button', each: { in: 'state.items', as: 'it' }, props: { label: '=it' }, on: { press: { set: 'state.picked', to: '=[it, index]' } } },
               { control: 'core:list', props: { items: '=state.items' }, slots: { item: { control: 'core:button', props: { label: '=item' }, on: { press: { set: 'state.picked', to: '=[item, index, "slot"]' } } } } },
@@ -55,7 +55,7 @@ const app0 = def({
 async function load(): Promise<{ app: App; host: ReturnType<typeof makeHost>['host'] }> {
   const bank = new FakeProvider('com.example.bank', 'org.openappdefinition.test:bank', { listTransactions: () => [] });
   const { host } = makeHost({ providers: [bank] });
-  return { app: await loadOk(host, app0), host };
+  return { app: await loadOk(host, app0, alice, 'home'), host };
 }
 
 const code = (r: { ok: boolean; error?: { code: string } }) => (r.ok ? 'ok' : r.error!.code);
@@ -69,22 +69,24 @@ test('evaluate and test read the current snapshot with view, locals and event, a
   assert.equal(app.test('state.goal > 5'), true);
   assert.equal(app.test('state.goal'), false);
   assert.equal(app.test('nope('), false);
-  assert.equal(app.test('user.id == "bob"', { principal: bob }), true);
+  // A read is always made for the session's principal.
+  assert.equal(app.test('user.id == "alice"'), true);
 });
 
 test('dispatch runs a handler of the definition by pointer: internal actions, navigation after commit, no output', async () => {
   const { app, host } = await load();
   const nav: unknown[] = [] as unknown[];
-  const r = await app.dispatch(GO, { ...visual, event: { value: 7 }, view: { id: 'h' }, navigate: (t, i) => void nav.push([t, i]) });
+  const r = await app.dispatch(GO, { ...visual, view: { id: 'h', amount: 7 }, navigate: (t, i) => void nav.push([t, i]) });
   assert.deepEqual(r, { ok: true, record: r.record });
   assert.deepEqual(nav, [['other', { id: 'h' }]]);
   assert.equal(state(app)['hits'], 1);
   assert.equal(state(app)['goal'], 7);
-  const bad = await app.dispatch(GO, { ...visual, event: { value: 'x' }, navigate: (t) => void nav.push([t]) });
+  const bad = await app.dispatch(GO, { ...visual, view: { amount: 'x' }, navigate: (t) => void nav.push([t]) });
   assert.equal(code(bad), 'action.invalidInput');
   assert.equal(nav.length, 1, 'no navigation when the handler fails');
   assert.equal(state(app)['hits'], 1, 'and nothing it wrote remains');
-  const records = host.audit.query({ kind: 'action' }).filter((x) => (x.data as Record<string, unknown>)['handler'] === GO);
+  // A visual handler's invocation is a `handler` record (core section 15).
+  const records = host.audit.query({ kind: 'handler' }).filter((x) => (x.data as Record<string, unknown>)['handler'] === GO);
   assert.ok(records.length >= 4);
   assert.ok(records.every((x) => !('output' in (x.data as object))));
 });
@@ -128,26 +130,33 @@ test('dispatch refuses steps, and pointers that do not name a handler of this de
 test('only a person on the visual surface may dispatch or write, whatever access an agent holds', async () => {
   const { app, host } = await load();
   const agent = agentFor(alice);
-  const access = host.grants.list({ kind: 'access', holder: 'alice' })[0]!;
-  host.grants.delegate(access.id, agent, { actions: ['setGoal'], resources: ['goal'] }, alice);
+  assert.ok(app.delegate(agent, { actions: ['setGoal'], resources: ['goal'] }).ok);
   const full = agentFor(alice, 'agent-full');
-  host.grants.delegate(access.id, full, {}, alice);
-  const appPrincipal: Principal = { id: app.ref.instance, kind: 'app', roles: [], onBehalfOf: alice };
-  for (const p of [agent, full, appPrincipal]) {
+  assert.ok(app.delegate(full, {}).ok);
+  const ag = await loadOk(host, app0, agent, 'home');
+  const agFull = await loadOk(host, app0, full, 'home');
+  for (const s of [ag, agFull]) {
     for (const surface of ['agent', 'visual'] as const) {
-      assert.equal(code(await app.write(DRAFT, 4242, { principal: p, surface })), 'action.forbidden');
-      assert.equal(code(await app.dispatch(GO, { principal: p, surface, event: { value: 1 } })), 'action.forbidden');
+      assert.equal(code(await s.write(DRAFT, 4242, { surface })), 'action.forbidden');
+      assert.equal(code(await s.dispatch(GO, { surface, view: { amount: 1 } })), 'action.forbidden');
     }
   }
-  assert.equal(code(await app.dispatch(GO, { principal: alice, surface: 'agent', event: { value: 1 } })), 'action.forbidden');
-  assert.equal(code(await app.dispatch(GO, { principal: alice, surface: null, event: { value: 1 } })), 'action.forbidden');
-  assert.equal(code(await app.dispatch(GO, { principal: bob, surface: 'visual', event: { value: 1 } })), 'grant.denied', 'a person with no access');
-  assert.equal(code(await app.write(DRAFT, 1, { principal: bob, surface: 'visual' })), 'grant.denied');
+  // The app principal never has a session of its own.
+  const appPrincipal: Principal = { id: app.ref.id, kind: 'app', roles: [], onBehalfOf: alice };
+  assert.equal((await host.load(app0, { principal: appPrincipal, instance: 'home' })).ok, false);
+  assert.equal(code(await app.dispatch(GO, { surface: 'agent', view: { amount: 1 } })), 'action.forbidden');
+  assert.equal(code(await app.dispatch(GO, { surface: null, view: { amount: 1 } })), 'action.forbidden');
+  // A member whose access no longer holds.
+  host.admit(app.ref, bob);
+  const b = await loadOk(host, app0, bob, 'home');
+  host.dismiss(app.ref, bob);
+  assert.equal(code(await b.dispatch(GO, { surface: 'visual', view: { amount: 1 } })), 'grant.denied', 'a person with no access');
+  assert.equal(code(await b.write(DRAFT, 1, { surface: 'visual' })), 'grant.denied');
   assert.equal(state(app)['goal'], 10);
   assert.equal(state(app)['draft'], null);
   // Agents still act through invoke and read, within what was delegated.
-  assert.equal(code(await app.invoke('setGoal', { amount: 4242 }, { principal: agent, surface: 'agent' })), 'ok');
-  assert.equal(app.read('secret', { principal: full }).ok, false);
+  assert.equal(code(await ag.invoke('setGoal', { amount: 4242 }, { surface: 'agent' })), 'ok');
+  assert.equal(agFull.read('secret').ok, false);
 });
 
 test('write: a binding writes the path the definition names, checked like a set step, and records the pointer', async () => {
