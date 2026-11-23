@@ -1294,7 +1294,7 @@
           "$ref": "common.schema.json#/$defs/isoDuration"
         },
         "foreground": {
-          "description": "When true, states that the rule is meant to run only while a person has a surface of the app open, so no background grant is expected.",
+          "description": "When true, the rule runs only while a person has a surface of the app open, also when the app holds a background grant, and no background grant is expected for it.",
           "type": "boolean"
         }
       },
