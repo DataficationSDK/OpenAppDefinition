@@ -187,13 +187,15 @@ export interface ShownView {
 /**
  * A confirmation the runtime asked of this person, waiting for an answer.
  * `event`: asked during an event of this session, shown at the control that
- * raised it. `agent`: asked for work an agent of the person does elsewhere,
- * shown as a dialog of the host.
+ * raised it. `agent`: asked for work an agent of the person does elsewhere.
+ * `person`: asked about the person's own invocation in another session of
+ * theirs that had no way to ask there. Both of these are shown as a dialog
+ * of the host.
  */
 export interface Question {
   /** What an answer names. */
   id: string;
-  kind: 'event' | 'agent';
+  kind: 'event' | 'agent' | 'person';
   /** The node whose event asked (`event`), or `null`. */
   key: string | null;
   action: string;
@@ -210,7 +212,7 @@ export interface Question {
   input: Json;
   /** Each text value of `input` that was shortened: its JSON Pointer within `input` and its full length. Empty when nothing was cut. */
   cut: { pointer: string; length: number }[];
-  /** The agent asking (`agent` only). */
+  /** The agent asking (`agent` only; `null` for the others). */
   agent: { id: string; name: string | null } | null;
 }
 

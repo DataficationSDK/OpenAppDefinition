@@ -227,7 +227,7 @@ function walk(node: ViewNode, depth: number, out: string[]): void {
 /** Where a question waits: the node that asked, by role and label, or the host itself. */
 function questionLine(question: Question, byKey: ReadonlyMap<string, ViewNode>): string {
   const at = question.key === null ? undefined : byKey.get(question.key);
-  const where = question.kind === 'agent' ? `asked by agent ${q(question.agent?.name ?? question.agent?.id ?? '')}` : `at ${at === undefined ? 'a node no longer shown' : `${at.accessibility.role} (${shortName(at.control)})${at.accessibility.label === null ? '' : ` ${q(at.accessibility.label)}`}`}`;
+  const where = question.kind === 'agent' ? `asked by agent ${q(question.agent?.name ?? question.agent?.id ?? '')}` : question.kind === 'person' ? 'asked by you from another session' : `at ${at === undefined ? 'a node no longer shown' : `${at.accessibility.role} (${shortName(at.control)})${at.accessibility.label === null ? '' : ` ${q(at.accessibility.label)}`}`}`;
   const message = question.message === null ? '' : ` ${q(question.message.text)} (${question.message.by === 'app' ? "app's words" : "host's words"})`;
   const cut = Array.isArray(question.cut) && question.cut.length > 0 ? ` [cut: ${question.cut.map((c) => `${c.pointer === '' ? 'the whole input' : c.pointer} of ${c.length} characters`).join(', ')}]` : '';
   // The input is printed whole: it is already bounded, and every field of it is part of what is confirmed.

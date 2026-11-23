@@ -251,3 +251,20 @@ test('answers, shown views and modes have their own allowance: requests queued b
   const results = await Promise.all(queued);
   assert.ok(results.every((r) => code(r) === 'action.forbidden'), 'requests sent while the question waited were refused or queued past the bound');
 });
+
+test('a client takes questions of every kind a surface carries and drops a surface with a question of any other kind', async () => {
+  let deliver: (t: string) => void = () => {};
+  const client = connectSession({ send: () => {}, listen: (h) => ((deliver = h), () => {}) });
+  const question = (kind: unknown) => ({ id: 'q1', kind, key: null, action: 'sell', part: [], description: 'Sell one item.', message: null, input: {}, cut: [], agent: null });
+  const tree = (revision: number, questions: unknown[]) => JSON.stringify({ v: 2, type: 'tree', tree: { ...emptySurface(), revision, questions } });
+  deliver(tree(1, [question('person')]));
+  assert.equal(client.current().revision, 1);
+  assert.equal(client.current().questions[0]?.kind, 'person');
+  assert.match(renderText(client.current()), /^question q1: confirm sell asked by you from another session input \{\}$/m);
+  for (const [i, bad] of [['robot'], [undefined], ['Person'], ['agent ']].entries()) deliver(tree(2 + i, [question(bad[0])]));
+  deliver(tree(9, ['not a question']));
+  assert.equal(client.current().revision, 1, 'a surface with a question of an unknown kind is dropped');
+  deliver(tree(10, [question('event'), { ...question('agent'), id: 'q2', agent: { id: 'helper-1', name: 'Helper' } }]));
+  assert.deepEqual(client.current().questions.map((q) => q.kind), ['event', 'agent']);
+  await client.dispose();
+});

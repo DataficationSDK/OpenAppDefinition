@@ -22,7 +22,7 @@
  *   { v, type: 'closed' }
  */
 import { deepFreeze, isObject, toJson } from './json.ts';
-import { END_REASONS } from './session.ts';
+import { END_REASONS, QUESTION_KINDS } from './session.ts';
 import type { ResolvedSurface, SessionResult, ViewSession } from './types.ts';
 
 export const PROTOCOL_VERSION = 2;
@@ -279,6 +279,7 @@ function isSurface(v: unknown): v is ResolvedSurface {
     Array.isArray(v['views']) &&
     v['views'].every((x) => isObject(x) && (x['root'] === null || isObject(x['root']))) &&
     Array.isArray(v['questions']) &&
+    v['questions'].every((x) => isObject(x) && QUESTION_KINDS.includes(x['kind'] as never)) &&
     isObject(v['design']) &&
     Array.isArray(v['diagnostics'])
   );

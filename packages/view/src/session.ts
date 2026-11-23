@@ -71,6 +71,9 @@ function publicDiagnostic(d: HostDiagnostic): ViewDiagnostic {
 /** Every reason the runtime gives for the end of a session. */
 export const END_REASONS: readonly ViewEndReason[] = ['disposed', 'access', 'dismissed', 'updated', 'stopped'];
 
+/** Every kind of question a surface carries. */
+export const QUESTION_KINDS: readonly Question['kind'][] = ['event', 'agent', 'person'];
+
 /** The reason the runtime gave for the end of a session, or undefined when it gave none that is known. */
 function endReason(end: unknown): ViewEndReason | undefined {
   const reason = isObject(end) ? end['reason'] : undefined;
@@ -167,10 +170,11 @@ export class LocalSession implements ViewSession {
       if (depth < 16) for (const part of Object.values(a.parts ?? {})) watch(part, depth + 1);
     };
     watch(app, 0);
-    // Confirmations of work this person's agents do elsewhere are carried in the surface, unless the host asks in its own way.
+    // Confirmations of work done for this person elsewhere (by an agent of theirs, or by them in another session that
+    // could not ask there) are carried in the surface, unless the host asks in its own way.
     if (typeof this.options.confirm !== 'function') {
       try {
-        this.stops.push(app.onConfirm((prompt, signal) => this.ask('agent', prompt, null, signal)));
+        this.stops.push(app.onConfirm((prompt, signal) => this.askElsewhere(prompt, signal)));
       } catch {
         // A session that holds as many listeners as it may is asked through the host instead.
       }
@@ -471,6 +475,19 @@ export class LocalSession implements ViewSession {
   }
 
   /**
+   * A confirmation of work done for this person elsewhere. Who asks is told
+   * by the kind of the principal the runtime names, never by its name or id:
+   * an agent of the person (`agent`), or the person themselves in another
+   * session that had no way to ask there (`person`). Any other principal is
+   * declined unasked.
+   */
+  private askElsewhere(prompt: ConfirmPrompt, signal: unknown): Promise<boolean> {
+    const who = isObject(prompt) && isObject(prompt.principal) ? prompt.principal.kind : undefined;
+    if (who !== 'agent' && who !== 'person') return Promise.resolve(false);
+    return this.ask(who, prompt, null, signal);
+  }
+
+  /**
    * Puts a confirmation the runtime asked for into the surface and waits
    * for the person's answer. Beyond `MAX_QUESTIONS` waiting at once, and
    * once the session is over, the answer is no. `signal` fires when the
@@ -481,8 +498,8 @@ export class LocalSession implements ViewSession {
   private ask(kind: Question['kind'], prompt: ConfirmPrompt, key: string | null, signal: unknown): Promise<boolean> {
     if (!(signal instanceof AbortSignal) || signal.aborted) return Promise.resolve(false);
     if (this.disposed || this.ended || this.questions.size >= MAX_QUESTIONS || !isObject(prompt)) return Promise.resolve(false);
-    // Agents' questions take at most all slots but one, so a question about the person's own event always has a place.
-    if (kind === 'agent' && [...this.questions.values()].filter((p) => p.question.kind === 'agent').length >= MAX_QUESTIONS - 1) return Promise.resolve(false);
+    // Questions about work done elsewhere take at most all slots but one, so a question about an event of this session always has a place.
+    if (kind !== 'event' && [...this.questions.values()].filter((p) => p.question.kind !== 'event').length >= MAX_QUESTIONS - 1) return Promise.resolve(false);
     // The person sees the input of what they confirm. An input that cannot be carried, even with long texts cut, is declined unasked.
     const carried = cutToFit(prompt.input, MAX_QUESTION_INPUT);
     if (carried === undefined) return Promise.resolve(false);

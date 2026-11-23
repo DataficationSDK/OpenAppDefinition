@@ -1,4 +1,4 @@
-/** Confirmations carried in the surface: asked at the control during an event, or for work an agent of the person does elsewhere. */
+/** Confirmations carried in the surface: asked at the control during an event, or for work done for the person elsewhere, by an agent of theirs or by them in another session. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { alice, code, find, flush, loadOk, loopback, makeHost, open, state, viewDef } from './helpers.ts';
@@ -320,5 +320,74 @@ test('a question asked without the runtime\'s signal is declined unasked, since 
   assert.equal(await asked, false);
   await flush();
   assert.deepEqual(session.current().questions, []);
+  await session.dispose();
+});
+
+test('the person\'s own invocation from another session that cannot ask there is asked as theirs, not as an agent\'s: no agent is named, and it shares the agents\' slots', async () => {
+  const { app, session, agent, host } = await withAgent();
+  const elsewhere = await loadOk(host, shop, alice, 'shop');
+  // An agent's question stays an agent's.
+  const byAgent = Array.from({ length: MAX_QUESTIONS - 2 }, (_, i) => agent.invoke('sell', { buyer: `A${i}` }, { surface: 'agent' }));
+  await waitForQuestions(session, MAX_QUESTIONS - 2);
+  assert.deepEqual(session.current().questions.map((q) => [q.kind, q.agent]), Array.from({ length: MAX_QUESTIONS - 2 }, () => ['agent', { id: 'helper-1', name: 'Helper' }]));
+  // The second session gave no way to ask, so this session is asked; the last slot for work done elsewhere goes to the first.
+  const byPerson = [elsewhere.invoke('sell', { buyer: 'Zoe' }, { surface: 'visual' }), elsewhere.invoke('sell', { buyer: 'Yan' }, { surface: 'visual' })];
+  await waitForQuestions(session, MAX_QUESTIONS - 1);
+  await flush();
+  let t = session.current();
+  assert.equal(t.questions.length, MAX_QUESTIONS - 1, 'questions about work done elsewhere hold all slots but one');
+  const mine = t.questions.find((q) => q.kind === 'person');
+  assert.deepEqual(mine, {
+    id: mine?.id,
+    kind: 'person',
+    key: null,
+    action: 'sell',
+    part: [],
+    description: 'Sell one item.',
+    message: { text: 'Sell one to Zoe? 2 left.', by: 'app' },
+    input: { buyer: 'Zoe' },
+    cut: [],
+    agent: null,
+  });
+  assert.match(renderText(t), new RegExp(`^question ${mine!.id}: confirm sell asked by you from another session "Sell one to Zoe\\? 2 left\\." \\(app's words\\) input \\{"buyer":"Zoe"\\}$`, 'm'));
+  assert.doesNotMatch(renderText(t), /asked by agent "Alice"/);
+  assert.equal(code(await byPerson[1]!), 'action.declined', 'the second is declined: no slot is left for work done elsewhere');
+  // An event of this session still has its slot.
+  const own = session.event(find(t, 'wipe').key, 'press', {});
+  await waitForQuestions(session, MAX_QUESTIONS);
+  t = session.current();
+  assert.equal(t.questions.length, MAX_QUESTIONS);
+  assert.equal(code(await session.answer(t.questions.find((q) => q.kind === 'event')!.id, false)), 'ok');
+  assert.equal(code(await own), 'action.declined');
+  assert.equal(code(await session.answer(mine!.id, true)), 'ok');
+  assert.equal(code(await byPerson[0]!), 'ok');
+  for (const q of session.current().questions) assert.equal(code(await session.answer(q.id, false)), 'ok');
+  assert.deepEqual((await Promise.all(byAgent)).map((r) => code(r)), byAgent.map(() => 'action.declined'));
+  assert.equal(state(app)['stock'], 1, 'only the sale the person confirmed from the other session');
+  await session.dispose();
+});
+
+test('who asks is told by the kind of principal the runtime names, never by its name or id; any other principal is declined unasked', async () => {
+  const { app } = await open(shop);
+  let handler: ((prompt: ConfirmPrompt, signal: AbortSignal) => Promise<boolean>) | undefined;
+  const watched = new Proxy(app, {
+    get(target, prop, receiver) {
+      if (prop === 'onConfirm') return (h: typeof handler) => ((handler = h), () => {});
+      const v = Reflect.get(target, prop, receiver) as unknown;
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  const session = createSession(watched);
+  await session.settled();
+  const prompt = (principal: unknown): ConfirmPrompt => ({ action: 'wipe', part: [], description: 'Wipe everything.', input: {}, principal }) as unknown as ConfirmPrompt;
+  const live = new AbortController();
+  const others = [{ id: 'alice', kind: 'app', name: 'Alice', roles: [], onBehalfOf: alice }, { id: 'alice', name: 'Alice', roles: [], onBehalfOf: null }, { id: 'x', kind: 'Agent', roles: [], onBehalfOf: null }, null];
+  const declined = others.map((principal) => handler!(prompt(principal), live.signal));
+  assert.deepEqual(session.current().questions, [], 'nothing was put to the person');
+  assert.deepEqual(await Promise.all(declined), others.map(() => false));
+  const asked = [handler!(prompt({ id: 'helper-1', kind: 'person', name: 'Helper', roles: [], onBehalfOf: null }), live.signal), handler!(prompt({ id: 'alice', kind: 'agent', name: 'Alice', roles: [], onBehalfOf: alice }), live.signal)];
+  assert.deepEqual(session.current().questions.map((q) => [q.kind, q.agent]), [['person', null], ['agent', { id: 'alice', name: 'Alice' }]]);
+  live.abort();
+  assert.deepEqual(await Promise.all(asked), [false, false]);
   await session.dispose();
 });
