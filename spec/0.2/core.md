@@ -388,7 +388,7 @@ Every expression that reads `user`, and every grant check, uses the principal ac
 | A rule fired by a capability event that its contract says belongs to a person. | The app principal, once, on behalf of that person. In the core catalog a scheduler `wake` belongs to the person on whose behalf it was scheduled (`contracts.md` section 9). |
 | A rule fired by any other capability event. | The app principal, once in each active session, on behalf of that session's person; with no active session and a `background` grant held, once for the instance, on behalf of the owner. |
 | `becomes`, `source.with`, `source.when` and a part's `with`. | The app principal, on behalf of the person of the place where it is evaluated: the work that made the change, the person whose value is read, or the session whose environment changed. |
-| A derived value, a view title, prop or binding. | The principal for whom the value is read (section 7). |
+| A derived value, a view title, prop or binding, a navigation `label` or `when`. | The principal for whom the value is read (section 7). |
 
 Actions that a `run` step runs, and transitions that a `send` step causes, act as the principal of the steps that ran or sent them.
 
@@ -765,7 +765,7 @@ A surface exists only if its key is present. `"agent": {}` is a complete agent s
 }
 ```
 
-A **view** has these fields. `start` names the first view.
+A **view** has these fields. `start` names the first view; when the app lists main sections (below), `start` is normally the first of them.
 
 | Field | Meaning |
 | --- | --- |
@@ -773,6 +773,24 @@ A **view** has these fields. `start` names the first view.
 | `input` | Field map of values passed on navigation, read as `view.<name>`. Optional. |
 | `state` | View state: entries of `{ "type", "initial", "description" }` (below). Optional. |
 | `body` | The node drawn. Required. |
+
+**Main navigation.** `navigation`, beside `start` and `views`, lists the app's main sections in order, so that a host can draw them as the app's own navigation and does not have to guess which views are sections:
+
+```json
+"navigation": [
+  { "view": "tickets", "label": "Tickets", "icon": "chat" },
+  { "view": "overview", "label": "Overview", "when": "contains(user.roles, 'lead')" }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `view` | A declared view that takes no required input. Required. A view is listed at most once. |
+| `label` | Dynamic value giving the section's name. Required. |
+| `icon` | A semantic icon name, as `meta.icon` takes. Optional. |
+| `when` | *Expression*. The section is offered only while it is `true`. Optional. |
+
+The list holds 1 to 12 sections. `label` and `when` are evaluated with the base roots, for the principal the views are read for, and follow state as a view's title does; a `label` that cannot be evaluated is replaced by the view's name, and a `when` that cannot be evaluated counts as not `true`. A host shows the sections that are offered as the app's navigation, in the app's design and in whatever form suits the window (a sidebar, a bar, a menu), and marks the section whose view is at the bottom of the navigation stack. Choosing a section replaces the navigation stack with that view, opened with no input. A `navigate` step works as described below whether or not its target is a section. `when` decides what is offered, never what is allowed: a section that is not offered can still be opened by a `navigate` step, and what a person may do is decided by each action's `allow`. Without `navigation` the app has no main navigation and a host shows none.
 
 **View state.** A view's `state` entries hold values that belong to one visit of the view, such as a form being filled in. `type` is required; `initial` is a dynamic value evaluated when the view opens, with `view` inputs, `state`, `user` and `env` in scope, and without it the entry starts as `null`. Entries are read as `view.<name>` beside the view's inputs, whose names they MUST NOT share (`name.collision`). They are written by `bind` and by `set`, `append`, `remove` and `patch` steps in that view's handlers (path `view.<name>`); a write that does not conform to `type` fails with `state.invalidValue`. A view pushed on the navigation stack opens with fresh view state; returning to a view still on the stack finds its view state as it was left; view state is gone when its view leaves the stack. Actions never see `view`: a handler passes what an action needs in `with`. View state is never a resource.
 
@@ -798,7 +816,7 @@ Control node fields:
 
 **Handlers.** A visual event handler holds only steps that stay with the person and the view: `set`, `append`, `remove` and `patch` (never on `shared` state, section 8.1), `let`, `if`, `each`, `navigate`, `refresh` and `run`. A `call`, `code`, `send`, `emit` or `return` step in a handler, at any depth (also inside its `if`, `each` and `onError` steps), is an error (`view.handlerStep`). Every outside effect, flow event and app event therefore starts in an action, passes an `allow`, and can be done by an agent on the same terms. Within that limit a handler's steps run like an action's body (section 8.2), as the person using the surface. When a step fails and the failure is not handled, the handler ends: later steps, including a `navigate`, do not run, and its writes are discarded. When a handler fails and has no `onError` for the failure, the host SHOULD show the error's message to the person at the control that raised the event; for a form's `submit`, in the form.
 
-Navigation is a built-in step available only in visual handlers, including steps nested inside them: `{ "navigate": "viewName", "with": value }` and `{ "navigate": "back" }`. `with` supplies the view's input. A `navigate` to a named view pushes it on the navigation stack, except that when the stack already holds that view with equal input, navigation returns to it and closes the views above it. `navigate: "back"` closes the current view; followed by a named `navigate` in the same handler, it replaces the current view. No view may be named `back`.
+Navigation is a built-in step available only in visual handlers, including steps nested inside them: `{ "navigate": "viewName", "with": value }` and `{ "navigate": "back" }`. `with` supplies the view's input. A `navigate` to a named view pushes it on the navigation stack, except that when the stack already holds that view with equal input, navigation returns to it and closes the views above it. `navigate: "back"` closes the current view; followed by a named `navigate` in the same handler, it replaces the current view. No view may be named `back`. A host MAY show more than one view of the stack at a time, such as a list with the record opened from it beside it. A handler that then runs in a view below the top first closes the views above that view, so that opening another record from the list replaces the one that was open.
 
 Props that a contract marks `remote` are subject to the egress rule in section 6.3. Behaviour that controls share, such as how `when`, `hidden` and `disabled` differ, is in `contracts.md` section 8; the core controls and their props are described in `catalogs/core/README.md`.
 
@@ -901,7 +919,7 @@ Before running a definition, a host **resolves** it and produces a **resolution 
 
 ## 15. Inspection, explanation and audit
 
-- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, each action with who may run it, what it requires and whether it asks for confirmation, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits, who answers it, and whether it is asked or given by use (section 6). The rendering is derived from structure plus `description`, `reason` and `require` message text. It is deterministic, so two people looking at the same definition see the same explanation. An explanation is meant to be shown and passed on, so it MUST NOT print a value written in the definition for an entry that is sensitive (section 7.3). It describes the whole definition, so a host SHOULD give it only to principals that hold full access to the app or hold the definition itself.
+- **Explain.** A host MUST be able to render any definition as plain language without running it: what the app holds, its main sections where it lists them, each action with who may run it, what it requires and whether it asks for confirmation, each rule as "When ..., then ...", each flow's stages and moves, each capability and each grant request with its reason and limits, who answers it, and whether it is asked or given by use (section 6). The rendering is derived from structure plus `description`, `reason` and `require` message text. It is deterministic, so two people looking at the same definition see the same explanation. An explanation is meant to be shown and passed on, so it MUST NOT print a value written in the definition for an entry that is sensitive (section 7.3). It describes the whole definition, so a host SHOULD give it only to principals that hold full access to the app or hold the definition itself.
 - **Audit.** A host MUST record, per app instance: every action invocation (principal, surface, input, outcome), every capability operation (grant used, outcome; a call repeated under `once` is marked as repeated), every capability event delivered, every code run, every rule firing, timer and flow transition (with a reference to the record that caused it), every update of the instance (section 6.4.1), every grant issue, delegation, denial and revocation, and every load that failed because a required request was declined. A denial is either a declined request (which request, who declined, when) or a refused operation. Each record has a `kind`: `action`, `operation`, `event` (a capability event delivered), `egress`, `code`, `rule`, `flow`, `handler` (a visual handler's invocation), `timer` (an `every` trigger, a flow `after` timer or a timed source refresh firing), `state` (a write from a binding), `lifecycle`, `update`, `access` (access given to a principal), `grant.issue`, `grant.delegate`, `grant.deny` or `grant.revoke`. A record's id is what `env.invocation` gives (section 3.5). Routine refreshes of the environment, such as the minute tick of `env.now`, are not recorded. `every` firings at intervals under one minute are recorded as one `timer` record per minute, with a count. Writes to view state are not recorded, and successive writes from one binding while the person types form one record.
 - **Redaction.** A recorded input, output or error message is redacted when it was computed from a sensitive value (section 7.3). A value that was not is recorded in full, even when the same invocation also read sensitive values, so the log can still show, for example, the fixed text of a notification.
 - **Causes.** The record of a state change names as its cause the record of the action whose step made the write, also when that action was run by another action or belongs to a part. The record of a flow `after` transition names as its cause the record of the transition that put the flow instance in that state. A timed source read names its timer.

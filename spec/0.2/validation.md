@@ -47,6 +47,7 @@ Each expression sees only the root names below, and the local names in scope at 
 | Rule `if` and `do` | the base roots and `event`; plus `error` in `onError` steps and in `orElse` |
 | Flow transitions (`if`, `allow`, `do`), `enter`, `exit` | the base roots and `event`; plus `item` and `index` in a collection flow, and `error` in `onError` steps and in `orElse` |
 | View state `initial` | `env`, `state`, `user` and `view` |
+| Navigation `label` and `when` | the base roots |
 | View `title`, node `when`, `props`, `each` and `bind` | the base roots and `view` |
 | Visual event handlers | the view roots and `event`; plus `error` in `onError` steps and in `orElse` |
 | Voice intent `reply` | the base roots, `input` and `output` |
@@ -200,6 +201,7 @@ A validator infers the static type of every expression, dynamic value and path i
 | Each node prop | The prop's type; `boolean` for `hidden` and `disabled`, `string` for `variant`. |
 | Each `bind` | For a bindable prop, which the binding both reads and writes, the type at the target path MUST be compatible with the prop's type and the prop's type with the type at the target path. For an output, which the control only writes, the output's type MUST be compatible with the type at the target path. |
 | `once` | `string` |
+| A navigation entry's computed `label` | `string` |
 | `allow`, `if`, `when`, `where`, `becomes`, `source.when`, a `require` entry's `that`, and transition `if` and `allow` | `boolean` |
 | An `each` step's expression and a node's `each.in` | `list<any>` |
 
@@ -272,7 +274,8 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `slot.unknown` | error | `slots` MUST name slots the contract declares. |
 | `slot.missing` | error | Every slot the contract marks `required` MUST be filled. |
 | `node.children` | error | `children` MUST respect the contract: none for `none`, at most one for `one`. |
-| `view.unknown` | error | `start` and every `navigate` target other than `back` MUST name a declared view. |
+| `view.unknown` | error | `start`, every `navigation` entry's `view` and every `navigate` target other than `back` MUST name a declared view. |
+| `view.invalidNavigation` | error | A `navigation` entry MUST name a view whose `input` has no required field, and a view MUST NOT be listed twice. Reported at the entry's `view`; for a view listed twice, at each entry after the first. |
 
 ## 10. Flows, exports and surfaces
 
