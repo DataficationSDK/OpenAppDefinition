@@ -145,6 +145,24 @@ describe('who reads the audit log', () => {
     }
   });
 
+  it('an outline of events dropped, a write discarded and a read cut short says so, and carries nothing new besides', () => {
+    const { log } = clocked();
+    const appFor = (p: Principal) => ({ id: APP.id, kind: 'app' as const, onBehalfOf: p });
+    // As the runtime writes them, with members an outline must never carry beside them.
+    const dropped = log.append(rec({ kind: 'event', principal: appFor(alice), outcome: 'error', error: { code: 'action.failed', message: 'more bank.changed events arrived while 1000 were waiting' }, data: { capability: 'bank', event: 'changed', part: [], dropped: true, payload: { account: 'secret-account' } } }));
+    const discarded = log.append(rec({ kind: 'state', principal: alice, outcome: 'error', error: { code: 'state.conflict', message: 'storage holds secret-value' }, data: { discarded: true, offline: true, value: 'secret-value' } }));
+    const cutShort = log.append(rec({ kind: 'rule', principal: alice, outcome: 'error', error: { code: 'rule.cascade', message: 'state.rates would have been read more than 16 levels below' }, data: { source: 'rates', part: [], depth: 17, phase: 'skipped', input: 'secret-input' } }));
+    const views = new Map(log.readFor(APP, { app: APP, id: 'bob', kind: 'person', standing: 'member', fullAccess: false }).map((v) => [v.id, v as unknown as Record<string, unknown>]));
+    assert.deepEqual(views.get(dropped.id), { id: dropped.id, outline: true, at: START, app: APP, kind: 'event', data: { capability: 'bank', event: 'changed', part: [], dropped: true }, outcome: 'error', error: { code: 'action.failed' } });
+    assert.deepEqual(views.get(discarded.id), { id: discarded.id, outline: true, at: START, app: APP, kind: 'state', data: { discarded: true, offline: true }, outcome: 'error', error: { code: 'state.conflict' } });
+    assert.deepEqual(views.get(cutShort.id), { id: cutShort.id, outline: true, at: START, app: APP, kind: 'rule', data: { source: 'rates', part: [], phase: 'skipped', depth: 17 }, outcome: 'error', error: { code: 'rule.cascade' } });
+    for (const v of views.values()) assert.ok(!JSON.stringify(v).includes('secret'), JSON.stringify(v));
+    // Only a boolean or a short name passes under these names.
+    const odd = log.append(rec({ kind: 'state', principal: alice, data: { discarded: { why: 'secret' }, offline: ['x'.repeat(300)] } }));
+    const oddView = log.readFor(APP, { app: APP, id: 'bob', kind: 'person', standing: 'member', fullAccess: false }).find((v) => v.id === odd.id) as unknown as { data: unknown };
+    assert.deepEqual(oddView.data, {});
+  });
+
   it('an outline keeps only short plain values even under a listed name', () => {
     const { log } = clocked();
     log.append(rec({ data: { action: { nested: 'secret' }, part: ['a', { x: 1 }], phase: 'x'.repeat(300) } }));
