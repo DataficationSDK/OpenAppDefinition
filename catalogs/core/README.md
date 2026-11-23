@@ -12,6 +12,8 @@ Baseline controls and capabilities that every host is expected to understand: la
 
 Every contract here is descriptor-only: the catalog ships no implementations, and each host supplies its own. This file is a reading aid generated from `core.oadcatalog.json`; where they differ, the JSON is authoritative. How the controls and capabilities behave where their declarations do not say is settled by sections 8 and 9 of `contracts.md`, and the descriptions below say the same.
 
+The scopes `files.pick`, `files.read`, `files.save`, `media.camera`, `media.microphone` and `share.send` are given by use (`consent: "use"`): under them nothing happens unless a person does it themselves at that moment in the host's own interface, or the app reads a file a person gave it. A request for those scopes alone is not put to anyone, since the person's own act each time is the consent: the host issues the grant without a question and still lists it among what the app can do. Every other scope is asked.
+
 Reference a contract from a definition through a catalog alias, for example `core:button` after `"uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } }`.
 
 ## Contracts
@@ -823,10 +825,10 @@ Send a notification to the person using the app, or to another named person, suc
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `notify.self` | low | Send you notifications. |
-| `notify.others` | medium | Send notifications to other people on your behalf. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `notify.self` | low | asked | Send you notifications. |
+| `notify.others` | medium | asked | Send notifications to other people on your behalf. |
 
 ### scheduler
 
@@ -849,9 +851,9 @@ Let the app run while nobody has it open. Holding a grant on this capability per
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `scheduler.background` | medium | Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `scheduler.background` | medium | asked | Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns. |
 
 ### http
 
@@ -875,10 +877,10 @@ Read from or send to one web service. Each use names a single origin in its conf
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `http.read` | high | Read data from the named web service, and show images and other content from it in this app. The service can see each request. |
-| `http.send` | high | Send data from this app to the named web service. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `http.read` | high | asked | Read data from the named web service, and show images and other content from it in this app. The service can see each request. |
+| `http.send` | high | asked | Send data from this app to the named web service. |
 
 ### files
 
@@ -896,11 +898,11 @@ Work with the user's own files: ask them to choose files, read what they chose, 
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `files.pick` | low | Ask you to choose files for this app. |
-| `files.read` | medium | Read the contents of files given to this app: files you choose, photos and recordings you take, files it saved, and files that other people using it shared with you. |
-| `files.save` | medium | Save files to a place you choose. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `files.pick` | low | given by use | Ask you to choose files for this app. |
+| `files.read` | medium | given by use | Read the contents of files given to this app: files you choose, photos and recordings you take, files it saved, and files that other people using it shared with you. |
+| `files.save` | medium | given by use | Save files to a place you choose. |
 
 ### media
 
@@ -917,10 +919,10 @@ Capture a photo or a short audio clip with the device, with the user taking the 
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `media.camera` | high | Use your camera when you choose to take a photo. |
-| `media.microphone` | high | Use your microphone when you choose to record. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `media.camera` | high | given by use | Use your camera when you choose to take a photo. |
+| `media.microphone` | high | given by use | Use your microphone when you choose to record. |
 
 ### location
 
@@ -936,9 +938,9 @@ Find where the device is right now, once per request. A grant can be limited to 
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `location.current` | high | See where your device is when the app asks. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `location.current` | high | asked | See where your device is when the app asks. |
 
 ### directory
 
@@ -958,10 +960,10 @@ Look up people and their roles: who the current user is, who their manager is, w
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `directory.self` | low | See your own name and roles. |
-| `directory.read` | medium | See the names, roles and reporting lines of people in your organization. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `directory.self` | low | asked | See your own name and roles. |
+| `directory.read` | medium | asked | See the names, roles and reporting lines of people in your organization. |
 
 ### records
 
@@ -995,11 +997,11 @@ Read and change a collection of records kept somewhere else, such as tickets in 
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `records.read` | medium | Read records in the collection. |
-| `records.write` | medium | Add and change records in the collection. |
-| `records.delete` | high | Remove records from the collection. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `records.read` | medium | asked | Read records in the collection. |
+| `records.write` | medium | asked | Add and change records in the collection. |
+| `records.delete` | high | asked | Remove records from the collection. |
 
 ### share
 
@@ -1015,9 +1017,9 @@ Hand text, a link or files to the device's share mechanism, so the user picks wh
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `share.send` | low | Offer content from this app for you to share wherever you choose. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `share.send` | low | given by use | Offer content from this app for you to share wherever you choose. |
 
 ### clipboard
 
@@ -1034,10 +1036,10 @@ Copy text to the clipboard, and, with a separate and more sensitive permission, 
 
 **Scopes**
 
-| Scope | Sensitivity | Shown to approvers |
-| --- | --- | --- |
-| `clipboard.write` | low | Copy text to your clipboard. |
-| `clipboard.read` | high | Read whatever text is on your clipboard, which may have come from other apps. |
+| Scope | Sensitivity | Consent | Description |
+| --- | --- | --- | --- |
+| `clipboard.write` | low | asked | Copy text to your clipboard. |
+| `clipboard.read` | high | asked | Read whatever text is on your clipboard, which may have come from other apps. |
 
 ## Default design system
 

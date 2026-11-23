@@ -1610,9 +1610,9 @@
         },
         "events": {},
         "scopes": {
-          "files.pick": { "description": "Ask you to choose files for this app.", "sensitivity": "low" },
-          "files.read": { "description": "Read the contents of files given to this app: files you choose, photos and recordings you take, files it saved, and files that other people using it shared with you.", "sensitivity": "medium" },
-          "files.save": { "description": "Save files to a place you choose.", "sensitivity": "medium" }
+          "files.pick": { "description": "Ask you to choose files for this app.", "sensitivity": "low", "consent": "use" },
+          "files.read": { "description": "Read the contents of files given to this app: files you choose, photos and recordings you take, files it saved, and files that other people using it shared with you.", "sensitivity": "medium", "consent": "use" },
+          "files.save": { "description": "Save files to a place you choose.", "sensitivity": "medium", "consent": "use" }
         },
         "traits": ["offline", "personal"]
       },
@@ -1651,8 +1651,8 @@
         },
         "events": {},
         "scopes": {
-          "media.camera": { "description": "Use your camera when you choose to take a photo.", "sensitivity": "high" },
-          "media.microphone": { "description": "Use your microphone when you choose to record.", "sensitivity": "high" }
+          "media.camera": { "description": "Use your camera when you choose to take a photo.", "sensitivity": "high", "consent": "use" },
+          "media.microphone": { "description": "Use your microphone when you choose to record.", "sensitivity": "high", "consent": "use" }
         },
         "traits": ["offline", "personal"]
       },
@@ -1865,7 +1865,7 @@
           }
         },
         "events": {},
-        "scopes": { "share.send": { "description": "Offer content from this app for you to share wherever you choose.", "sensitivity": "low" } },
+        "scopes": { "share.send": { "description": "Offer content from this app for you to share wherever you choose.", "sensitivity": "low", "consent": "use" } },
         "traits": ["personal"]
       },
       "implementations": [],
