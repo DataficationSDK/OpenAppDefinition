@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Catalog, Linked } from '@openappdefinition/core';
 import { ManualClock } from '@openappdefinition/runtime';
-import { FileStore, ProviderError, providersFor, scriptedInteractions, scriptedProviders, treeBindings, validateSample } from '../src/index.ts';
+import { FileStore, ProviderError, filesProvider, providersFor, scriptedInteractions, scriptedProviders, treeBindings, validateSample } from '../src/index.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from '../src/filerefs.ts';
 import type { FileRef } from '../src/index.ts';
 import { EXAMPLES, aborted, agentFor, alice, appA, appB, bob, carol, counter, ctx, exampleRegistry, readJson, refuses, repo, ticks } from './helpers.ts';
@@ -255,6 +255,7 @@ test('scripted: file references in sample outputs are issued by the shared store
 test('scripted: file content comes from the files option, and untrusted names are escaped', async () => {
   const linked = linkedOf(parent, [child]);
   const store = new FileStore({ insecureIdsForTests: counter('s') });
+  const person = scriptedInteractions({ answers: { pickFiles: { done: true }, saveFile: { done: true } } });
   const s = scriptedProviders(
     linked,
     {
@@ -267,7 +268,7 @@ test('scripted: file content comes from the files option, and untrusted names ar
         save: null,
       },
     },
-    { store, files: { 'sample:notes': { bytes: 'hello', mediaType: 'text/plain' } }, interactions: scriptedInteractions({ answers: { pickFiles: { done: true }, saveFile: { done: true } } }) },
+    { store, files: { 'sample:notes': { bytes: 'hello', mediaType: 'text/plain' } }, interactions: person },
   );
   const files = s.providerFor('org.openappdefinition.core:files')!;
   const i = await files.connect({}, { app: appA, alias: 'files' });
@@ -285,6 +286,27 @@ test('scripted: file content comes from the files option, and untrusted names ar
   assert.equal(pdf!.mediaType, 'application/pdf');
   assert.equal(pdf!.size, 0);
   assert.equal(await i.call('save', { name: 'x', content: 'y' }, ctx()), null);
+  // The person's save interface is handed the content the app asked to save.
+  assert.deepEqual(person.asked({ kind: 'saveFile' }).map((x) => x.interaction), [{ kind: 'saveFile', name: 'x', mediaType: 'application/octet-stream', size: 1, bytes: new TextEncoder().encode('y') }]);
+});
+
+test('scripted: a save counts its bytes once against the record budget, which still drops what exceeds it', async () => {
+  const MiB = 1024 * 1024;
+  // Room for one save of 1 MiB and its few hundred bytes of description, and no more.
+  const person = scriptedInteractions({ answers: { saveFile: { done: true } }, maxAskedBytes: MiB + 4096 });
+  const i = await filesProvider({ store: new FileStore({ insecureIdsForTests: counter('r'), clock: new ManualClock() }), interactions: person }).connect({}, { app: appA, alias: 'files', part: [] });
+  const saved = (): { name: string; bytes: number }[] =>
+    person.asked({ kind: 'saveFile' }).map((x) => (x.interaction.kind === 'saveFile' ? { name: x.interaction.name, bytes: x.interaction.bytes.byteLength } : { name: '', bytes: -1 }));
+  assert.notEqual(await i.call('save', { name: 'first.bin', content: 'a'.repeat(MiB) }, ctx()), null);
+  assert.deepEqual(saved(), [{ name: 'first.bin', bytes: MiB }]);
+  const [first] = person.asked({ kind: 'saveFile' });
+  assert.ok(first?.interaction.kind === 'saveFile' && first.interaction.bytes.every((b) => b === 0x61));
+  // A save larger than the whole budget is not recorded, and leaves the record as it was.
+  assert.notEqual(await i.call('save', { name: 'huge.bin', content: 'b'.repeat(MiB + 4096) }, ctx()), null);
+  assert.deepEqual(saved(), [{ name: 'first.bin', bytes: MiB }]);
+  // A second save of 1 MiB fits only by dropping the first.
+  assert.notEqual(await i.call('save', { name: 'second.bin', content: 'c'.repeat(MiB) }, ctx()), null);
+  assert.deepEqual(saved(), [{ name: 'second.bin', bytes: MiB }]);
 });
 
 test('file references are found by declared type, also inside declared types', () => {

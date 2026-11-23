@@ -184,14 +184,14 @@ function interactionFor(contractId: string, operation: string, input: Record<str
     return { interaction: { kind: 'pickFiles', accept: accept.length === 0 ? ['any'] : accept, multiple: input['multiple'] === true }, cancelled: () => [] };
   }
   if (name === 'files' && operation === 'save') {
-    const size = (() => {
+    const bytes = (() => {
       try {
-        return new TextEncoder().encode(typeof input['content'] === 'string' ? input['content'] : JSON.stringify(input['content'] ?? null)).byteLength;
+        return new TextEncoder().encode(typeof input['content'] === 'string' ? input['content'] : JSON.stringify(input['content'] ?? null));
       } catch {
-        return 0;
+        return new Uint8Array(0);
       }
     })();
-    return { interaction: { kind: 'saveFile', name: text(input['name']) ?? 'file', mediaType: text(input['mediaType']) ?? 'application/octet-stream', size }, cancelled: () => null };
+    return { interaction: { kind: 'saveFile', name: text(input['name']) ?? 'file', mediaType: text(input['mediaType']) ?? 'application/octet-stream', size: bytes.byteLength, bytes }, cancelled: () => null };
   }
   if (name === 'media' && operation === 'capturePhoto') {
     const f = input['facing'];

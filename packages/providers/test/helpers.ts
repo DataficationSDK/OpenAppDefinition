@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { MemoryRegistry } from '@openappdefinition/core';
-import type { AppRef, CapabilityProvider, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, EventContext, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = resolve(here, '../../..');
@@ -32,12 +32,12 @@ export interface Ctx {
   person: PersonRef | null;
   signal: AbortSignal;
   once?: string;
-  about?: unknown;
+  about: EventContext;
 }
 
-/** A call context that says whom the work belongs to, as the runtime may pass it. */
+/** A call context whose `about` is replaced, also with one the runtime would never pass. */
 export function withAbout(c: Ctx, about: unknown): Ctx {
-  return { ...c, about };
+  return { ...c, about: about as EventContext };
 }
 
 /** The person a principal is or acts for, as the runtime derives `CallContext.person`. */
@@ -50,9 +50,21 @@ export function personOfPrincipal(principal: Principal | null): PersonRef | null
   return null;
 }
 
-/** A call context as the runtime builds it: the principal, its person and a signal. */
-export function ctx(principal: Principal = alice, signal: AbortSignal = new AbortController().signal, once?: string): Ctx {
-  const c: Ctx = { principal, person: personOfPrincipal(principal), signal };
+/**
+ * `CallContext.about` as the runtime builds it: the person the work belongs
+ * to, or the principal standing in for no person, and the part path of the
+ * definition whose steps made the call.
+ */
+export function aboutOf(principal: Principal, from: string[] = []): EventContext {
+  const person = personOfPrincipal(principal);
+  return person !== null
+    ? { person: { id: person.id, name: person.name }, from: [...from] }
+    : { standIn: { id: principal.id, kind: principal.kind, name: principal.name ?? principal.id }, from: [...from] };
+}
+
+/** A call context as the runtime builds it: the principal, its person, a signal and whom the work belongs to. */
+export function ctx(principal: Principal = alice, signal: AbortSignal = new AbortController().signal, once?: string, from: string[] = []): Ctx {
+  const c: Ctx = { principal, person: personOfPrincipal(principal), signal, about: aboutOf(principal, from) };
   if (once !== undefined) c.once = once;
   return c;
 }

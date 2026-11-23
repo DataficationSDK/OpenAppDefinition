@@ -15,7 +15,7 @@
  * through the `InteractionHost` the host supplies.
  */
 import { SystemClock } from '@openappdefinition/runtime';
-import type { AppRef, CapabilityProvider, Clock, PersonRef, ProviderInstance } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
 import { decodeBase64, encodeBase64, formatRecords, parseRecords } from './codec.ts';
 import { askPerson } from './interactions.ts';
 import type { InteractionHost } from './interactions.ts';
@@ -284,6 +284,24 @@ export class FileStore {
     if (typeof value !== 'string' || !isObject(ctx) || !isObject(ctx.app)) return false;
     const f = this.byUri.get(value);
     return f !== undefined && f.owners.has(instanceKey(ctx.app));
+  };
+
+  /**
+   * The check of file references an agent passes in action input, as the
+   * runtime's `HostConfig.fileRefs.accepts` asks, so a host may give the
+   * store itself as that policy. A reference is good for one instance: it is
+   * accepted only when its `uri` is one this store issued to `app`, the
+   * instance the call is made on, and an `id` given with it is the one
+   * issued with that `uri`. A reference issued to another instance is
+   * refused, and so is every reference when no instance is named. Who acts
+   * is not consulted: within its instance a reference is good for every
+   * person of it.
+   */
+  readonly accepts = (ref: { uri: string; id?: string }, _principal: Principal, app: AppRef): boolean => {
+    if (!isObject(ref) || typeof ref.uri !== 'string' || !isObject(app) || typeof app.id !== 'string' || typeof app.instance !== 'string') return false;
+    const f = this.byUri.get(ref.uri);
+    if (f === undefined || !f.owners.has(instanceKey(app))) return false;
+    return ref.id === undefined || ref.id === f.id;
   };
 
   /**
@@ -647,7 +665,8 @@ export function filesProvider(options: FilesOptions = {}): FilesProvider {
             const encoded = encodeAs(v['content'], as, suggested, guard, given);
             const mediaType = given ?? encoded.mediaType;
             if (encoded.bytes.byteLength > store.maxFileBytes) fail(`the file is larger than ${store.maxFileBytes} bytes`);
-            const result = await askPerson(interactions, { kind: 'saveFile', name: suggested, mediaType, size: encoded.bytes.byteLength }, at, principal, person, signal);
+            // The host gets its own copy of the content, for the person's save interface.
+            const result = await askPerson(interactions, { kind: 'saveFile', name: suggested, mediaType, size: encoded.bytes.byteLength, bytes: encoded.bytes.slice() }, at, principal, person, signal);
             conn.check();
             if (!result.done) return null;
             const name = result.name === undefined ? suggested : checkFileName(result.name);

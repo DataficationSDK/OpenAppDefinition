@@ -201,7 +201,7 @@ test('scheduler: a past time is due at once, and the returned time says so', asy
   assert.deepEqual(wakes, [{ key: 'k', at: '2026-03-02T09:00:00Z' }]);
 });
 
-test('scheduler: a wake belongs to the person on whose behalf it was scheduled, and says so when delivered', async () => {
+test('scheduler: a wake belongs to whom the work that scheduled it belongs, and its event hands back the call\'s about', async () => {
   const clock = new ManualClock('2026-03-02T09:00:00Z');
   const p = schedulerProvider({ clock });
   const i = await connect(p, {}, appA, 'scheduler');
@@ -210,37 +210,153 @@ test('scheduler: a wake belongs to the person on whose behalf it was scheduled, 
   await i.call('wakeAt', { key: 'alice:due', at: '2026-03-02T09:01:00Z' }, ctx(alice));
   await i.call('wakeAt', { key: 'bob:due', at: '2026-03-02T09:02:00Z' }, ctx(appFor(bob)));
   await i.call('wakeAt', { key: 'carol:due', at: '2026-03-02T09:03:00Z' }, ctx(agentFor(carol)));
-  // Work that belongs to nobody cannot schedule a wake: its event would fire for whoever is present.
-  await refuses(i.call('wakeAt', { key: 'nobody', at: '2026-03-02T09:04:00Z' }, ctx(agentFor(null))), /must belong to someone/);
-  // When the runtime says whom the work belongs to, the event carries exactly that.
-  await i.call('wakeAt', { key: 'told', at: '2026-03-02T09:04:00Z' }, withAbout(ctx(agentFor(null)), { person: { id: 'dana', name: 'Dana' } }));
+  // An agent acting for no person: the runtime names it as the stand-in, and the wake is its.
+  await i.call('wakeAt', { key: 'agent', at: '2026-03-02T09:04:00Z' }, ctx(agentFor(null)));
+  // Whatever the runtime says, the event carries exactly that.
+  await i.call('wakeAt', { key: 'told', at: '2026-03-02T09:04:00Z' }, withAbout(ctx(agentFor(null)), { person: { id: 'dana', name: 'Dana' }, from: [] }));
   // Keys are per instance: Bob replacing Alice's key makes the wake his.
   await i.call('wakeAt', { key: 'shared', at: '2026-03-02T09:05:00Z' }, ctx(alice));
   await i.call('wakeAt', { key: 'shared', at: '2026-03-02T09:05:00Z' }, ctx(bob));
   assert.deepEqual(
-    p.pending(appA).map((w) => [w.key, w.person?.id ?? null]),
+    p.pending(appA).map((w) => [w.key, w.person?.id ?? null, w.from]),
     [
-      ['alice:due', 'alice'],
-      ['bob:due', 'bob'],
-      ['carol:due', 'carol'],
-      ['told', null],
-      ['shared', 'bob'],
+      ['alice:due', 'alice', []],
+      ['bob:due', 'bob', []],
+      ['carol:due', 'carol', []],
+      ['agent', null, []],
+      ['told', null, []],
+      ['shared', 'bob', []],
     ],
   );
   clock.advance(5 * 60_000);
   assert.deepEqual(heard, [
-    ['alice:due', { person: { id: 'alice', name: 'Alice' } }],
-    ['bob:due', { person: { id: 'bob', name: 'Bob' } }],
-    ['carol:due', { person: { id: 'carol', name: 'Carol' } }],
-    ['told', { person: { id: 'dana', name: 'Dana' } }],
-    ['shared', { person: { id: 'bob', name: 'Bob' } }],
+    ['alice:due', { person: { id: 'alice', name: 'Alice' }, from: [] }],
+    ['bob:due', { person: { id: 'bob', name: 'Bob' }, from: [] }],
+    ['carol:due', { person: { id: 'carol', name: 'Carol' }, from: [] }],
+    ['agent', { standIn: { id: 'agent-1', kind: 'agent', name: 'Helper' }, from: [] }],
+    ['told', { person: { id: 'dana', name: 'Dana' }, from: [] }],
+    ['shared', { person: { id: 'bob', name: 'Bob' }, from: [] }],
   ]);
   assert.deepEqual(p.pending(appA), [], 'every wake was delivered once');
-  await refuses(i.call('wakeAt', { key: 'x', at: '2026-03-02T10:00:00Z' }, withAbout(ctx(alice), { person: { name: 'no id' } })), /not valid/);
-  await refuses(i.call('wakeAt', { key: 'x', at: '2026-03-02T10:00:00Z' }, withAbout(ctx(alice), { person: { id: 'a' }, extra: 1 })), /not valid/);
   // Any person may cancel a key of the instance.
   await i.call('wakeAt', { key: 'k', at: '2026-03-02T10:00:00Z' }, ctx(alice));
   assert.equal(await i.call('cancel', { key: 'k' }, ctx(carol)), true);
+});
+
+test('scheduler: a call whose about cannot be read, is too large or does not say which definition made it schedules nothing', async () => {
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  const p = schedulerProvider({ clock });
+  const i = await connect(p, {}, appA, 'scheduler');
+  const wakeAt = (about: unknown) => i.call('wakeAt', { key: 'x', at: '2026-03-02T10:00:00Z' }, withAbout(ctx(alice), about));
+  const withGetter = { from: [] as string[] };
+  Object.defineProperty(withGetter, 'person', { enumerable: true, get: () => ({ id: 'alice' }) });
+  for (const about of [
+    { person: { id: 'alice' } },
+    { person: { id: 'alice' }, from: 'budget' },
+    { person: { id: 'alice' }, from: [1] },
+    { person: { id: 'alice' }, from: null },
+    null,
+    undefined,
+    'alice',
+    [],
+    new Date(),
+    withGetter,
+    { person: { id: 'alice', n: Number.NaN }, from: [] },
+  ]) {
+    await refuses(wakeAt(about), /does not say in a valid form whom its work belongs to/);
+  }
+  const { about: _dropped, ...none } = ctx(alice);
+  await refuses(i.call('wakeAt', { key: 'x', at: '2026-03-02T10:00:00Z' }, none as never), /does not say in a valid form/);
+  // The bound is in bytes of JSON: 4100 two-byte characters are over 8192 bytes, though under 8192 characters.
+  await refuses(wakeAt({ person: { id: 'alice', name: 'é'.repeat(4100) }, from: [] }), /more than 8192 bytes/);
+  await refuses(wakeAt({ person: { id: 'alice', name: 'x'.repeat(9000) }, from: [] }), /more than 8192 bytes/);
+  // Cancelling needs to know whose key it is just as much.
+  await refuses(i.call('cancel', { key: 'x' }, withAbout(ctx(alice), { person: { id: 'alice' } })), /valid form/);
+  assert.deepEqual(p.pending(appA), [], 'nothing was scheduled');
+  // An about just within the bound is kept whole.
+  const name = 'x'.repeat(8192 - JSON.stringify({ person: { id: 'alice', name: '' }, from: [] }).length);
+  await wakeAt({ person: { id: 'alice', name }, from: [] });
+  assert.equal(p.pending(appA).length, 1);
+});
+
+test('scheduler: an app and its part on one mapped connection each have their own keys and get only their own wakes', async () => {
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  const p = schedulerProvider({ clock, maxPending: 3 });
+  // A part whose scheduler is mapped to the app's shares the app's one connection.
+  const i = await connect(p, {}, appA, 'scheduler');
+  const heard: [string, string][] = [];
+  i.subscribe!('wake', (w, about) => heard.push([(w as { key: string }).key, JSON.stringify(about)]));
+  const app = ctx(alice);
+  // The runtime's about is opaque beyond from: members the provider does not know are kept as given, in order.
+  const part = withAbout(ctx(bob), { standIn: { id: 'svc', kind: 'app', name: 'Budget' }, from: ['budget'], trace: { n: 1, list: ['a', null, true] } });
+  const appAbout = JSON.stringify(app.about);
+  const partAbout = JSON.stringify(part.about);
+  await i.call('wakeAt', { key: 'k', at: '2026-03-02T09:10:00Z' }, app);
+  await i.call('wakeAt', { key: 'k', at: '2026-03-02T09:20:00Z' }, part);
+  assert.deepEqual(
+    p.pending(appA).map((w) => [w.from, w.key, w.at]),
+    [
+      [[], 'k', '2026-03-02T09:10:00Z'],
+      [['budget'], 'k', '2026-03-02T09:20:00Z'],
+    ],
+  );
+  // The part replacing its key leaves the app's in place.
+  await i.call('wakeAt', { key: 'k', at: '2026-03-02T09:30:00Z' }, part);
+  assert.deepEqual(
+    p.pending(appA).map((w) => [w.from, w.at]),
+    [
+      [[], '2026-03-02T09:10:00Z'],
+      [['budget'], '2026-03-02T09:30:00Z'],
+    ],
+  );
+  clock.advance(10 * 60_000);
+  assert.deepEqual(heard, [['k', appAbout]]);
+  // The app scheduling the key again and cancelling it leaves the part's in place.
+  await i.call('wakeAt', { key: 'k', at: '2026-03-02T09:25:00Z' }, ctx(carol));
+  assert.equal(await i.call('cancel', { key: 'k' }, ctx(carol)), true);
+  assert.equal(await i.call('cancel', { key: 'k' }, ctx(carol)), false);
+  // A part of the part is another definition again.
+  assert.equal(await i.call('cancel', { key: 'k' }, withAbout(ctx(bob), { person: { id: 'bob' }, from: ['budget', 'ledger'] })), false);
+  clock.advance(20 * 60_000);
+  assert.deepEqual(heard, [
+    ['k', appAbout],
+    ['k', partAbout],
+  ]);
+  // The limit counts every wake of the instance, whatever definition scheduled it.
+  await i.call('wakeAt', { key: 'a', at: '2026-03-02T11:00:00Z' }, app);
+  await i.call('wakeAt', { key: 'a', at: '2026-03-02T11:00:00Z' }, part);
+  await i.call('wakeAt', { key: 'b', at: '2026-03-02T11:00:00Z' }, part);
+  await refuses(i.call('wakeAt', { key: 'b', at: '2026-03-02T11:00:00Z' }, app), /3 pending/);
+});
+
+test('scheduler: wakes of an app and its part survive the instance stopping, each with its own about', async () => {
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  const p = schedulerProvider({ clock });
+  const first = await connect(p, {}, appA, 'scheduler');
+  const app = ctx(alice);
+  const part = ctx(agentFor(null), undefined, undefined, ['budget']);
+  await first.call('wakeAt', { key: 'k', at: '2026-03-02T10:00:00Z' }, app);
+  await first.call('wakeAt', { key: 'k', at: '2026-03-02T10:05:00Z' }, part);
+  first.dispose?.();
+  assert.equal(clock.pending, 0);
+  clock.advance(2 * 3600_000);
+  const again = await connect(p, {}, appA, 'scheduler');
+  clock.advance(0);
+  assert.deepEqual(
+    p.pending(appA).map((w) => [w.from, w.key, w.held]),
+    [
+      [[], 'k', true],
+      [['budget'], 'k', true],
+    ],
+  );
+  const heard: [string, string][] = [];
+  again.subscribe!('wake', (w, about) => heard.push([(w as { at: string }).at, JSON.stringify(about)]));
+  await ticks(2);
+  assert.deepEqual(heard, [
+    ['2026-03-02T10:00:00Z', JSON.stringify(app.about)],
+    ['2026-03-02T10:05:00Z', JSON.stringify(part.about)],
+  ]);
+  assert.deepEqual(p.pending(appA), []);
 });
 
 test('scheduler: wakes are kept by the instance, delivered once, and survive the instance stopping', async () => {

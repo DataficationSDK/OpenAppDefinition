@@ -26,5 +26,5 @@ test('the package exports its browser entry and its node entry', async () => {
   for (const name of ['notifyProvider', 'schedulerProvider', 'httpProvider', 'filesProvider', 'mediaProvider', 'locationProvider', 'directoryProvider', 'recordsProvider', 'shareProvider', 'clipboardProvider', 'scriptedProviders', 'validateSample', 'providersFor', 'FileStore', 'RecordStore']) {
     assert.equal(typeof main[name], 'function', name);
   }
-  for (const name of ['readSample', 'readSampleBeside', 'loadRecords', 'saveRecords']) assert.equal(typeof node[name], 'function', name);
+  for (const name of ['readSample', 'readSampleBeside', 'loadRecords', 'saveRecords', 'loadWakes', 'saveWakes']) assert.equal(typeof node[name], 'function', name);
 });

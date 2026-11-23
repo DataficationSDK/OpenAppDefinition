@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ManualClock } from '@openappdefinition/runtime';
+import type { AppRef, FileRefPolicy } from '@openappdefinition/runtime';
 import { FileStore, ProviderError, clipboardProvider, filesProvider, mediaProvider, placeholderPhoto, placeholderRecording, scriptedInteractions, shareProvider } from '../src/index.ts';
 import type { FileContent, FileRef, ScriptedInteractions } from '../src/index.ts';
 import { aborted, agentFor, alice, appA, appB, appFor, bob, carol, connect, counter, ctx, refuses } from './helpers.ts';
@@ -138,8 +139,8 @@ test('files: save encodes per as, asks the person where to save, and returns nul
   assert.deepEqual(
     person.asked().slice(0, 2).map((a) => a.interaction),
     [
-      { kind: 'saveFile', name: 'report.csv', mediaType: 'text/csv', size: 37 },
-      { kind: 'saveFile', name: 'cancel.txt', mediaType: 'text/plain', size: 1 },
+      { kind: 'saveFile', name: 'report.csv', mediaType: 'text/csv', size: 37, bytes: new TextEncoder().encode('a,b,c\r\n1,\'=SUM(A1),\r\n2,,"{""x"":1}"\r\n') },
+      { kind: 'saveFile', name: 'cancel.txt', mediaType: 'text/plain', size: 1, bytes: new TextEncoder().encode('x') },
     ],
   );
   assert.deepEqual(s.handings(ref.id), [{ app: appA, person: 'alice', via: 'save' }]);
@@ -157,6 +158,46 @@ test('files: save encodes per as, asks the person where to save, and returns nul
   await refuses(i.call('save', { name: 'a', content: { a: 1 }, as: 'records' }, ctx()), /list of objects/);
   const small = await connect(filesProvider({ store: new FileStore({ insecureIdsForTests: counter(), maxFileBytes: 4 }), interactions: person }));
   await refuses(small.call('save', { name: 'a', content: 'hello' }, ctx()), /larger than 4 bytes/);
+});
+
+test('files: save hands the content to the person\'s save interface, and the bytes that arrive are the bytes saved', async () => {
+  const s = store();
+  const arrived: Uint8Array[] = [];
+  let cancel = false;
+  const person = asks({
+    answers: {
+      saveFile: (req) => {
+        if (req.interaction.kind !== 'saveFile') return { done: false };
+        arrived.push(req.interaction.bytes);
+        assert.equal(req.interaction.size, req.interaction.bytes.byteLength);
+        return cancel ? { done: false } : { done: true, name: 'mine.bin' };
+      },
+    },
+  });
+  const i = await connect(filesProvider({ store: s, interactions: person }), {}, appA);
+  const binary = new Uint8Array([0, 255, 1, 254, 137, 80, 78, 71, 13, 10, 26, 10]);
+  const ref = (await i.call('save', { name: 'blob.bin', content: Buffer.from(binary).toString('base64'), as: 'base64' }, ctx())) as FileRef;
+  assert.deepEqual([...arrived[0]!], [...binary]);
+  assert.deepEqual([...s.resolve(ref.uri!, appA)!.bytes], [...binary], 'the stored copy is what the person was handed');
+  assert.equal(ref.name, 'mine.bin');
+  // The host's copy is its own: changing it changes nothing stored.
+  arrived[0]!.fill(7);
+  assert.equal(await i.call('read', { file: ref, as: 'base64' }, ctx()), Buffer.from(binary).toString('base64'));
+  // Text arrives as the UTF-8 the file holds.
+  const text = (await i.call('save', { name: 'note.txt', content: 'h\u00e9llo' }, ctx())) as FileRef;
+  assert.deepEqual([...arrived[1]!], [...new TextEncoder().encode('h\u00e9llo')]);
+  assert.equal(text.size, 6);
+  // A cancelled save was handed the content and stores nothing.
+  cancel = true;
+  const before = s.list().length;
+  assert.equal(await i.call('save', { name: 'gone.txt', content: 'secret' }, ctx()), null);
+  assert.deepEqual([...arrived[2]!], [...new TextEncoder().encode('secret')]);
+  assert.equal(s.list().length, before);
+  // Content over the store's limit is never handed over.
+  const small = asks({ answers: { saveFile: { done: true } } });
+  const j = await connect(filesProvider({ store: new FileStore({ insecureIdsForTests: counter(), maxFileBytes: 4 }), interactions: small }));
+  await refuses(j.call('save', { name: 'a', content: 'hello' }, ctx()), /larger than 4 bytes/);
+  assert.deepEqual(small.asked(), []);
 });
 
 test('files: an instance cannot read another instance\'s file, whatever reference it presents', async () => {
@@ -189,6 +230,40 @@ test('files: an instance cannot read another instance\'s file, whatever referenc
   assert.equal(s.resolve(ref!.uri!, { id: 'com.example.c', instance: 'c' }), undefined);
   assert.deepEqual([...s.resolve(ref!.uri!, appA)!.bytes], [137, 80, 78, 71]);
   assert.throws(() => new FileStore({ uriPrefix: 'https:' }), TypeError);
+});
+
+test('file store: as the host\'s file reference policy, a reference is good only on the instance it was issued to', async () => {
+  const s = store();
+  const p = filesProvider({ store: s, interactions: picks(photo) });
+  // Two instances of one definition.
+  const one: AppRef = { id: appA.id, instance: 'a-1' };
+  const two: AppRef = { id: appA.id, instance: 'a-2' };
+  const a = await connect(p, {}, one);
+  const b = await connect(p, {}, two);
+  const [ref] = (await a.call('pick', {}, ctx())) as FileRef[];
+  const policy: FileRefPolicy = s;
+  const shown = { uri: ref!.uri!, id: ref!.id };
+  assert.equal(policy.accepts(shown, alice, one), true);
+  assert.equal(policy.accepts({ uri: ref!.uri! }, agentFor(bob), one), true, 'within its instance, for anyone acting there');
+  assert.equal(policy.accepts(shown, alice, two), false, 'a reference of instance a-1 offered on instance a-2');
+  assert.equal(policy.accepts({ uri: ref!.uri! }, alice, two), false);
+  assert.equal(policy.accepts(shown, alice, appB), false);
+  // Every other check of the store says the same on the other instance.
+  assert.equal(s.owns(ref, two), false);
+  assert.equal(s.refFor(ref, two), undefined);
+  assert.equal(s.refForUri(ref!.uri!, two), undefined);
+  assert.equal(s.resolve(ref!.uri!, two), undefined);
+  assert.equal(s.isHostReference(ref!.uri!, { app: two }), false);
+  await refuses(b.call('read', { file: ref, as: 'base64' }, ctx()), /not available/);
+  // A forged pairing, a uri the store never issued, and no instance at all are refused.
+  assert.equal(policy.accepts({ uri: ref!.uri!, id: 'f-99' }, alice, one), false);
+  assert.equal(policy.accepts({ uri: 'oad-file:f-404' }, alice, one), false);
+  assert.equal(policy.accepts({ id: ref!.id } as never, alice, one), false);
+  assert.equal((policy.accepts as (ref: unknown, principal: unknown) => boolean)(shown, alice), false, 'a caller that names no instance is refused');
+  assert.equal(policy.accepts(shown, alice, { id: appA.id } as never), false);
+  // A file the host gives to the other instance is issued to it as well.
+  s.give(ref!.id, two);
+  assert.equal(policy.accepts(shown, alice, two), true);
 });
 
 test('files: aborted calls and disposed connections are refused', async () => {

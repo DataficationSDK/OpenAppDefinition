@@ -33,7 +33,7 @@ const host = new Host({ registry, providers: set.providers, approver, clock, isH
 | `InteractionHost`, `Interaction`, `InteractionRequest`, `InteractionResult`, `INTERACTION_KINDS` | The interface a host supplies so that a person completes an interactive operation in the host's own interface (below). |
 | `scriptedInteractions(options)` | A stand-in for the person, for tests and demos, that answers as told and records what it was asked. |
 | `placeholderPhoto()`, `placeholderRecording()` | A one-pixel PNG and a silent WAV, for a scripted person's answers. |
-| `FileStore` | Files held by the host, shared by the files, media and share providers, with who handed each to which instance. `isHostReference` and `resolve` are for the host and its renderer. |
+| `FileStore` | Files held by the host, shared by the files, media and share providers, with who handed each to which instance. `isHostReference`, `accepts` (so the store itself serves as `HostConfig.fileRefs`) and `resolve` are for the host and its renderer. |
 | `RecordStore` | Record collections of instances (and of the host), with `seed`, `snapshot` and `restore`. |
 | `scriptedProviders(linked, sample, options)` | Providers that answer from a sample document, with recorded calls, `emit` and per-operation handlers. |
 | `validateSample(linked, sample)` | Problems in a sample document. |
@@ -42,7 +42,7 @@ const host = new Host({ registry, providers: set.providers, approver, clock, isH
 | `treeBindings(linked)` | The capabilities of a definition and its parts that a host connects a provider for. |
 | `ProviderError`, `CallContext` | The error every provider throws, with `code` `capability.failed` or `capability.unavailable`; what a provider is told about each call. |
 | `ONCE_KEEP_MS`, `compareCodePoints`, `compareValues`, `passes` | How long `once` records are kept; the record sort order and filter, for hosts and tests. |
-| `/node`: `readSample`, `readSampleBeside`, `loadRecords`, `saveRecords` | Reading sample documents and keeping a record store in a file. |
+| `/node`: `readSample`, `readSampleBeside`, `loadRecords`, `saveRecords`, `loadWakes`, `saveWakes` | Reading sample documents, and keeping a record store and a scheduler's wakes in files. |
 
 ## What every provider is told
 
@@ -52,7 +52,7 @@ The runtime connects a provider once per instance (`connect(config, { app, alias
 - `person`: the person on whose behalf the call is made (`{ id, name }`), or `null` when the work acts for no person;
 - `signal`: aborted when the call times out or the instance is disposed;
 - `once`: the key of a call step's `once`, when it has one;
-- `about`: whom the work of the call belongs to, as the event context of an event the call schedules (`{ person?: { id, name? } }`), when the runtime passes it.
+- `about`: whom the work of the call belongs to, always given: `{ person: { id, name }, from }` for a person, `{ standIn: { id, kind, name }, from }` for a principal acting for no person, where `from` is the part path of the definition whose steps made the call (`[]` for the app itself, `['budget']` for a part). A provider reads `from` and nothing else in it; the whole of it is handed back unchanged as the `EventContext` of an event that follows from the call (a scheduler `wake`).
 
 Every provider takes the person from `CallContext.person` and nowhere else: never from the connection, never from a "current user" of the host. An event a provider delivers names the person it belongs to in `EventContext.person` when the contract says it belongs to one.
 
@@ -66,7 +66,7 @@ Every provider takes the person from `CallContext.person` and nowhere else: neve
 | clipboard (personal) | the person's clipboard | nothing | the person's own clipboard in every instance, as their device's is |
 | share (personal) | the person asked to share; `once` effects are the person's | nothing | nothing |
 | notify | `send` reaches the person of the call; `sendTo` sends on that person's behalf; the outbox is kept per recipient | `once` effects | nothing |
-| scheduler | each wake belongs to whom the work that scheduled it belongs (`about`, or the person of the call) and is delivered with exactly that | the wakes and their keys (a key is the instance's, so a per-person wake puts `user.person.id` in its key); they survive the instance stopping | nothing |
+| scheduler | each wake belongs to whom the work that scheduled it belongs (the call's `about`) and is delivered with exactly that | the wakes and their keys, per definition of the instance (a key is the instance's, so a per-person wake puts `user.person.id` in its key); they survive the instance stopping | nothing |
 | directory | `me` is the person of the call | nothing | the directory is the organization's: every instance sees the same people |
 | records | nothing: records are not personal | the collections the instance names, read and changed by all its people | only collections the host declares its own with `hostCollection` |
 | http | nothing: the credential lookup is told nothing about the caller | the configured origin and credential (the owner's, connected for the origin, carried by every call of the instance whoever is using the app) | nothing |
@@ -95,7 +95,7 @@ interface InteractionRequest {
 
 type Interaction =
   | { kind: 'pickFiles'; accept: FileKind[]; multiple: boolean }
-  | { kind: 'saveFile'; name: string; mediaType: string; size: number }   // name is the app's suggestion
+  | { kind: 'saveFile'; name: string; mediaType: string; size: number; bytes: Uint8Array } // name is the app's suggestion, bytes the content
   | { kind: 'capturePhoto'; facing: 'any' | 'front' | 'back' }
   | { kind: 'captureAudio'; maxDurationMs?: number }
   | { kind: 'share'; title?: string; text?: string; url?: string; files?: FileRef[] }
@@ -107,12 +107,13 @@ type InteractionResult =
 ```
 
 - The host shows the interaction in its own interface, says which app asks (`app.name`) and, when `agent` is set, that an agent started the work, and resolves with what the person produced: `files` for `pickFiles`, `file` for `capturePhoto` and `captureAudio`, optionally the `name` they chose for `saveFile`, nothing more for `share` and `operation`.
+- **`saveFile` carries the content.** `bytes` is the file's content, `size` bytes long and within the store's `maxFileBytes` (a larger file fails before anyone is asked). The host hands it to the person's own save interface (a download in a browser, a save dialog elsewhere) and to nothing else. It is the host's own copy: whatever the host does with it, the stored copy and its reference stay as saved, under the name the person chose. A cancelled save stores nothing.
 - A cancel gives the contract's answer: `[]` for `pick`, `null` for `save` and the captures, `false` for `share.send`. An `operation` that is cancelled fails.
 - Whatever the host returns is checked: only files of an accepted kind, and one unless `multiple`; a photo must be an image and a recording audio; a name must be a file name. A host error becomes a fixed message.
 - **With no interaction host**, or for work that acts for no person, an interactive operation fails with a `ProviderError` whose `code` is `capability.unavailable`, and nothing is stored.
 - The runtime checks before calling that the person has an active surface; the provider asks the host only after that.
 
-`scriptedInteractions({ answers, maxAsked })` is the stand-in a test or demo constructs on purpose: `answers` maps a kind to a result or a function of the request, a kind left out is cancelled, and `asked({ person?, kind? })` lists every request with the person asked, the app, and the agent.
+`scriptedInteractions({ answers, maxAsked })` is the stand-in a test or demo constructs on purpose: `answers` maps a kind to a result or a function of the request, a kind left out is cancelled, and `asked({ person?, kind? })` lists every request with the person asked, the app, and the agent (a `saveFile` with a copy of its `bytes`, which count against `maxAskedBytes` by their length in bytes, once, beside the size of the rest of the record).
 
 The non-interactive `files.read`, given by use like `pick`, reads only a file the host issued to the calling instance (picked, saved, captured, or handed over through the host): any other reference fails as if there were no such file.
 
@@ -175,13 +176,19 @@ When a limit on what is kept is reached, a call that would pass it fails with a 
 
 ### scheduler
 
-`schedulerProvider({ clock?, maxPending?, maxAheadMs?, adjust? })`
+`schedulerProvider({ clock?, maxPending?, maxPendingBytes?, maxAheadMs?, adjust? })`
 
-- Wakes are kept by the instance, per bound capability (part path and alias) and key, and timed on the injected clock. Each is delivered once, as `wake`, to the connection of the instance that listens.
-- **A wake belongs to the person on whose behalf it was scheduled.** When the runtime passes `CallContext.about` with the `wakeAt` call, the wake keeps it and its event carries it unchanged; otherwise the event names the person of the call in `EventContext.person`, so its rules act for them. Work that belongs to nobody (no `about` and no person) cannot schedule a wake: `wakeAt` fails with `capability.failed`. The call that last replaced a key decides whom the wake belongs to.
-- **A time that has passed** is due at once: `wakeAt` returns the current time and the event follows when the clock next runs timers. **A repeated key** replaces the earlier wake. `cancel` returns whether one was pending. `adjust` lets a host move a wake later (never earlier) where its platform limits background work. The event's `at` is the time `wakeAt` returned.
-- **The instance stopping.** The runtime disposes the provider instance when the instance's last session ends. Its clock timers are released and the wakes are kept; they are armed again when the instance connects again. A wake that falls due while the instance is stopped is held and delivered once, to the next connection that subscribes to `wake`. The runtime does not run an instance that no session holds open, so a held wake is delivered when someone next opens the app.
-- Long waits are re-armed in steps, so a platform that clamps timer delays never fires early. `pending(app?)` lists pending and held wakes with their person.
+- Wakes are kept by the instance, per bound capability (part path and alias), per definition that scheduled them (`about.from`) and per key, and timed on the injected clock. Each is delivered once, as `wake`, to the connection of the instance that listens.
+- **A wake belongs to whom the work that scheduled it belongs.** The wake keeps the `wakeAt` call's `CallContext.about` whole and its event hands it back unchanged as the `EventContext`, so its rules act for that person, or for the stand-in of work that acts for no person. The call that last replaced a key decides whom the wake belongs to.
+- **`about` is read before anything is scheduled.** It must be plain JSON of at most `MAX_ABOUT_BYTES` (8192) bytes of UTF-8 text, with `from` a list of strings; only `from` is read. A call whose `about` is missing, not plain data, too large, or has no `from` (or one that is not a list of strings) schedules and cancels nothing and fails with `capability.failed`: the scheduler could not tell whose wake it is.
+- **Each definition has its own keys.** A part whose scheduler is mapped to the including app's shares the app's connection; `from` keeps their wakes apart. Scheduling, replacing and cancelling a key touch only the wakes of the same `from`, so neither the app nor a part can replace or cancel the other's wake, and each wake's event carries the `about`, and so the `from`, of the call that scheduled it. `pending(app?)` lists every wake with its `from`; `maxPending` (default 100) and `maxPendingBytes` (default 512 KiB) count every wake of the instance, across its bound capabilities and definitions, as before.
+- **A time that has passed** is due at once: `wakeAt` returns the current time and the event follows when the clock next runs timers. **A repeated key** of the same definition replaces the earlier wake. `cancel` returns whether one was pending. `adjust` lets a host move a wake later (never earlier) where its platform limits background work. The event's `at` is the time `wakeAt` returned.
+- **The instance stopping.** The runtime disposes the provider instance when the instance's last session ends. Its clock timers are released and the wakes are kept, each with its `from` and `about`; they are armed again when the instance connects again. A wake that falls due while the instance is stopped is held and delivered once, to the next connection that subscribes to `wake`. The runtime does not run an instance that no session holds open, so a held wake is delivered when someone next opens the app.
+- Long waits are re-armed in steps, so a platform that clamps timer delays never fires early. `pending(app?)` lists pending and held wakes with their person, `from` and `about`.
+- **Keeping wakes across a restart.** `snapshot()` returns every pending and held wake as plain JSON (`format: "oad-wakes"`, version 1), each with what `pending` lists: the instance, the part path and alias of the capability, `from`, the key, `at`, the person or null, the call's `about` whole and whether it is held. `restore(snapshot)` replaces every pending wake with the snapshot's, never adding to them, and releases the timers of those it replaces. It checks the whole snapshot first, as strictly as `wakeAt` checks a call: plain JSON with no accessors and no field it does not know, the format and version, each field's shape, the key's rules, `about` within `MAX_ABOUT_BYTES` with `from` equal to the wake's, `at` in the UTC form the scheduler writes and no further ahead than `maxAheadMs`, no key twice for one instance, capability and definition, and `maxPending` and `maxPendingBytes` per instance. A snapshot that fails a check, or is of a later version, is refused with a `TypeError` that says which check, and the wakes stay as they were.
+- **A restored wake.** One whose time has passed is held: it is delivered once, to the first connection of its instance and capability that subscribes to `wake`, or at once when one already listens. One ahead is armed when its instance connects and fires at its time. Its event carries the stored `at` and `about` unchanged.
+- **Saving.** `onChange(listener)` is told `{ kind, app }` after a wake is `scheduled`, `replaced`, `cancelled`, `delivered` or `cleared`, and after a restore (`restored`, with `app: null`). It carries no key and no `about`. A listener that throws harms nothing; the call returns a function that stops. A host saves the snapshot on each change and restores it at start; on Node, `saveWakes(scheduler, path)` writes it to a temporary file readable only by its owner and renames it into place, and `loadWakes(scheduler, path)` restores it (a missing file loads nothing and returns false; a damaged file throws and changes nothing).
+- **An app that is removed.** `clearPending(app)` drops every wake of that instance, across its capabilities and definitions, releases their timers, tells `onChange` (`cleared`) when it dropped any, and returns how many it dropped.
 
 ### http
 
@@ -207,6 +214,7 @@ Every request goes to the one origin named by `config.origin`, and nowhere else.
 - `pick` and `save` are asked of the person through `interactions`, as above. `save` encodes the content per `as` (`text`; `json`, pretty printed; `records` as CSV, or tab-separated when the name ends in `.tsv` or the media type is tab-separated, with the field names in order first seen and nested values as JSON text; `base64`, strictly decoded). Names are single file names, never paths. The media type is the one given, or inferred from `as` and the name's extension. With `guardFormulas` (the default), text cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, tab or carriage return) are written with a leading `'`.
 - `read` returns `text` (UTF-8, refused if not valid), `json`, `records` (comma- or tab-separated, first row as headings, every value as text, headings required and unique; bounded as the limits say before any object is built) or `base64`.
 - For the host: `store.isHostReference(value, { app })` suits `HostConfig.isHostReference` and answers for the instance asking; `store.resolve(uri, app)` returns the bytes, media type and name so a renderer can show an image, only for a file issued to `app`, which it requires.
+- **A file reference is good for one instance.** `store.accepts(ref, principal, app)` is the check of file references an agent passes in action input, so a host may give the store itself as `HostConfig.fileRefs`. It accepts a reference only when its `uri` was issued to `app`, the instance the call is made on, and an `id` given with it is the one issued with that `uri`. A reference issued to another instance, also another instance of the same definition, is refused, and so is every reference when no instance is named. Every other check of the store (`lookup`, `owns`, `refFor`, `refForUri`, `resolve`, `isHostReference`) answers per instance the same way; a file the host gives to another instance with `store.give` is issued to that instance too.
 - **Keeping files.** The store holds files in memory. A host that keeps them elsewhere follows `onChange` (a file `added`, `given` to another instance or `deleted`), reads each one with `exportFile(id)` (id, uri, name, media type, creation time, owners, who handed it to each, and bytes) and puts it back with `restore(record)` after a restart. `restore` checks the record as strictly as a new file, takes a `uri` only of this store's own form, refuses an id or uri it already holds, and raises no change. `refForUri(uri, app)` gives the reference behind an issued `uri` to an instance that was given the file.
 
 ### media
@@ -312,7 +320,7 @@ Options (`ProvidersForOptions`):
 
 - **Records belong to the instance.** The contract names a collection "in the provider's terms"; this provider keeps each instance's collections apart (instances share nothing) unless the host declares a collection its own.
 - **A file reference is good for every person of its instance.** The provider cannot see where a reference is kept, so it follows the rule that a reference kept in `shared` state shares the file: any person of the instance may read a reference issued to it. Who handed it over is recorded, not enforced.
-- **Wakes per bound capability.** Wake keys are per instance and, within it, per capability alias and part path, so a part never replaces the wakes of the app that includes it. A held wake waits until the instance runs again.
+- **Wakes per bound capability and definition.** Wake keys are per instance and, within it, per capability alias and part path and per definition that scheduled them (`about.from`), so a part never replaces or cancels the wakes of the app that includes it, also when its scheduler is mapped to the app's. A held wake waits until the instance runs again.
 - **Which effects are made once.** `notify`, `http.send`, `share.send` and the records writes honour `once`, with the answer kept only up to 16 KiB.
 - **The order among lists, and among objects,** in a records sort: by the length of the canonical text, then a hash, then the text.
 - **Time and size limits** of `http` (30 s, 1 MiB each way), and every limit in the table above.
@@ -331,7 +339,7 @@ Options (`ProvidersForOptions`):
 - **Name resolution.** The HTTP provider refuses private and special addresses written in the origin, but a public name that resolves to a private address (DNS rebinding, internal split-horizon names) is not detected: the provider does not resolve names. A host that needs that protection must enforce it in its network layer or its `fetch`.
 - The redirect and opaque-response behaviour depends on the platform's `fetch`. In browsers, cross-origin requests are subject to CORS, and response headers not exposed by the service are invisible.
 - Scrubbing an echoed credential is best effort: a service that transforms the credential (for example decodes a basic credential) can still send it back in another form.
-- Files, records, wakes, the outbox, `once` records and the clipboards live in memory. Records can be saved with `saveRecords`, and files kept through `onChange`, `exportFile` and `restore`; nothing else persists across a restart of the host.
+- Files, records, wakes, the outbox, `once` records and the clipboards live in memory. Records can be saved with `saveRecords`, wakes with `saveWakes` (or `snapshot` and `restore`), and files kept through `onChange`, `exportFile` and `restore`; the outbox, `once` records and the clipboards do not persist across a restart of the host.
 - The location grid coarsens latitude and longitude by the same angle, so cells are narrower east to west near the poles.
 
 ## Tests

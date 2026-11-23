@@ -26,8 +26,13 @@ export const INTERACTION_KINDS: readonly InteractionKind[] = ['pickFiles', 'save
 export type Interaction =
   /** `files.pick`: choose files of these kinds, one unless `multiple`. */
   | { kind: 'pickFiles'; accept: FileKind[]; multiple: boolean }
-  /** `files.save`: choose where to save a new file; `name` is the app's suggestion. */
-  | { kind: 'saveFile'; name: string; mediaType: string; size: number }
+  /**
+   * `files.save`: choose where to save a new file; `name` is the app's
+   * suggestion and `bytes` the file's content (`size` bytes, within the
+   * store's limit). The host hands `bytes` to the person's own save
+   * interface (a download in a browser) and to nothing else.
+   */
+  | { kind: 'saveFile'; name: string; mediaType: string; size: number; bytes: Uint8Array }
   /** `media.capturePhoto`: take one photo. */
   | { kind: 'capturePhoto'; facing: 'any' | 'front' | 'back' }
   /** `media.captureAudio`: record one audio clip, at most `maxDurationMs` long when the app set a limit. */
@@ -170,6 +175,26 @@ export interface ScriptedInteractions extends InteractionHost {
   clear(): void;
 }
 
+/** A copy of an interaction for the record, with a copy of the content a save hands over. */
+function recorded(interaction: Interaction): Interaction {
+  if (interaction.kind !== 'saveFile') return plainJson(interaction, 'the interaction') as Interaction;
+  const { bytes, ...rest } = interaction;
+  if (!(bytes instanceof Uint8Array)) fail('the interaction is not usable');
+  return { ...(plainJson(rest, 'the interaction') as Omit<typeof interaction, 'bytes'>), bytes: bytes.slice() };
+}
+
+/**
+ * The size a record of a request counts against the record's budget: its
+ * JSON text without the content a save hands over, plus that content's
+ * length in bytes. Bytes turned into JSON would count several times over
+ * and take long to measure.
+ */
+function askedSize(asked: AskedInteraction): number {
+  const i = asked.interaction;
+  if (i.kind !== 'saveFile') return jsonSize(asked);
+  return jsonSize({ ...asked, interaction: { ...i, bytes: null } }) + i.bytes.byteLength;
+}
+
 /**
  * A stand-in for the person, for tests and demos. A test constructs it on
  * purpose with the answers the person would give; every request is recorded
@@ -191,7 +216,7 @@ export function scriptedInteractions(options: ScriptedInteractionsOptions = {}):
       if (typeof a === 'function') result = await a(request);
       else if (a !== undefined) result = a;
       const asked: AskedInteraction = {
-        interaction: plainJson(request.interaction, 'the interaction') as Interaction,
+        interaction: recorded(request.interaction),
         app: { ...request.app },
         alias: request.alias,
         part: [...request.part],
@@ -199,7 +224,7 @@ export function scriptedInteractions(options: ScriptedInteractionsOptions = {}):
         agent: request.agent === null ? null : { ...request.agent },
         done: isObject(result) && result.done === true,
       };
-      log.push(asked, jsonSize(asked));
+      log.push(asked, askedSize(asked));
       return result;
     },
     asked(filter) {
