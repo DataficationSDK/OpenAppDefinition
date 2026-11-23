@@ -1,0 +1,583 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.support-dashboard-premium",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Support Dashboard (premium charts)",
+    "description": "The support dashboard with its priority chart drawn by a commercial chart control that adds a target line, value labels and export. On a host without that control it falls back to the core chart and works the same.",
+    "license": "Apache-2.0",
+    "tags": ["support", "dashboard", "tickets"],
+    "icon": "chat",
+    "derivedFrom": {
+      "id": "com.example.support-dashboard",
+      "version": "1.0.0",
+      "digest": "sha256-10zw1Kroqqvbt8iY_sPVtCn65jFQ6WJWy4vxP7gAGOw"
+    }
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
+      "charts": { "id": "com.example.premium-charts", "version": "^1.2.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "types": {
+    "Ticket": {
+      "title": "Ticket",
+      "description": "One support ticket as the help desk keeps it.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "subject": { "type": "string" },
+        "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"] },
+        "status": { "type": "string", "enum": ["new", "open", "pending", "solved", "closed"] },
+        "requester": { "type": "string" },
+        "assignee": { "type": ["string", "null"] },
+        "channel": { "type": "string", "enum": ["email", "chat", "phone", "web"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subject", "priority", "status", "requester", "assignee", "channel", "createdAt", "updatedAt"],
+      "additionalProperties": true
+    },
+    "TicketPage": {
+      "title": "Ticket page",
+      "description": "One page of tickets from the help desk, with the cursor for the next page and the total when the help desk knows it.",
+      "type": "object",
+      "properties": {
+        "items": { "type": "array", "items": {"$ref": "#/types/Ticket"} },
+        "next": { "type": "string" },
+        "total": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "Filters": {
+      "title": "Ticket filters",
+      "description": "What the ticket list is narrowed to.",
+      "type": "object",
+      "properties": {
+        "priority": { "type": ["string", "null"], "enum": ["urgent", "high", "normal", "low", null] },
+        "status": {
+          "type": "string",
+          "enum": ["active", "new", "open", "pending", "solved", "closed", "any"]
+        },
+        "search": { "type": "string" }
+      },
+      "required": ["priority", "status", "search"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "helpdesk": {
+      "contract": "core:records",
+      "description": "The help desk's ticket collection. The app only reads it.",
+      "config": { "collection": "support-tickets" }
+    },
+    "files": {
+      "contract": "core:files",
+      "description": "Lets the premium chart save itself, or its data, to a file in a place you choose.",
+      "required": false
+    }
+  },
+  "grants": {
+    "readTickets": {
+      "capability": "helpdesk",
+      "scopes": ["records.read"],
+      "reason": "Read support tickets, including subjects, requesters and assignees, to count them by priority and list them. The app never changes or deletes tickets.",
+      "rate": { "count": 600, "per": "PT1H" }
+    },
+    "chartExport": {
+      "capability": "files",
+      "scopes": ["files.save"],
+      "reason": "The premium chart can save the chart as an image, or its numbers as a spreadsheet, to a place you pick each time. Nothing is saved without you choosing where.",
+      "rate": { "count": 20, "per": "P1D" },
+      "required": false
+    }
+  },
+  "state": {
+    "overview": {
+      "type": "TicketPage",
+      "description": "The 500 most recently updated tickets that are not solved or closed, used for the counts and the chart.",
+      "source": {
+        "call": "helpdesk.list",
+        "with": {
+          "filter": [{"field": "status", "op": "in", "value": ["new", "open", "pending"]}],
+          "sort": [{"field": "updatedAt", "direction": "desc"}],
+          "limit": 500
+        },
+        "refresh": { "every": "PT1H", "on": ["open"] }
+      }
+    },
+    "filters": {
+      "type": "Filters",
+      "initial": { "priority": null, "status": "active", "search": "" },
+      "description": "What the ticket list is narrowed to. Remembered between visits."
+    },
+    "sortKey": {
+      "type": "core:SortKey",
+      "initial": { "field": "updatedAt", "direction": "desc" },
+      "description": "How the ticket list is ordered. Remembered between visits."
+    },
+    "page": { "type": "integer", "initial": 1, "scope": "session", "description": "Which page of the ticket list is showing." },
+    "cursors": {
+      "type": { "type": "array", "items": {"type": ["string", "null"]} },
+      "initial": [null],
+      "scope": "session",
+      "description": "The help desk's cursor for each page visited so far: the first page has none."
+    },
+    "searchDraft": {
+      "type": "string?",
+      "scope": "session",
+      "description": "The search text being typed, applied when the search is submitted."
+    },
+    "ticketPage": {
+      "type": "TicketPage",
+      "description": "The page of tickets currently listed, filtered, ordered and paged by the help desk.",
+      "source": {
+        "call": "helpdesk.list",
+        "with": {
+          "filter": "=(state.filters.priority == null ? [] : [{'field': 'priority', 'op': 'eq', 'value': state.filters.priority}]) + (state.filters.status == 'any' ? [] : (state.filters.status == 'active' ? [{'field': 'status', 'op': 'in', 'value': ['new', 'open', 'pending']}] : [{'field': 'status', 'op': 'eq', 'value': state.filters.status}])) + (state.filters.search == '' ? [] : [{'field': 'subject', 'op': 'contains', 'value': state.filters.search}])",
+          "sort": "=[state.sortKey]",
+          "limit": 50,
+          "cursor": "=state.cursors[state.page - 1]"
+        },
+        "refresh": { "every": "PT1H", "on": ["open", "change"] }
+      }
+    },
+    "openTickets": {
+      "type": "Ticket[]",
+      "derive": "default(state.overview.items, [])",
+      "description": "Open tickets used for the counts."
+    },
+    "byPriority": {
+      "type": "any",
+      "derive": "state.openTickets.groupBy(t, t.priority)",
+      "description": "Open tickets grouped by priority."
+    },
+    "priorityChart": {
+      "type": "any[]",
+      "derive": "[{'priority': 'urgent', 'label': 'Urgent'}, {'priority': 'high', 'label': 'High'}, {'priority': 'normal', 'label': 'Normal'}, {'priority': 'low', 'label': 'Low'}].map(p, {'priority': p.priority, 'label': p.label, 'waitingOnUs': default(state.byPriority[p.priority], []).count(t, t.status != 'pending'), 'waitingOnCustomer': default(state.byPriority[p.priority], []).count(t, t.status == 'pending')})",
+      "description": "For each priority, how many open tickets wait on the team and how many wait on the customer."
+    },
+    "openCount": {
+      "type": "integer",
+      "derive": "default(state.overview.total, size(state.openTickets))",
+      "description": "How many tickets are open, including any beyond the 500 counted in the chart."
+    },
+    "urgentCount": {
+      "type": "integer",
+      "derive": "size(default(state.byPriority['urgent'], []))",
+      "description": "Open urgent tickets."
+    },
+    "unassignedCount": {
+      "type": "integer",
+      "derive": "state.openTickets.count(t, default(t.assignee, null) == null)",
+      "description": "Open tickets nobody is assigned to."
+    },
+    "oldestOpenDays": {
+      "type": "integer?",
+      "derive": "size(state.openTickets) == 0 ? null : daysBetween(state.openTickets.minBy(t, t.createdAt).createdAt, env.now)",
+      "description": "How many days the oldest open ticket has been waiting."
+    },
+    "chartIsPartial": {
+      "type": "boolean",
+      "derive": "has(state.overview.next)",
+      "description": "Whether there are more open tickets than the chart counts."
+    }
+  },
+  "actions": {
+    "filterTickets": {
+      "description": "Narrow the ticket list by priority, status or words in the subject. Fields left out keep their current setting; a null priority means any priority.",
+      "internal": true,
+      "input": {
+        "priority": { "type": "string?", "description": "urgent, high, normal or low; null for any.", "required": false },
+        "status": {
+          "type": "string",
+          "description": "active (new, open or pending), new, open, pending, solved, closed, or any.",
+          "required": false
+        },
+        "search": { "type": "string", "description": "Words the subject must contain; empty for no search.", "required": false }
+      },
+      "allow": "(!has(input.priority) || input.priority == null || input.priority in ['urgent', 'high', 'normal', 'low']) && (!has(input.status) || input.status in ['active', 'new', 'open', 'pending', 'solved', 'closed', 'any'])",
+      "steps": [
+        {
+          "set": "state.filters",
+          "to": {
+            "priority": "=has(input.priority) ? input.priority : state.filters.priority",
+            "status": "=has(input.status) ? input.status : state.filters.status",
+            "search": "=has(input.search) ? trim(input.search) : state.filters.search"
+          }
+        },
+        { "set": "state.page", "to": 1 },
+        { "set": "state.cursors", "to": [null] }
+      ]
+    },
+    "clearFilters": {
+      "description": "Show every active ticket again, with no priority filter or search.",
+      "internal": true,
+      "steps": [
+        { "set": "state.filters", "to": {"priority": null, "status": "active", "search": ""} },
+        { "set": "state.searchDraft", "to": null },
+        { "set": "state.page", "to": 1 },
+        { "set": "state.cursors", "to": [null] }
+      ]
+    },
+    "sortTickets": {
+      "description": "Order the ticket list by a column.",
+      "internal": true,
+      "input": {
+        "field": {
+          "type": "string",
+          "description": "The column to order by: subject, priority, status, requester, assignee, createdAt or updatedAt."
+        },
+        "direction": {
+          "type": { "type": "string", "enum": ["asc", "desc"] },
+          "description": "asc for smallest or earliest first, desc for largest or latest first."
+        }
+      },
+      "allow": "input.field in ['subject', 'priority', 'status', 'requester', 'assignee', 'createdAt', 'updatedAt']",
+      "steps": [
+        { "set": "state.sortKey", "to": {"field": "=input.field", "direction": "=input.direction"} },
+        { "set": "state.page", "to": 1 },
+        { "set": "state.cursors", "to": [null] }
+      ]
+    },
+    "goToPage": {
+      "description": "Show another page of the ticket list. The help desk pages by cursor, so only pages already visited and the next one can be reached.",
+      "internal": true,
+      "input": {
+        "page": { "type": "integer", "description": "The page to show, counting from 1." }
+      },
+      "allow": "input.page >= 1 && (input.page <= size(state.cursors) || (input.page == size(state.cursors) + 1 && has(state.ticketPage.next)))",
+      "steps": [
+        {
+          "if": "input.page > size(state.cursors)",
+          "then": [{"append": "state.cursors", "value": "=state.ticketPage.next"}]
+        },
+        { "set": "state.page", "to": "=input.page" }
+      ]
+    },
+    "findTickets": {
+      "description": "Look up support tickets by priority, status or words in the subject, newest activity first. Returns up to the requested number of tickets.",
+      "input": {
+        "priority": { "type": "string?", "description": "urgent, high, normal or low; leave out for any.", "required": false },
+        "status": {
+          "type": "string",
+          "description": "active (new, open or pending), new, open, pending, solved, closed, or any.",
+          "default": "active"
+        },
+        "search": { "type": "string", "description": "Words the subject must contain.", "default": "" },
+        "limit": { "type": "integer", "description": "Most tickets to return, up to 100.", "default": 20 }
+      },
+      "output": "Ticket[]",
+      "allow": "input.limit >= 1 && input.limit <= 100",
+      "steps": [
+        {
+          "call": "helpdesk.list",
+          "with": {
+            "filter": "=(default(input.priority, null) == null ? [] : [{'field': 'priority', 'op': 'eq', 'value': input.priority}]) + (input.status == 'any' ? [] : (input.status == 'active' ? [{'field': 'status', 'op': 'in', 'value': ['new', 'open', 'pending']}] : [{'field': 'status', 'op': 'eq', 'value': input.status}])) + (trim(input.search) == '' ? [] : [{'field': 'subject', 'op': 'contains', 'value': trim(input.search)}])",
+            "sort": [{"field": "updatedAt", "direction": "desc"}],
+            "limit": "=input.limit"
+          },
+          "as": "found"
+        },
+        { "return": "=found.items" }
+      ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "Use findTickets to look tickets up. The counts by priority come from the 500 most recently updated open tickets; chartIsPartial says whether there are more.",
+      "tools": { "include": ["findTickets"] },
+      "resources": {
+        "include": ["openCount", "urgentCount", "unassignedCount", "oldestOpenDays", "priorityChart", "chartIsPartial"]
+      }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Support tickets",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:text",
+                "id": "freshness",
+                "props": {
+                  "style": "caption",
+                  "value": "=sources.overview.status == 'loading' && state.overview == null ? 'Loading tickets...' : (sources.overview.updatedAt == null ? 'Not loaded yet' : `Updated ${round(durationBetween(sources.overview.updatedAt, env.now) / 60)} minutes ago. Refreshes every hour.`)"
+                }
+              },
+              {
+                "control": "core:alert",
+                "id": "overviewError",
+                "when": "sources.overview.status == 'error'",
+                "props": {
+                  "title": "Could not load the ticket counts",
+                  "message": "=state.overview == null ? 'The help desk did not answer. The counts will appear at the next hourly refresh.' : 'Showing the counts from the last successful refresh.'",
+                  "tone": "warning"
+                }
+              },
+              {
+                "control": "core:grid",
+                "props": { "variant": "dashboard" },
+                "children": [
+                  { "control": "core:stat", "props": {"label": "Open tickets", "value": "=state.openCount"} },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Urgent",
+                      "value": "=state.urgentCount",
+                      "trend": "=state.urgentCount > 0 ? {'direction': 'up', 'label': 'Needs attention', 'sentiment': 'negative'} : {'direction': 'flat', 'label': 'None open', 'sentiment': 'positive'}"
+                    }
+                  },
+                  { "control": "core:stat", "props": {"label": "Unassigned", "value": "=state.unassignedCount"} },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Oldest open ticket",
+                      "value": "=state.oldestOpenDays == null ? 'None' : `${state.oldestOpenDays} days`"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "charts:breakdownChart",
+                "id": "byPriority",
+                "props": {
+                  "kind": "bar",
+                  "label": "Open tickets by priority",
+                  "items": "=state.priorityChart",
+                  "category": "label",
+                  "series": [
+                    { "field": "waitingOnUs", "label": "Waiting on us", "color": "category1" },
+                    { "field": "waitingOnCustomer", "label": "Waiting on the customer", "color": "category2" }
+                  ],
+                  "stacked": true,
+                  "referenceLines": [{"value": 5, "label": "Target: no more than 5 open in any priority", "tone": "warning"}],
+                  "showValues": true,
+                  "exportable": "=capabilities.files.available"
+                },
+                "on": {
+                  "select": { "run": "filterTickets", "with": {"priority": "=event.item.priority", "status": "active"} }
+                },
+                "fallback": {
+                  "control": "core:chart",
+                  "id": "byPriorityBasic",
+                  "props": {
+                    "kind": "bar",
+                    "label": "Open tickets by priority",
+                    "items": "=state.priorityChart",
+                    "category": "label",
+                    "series": [
+                      { "field": "waitingOnUs", "label": "Waiting on us", "color": "category1" },
+                      { "field": "waitingOnCustomer", "label": "Waiting on the customer", "color": "category2" }
+                    ],
+                    "stacked": true
+                  },
+                  "on": {
+                    "select": { "run": "filterTickets", "with": {"priority": "=event.item.priority", "status": "active"} }
+                  }
+                }
+              },
+              {
+                "control": "core:text",
+                "when": "state.chartIsPartial",
+                "props": {
+                  "style": "caption",
+                  "value": "=`The chart counts the 500 most recently updated of ${state.openCount} open tickets.`"
+                }
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Tickets" },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal", "align": "end" },
+                    "children": [
+                      {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Priority",
+                          "value": "=default(state.filters.priority, 'any')",
+                          "options": [
+                            { "value": "any", "label": "Any priority" },
+                            { "value": "urgent", "label": "Urgent" },
+                            { "value": "high", "label": "High" },
+                            { "value": "normal", "label": "Normal" },
+                            { "value": "low", "label": "Low" }
+                          ]
+                        },
+                        "on": {
+                          "change": { "run": "filterTickets", "with": {"priority": "=event.value == 'any' ? null : event.value"} }
+                        }
+                      },
+                      {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Status",
+                          "value": "=state.filters.status",
+                          "options": [
+                            { "value": "active", "label": "Not solved yet" },
+                            { "value": "new", "label": "New" },
+                            { "value": "open", "label": "Open" },
+                            { "value": "pending", "label": "Waiting on customer" },
+                            { "value": "solved", "label": "Solved" },
+                            { "value": "closed", "label": "Closed" },
+                            { "value": "any", "label": "Any status" }
+                          ]
+                        },
+                        "on": { "change": {"run": "filterTickets", "with": {"status": "=event.value"}} }
+                      },
+                      {
+                        "control": "core:form",
+                        "props": { "label": "Search tickets", "submitLabel": "Search" },
+                        "on": {
+                          "submit": { "run": "filterTickets", "with": {"search": "=default(state.searchDraft, '')"} }
+                        },
+                        "children": [
+                          {
+                            "control": "core:textInput",
+                            "props": { "label": "Words in the subject", "hint": "For example: refund" },
+                            "bind": { "value": "state.searchDraft" }
+                          }
+                        ]
+                      },
+                      {
+                        "control": "core:button",
+                        "when": "state.filters.priority != null || state.filters.status != 'active' || state.filters.search != ''",
+                        "props": { "label": "Clear filters", "variant": "quiet", "icon": "close" },
+                        "on": { "press": {"run": "clearFilters"} }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:alert",
+                    "when": "sources.ticketPage.status == 'error'",
+                    "props": {
+                      "title": "Could not load this page of tickets",
+                      "message": "=state.ticketPage == null ? 'The help desk did not answer. Try changing a filter, or come back later.' : 'Showing the page as it was last loaded.'",
+                      "tone": "danger"
+                    }
+                  },
+                  {
+                    "control": "core:progress",
+                    "when": "sources.ticketPage.status == 'loading'",
+                    "props": { "label": "Loading tickets" }
+                  },
+                  {
+                    "control": "core:table",
+                    "id": "tickets",
+                    "props": {
+                      "label": "Support tickets",
+                      "items": "=default(state.ticketPage.items, [])",
+                      "complete": false,
+                      "pageSize": 50,
+                      "page": "=state.page",
+                      "total": "=default(state.ticketPage.total, null)",
+                      "sort": "=state.sortKey",
+                      "columns": [
+                        { "field": "subject", "label": "Subject", "sortable": true },
+                        { "field": "priority", "label": "Priority", "format": "custom", "sortable": true },
+                        { "field": "status", "label": "Status", "sortable": true },
+                        { "field": "requester", "label": "Requester", "sortable": true },
+                        { "field": "assignee", "label": "Assignee", "sortable": true },
+                        { "field": "updatedAt", "label": "Last activity", "format": "datetime", "sortable": true }
+                      ],
+                      "empty": "=state.filters.priority == null && state.filters.search == '' ? 'No tickets with this status.' : 'No tickets match these filters.'"
+                    },
+                    "slots": {
+                      "cell": {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=upper(substring(value, 0, 1)) + substring(value, 1)",
+                          "tone": "=value == 'urgent' ? 'danger' : (value == 'high' ? 'warning' : 'neutral')"
+                        }
+                      }
+                    },
+                    "on": {
+                      "sort": { "run": "sortTickets", "with": {"field": "=event.field", "direction": "=event.direction"} },
+                      "page": { "run": "goToPage", "with": {"page": "=event.page"} },
+                      "select": { "navigate": "ticket", "with": {"id": "=event.item.id"} }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "ticket": {
+          "title": "Ticket",
+          "input": { "id": {"type": "string", "description": "Which ticket to show."} },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:alert",
+                "when": "!default(state.ticketPage.items, []).exists(t, t.id == view.id)",
+                "props": {
+                  "title": "This ticket is no longer in the list",
+                  "message": "It may have changed since the list was loaded. Go back to see the current list.",
+                  "tone": "info"
+                }
+              },
+              {
+                "control": "core:stack",
+                "each": {
+                  "in": "default(state.ticketPage.items, []).filter(t, t.id == view.id)",
+                  "as": "ticket",
+                  "key": "ticket.id"
+                },
+                "children": [
+                  { "control": "core:heading", "props": {"value": "=ticket.subject", "level": 1} },
+                  {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal" },
+                    "children": [
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=`Priority: ${ticket.priority}`",
+                          "tone": "=ticket.priority == 'urgent' ? 'danger' : (ticket.priority == 'high' ? 'warning' : 'neutral')"
+                        }
+                      },
+                      { "control": "core:badge", "props": {"label": "=`Status: ${ticket.status}`"} },
+                      { "control": "core:badge", "props": {"label": "=`Via ${ticket.channel}`"} }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": { "value": "=`Requested by ${ticket.requester} on ${toDate(ticket.createdAt)}.`" }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=ticket.assignee == null ? 'Nobody is assigned yet.' : `Assigned to ${ticket.assignee}.`"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`Last activity ${round(durationBetween(ticket.updatedAt, env.now) / 3600)} hours ago.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:button",
+                "props": { "label": "Back to tickets", "icon": "back" },
+                "on": { "press": {"navigate": "back"} }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

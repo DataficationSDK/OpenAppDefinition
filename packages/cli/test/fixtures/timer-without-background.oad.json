@@ -1,0 +1,16 @@
+{
+  "oad": "0.2",
+  "id": "com.example.counter",
+  "version": "1.0.0",
+  "meta": { "name": "Counter", "description": "Counts the minutes while it is open." },
+  "state": {
+    "minutes": { "type": "integer", "initial": 0, "description": "Minutes counted so far." }
+  },
+  "rules": {
+    "count": {
+      "description": "Every minute, add one to the count.",
+      "when": { "every": "PT1M" },
+      "do": [ { "set": "state.minutes", "to": "=state.minutes + 1" } ]
+    }
+  }
+}

@@ -13,6 +13,10 @@ type Def = Record<string, any>;
 const CORE = 'org.openappdefinition.core';
 const DESIGN = 'org.openappdefinition.design.default';
 const fixtures = join(repo, 'packages/cli/test/fixtures/upgrade');
+// What upgrading each 0.1 definition under `fixtures` gives, one folder per app, so a folder can serve as a registry.
+const upgraded = join(fixtures, 'upgraded');
+// The 0.2 definition the premium dashboard derives from.
+const origin = join(fixtures, 'origin/support-dashboard.oad.json');
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 /** A small OAD 0.1 definition; `edit` adds what a test needs. */
@@ -224,7 +228,7 @@ test('upgrading the 0.1 examples gives their 0.2 forms, or lists exactly the dec
   for (const name of ['trip-savings', 'purchase-approval']) {
     const r = await run(['upgrade', join(fixtures, name, `${name}.oad.json`), ...registry, ...(approval[name] ?? [])]);
     assert.equal(r.code, 0, `${name}: ${r.stderr}`);
-    assert.deepEqual(JSON.parse(r.stdout), readJson(join(repo, 'examples', name, `${name}.oad.json`)), name);
+    assert.deepEqual(JSON.parse(r.stdout), readJson(join(upgraded, name, `${name}.oad.json`)), name);
   }
   // Without the approval, the escalation's background scope, which covers more in 0.2, holds the upgrade back.
   const unapproved = await run(['upgrade', '--json', join(fixtures, 'purchase-approval/purchase-approval.oad.json'), ...registry]);
@@ -243,16 +247,16 @@ test('upgrading the 0.1 examples gives their 0.2 forms, or lists exactly the dec
   const p = pr.document;
   assert.deepEqual(p.grants.readTickets.operations, ['list', 'get', 'changed']);
   delete p.grants.readTickets.operations;
-  p.meta.derivedFrom.digest = await digest(readJson(join(repo, 'examples/support-dashboard/support-dashboard.oad.json')));
-  assert.deepEqual(p, readJson(join(repo, 'examples/support-dashboard-premium/support-dashboard-premium.oad.json')));
-  // The part is pinned to its 0.1 content.
-  const planner = await run(['upgrade', '--json', join(fixtures, 'trip-planner/trip-planner.oad.json'), ...registry, '--registry', join(repo, 'examples/trip-savings')]);
+  p.meta.derivedFrom.digest = await digest(readJson(origin));
+  assert.deepEqual(p, readJson(join(upgraded, 'support-dashboard-premium/support-dashboard-premium.oad.json')));
+  // The part is pinned to its 0.1 content, and the registry holds its 0.2 form.
+  const planner = await run(['upgrade', '--json', join(fixtures, 'trip-planner/trip-planner.oad.json'), ...registry, '--registry', join(upgraded, 'trip-savings')]);
   const pj = JSON.parse(planner.stdout);
   assert.equal(planner.code, 1);
   assert.deepEqual(pj.decisions.map((d: Def) => [d.code, d.pointer]), [['partDigest', '/uses/definitions/tripSavings/digest']]);
   assert.deepEqual(pj.diagnostics.map((d: Def) => d.code), ['uses.digestMismatch']);
-  pj.document.uses.definitions.tripSavings.digest = await digest(readJson(join(repo, 'examples/trip-savings/trip-savings.oad.json')));
-  assert.deepEqual(pj.document, readJson(join(repo, 'examples/trip-planner/trip-planner.oad.json')), 'with the choice made, it is the 0.2 example');
+  pj.document.uses.definitions.tripSavings.digest = await digest(readJson(join(upgraded, 'trip-savings/trip-savings.oad.json')));
+  assert.deepEqual(pj.document, readJson(join(upgraded, 'trip-planner/trip-planner.oad.json')), 'with the choice made, it is the 0.2 form');
   // The shuffle numbers tiles by the outer position, which 0.2 reads as the tile's own.
   const game = await run(['upgrade', '--json', join(fixtures, 'word-game/word-game.oad.json'), ...registry]);
   assert.equal(game.code, 1);

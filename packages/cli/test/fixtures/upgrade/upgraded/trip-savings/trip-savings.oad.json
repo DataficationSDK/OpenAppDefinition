@@ -1,0 +1,470 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.trip-savings",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Trip Savings",
+    "description": "Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.",
+    "license": "Apache-2.0",
+    "tags": ["savings", "travel", "goals"],
+    "icon": "star"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" },
+      "finance": { "id": "com.example.finance", "version": "^1.0.0" }
+    },
+    "design": { "id": "org.openappdefinition.design.default", "version": "^0.2.0" }
+  },
+  "types": {
+    "CashDeposit": {
+      "title": "Cash deposit",
+      "description": "Money set aside outside the bank, such as cash in a jar, that should still count toward the goal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "amount": { "type": "number", "minimum": 0 },
+        "date": { "type": "string", "format": "date" },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "amount", "date", "note"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "bank": {
+      "contract": "finance:accounts",
+      "description": "Your bank, used only to see money arriving in your savings accounts so progress keeps itself up to date."
+    },
+    "notify": {
+      "contract": "core:notify",
+      "description": "Lets the app tell you when you pass the halfway mark, reach the goal, or start falling behind.",
+      "required": false
+    }
+  },
+  "grants": {
+    "readSavingsDeposits": {
+      "capability": "bank",
+      "scopes": ["transactions.read"],
+      "reason": "See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.",
+      "where": "input.accountKind == 'savings' && input.direction == 'in'",
+      "rate": { "count": 24, "per": "P1D" },
+      "duration": "P1Y"
+    },
+    "progressNotices": {
+      "capability": "notify",
+      "scopes": ["notify.self"],
+      "reason": "Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.",
+      "rate": { "count": 3, "per": "P1D" },
+      "required": false
+    }
+  },
+  "state": {
+    "goal": {
+      "type": "number",
+      "initial": 5000,
+      "description": "How much you want to have saved for the trip, in your own currency."
+    },
+    "targetDate": {
+      "type": "date?",
+      "initial": "=datePart(env.today, 'month') < 6 ? `${datePart(env.today, 'year')}-06-21` : `${datePart(env.today, 'year') + 1}-06-21`",
+      "description": "The day you want the money by. Starts as the first day of the coming summer."
+    },
+    "startDate": {
+      "type": "date",
+      "initial": "=env.today",
+      "description": "The day you started saving. Only deposits from this day on count."
+    },
+    "cashDeposits": {
+      "type": "CashDeposit[]",
+      "initial": [],
+      "description": "Money you set aside outside the bank, which still counts toward the goal."
+    },
+    "deposits": {
+      "type": "finance:Transaction[]",
+      "sensitive": true,
+      "description": "Money that arrived in your savings accounts since you started.",
+      "source": {
+        "call": "bank.listTransactions",
+        "with": { "accountKind": "savings", "direction": "in", "since": "=state.startDate" },
+        "refresh": { "every": "PT6H", "on": ["open", "change", "bank.transactionPosted"] }
+      }
+    },
+    "celebrated": {
+      "type": "integer[]",
+      "initial": [],
+      "description": "Milestones already celebrated, as percentages of the goal, so each one is announced only once."
+    },
+    "lastBehindNotice": {
+      "type": "date?",
+      "description": "When you were last told you were falling behind, so the reminder comes at most once a week."
+    },
+    "noticeProblem": {
+      "type": "string?",
+      "scope": "device",
+      "description": "Why the last notification could not be sent, if it failed."
+    },
+    "formError": {
+      "type": "string?",
+      "scope": "session",
+      "description": "The problem with the last form you submitted, shown beside the form."
+    },
+    "draftGoal": { "type": "number?", "scope": "session", "description": "The goal being typed into the goal form." },
+    "draftDate": { "type": "date?", "scope": "session", "description": "The date being chosen in the goal form." },
+    "draftCash": { "type": "number?", "scope": "session", "description": "The amount being typed into the cash form." },
+    "draftNote": { "type": "string?", "scope": "session", "description": "The note being typed into the cash form." },
+    "bankSaved": {
+      "type": "number",
+      "derive": "default(state.deposits, []).filter(d, !d.pending).sumBy(d, d.amount)",
+      "description": "Money that has arrived in your savings accounts since you started, not counting deposits the bank is still processing."
+    },
+    "cashSaved": {
+      "type": "number",
+      "derive": "state.cashDeposits.sumBy(d, d.amount)",
+      "description": "Money you set aside outside the bank."
+    },
+    "saved": {
+      "type": "number",
+      "derive": "state.bankSaved + state.cashSaved",
+      "description": "Everything saved toward the trip so far."
+    },
+    "remaining": {
+      "type": "number",
+      "derive": "max(state.goal - state.saved, 0)",
+      "description": "How much is still left to save."
+    },
+    "progress": {
+      "type": "number",
+      "derive": "state.goal > 0 ? min(state.saved / state.goal, 1) : 0",
+      "description": "The share of the goal saved so far, from 0 to 1."
+    },
+    "daysLeft": {
+      "type": "integer?",
+      "derive": "state.targetDate == null ? null : max(daysBetween(env.today, state.targetDate), 0)",
+      "description": "Days until the target date, or null when there is no date."
+    },
+    "perWeek": {
+      "type": "number?",
+      "derive": "state.daysLeft == null ? null : (state.daysLeft < 7 ? state.remaining : round(state.remaining / (state.daysLeft / 7), 2))",
+      "description": "How much to put aside each week from now on to reach the goal by the target date."
+    },
+    "expectedByNow": {
+      "type": "number?",
+      "derive": "state.targetDate == null ? null : state.goal * min(max(daysBetween(state.startDate, env.today), 0) / max(daysBetween(state.startDate, state.targetDate), 1), 1)",
+      "description": "How much you would have saved by today if you saved the same amount every day from the start."
+    },
+    "onTrack": {
+      "type": "boolean",
+      "derive": "state.expectedByNow == null || state.saved >= state.expectedByNow * 0.9",
+      "description": "Whether savings are within a tenth of where an even pace would put them today."
+    },
+    "recentDeposits": {
+      "type": "any[]",
+      "derive": "slice(reverse((default(state.deposits, []).map(d, {id: d.id, date: d.date, description: d.description, amount: d.amount, source: 'Bank'}) + state.cashDeposits.map(c, {id: c.id, date: c.date, description: c.note, amount: c.amount, source: 'Cash'})).sortBy(r, r.date)), 0, 20)",
+      "description": "The twenty most recent bank and cash deposits, newest first, for display."
+    }
+  },
+  "actions": {
+    "setGoal": {
+      "description": "Change how much you want to save and, optionally, the date you want it by.",
+      "input": {
+        "amount": { "type": "number", "description": "The new savings target, in your currency." },
+        "by": { "type": "date?", "description": "The new target date. Leave it out to keep the current date.", "required": false }
+      },
+      "output": "number",
+      "allow": "input.amount > 0 && (default(input.by, null) == null || input.by > env.today)",
+      "steps": [
+        { "set": "state.goal", "to": "=input.amount" },
+        { "if": "default(input.by, null) != null", "then": [ { "set": "state.targetDate", "to": "=input.by" } ] },
+        { "set": "state.celebrated", "to": "=state.celebrated.filter(p, p <= state.saved / input.amount * 100)" },
+        { "set": "state.formError", "to": null },
+        { "emit": "goalChanged", "with": { "goal": "=input.amount", "targetDate": "=state.targetDate" } },
+        { "return": "=input.amount" }
+      ]
+    },
+    "addCashDeposit": {
+      "description": "Count money you set aside outside the bank, such as cash in a jar, toward the goal.",
+      "input": {
+        "amount": { "type": "number", "description": "How much you set aside, in your currency." },
+        "note": { "type": "string", "description": "A short note to recognize it by, such as Birthday money.", "default": "Cash" },
+        "on": { "type": "date", "description": "When you set it aside. Leave it out for today.", "required": false }
+      },
+      "output": "string",
+      "allow": "input.amount > 0",
+      "steps": [
+        { "append": "state.cashDeposits", "value": { "id": "=uuid()", "amount": "=input.amount", "date": "=default(input.on, env.today)", "note": "=input.note" } },
+        { "set": "state.formError", "to": null },
+        { "emit": "cashDepositAdded", "with": { "amount": "=input.amount" } },
+        { "return": "=state.cashDeposits[size(state.cashDeposits) - 1].id" }
+      ]
+    },
+    "removeCashDeposit": {
+      "description": "Remove a cash deposit you added by mistake.",
+      "input": {
+        "id": { "type": "string", "description": "Which cash deposit to remove." }
+      },
+      "allow": "state.cashDeposits.exists(c, c.id == input.id)",
+      "steps": [
+        { "remove": "state.cashDeposits", "where": "item.id == input.id" }
+      ]
+    },
+    "startOver": {
+      "description": "Start saving from today: forget cash deposits, ignore bank deposits before today and reset the milestones. The goal and date stay as they are.",
+      "confirm": true,
+      "steps": [
+        { "set": "state.startDate", "to": "=env.today" },
+        { "set": "state.cashDeposits", "to": [] },
+        { "set": "state.celebrated", "to": [] },
+        { "set": "state.lastBehindNotice", "to": null }
+      ]
+    }
+  },
+  "rules": {
+    "celebrateHalfway": {
+      "description": "The first time your savings pass half of the goal, celebrate and send a notification.",
+      "when": { "becomes": "state.progress >= 0.5" },
+      "if": "!(50 in state.celebrated) && state.progress < 1",
+      "do": [
+        { "append": "state.celebrated", "value": 50 },
+        { "emit": "milestoneReached", "with": { "percent": 50, "saved": "=state.saved", "goal": "=state.goal" } },
+        {
+          "call": "notify.send",
+          "with": { "title": "Halfway there", "body": "You have saved half of what you need for the trip.", "view": "home" },
+          "onError": [ { "set": "state.noticeProblem", "to": "=error.message" } ]
+        }
+      ]
+    },
+    "celebrateGoal": {
+      "description": "The first time your savings reach the goal, celebrate and send a notification.",
+      "when": { "becomes": "state.saved >= state.goal" },
+      "if": "!(100 in state.celebrated) && state.goal > 0",
+      "do": [
+        { "append": "state.celebrated", "value": 100 },
+        { "emit": "goalReached", "with": { "saved": "=state.saved", "goal": "=state.goal" } },
+        {
+          "call": "notify.send",
+          "with": { "title": "Goal reached", "body": "You have saved everything you need for the trip.", "view": "home", "urgency": "high" },
+          "onError": [ { "set": "state.noticeProblem", "to": "=error.message" } ]
+        }
+      ]
+    },
+    "warnWhenBehind": {
+      "description": "When fresh bank data shows you have fallen behind an even pace, tell you how much to save each week to catch up, at most once a week.",
+      "when": { "becomes": "sources.deposits.status == 'ready' && !state.onTrack && state.saved < state.goal" },
+      "if": "state.lastBehindNotice == null || daysBetween(state.lastBehindNotice, env.today) >= 7",
+      "do": [
+        { "set": "state.lastBehindNotice", "to": "=env.today" },
+        { "emit": "fellBehind", "with": { "saved": "=state.saved", "expected": "=state.expectedByNow", "perWeek": "=state.perWeek" } },
+        {
+          "call": "notify.send",
+          "with": { "title": "A little behind", "body": "=`Putting aside ${round(state.perWeek)} a week from now on gets you there in time.`", "view": "home" },
+          "onError": [ { "set": "state.noticeProblem", "to": "=error.message" } ]
+        }
+      ]
+    }
+  },
+  "exports": {
+    "inputs": { "goal": "state.goal", "targetDate": "state.targetDate" },
+    "state": ["saved", "remaining", "progress", "perWeek", "onTrack"],
+    "actions": ["addCashDeposit"],
+    "events": ["goalReached", "milestoneReached", "fellBehind"],
+    "views": ["summary"]
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "Amounts are in the user's own currency. Bank deposits into savings accounts are counted automatically; use addCashDeposit only for money saved outside the bank. Use setGoal when the user changes the target or the date. startOver needs the user's confirmation.",
+      "tools": {
+        "include": ["setGoal", "addCashDeposit", "removeCashDeposit", "startOver"]
+      },
+      "resources": {
+        "include": ["goal", "targetDate", "saved", "remaining", "progress", "perWeek", "daysLeft", "onTrack", "cashDeposits"]
+      },
+      "events": { "include": ["goalReached", "milestoneReached", "fellBehind", "goalChanged"] }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Trip savings",
+          "body": {
+            "control": "core:stack",
+            "props": { "gap": "large" },
+            "children": [
+              {
+                "control": "core:alert",
+                "id": "bankError",
+                "when": "sources.deposits.status == 'error'",
+                "props": {
+                  "title": "Could not reach your bank",
+                  "message": "=`Showing what was saved at the last successful check. ${default(sources.deposits.error.message, '')}`",
+                  "tone": "warning"
+                }
+              },
+              {
+                "control": "core:alert",
+                "id": "goalReached",
+                "when": "state.saved >= state.goal && state.goal > 0",
+                "props": { "title": "You reached your goal", "message": "Everything you need for the trip is saved.", "tone": "success" }
+              },
+              {
+                "control": "core:alert",
+                "id": "behind",
+                "when": "!state.onTrack && state.saved < state.goal && sources.deposits.status == 'ready'",
+                "props": { "title": "A little behind", "message": "Saving the weekly amount below from now on still gets you there in time.", "tone": "warning" }
+              },
+              {
+                "control": "core:progress",
+                "props": {
+                  "value": "=state.deposits == null && sources.deposits.status == 'loading' ? null : state.saved",
+                  "max": "=state.goal",
+                  "label": "Saved toward your trip"
+                }
+              },
+              {
+                "control": "core:grid",
+                "props": { "columns": 2 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Saved so far", "value": "=state.saved", "format": "currency" } },
+                  { "control": "core:stat", "props": { "label": "Still to save", "value": "=state.remaining", "format": "currency" } },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Put aside each week",
+                      "value": "=state.perWeek == null ? 'Set a date' : state.perWeek",
+                      "format": "currency",
+                      "trend": "=state.onTrack ? {'direction': 'flat', 'label': 'On track', 'sentiment': 'positive'} : {'direction': 'down', 'label': 'Behind an even pace', 'sentiment': 'negative'}"
+                    }
+                  },
+                  {
+                    "control": "core:stat",
+                    "props": { "label": "Days to go", "value": "=state.daysLeft == null ? 'No date set' : state.daysLeft" }
+                  }
+                ]
+              },
+              {
+                "control": "core:stack",
+                "props": { "variant": "toolbar" },
+                "children": [
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Change goal", "icon": "edit" },
+                    "on": {
+                      "press": [
+                        { "set": "state.draftGoal", "to": "=state.goal" },
+                        { "set": "state.draftDate", "to": "=state.targetDate" },
+                        { "navigate": "editGoal" }
+                      ]
+                    }
+                  },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Add cash", "icon": "add" },
+                    "on": { "press": { "navigate": "addCash" } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Recent deposits", "description": "Bank deposits refresh every few hours. Cash deposits are the ones you added yourself." },
+                "children": [
+                  {
+                    "control": "core:progress",
+                    "when": "state.deposits == null && sources.deposits.status == 'loading'",
+                    "props": { "label": "Checking your bank" }
+                  },
+                  {
+                    "control": "core:table",
+                    "props": {
+                      "label": "Recent deposits",
+                      "items": "=state.recentDeposits",
+                      "columns": [
+                        { "field": "date", "label": "Date", "format": "date", "sortable": true },
+                        { "field": "description", "label": "Description" },
+                        { "field": "source", "label": "From" },
+                        { "field": "amount", "label": "Amount", "format": "currency", "sortable": true },
+                        { "field": "remove", "label": "Remove", "format": "custom" }
+                      ],
+                      "pageSize": 10,
+                      "empty": "No deposits yet. Money moved into a savings account shows up here within a few hours."
+                    },
+                    "slots": {
+                      "cell": {
+                        "control": "core:button",
+                        "when": "item.source == 'Cash'",
+                        "props": { "label": "Remove", "variant": "quiet", "icon": "delete" },
+                        "on": { "press": { "run": "removeCashDeposit", "with": { "id": "=item.id" } } }
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:text",
+                "when": "state.noticeProblem != null",
+                "props": { "value": "=`Notifications are not reaching you: ${state.noticeProblem}`", "style": "caption" }
+              }
+            ]
+          }
+        },
+        "editGoal": {
+          "title": "Change your goal",
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Savings goal", "submitLabel": "Save goal", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "run": "setGoal", "with": { "amount": "=state.draftGoal", "by": "=state.draftDate" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] },
+                { "if": "state.formError == null", "then": [ { "navigate": "back" } ] }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:numberInput", "props": { "label": "How much do you want to save?", "format": "currency", "min": 1, "required": true }, "bind": { "value": "state.draftGoal" } },
+              { "control": "core:dateInput", "props": { "label": "By when?", "hint": "Leave empty to keep the current date.", "min": "=env.today" }, "bind": { "value": "state.draftDate" } },
+              { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That goal could not be saved", "message": "=default(state.formError, '')", "tone": "danger" } }
+            ]
+          }
+        },
+        "addCash": {
+          "title": "Add cash savings",
+          "body": {
+            "control": "core:form",
+            "props": { "label": "Cash deposit", "submitLabel": "Add", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "run": "addCashDeposit", "with": { "amount": "=state.draftCash", "note": "=default(state.draftNote, 'Cash')" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] },
+                { "if": "state.formError == null", "then": [ { "set": "state.draftCash", "to": null }, { "set": "state.draftNote", "to": null }, { "navigate": "back" } ] }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:numberInput", "props": { "label": "Amount", "format": "currency", "min": 0.01, "required": true }, "bind": { "value": "state.draftCash" } },
+              { "control": "core:textInput", "props": { "label": "Note", "hint": "For example: birthday money", "maxLength": 80 }, "bind": { "value": "state.draftNote" } },
+              { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That deposit could not be added", "message": "=default(state.formError, '')", "tone": "danger" } }
+            ]
+          }
+        },
+        "summary": {
+          "title": "Trip savings",
+          "body": {
+            "control": "core:group",
+            "props": { "title": "Savings", "variant": "card" },
+            "children": [
+              { "control": "core:progress", "props": { "value": "=state.saved", "max": "=state.goal", "label": "Saved toward the trip" } },
+              {
+                "control": "core:stack",
+                "props": { "direction": "horizontal" },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "Still to save", "value": "=state.remaining", "format": "currency" } },
+                  { "control": "core:stat", "props": { "label": "Each week", "value": "=state.perWeek == null ? 'Set a date' : state.perWeek", "format": "currency" } }
+                ]
+              },
+              { "control": "core:text", "when": "sources.deposits.status == 'error'", "props": { "value": "Could not reach the bank; figures are from the last successful check.", "style": "caption" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

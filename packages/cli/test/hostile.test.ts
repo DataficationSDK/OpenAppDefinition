@@ -258,7 +258,8 @@ test('a failed write leaves the original file as it was', async () => {
 });
 
 test('colour is used only on a terminal, and never with NO_COLOR', async () => {
-  const f = 'examples/word-game/word-game.oad.json';
+  // A valid definition with one warning, so there is something to colour.
+  const f = 'packages/cli/test/fixtures/timer-without-background.oad.json';
   const plain = await run(['validate', f]);
   assert.ok(!plain.stdout.includes(ESC));
   const tty = await run(['validate', f], { isTTY: { stdout: true, stderr: true } });

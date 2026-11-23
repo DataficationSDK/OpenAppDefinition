@@ -393,7 +393,7 @@ test('--history refuses an unchanged version unless --keep-version is given', as
     const r = await run(args);
     assert.equal(r.code, 1);
     assert.match(r.stderr, /the version is still "1\.0\.0": raise it in the patch, or pass --keep-version/);
-    assert.equal(readJson(s.file).meta.name, 'Trip Savings');
+    assert.equal(readJson(s.file).meta.name, 'Trip savings');
     const k = await run([...args, '--keep-version']);
     assert.equal(k.code, 0, k.stderr);
     assert.equal(readJson(s.file).meta.name, 'Renamed');
@@ -447,7 +447,7 @@ test('undo reverts the last entry, shortens the history and prints the summary o
     const printed = await run(['undo', s.file]);
     assert.equal(printed.code, 0, printed.stderr);
     assert.deepEqual(JSON.parse(printed.stdout), JSON.parse(original));
-    assert.match(printed.stderr, /Changed: The app is now called “Trip Savings”/);
+    assert.match(printed.stderr, /Changed: The app is now called “Trip savings”/);
     assert.deepEqual(readJson(s.file), renamed, 'printing writes nothing');
 
     const dry = await run(['undo', s.file, '--in-place', '--dry-run']);

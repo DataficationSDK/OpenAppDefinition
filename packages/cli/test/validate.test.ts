@@ -6,6 +6,8 @@ import { digest } from '@openappdefinition/core';
 import { repo, run, readJson, tempDir, writeJson } from './helpers.ts';
 
 const conformance = join(repo, 'conformance/0.2');
+// Valid, with exactly one warning: a repeating rule that runs only while the app is open, without saying that is intended.
+const oneWarning = 'packages/cli/test/fixtures/timer-without-background.oad.json';
 
 interface FileResult {
   file: string;
@@ -212,7 +214,7 @@ test('diagnostics are printed sorted, each with severity, code, pointer and mess
 });
 
 test('warnings alone pass, and fail with --strict', async () => {
-  const file = 'examples/word-game/word-game.oad.json';
+  const file = oneWarning;
   const a = await run(['validate', file]);
   assert.equal(a.code, 0);
   assert.match(a.stdout, /warning trigger\.noBackground/);
@@ -225,7 +227,7 @@ test('warnings alone pass, and fail with --strict', async () => {
 });
 
 test('--json prints one JSON document and nothing else on standard output', async () => {
-  const r = await run(['validate', '--json', 'examples/trip-savings/trip-savings.oad.json', 'examples/word-game/word-game.oad.json']);
+  const r = await run(['validate', '--json', 'examples/trip-savings/trip-savings.oad.json', oneWarning]);
   assert.equal(r.code, 0);
   const parsed = JSON.parse(r.stdout);
   assert.equal(parsed.ok, true);
