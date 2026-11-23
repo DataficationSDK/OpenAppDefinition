@@ -259,12 +259,14 @@ test('form: valid is computed from the inputs inside, written once per change, a
   assert.equal(state(app)['saved'], 3);
   assert.equal(code(await session.event(form().key, 'cancel', {})), 'action.forbidden', 'no cancel action without cancelLabel');
   // No update loop: settling again writes nothing more.
-  const writes = () => host.audit.query({ kind: 'state' }).filter((r) => (r.data as Record<string, unknown>)['bind'] === '/surfaces/visual/views/home/body/bind/valid').length;
+  const records = () => host.audit.query({ kind: 'state' }).filter((r) => (r.data as Record<string, unknown>)['bind'] === '/surfaces/visual/views/home/body/bind/valid');
+  const writes = () => records().reduce((n, r) => n + (r.count ?? 1), 0);
   const before = writes();
   await session.settled();
   await session.settled();
   assert.equal(writes(), before);
-  assert.equal(before, 4, 'two writes of the output (false, then true), each recorded when it starts and when it ends');
+  assert.equal(before, 2, 'two writes of the output (false, then true)');
+  assert.equal(records().length, 1, 'the writes of one binding within a minute are one record with a count');
 });
 
 test('link: a view link navigates, an unsafe address is dropped, and only http, https, mailto and tel reach the tree', async () => {
