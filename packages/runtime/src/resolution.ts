@@ -23,7 +23,7 @@
  * `requests.ts`). Anything required that cannot be satisfied fails the load
  * with `resolution.failed` and leaves nothing running.
  */
-import { capabilityContract, catalogContext, check, controlContract, digestSync, joinPointer, originOf, satisfies } from '@openappdefinition/core';
+import { capabilityContract, catalogContext, check, controlContract, digestSync, joinPointer, originOf, satisfies, verifyDerivedFrom } from '@openappdefinition/core';
 import type { CodeModule, Definition, Diagnostic, Linked, Part, TypeRef } from '@openappdefinition/core';
 import type { AppRef, AuditLog, Decision, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
 import { Auditor } from './audit.ts';
@@ -37,12 +37,12 @@ import { AppNode } from './node.ts';
 import type { Binding } from './node.ts';
 import { placeOf, refKey, standIn } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, declaration, describeRequests, issueAnswer, issueByUse, narrows, recordDecline, replacedKey, statusOf } from './requests.ts';
+import { approvalFor, approves, declaration, describeRequests, issueAnswer, issueByUse, narrows, recordDecline, replacedKey, statusOf, termChanges } from './requests.ts';
 import type { RequestInfo } from './requests.ts';
 import { evalValue, personJson } from './scope.ts';
 import { Session } from './session.ts';
 import type { StateStorage } from './storage.ts';
-import type { ApprovalRequest, CapabilityProvider, DefinitionChange, EnvConfig, HostConfig, LoadOptions, LoadResult, ReportItem, ResolutionReport, Surface } from './types.ts';
+import type { ApprovalRequest, CapabilityProvider, DeclinedAtLoad, DefinitionChange, EnvConfig, HostConfig, LoadOptions, LoadResult, ReportItem, ResolutionReport, ResumeResult, Surface } from './types.ts';
 import { deepEqual, deepFreeze, entries, isObject, messageOf, own } from './util.ts';
 import { AppImpl } from './app.ts';
 import { normalizePrincipal } from './principal.ts';
@@ -62,6 +62,12 @@ export interface HostServices {
   /** Loads in progress, by instance, so that two loads of one instance run one after the other. */
   locks: Map<string, Promise<unknown>>;
   /**
+   * Instances being resumed, by key: each holds a place under
+   * `HostConfig.maxUnattended` from before its first wait until it runs or
+   * is refused, so that resumes at the same time never exceed the bound.
+   */
+  resuming: Set<string>;
+  /**
    * Ids of the access grants given as the default member access, by
    * instance (`$defaultAccess` in storage): only these follow an update.
    * Access given with a list, or delegated with `App.delegate`, never does.
@@ -73,6 +79,24 @@ export interface HostServices {
    * holds later calls under it on whichever instance runs next.
    */
   effects: Map<string, EffectRecords>;
+  /**
+   * When each person's acts that write records kept for life happened
+   * within the last hour, by instance and then by person
+   * (`maxGrantChangesPerPerson`): kept by the host, so that closing every
+   * session and loading the instance again does not start the count again.
+   */
+  grantChanges: Map<string, Map<string, number[]>>;
+}
+
+/** The counts of acts that write records kept for life of an instance, made on first use. */
+function grantChangesOf(h: HostServices, app: AppRef): Map<string, number[]> {
+  const key = JSON.stringify([app.id, app.instance]);
+  let m = h.grantChanges.get(key);
+  if (m === undefined) {
+    m = new Map();
+    h.grantChanges.set(key, m);
+  }
+  return m;
 }
 
 /** The records of effects that happen once of an instance, made on first use. */
@@ -86,6 +110,8 @@ export function effectsOf(h: HostServices, app: AppRef): EffectRecords {
       clock: h.clock,
       maxRecords: Math.max(1, h.config.maxEffectRecordsPerPerson ?? 1000),
       maxBytes: Math.max(1, h.config.maxEffectBytesPerPerson ?? 1_048_576),
+      // A claim outlives the longest a provider call may take.
+      claimMs: 2 * (h.config.callTimeoutMs ?? 30_000),
     });
     h.effects.set(key, e);
   }
@@ -103,6 +129,24 @@ export async function defaultsOf(h: HostServices, app: AppRef): Promise<Set<stri
     if (Array.isArray(stored)) for (const id of stored) if (typeof id === 'string') set.add(id);
   }
   return set;
+}
+
+/**
+ * How a delegation of all of an access that lists actions is told apart
+ * from one given with the same list (core section 6.1): only the first is
+ * full access when the access it comes from is. Kept beside the default
+ * grants, under this prefix.
+ */
+const WHOLE = 'whole:';
+
+/** Records that a delegation was given of all of the access it comes from, with no list of its own. */
+export function markWhole(h: HostServices, app: AppRef, grantId: string): void {
+  markDefault(h, app, WHOLE + grantId);
+}
+
+/** Whether an access grant was given as the default member access, or (`whole`) delegated whole. */
+export function isMarked(h: HostServices, app: AppRef, grantId: string, whole: boolean): boolean {
+  return h.defaults.get(JSON.stringify([app.id, app.instance]))?.has(whole ? WHOLE + grantId : grantId) === true;
 }
 
 /** Records that an access grant was given as the default member access. */
@@ -127,7 +171,7 @@ export function markDefault(h: HostServices, app: AppRef, grantId: string, previ
 async function saveDefaults(h: HostServices, app: AppRef, set: Set<string>): Promise<void> {
   // Only grants still in force are kept, so the list stays as long as the instance's members.
   const valid = new Set(h.grants.list({ kind: 'access', app, valid: true }).map((g) => g.id));
-  for (const id of [...set]) if (!valid.has(id)) set.delete(id);
+  for (const id of [...set]) if (!valid.has(id.startsWith(WHOLE) ? id.slice(WHOLE.length) : id)) set.delete(id);
   await saveInternal(h, app, '$defaultAccess', { grants: [...set] });
 }
 
@@ -252,7 +296,8 @@ function reportControls(node: AppNode, config: HostConfig, items: ReportItem[]):
       const match = controlContract(linked, ref);
       const catalogId = match?.catalog.id ?? '';
       const own_ = match === undefined ? undefined : `${catalogId}:${match.name}`;
-      const answer = can === undefined ? 'full' : safeAnswer(() => can(catalogId, match?.name ?? ''));
+      // A control whose catalog the host cannot find is missing: it resolves to its fallback.
+      const answer = match === undefined ? 'none' : can === undefined ? 'full' : safeAnswer(() => can(catalogId, match.name));
       const support = match?.contract.surfaces?.visual;
       const withContract = (use: string, contract: string | undefined, extra: Record<string, unknown> = {}): Record<string, unknown> =>
         contract === undefined ? { ...extra, use } : { ...extra, use, contract };
@@ -276,6 +321,69 @@ function reportControls(node: AppNode, config: HostConfig, items: ReportItem[]):
     }
   };
   for (const [view, v] of entries(visual.views)) walk(own(v, 'body'), joinPointer('/surfaces/visual/views', view, 'body'), 0);
+}
+
+/**
+ * Reports `meta.derivedFrom` of one definition when it carries a digest
+ * (core section 14): verified when the host holds the definition it names
+ * and the digest matches, unverified when the host does not hold it.
+ * Returns why the load fails when the digest does not match.
+ */
+function reportOrigin(node: AppNode, registry: HostConfig['registry'], items: ReportItem[]): string | undefined {
+  let v: ReturnType<typeof verifyDerivedFrom>;
+  try {
+    v = verifyDerivedFrom(node.model.definition, registry);
+  } catch {
+    v = { status: 'unverified' };
+  }
+  if (v.status === 'none') return undefined;
+  const from = own(node.model.definition.meta, 'derivedFrom');
+  const id = String(own(from, 'id'));
+  const version = String(own(from, 'version'));
+  const item = (status: ReportItem['status'], verified: boolean, note: string): ReportItem => ({ kind: 'origin', name: itemName(node, id), pointer: '/meta/derivedFrom', status, note, detail: { id, version, verified } });
+  if (v.status === 'verified') {
+    items.push(item('satisfied', true, `derived from ${id} ${version}, which this host holds and whose digest matches`));
+    return undefined;
+  }
+  if (v.status === 'unverified') {
+    items.push(item('degraded', false, `the origin is unverified: this host does not hold ${id} ${version}`));
+    return undefined;
+  }
+  items.push(item('missing', false, `the digest of ${id} ${version} that this host holds does not match the one meta.derivedFrom gives`));
+  return `the definition says it derives from ${id} ${version} with a digest that does not match the one this host holds`;
+}
+
+/**
+ * Reports each type reference of one definition through a catalog the host
+ * cannot find (core section 14): it is treated as `any` at run time and
+ * marked `degraded`. Each type is reported once, at its first use.
+ */
+function reportTypes(node: AppNode, items: ReportItem[]): void {
+  const linked = node.model.linked;
+  const missing = new Set(Object.keys(isObject(linked.definition.uses?.catalogs) ? linked.definition.uses.catalogs : {}).filter((a) => !Object.hasOwn(linked.catalogs, a)));
+  if (missing.size === 0) return;
+  const seen = new Set<string>();
+  let visited = 0;
+  const walk = (v: unknown, pointer: string, depth: number): void => {
+    if (depth > 64 || ++visited > 100_000) return;
+    if (Array.isArray(v)) {
+      v.forEach((x, i) => walk(x, `${pointer}/${i}`, depth + 1));
+      return;
+    }
+    if (!isObject(v)) return;
+    for (const [k, x] of Object.entries(v)) {
+      const at = joinPointer(pointer, k);
+      if ((k === 'type' || k === '$ref') && typeof x === 'string') {
+        const m = /^([^:\s]+):([^[\]?\s]+)/.exec(x);
+        if (m !== null && missing.has(m[1]!) && !seen.has(`${m[1]}:${m[2]}`)) {
+          const name = `${m[1]}:${m[2]}`;
+          seen.add(name);
+          items.push({ kind: 'type', name: itemName(node, name), pointer: at, status: 'degraded', note: `its catalog (${m[1]}) was not found: values are taken as any type` });
+        }
+      } else walk(x, at, depth + 1);
+    }
+  };
+  walk(linked.definition, '', 0);
 }
 
 function safeAnswer(f: () => unknown): 'full' | 'degraded' | 'none' {
@@ -464,6 +572,7 @@ async function checkCode(h: HostServices, node: AppNode, items: ReportItem[]): P
     const pointer = `/code/${name}`;
     let issue: { code: string; message: string } | undefined;
     if (h.config.codeRunner === undefined) issue = { code: 'code.unsupported', message: 'this host does not run code modules' };
+    else if (own(mod, 'runtime') !== 'js') issue = { code: 'code.unsupported', message: `this host runs only js modules, not ${String(own(mod, 'runtime'))}` };
     else if (typeof source !== 'string') issue = { code: 'code.unsupported', message: 'this host runs only inline module sources' };
     else if (h.config.codeRunner.validate !== undefined) {
       try {
@@ -489,6 +598,17 @@ function personPrincipal(ref: PrincipalRef, name?: string): Principal {
   return { id: ref.id, kind: 'person', ...(name === undefined ? {} : { name }), roles: [], onBehalfOf: null };
 }
 
+/**
+ * Whether a checked definition can be loaded: it passes its checks, or the
+ * only errors are catalogs the host cannot find, which do not fail a load by
+ * themselves (core section 14): their controls are missing, their
+ * capabilities missing and their types `any`, and the report says so.
+ */
+function loadable(checked: ReturnType<typeof check>): boolean {
+  if (checked.linked === undefined) return false;
+  return checked.ok || checked.diagnostics.every((d) => d.severity !== 'error' || d.code === 'uses.catalogNotFound');
+}
+
 /** Loads a definition: finds or creates the instance and opens a session on it. */
 export async function loadApp(h: HostServices, definition: unknown, options: LoadOptions): Promise<LoadResult> {
   const p0 = normalizePrincipal(options?.principal);
@@ -507,8 +627,8 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
   } catch (e) {
     return failure([], `the definition could not be checked: ${messageOf(e)}`);
   }
-  if (!checked.ok || checked.linked === undefined) return failure([], 'the definition does not pass its checks', checked.diagnostics);
-  const linked = checked.linked;
+  if (!loadable(checked)) return failure([], 'the definition does not pass its checks', checked.diagnostics);
+  const linked = checked.linked!;
   const name = typeof options.instance === 'string' && options.instance !== '' ? options.instance : h.random.uuid();
   const key = JSON.stringify([linked.definition.id, name]);
   const previous = h.locks.get(key) ?? Promise.resolve();
@@ -525,6 +645,147 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
     if (h.locks.get(key) === tail) h.locks.delete(key);
   });
   return run;
+}
+
+/** Runs `work` after every earlier load or resume of the same instance. */
+function locked<T>(h: HostServices, key: string, work: () => Promise<T>): Promise<T> {
+  const previous = h.locks.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  h.locks.set(key, tail);
+  void tail.then(() => {
+    if (h.locks.get(key) === tail) h.locks.delete(key);
+  });
+  return run;
+}
+
+/** Instances running on this host with no session open, and the places held by resumes under way. */
+export function unattendedCount(h: HostServices, except?: Instance): number {
+  let n = 0;
+  const own = except === undefined ? undefined : JSON.stringify([except.app.id, except.app.instance]);
+  for (const k of h.resuming) if (k !== own) n++;
+  for (const i of h.instances.values()) if (i !== except && i.unattended && i.running) n++;
+  return n;
+}
+
+/**
+ * Starts an installed instance with no session (core section 6.4, work with
+ * nobody present), as a host does at start for an instance that holds a
+ * grant on a capability with the `background` trait: it is built from
+ * storage, its providers are bound and subscribed and its timers started,
+ * and nobody is asked anything. Refused for an instance that is not
+ * installed, one that runs a definition of another digest, one that holds
+ * no such grant, and when the host runs as many instances with no session
+ * as `HostConfig.maxUnattended` allows. An instance already running is
+ * left as it is.
+ */
+export async function resumeApp(h: HostServices, definition: unknown, name: unknown): Promise<ResumeResult> {
+  const refuse = (code: string, message: string): ResumeResult => ({ ok: false, error: { code, message, by: 'host' } });
+  if (typeof name !== 'string' || name === '') return refuse('resolution.failed', 'resume needs the name of an installed app instance');
+  let checked: ReturnType<typeof check>;
+  try {
+    checked = check(definition, h.config.registry);
+  } catch (e) {
+    return refuse('resolution.failed', `the definition could not be checked: ${messageOf(e)}`);
+  }
+  if (!loadable(checked)) return refuse('resolution.failed', 'the definition does not pass its checks');
+  const linked = checked.linked!;
+  const app: AppRef = { id: linked.definition.id, instance: name };
+  const key = JSON.stringify([app.id, name]);
+  return locked(h, key, async () => {
+    const live = h.instances.get(key);
+    if (live !== undefined && !live.disposed) {
+      return sameDefinitions(built.get(live)!.identity, identityOf(linked)) ? { ok: true } : refuse('resolution.failed', 'the app instance runs another definition');
+    }
+    const record = h.grants.instance(app);
+    if (record === undefined) return refuse('resolution.failed', 'no app instance of this name is installed on this host');
+    // The place is taken before the first wait and given back however the resume ends.
+    const max = h.config.maxUnattended ?? 16;
+    if (unattendedCount(h) >= max) return refuse('resolution.failed', `this host runs as many app instances with nobody present as it allows (${max})`);
+    h.resuming.add(key);
+    try {
+      return await resumeReserved(h, linked, checked.diagnostics, app, key, record.owner.id, refuse);
+    } finally {
+      h.resuming.delete(key);
+    }
+  });
+}
+
+/** The rest of `resumeApp`, run while the instance holds its place under `maxUnattended`. */
+async function resumeReserved(
+  h: HostServices,
+  linked: NonNullable<ReturnType<typeof check>['linked']>,
+  diagnostics: ReturnType<typeof check>['diagnostics'],
+  app: AppRef,
+  key: string,
+  ownerId: string,
+  refuse: (code: string, message: string) => ResumeResult,
+): Promise<ResumeResult> {
+  {
+    const identity = identityOf(linked);
+    const stored = (await loadInternal(h, app, '$definition')) as Identity | undefined;
+    if (stored === undefined || !sameDefinitions(stored, identity)) return refuse('resolution.failed', 'the app instance runs another definition: only a load by its owner updates it');
+    const storedOwner = await loadInternal(h, app, '$owner');
+    const ownerRef: PrincipalRef = { id: ownerId, kind: 'person' };
+    const ownerName = isObject(storedOwner) && typeof storedOwner['name'] === 'string' ? storedOwner['name'] : ownerRef.id;
+    const ownerP = personPrincipal(ownerRef, ownerName);
+    const auditor = new Auditor(h.audit, app, () => {});
+    const ownerEnv = makeEnv(h.clock, h.env);
+    const b = await buildInstance(h, app, linked, identity, diagnostics, ownerRef, ownerName, ownerEnv, auditor, true);
+    if ('error' in b) return refuse('resolution.failed', b.error);
+    const instance = b.instance;
+    const cause = auditor.record({ kind: 'lifecycle', principal: instance.appPrincipalFor(instance.ownerPlace), data: { event: 'resume', definition: app.id, version: linked.definition.version } });
+    try {
+      // What the host binds may have changed since the instance last ran: that is the host's change, and nobody is asked.
+      await declareRequests(h, instance, { by: ownerP, hostPolicy: 'what this host binds for the app changed', ...(cause === '' ? {} : { cause }) });
+      if (!instance.backgroundHeld()) {
+        await instance.dispose();
+        return refuse('grant.denied', 'the app instance holds no grant on a capability that runs in the background');
+      }
+      await instance.initState(ownerEnv);
+    } catch (e) {
+      await instance.dispose();
+      return refuse('resolution.failed', `the app instance could not be started: ${messageOf(e)}`);
+    }
+    instance.subscribeProviders();
+    await instance.startTimers();
+    if (instance.disposed) return refuse('resolution.failed', 'the app instance stopped while it was being started');
+    instance.running = true;
+    h.instances.set(key, instance);
+    // Its grants are watched from now on, as when a session opens: it stops when its background grant runs out.
+    instance.watchExpiry();
+    return { ok: true };
+  }
+}
+
+/**
+ * Declares an instance's requests to the grant store. A grant withdrawn
+ * because its request changed is remembered as replaced until it is
+ * answered, with what it was given for (the terms of the request as it was
+ * declared before, kept in `$terms`: a declaration withdraws every grant
+ * given for an older one), so that the approver can be told what changed.
+ */
+async function declareRequests(h: HostServices, instance: Instance, options: { by: Principal; hostPolicy?: string; cause?: string }): Promise<void> {
+  await instance.loadReplaced();
+  const previous = await instance.loadTerms();
+  const declared = h.grants.declareRequests(instance.app, declaration(instance.requests), options);
+  for (const w of declared.withdrawn) {
+    if (w.reason !== 'changed') continue;
+    const info = instance.requests.find((i) => i.name === w.request && i.part.join('.') === w.part.join('.'));
+    if (info === undefined) continue;
+    const k = replacedKey(info, w.person ?? null);
+    instance.replaced.set(k, w.grant);
+    // The withdrawn grant answered the request as it was last declared: every older answer was withdrawn then.
+    const before = previous.get(info.key);
+    if (before !== undefined) instance.replacedTerms.set(k, before);
+    else instance.replacedTerms.delete(k);
+  }
+  if (declared.withdrawn.length > 0) await instance.saveReplaced();
+  const now = instance.requests.filter((i) => i.status === 'declared' && i.terms !== undefined);
+  if (now.length !== previous.size || now.some((i) => termChanges(previous.get(i.key) ?? {}, i.terms!).length > 0)) await instance.saveTerms();
 }
 
 function stripRoles(p: Principal): Principal {
@@ -627,26 +888,20 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
         data: { check: 'definition', fromVersion: runningIdentity?.version ?? null, fromDigest: runningIdentity?.digest ?? null, toVersion: identity.version, toDigest: identity.digest },
       });
     }
-    await instance.loadReplaced();
     // Declare what the instance asks for now. A change is the owner's (an update), or the host's own (a provider or configuration it binds changed).
     try {
-      const declared = h.grants.declareRequests(app, declaration(instance.requests), {
+      await declareRequests(h, instance, {
         by: isPerson(ownerRef) ? principal : personPrincipal(ownerRef, ownerName),
         ...(isPerson(ownerRef) || installing ? {} : { hostPolicy: 'what this host binds for the app changed' }),
         ...(loadRecord === '' ? {} : { cause: loadRecord }),
       });
-      for (const w of declared.withdrawn) {
-        if (w.reason !== 'changed') continue;
-        const info = instance.requests.find((i) => i.name === w.request && i.part.join('.') === w.part.join('.'));
-        if (info !== undefined) instance.replaced.set(replacedKey(info, w.person ?? null), w.grant);
-      }
-      if (declared.withdrawn.length > 0) await instance.saveReplaced();
     } catch (e) {
       await instance.dispose();
       return failed(`the grant requests could not be declared: ${messageOf(e)}`, built.get(instance)?.items ?? []);
     }
     // A member admitted with the default access holds the new definition's default. Only grants recorded as
-    // given by default follow: access given with a list, and every delegation, keep exactly what they hold.
+    // given by default follow, with what was delegated whole from them: access given with a list, and every
+    // delegation given with a list, keep exactly what they hold.
     if (updating) {
       const ownerP = personPrincipal(ownerRef, ownerName);
       const fresh = memberActions(instance);
@@ -655,7 +910,7 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
         if (!defaults.has(g.id) || g.issuer.id !== ownerRef.id || g.issuer.kind !== 'person') continue;
         if (sameNames(g.actions, fresh)) continue;
         try {
-          const made = replaceAccess(h.grants, app, ownerP, { id: g.holder.id, kind: g.holder.kind, roles: [], onBehalfOf: null }, { actions: fresh, resources: g.resources ?? '*', roles: g.roles ?? [], ...(g.expiresAt === undefined ? {} : { expiresAt: g.expiresAt }) }, loadRecord);
+          const made = replaceAccess(h.grants, app, ownerP, { id: g.holder.id, kind: g.holder.kind, roles: [], onBehalfOf: null }, { actions: fresh, resources: g.resources ?? '*', roles: g.roles ?? [], ...(g.expiresAt === undefined ? {} : { expiresAt: g.expiresAt }) }, loadRecord, wholeMarks(h, app));
           defaults.delete(g.id);
           defaults.add(made.id);
         } catch (e) {
@@ -672,12 +927,13 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
       return failed(`the app's state could not be set up: ${messageOf(e)}`, built.get(instance)?.items ?? []);
     }
     await saveInternal(h, app, '$definition', identity);
+    if (updating) await instance.pruneSchedules();
     instance.subscribeProviders();
-    instance.startTimers();
+    await instance.startTimers();
     h.instances.set(key, instance);
   }
   const info = built.get(instance)!;
-  report = [...info.items];
+  report = visibleItems(info.items, instance, principal);
 
   // The session.
   const inst = instance;
@@ -732,7 +988,8 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
   await inst.pruneReplaced();
   if (!answered.ok) {
     await endSession();
-    return failed(answered.message, report, answered.cause || loadRecord);
+    const result = failed(answered.message, report, answered.cause || loadRecord);
+    return answered.declined === undefined || result.ok ? result : { ...result, declined: answered.declined };
   }
 
   // The definition changed since this person last used the instance.
@@ -746,14 +1003,14 @@ async function loadLocked(h: HostServices, linked: Linked, diagnostics: Diagnost
   }
   if (seenDigest !== identity.digest) await inst.saveInternal(seenKey, () => ({ digest: identity.digest, version: identity.version }));
 
-  inst.startSessionTimers(session);
+  await inst.startSessionTimers(session);
   inst.grantsChanged();
   const reportObj: ResolutionReport = { ok: true, items: report };
   const reports = new Map<AppNode, ResolutionReport>([[inst.root, reportObj]]);
   for (const [n, list] of info.partControls) {
     reports.set(n, { ok: true, items: [...report.slice(0, info.controlsAt), ...list, ...report.slice(info.controlsAt + info.rootControls)] });
   }
-  const appObj = new AppImpl(inst, session, inst.root, (n) => reports.get(n) ?? reportObj, info.served);
+  const appObj = new AppImpl(inst, session, inst.root, (n) => reports.get(n) ?? reportObj, info.served, (n, p) => reportNow(inst, p, n));
   // `install` is the instance's first load.
   const installedKey = inst.storageKey(inst.root, '$installed', 'shared', null);
   if ((await inst.load(installedKey)) === undefined) {
@@ -865,15 +1122,30 @@ function sameNames(a: Names | undefined, b: readonly string[]): boolean {
   return a.length === b.length && b.every((n) => a.includes(n));
 }
 
+/** How `replaceAccess` tells a delegation given of all of an access, and records one it makes again (`markWhole`). */
+export interface WholeMarks {
+  isWhole(grantId: string): boolean;
+  markWhole(grantId: string): void;
+}
+
+/** The marks of delegations given whole of an instance, as the host keeps them beside the default grants. */
+export function wholeMarks(h: HostServices, app: AppRef): WholeMarks {
+  return { isWhole: (id) => isMarked(h, app, id, true), markWhole: (id) => markWhole(h, app, id) };
+}
+
 /**
  * Gives a person or agent new access from the owner in place of the access
  * the owner gave them before: the new access is given first (so a refusal
  * changes nothing), then each delegation made from the old access is made
- * again from the new, narrowed to what the new access covers (one that
- * would cover nothing ends), and then the old access is revoked. Returns
- * the new grant. Throws a `GrantError` when the store refuses the new access.
+ * again from the new, and then the old access is revoked. A delegation
+ * given of all of the old access (`marks`) is made again of all of the new
+ * one and marked so, whatever the new access holds, so it is full access
+ * exactly when the new access is (core section 6.1); any other delegation
+ * is narrowed to what the new access covers (one that would cover nothing
+ * ends). Returns the new grant. Throws a `GrantError` when the store
+ * refuses the new access.
  */
-export function replaceAccess(store: GrantStore, app: AppRef, owner: Principal, to: Principal, spec: { actions: Names; resources: Names; roles: Names; expiresAt?: string }, cause = ''): IssuedGrant {
+export function replaceAccess(store: GrantStore, app: AppRef, owner: Principal, to: Principal, spec: { actions: Names; resources: Names; roles: Names; expiresAt?: string }, cause = '', marks?: WholeMarks): IssuedGrant {
   const old = store.list({ kind: 'access', app, holder: to.id, valid: true }).filter((g) => g.holder.kind === to.kind && g.issuer.id === owner.id && g.issuer.kind === owner.kind);
   const opts = cause === '' ? {} : { cause };
   const grant = store.grantAccess(app, to, { actions: spec.actions, resources: spec.resources, roles: spec.roles, ...(spec.expiresAt === undefined ? {} : { expiresAt: spec.expiresAt }) }, owner, opts);
@@ -881,13 +1153,15 @@ export function replaceAccess(store: GrantStore, app: AppRef, owner: Principal, 
   const carry = (from: IssuedGrant, into: IssuedGrant, by: Principal, depth: number): void => {
     if (depth > 16) return;
     for (const child of store.list({ kind: 'access', app, parent: from.id, valid: true })) {
-      const actions = intersect(child.actions, into.actions);
-      const resources = intersect(child.resources, into.resources);
+      const whole = marks?.isWhole(child.id) === true;
+      const actions = whole ? (into.actions ?? []) : intersect(child.actions, into.actions);
+      const resources = whole ? (into.resources ?? []) : intersect(child.resources, into.resources);
       const roles = intersect(child.roles, into.roles);
       if (actions !== '*' && actions.length === 0 && resources !== '*' && resources.length === 0) continue;
       try {
         // The holder keeps acting for whom it acted: an agent's chain is presented as it was.
         const made = store.delegate(into.id, holderOf(child), { actions, resources, roles, ...(child.expiresAt === undefined ? {} : { expiresAt: child.expiresAt }) }, by, opts);
+        if (whole) marks!.markWhole(made.id);
         carry(child, made, holderOf(child), depth + 1);
       } catch {
         // A delegation the new access cannot carry ends with the old access.
@@ -933,6 +1207,10 @@ async function buildInstance(
     items.push({ kind: 'design', name: String(def.uses.design.id), pointer: '/uses/design', status: linked.design === undefined ? 'degraded' : 'satisfied', ...(linked.design === undefined ? { note: 'not found; the host default applies' } : {}) });
   }
   const root = buildTree(linked, [], undefined, undefined);
+  let mismatch: string | undefined;
+  for (const n of root.all()) mismatch ??= reportOrigin(n, h.config.registry, items);
+  if (mismatch !== undefined) return { error: mismatch, items };
+  for (const n of root.all()) reportTypes(n, items);
   const served = h.config.surfaces ?? ALL_SURFACES;
   for (const s of ALL_SURFACES) {
     if (def.surfaces?.[s] === undefined) continue;
@@ -964,6 +1242,8 @@ async function buildInstance(
     return { error: 'a required capability or part could not be bound', items };
   }
   const requests = describeRequests(root, h.config, items);
+  // Which access grants are the default member access, read from storage before the instance answers who holds full access.
+  await defaultsOf(h, app);
   const instance = new Instance({
     app,
     root,
@@ -991,12 +1271,16 @@ async function buildInstance(
     maxQueuedPerSession: h.config.maxQueuedPerSession ?? 64,
     maxQueued: h.config.maxQueued ?? 1024,
     maxQueuedPerPerson: h.config.maxQueuedPerPerson ?? 256,
+    maxGrantChangesPerPerson: h.config.maxGrantChangesPerPerson ?? 60,
+    grantChanges: grantChangesOf(h, app),
+    accessMarks: { isDefault: (id) => isMarked(h, app, id, false), isWhole: (id) => isMarked(h, app, id, true), markWhole: (id) => markWhole(h, app, id) },
     maxPeople: h.config.maxPeople ?? 1000,
     isHostReference: h.config.isHostReference ?? (() => false),
     fileRefs: h.config.fileRefs,
     effects: effectsOf(h, app),
     served: h.config.surfaces ?? ALL_SURFACES,
     confirm: h.config.confirm,
+    unattendedRoom: (i) => unattendedCount(h, i) < (h.config.maxUnattended ?? 16),
     onDispose: (i) => {
       const k = JSON.stringify([i.app.id, i.app.instance]);
       if (h.instances.get(k) === i) h.instances.delete(k);
@@ -1017,7 +1301,7 @@ async function buildInstance(
  * an answer fails the load: for everyone (a request of the instance) or for
  * this person (a personal request). Reports where each request stands.
  */
-async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | 'update', options: LoadOptions, cause: string, items: ReportItem[]): Promise<{ ok: true } | { ok: false; message: string; cause: string }> {
+async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | 'update', options: LoadOptions, cause: string, items: ReportItem[]): Promise<{ ok: true } | { ok: false; message: string; cause: string; declined?: DeclinedAtLoad }> {
   const store = inst.grants;
   const app = inst.app;
   const p = session.principal;
@@ -1073,7 +1357,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
     }
     const who = entitled(info);
     if (who !== undefined && (info.required || policyLoad)) {
-      asks.push({ ...who, info, request: approvalFor(store, app, info, info.personal ? { id: person!.id, kind: 'person', ...(person!.name === undefined ? {} : { name: person!.name }) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced) });
+      asks.push({ ...who, info, request: approvalFor(store, app, info, info.personal ? { id: person!.id, kind: 'person', ...(person!.name === undefined ? {} : { name: person!.name }) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms) });
     } else if (info.required) {
       // Nobody entitled to answer is present: declined for this use only, and asked again later.
       const record = recordDecline(store, app, info, p, false, cause);
@@ -1110,13 +1394,66 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
       }
     }
   }
-  items.push({ kind: 'grant', name: 'access', status: 'satisfied', note: isOwner ? 'the owner of this app instance' : 'holds access to this app instance' });
-  for (const info of inst.requests) {
-    if (info.status !== 'declared') continue;
-    items.push(grantItem(inst, info, p, person === null));
-  }
-  if (failedOn !== undefined) return { ok: false, message: `the required grant ${failedOn.info.key} ${failedOn.why}`, cause: failedOn.record };
-  return { ok: true };
+  items.push(...grantItems(inst, p));
+  if (failedOn === undefined) return { ok: true };
+  // Required requests whose decline stands: those this principal may answer are named, with the way back
+  // (`LoadOptions.allow`); of any other, only that something the app needs was declined.
+  const mayAnswer = (info: RequestInfo): boolean => p.kind === 'person' && (info.personal || isOwner);
+  const standing = inst.requests.filter((info) => {
+    if (info.status !== 'declared' || !info.required || (info.personal && person === null)) return false;
+    try {
+      return statusOf(store, app, info, p) === 'declined';
+    } catch {
+      return false;
+    }
+  });
+  const named = standing.filter(mayAnswer);
+  const declined: DeclinedAtLoad | undefined =
+    standing.length === 0
+      ? undefined
+      : { requests: named.map((info) => approvalFor(store, app, info, info.personal ? { id: p.id, kind: 'person', ...(typeof p.name === 'string' ? { name: p.name } : {}) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms)), others: named.length < standing.length };
+  const message = mayAnswer(failedOn.info) || failedOn.why !== 'was declined' ? `the required grant ${failedOn.info.key} ${failedOn.why}` : 'something this app needs was declined by the person who answers for it';
+  return { ok: false, message, cause: failedOn.record, ...(declined === undefined ? {} : { declined }) };
+}
+
+/** Where access and every declared request stand for a principal, as the report shows them. */
+function grantItems(inst: Instance, principal: Principal): ReportItem[] {
+  const isOwner = principal.kind === 'person' && principal.id === inst.owner.id && inst.owner.kind === 'person';
+  const noPerson = personJson(principal) === null;
+  const out: ReportItem[] = [{ kind: 'grant', name: 'access', status: 'satisfied', note: isOwner ? 'the owner of this app instance' : 'holds access to this app instance' }];
+  for (const info of inst.requests) if (info.status === 'declared') out.push(grantItem(inst, info, principal, noPerson));
+  return out;
+}
+
+/**
+ * The items of what an instance was built with that a principal sees: an
+ * item about one person's values (after an update) only for that person and
+ * the owner.
+ */
+function visibleItems(items: readonly ReportItem[], inst: Instance, principal: Principal): ReportItem[] {
+  const isOwner = principal.kind === 'person' && principal.id === inst.owner.id && inst.owner.kind === 'person';
+  if (isOwner) return [...items];
+  const mine = refKey(standIn(principal).owner);
+  return items.filter((i) => {
+    const whose = own(i.detail, 'person');
+    return typeof whose !== 'string' || whose === mine;
+  });
+}
+
+/**
+ * The resolution report as it stands now for a session's principal on one
+ * node of the instance (core section 14): what was resolved when the
+ * instance was built, with the controls of that node's views, and every
+ * grant request with where it stands at this moment. For an agent without
+ * full access, each item is reduced to its kind, name and status.
+ */
+export function reportNow(inst: Instance, principal: Principal, node: AppNode): ResolutionReport {
+  const info = built.get(inst);
+  if (info === undefined) return { ok: false, items: [] };
+  const all = node === inst.root ? info.items : [...info.items.slice(0, info.controlsAt), ...(info.partControls.get(node) ?? []), ...info.items.slice(info.controlsAt + info.rootControls)];
+  let items = [...visibleItems(all, inst, principal), ...grantItems(inst, principal)];
+  if (principal.kind === 'agent' && !inst.fullAccess(principal)) items = items.map((i) => ({ kind: i.kind, name: i.name, status: i.status }));
+  return deepFreeze({ ok: true, items: items.map((i) => structuredClone(i)) }) as ResolutionReport;
 }
 
 /** Each instance's host policy for optional requests, set when it is built. */
@@ -1134,11 +1471,13 @@ function grantItem(inst: Instance, info: RequestInfo, principal: Principal, noPe
     status = 'unanswered' as const;
   }
   const who = personJson(principal);
+  // Grant ids only to whoever answers for the grant: the person for their own, the owner for the instance's.
+  const ids = info.personal || (principal.kind === 'person' && principal.id === inst.owner.id && inst.owner.kind === 'person');
   const replaced = inst.replaced.get(replacedKey(info, who === null ? null : { id: who.id, kind: 'person' }));
-  if (replaced !== undefined) detail['replaced'] = replaced;
+  if (replaced !== undefined && ids) detail['replaced'] = replaced;
   if (status === 'held') {
     const held = heldGrant(inst, info, principal);
-    if (held !== undefined) detail['grant'] = held.id;
+    if (held !== undefined && ids) detail['grant'] = held.id;
     const narrower = held !== undefined && issuedNarrower(info, held);
     if (info.byUse) return { kind: 'grant', name: info.key, pointer, status: 'satisfied', note: 'given by use; nobody was asked', detail };
     return { kind: 'grant', name: info.key, pointer, status: narrower ? 'degraded' : 'satisfied', ...(narrower ? { note: 'issued narrower than requested' } : {}), detail };

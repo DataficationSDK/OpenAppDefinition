@@ -30,7 +30,7 @@ test('sourced entries read on open, keep their value while loading and after a f
       actions: { setSince: { description: 'S.', input: { d: { type: 'date', description: 'd' } }, steps: [{ set: 'state.since', to: '=input.d' }] } },
     }),
   );
-  assert.deepEqual(app.snapshot().sources['txs'], { status: 'idle', error: null, updatedAt: null });
+  assert.deepEqual(app.snapshot().sources['txs'], { status: 'idle', error: null, updatedAt: null, partial: false });
   assert.equal(bank.count('listTransactions'), 0);
   const statuses: unknown[] = [];
   app.subscribe(() => statuses.push((app.snapshot().sources['txs'] as { status: string }).status));
@@ -171,7 +171,7 @@ test('capability events: a grant condition narrows delivery to rules and refresh
   assert.deepEqual(state(app)['seen'], ['a', 'd']);
   assert.ok(bank.count('listTransactions') >= 1, 'refresh.on runs for delivered events');
   assert.ok(bank.calls.every((c) => c.input['accountKind'] === 'savings'));
-  const delivered = host.audit.query({ kind: 'operation' }).filter((r) => (r.data as Record<string, unknown>)['event'] === 'transactionPosted');
+  const delivered = host.audit.query({ kind: 'event' }).filter((r) => (r.data as Record<string, unknown>)['event'] === 'transactionPosted');
   assert.equal(delivered.filter((r) => r.outcome === 'ok').length, 2);
   assert.equal(delivered.filter((r) => r.outcome === 'error').length, 1, 'only the malformed payload is recorded; filtered events are not');
 });
@@ -204,7 +204,7 @@ test('capability events stop when the grant is revoked or expires, recorded once
   bank.emit('transactionPosted', { transaction: tx('c', 1) });
   await app.settled();
   assert.deepEqual(state(app)['seen'], ['a']);
-  const refused = host.audit.query({ kind: 'operation', outcome: 'error' });
+  const refused = host.audit.query({ kind: 'event', outcome: 'error' });
   assert.equal(refused.length, 1);
 
   const { host: h2, clock: c2 } = makeHost({ providers: [bank] });

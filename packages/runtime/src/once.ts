@@ -37,9 +37,17 @@
  * rebuilds and updates, so a call in progress under an identity (followed
  * to its end even after the work that made it ended) holds every later
  * call under that identity, on any rebuilt instance, until its outcome is
- * known. Hosts sharing one storage see each other's records when they look
- * one up; the provider is told the key, so it can refuse a duplicate no
- * host could know about.
+ * known. Hosts sharing one storage share the records: a call claims its
+ * identity in storage (`$once.<id>` holds `{ identity, claim: { until } }`)
+ * when it starts and saves the claim again with a fresh `until`
+ * immediately before the provider is called (`hold`), never calling it on
+ * a claim another host has taken since; a call on another host that finds
+ * the claim waits for the record, for the claim to be given up or to run
+ * out.
+ * A share's count is read from storage each time and the call's place in it
+ * reserved before the provider is called, so no host's count lets a share
+ * be exceeded. The provider is told the key, so it can refuse a duplicate
+ * no host could know about.
  */
 import { digestSync } from '@openappdefinition/core';
 import type { AppRef } from '@openappdefinition/grants';
@@ -94,13 +102,33 @@ export interface EffectHost {
   readonly maxRecords: number;
   /** Most bytes of records per share. */
   readonly maxBytes: number;
+  /**
+   * How long a claim on an identity holds other hosts off, in ms, from when
+   * it is taken or saved again just before the provider is called: longer
+   * than a provider call may take. Default 60000.
+   */
+  readonly claimMs?: number;
 }
+
+/** What storage holds under a record's key: a record, a claim another call holds on its identity, or nothing. */
+type Found = { kind: 'record'; record: StoredEffect } | { kind: 'claim'; until: number; version: string } | { kind: 'none'; version: string | null };
+
+/** Most times a call looks again at a claim or loses a race for one before it fails closed. */
+const MAX_LOOKS = 16;
 
 /** One call under `once` while it is in progress: what was found, and how its outcome is kept. */
 export interface EffectCall {
   readonly lookup: EffectLookup;
   /** Whether the call's share can take one more record: makes room when it can, false when it is full of records younger than 30 days. */
   room(): Promise<boolean>;
+  /**
+   * Saves the call's claim on its identity again, with a versioned save and
+   * a fresh `until`, immediately before the provider is called. False when
+   * the claim is no longer this call's (it ran out and another host moved
+   * on): the provider must not be called, and the record is looked at
+   * again. Rejects with `capability.failed` when storage cannot be written.
+   */
+  hold(): Promise<boolean>;
   /** Records a successful call, unless a record already exists. Never rejects. */
   record(output: unknown, tainted: boolean): Promise<void>;
   /** Keeps the identity in progress until `outcome` settles, whatever `release` is called. */
@@ -217,9 +245,9 @@ export class EffectRecords {
     return set;
   }
 
-  private async load(id: string, identity: EffectIdentity): Promise<StoredEffect | undefined> {
+  private async load(id: string, identity: EffectIdentity): Promise<Found> {
     const kept = this.memory.get(id);
-    if (kept !== undefined) return kept;
+    if (kept !== undefined) return { kind: 'record', record: kept };
     let rec;
     try {
       rec = await this.host.storage.load(this.key(`$once.${id}`));
@@ -227,13 +255,67 @@ export class EffectRecords {
       this.diag(`a record of an effect that happens once could not be read: ${messageOf(e)}`);
       throw unreadable();
     }
-    if (rec === undefined) return undefined;
+    if (rec === undefined) return { kind: 'none', version: null };
     const v = rec.value;
-    if (!isObject(v) || !isIdentity(v['identity']) || !deepEqual(v['identity'], identity) || typeof v['digest'] !== 'string' || typeof v['at'] !== 'number' || !('output' in v) || typeof v['tainted'] !== 'boolean') {
+    if (!isObject(v) || !isIdentity(v['identity']) || !deepEqual(v['identity'], identity)) {
       this.diag('a record of an effect that happens once holds something that is not such a record');
       throw unreadable();
     }
-    return { identity: v['identity'], digest: v['digest'], output: v['output'], tainted: v['tainted'], at: v['at'] };
+    // A claim: a call under this identity is in progress on some host until `until`; zero is a claim given up.
+    const claim = v['claim'];
+    if (isObject(claim) && typeof claim['until'] === 'number' && Number.isFinite(claim['until']) && !('digest' in v)) {
+      return claim['until'] > msFromIso(this.host.clock.now()) ? { kind: 'claim', until: claim['until'], version: rec.version } : { kind: 'none', version: rec.version };
+    }
+    if (typeof v['digest'] !== 'string' || typeof v['at'] !== 'number' || !('output' in v) || typeof v['tainted'] !== 'boolean') {
+      this.diag('a record of an effect that happens once holds something that is not such a record');
+      throw unreadable();
+    }
+    return { kind: 'record', record: { identity: v['identity'], digest: v['digest'], output: v['output'], tainted: v['tainted'], at: v['at'] } };
+  }
+
+  /**
+   * Waits until what storage holds under a key may have changed: a save
+   * under it (when the storage tells of saves) or the moment a claim runs
+   * out, whichever comes first.
+   */
+  private wait(key: StorageKey, until: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let off: (() => void) | undefined;
+      let timer: unknown;
+      let done = false;
+      const finish = (): void => {
+        if (done) return;
+        done = true;
+        try {
+          off?.();
+        } catch {
+          // Ignore a storage that fails to unsubscribe.
+        }
+        if (timer !== undefined) this.host.clock.clearTimer(timer);
+        resolve();
+      };
+      try {
+        off = this.host.storage.subscribe?.(key, finish);
+      } catch {
+        off = undefined;
+      }
+      timer = this.host.clock.setTimer(finish, Math.max(0, until - msFromIso(this.host.clock.now())));
+    });
+  }
+
+  /**
+   * Gives up the claim this call saved as `version`, so that another host's
+   * call under the identity goes on at once. A claim another host has taken
+   * since, and a record that arrived meanwhile, stand. Never rejects.
+   */
+  private async unclaim(id: string, identity: EffectIdentity, version: string): Promise<void> {
+    const key = this.key(`$once.${id}`);
+    try {
+      const r = await this.host.storage.save(key, { identity, claim: { until: 0 } }, version);
+      if (r.ok) await this.host.storage.delete(key);
+    } catch (e) {
+      this.diag(`a claim on an effect that happens once could not be given up: ${messageOf(e)}`);
+    }
   }
 
   private remember(id: string, rec: StoredEffect): void {
@@ -297,16 +379,52 @@ export class EffectRecords {
     );
     let released = false;
     let followed = false;
+    // The version of this call's claim in storage, while it holds one.
+    let claimed: string | undefined;
+    let recorded = false;
+    let reserved = false;
     const release = (): void => {
       if (released) return;
       released = true;
       this.inFlight.delete(id);
+      // A call that was not recorded gives its claim, and its place in its share, up.
+      if (!recorded) {
+        if (claimed !== undefined) void this.unclaim(id, identity, claimed);
+        if (reserved) void this.unreserve(id);
+      }
       done();
     };
     let lookup: EffectLookup = { kind: 'none' };
     try {
-      const found = await this.load(id, identity);
-      if (found !== undefined) lookup = found.digest === digest ? { kind: 'repeat', output: found.output, tainted: found.tainted } : { kind: 'mismatch' };
+      // Another host sharing the storage may be making the call: its claim is waited for, as a call in
+      // progress here is, and a call claims the identity in storage before the provider is called.
+      for (let look = 0; ; look++) {
+        if (look >= MAX_LOOKS) {
+          this.diag('a record of an effect that happens once kept changing while it was being checked');
+          throw unreadable();
+        }
+        const found = await this.load(id, identity);
+        if (found.kind === 'record') {
+          lookup = found.record.digest === digest ? { kind: 'repeat', output: found.record.output, tainted: found.record.tainted } : { kind: 'mismatch' };
+          break;
+        }
+        if (found.kind === 'claim') {
+          await this.wait(this.key(`$once.${id}`), found.until);
+          continue;
+        }
+        const until = msFromIso(this.host.clock.now()) + (this.host.claimMs ?? 60_000);
+        let r;
+        try {
+          r = await this.host.storage.save(this.key(`$once.${id}`), { identity, claim: { until } }, found.version);
+        } catch (e) {
+          this.diag(`a record of an effect that happens once could not be claimed: ${messageOf(e)}`);
+          throw unreadable();
+        }
+        if (r.ok) {
+          claimed = r.version;
+          break;
+        }
+      }
     } catch (e) {
       release();
       throw e;
@@ -320,8 +438,29 @@ export class EffectRecords {
         followed = true;
         outcome.then(release, release);
       },
-      room: () => this.room(share),
-      record: (output, tainted) => this.record(id, { identity, digest, output, tainted, at: msFromIso(this.host.clock.now()) }, share),
+      room: async () => {
+        const ok = await this.room(share, id);
+        reserved ||= ok;
+        return ok;
+      },
+      hold: async () => {
+        if (claimed === undefined) return false;
+        const until = msFromIso(this.host.clock.now()) + (this.host.claimMs ?? 60_000);
+        let r;
+        try {
+          r = await this.host.storage.save(this.key(`$once.${id}`), { identity, claim: { until } }, claimed);
+        } catch (e) {
+          this.diag(`a record of an effect that happens once could not be claimed: ${messageOf(e)}`);
+          throw unreadable();
+        }
+        // Another host saved under the identity since: the claim is no longer this call's to give up either.
+        claimed = r.ok ? r.version : undefined;
+        return r.ok;
+      },
+      record: async (output, tainted) => {
+        recorded = true;
+        await this.record(id, { identity, digest, output, tainted, at: msFromIso(this.host.clock.now()) }, share);
+      },
     };
   }
 
@@ -332,24 +471,57 @@ export class EffectRecords {
     return { count: ids?.size ?? 0, bytes };
   }
 
-  private async room(share: string): Promise<boolean> {
+  /**
+   * Whether the share can take one more record, and if so a place in it for
+   * the call `id`. The table is read from storage each time, so that what
+   * another host sharing the storage recorded counts, and the place is
+   * reserved in the table before the provider is called: of two hosts that
+   * reserve the share's last place at once, the one whose reservation is
+   * older (by time, then id) keeps it and the other is refused.
+   */
+  private async room(share: string, id: string): Promise<boolean> {
+    this.index = undefined;
     const index = await this.loadIndex();
     const fits = (): boolean => {
       const u = this.used(share, index);
       return u.count < this.host.maxRecords && u.bytes < this.host.maxBytes;
     };
-    if (fits()) return true;
-    // Every record is kept at least 30 days: the share's oldest older than that make room, and nobody else's.
-    const cutoff = msFromIso(this.host.clock.now()) - ONCE_KEPT_MS;
-    const old = [...(this.byShare.get(share) ?? [])]
-      .map((id) => [id, index.get(id)!.at] as const)
-      .filter(([, at]) => at < cutoff)
-      .sort((a, b) => a[1] - b[1]);
-    for (const [id] of old) {
-      if (fits()) break;
-      await this.drop(id);
+    if (!fits()) {
+      // Every record is kept at least 30 days: the share's oldest older than that make room, and nobody else's.
+      const cutoff = msFromIso(this.host.clock.now()) - ONCE_KEPT_MS;
+      const old = [...(this.byShare.get(share) ?? [])]
+        .map((x) => [x, index.get(x)!.at] as const)
+        .filter(([, at]) => at < cutoff)
+        .sort((a, b) => a[1] - b[1]);
+      for (const [x] of old) {
+        if (fits()) break;
+        await this.drop(x);
+      }
+      if (!fits()) return false;
     }
-    return fits();
+    const at = msFromIso(this.host.clock.now());
+    if (!(await this.saveBucket(id, (entries) => [...entries.filter((x) => x[0] !== id), [id, at, share, 0]]))) return false;
+    // Read again: a reservation another host made meanwhile counts, and the older one wins.
+    this.index = undefined;
+    const now = await this.loadIndex();
+    const mine = now.get(id);
+    if (mine === undefined) return false;
+    const ahead = [...(this.byShare.get(share) ?? [])].map((x) => [x, now.get(x)!] as const).filter(([x, e]) => x !== id && (e.at < mine.at || (e.at === mine.at && x < id)));
+    const bytes = ahead.reduce((n, [, e]) => n + e.bytes, 0);
+    if (ahead.length < this.host.maxRecords && bytes < this.host.maxBytes) return true;
+    await this.unreserve(id);
+    return false;
+  }
+
+  /** Takes back a place reserved for a call that was not recorded. Never rejects. */
+  private async unreserve(id: string): Promise<void> {
+    if (this.memory.has(id)) return;
+    const e = this.index?.get(id);
+    if (e !== undefined && e.bytes === 0) {
+      this.index?.delete(id);
+      this.byShare.get(e.share)?.delete(id);
+    }
+    await this.saveBucket(id, (entries) => entries.filter((x) => x[0] !== id || x[3] > 0));
   }
 
   /** Drops a record: nothing of it is left in storage. */
@@ -371,8 +543,9 @@ export class EffectRecords {
   private async record(id: string, rec: StoredEffect, share: string): Promise<void> {
     if (this.memory.has(id)) return;
     try {
-      // A record another host saved meanwhile stands.
-      if ((await this.host.storage.load(this.key(`$once.${id}`))) !== undefined) return;
+      // A record another host saved meanwhile stands (a claim does not).
+      const v = (await this.host.storage.load(this.key(`$once.${id}`)))?.value;
+      if (isObject(v) && 'digest' in v) return;
     } catch {
       // Unknown: this record is kept, and saving it tells.
     }

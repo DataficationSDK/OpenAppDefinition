@@ -32,7 +32,7 @@ import { GrantError, attenuateRequest } from '@openappdefinition/grants';
 import { CORE_CATALOG } from './filerefs.ts';
 import type { AppRef, Decision, DeclaredRequest, GrantRequest, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
 import type { AppNode } from './node.ts';
-import type { ApprovalRequest, ApprovalScope, HostConfig, ReportItem, RequestStatus } from './types.ts';
+import type { ApprovalRequest, ApprovalScope, HostConfig, ReportItem, RequestChange, RequestStatus } from './types.ts';
 import { entries, isObject, messageOf, own } from './util.ts';
 
 /** Version of the description a grant basis is computed from. */
@@ -76,6 +76,79 @@ export interface RequestInfo {
   narrowedByParent: boolean;
   /** What an approver is shown, less who is asked and whether it replaces an earlier answer. */
   shown?: Omit<ApprovalRequest, 'askedOf' | 'replaces'>;
+  /** What the basis was computed from, member by member, to say what changed since an earlier answer. */
+  terms?: RequestTerms;
+}
+
+/**
+ * What a request's basis was computed from, one short string per member
+ * (a digest for values that may be large), so that what changed between two
+ * descriptions of a request can be named without keeping either in full.
+ */
+export type RequestTerms = Partial<Record<Exclude<RequestChange, 'expired'>, string>>;
+
+/** The members of `RequestTerms`, in the order changes are listed. */
+const TERM_MEMBERS: readonly Exclude<RequestChange, 'expired'>[] = ['scopes', 'operations', 'where', 'rate', 'duration', 'reason', 'required', 'contract', 'origin', 'provider', 'pricing', 'config', 'catalog', 'module'];
+
+/** Short and plain: a digest for anything that is not already a short string. */
+function fingerprint(value: unknown): string {
+  const text = JSON.stringify(value ?? null);
+  return text.length <= 64 ? text : digestSync(value ?? null);
+}
+
+function termsOf(request: GrantRequest, required: boolean, described: Record<string, unknown>): RequestTerms {
+  const cap = own(described, 'capability');
+  const code = own(described, 'code');
+  return {
+    scopes: fingerprint(request.scopes === undefined ? null : [...request.scopes].sort()),
+    operations: fingerprint(request.operations === undefined ? null : [...request.operations].sort()),
+    where: fingerprint(request.where ?? null),
+    rate: fingerprint(request.rate ?? null),
+    duration: fingerprint(request.duration ?? null),
+    reason: fingerprint(request.reason),
+    required: String(required),
+    contract: fingerprint(own(cap, 'contract') ?? null),
+    origin: fingerprint(own(cap, 'origin') ?? null),
+    provider: fingerprint(own(own(cap, 'provider'), 'id') ?? null),
+    pricing: fingerprint(own(own(cap, 'provider'), 'pricing') ?? null),
+    config: fingerprint({ declared: own(own(cap, 'declared'), 'config') ?? null, supplied: own(cap, 'supplied') ?? null }),
+    catalog: fingerprint(own(own(cap, 'catalog'), 'version') ?? null),
+    module: fingerprint(code ?? null),
+  };
+}
+
+/** Most characters of a provider's name shown to a person. */
+const MAX_PROVIDER_NAME = 80;
+
+/** The host's name for a provider, trimmed, or undefined when it gives none that is plain text of 1 to 80 characters. */
+export function providerName(provider: unknown): string | undefined {
+  let raw: unknown;
+  try {
+    raw = isObject(provider) ? (provider as { name?: unknown }).name : undefined;
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== 'string') return undefined;
+  const name = raw.trim();
+  const length = [...name].length;
+  if (length === 0 || length > MAX_PROVIDER_NAME || /[\u0000-\u001f\u007f-\u009f]/.test(name)) return undefined;
+  return name;
+}
+
+/** Plain terms read back from storage, or undefined when they are not terms. */
+export function readTerms(value: unknown): RequestTerms | undefined {
+  if (!isObject(value)) return undefined;
+  const out: RequestTerms = {};
+  for (const m of TERM_MEMBERS) {
+    const v = own(value, m);
+    if (typeof v === 'string' && v.length <= 200) out[m] = v;
+  }
+  return out;
+}
+
+/** The members in which two descriptions of a request differ. */
+export function termChanges(before: RequestTerms, now: RequestTerms): RequestChange[] {
+  return TERM_MEMBERS.filter((m) => before[m] !== now[m]);
 }
 
 /** JSON `null` for a missing value, so that a description never holds `undefined`. */
@@ -133,8 +206,9 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
       const att = own(node.part?.grants, name);
       if (att === false) {
         info.status = 'declinedByParent';
+        // Listed as declined by the including definition, not as missing: the part runs without it.
         info.note = 'declined by the including app';
-        items.push({ kind: 'grant', name: key, pointer, status: 'missing', note: info.note, detail: { required, declinedByParent: true } });
+        items.push({ kind: 'grant', name: key, pointer, status: 'degraded', note: info.note, detail: { required, declinedByParent: true } });
         continue;
       }
       let request: GrantRequest;
@@ -194,8 +268,13 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
         shown.sensitivity = highest(scopes.map((s) => s.sensitivity));
         shown.traits = { background: b.traits.includes('background'), egress: b.traits.includes('egress') };
         const pricing = b.provider?.pricing ?? b.contract.distribution?.pricing;
-        if (b.provider !== undefined) shown.provider = { id: b.provider.id, ...(pricing === undefined ? {} : { pricing }) };
+        if (b.provider !== undefined) {
+          const name = providerName(b.provider);
+          shown.provider = { id: b.provider.id, ...(name === undefined ? {} : { name }), ...(pricing === undefined ? {} : { pricing }) };
+        }
         if (b.supplied !== undefined && Object.keys(b.supplied).length > 0) shown.config = { ...b.supplied };
+        // Where data goes, from the binding: the origin every fetch under the grant is matched against.
+        if (shown.traits.egress && b.origin !== undefined) shown.origin = b.origin;
         described['capability'] = {
           alias,
           contract: b.contractId,
@@ -229,6 +308,7 @@ export function describeRequests(root: AppNode, config: HostConfig, items: Repor
       }
       try {
         info.basis = digestSync(described);
+        info.terms = termsOf(request, required, described);
       } catch (e) {
         info.note = `not asked: the request could not be described: ${messageOf(e)}`;
         items.push({ kind: 'grant', name: key, pointer, status: 'missing', note: info.note, detail: { required } });
@@ -285,15 +365,36 @@ function expiredBefore(store: GrantStore, app: AppRef, info: RequestInfo, person
   }
 }
 
-/** The approval request for one declared request, asked of a person (or the owner). */
 /** The key under which an instance remembers that a request replaces an answer given before: per person for a personal request. */
 export function replacedKey(info: RequestInfo, person: PrincipalRef | null | undefined): string {
   return JSON.stringify([info.key, info.personal && person ? `${person.kind}:${person.id}` : null]);
 }
 
-export function approvalFor(store: GrantStore, app: AppRef, info: RequestInfo, askedOf: PrincipalRef & { name?: string }, replaced: { has(key: string): boolean }): ApprovalRequest {
-  const replaces = replaced.has(replacedKey(info, askedOf)) || expiredBefore(store, app, info, info.personal ? askedOf : null);
-  return { ...(info.shown as Omit<ApprovalRequest, 'askedOf' | 'replaces'>), askedOf: { ...askedOf }, replaces };
+/**
+ * The approval request for one declared request, asked of a person (or the
+ * owner). When it replaces an earlier answer, `changes` names what differs:
+ * the members of the description that changed since the answer that was
+ * withdrawn (`previous` holds what that answer was given for, when this host
+ * still knows it), or `expired` when the grant that answered it ran out.
+ */
+export function approvalFor(
+  store: GrantStore,
+  app: AppRef,
+  info: RequestInfo,
+  askedOf: PrincipalRef & { name?: string },
+  replaced: { has(key: string): boolean },
+  previous?: { get(key: string): RequestTerms | undefined },
+): ApprovalRequest {
+  const key = replacedKey(info, askedOf);
+  const withdrawn = replaced.has(key);
+  const expired = !withdrawn && expiredBefore(store, app, info, info.personal ? askedOf : null);
+  const out: ApprovalRequest = { ...(info.shown as Omit<ApprovalRequest, 'askedOf' | 'replaces'>), askedOf: { ...askedOf }, replaces: withdrawn || expired };
+  if (expired) out.changes = ['expired'];
+  else if (withdrawn) {
+    const before = previous?.get(key);
+    if (before !== undefined && info.terms !== undefined) out.changes = termChanges(before, info.terms);
+  }
+  return out;
 }
 
 /** Issues the grant of a request given by use, as the one entitled to answer it. Never throws. */

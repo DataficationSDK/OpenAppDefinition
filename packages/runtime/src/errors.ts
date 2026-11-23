@@ -100,33 +100,53 @@ export function fail(code: ErrorCode, message: string): never {
 }
 
 /**
- * A construct of the definition this runtime does not carry out yet. It
- * fails the step, read or invocation that meets it with `action.failed`
- * and a message naming the construct, so a definition that uses it is never
- * run wrongly or with the construct silently skipped.
+ * A call to read a sourced entry that the grant's `rate` does not allow now.
+ * The read is put off, not failed (see "Sources" in core.md): `at` is the
+ * moment by which every use the rate counts now has stopped counting.
  */
-export class NotImplementedError extends RuntimeError {
-  readonly construct: string;
+export class RatePutOff extends RuntimeError {
+  readonly at: string;
 
-  constructor(construct: string) {
-    super('action.failed', `${construct} is not supported by this host yet`);
-    this.name = 'NotImplementedError';
-    this.construct = construct;
+  constructor(at: string) {
+    super('grant.rateLimited', 'the read waits until the rate of its permission allows it');
+    this.name = 'RatePutOff';
+    this.at = at;
   }
 }
 
-/** Fails where the runtime meets a construct it does not carry out yet (see `NotImplementedError`). */
-export function notImplemented(construct: string): never {
-  throw new NotImplementedError(construct);
+/**
+ * What the message of an error was computed from that is sensitive (a
+ * label, see `labels.ts`), kept beside the error rather than in it, so that
+ * nothing of it is ever returned to a caller. Set where the error is made
+ * or passes a step that knows what it was computed from.
+ */
+const ERROR_LABELS = new WeakMap<object, ReadonlySet<string>>();
+
+/** Adds to what an error's message was computed from. Returns the error. */
+export function labelError<T>(e: T, label: ReadonlySet<string>): T {
+  if (label.size === 0 || e === null || typeof e !== 'object') return e;
+  const had = ERROR_LABELS.get(e as object);
+  ERROR_LABELS.set(e as object, had === undefined ? label : new Set([...had, ...label]));
+  return e;
 }
 
-/** Maps anything thrown to an app error. Unknown failures become `action.failed`. */
-export function toAppError(e: unknown, fallback: ErrorCode = 'action.failed'): AppError {
-  if (e instanceof RuntimeError) return { code: e.code, message: e.message, by: e.by };
-  if (e instanceof ExprEvalError) return { code: 'expression.error', message: `${e.subcode}: ${e.message}`, by: 'host' };
-  if (e instanceof ExprSyntaxError) return { code: 'expression.syntax', message: e.message, by: 'host' };
-  return { code: fallback, message: messageOf(e), by: 'host' };
+/** What an error's message was computed from that is sensitive; empty when nothing. */
+export function errorLabel(e: unknown): ReadonlySet<string> {
+  return (e !== null && typeof e === 'object' ? ERROR_LABELS.get(e) : undefined) ?? EMPTY;
 }
+
+const EMPTY: ReadonlySet<string> = Object.freeze(new Set<string>()) as ReadonlySet<string>;
+
+/** Maps anything thrown to an app error. Unknown failures become `action.failed`. The error's label goes with it. */
+export function toAppError(e: unknown, fallback: ErrorCode = 'action.failed'): AppError {
+  let out: AppError;
+  if (e instanceof RuntimeError) out = { code: e.code, message: e.message, by: e.by };
+  else if (e instanceof ExprEvalError) out = { code: 'expression.error', message: `${e.subcode}: ${e.message}`, by: 'host' };
+  else if (e instanceof ExprSyntaxError) out = { code: 'expression.syntax', message: e.message, by: 'host' };
+  else out = { code: fallback, message: messageOf(e), by: 'host' };
+  return labelError(out, errorLabel(e));
+}
+
 
 /** A diagnostic raised while running: a contained expression error, a refused value, a provider that misbehaved. */
 export interface RuntimeDiagnostic {

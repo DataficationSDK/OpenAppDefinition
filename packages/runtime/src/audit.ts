@@ -16,6 +16,8 @@ export interface RecordInput {
   cause?: string | undefined;
   data?: unknown;
   error?: AppError | undefined;
+  /** Coalesce into the open record of `key` first appended less than `within` ago (`AuditLog.append`). */
+  coalesce?: { key: string; within: string };
 }
 
 export class Auditor {
@@ -27,6 +29,13 @@ export class Auditor {
     this.log = log;
     this.app = app;
     this.onProblem = onProblem;
+  }
+
+  /** Whether the log still holds a record of this instance with this id (not evicted, not another instance's). */
+  holds(id: string): boolean {
+    if (id === '') return false;
+    const e = this.log.get(id);
+    return e !== undefined && !('evicted' in e) && e.app !== null && e.app.id === this.app.id && e.app.instance === this.app.instance;
   }
 
   /** Appends a record and returns its id, or `''` when it could not be written. */
@@ -41,15 +50,16 @@ export class Auditor {
     if (input.principal !== undefined && input.principal !== null) base.principal = auditPrincipal(input.principal);
     if (input.surface !== undefined) base.surface = input.surface;
     if (input.error !== undefined) base.error = { code: String(input.error.code).slice(0, 256) || 'action.failed', message: String(input.error.message).slice(0, 65536) };
+    const opts = input.coalesce === undefined ? undefined : { coalesce: { key: JSON.stringify([this.app.id, this.app.instance, input.coalesce.key]), within: input.coalesce.within } };
     if (input.cause !== undefined && input.cause !== '') {
       try {
-        return this.log.append({ ...base, cause: input.cause }).id;
+        return this.log.append({ ...base, cause: input.cause }, opts).id;
       } catch {
         // The cause may have been evicted; record without the link.
       }
     }
     try {
-      return this.log.append(base).id;
+      return this.log.append(base, opts).id;
     } catch (e) {
       this.onProblem(`an audit record could not be written: ${messageOf(e)}`);
       return '';

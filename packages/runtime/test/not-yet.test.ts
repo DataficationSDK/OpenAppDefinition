@@ -1,17 +1,11 @@
 /**
- * Constructs of the definition model this runtime does not carry out yet
- * (`source.when` and `source.pages` above 1). A definition that uses them
- * loads, and the read that meets one fails with `action.failed` and a
- * message naming it: it is never run wrongly or skipped. Every such place
- * goes through `notImplemented`.
+ * Every step and field of an action is carried out, and a scope is given
+ * by use only from a catalog the host trusts.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CORE, FakeProvider, TEST, alice, def, loadOk, makeHost, state, testRegistry } from './helpers.ts';
-import { NotImplementedError } from '../src/index.ts';
 import type { ApprovalRequest } from '../src/index.ts';
-
-const NOT_YET = /is not supported by this host yet/;
 
 test('the steps and fields of actions are all carried out: none of them meets a construct left for later', async () => {
   const kv = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { put: () => true, get: () => { throw new Error('down'); } });
@@ -45,31 +39,6 @@ test('the steps and fields of actions are all carried out: none of them meets a 
   await app.settled();
   assert.equal(state(app)['got'], 'none');
   assert.deepEqual(state(app)['items'], [{ id: 'a', note: 'x' }]);
-  assert.equal(new NotImplementedError('x').code, 'action.failed');
-});
-
-test('a source with when or pages fails its read clearly instead of reading without them', async () => {
-  const kv = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { get: () => 'v' });
-  const { host } = makeHost({ providers: [kv] });
-  const app = await loadOk(
-    host,
-    def({
-      capabilities: { kv: { contract: 't:lookup', description: 'Store.' } },
-      grants: { kv: { capability: 'kv', scopes: ['lookup.read'], reason: 'Read.' } },
-      state: {
-        on: { type: 'boolean', initial: false },
-        gated: { type: 'any', source: { call: 'kv.get', with: { key: 'k' }, when: 'state.on' } },
-      },
-    }),
-    alice,
-  );
-  await app.open('visual');
-  await app.settled();
-  const src = app.snapshot().sources['gated'] as { status: string; error: { code: string; message: string } };
-  assert.equal(src.status, 'error');
-  assert.equal(src.error.code, 'action.failed');
-  assert.match(src.error.message, /source\.when is not supported by this host yet/);
-  assert.equal(kv.count('get'), 0);
 });
 
 test('a scope given by use counts only from the core catalog and the catalogs the host was told to trust', async () => {

@@ -308,6 +308,14 @@ test('an update gives added entries their initial value at the update, replaces 
   const dump = JSON.stringify(host.storage instanceof Object ? (host.storage as unknown as { dump(): unknown }).dump() : []);
   assert.match(dump, /\$replaced/);
   assert.match(dump, /bob value/);
+  // The report says whose values were kept only to that person and the owner.
+  const aboutBob = (list: readonly { kind: string; note?: string }[]) => list.some((i) => i.kind === 'state' && /Bob/.test(i.note ?? ''));
+  assert.ok(aboutBob(items), 'the owner is told');
+  assert.ok(bobBack.ok && aboutBob(bobBack.report.items) && aboutBob(bobBack.app.currentReport().items), 'Bob is told');
+  host.admit(app.ref, carol);
+  const carols = await host.load(v2, { principal: carol, instance: 'up' });
+  assert.ok(carols.ok);
+  assert.ok(carols.ok && !aboutBob(carols.report.items) && !aboutBob(carols.app.currentReport().items), 'another member is not');
 });
 
 test('a capability\'s config is evaluated once, with the owner\'s environment, and kept across rebuilds until an update', async () => {

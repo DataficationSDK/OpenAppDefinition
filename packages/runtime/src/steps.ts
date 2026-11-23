@@ -20,7 +20,9 @@ import type { Auditor } from './audit.ts';
 import { REDACTED, redactFields } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
-import { ActionRefusal, CONFIRM_WORDS, REFUSED_WORDS, RuntimeError, actionRefusal, toAppError } from './errors.ts';
+import { ActionRefusal, CONFIRM_WORDS, REFUSED_WORDS, RuntimeError, actionRefusal, errorLabel, labelError, toAppError } from './errors.ts';
+import { CLEAN, CLEAN_ENV, CLEAN_FIELDS, entryLabel, fieldLabel, fieldsFrom, fieldsOfValue, isClean, join, labelOfExpr, labelOfValue, labelledInput, readableLabel, viewLabel } from './labels.ts';
+import type { Fields, Label, LabelEnv } from './labels.ts';
 import type { AppError } from './errors.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import { sendEvent } from './flows.ts';
@@ -56,7 +58,6 @@ export interface Runtime {
   capabilities(node: AppNode): Record<string, unknown>;
   diag(node: AppNode, message: string, code?: string): void;
   /** Whether a dynamic value (or, with `expression`, an expression) reads sensitive state of the node, directly or through derived state. */
-  taints(node: AppNode, value: unknown, expression?: boolean): boolean;
   /** Whether the principal holds some valid access to the app (used for parts and handlers). */
   holdsAccess(principal: Principal, full: boolean): boolean;
   /** Whether the principal's valid access covers an action or a resource, without using it. */
@@ -69,8 +70,10 @@ export interface Runtime {
   workAlive(place: Place, origin: Origin | null): boolean;
   /** Signals aborted when work at a place, started from `origin`, must end. */
   stopSignals(place: Place, origin: Origin | null): AbortSignal[];
-  /** Asks for a sourced entry to be read again for the person of a place (a `refresh` step); does not wait. */
-  refresh(node: AppNode, name: string, place: Place, cause: string): void;
+  /** Asks for a sourced entry to be read again for the person of a place (a `refresh` step of the unit); does not wait. */
+  refresh(node: AppNode, name: string, place: Place, cause: string, unit: UnitState): void;
+  /** Where a call the unit's steps make stands in its cascade (core section 9): the unit's level and the record of the work that started the cascade. */
+  callChain(unit: UnitState, cause: string): { level: number; root: string };
   /**
    * How the person of a calling principal is asked to confirm an
    * invocation, or undefined when nobody can be asked (core section 8,
@@ -118,11 +121,18 @@ export interface UnitState {
   stop?: AbortSignal;
   /** Answers to `can` and `canSend` while the state they were given for is unchanged. */
   questions?: { view: View; generation: number; who: string; cache: QuestionCache };
+  /**
+   * How many levels below the work that started its cascade the steps now
+   * running are (core section 9): a rule's level while its steps run, the
+   * level of a read for the unit of its result, 0 otherwise. A `refresh`
+   * step asks for a read one level deeper.
+   */
+  depth: number;
 }
 
 /** A fresh unit state. */
 export function newUnit(): UnitState {
-  return { steps: 0, writes: 0, navigations: null, patterns: new PatternBudget(), users: new Map(), grants: new Map() };
+  return { steps: 0, writes: 0, navigations: null, patterns: new PatternBudget(), users: new Map(), grants: new Map(), depth: 0 };
 }
 
 /** The element a collection flow's steps work on: written through to the collection. */
@@ -149,23 +159,16 @@ export interface ViewStateCell {
   values: Record<string, unknown>;
 }
 
+/** The message recorded in place of an error message computed from a sensitive value. */
+export const WITHHELD = 'the message is withheld because it was computed from sensitive values';
+
 /**
- * Whether the work in progress has read sensitive state. Once set it stays
- * set for the rest of the work, so anything produced afterwards (outputs,
- * call inputs, error messages, event payloads) is treated as possibly
- * carrying a sensitive value and is redacted in audit records. Nested runs
- * share their caller's flag.
+ * An error as it may be recorded (core section 7.3): its message is
+ * withheld when it was computed from a sensitive value (its label, or
+ * `extra`), and recorded in full otherwise.
  */
-export interface Taint {
-  on: boolean;
-}
-
-/** The message recorded in place of an error message that may carry a sensitive value. */
-export const WITHHELD = 'the message is withheld because this work reads sensitive values';
-
-/** An error as it may be recorded: its message is withheld when the work read sensitive state. */
-export function recordable(error: AppError, taint: Taint): AppError {
-  return taint.on ? { code: error.code, message: WITHHELD } : error;
+export function recordable(error: AppError, extra: Label = CLEAN): AppError {
+  return isClean(errorLabel(error)) && isClean(extra) ? error : { code: error.code, message: WITHHELD };
 }
 
 export interface Frame {
@@ -191,7 +194,8 @@ export interface Frame {
   index?: number;
   cause: string;
   unit: UnitState;
-  taint: Taint;
+  /** What the names in scope were computed from that is sensitive (see `labels.ts`). */
+  labels: LabelEnv;
   /** True for the steps of a visual handler: `run` steps there are external invocations. */
   handler: boolean;
   /** The steps run inside an action whose confirmation was obtained: an action with `confirm` they run is not asked about again. */
@@ -200,7 +204,7 @@ export interface Frame {
   viewState?: ViewStateCell;
 }
 
-export type StepsOutcome = { returned: false } | { returned: true; value: unknown };
+export type StepsOutcome = { returned: false } | { returned: true; value: unknown; label: Label };
 
 /** A failure no `onError` may catch: the unit exceeded a host limit. */
 export class LimitError extends RuntimeError {}
@@ -241,10 +245,6 @@ export function scopeOf(frame: Frame): Record<string, unknown> {
   else if ('view' in frame.roots) parts.view = frame.roots.view;
   if ('error' in frame.roots) parts.error = frame.roots.error;
   if (frame.item !== undefined) {
-    if (frame.item.kind === 'flow') {
-      const entry = frame.node.model.flows.get(frame.item.flow)?.collection?.entry;
-      if (entry !== undefined && frame.node.model.sensitiveClosure.has(entry)) frame.taint.on = true;
-    }
     if (frame.item.kind === 'value') parts.item = frame.item.value;
     else parts.item = flowElement(frame, frame.item)?.element ?? null;
   }
@@ -281,9 +281,46 @@ export function questionsOf(frame: Frame): Questions {
   });
 }
 
+/** Evaluates a dynamic value; an error it fails with carries the label of everything the value reads. */
 function value(frame: Frame, v: unknown): unknown {
-  if (frame.rt.taints(frame.node, v)) frame.taint.on = true;
-  return evalValue(frame.node, v, scopeOf(frame), { effects: frame.rt.random, questions: questionsOf(frame) });
+  try {
+    return evalValue(frame.node, v, scopeOf(frame), { effects: frame.rt.random, questions: questionsOf(frame) });
+  } catch (e) {
+    throw labelError(e, labelOfValue(frame.node, v, frame.labels, true));
+  }
+}
+
+/** What a dynamic value is computed from that is sensitive, in a frame. */
+function labelOf(frame: Frame, v: unknown): Label {
+  return labelOfValue(frame.node, v, frame.labels);
+}
+
+/** What the selectors of a path read that is sensitive. */
+export function selectorLabel(frame: Frame, path: string): Label {
+  try {
+    const segs = frame.node.model.compiler.path(path);
+    return join(...segs.map((x) => (typeof x === 'string' ? CLEAN : labelOfExpr(frame.node, x.expr, frame.labels, true))));
+  } catch {
+    return readableLabel(frame.node);
+  }
+}
+
+/** What the value at the root of a write target is computed from: the entry written, `item`, or view state. */
+function targetLabel(frame: Frame, path: string): Label {
+  const [root, name] = path.split(/[.[]/, 2);
+  if (root === 'state') return entryLabel(frame.node, name);
+  if (root === 'item') return join(frame.labels.item, Object.hasOwn(frame.labels.locals, 'item') ? frame.labels.locals['item'] : undefined);
+  if (root === 'view') return viewLabel(frame.labels.view, name);
+  return CLEAN;
+}
+
+/** Writes through a path; a failure carries the label of the value written and of the selectors. */
+function write(frame: Frame, path: string, op: WriteOp, label: Label): void {
+  try {
+    writePath(frame, path, op);
+  } catch (e) {
+    throw labelError(e, join(label, selectorLabel(frame, path)));
+  }
 }
 
 /**
@@ -291,7 +328,6 @@ function value(frame: Frame, v: unknown): unknown {
  * (an action's `allow` and `require`), where they would ask themselves.
  */
 function guard(frame: Frame, source: string, extra?: Partial<Frame>, ask = true): boolean {
-  if (frame.rt.taints(frame.node, source, true)) frame.taint.on = true;
   const f = extra === undefined ? frame : { ...frame, ...extra };
   return evalGuard(f.node, source, scopeOf(f), (m) => frame.rt.diag(frame.node, m, 'expression.error'), ask ? questionsOf(f) : undefined);
 }
@@ -335,7 +371,6 @@ function resolvePath(frame: Frame, path: string): ResolvedSegment[] {
     throw new RuntimeError('expression.syntax', `${JSON.stringify(path)} is not a path: ${messageOf(e)}`);
   }
   if (!hasSelectors(segs)) return segs as string[];
-  for (const s of segs) if (typeof s !== 'string' && frame.rt.taints(frame.node, s.expr, true)) frame.taint.on = true;
   try {
     return evaluateSelectors(segs, scopeOf(frame), { questions: questionsOf(frame) });
   } catch (e) {
@@ -447,20 +482,24 @@ function count(frame: Frame): void {
 export async function execSteps(frame: Frame, steps: unknown): Promise<StepsOutcome> {
   if (!Array.isArray(steps)) return { returned: false };
   let locals = frame.locals;
+  let labels = frame.labels;
   for (const step of steps) {
-    const f: Frame = locals === frame.locals ? frame : { ...frame, locals };
+    const f: Frame = locals === frame.locals ? frame : { ...frame, locals, labels };
     const r = await execStep(f, step);
-    if (r.kind === 'return') return { returned: true, value: r.value };
+    if (r.kind === 'return') return { returned: true, value: r.value, label: r.label };
     if (r.kind === 'bind') {
       // Copying the names in scope costs their number, which the definition bounds; the values are shared.
       locals = { ...locals };
       define(locals, r.name, r.value);
+      const named = { ...labels.locals };
+      define(named, r.name, r.label);
+      labels = { ...labels, locals: named };
     }
   }
   return { returned: false };
 }
 
-type StepResult = { kind: 'next' } | { kind: 'return'; value: unknown } | { kind: 'bind'; name: string; value: unknown };
+type StepResult = { kind: 'next' } | { kind: 'return'; value: unknown; label: Label } | { kind: 'bind'; name: string; value: unknown; label: Label };
 
 const NEXT: StepResult = { kind: 'next' };
 
@@ -475,52 +514,53 @@ async function execStep(frame: Frame, step: unknown): Promise<StepResult> {
     if (kind !== undefined) throw new RuntimeError('action.failed', `a visual handler may not hold a ${kind} step; it runs an action that holds it instead`);
   }
   if ('set' in step) {
-    writePath(frame, String(step['set']), { kind: 'set', value: value(frame, step['to']) });
+    write(frame, String(step['set']), { kind: 'set', value: value(frame, step['to']) }, labelOf(frame, step['to']));
     return NEXT;
   }
   if ('append' in step) {
-    writePath(frame, String(step['append']), { kind: 'append', value: value(frame, step['value']) });
+    write(frame, String(step['append']), { kind: 'append', value: value(frame, step['value']) }, labelOf(frame, step['value']));
     return NEXT;
   }
   if ('remove' in step) {
     const where = String(step['where']);
     // In `where`, `item` and `index` are the element under test; a failing `where` counts as false.
     // Each element's `where` is evaluated as a step's expressions are, and counts as a step.
-    writePath(frame, String(step['remove']), {
+    write(frame, String(step['remove']), {
       kind: 'remove',
       keep: (el, i) => {
         count(frame);
         return !guard(frame, where, { item: { kind: 'value', value: el }, index: i });
       },
-    });
+    }, CLEAN);
     return NEXT;
   }
   if ('patch' in step) {
     const path = String(step['patch']);
     const where = step['where'];
     if (typeof where === 'string') {
-      // `item` and `index` in `where` and `with` are the element being patched.
-      writePath(frame, path, {
+      // `item` and `index` in `where` and `with` are the element being patched, computed from what holds it.
+      const labels: LabelEnv = { ...frame.labels, item: targetLabel(frame, path) };
+      write(frame, path, {
         kind: 'mergeWhere',
         pick: (el, i) => {
           count(frame);
           const at: Partial<Frame> = { item: { kind: 'value', value: el }, index: i };
           if (!guard(frame, where, at)) return undefined;
-          const w = value({ ...frame, ...at }, step['with']);
+          const w = value({ ...frame, ...at, labels }, step['with']);
           if (!isObject(w)) invalid(`the patch for ${path} is not an object`);
           return w;
         },
-      });
+      }, labelOfValue(frame.node, step['with'], labels));
     } else {
       const w = value(frame, step['with']);
       if (!isObject(w)) invalid(`the patch for ${path} is not an object`);
-      writePath(frame, path, { kind: 'merge', with: w });
+      write(frame, path, { kind: 'merge', with: w }, labelOf(frame, step['with']));
     }
     return NEXT;
   }
   if ('let' in step) {
     const name = String(step['let']);
-    return { kind: 'bind', name, value: local(value(frame, step['to']), `the value of ${name}`) };
+    return { kind: 'bind', name, value: local(value(frame, step['to']), `the value of ${name}`), label: labelOf(frame, step['to']) };
   }
   if ('call' in step || 'run' in step || 'code' in step) return guarded(frame, step);
   if ('refresh' in step) {
@@ -530,49 +570,65 @@ async function execStep(frame: Frame, step: unknown): Promise<StepResult> {
   if ('send' in step) {
     const payload = step['with'] === undefined ? null : value(frame, step['with']);
     const key = step['key'] === undefined ? undefined : value(frame, step['key']);
-    await sendEvent(frame, String(step['to']), String(step['send']), key, payload);
+    await sendEvent(frame, String(step['to']), String(step['send']), key, payload, { payload: fieldsOfValue(frame.node, step['with'], frame.labels), key: labelOf(frame, step['key']) });
     return NEXT;
   }
   if ('emit' in step) {
     const payload = step['with'] === undefined ? null : value(frame, step['with']);
-    frame.view.raise({ node: frame.node, name: String(step['emit']), payload, cause: frame.cause, tainted: frame.taint.on });
+    frame.view.raise({ node: frame.node, name: String(step['emit']), payload, cause: frame.cause, labels: fieldsOfValue(frame.node, step['with'], frame.labels) });
     return NEXT;
   }
   if ('if' in step) {
     const ok = guard(frame, String(step['if']));
     const r = await execSteps(frame, ok ? step['then'] : step['else']);
-    return r.returned ? { kind: 'return', value: r.value } : NEXT;
+    return r.returned ? { kind: 'return', value: r.value, label: r.label } : NEXT;
   }
   if ('each' in step) {
-    if (frame.rt.taints(frame.node, String(step['each']), true)) frame.taint.on = true;
-    const list = evalExpr(frame.node, String(step['each']), scopeOf(frame), { effects: frame.rt.random, questions: questionsOf(frame) });
+    let list: unknown;
+    try {
+      list = evalExpr(frame.node, String(step['each']), scopeOf(frame), { effects: frame.rt.random, questions: questionsOf(frame) });
+    } catch (e) {
+      throw labelError(e, labelOfExpr(frame.node, String(step['each']), frame.labels, true));
+    }
+    // Each element, and a name bound to it, is computed from the list.
+    const itemLabel = labelOfExpr(frame.node, String(step['each']), frame.labels);
     if (!Array.isArray(list)) throw new RuntimeError('expression.error', `type: each needs a list, got ${list === null ? 'null' : typeof list}`);
     const as = typeof step['as'] === 'string' ? step['as'] : undefined;
     const indexAs = typeof step['indexAs'] === 'string' ? step['indexAs'] : undefined;
     for (let i = 0; i < list.length; i++) {
       // `item` hides an outer `item` unless `as` names the element; `index` likewise unless `indexAs` names the position.
       const f: Frame = indexAs === undefined ? { ...frame, index: i } : { ...frame };
-      if (as === undefined) f.item = { kind: 'value', value: list[i] };
+      if (as === undefined) {
+        f.item = { kind: 'value', value: list[i] };
+        f.labels = { ...frame.labels, item: itemLabel };
+      }
       if (as !== undefined || indexAs !== undefined) f.locals = { ...frame.locals };
-      if (as !== undefined) define(f.locals, as, list[i]);
+      if (as !== undefined) {
+        define(f.locals, as, list[i]);
+        const named = { ...frame.labels.locals };
+        define(named, as, itemLabel);
+        f.labels = { ...frame.labels, locals: named };
+      }
       if (indexAs !== undefined) define(f.locals, indexAs, i);
       const r = await execSteps(f, step['do']);
-      if (r.returned) return { kind: 'return', value: r.value };
+      if (r.returned) return { kind: 'return', value: r.value, label: r.label };
     }
     return NEXT;
   }
-  if ('return' in step) return { kind: 'return', value: value(frame, step['return']) };
+  if ('return' in step) return { kind: 'return', value: value(frame, step['return']), label: labelOf(frame, step['return']) };
   if ('fail' in step) {
     let message: string;
     let by: 'app' | 'host' = 'app';
+    let label = labelOf(frame, step['message']);
     try {
       const m = value(frame, step['message']);
       message = typeof m === 'string' ? m : JSON.stringify(m);
     } catch (e) {
       message = `(the message could not be evaluated: ${messageOf(e)})`;
       by = 'host';
+      label = errorLabel(e);
     }
-    throw new RuntimeError(String(step['fail']), message, by);
+    throw labelError(new RuntimeError(String(step['fail']), message, by), label);
   }
   if ('navigate' in step) {
     if (!frame.handler || frame.unit.navigations === null) throw new RuntimeError('action.failed', 'navigate is only available in visual handlers');
@@ -601,7 +657,7 @@ function refreshStep(frame: Frame, path: string): void {
   const name = segs[1];
   const entry = segs[0] === 'state' && segs.length === 2 && name !== undefined ? frame.node.model.entries.get(name) : undefined;
   if (entry === undefined || entry.kind !== 'sourced') throw new RuntimeError('action.failed', `${path} is not a sourced entry, so it cannot be refreshed`);
-  frame.rt.refresh(frame.node, entry.name, frame.place, frame.cause);
+  frame.rt.refresh(frame.node, entry.name, frame.place, frame.cause, frame.unit);
 }
 
 /** `call`, `run` and `code`, with `onError` and `orElse` (core section 8.1, "Failures"). */
@@ -610,8 +666,14 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
   const onError = Array.isArray(step['onError']) ? step['onError'] : undefined;
   const orElse = hasOwn(step, 'orElse');
   let out: unknown;
+  // What the step's input was computed from: a `call` or `code` output, and a failure of either, carries it.
+  let inLabel: Label = CLEAN;
+  let outLabel: Label = CLEAN;
   try {
     const input = step['with'] === undefined ? {} : value(frame, step['with']);
+    // Each field of the input is recorded in full unless it was computed from a sensitive value.
+    const inFields = 'call' in step || 'code' in step ? fieldsOfValue(frame.node, step['with'], frame.labels) : CLEAN_FIELDS;
+    inLabel = fieldLabel(inFields, undefined);
     if ('call' in step) {
       let once: string | undefined;
       if (hasOwn(step, 'once')) {
@@ -628,44 +690,51 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
         surface: frame.surface,
         cause: frame.cause,
         env: frame.env,
-        redactInput: frame.taint.on,
+        inputLabels: inFields,
         patterns: frame.unit.patterns,
+        chain: frame.rt.callChain(frame.unit, frame.cause),
         ...(frame.unit.stop === undefined ? {} : { stop: frame.unit.stop }),
         ...(once === undefined
           ? {}
           : {
               once: {
                 key: once,
+                // A recorded output that was computed from sensitive values is protected as the original was.
                 tainted: () => {
-                  frame.taint.on = true;
+                  outLabel = join(outLabel, readableLabel(frame.node));
                 },
               },
             }),
       });
+      outLabel = join(outLabel, inLabel);
     } else if ('code' in step) {
-      out = await frame.rt.gate.runCode(frame.node, String(step['code']), input, { principal: frame.principal, place: frame.place, origin: frame.origin, surface: frame.surface, cause: frame.cause, redact: frame.taint.on, patterns: frame.unit.patterns });
+      out = await frame.rt.gate.runCode(frame.node, String(step['code']), input, { principal: frame.principal, place: frame.place, origin: frame.origin, surface: frame.surface, cause: frame.cause, inputLabels: inFields, patterns: frame.unit.patterns });
+      outLabel = inLabel;
     } else {
-      out = local(await runStep(frame, String(step['run']), input), `the output of ${String(step['run'])}`);
+      const r = await runStep(frame, String(step['run']), input, fieldsOfValue(frame.node, step['with'], frame.labels));
+      out = local(r.output, `the output of ${String(step['run'])}`);
+      outLabel = r.label;
     }
   } catch (e) {
+    labelError(e, join(inLabel, outLabel));
     if (e instanceof LimitError || (onError === undefined && !orElse)) throw e;
     // Work whose session ended, or whose app stopped, is not carried on by handling its failure.
     if (frame.unit.stop?.aborted === true || !frame.rt.workAlive(frame.place, frame.origin)) throw e;
     const error: AppError = toAppError(e);
-    const f: Frame = { ...frame, roots: { ...frame.roots, error } };
+    const f: Frame = { ...frame, roots: { ...frame.roots, error }, labels: { ...frame.labels, error: errorLabel(error) } };
     // The `onError` steps run first; a failure inside them fails the action.
     if (onError !== undefined) {
       const r = await execSteps(f, onError);
-      if (r.returned) return { kind: 'return', value: r.value };
+      if (r.returned) return { kind: 'return', value: r.value, label: r.label };
     }
     // Then `as` is `orElse`, evaluated with `error` in scope, or null without it.
     const fallback = orElse ? local(value(f, step['orElse']), 'the value of orElse') : null;
-    return as === undefined ? NEXT : { kind: 'bind', name: as, value: fallback };
+    return as === undefined ? NEXT : { kind: 'bind', name: as, value: fallback, label: orElse ? labelOf(f, step['orElse']) : CLEAN };
   }
-  return as === undefined ? NEXT : { kind: 'bind', name: as, value: out };
+  return as === undefined ? NEXT : { kind: 'bind', name: as, value: out, label: outLabel };
 }
 
-async function runStep(frame: Frame, target: string, input: unknown): Promise<unknown> {
+async function runStep(frame: Frame, target: string, input: unknown, inputLabels: Fields): Promise<{ output: unknown; label: Label }> {
   const dot = target.indexOf('.');
   let node = frame.node;
   let name = target;
@@ -689,12 +758,12 @@ async function runStep(frame: Frame, target: string, input: unknown): Promise<un
     surface: frame.surface,
     cause: frame.cause,
     unit: frame.unit,
-    taint: frame.taint,
+    inputLabels,
     external: frame.handler,
     fromHandler: frame.handler,
     confirmed: frame.confirmed,
   });
-  return r.output;
+  return { output: r.output, label: r.label };
 }
 
 export interface RunOptions {
@@ -708,8 +777,8 @@ export interface RunOptions {
   surface: Surface | null;
   cause: string;
   unit: UnitState;
-  /** Shared with the caller: what this action reads taints the caller's later records too. */
-  taint: Taint;
+  /** What the fields of the input were computed from that is sensitive (a `run` step's `with`); nothing when not given. */
+  inputLabels?: Fields;
   /** Called from outside the definition (a surface, an agent, a visual handler): access is checked and `internal` actions are refused unless from a handler. */
   external: boolean;
   /** The caller is a visual handler of this definition, which may run internal actions. */
@@ -748,6 +817,8 @@ export interface RunResult {
   record: string;
   /** Action input after validation and defaults. */
   input: unknown;
+  /** What the output was computed from that is sensitive. */
+  label: Label;
 }
 
 function recordedInput(node: AppNode, name: string, input: unknown): unknown {
@@ -792,7 +863,7 @@ function checkOne(rt: Runtime, node: AppNode, name: string, action: Action | und
  * the record, the use of the access, and the input validated with defaults
  * applied. Throws `RuntimeError`.
  */
-export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: Pick<RunOptions, 'principal' | 'surface' | 'cause' | 'taint' | 'external' | 'fromHandler' | 'caller' | 'onRecord'> & { patterns: PatternBudget }): Admitted {
+export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: Pick<RunOptions, 'principal' | 'surface' | 'cause' | 'inputLabels' | 'external' | 'fromHandler' | 'caller' | 'onRecord'> & { patterns: PatternBudget }): Admitted {
   const found = own(node.model.definition.actions, name) as Action | undefined;
   const named = checkOne(rt, node, name, found, o);
   if (named === false) throw actionRefusal();
@@ -802,7 +873,7 @@ export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: 
     principal: o.principal,
     surface: o.surface,
     cause: o.cause,
-    data: { action: name, part: node.path, phase: 'invoke', input: o.taint.on ? REDACTED : recordedInput(node, name, rawInput) },
+    data: { action: name, part: node.path, phase: 'invoke', input: labelledInput(recordedInput(node, name, rawInput), o.inputLabels ?? CLEAN_FIELDS) },
   });
   o.onRecord?.(invoke);
   if (named !== null && o.caller !== null) {
@@ -811,13 +882,15 @@ export function admitAction(rt: Runtime, node: AppNode, name: string, rawInput: 
     if (!auth.allowed) throw actionRefusal();
   }
   let input: Record<string, unknown>;
+  // The message of a refusal names fields of the input and locates values in it: it carries what the input was computed from.
+  const inputLabel = fieldLabel(o.inputLabels ?? CLEAN_FIELDS, undefined);
   try {
     const checked = validateFields(definitionTypeContext(node.model.linked), action.input, toJson(rawInput ?? {}), o.patterns);
-    if (!checked.ok) throw new RuntimeError('action.invalidInput', `${name}: ${checked.message}`);
+    if (!checked.ok) throw labelError(new RuntimeError('action.invalidInput', `${name}: ${checked.message}`), inputLabel);
     input = checked.value;
   } catch (e) {
     if (e instanceof RuntimeError) throw e;
-    throw new RuntimeError('action.invalidInput', `${name}: the input is not data (${messageOf(e)})`);
+    throw labelError(new RuntimeError('action.invalidInput', `${name}: the input is not data (${messageOf(e)})`), inputLabel);
   }
   return { action, input, record: invoke };
 }
@@ -846,8 +919,9 @@ function checkGuards(frame: Frame, name: string, action: Action): void {
   for (const entry of action.require) {
     const that = own(entry, 'that');
     if (typeof that === 'string' && guard(frame, that, undefined, false)) continue;
-    const m = words(frame, own(entry, 'message'), REFUSED_WORDS);
-    throw new RuntimeError('action.refused', m.text, m.by);
+    const message = own(entry, 'message');
+    const m = words(frame, message, REFUSED_WORDS);
+    throw labelError(new RuntimeError('action.refused', m.text, m.by), m.by === 'app' ? labelOf(frame, message) : CLEAN);
   }
 }
 
@@ -866,7 +940,7 @@ function words(frame: Frame, message: unknown, fallback: string): ConfirmMessage
 }
 
 /** A frame for an action's checks and steps. */
-function actionFrame(rt: Runtime, node: AppNode, input: unknown, record: string, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'place' | 'origin' | 'caller' | 'surface' | 'unit' | 'taint'>): Frame {
+function actionFrame(rt: Runtime, node: AppNode, input: unknown, record: string, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'place' | 'origin' | 'caller' | 'surface' | 'unit' | 'inputLabels'>): Frame {
   return {
     rt,
     node,
@@ -881,7 +955,7 @@ function actionFrame(rt: Runtime, node: AppNode, input: unknown, record: string,
     locals: {},
     cause: record,
     unit: o.unit,
-    taint: o.taint,
+    labels: { ...CLEAN_ENV, input: o.inputLabels ?? CLEAN_FIELDS },
     handler: false,
     confirmed: false,
   };
@@ -893,7 +967,7 @@ function actionFrame(rt: Runtime, node: AppNode, input: unknown, record: string,
  * confirmation ahead of the work, so a person is not asked about a call
  * that cannot run; all four are checked again when the action runs.
  */
-export function precheck(rt: Runtime, node: AppNode, admitted: Admitted, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'place' | 'origin' | 'caller' | 'surface' | 'unit' | 'taint'>): { holds: boolean; message?: ConfirmMessage } {
+export function precheck(rt: Runtime, node: AppNode, admitted: Admitted, o: Pick<RunOptions, 'view' | 'env' | 'principal' | 'place' | 'origin' | 'caller' | 'surface' | 'unit' | 'inputLabels'>): { holds: boolean; message?: ConfirmMessage } {
   const frame = actionFrame(rt, node, admitted.input, admitted.record, o);
   const action = admitted.action;
   try {
@@ -963,12 +1037,12 @@ export async function askConfirmation(
 /** Runs an action in its own savepoint. Throws `RuntimeError`; on failure nothing it wrote remains. */
 export async function runAction(rt: Runtime, node: AppNode, name: string, rawInput: unknown, o: RunOptions): Promise<RunResult> {
   let invoke = o.admitted?.record ?? '';
-  const finish = (error?: AppError, output?: unknown, refused = false): void => {
+  const finish = (error?: AppError, output?: unknown, refused = false, label: Label = CLEAN): void => {
     // A refusal of check 1 writes no record of the action, so none tells whether the name exists.
     if (o.deferResult === true || (refused && invoke === '')) return;
     const data: Record<string, unknown> = { action: name, part: node.path, phase: 'result' };
-    if (error === undefined && output !== undefined && output !== null) data['output'] = o.taint.on ? REDACTED : output;
-    rt.auditor.record({ kind: 'action', principal: o.principal, surface: o.surface, cause: invoke, data, ...(error === undefined ? {} : { error: recordable(error, o.taint) }) });
+    if (error === undefined && output !== undefined && output !== null) data['output'] = isClean(label) ? output : REDACTED;
+    rt.auditor.record({ kind: 'action', principal: o.principal, surface: o.surface, cause: invoke, data, ...(error === undefined ? {} : { error: recordable(error) }) });
   };
   let pushed = false;
   try {
@@ -1008,22 +1082,23 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     pushed = true;
     const r = await execSteps(frame, action.steps);
     const output = r.returned ? r.value : null;
+    const label = r.returned ? r.label : CLEAN;
     if (r.returned && action.output !== undefined) {
       const problem = typeProblem(node.model.linked, action.output, output, o.unit.patterns);
-      if (problem !== undefined) throw new RuntimeError('action.failed', `${name} returned a value that does not match its output type (${problem})`);
+      if (problem !== undefined) throw labelError(new RuntimeError('action.failed', `${name} returned a value that does not match its output type (${problem})`), label);
     }
-    o.view.raise({ node, name: `action:${name}`, payload: { input, output }, cause: invoke, tainted: o.taint.on });
+    o.view.raise({ node, name: `action:${name}`, payload: { input, output }, cause: invoke, labels: fieldsFrom({ input: fieldLabel(o.inputLabels ?? CLEAN_FIELDS, undefined), output: label }) });
     const layer = o.view.pop()!;
     pushed = false;
     layer.mergeInto(o.view.top);
     o.view.touch();
-    finish(undefined, output);
-    return { output, record: invoke, input };
+    finish(undefined, output, false, label);
+    return { output, record: invoke, input, label };
   } catch (e) {
     if (pushed) o.view.pop();
     const err = toAppError(e);
     finish(err, undefined, e instanceof ActionRefusal);
     if (e instanceof RuntimeError) throw e;
-    throw new RuntimeError(err.code, err.message);
+    throw labelError(new RuntimeError(err.code, err.message), errorLabel(err));
   }
 }

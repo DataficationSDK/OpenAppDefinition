@@ -263,3 +263,25 @@ test('access that runs out ends the session at that moment, untouched, and acces
   assert.equal(ag.ended, true);
   assert.equal((await ag.invoke('inc', {})).ok, false);
 });
+
+test('a member whose access runs out at 10:00 is ended then, untouched; access given again at 11:00 does not revive it, and access changed without a gap ends nothing', async () => {
+  const { host, clock } = makeHost();
+  const d = def({ state: { n: { type: 'integer', scope: 'shared', initial: 0 } }, actions: { inc: { description: 'I.', steps: [{ set: 'state.n', to: '=state.n + 1' }] }, dec: { description: 'D.', steps: [{ set: 'state.n', to: '=state.n - 1' }] } } });
+  const a = await loadOk(host, d, alice, 'member-runs-out');
+  const bob = { id: 'bob', kind: 'person' as const, name: 'Bob', roles: [], onBehalfOf: null };
+  host.admit(a.ref, bob, { actions: ['inc'], expiresAt: '2026-03-02T10:00:00Z' });
+  const b = await loadOk(host, d, bob, 'member-runs-out');
+  const told: string[] = [];
+  b.onEnd((e) => told.push(e.reason));
+  // Changed while held, without a gap: the session goes on.
+  host.admit(a.ref, bob, { actions: ['inc', 'dec'], expiresAt: '2026-03-02T10:00:00Z' });
+  assert.equal(b.ended, false);
+  assert.ok((await b.invoke('dec', {}, { surface: null })).ok);
+  clock.advance(60 * 60 * 1000);
+  assert.deepEqual(told, ['access'], 'told once, at the moment the access ran out, with no request in between');
+  clock.advance(60 * 60 * 1000);
+  host.admit(a.ref, bob, { actions: ['inc', 'dec'] });
+  assert.equal(b.ended, true);
+  assert.equal((await b.invoke('inc', {}, { surface: null })).ok, false);
+  assert.deepEqual(told, ['access']);
+});

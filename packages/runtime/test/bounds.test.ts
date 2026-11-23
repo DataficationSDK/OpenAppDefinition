@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeProvider, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, ticks } from './helpers.ts';
+import { FakeProvider, advance, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, ticks } from './helpers.ts';
 
 function slowApp() {
   let release: () => void = () => {};
@@ -95,4 +95,107 @@ test('listeners per session are bounded', async () => {
   assert.doesNotThrow(() => a.onEvent(() => {}));
   assert.throws(() => a.onEvent(() => {}), RangeError);
   void agentFor;
+});
+
+test('acts that write records kept for the life of the instance are bounded per person in any hour; past the bound they are refused and write nothing', async () => {
+  const kv = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { get: () => 'v', put: () => true });
+  const { host, clock } = makeHost({ providers: [kv], maxGrantChangesPerPerson: 4 });
+  const d = def({
+    capabilities: { kv: { contract: 't:lookup', description: 'Store.' } },
+    grants: { kv: { capability: 'kv', scopes: ['lookup.read'], reason: 'Store.', required: false } },
+    surfaces: { agent: {} },
+  });
+  const owner = await loadOk(host, d, alice, 'r');
+  const member = await openSession(host, owner, bob);
+  const helper = agentFor(bob, 'bobs-agent');
+  // A refusal for another reason counts nothing.
+  assert.equal(member.undelegate(helper).ok, false);
+  for (let i = 0; i < 2; i++) {
+    assert.ok(member.delegate(helper, {}).ok);
+    assert.ok(member.undelegate(helper).ok);
+  }
+  const kept = host.audit.keptSize;
+  const size = host.audit.size;
+  const refused = member.delegate(helper, {});
+  assert.equal(!refused.ok && refused.error.code, 'action.failed');
+  assert.equal(host.audit.keptSize, kept, 'nothing kept for life is written');
+  assert.equal(host.audit.size, size, 'nothing at all is written');
+  // Each person has a bound of their own, and the owner is bounded like anyone: declining and allowing count.
+  for (let i = 0; i < 2; i++) {
+    assert.ok(owner.decline('kv').ok);
+    assert.ok(owner.allow('kv').ok);
+  }
+  const past = owner.decline('kv');
+  assert.equal(!past.ok && past.error.code, 'action.failed');
+  assert.equal(owner.grants().find((g) => g.key === 'kv')?.status, 'held');
+  // An hour later the acts no longer count.
+  await advance(clock, owner, 3_600_001);
+  assert.ok(member.delegate(helper, {}).ok);
+  assert.ok(owner.decline('kv').ok);
+});
+
+test('the bound on acts that write records kept for life is kept by the host: it holds across the instance stopping and starting again, per instance and per person', async () => {
+  const { host } = makeHost({ maxGrantChangesPerPerson: 4 });
+  const d = def({ state: { n: { type: 'integer', initial: 0 } }, surfaces: { agent: {} } });
+  const owner = await loadOk(host, d, alice, 'r');
+  host.admit(owner.ref, bob, {});
+  await owner.dispose();
+  const helper = agentFor(bob, 'helper');
+  let accepted = 0;
+  // Bob closes every session (the instance stops) and loads again, five times, while the clock stands still.
+  for (let round = 0; round < 5; round++) {
+    const b = await loadOk(host, d, bob, 'r');
+    for (let i = 0; i < 5; i++) if ((i % 2 === 0 ? b.delegate(helper) : b.undelegate(helper)).ok) accepted++;
+    await b.dispose();
+    await ticks();
+  }
+  assert.equal(accepted, 4);
+  // Another instance of the same app has a count of its own.
+  const other = await loadOk(host, d, alice, 'other');
+  host.admit(other.ref, bob, {});
+  const b2 = await openSession(host, other, bob);
+  assert.ok(b2.delegate(helper).ok);
+  // Another person's sessions, opened and closed, leave Bob's count as it was; Carol has her own.
+  const b = await loadOk(host, d, bob, 'r');
+  assert.equal(b.delegate(helper).ok, false);
+  const a = await loadOk(host, d, alice, 'r');
+  host.admit(a.ref, carol, {});
+  const c = await openSession(host, a, carol);
+  assert.ok(c.delegate(agentFor(carol, 'helper')).ok);
+  await c.dispose();
+  await a.dispose();
+  await b.dispose();
+  await ticks();
+  const again = await loadOk(host, d, bob, 'r');
+  const refused = again.delegate(helper);
+  assert.equal(!refused.ok && refused.error.code, 'action.failed');
+});
+
+test('at most 64 units of one capability event subscription wait at one place; the rest are dropped and noted once a minute with a count', async () => {
+  const desk = new FakeProvider('com.example.desk', 'org.openappdefinition.test:desk', { status: () => 'open' });
+  const { host, clock } = makeHost({ providers: [desk] });
+  const d = def({
+    capabilities: { desk: { contract: 't:desk', description: 'Desk.', config: { team: 'red' } } },
+    grants: { desk: { capability: 'desk', scopes: ['desk.read'], reason: 'Read.' } },
+    state: { heard: { type: 'integer', initial: 0 } },
+    rules: { ring: { description: 'R.', when: { event: 'desk.rang' }, do: [{ set: 'state.heard', to: '=state.heard + 1' }] } },
+  });
+  const a = await loadOk(host, d, alice, 'w');
+  await a.open('visual');
+  await a.settled();
+  for (let i = 0; i < 20_000; i++) desk.emit('rang', {});
+  await a.settled();
+  assert.equal(a.snapshot().state['heard'], 64);
+  const dropped = () => host.audit.query({ app: a.ref, kind: 'event' }).filter((r) => (r.data as Record<string, unknown>)['dropped'] === true);
+  assert.equal(dropped().length, 1, 'one record for the minute');
+  assert.equal((dropped()[0] as { count?: number }).count, 20_000 - 64);
+  // Once the waiting units ran, events are taken again; a drop in a later minute is a record of its own.
+  desk.emit('rang', {});
+  await a.settled();
+  assert.equal(a.snapshot().state['heard'], 65);
+  clock.advance(2 * 60_000);
+  for (let i = 0; i < 70; i++) desk.emit('rang', {});
+  await a.settled();
+  assert.equal(a.snapshot().state['heard'], 65 + 64);
+  assert.equal(dropped().length, 2);
 });

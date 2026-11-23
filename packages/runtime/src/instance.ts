@@ -22,9 +22,10 @@
  * persisted values are saved (applying their conflict policy), committed
  * values are replaced in the slots of the unit's place, sessions are told
  * what they now see differently, and timers and sources are brought up to
- * date. A cascade deeper than 16 levels, or a rejected save, discards the
- * whole cascade, so the unit that started it fails and none of its writes
- * remain.
+ * date. A rule (or a read) more than 16 levels below the work that started
+ * the cascade does not run, and the rest goes on. A rejected save discards
+ * the whole cascade, so the unit that started it fails and none of its
+ * writes remain.
  *
  * Where triggers are tested. A `becomes` or `changes` trigger is tested where
  * a change happens, at the unit's place only, by comparing its value before
@@ -33,36 +34,41 @@
  * rule fires on their behalf.
  */
 import { setPath } from '@openappdefinition/expr';
-import type { AppRef, AuditLog, GrantStore, Principal, PrincipalRef } from '@openappdefinition/grants';
+import type { AppRef, AuditLog, AuditReader, GrantStore, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
 import type { TypeRef } from '@openappdefinition/core';
 import type { Auditor } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
-import { exprDeps, valueDeps, affectedDerived } from './compile.ts';
+import { exprDeps, valueDeps, affectedDerived, intervalMs } from './compile.ts';
 import type { Dep, FlowModel, RuleModel } from './compile.ts';
 import { resolveConflict } from './conflict.ts';
-import { NotImplementedError, RuntimeError, notImplemented, toAppError } from './errors.ts';
+import { RatePutOff, RuntimeError, toAppError } from './errors.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import { typeProblem } from './fields.ts';
 import { afterElapsed, instanceKey, transitionFailed } from './flows.ts';
 import { Gate } from './gate.ts';
 import type { SeekGrant } from './gate.ts';
-import type { AppNode } from './node.ts';
+import type { AppNode, Binding } from './node.ts';
 import { SHARED, appPrincipal, behalfOf, deviceSlot, emptySlot, placeOfRef, refKey, sessionSlot, slotKey, slotPlace, userSlot } from './place.ts';
 import type { Place, Scope, Slot } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, issueAnswer, issueByUse, recordDecline, statusOf } from './requests.ts';
-import type { RequestInfo } from './requests.ts';
+import { approvalFor, approves, issueAnswer, issueByUse, readTerms, recordDecline, statusOf } from './requests.ts';
+import type { RequestInfo, RequestTerms } from './requests.ts';
 import { buildScope, capabilitiesRoot, evalExpr, evalGuard, evalValue, personJson, principalJson } from './scope.ts';
 import type { Session } from './session.ts';
 import { Layer, View, changedEntries } from './state.ts';
 import type { Committed, FlowMeta, RaisedEvent, SourceStatus, StateNode } from './state.ts';
 import { execSteps, newUnit, recordable } from './steps.ts';
+import { CLEAN_ENV, CLEAN_FIELDS, entryLabel, fieldLabel, fieldsOf, fieldsOfValue, isClean, labelOfValue, readableLabel } from './labels.ts';
+import type { Fields, Label } from './labels.ts';
+import { REDACTED } from './audit.ts';
 import { flowFieldsWhole } from './write.ts';
 import type { Caller, Confirmer, Frame, Origin, Runtime, UnitState } from './steps.ts';
 import type { StateStorage, StorageKey, StorageScope, StoredRecord } from './storage.ts';
 import { addDuration, dateIn, msFromIso } from './time.ts';
 import { Timers } from './timers.ts';
+import { SCHEDULE_WRITE_MS, ScheduleBook } from './schedules.ts';
+import { CORE_CATALOG } from './filerefs.ts';
 import type { ConfirmPrompt, SessionEndReason } from './types.ts';
 import type { ApprovalRequest, Approver, CodeRunner, ConfirmRequest, EnvConfig, EventContext, FileRefPolicy, HostReferenceContext, Surface } from './types.ts';
 import { EffectRecords } from './once.ts';
@@ -73,6 +79,9 @@ import { SerialQueue } from './queue.ts';
 
 export const MAX_CASCADE = 16;
 const MAX_DIAGNOSTICS = 500;
+/** Most units of one capability event subscription that wait at one place, as for a timer. */
+export const EVENT_BACKLOG = 64;
+const HOUR_MS = 3_600_000;
 /** Most composite states kept per node (one per place and reader). */
 const MAX_COMPOSITES = 256;
 /** Most records kept of values an update replaced, per owner. */
@@ -112,6 +121,12 @@ export interface InstanceOptions {
   maxQueuedPerSession: number;
   maxQueuedPerPerson: number;
   maxQueued: number;
+  /** Most acts that write records kept for the life of the instance, per person, in any hour. */
+  maxGrantChangesPerPerson: number;
+  /** When each person's acts counted against `maxGrantChangesPerPerson` happened, by person; kept by the host across the instance's rebuilds. */
+  grantChanges: Map<string, number[]>;
+  /** What the runtime records of access grants beside the store (`$defaultAccess`): given as the default member access, or delegated whole. */
+  accessMarks: AccessMarks;
   isHostReference: (value: string, ctx: HostReferenceContext) => boolean;
   fileRefs?: FileRefPolicy | undefined;
   /** The records of effects that happen once, kept by the host across the instance's rebuilds. */
@@ -122,9 +137,12 @@ export interface InstanceOptions {
   confirm?: ((request: ConfirmRequest) => Promise<boolean>) | undefined;
   /** Told once when the instance stops. */
   onDispose?: (instance: Instance) => void;
+  /** Whether the host has room for one more instance running with no session (`HostConfig.maxUnattended`). */
+  unattendedRoom?: (instance: Instance) => boolean;
 }
 
-export type UnitOutcome = { ok: true; output?: unknown } | { ok: false; error: AppError };
+/** How a unit ended; `label` is what its output was computed from that is sensitive. */
+export type UnitOutcome = { ok: true; output?: unknown; label?: Label } | { ok: false; error: AppError };
 
 interface Triggered {
   node: AppNode;
@@ -134,8 +152,8 @@ interface Triggered {
   depth: number;
   cause: string;
   trigger: string;
-  /** The event payload may carry a sensitive value. */
-  tainted?: boolean;
+  /** What the event payload's fields were computed from that is sensitive. */
+  labels?: Fields;
 }
 
 /** A read of a sourced entry to make after a flush. */
@@ -144,8 +162,50 @@ interface RefreshRequest {
   name: string;
   place: Place;
   cause: string;
-  /** Read only when the input of the person's read changed (another person's change reached their `with`). */
-  ifChanged?: boolean;
+  /** How the occasion decides whether to read (`RefreshMode`); `always` when not given. */
+  mode?: RefreshMode;
+  /** Where the read stands in the cascade of the work that asked for it (`Chain`). */
+  chain: Chain;
+}
+
+/**
+ * Where a read stands in a cascade (core section 7.1): a read caused by what
+ * another read returned is a level of the cascade of the work that started
+ * it, as a rule is. `level` is how many levels below that work the read is
+ * made; `root` the record of that work, which a read past the limit is
+ * recorded against.
+ */
+interface Chain {
+  level: number;
+  root: string;
+}
+
+/** What a cascade did not run, or did not read, because it was past the limit: the first such, recorded once. */
+interface Skipped {
+  rule?: string;
+  source?: string;
+  part: string[];
+  depth: number;
+}
+
+/**
+ * How an occasion decides whether to read a sourced entry: `always` (open,
+ * `refresh.every`, a capability event, a `refresh` step); `changed`, only
+ * when the person's `when` or `with` differs from their last evaluation (the
+ * `change` occasion); `when`, only when the person's `when` became true (an
+ * entry whose `on` leaves out `change`). Whatever the mode, a `when` that is
+ * not true reads nothing and leaves the status `idle`.
+ */
+type RefreshMode = 'always' | 'changed' | 'when';
+const MODE_RANK: Record<RefreshMode, number> = { when: 0, changed: 1, always: 2 };
+
+/** A read put off part way, to go on where it stopped. */
+interface PutOff {
+  input: Record<string, unknown>;
+  previous: SourceStatus | undefined;
+  items: unknown[];
+  made: number;
+  cursor: string | undefined;
 }
 
 /** Who reads: a principal and how expressions of each node see it. */
@@ -157,6 +217,27 @@ export interface Reader {
 }
 
 /** One unit's cascade: the layer every transaction of the unit commits into, at one place. */
+/**
+ * What the fields of a source's input were computed from that is sensitive.
+ * A later page's cursor was given by the output of the earlier call, which
+ * is computed from the whole input.
+ */
+function sourceInputLabels(node: AppNode, w: unknown, cursor: string | undefined): Fields {
+  const f = fieldsOfValue(node, w, CLEAN_ENV);
+  const all = fieldLabel(f, undefined);
+  if (cursor === undefined || isClean(all)) return f;
+  return { whole: f.whole, fields: { ...f.fields, [cursor]: all } };
+}
+
+/** What the runtime records of access grants beside the grant store. */
+export interface AccessMarks {
+  /** Given as the default member access. */
+  isDefault(grantId: string): boolean;
+  /** Delegated of all of the access it comes from, with no list of its own. */
+  isWhole(grantId: string): boolean;
+  markWhole(grantId: string): void;
+}
+
 export class Cascade {
   readonly layer = new Layer();
   readonly view: View;
@@ -174,7 +255,25 @@ export class Cascade {
   /** Sourced entries to read after the flush. */
   readonly refresh = new Map<string, RefreshRequest>();
   readonly unit: UnitState = newUnit();
-  overflow = false;
+  /** The first rule or read past the cascade limit, which did not run. */
+  skipped: Skipped | undefined = undefined;
+  /** For the unit of a read (its start or its result), where the read stands in its cascade. */
+  chain: Chain | undefined = undefined;
+  /** The record of the work that started this cascade, when the unit's own record says so. */
+  rootCause: (() => string) | undefined = undefined;
+  /** The cause of the first rule the cascade considered, the root of a unit that has no record of its own (a timer, an event). */
+  firstCause: string | undefined = undefined;
+  /**
+   * Set for the work of an `every` firing under one minute apart: the rule
+   * records and `state` records it writes coalesce, per minute, with those
+   * of the schedule's earlier firings (`coalesced`).
+   */
+  coalesce: string | undefined = undefined;
+
+  /** The coalescing of one kind of record of this work, when it is a fast schedule's. */
+  coalesced(...what: unknown[]): { coalesce: { key: string; within: string } } | Record<string, never> {
+    return this.coalesce === undefined ? {} : { coalesce: { key: JSON.stringify([this.coalesce, ...what]), within: 'PT1M' } };
+  }
 
   constructor(view: View, env: Record<string, unknown>, place: Place, session: Session | null, actor: Reader, origin: Origin | null) {
     this.view = view;
@@ -192,7 +291,27 @@ interface RefreshState {
   started: boolean;
   cause: string;
   place: Place;
-  ifChanged: boolean;
+  mode: RefreshMode;
+  /** Where the read stands in its cascade. */
+  chain: Chain;
+  /** Where the one more read asked for while this one runs stands. */
+  next?: Chain;
+  /** A read the rate put off, waiting for its timer. */
+  putOff?: PutOff;
+}
+
+/**
+ * Whether an event belongs to a person by its contract (core section
+ * 6.4.4). Contracts have no field that says so; the text names one such
+ * event, the core catalog's scheduler `wake` (contracts.md section 9).
+ */
+function belongsToPerson(contractId: string, event: string): boolean {
+  return contractId === `${CORE_CATALOG}:scheduler` && event === 'wake';
+}
+
+/** The id of a schedule in `$schedules`: an `every` rule, or a sourced entry's `refresh.every`. */
+function scheduleId(kind: 'rule' | 'source', node: AppNode, name: string): string {
+  return JSON.stringify([kind, node.path, name]);
 }
 
 function pathKey(node: AppNode, name: string): string {
@@ -221,7 +340,7 @@ const TIMER_BACKLOG = 64;
 /** What work is told whose saves were cut short because its instance stopped or was updated. */
 const STOPPED_SAVING: AppError = Object.freeze({ code: 'action.failed', message: 'the app stopped or was updated while this work was being saved; it was not saved' });
 
-const IDLE: SourceStatus = Object.freeze({ status: 'idle', error: null, updatedAt: null });
+const IDLE: SourceStatus = Object.freeze({ status: 'idle', error: null, updatedAt: null, partial: false });
 
 export class Instance implements Runtime {
   readonly app: AppRef;
@@ -255,6 +374,10 @@ export class Instance implements Runtime {
   /** As `pending`, per person: their sessions' and their agents' together (`shareOf`). */
   private readonly pendingByPerson = new Map<string, number>();
   readonly maxQueuedPerPerson: number;
+  readonly maxGrantChangesPerPerson: number;
+  readonly accessMarks: AccessMarks;
+  /** When each person's acts that write records kept for life happened, within the last hour (`takeGrantChange`); the host's, so it outlives the instance. */
+  private readonly grantChanges: Map<string, number[]>;
   readonly maxPeople: number;
   readonly gate: Gate;
   readonly queue = new SerialQueue();
@@ -268,6 +391,7 @@ export class Instance implements Runtime {
   readonly served: Surface[];
   readonly sessions = new Map<string, Session>();
   private readonly onDispose: ((instance: Instance) => void) | undefined;
+  private readonly unattendedRoom: (instance: Instance) => boolean;
   private readonly hostEnvConfig: EnvConfig;
   /** The environment of work with no session, and the one its triggers were last tested with. */
   hostEnv: Record<string, unknown>;
@@ -297,6 +421,8 @@ export class Instance implements Runtime {
    * withdrawn grant. Kept in storage (`$replacing`) until they are answered.
    */
   readonly replaced = new Map<string, string>();
+  /** For each entry of `replaced`, what the withdrawn answer was given for, when known: to say what changed. */
+  readonly replacedTerms = new Map<string, RequestTerms>();
   private readonly uncoveredEvents = new Set<string>();
   /** Sessions ended because their principal lost access (most recent, bounded), so work queued for them says why. */
   private readonly lostSessions = new Set<string>();
@@ -335,6 +461,9 @@ export class Instance implements Runtime {
     this.maxQueuedPerSession = o.maxQueuedPerSession;
     this.maxQueued = o.maxQueued;
     this.maxQueuedPerPerson = o.maxQueuedPerPerson;
+    this.maxGrantChangesPerPerson = o.maxGrantChangesPerPerson;
+    this.grantChanges = o.grantChanges;
+    this.accessMarks = o.accessMarks;
     this.maxPeople = o.maxPeople;
     this.isHostReference = o.isHostReference;
     this.fileRefs = o.fileRefs;
@@ -343,6 +472,7 @@ export class Instance implements Runtime {
     this.effects = o.effects;
     this.effects.attach((m) => this.diag(undefined, m));
     this.onDispose = o.onDispose;
+    this.unattendedRoom = o.unattendedRoom ?? (() => false);
     this.hostEnvConfig = o.hostEnv;
     this.hostEnv = this.makeEnv(o.hostEnv);
     this.hostEnvSeen = this.hostEnv;
@@ -392,40 +522,7 @@ export class Instance implements Runtime {
     return this.diags.map((x) => ({ ...x.d }));
   }
 
-  private readonly taintCache = new Map<AppNode, { exprs: Map<string, boolean>; strings: Map<string, boolean>; objects: WeakMap<object, boolean> }>();
 
-  /**
-   * Whether a dynamic value (or an expression) may read a sensitive value of
-   * the node: a sensitive entry, a derived entry computed from one, the whole
-   * state, or the exported state of a part that exports one. Conservative.
-   */
-  taints(node: AppNode, value: unknown, expression = false): boolean {
-    if (value === undefined || value === null) return false;
-    const closure = node.model.sensitiveClosure;
-    const partsSensitive = [...node.children.values()].some((c) => c.model.exportedState.some((e) => c.model.sensitiveClosure.has(e)));
-    if (closure.size === 0 && !partsSensitive) return false;
-    let cache = this.taintCache.get(node);
-    if (cache === undefined) {
-      cache = { exprs: new Map(), strings: new Map(), objects: new WeakMap() };
-      this.taintCache.set(node, cache);
-    }
-    const obj = !expression && typeof value === 'object' ? (value as object) : undefined;
-    const map = expression ? cache.exprs : cache.strings;
-    const key = String(value);
-    const hit = obj !== undefined ? cache.objects.get(obj) : map.get(key);
-    if (hit !== undefined) return hit;
-    const deps = expression ? exprDeps(String(value), node.model.compiler) : valueDeps(value, node.model.compiler);
-    const result =
-      (deps.has('state.*') && closure.size > 0) ||
-      [...deps].some((d) => d.startsWith('state.') && closure.has(d.slice(6))) ||
-      (deps.has('parts') && partsSensitive);
-    if (obj !== undefined) cache.objects.set(obj, result);
-    else {
-      if (map.size > 10_000) map.clear();
-      map.set(key, result);
-    }
-    return result;
-  }
 
   /**
    * What the principal's valid access grants cover, by the grant store's one
@@ -442,10 +539,59 @@ export class Instance implements Runtime {
     }
   }
 
-  /** Whether the principal holds some valid access to the instance, or with `full` access to every action and resource. */
+  /**
+   * Whether a principal holds full access (core section 6.1): access that
+   * says every action. A list never does, even one that names each action
+   * the definition has today. Every rule that depends on full access (who
+   * reads the audit log, the resolution report) asks it here.
+   */
+  fullAccess(principal: Principal): boolean {
+    if (principal.kind === 'app') return false;
+    if (principal.kind === 'person' && this.owner.kind === 'person' && principal.id === this.owner.id) return true;
+    try {
+      const held = this.grants.list({ kind: 'access', app: this.app, holder: principal.id, valid: true }).filter((g) => g.holder.kind === principal.kind);
+      return held.some((g) => this.fullGrant(g));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Whether one access grant says every action: the default member access
+   * as the runtime records it (`$defaultAccess`), whatever list the store
+   * holds for it; access that says every action (`*`) and comes from no
+   * access or from full access; a delegation given of all of the access it
+   * comes from, with no list of its own, when that access is full. A list
+   * the host's policy gave, or a person delegated, never is, whatever it
+   * names.
+   */
+  private fullGrant(grant: IssuedGrant): boolean {
+    let g: IssuedGrant | undefined = grant;
+    for (let depth = 0; g !== undefined && depth < 64; depth++) {
+      if (this.accessMarks.isDefault(g.id)) return true;
+      if (!(g.actions === '*' || this.accessMarks.isWhole(g.id))) return false;
+      if (g.parent === undefined) return g.actions === '*';
+      const parent: IssuedGrant | undefined = this.grants.get(g.parent);
+      if (parent === undefined || parent.kind !== 'access') return false;
+      g = parent;
+    }
+    return false;
+  }
+
+  /**
+   * Who a principal is as a reader of the instance's audit log (core
+   * section 15, "Who reads the audit log"), as the grant store decides it,
+   * with this instance's answer to whether it holds full access. Null for
+   * a principal that holds no access, which reads nothing.
+   */
+  auditReader(principal: Principal): AuditReader | null {
+    return this.grants.auditReader(this.app, principal, this.fullAccess(principal));
+  }
+
+  /** Whether the principal holds some valid access to the instance, or with `full`, full access. */
   holdsAccess(principal: Principal, full: boolean): boolean {
+    if (full) return this.fullAccess(principal);
     const a = this.access(principal);
-    if (full) return a.actions === '*' && a.resources === '*';
     return a.actions === '*' || a.actions.length > 0 || a.resources === '*' || a.resources.length > 0;
   }
 
@@ -549,6 +695,34 @@ export class Instance implements Runtime {
   }
 
   /**
+   * Counts one act of a session's principal that writes records the log
+   * keeps for the life of the instance (giving or taking back a delegation,
+   * answering, declining or revoking a request), against the bound on such
+   * acts per person in any hour (`maxGrantChangesPerPerson`, the owner
+   * included). The person is the one the principal acts for, as for the
+   * bounds on work. False, counting nothing, when the bound is reached.
+   */
+  takeGrantChange(session: Session): boolean {
+    const share = this.shareOf(session);
+    const now = msFromIso(this.clock.now());
+    // Acts older than an hour stop counting; after the clock went back, the acts it placed later still count.
+    const kept = (this.grantChanges.get(share) ?? []).filter((at) => at > now - HOUR_MS);
+    if (kept.length >= this.maxGrantChangesPerPerson) {
+      this.grantChanges.set(share, kept);
+      return false;
+    }
+    kept.push(now);
+    this.grantChanges.set(share, kept);
+    return true;
+  }
+
+  /** Gives back an act `takeGrantChange` counted that wrote nothing. */
+  returnGrantChange(session: Session): void {
+    const kept = this.grantChanges.get(this.shareOf(session));
+    kept?.pop();
+  }
+
+  /**
    * Admits one unit of work a session causes (an invocation, a handler, a
    * binding write, a surface opening or closing, a change of its
    * environment) within the bounds on work waiting: per session, per person
@@ -578,8 +752,21 @@ export class Instance implements Runtime {
   }
 
   /** A `refresh` step: the person's value of a sourced entry is read again after the work that asked (core section 7.1). */
-  refresh(node: AppNode, name: string, place: Place, cause: string): void {
-    this.requestRefresh(node, name, place, cause);
+  refresh(node: AppNode, name: string, place: Place, cause: string, unit: UnitState): void {
+    // The read is one level below the steps that ask for it, in their cascade.
+    const c = this.workCascade !== undefined && this.workCascade.unit === unit ? this.workCascade : undefined;
+    const level = unit.depth + 1;
+    if (level > MAX_CASCADE) {
+      if (c !== undefined) c.skipped ??= { source: name, part: [...node.path], depth: level };
+      return;
+    }
+    this.requestRefresh(node, name, place, cause, 'always', { level, root: c === undefined ? cause : this.rootOf(c, cause) });
+  }
+
+  /** Where a call made by a unit's steps stands in its cascade: the unit's level, and the record of the work that started the cascade. */
+  callChain(unit: UnitState, cause: string): { level: number; root: string } {
+    const c = this.workCascade !== undefined && this.workCascade.unit === unit ? this.workCascade : undefined;
+    return { level: unit.depth, root: c === undefined ? cause : this.rootOf(c, cause) };
   }
 
   /**
@@ -777,12 +964,42 @@ export class Instance implements Runtime {
     const rec = await this.load(this.storageKey(this.root, '$replacing', 'shared', null));
     const list = own(rec?.value, 'entries');
     if (!Array.isArray(list)) return;
-    for (const e of list) if (Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') this.replaced.set(e[0], e[1]);
+    for (const e of list) {
+      if (!Array.isArray(e) || typeof e[0] !== 'string' || typeof e[1] !== 'string') continue;
+      this.replaced.set(e[0], e[1]);
+      const terms = readTerms(e[2]);
+      if (terms !== undefined) this.replacedTerms.set(e[0], terms);
+    }
   }
 
   async saveReplaced(): Promise<void> {
-    const entries = [...this.replaced].slice(-1000);
+    const entries = [...this.replaced].slice(-1000).map(([k, id]) => {
+      const terms = this.replacedTerms.get(k);
+      return terms === undefined ? [k, id] : [k, id, terms];
+    });
     await this.saveInternal(this.storageKey(this.root, '$replacing', 'shared', null), () => ({ entries }));
+  }
+
+  /**
+   * What each declared request was computed from at its last declaration,
+   * by request key (`$terms`): when a declaration withdraws a grant, these
+   * say what the withdrawn answer was given for.
+   */
+  async loadTerms(): Promise<Map<string, RequestTerms>> {
+    const rec = await this.load(this.storageKey(this.root, '$terms', 'shared', null));
+    const out = new Map<string, RequestTerms>();
+    for (const [key, t] of Object.entries(isObject(rec?.value) ? rec.value : {})) {
+      const terms = readTerms(t);
+      if (terms !== undefined) out.set(key, terms);
+    }
+    return out;
+  }
+
+  /** Keeps the terms of the requests declared now, and nothing older. */
+  async saveTerms(): Promise<void> {
+    const value: Record<string, RequestTerms> = {};
+    for (const i of this.requests) if (i.status === 'declared' && i.terms !== undefined) Object.defineProperty(value, i.key, { value: i.terms, enumerable: true, writable: true, configurable: true });
+    await this.saveInternal(this.storageKey(this.root, '$terms', 'shared', null), () => value);
   }
 
   /** Forgets the requests answered since they were withdrawn. */
@@ -812,6 +1029,7 @@ export class Instance implements Runtime {
       }
       if (gone) {
         this.replaced.delete(k);
+        this.replacedTerms.delete(k);
         changed = true;
       }
     }
@@ -828,23 +1046,32 @@ export class Instance implements Runtime {
   attach(session: Session): void {
     session.allowed = () => !this.disposed && this.holdsAccess(session.principal, false);
     this.sessions.set(session.id, session);
+    this.running = true;
     this.watchExpiry();
   }
+
+  /**
+   * Whether the instance is under way: a session was opened on it, or the
+   * host resumed it. Before then it is being built by a load and stops only
+   * when that load says so.
+   */
+  running = false;
 
   private expiryTimer: unknown = undefined;
   private expiryAt = Number.POSITIVE_INFINITY;
 
   /**
    * Ends sessions at the moment access runs out, not only when they are
-   * next used: one timer at the earliest expiry among the instance's access
-   * grants, set again whenever the store changes through the runtime and
-   * when a session opens.
+   * next used, and stops an instance running with no session at the moment
+   * its `background` grant runs out: one timer at the earliest expiry among
+   * the instance's grants, set again whenever the store changes through
+   * the runtime and when a session opens.
    */
-  private watchExpiry(): void {
+  watchExpiry(): void {
     if (this.disposed) return;
     let next = Number.POSITIVE_INFINITY;
     try {
-      for (const g of this.grants.list({ kind: 'access', app: this.app, valid: true })) {
+      for (const g of this.grants.list({ app: this.app, valid: true })) {
         if (g.expiresAt !== undefined) next = Math.min(next, msFromIso(g.expiresAt));
       }
     } catch {
@@ -854,7 +1081,7 @@ export class Instance implements Runtime {
     if (this.expiryTimer !== undefined) this.clock.clearTimer(this.expiryTimer);
     this.expiryTimer = undefined;
     this.expiryAt = next;
-    if (next === Number.POSITIVE_INFINITY || this.sessions.size === 0) return;
+    if (next === Number.POSITIVE_INFINITY) return;
     const wait = next - msFromIso(this.clock.now());
     this.expiryTimer = this.clock.setTimer(
       () => {
@@ -1183,7 +1410,7 @@ export class Instance implements Runtime {
         const restored = await this.restoreSource(node, e.name, e.type, place!, slot);
         if (restored !== undefined) {
           slot.values.set(e.name, deepFreeze(restored.value));
-          slot.sources.set(e.name, Object.freeze({ status: 'idle', error: null, updatedAt: restored.updatedAt }));
+          slot.sources.set(e.name, Object.freeze({ status: 'idle', error: null, updatedAt: restored.updatedAt, partial: restored.partial }));
         }
         continue;
       }
@@ -1347,15 +1574,36 @@ export class Instance implements Runtime {
     const c = new Cascade(this.view(place, actor, env), env, place, session, actor, origin);
     c.view.layers.push(c.layer);
     const outer = this.workPlace;
+    const outerCascade = this.workCascade;
     this.workPlace = place;
+    this.workCascade = c;
     try {
       return await this.runCascade(c, body, actor, cause);
     } finally {
       this.workPlace = outer;
+      this.workCascade = outerCascade;
     }
   }
 
+  /** The cascade whose unit runs now, so that a `refresh` step knows where it stands. */
+  private workCascade: Cascade | undefined;
+
+  /**
+   * The record of the work that started a cascade: the one a read carries,
+   * the unit's own record, or the cause of the first rule it considered;
+   * `fallback` when none is known yet.
+   */
+  private rootOf(c: Cascade, fallback: string): string {
+    if (c.chain !== undefined) return c.chain.root;
+    if (c.rootCause !== undefined) {
+      const r = c.rootCause();
+      if (r !== '') return r;
+    }
+    return c.firstCause ?? fallback;
+  }
+
   private async runCascade(c: Cascade, body: (c: Cascade) => Promise<UnitOutcome>, actor: Reader, cause?: () => string): Promise<UnitOutcome> {
+    c.rootCause = cause;
     let out: UnitOutcome;
     try {
       out = await body(c);
@@ -1367,14 +1615,17 @@ export class Instance implements Runtime {
     } catch (e) {
       this.diag(undefined, `rules failed unexpectedly: ${messageOf(e)}`);
     }
-    if (c.overflow) {
-      const error = { code: 'rule.cascade', message: `rules triggered each other more than ${MAX_CASCADE} levels deep; every write of this work was discarded` };
-      this.auditor.record({ kind: 'state', principal: actor.principal, cause: cause?.() ?? '', data: { discarded: true }, error });
-      return { ok: false, error };
+    if (c.skipped !== undefined) {
+      // What would run, or be read, past the limit did not; the work keeps its result and its writes (core sections 7.1 and 9).
+      const s = c.skipped;
+      const what = s.rule !== undefined ? `rule ${s.rule} would have run` : `state.${s.source ?? ''} would have been read`;
+      const error = { code: 'rule.cascade', message: `${what} more than ${MAX_CASCADE} levels below the work that started it, so it did not` };
+      this.auditor.record({ kind: 'rule', principal: actor.principal, cause: this.rootOf(c, ''), data: { ...s, phase: 'skipped' }, error, ...c.coalesced('cascade') });
     }
     const flushed = await this.flush(c);
     if (!flushed.ok) {
-      this.auditor.record({ kind: 'state', principal: actor.principal, cause: cause?.() ?? '', data: { discarded: true }, error: flushed.error });
+      // A write that cannot be saved is discarded, and recorded; one made offline says so (core section 7.2).
+      this.auditor.record({ kind: 'state', principal: actor.principal, cause: cause?.() ?? '', data: { discarded: true, ...(c.env['online'] === false ? { offline: true } : {}) }, error: flushed.error, ...c.coalesced('discarded') });
       // Work that already failed reports its own failure; its writes are discarded either way.
       return out.ok ? { ok: false, error: flushed.error } : out;
     }
@@ -1397,7 +1648,7 @@ export class Instance implements Runtime {
       locals: {},
       cause,
       unit: c.unit,
-      taint: { on: false },
+      labels: CLEAN_ENV,
       handler: false,
       confirmed: false,
     };
@@ -1419,7 +1670,8 @@ export class Instance implements Runtime {
       locals: {},
       cause,
       unit: c.unit,
-      taint: { on: false },
+      // View state and the event are not followed from write to write: read in a handler, they count as computed from everything sensitive the definition can read.
+      labels: handler ? { ...CLEAN_ENV, view: fieldsOf(readableLabel(node)), event: fieldsOf(readableLabel(node)) } : CLEAN_ENV,
       handler,
       confirmed: false,
     };
@@ -1514,40 +1766,52 @@ export class Instance implements Runtime {
           const prev = getAt(own(before.get(n)!.state, entry), rest) ?? null;
           const cur = getAt(own(c.view.state(n), entry), rest) ?? null;
           if (!deepEqual(prev, cur)) {
-            c.pending.push({ node: n, rule: r, event: { previous: prev, current: cur }, hasEvent: true, depth: depth + 1, cause: causeOf(n, `state.${entry}`), trigger: 'changes', tainted: n.model.sensitiveClosure.has(entry) });
+            c.pending.push({ node: n, rule: r, event: { previous: prev, current: cur }, hasEvent: true, depth: depth + 1, cause: causeOf(n, `state.${entry}`), trigger: 'changes', labels: fieldsOf(entryLabel(n, entry)) });
           }
         }
       }
-      if (keys !== undefined) this.sourcesToRead(c, n, keys, record, causeOf);
+      if (keys !== undefined) this.sourcesToRead(c, n, keys, record, causeOf, depth);
     }
-    if (fire) for (const ev of events) this.route(c, ev.node as AppNode, ev.name, ev.payload, depth + 1, record, ev.tainted === true);
+    if (fire) for (const ev of events) this.route(c, ev.node as AppNode, ev.name, ev.payload, depth + 1, record, ev.labels);
     return record;
   }
 
   /**
-   * The sourced entries whose `with` reads something a commit changed. The
-   * place's person's value is read again. When what changed is kept for
-   * the instance (a `shared` value, a singleton flow, a part's export), the
-   * `with` of every other person with a session is evaluated too, and their
-   * value is read when their input changed (core section 7.1, `change`).
+   * The sourced entries whose `with` or `when` reads something a commit
+   * changed (core section 7.1, `change`). The place's person's value is read
+   * when their `when` or `with` changed. When what changed is kept for the
+   * instance (a `shared` value, a singleton flow, a part's export), the
+   * `with` and `when` of every other person with a session are evaluated
+   * too, and their value is read when theirs changed. An entry whose `on`
+   * leaves out `change` is read only when its `when` became true.
+   *
+   * A read asked for by a commit at `depth` is one level below it in the
+   * cascade (core section 7.1); one past the limit is not asked for.
    */
-  private sourcesToRead(c: Cascade, n: AppNode, keys: string[], record: string, causeOf: (n: AppNode, key: string) => string): void {
+  private sourcesToRead(c: Cascade, n: AppNode, keys: string[], record: string, causeOf: (n: AppNode, key: string) => string, depth: number): void {
     const deps = new Set<Dep>(keys.map((k) => (k.startsWith('state.') ? k : k.split('.')[0]!)));
+    const hits = (from: Set<Dep>): Dep | undefined => [...from].find((d) => deps.has(d) || (d === 'state.*' && keys.some((k) => k.startsWith('state.'))));
     for (const e of n.model.entries.values()) {
-      if (e.source === undefined || !e.source.onChange) continue;
-      const hit = [...e.source.deps].find((d) => deps.has(d) || (d === 'state.*' && keys.some((k) => k.startsWith('state.'))));
+      if (e.source === undefined) continue;
+      const hit = e.source.onChange ? hits(e.source.deps) : hits(e.source.whenDeps);
       if (hit === undefined) continue;
+      if (depth + 1 > MAX_CASCADE) {
+        // The entry keeps its value and status; the cascade records once that it stopped here.
+        c.skipped ??= { source: e.name, part: [...n.path], depth: depth + 1 };
+        continue;
+      }
+      const chain: Chain = { level: depth + 1, root: this.rootOf(c, record) };
+      const mode: RefreshMode = e.source.onChange ? 'changed' : 'when';
       const cause = hit.startsWith('state.') && hit !== 'state.*' ? causeOf(n, hit) : record;
-      c.refresh.set(`${pathKey(n, e.name)}|${c.place.key}`, { node: n, name: e.name, place: c.place, cause });
+      addRefresh(c.refresh, `${pathKey(n, e.name)}|${c.place.key}`, { node: n, name: e.name, place: c.place, cause, mode, chain });
       const entry = hit.startsWith('state.') && hit !== 'state.*' ? n.model.entries.get(hit.slice(6)) : undefined;
       const instanceWide = entry === undefined ? hit === 'flows' || hit === 'parts' || hit === 'state.*' : entry.kind === 'stored' && entry.scope === 'shared';
       if (!instanceWide) continue;
       const others = new Map<string, Session>();
       for (const s of this.sessions.values()) if (s.live() && s.place.key !== c.place.key && !others.has(s.place.key)) others.set(s.place.key, s);
       for (const s of others.values()) {
-        const k = `${pathKey(n, e.name)}|${s.place.key}`;
         // Another person's value is read at their place, with no session of theirs.
-        if (!c.refresh.has(k)) c.refresh.set(k, { node: n, name: e.name, place: placeOfRef(s.place.owner, s.place.name), cause, ifChanged: true });
+        addRefresh(c.refresh, `${pathKey(n, e.name)}|${s.place.key}`, { node: n, name: e.name, place: placeOfRef(s.place.owner, s.place.name), cause, mode, chain });
       }
     }
   }
@@ -1588,7 +1852,7 @@ export class Instance implements Runtime {
       if (g.size === 0 && !(isMain && events.length > 0)) continue;
       const changes: Record<string, unknown> = {};
       for (const [n, keys] of g) define(changes, n.path.join('.'), keys);
-      const id = this.auditor.record({ kind: 'state', principal: c.actor.principal, cause: writer, data: { changes, events: isMain ? eventNames : [] } }) || writer;
+      const id = this.auditor.record({ kind: 'state', principal: c.actor.principal, cause: writer, data: { changes, events: isMain ? eventNames : [] }, ...c.coalesced('state', writer) }) || writer;
       for (const [n, keys] of g) for (const k of keys) recordOf.set(`${n.path.join('.')}|${k}`, id);
       if (isMain || mainRecord === undefined) mainRecord = id;
     }
@@ -1596,11 +1860,11 @@ export class Instance implements Runtime {
   }
 
   /** Queues the rules an app event triggers: the node's own, and the parent's for an exported event. */
-  route(c: Cascade, node: AppNode, name: string, payload: unknown, depth: number, cause: string, tainted = false): void {
-    for (const r of node.model.eventRules.get(name) ?? []) c.pending.push({ node, rule: r, event: payload, hasEvent: true, depth, cause, trigger: name, tainted });
+  route(c: Cascade, node: AppNode, name: string, payload: unknown, depth: number, cause: string, labels: Fields = CLEAN_FIELDS): void {
+    for (const r of node.model.eventRules.get(name) ?? []) c.pending.push({ node, rule: r, event: payload, hasEvent: true, depth, cause, trigger: name, labels });
     if (node.parent !== undefined && node.model.exportedEvents.has(name)) {
       const qualified = `${node.name}.${name}`;
-      for (const r of node.parent.model.eventRules.get(qualified) ?? []) c.pending.push({ node: node.parent, rule: r, event: payload, hasEvent: true, depth, cause, trigger: qualified, tainted });
+      for (const r of node.parent.model.eventRules.get(qualified) ?? []) c.pending.push({ node: node.parent, rule: r, event: payload, hasEvent: true, depth, cause, trigger: qualified, labels });
     }
   }
 
@@ -1704,11 +1968,8 @@ export class Instance implements Runtime {
   private async drain(c: Cascade): Promise<void> {
     while (c.pending.length > 0) {
       const t = c.pending.shift()!;
+      c.firstCause ??= t.cause;
       await this.runRule(c, t);
-      if (c.overflow) {
-        c.pending.length = 0;
-        return;
-      }
     }
   }
 
@@ -1720,9 +1981,9 @@ export class Instance implements Runtime {
       const ok = evalGuard(node, rule.rule.if, scope, (m) => this.diag(node, m, 'expression.error', `/rules/${rule.name}/if`), this.questions(c.view, node, c.actor.principal, c.env, c.unit));
       if (!ok) return;
     }
-    // A rule whose guard holds at a depth past the bound would extend the cascade too far.
+    // A rule whose guard holds at a depth past the bound does not run; the rest of the cascade goes on.
     if (t.depth > MAX_CASCADE) {
-      c.overflow = true;
+      c.skipped ??= { rule: rule.name, part: [...node.path], depth: t.depth };
       return;
     }
     const fired = this.auditor.record({
@@ -1730,22 +1991,29 @@ export class Instance implements Runtime {
       principal: c.actor.principal,
       cause: t.cause,
       data: { rule: rule.name, part: node.path, trigger: t.trigger, depth: t.depth, phase: 'fire' },
+      ...c.coalesced('rule', node.path, rule.name, t.depth, 'fire'),
     });
     const txn = new Layer();
     const view = this.view(c.place, c.actor, c.env, [...c.view.layers, txn]);
     const frame = this.appFrame(c, node, view, fired, roots);
     // The rule firing is the outermost invocation of its steps.
     frame.env = deepFreeze({ ...c.env, invocation: fired === '' ? null : fired });
-    frame.taint.on = t.tainted === true || (typeof rule.rule.if === 'string' && this.taints(node, rule.rule.if, true));
+    // `event` carries what its fields were computed from; the rule's `if` is a condition and makes nothing sensitive.
+    frame.labels = { ...CLEAN_ENV, event: t.labels ?? CLEAN_FIELDS };
+    const outerDepth = c.unit.depth;
+    c.unit.depth = t.depth;
     try {
       await execSteps(frame, rule.rule.do);
       while (view.layers.length > c.view.layers.length + 1) view.pop();
       this.commit(c, txn, t.depth, fired);
-      this.auditor.record({ kind: 'rule', principal: c.actor.principal, cause: fired, data: { rule: rule.name, part: node.path, phase: 'result' } });
+      this.auditor.record({ kind: 'rule', principal: c.actor.principal, cause: fired, data: { rule: rule.name, part: node.path, phase: 'result' }, ...c.coalesced('rule', node.path, rule.name, t.depth, 'result') });
     } catch (e) {
       const error = toAppError(e);
       this.diag(node, `rule ${rule.name} failed: ${error.code}: ${error.message}`, error.code, `/rules/${rule.name}`);
-      this.auditor.record({ kind: 'rule', principal: c.actor.principal, cause: fired, data: { rule: rule.name, part: node.path, phase: 'result' }, error: recordable(error, frame.taint) });
+      // A failure coalesces only with failures of the same error, never into a success.
+      this.auditor.record({ kind: 'rule', principal: c.actor.principal, cause: fired, data: { rule: rule.name, part: node.path, phase: 'result' }, error: recordable(error), ...c.coalesced('rule', node.path, rule.name, t.depth, 'result') });
+    } finally {
+      c.unit.depth = outerDepth;
     }
   }
 
@@ -1843,7 +2111,7 @@ export class Instance implements Runtime {
     this.envTold = false;
     this.notify(c, env);
     this.syncFlowTimers();
-    for (const r of c.refresh.values()) this.requestRefresh(r.node, r.name, r.place, r.cause, r.ifChanged === true);
+    for (const r of c.refresh.values()) this.requestRefresh(r.node, r.name, r.place, r.cause, r.mode ?? 'always', r.chain);
     return { ok: true };
   }
 
@@ -1959,6 +2227,7 @@ export class Instance implements Runtime {
     this.timers.resync();
     this.tellSessions();
     this.watchExpiry();
+    void this.stopIfIdle();
   }
 
   /**
@@ -2044,46 +2313,77 @@ export class Instance implements Runtime {
    * At most one read per entry and person is in flight. A request that
    * arrives before the pending read has evaluated its input is answered by
    * that read, so a schedule that fell due several times reads once. A
-   * request that arrives while the read is in flight causes exactly one more
-   * read after it. `cause` is the record that led to the request, or a
-   * function that writes one; it is called only when the request leads to a
-   * read. With `ifChanged`, the read happens only when the person's input
-   * differs from the input of their last read.
+   * request that arrives while the read is in flight, or while the rate puts
+   * it off, causes exactly one more read after it. `cause` is the record
+   * that led to the request, or a function that writes one; it is called
+   * only when the request leads to a read. `mode` says whether the occasion
+   * reads whatever the input (`RefreshMode`). `chain` says where the read
+   * stands in the cascade of the work that asked for it; an occasion that
+   * is not a read's result starts at level 1, with its cause as the root.
    */
-  requestRefresh(node: AppNode, name: string, place: Place, cause: string | (() => string), ifChanged = false): void {
+  requestRefresh(node: AppNode, name: string, place: Place, cause: string | (() => string), mode: RefreshMode = 'always', chain?: Chain): void {
     if (this.disposed) return;
     const key = `${pathKey(node, name)}|${place.key}`;
     const running = this.refreshing.get(key);
     if (running !== undefined) {
       if (!running.started) {
-        if (!ifChanged) running.ifChanged = false;
+        if (MODE_RANK[mode] > MODE_RANK[running.mode]) running.mode = mode;
+        if (chain !== undefined) mergeChain(running, chain);
+        else if (running.chain.level > 1) running.chain = { level: 1, root: typeof cause === 'string' ? cause : running.cause };
         return;
       }
       if (!running.again) {
+        const why = typeof cause === 'function' ? cause() : cause;
         running.again = true;
-        running.ifChanged = ifChanged;
+        running.mode = mode;
         running.place = place;
-        running.cause = typeof cause === 'function' ? cause() : cause;
+        running.cause = why;
+        running.next = chain ?? { level: 1, root: why };
       } else {
-        if (!ifChanged) running.ifChanged = false;
+        if (MODE_RANK[mode] > MODE_RANK[running.mode]) running.mode = mode;
         if (typeof cause === 'string') running.cause = cause;
+        const at = chain ?? { level: 1, root: running.cause };
+        if (running.next === undefined || at.level < running.next.level) running.next = at;
       }
       return;
     }
-    const st: RefreshState = { again: false, started: false, cause: '', place, ifChanged };
-    st.cause = typeof cause === 'function' ? cause() : cause;
+    const why = typeof cause === 'function' ? cause() : cause;
+    const st: RefreshState = { again: false, started: false, cause: why, place, mode, chain: chain ?? { level: 1, root: why } };
     this.refreshing.set(key, st);
+    this.runRefresh(node, name, key, st, false);
+  }
+
+  /**
+   * Runs the reads of one entry and person until no further one was asked
+   * for. A read the rate puts off ends the run with the state kept: one
+   * timer, at the moment the rate allows, goes on with it.
+   */
+  private runRefresh(node: AppNode, name: string, key: string, st: RefreshState, resuming: boolean): void {
     const work = (async () => {
+      let held = false;
       try {
+        let first = resuming;
         do {
-          st.again = false;
-          st.started = false;
-          await this.refreshOnce(node, name, st);
+          if (!first) {
+            st.again = false;
+            st.started = false;
+            if (st.next !== undefined) st.chain = st.next;
+            st.next = undefined;
+          }
+          first = false;
+          const at = await this.refreshOnce(node, name, key, st);
+          if (at !== undefined && !this.disposed) {
+            held = true;
+            // The read goes on as every other read with nobody at the controls: while the person has an active session,
+            // or a background grant is held.
+            this.timers.add({ id: `source:rate:${key}`, at, gated: true, active: () => this.personActive(st.place.key) || this.backgroundHeld(), fire: () => this.runRefresh(node, name, key, st, true) });
+            return;
+          }
         } while (st.again && !this.disposed);
       } catch (e) {
-        this.diag(node, `refreshing state.${name} failed unexpectedly: ${messageOf(e)}`, 'action.failed', undefined, { place, provider: true });
+        this.diag(node, `refreshing state.${name} failed unexpectedly: ${messageOf(e)}`, 'action.failed', undefined, { place: st.place, provider: true });
       } finally {
-        this.refreshing.delete(key);
+        if (!held) this.refreshing.delete(key);
       }
     })();
     void this.queue.track(work);
@@ -2095,63 +2395,152 @@ export class Instance implements Runtime {
     return placeOfRef(place.owner, place.name);
   }
 
-  private async refreshOnce(node: AppNode, name: string, st: RefreshState): Promise<void> {
+  /**
+   * One read of a sourced entry for one person: `when` and `with` are
+   * evaluated as the app acting on behalf of that person; a `when` that is
+   * not true leaves the status `idle` and the value as it is. The operation
+   * is called once, or page after page (`pages`, the operation's `paging`),
+   * and the result is written, or the failure recorded in the status with
+   * the previous value kept. Returns the moment to go on at when the rate
+   * put a call off.
+   */
+  private async refreshOnce(node: AppNode, name: string, key: string, st: RefreshState): Promise<string | undefined> {
     const entry = node.model.entries.get(name);
     const src = entry?.source;
-    if (entry === undefined || src === undefined) return;
-    let input: unknown;
-    let previous: SourceStatus | undefined;
+    if (entry === undefined || src === undefined) return undefined;
     let cause = st.cause;
-    let skip = false;
     const place = this.livePlace(st.place);
-    const lastKey = `${pathKey(node, name)}|${place.key}`;
-    const prep = await this.serial(place, async (c) => {
-      // From here on, a new request needs a read of its own.
-      st.started = true;
-      cause = st.cause;
-      const txn = new Layer();
-      const view = this.view(c.place, c.actor, c.env, [c.layer, txn]);
-      previous = own(view.sources(node), name) as SourceStatus | undefined;
-      try {
-        if (src.when !== undefined) notImplemented('source.when');
-        if (src.pages !== undefined && src.pages !== 1) notImplemented('source.pages');
-        // `source.with` is evaluated as the app acting on behalf of the person whose value is read.
-        input = src.with === undefined ? {} : evalValue(node, src.with, this.baseScope(view, node, c.actor, c.env, c.unit), { questions: this.questions(view, node, c.actor.principal, c.env, c.unit) });
-        if (st.ifChanged && this.lastInput.has(lastKey) && deepEqual(this.lastInput.get(lastKey), input)) {
-          skip = true;
+    let job = st.putOff;
+    st.putOff = undefined;
+    {
+      let input: Record<string, unknown> = {};
+      let previous: SourceStatus | undefined;
+      let read = false;
+      // A read the rate put off goes on only while `when` holds and the input is the same; otherwise it is dropped.
+      const putOff = job;
+      job = undefined;
+      const prep = await this.serial(place, async (c) => {
+        // From here on, a new request needs a read of its own.
+        st.started = true;
+        cause = st.cause;
+        c.chain = st.chain;
+        const txn = new Layer();
+        const view = this.view(c.place, c.actor, c.env, [c.layer, txn]);
+        previous = own(view.sources(node), name) as SourceStatus | undefined;
+        const kept = { updatedAt: previous?.updatedAt ?? null, partial: previous?.partial ?? false };
+        let when = true;
+        try {
+          // `source.when` and `source.with` are evaluated as the app acting on behalf of the person whose value is read.
+          const scope = this.baseScope(view, node, c.actor, c.env, c.unit);
+          const questions = { questions: this.questions(view, node, c.actor.principal, c.env, c.unit) };
+          if (src.when !== undefined) when = evalExpr(node, src.when, scope, questions) === true;
+          if (when) {
+            const w = src.with === undefined ? {} : evalValue(node, src.with, scope, questions);
+            input = w as Record<string, unknown>;
+          }
+        } catch (e) {
+          // A failing `with` or `when` is a failed read with `expression.error`.
+          const error = toAppError(e);
+          this.lastInput.delete(key);
+          view.setSource(node, name, { status: 'error', error: { code: error.code, message: error.message }, ...kept });
+          this.commit(c, txn, st.chain.level, cause);
+          return { ok: false, error };
+        }
+        if (putOff !== undefined && when && deepEqual(putOff.input, input)) {
+          // Nothing it depends on changed while it waited: it goes on where it stopped.
+          job = putOff;
           return { ok: true };
         }
-        this.lastInput.set(lastKey, input);
-      } catch (e) {
-        const error = toAppError(e);
-        view.setSource(node, name, { status: 'error', error, updatedAt: previous?.updatedAt ?? null });
-        this.commit(c, txn, 0, cause);
-        return { ok: false, error };
+        const probe = { when, input: when ? input : null };
+        const last = this.lastInput.get(key) as { when: boolean; input: unknown } | undefined;
+        this.lastInput.set(key, probe);
+        if (!when) {
+          if (previous?.status !== 'idle') {
+            view.setSource(node, name, { status: 'idle', error: null, ...kept });
+            this.commit(c, txn, st.chain.level, cause);
+          }
+          return { ok: true };
+        }
+        if (putOff !== undefined) {
+          // The input changed while the read waited: the read of the new input, which the change asked for, is made now.
+          st.again = false;
+          if (st.next !== undefined) st.chain = st.next;
+          st.next = undefined;
+          c.chain = st.chain;
+        } else {
+          if (st.mode === 'changed' && last !== undefined && deepEqual(last, probe)) return { ok: true };
+          if (st.mode === 'when' && last !== undefined && last.when) return { ok: true };
+        }
+        read = true;
+        view.setSource(node, name, { status: 'loading', error: null, ...kept });
+        this.commit(c, txn, st.chain.level, cause);
+        return { ok: true };
+      });
+      if (!prep.ok || this.disposed) return undefined;
+      if (job === undefined) {
+        if (!read) return undefined;
+        job = { input, previous, items: [], made: 0, cursor: undefined };
       }
-      view.setSource(node, name, { status: 'loading', error: null, updatedAt: previous?.updatedAt ?? null });
-      this.commit(c, txn, 0, cause);
-      return { ok: true };
-    });
-    if (!prep.ok || skip || this.disposed) return;
+    }
+    const going: PutOff = job;
     let output: unknown;
     let error: AppError | undefined;
+    let partial = false;
     const principal = this.appPrincipalFor(place, this.standingIn(place));
+    const paging = src.pages > 1 ? src.paging : undefined;
     try {
-      output = await this.gate.call(node, src.call, input, {
-        principal,
-        place,
-        origin: null,
-        surface: null,
-        cause,
-        env: this.envOf(place),
-        redactInput: this.taints(node, src.with),
-        redactOutput: entry.sensitive,
-        source: name,
-      });
+      for (;;) {
+        const callInput = paging === undefined || going.cursor === undefined ? going.input : { ...going.input, [paging.cursor]: going.cursor };
+        let page: unknown;
+        try {
+          page = await this.gate.call(node, src.call, callInput, {
+            principal,
+            place,
+            origin: null,
+            surface: null,
+            cause,
+            env: this.envOf(place),
+            inputLabels: sourceInputLabels(node, src.with, paging === undefined || going.cursor === undefined ? undefined : paging.cursor),
+            redactOutput: entry.sensitive,
+            source: name,
+            putOffRate: true,
+            chain: { level: st.chain.level, root: st.chain.root === '' ? cause : st.chain.root },
+          });
+        } catch (e) {
+          if (e instanceof RatePutOff) {
+            // Put off, not failed: the status stays `loading`, and the read goes on where it stopped.
+            st.putOff = going;
+            st.cause = cause;
+            return e.at;
+          }
+          throw e;
+        }
+        going.made++;
+        if (paging === undefined) {
+          output = page;
+          break;
+        }
+        const items = own(page, paging.items);
+        if (Array.isArray(items)) going.items.push(...items);
+        const next = own(page, paging.next);
+        if (next === undefined || next === null || typeof next !== 'string') {
+          output = { ...(page as Record<string, unknown>), [paging.items]: going.items };
+          break;
+        }
+        if (going.made >= src.pages) {
+          output = { ...(page as Record<string, unknown>), [paging.items]: going.items };
+          partial = true;
+          break;
+        }
+        going.cursor = next;
+      }
     } catch (e) {
       error = toAppError(e, 'capability.failed');
     }
+    const previous = going.previous;
     await this.serial(this.livePlace(place), async (c) => {
+      // The result is committed at the read's level: rules it fires and reads it causes are one level deeper.
+      c.chain = st.chain;
       const txn = new Layer();
       const view = this.view(c.place, c.actor, c.env, [c.layer, txn]);
       if (error === undefined) {
@@ -2160,15 +2549,16 @@ export class Instance implements Runtime {
       }
       if (error === undefined) {
         view.write(node, name, output);
-        view.setSource(node, name, { status: 'ready', error: null, updatedAt: String(c.env['now']) });
-        await this.saveSource(node, name, output, String(c.env['now']), c.place);
+        view.setSource(node, name, { status: 'ready', error: null, updatedAt: String(c.env['now']), partial });
+        await this.saveSource(node, name, output, String(c.env['now']), partial, c.place);
       } else {
         this.diag(node, `state.${name} could not be read: ${error.code}: ${error.message}`, error.code, `/state/${name}/source`);
-        view.setSource(node, name, { status: 'error', error, updatedAt: previous?.updatedAt ?? null });
+        view.setSource(node, name, { status: 'error', error: { code: error.code, message: error.message }, updatedAt: previous?.updatedAt ?? null, partial: previous?.partial ?? false });
       }
-      this.commit(c, txn, 0, cause);
+      this.commit(c, txn, st.chain.level, cause);
       return { ok: true };
     });
+    return undefined;
   }
 
   /**
@@ -2176,14 +2566,14 @@ export class Instance implements Runtime {
    * read for, under the internal entry `$source.<name>` with `user` scope.
    * A failure to save is a diagnostic.
    */
-  private async saveSource(node: AppNode, name: string, value: unknown, updatedAt: string, place: Place): Promise<void> {
+  private async saveSource(node: AppNode, name: string, value: unknown, updatedAt: string, partial: boolean, place: Place): Promise<void> {
     const entry = `$source.${name}`;
     const key = this.storageKey(node, entry, 'user', place);
     const slot = this.slotAt(node, 'user', place)!;
     let expected = slot.versions.get(entry) ?? null;
     for (let attempt = 0; attempt < 4 && !this.disposed; attempt++) {
       try {
-        const r = await this.storage.save(key, { value, updatedAt }, expected);
+        const r = await this.storage.save(key, { value, updatedAt, partial }, expected);
         if (r.ok) {
           slot.versions.set(entry, r.version);
           return;
@@ -2198,7 +2588,7 @@ export class Instance implements Runtime {
   }
 
   /** The last value read for a sourced entry, kept for a person, when it still matches the entry's type. */
-  private async restoreSource(node: AppNode, name: string, type: TypeRef, place: Place, slot: Slot): Promise<{ value: unknown; updatedAt: string | null } | undefined> {
+  private async restoreSource(node: AppNode, name: string, type: TypeRef, place: Place, slot: Slot): Promise<{ value: unknown; updatedAt: string | null; partial: boolean } | undefined> {
     const entry = `$source.${name}`;
     const rec = await this.load(this.storageKey(node, entry, 'user', place));
     slot.versions.set(entry, rec?.version ?? null);
@@ -2209,7 +2599,7 @@ export class Instance implements Runtime {
       return undefined;
     }
     const at = rec.value['updatedAt'];
-    return { value, updatedAt: typeof at === 'string' ? at : null };
+    return { value, updatedAt: typeof at === 'string' ? at : null, partial: rec.value['partial'] === true };
   }
 
   /** `open`: the sourced entries of the person whose session opens are read. */
@@ -2221,26 +2611,44 @@ export class Instance implements Runtime {
 
   // Timers
 
-  /** Starts the instance's own timers: background `every` rules, timed source reads and the environment of work with no session. */
-  startTimers(): void {
+  /**
+   * Starts the instance's own timers: background `every` rules, timed
+   * source reads and the environment of work with no session. Each
+   * schedule starts from the moment kept for it (`$schedules`): one that
+   * fell due while the app was not running fires once, at once.
+   */
+  async startTimers(): Promise<void> {
+    const book = this.instanceBook();
+    await book.load();
+    if (this.disposed) return;
     const unattended = (): boolean => !this.anyActive() && this.backgroundHeld();
     for (const node of this.nodes) {
       for (const r of node.model.rules) {
         // With no active session and a background grant held: once per interval for the instance, on behalf of the owner.
         // A trigger marked `foreground` runs only while a surface is active, whatever grant is held.
         if (r.kind !== 'every' || r.every === undefined || r.foreground) continue;
+        const id = scheduleId('rule', node, r.name);
+        const timerId = `instance:rule:${node.path.join('.')}:${r.name}`;
+        const ms = intervalMs(r.every, this.clock.now(), this.timers.minInterval);
+        const stored = book.dueOf(id);
         this.timers.add({
-          id: `instance:rule:${node.path.join('.')}:${r.name}`,
+          id: timerId,
           every: r.every,
           gated: true,
           active: unattended,
-          fire: () => {
+          ...(stored === undefined ? {} : { due: stored }),
+          armed: (due, fired) => {
+            if (!fired || ms < SCHEDULE_WRITE_MS) this.keep(book.arm(id, due, ms));
+          },
+          fire: (firedFor) => {
             if (!unattended()) return;
-            this.queueOnce(`instance:rule:${JSON.stringify([node.path, r.name])}`, () =>
-              this.serial(this.ownerPlace, async (c) => {
-                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: '', trigger: `every:${r.every}` });
-                return { ok: true };
-              }),
+            this.claimThen(book, id, timerId, ms, firedFor, () =>
+              this.queueOnce(`instance:rule:${JSON.stringify([node.path, r.name])}`, () =>
+                this.serial(this.ownerPlace, async (c) => {
+                  c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, 'instance'), trigger: `every:${r.every}` });
+                  return { ok: true };
+                }),
+              ),
             );
           },
         });
@@ -2251,19 +2659,31 @@ export class Instance implements Runtime {
         // A timed read names a record of its timer as its cause, written only when the timer leads to a read.
         const timer = (place: Place) => (): string =>
           this.auditor.record({ kind: 'timer', principal: this.appPrincipalFor(place, this.standingIn(place)), data: { source: e.name, part: node.path, every } });
+        const id = scheduleId('source', node, e.name);
+        const timerId = `instance:source:${pathKey(node, e.name)}`;
+        const ms = intervalMs(every, this.clock.now(), this.timers.minInterval);
+        const stored = book.dueOf(id);
         this.timers.add({
-          id: `instance:source:${pathKey(node, e.name)}`,
+          id: timerId,
           every,
           gated: true,
+          catchUp: true,
           active: () => this.anyActive() || this.backgroundHeld(),
-          fire: () => {
+          ...(stored === undefined ? {} : { due: stored }),
+          armed: (due, fired) => {
+            if (!fired || ms < SCHEDULE_WRITE_MS) this.keep(book.arm(id, due, ms));
+          },
+          fire: (firedFor) => {
             // The value of each person with an active session; with none and a background grant, the owner's.
             const people = new Map<string, Session>();
             for (const s of this.sessions.values()) if (s.isActive() && !people.has(s.place.key)) people.set(s.place.key, s);
             if (people.size === 0) {
-              if (this.backgroundHeld()) this.requestRefresh(node, e.name, this.ownerPlace, timer(this.ownerPlace));
+              if (this.backgroundHeld()) this.claimThen(book, id, timerId, ms, firedFor, () => this.requestRefresh(node, e.name, this.ownerPlace, timer(this.ownerPlace)));
               return;
             }
+            // Sessions are this host's own: each host reads for the people active on it, and only keeps the moment.
+            const next = this.timers.dueOf(timerId);
+            if (next !== undefined && ms >= SCHEDULE_WRITE_MS) this.keep(book.arm(id, next, ms));
             for (const s of people.values()) this.requestRefresh(node, e.name, s.place, timer(s.place));
           },
         });
@@ -2275,21 +2695,35 @@ export class Instance implements Runtime {
     this.syncFlowTimers();
   }
 
-  /** Starts a session's own timers: its `every` rules and its environment refresh. */
-  startSessionTimers(session: Session): void {
+  /**
+   * Starts a session's own timers: its `every` rules and its environment
+   * refresh. Each rule starts from the moment kept for the session's person
+   * (`$schedules` in their values): one that fell due since they were last
+   * active fires once when the session becomes active, one not yet due
+   * waits for that moment rather than a whole interval.
+   */
+  async startSessionTimers(session: Session): Promise<void> {
+    const book = await this.personBook(session.place.key);
+    if (this.disposed || session.disposed) return;
     for (const node of this.nodes) {
       for (const r of node.model.rules) {
         if (r.kind !== 'every' || r.every === undefined) continue;
+        const id = scheduleId('rule', node, r.name);
+        const ms = intervalMs(r.every, this.clock.now(), this.timers.minInterval);
+        const stored = book.dueOf(id);
         // Once per interval in each active session, on behalf of that session's person.
         this.timers.add({
           id: `session:${session.id}:rule:${node.path.join('.')}:${r.name}`,
           every: r.every,
           gated: true,
+          catchUp: true,
+          ...(stored === undefined ? {} : { due: stored }),
+          armed: (due) => this.keep(book.arm(id, due, ms)),
           active: () => session.isActive(),
           fire: () => {
             this.queueOnce(JSON.stringify(['session', session.id, 'rule', node.path, r.name]), () =>
               this.serial(session.place, async (c) => {
-                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: '', trigger: `every:${r.every}` });
+                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, session.id), trigger: `every:${r.every}` });
                 return { ok: true };
               }),
             );
@@ -2299,6 +2733,110 @@ export class Instance implements Runtime {
     }
     // While any surface of the session is open (an agent's included), its environment moves on each minute.
     this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected(), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), () => this.queue.run(() => this.envTick(session))) });
+  }
+
+  /**
+   * The `timer` record of an `every` trigger firing, which the rule's record
+   * names as its cause. Firings under one minute apart are one record per
+   * minute, with a count (core section 15).
+   */
+  private everyRecord(c: Cascade, node: AppNode, r: RuleModel, where: string): string {
+    const sub = r.every !== undefined && intervalMs(r.every, this.clock.now(), this.timers.minInterval) < 60_000;
+    // What the firing causes coalesces with what the schedule's earlier firings in the minute caused.
+    if (sub) c.coalesce = JSON.stringify(['every', where, node.path, r.name]);
+    return this.auditor.record({
+      kind: 'timer',
+      principal: c.actor.principal,
+      data: { rule: r.name, part: node.path, every: r.every ?? null },
+      ...(sub ? { coalesce: { key: JSON.stringify(['every', where, node.path, r.name]), within: 'PT1M' } } : {}),
+    });
+  }
+
+  /** The book of the schedules that run for the instance. */
+  private sharedBook: ScheduleBook | undefined;
+  /** The books of the schedules that run in each person's sessions, by place key. */
+  private readonly personBooks = new Map<string, ScheduleBook>();
+
+  private bookAt(person: string, known: ReadonlySet<string>): ScheduleBook {
+    const scope: StorageScope = person === '' ? 'shared' : 'user';
+    return new ScheduleBook({
+      storage: this.storage,
+      key: { app: this.app.id, instance: this.app.instance, scope, person, device: '', entry: this.root.storageEntry('$schedules') },
+      clock: this.clock,
+      known,
+      alive: () => !this.disposed,
+      problem: (m) => this.diag(undefined, m, 'action.failed'),
+    });
+  }
+
+  private instanceBook(): ScheduleBook {
+    if (this.sharedBook === undefined) {
+      const known = new Set<string>();
+      for (const node of this.nodes) {
+        for (const r of node.model.rules) if (r.kind === 'every' && r.every !== undefined && !r.foreground) known.add(scheduleId('rule', node, r.name));
+        for (const e of node.model.entries.values()) if (e.source?.every !== undefined) known.add(scheduleId('source', node, e.name));
+      }
+      this.sharedBook = this.bookAt('', known);
+    }
+    return this.sharedBook;
+  }
+
+  private personSchedules(): ReadonlySet<string> {
+    const known = new Set<string>();
+    for (const node of this.nodes) for (const r of node.model.rules) if (r.kind === 'every' && r.every !== undefined) known.add(scheduleId('rule', node, r.name));
+    return known;
+  }
+
+  /** The book of a person's schedules, read once while the instance runs. */
+  private async personBook(person: string): Promise<ScheduleBook> {
+    let book = this.personBooks.get(person);
+    if (book === undefined) {
+      book = this.bookAt(person, this.personSchedules());
+      this.personBooks.set(person, book);
+      await book.load();
+    } else {
+      await book.settled();
+    }
+    return book;
+  }
+
+  /**
+   * After an update: the kept moments of every person in the table of
+   * people hold only the schedules the definition has now.
+   */
+  async pruneSchedules(): Promise<void> {
+    const known = this.personSchedules();
+    for (const key of [...this.people.keys()]) {
+      if (this.disposed) return;
+      if (!this.personBooks.has(key)) await this.bookAt(key, known).load();
+    }
+  }
+
+  /** Background work that `settled()` waits for. */
+  private keep(work: Promise<unknown>): void {
+    void this.queue.track(work);
+  }
+
+  /**
+   * Runs a firing of a schedule that runs for the instance with nobody
+   * present once it is claimed in storage (`ScheduleBook.claim`), so that
+   * of two hosts on one storage only one fires for the moment; the other
+   * takes the moment kept. A schedule faster than `SCHEDULE_WRITE_MS` is
+   * not claimed.
+   */
+  private claimThen(book: ScheduleBook, id: string, timerId: string, ms: number, firedFor: number | undefined, run: () => void): void {
+    if (firedFor === undefined || ms < SCHEDULE_WRITE_MS) {
+      run();
+      return;
+    }
+    const next = this.timers.dueOf(timerId) ?? firedFor + ms;
+    this.keep(
+      book.claim(id, firedFor, next).then((c) => {
+        if (this.disposed) return;
+        if (c.mine) run();
+        else this.timers.moveTo(timerId, c.due);
+      }),
+    );
   }
 
   /** Timer units waiting in the queue, by timer. */
@@ -2424,28 +2962,35 @@ export class Instance implements Runtime {
         for (const n of this.nodes) before.set(n, old.state(n));
         const becomes = this.becomesAt(old, c, previous);
         this.commit(c, new Layer(), 0, '', { before, becomes, quiet: true });
-        // A source whose `with` reads env is read again when the value of its `with` changes for this person.
+        // A source whose `with` or `when` reads env is read again when their value changes for this person.
         for (const n of this.nodes) {
           for (const e of n.model.entries.values()) {
-            if (e.source === undefined || !e.source.onChange || !e.source.deps.has('env')) continue;
+            const src = e.source;
+            if (src === undefined || !(src.onChange ? src.deps : src.whenDeps).has('env')) continue;
             const key = `${pathKey(n, e.name)}|${c.place.key}`;
             if (c.refresh.has(key)) continue;
-            let input: unknown;
+            const last = this.lastInput.get(key) as { when: boolean; input: unknown } | undefined;
+            let probe: { when: boolean; input: unknown } | undefined;
             try {
-              input = e.source.with === undefined ? {} : evalValue(n, e.source.with, this.baseScope(c.view, n, c.actor, c.env, c.unit));
+              const scope = this.baseScope(c.view, n, c.actor, c.env, c.unit);
+              const when = src.when === undefined ? true : evalExpr(n, src.when, scope) === true;
+              probe = { when, input: when ? (src.with === undefined ? {} : evalValue(n, src.with, scope)) : null };
             } catch {
-              // The read itself reports a `with` that cannot be evaluated.
-              input = undefined;
+              // The read itself reports a `with` or `when` that cannot be evaluated.
+              probe = undefined;
             }
-            if (input !== undefined && this.lastInput.has(key) && deepEqual(this.lastInput.get(key), input)) continue;
-            c.refresh.set(key, { node: n, name: e.name, place: c.place, cause: '' });
+            if (probe !== undefined && last !== undefined && (src.onChange ? deepEqual(last, probe) : last.when === probe.when)) continue;
+            c.refresh.set(key, { node: n, name: e.name, place: c.place, cause: '', mode: src.onChange ? 'changed' : 'when', chain: { level: 1, root: '' } });
           }
         }
         const unattributed = c.pending.some((t) => t.cause === '') || [...c.refresh.values()].some((r) => r.cause === '');
         if (unattributed) {
           const record = this.auditor.record({ kind: 'lifecycle', principal: c.actor.principal, data: { event: 'env', changed: moved } });
           for (const t of c.pending) if (t.cause === '') t.cause = record;
-          for (const r of c.refresh.values()) if (r.cause === '') r.cause = record;
+          for (const r of c.refresh.values()) if (r.cause === '') {
+            r.cause = record;
+            if (r.chain.root === '') r.chain = { level: r.chain.level, root: record };
+          }
         }
         return { ok: true };
       },
@@ -2573,7 +3118,7 @@ export class Instance implements Runtime {
       const error = toAppError(e);
       this.diag(node, `the ${duration} timer of flow ${flow.name} failed: ${error.code}: ${error.message}`, error.code, `/flows/${flow.name}`);
       // A transition that failed in its steps has recorded its failure already.
-      if (!transitionFailed(e)) this.auditor.record({ kind: 'flow', principal: c.actor.principal, cause: timer, data: { flow: flow.name, part: node.path, from: state, key: frame.taint.on ? '[redacted]' : (key ?? null), after: duration }, error: recordable(error, frame.taint) });
+      if (!transitionFailed(e)) this.auditor.record({ kind: 'flow', principal: c.actor.principal, cause: timer, data: { flow: flow.name, part: node.path, from: state, key: isClean(entryLabel(node, flow.collection?.entry)) ? (key ?? null) : REDACTED, after: duration }, error: recordable(error) });
       return { ok: false, error };
     }
   }
@@ -2634,6 +3179,15 @@ export class Instance implements Runtime {
         slot.versions.set(name, rec.version);
         slot.bases.set(name, rec.value);
         slot.values.set(name, deepFreeze(fields.value));
+        // The inputs of parts that follow the entry are driven from it, as at load: nothing fires.
+        if (node.children.size > 0) {
+          // What is read through the slots changed: values cached before it are not used.
+          this.gen++;
+          const places = new Map<string, Place>();
+          for (const s of this.sessions.values()) if (s.live()) places.set(s.place.session ?? s.place.key, s.place);
+          if (places.size === 0) places.set('', slot.place ?? this.ownerPlace);
+          for (const p of places.values()) this.driveAt(p);
+        }
       }
       this.gen++;
       this.tellSessions();
@@ -2686,21 +3240,40 @@ export class Instance implements Runtime {
 
   /**
    * Delivers a capability event (core section 6.4.4). An event of a
-   * personal capability, or one the provider says belongs to a person, runs
-   * once on behalf of that person: in one of their active sessions, or,
-   * with none and a background grant held, with no session. Any other event
-   * runs once in each active session, or, with none and a background grant,
-   * once on behalf of the owner. An event that reaches nobody is not
-   * delivered.
+   * personal capability, or one its contract says belongs to a person (in
+   * the core catalog, a scheduler `wake`), runs once on behalf of the
+   * person `about` names: in one of their active sessions, or, with none
+   * and a background grant held, with no session. Any other event runs once
+   * in each active session, or, with none and a background grant, once on
+   * behalf of the owner, whatever person `about` names: that says where the
+   * call it follows from came from, not that the event is that person's
+   * alone. An event that reaches nobody is not delivered. At most
+   * `EVENT_BACKLOG` units of one subscription wait at one place; a further
+   * event there is dropped, and the drops of a minute are one record.
    */
   capabilityEvent(node: AppNode, alias: string, event: string, payload: unknown, about: EventContext | undefined): void {
     const b = node.bindings.get(alias);
     if (b === undefined) return;
     const personal = b.traits.includes('personal');
-    const named = own(own(about, 'person'), 'id');
+    const belongs = personal || belongsToPerson(b.contractId, event);
+    // An event that follows from a call reaches only the definition whose steps made it (`about.from`).
+    const from = own(about, 'from');
+    if (from !== undefined && !(Array.isArray(from) && from.length === node.path.length && from.every((x, i) => x === node.path[i]))) return;
+    const named = belongs ? own(own(about, 'person'), 'id') : undefined;
+    const standIn = belongs ? own(about, 'standIn') : undefined;
     const subscription = `${node.path.join('.')}|${alias}.${event}`;
+    const follows = this.eventLevel(b, event, payload, about);
     const places: Place[] = [];
-    if (typeof named === 'string' && named !== '') {
+    if ((typeof named !== 'string' || named === '') && isObject(standIn) && typeof standIn['id'] === 'string' && standIn['id'] !== '') {
+      // The call was made for a principal acting for no person: the event runs for it, at its place, with no session of
+      // its own being active. It holds no personal grant, and once its access ended it is reached by nothing.
+      const kind = standIn['kind'];
+      if (personal || kind !== 'agent') return;
+      const ref: PrincipalRef = { id: standIn['id'], kind };
+      const asPrincipal: Principal = { id: ref.id, kind, roles: [], onBehalfOf: null };
+      if (!this.holdsAccess(asPrincipal, false)) return;
+      if (this.backgroundHeld()) places.push(placeOfRef(ref, this.people.get(refKey(ref))?.name ?? (typeof standIn['name'] === 'string' ? standIn['name'] : ref.id)));
+    } else if (typeof named === 'string' && named !== '') {
       const ref: PrincipalRef = { id: named, kind: 'person' };
       const asPrincipal: Principal = { id: named, kind: 'person', roles: [], onBehalfOf: null };
       // A person who holds no access to the instance is reached by nothing.
@@ -2724,19 +3297,76 @@ export class Instance implements Runtime {
       if (places.length === 0 && this.backgroundHeld()) places.push(this.ownerPlace);
     }
     for (const place of places) {
+      const waiting = JSON.stringify([subscription, place.key]);
+      const n = this.queuedEvents.get(waiting) ?? 0;
+      if (n >= EVENT_BACKLOG) {
+        // Dropped: the first drop of a minute is recorded, and the later ones are counted into it.
+        this.auditor.record({
+          kind: 'event',
+          principal: this.appPrincipalFor(place, this.standingIn(place)),
+          data: { capability: alias, event, part: node.path, dropped: true },
+          error: { code: 'action.failed', message: `more ${alias}.${event} events arrived while ${EVENT_BACKLOG} were waiting to be handled; the later ones were dropped` },
+          coalesce: { key: JSON.stringify(['events dropped', waiting]), within: 'PT1M' },
+        });
+        continue;
+      }
+      this.queuedEvents.set(waiting, n + 1);
       void this.serial(place, async (c) => {
         const deliveredFor = personal ? { id: place.owner.id, kind: 'person' as const, roles: [], onBehalfOf: null } : c.actor.principal;
         const admitted = this.gate.admitEvent(node, alias, event, payload, deliveredFor, c.env, c.unit.patterns);
         if (admitted === undefined) return { ok: true };
         const name = `${alias}.${event}`;
-        this.route(c, node, name, admitted.payload, 1, admitted.record);
+        // The work that started the cascade, when this instance's log holds it; otherwise the event's own record.
+        const root = follows.root !== undefined && this.auditor.holds(follows.root) ? follows.root : admitted.record;
+        c.chain = { level: follows.level, root };
+        // Its rules run, and the reads it causes are made, at its level; past the limit they do not, and the cascade records it once.
+        this.route(c, node, name, admitted.payload, follows.level, admitted.record);
         for (const e of node.model.entries.values()) {
-          if (e.source?.events.includes(name) === true) c.refresh.set(`${pathKey(node, e.name)}|${c.place.key}`, { node, name: e.name, place: c.place, cause: admitted.record });
+          if (e.source?.events.includes(name) !== true) continue;
+          if (follows.level > MAX_CASCADE) {
+            c.skipped ??= { source: e.name, part: [...node.path], depth: follows.level };
+            continue;
+          }
+          c.refresh.set(`${pathKey(node, e.name)}|${c.place.key}`, { node, name: e.name, place: c.place, cause: admitted.record, chain: { level: follows.level, root } });
         }
         return { ok: true };
+      }).finally(() => {
+        const left = (this.queuedEvents.get(waiting) ?? 1) - 1;
+        if (left <= 0) this.queuedEvents.delete(waiting);
+        else this.queuedEvents.set(waiting, left);
       });
     }
   }
+
+  /**
+   * The level of the cascade a capability event is delivered at (core
+   * section 9), and the record of the work that started that cascade. An
+   * event that comes back with the `about` of a call is one level below the
+   * call; a scheduler `wake` whose time lay after the call that scheduled it
+   * starts new work, because time caused it. An event with no `about` of a
+   * call that the provider delivers while calls on the same connection are
+   * in flight is taken to follow from them, one level below the deepest. Any
+   * other event happened outside and starts new work, at level 1.
+   */
+  private eventLevel(b: Binding, event: string, payload: unknown, about: EventContext | undefined): { level: number; root?: string } {
+    const cascade = own(about, 'cascade');
+    const level = own(cascade, 'level');
+    const root = own(cascade, 'root');
+    const at = own(cascade, 'at');
+    if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && typeof root === 'string' && typeof at === 'string') {
+      if (belongsToPerson(b.contractId, event)) {
+        const due = own(payload, 'at');
+        if (typeof due === 'string' && msFromIso(due) > msFromIso(at)) return { level: 1 };
+      }
+      return { level: Math.min(level, MAX_CASCADE) + 1, root };
+    }
+    const deepest = b.instance === undefined ? undefined : this.gate.deepestCall(b.instance);
+    if (deepest !== undefined) return { level: Math.min(deepest.level, MAX_CASCADE) + 1, root: deepest.root };
+    return { level: 1 };
+  }
+
+  /** Capability event units waiting or running, by subscription and place. */
+  private readonly queuedEvents = new Map<string, number>();
 
   // Asking
 
@@ -2848,7 +3478,7 @@ export class Instance implements Runtime {
     const approver = this.approver;
     if (approver === undefined) return false;
     const askedOf = { id: person.id, kind: 'person' as const, ...(typeof person.name === 'string' ? { name: person.name } : {}) };
-    const request: ApprovalRequest = approvalFor(this.grants, this.app, info, askedOf, this.replaced);
+    const request: ApprovalRequest = approvalFor(this.grants, this.app, info, askedOf, this.replaced, this.replacedTerms);
     let decisions: unknown;
     try {
       const meta = { name: String(this.root.model.definition.meta?.name ?? ''), description: String(this.root.model.definition.meta?.description ?? '') };
@@ -2913,11 +3543,32 @@ export class Instance implements Runtime {
 
   // Lifecycle
 
-  /** Ends a session: its timers, its values and its listeners. The instance stops with its last session. */
+  /**
+   * Ends a session: its timers, its values and its listeners. The instance
+   * stops with its last session, unless it may run with nobody present.
+   */
   async endSession(session: Session): Promise<void> {
     if (session.disposed) return;
     this.closeSession(session, 'disposed');
-    if (this.sessions.size === 0) await this.dispose();
+    await this.stopIfIdle();
+  }
+
+  /**
+   * Stops the instance when no session is open, unless it holds a grant on
+   * a capability with the `background` trait and the host has room for one
+   * more instance running with no session. Called when a session ends and
+   * whenever grants change, so an instance running with nobody present
+   * stops when its `background` grant is revoked or runs out.
+   */
+  async stopIfIdle(): Promise<void> {
+    if (this.disposed || this.sessions.size > 0 || !this.running) return;
+    if (this.backgroundHeld() && this.unattendedRoom(this)) return;
+    await this.dispose();
+  }
+
+  /** Whether the instance runs with no session open. */
+  get unattended(): boolean {
+    return !this.disposed && this.sessions.size === 0;
   }
 
   /**
@@ -2967,7 +3618,7 @@ export class Instance implements Runtime {
     session.lostAccess = true;
     this.closeSession(session, this.endingAs ?? 'access');
     this.timers.resync();
-    if (this.sessions.size === 0) void this.dispose();
+    void this.stopIfIdle();
     return false;
   }
 
@@ -2989,6 +3640,10 @@ export class Instance implements Runtime {
     for (const key of gone) {
       this.people.delete(key);
       this.loadedPeople.delete(key);
+      // The moments their schedules fall due go with them.
+      const book = this.personBooks.get(key) ?? this.bookAt(key, this.personSchedules());
+      this.personBooks.delete(key);
+      this.keep(book.remove());
       for (const node of this.nodes) {
         for (const [k, slot] of [...node.slots]) {
           if (slot.place?.key === key && slot.scope !== 'shared') node.slots.delete(k);
@@ -3214,4 +3869,18 @@ export function stripClaim(value: unknown): unknown {
   return out;
 }
 
-export { NotImplementedError };
+/** Adds a read to make after a flush; a read already asked for the same entry and person keeps the stronger mode. */
+function addRefresh(into: Map<string, RefreshRequest>, key: string, req: RefreshRequest): void {
+  const had = into.get(key);
+  if (had === undefined) {
+    into.set(key, req);
+    return;
+  }
+  if (MODE_RANK[req.mode ?? 'always'] > MODE_RANK[had.mode ?? 'always']) had.mode = req.mode ?? 'always';
+  if (req.chain.level < had.chain.level) had.chain = req.chain;
+}
+
+/** One read answers several requests: it stands at the shallowest level among them. */
+function mergeChain(st: { chain: Chain }, chain: Chain): void {
+  if (chain.level < st.chain.level) st.chain = chain;
+}

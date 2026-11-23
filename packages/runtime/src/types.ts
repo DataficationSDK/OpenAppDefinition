@@ -3,13 +3,14 @@
  * and the interface of a running app.
  */
 import type { Definition, Diagnostic, Linked, Registry } from '@openappdefinition/core';
-import type { AppRef, AuditLog, Decision, GrantStore, IssuedGrant, PersonRef, Principal, PrincipalRef } from '@openappdefinition/grants';
+import type { AppRef, AuditKind, AuditLog, AuditTombstone, AuditView, Decision, GrantStore, IssuedGrant, PersonRef, Principal, PrincipalRef } from '@openappdefinition/grants';
 import type { Clock } from './clock.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import type { RandomSource } from './random.ts';
 import type { StateStorage } from './storage.ts';
 
 export type { AppRef, Principal, PrincipalRef, PersonRef, Decision };
+export type { AuditKind, AuditOutline, AuditRecord, AuditTombstone, AuditView } from '@openappdefinition/grants';
 
 export type Surface = 'visual' | 'voice' | 'agent';
 
@@ -29,6 +30,18 @@ export interface CallContext {
    * call (contracts section 4).
    */
   once?: string;
+  /**
+   * Whom the work that made the call belongs to, and where the call stands
+   * in its cascade, for every event the provider delivers because of this
+   * call (a scheduler `wake`, a store's `changed` after a write): the
+   * provider keeps it and hands it back whole and unchanged as the
+   * `EventContext` of each such event. Plain JSON of at most
+   * `MAX_ABOUT_BYTES` bytes. A provider MAY read `from`, the part path of
+   * the definition whose steps made the call, to keep what it holds for one
+   * definition apart from another's; everything else in it is the
+   * runtime's and opaque to a provider, which neither reads nor changes it.
+   */
+  about: EventContext;
 }
 
 /**
@@ -36,11 +49,30 @@ export interface CallContext {
  * whose contract has the `personal` trait concerns one person, and is
  * delivered only with `person`; so is an event the contract says belongs to
  * a person, such as a scheduler `wake` (the person on whose behalf the wake
- * was scheduled). Any other event leaves `person` out.
+ * was scheduled). Any other event leaves `person` out. An event that follows
+ * from a call (a scheduler `wake`) is delivered with the `about` of that
+ * call (`CallContext.about`), unchanged: it then runs for the principal the
+ * call was made for, also one acting for no person, and reaches only the
+ * definition named by `from`.
  */
 export interface EventContext {
   person?: { id: string; name?: string };
+  /** The part path of the definition whose steps made the call: `[]` for the app itself, `['budget']` for a part. */
+  from?: string[];
+  /** The principal acting for no person the call was made for. Opaque to a provider. */
+  standIn?: { id: string; kind: string; name?: string };
+  /**
+   * Where the call stands in a cascade (core section 9), so that an event
+   * that follows from it is a level of that cascade: `level`, how many
+   * levels below the work that started the cascade the call was made;
+   * `root`, the audit record of that work; `at`, the moment of the call on
+   * the host's clock. Opaque to a provider.
+   */
+  cascade?: { level: number; root: string; at: string };
 }
+
+/** The most bytes of JSON a `CallContext.about` takes. */
+export const MAX_ABOUT_BYTES = 8192;
 
 /** Where a provider runs operations for one bound capability of one instance. */
 export interface ProviderInstance {
@@ -59,6 +91,12 @@ export interface ProviderInstance {
 export interface CapabilityProvider {
   /** Reverse-DNS provider id. */
   id: string;
+  /**
+   * The host's own name for the provider, in plain text, shown to the
+   * person who answers a request (`ApprovalRequest.provider.name`). At most
+   * 80 characters after trimming; any other value is ignored.
+   */
+  name?: string;
   /** `<catalogId>:<contractName>`. */
   contract: string;
   /** Catalog version the provider implements. */
@@ -119,16 +157,60 @@ export interface ApprovalRequest {
   personal: boolean;
   /** The request replaces one the approver answered before: it changed, or the grant that answered it expired. */
   replaces: boolean;
+  /**
+   * When `replaces` is true: what is different from the answer it replaces,
+   * as member names a host turns into its own words (`RequestChange`).
+   * Absent when the request does not replace an answer, and when this host
+   * no longer knows what the earlier answer was given for.
+   */
+  changes?: RequestChange[];
   /** The highest sensitivity among its scopes (`high` for code). */
   sensitivity: 'low' | 'medium' | 'high';
   /** Whether its capability has the `background` or `egress` trait. */
   traits: { background: boolean; egress: boolean };
   /** A request to run a code module. */
   code: boolean;
-  provider?: { id: string; pricing?: unknown };
+  /**
+   * The provider bound: its id, its pricing, and the host's name for it
+   * when the provider gives one (`CapabilityProvider.name`), for the person
+   * who answers. A change of provider is told by its id alone.
+   */
+  provider?: { id: string; name?: string; pricing?: unknown };
   /** Configuration the host supplied for the capability, which the approver answers too (core section 5). */
   config?: Record<string, unknown>;
+  /**
+   * For a capability whose contract has the `egress` trait: the origin its
+   * configuration names, which the host matches every request it fetches
+   * under the grant against (core section 6.3). A fact of the binding, not
+   * the app's words.
+   */
+  origin?: string;
 }
+
+/**
+ * One way a request differs from the request an earlier answer was given
+ * for: its `scopes`, its `operations`, its condition (`where`), its `rate`,
+ * its `duration`, its `reason`, whether it is `required`, the `contract`,
+ * the egress `origin`, the `provider` bound or its `pricing`, the capability's
+ * `config` (as written or as the host supplied it), the `catalog` version,
+ * the code `module`'s text; or that the grant that answered it `expired`.
+ */
+export type RequestChange =
+  | 'scopes'
+  | 'operations'
+  | 'where'
+  | 'rate'
+  | 'duration'
+  | 'reason'
+  | 'required'
+  | 'contract'
+  | 'origin'
+  | 'provider'
+  | 'pricing'
+  | 'config'
+  | 'catalog'
+  | 'module'
+  | 'expired';
 
 /**
  * Decides on grant requests. The result maps each request's key to a
@@ -270,6 +352,13 @@ export interface HostConfig {
   maxSessions?: number;
   /** Most sessions one person (or a principal acting for no person) may have open on one instance. Default 8. */
   maxSessionsPerPerson?: number;
+  /**
+   * Most instances this host keeps running with no session open, under a
+   * grant on a capability with the `background` trait. An instance whose
+   * last session ends when this many run so already stops, and `Host.resume`
+   * refuses one more. Default 16.
+   */
+  maxUnattended?: number;
   /** Most listeners (`subscribe` and `onEvent` together) one session may register. Default 256. */
   maxListeners?: number;
   /**
@@ -289,6 +378,16 @@ export interface HostConfig {
    * shut the owner out. Default 1024.
    */
   maxQueued?: number;
+  /**
+   * Most acts of one person, in any hour on the host's clock, that write
+   * records the audit log keeps for the life of the instance: giving and
+   * taking back a delegation (`App.delegate`, `undelegate`) and answering,
+   * declining and revoking a request through a session (`allow`, `decline`,
+   * `revoke`, the answers `ask` brings back), counted for the person whoever
+   * acts for them, the owner included. A further one is refused with
+   * `action.failed` and writes nothing. Default 60.
+   */
+  maxGrantChangesPerPerson?: number;
   /** Most people (and principals standing in for one) whose values one instance keeps. Default 1000. */
   maxPeople?: number;
   /**
@@ -335,9 +434,14 @@ export interface HostConfig {
   fileRefs?: FileRefPolicy;
 }
 
-/** The host's check of file references an agent passes in action input. */
+/**
+ * The host's check of file references an agent passes in action input. A
+ * reference is good for one instance: `app` is the instance the call is
+ * made on, so that a host refuses a reference it issued on another one. A
+ * policy written with two parameters keeps working.
+ */
 export interface FileRefPolicy {
-  accepts(ref: { uri: string; id?: string }, principal: Principal): boolean;
+  accepts(ref: { uri: string; id?: string }, principal: Principal, app: AppRef): boolean;
 }
 
 /** A change of the host's environment, applied to every session and to work with no session. */
@@ -382,7 +486,12 @@ export interface LoadOptions {
   allow?: string[];
 }
 
-export type ReportKind = 'catalog' | 'control' | 'capability' | 'part' | 'surface' | 'grant' | 'code' | 'design' | 'state' | 'flow';
+/**
+ * What a report item is about. `type` is a type reference through a catalog
+ * the host cannot find (treated as `any`); `origin` is the definition
+ * `meta.derivedFrom` names.
+ */
+export type ReportKind = 'catalog' | 'control' | 'capability' | 'part' | 'surface' | 'grant' | 'code' | 'design' | 'state' | 'flow' | 'type' | 'origin';
 
 export interface ReportItem {
   kind: ReportKind;
@@ -404,9 +513,93 @@ export interface DefinitionChange {
   toVersion: string;
 }
 
+/**
+ * Required requests whose decline stands, which kept a load from completing.
+ * `requests` holds those the principal who tried to load may answer (their
+ * own personal requests; the instance's when they are its owner), each as
+ * the approver would be asked it, so that a host can name them and offer the
+ * way back (`LoadOptions.allow`). `others` is true when a required request
+ * someone else answers was declined too; nothing more is said of it.
+ */
+export interface DeclinedAtLoad {
+  requests: ApprovalRequest[];
+  others: boolean;
+}
+
 export type LoadResult =
   | { ok: true; app: App; report: ResolutionReport; changed?: DefinitionChange }
-  | { ok: false; report: ResolutionReport; diagnostics: Diagnostic[]; error: AppError };
+  | {
+      ok: false;
+      report: ResolutionReport;
+      diagnostics: Diagnostic[];
+      error: AppError;
+      /** Present when the load failed because required requests stand declined. */
+      declined?: DeclinedAtLoad;
+    };
+
+/**
+ * A query of `App.people`: the page after an entry already read (`after`,
+ * the `key` of the last entry of the previous page), at most `limit`
+ * (default 100, at most 500).
+ */
+export interface PeopleQuery {
+  after?: string;
+  limit?: number;
+}
+
+/** One person admitted to an instance, as `App.people` shows them. */
+export interface PersonEntry {
+  /** `person:<id>`: what `PeopleQuery.after` takes. */
+  key: string;
+  id: string;
+  name: string;
+  /** The roles they hold in the instance. */
+  roles: string[];
+  owner: boolean;
+  /** When the access they hold now was given (for the owner, when the instance was installed). */
+  since: string;
+}
+
+export interface PeoplePage {
+  people: PersonEntry[];
+  next: string | null;
+}
+
+/**
+ * A query of `App.audit`: records of some kinds, between two times, a page
+ * after a record already read (`after`, the id of the last record of the
+ * previous page), at most `limit` (default 100, at most 500); or, with
+ * `why`, the cause chain of one record, root first.
+ */
+export interface AuditQuery {
+  kind?: AuditKind | AuditKind[];
+  from?: string;
+  to?: string;
+  after?: string;
+  limit?: number;
+  why?: string;
+}
+
+/**
+ * A page of the audit log as a principal may read it: each record in full
+ * (`AuditRecord`) or in outline (`AuditOutline`: what happened, when, and
+ * to which action, rule, flow or operation, without inputs, outputs or
+ * messages), oldest first. `next` is the `after` of the following page, or
+ * null on the last.
+ */
+export interface AuditPage {
+  records: (AuditView | AuditTombstone)[];
+  /** The `after` of the following page, or null when this page is the last. */
+  next: string | null;
+  /** Why nothing was read: `after` is not a cursor this log gave (`action.invalidInput`). */
+  error?: AppError;
+}
+
+/**
+ * The outcome of `Host.resume`: the instance runs with no session, or why
+ * it does not. Nothing in it can act on the instance.
+ */
+export type ResumeResult = { ok: true } | { ok: false; error: AppError };
 
 /** One `navigate` step a visual handler ran: a view's name with its input, or `back`. */
 export interface Navigation {
@@ -712,11 +905,42 @@ export interface App {
    */
   readonly ended: boolean;
   /**
+   * Whether the session's principal holds full access (core section 6.1)
+   * at the moment it is read: the owner; access that says every action,
+   * such as the default member access; a delegation of all of such an
+   * access. A list never does, whatever it names. False for a session that
+   * ended.
+   */
+  readonly fullAccess: boolean;
+  /**
    * Registers a listener told once, with the reason, when this handle's
    * session ends; on a session that ended already it is told at once. Counts
    * as a listener. Returns the function that removes it.
    */
   onEnd(listener: (end: SessionEnd) => void): () => void;
+  /**
+   * Reads the instance's audit log as this session's principal may (core
+   * section 15): records in full or in outline, oldest first, a bounded
+   * page at a time; or, with `why`, one record's cause chain. Empty for a
+   * session that ended. The only way a principal reads the log.
+   */
+  audit(query?: AuditQuery): AuditPage;
+  /**
+   * The resolution report as it stands now (core section 14), for this
+   * session's principal: what was resolved when the instance was built,
+   * and every grant request with where it stands at this moment (grants
+   * change while an app runs). `report` is the report as it was at load.
+   * For an agent without full access, each item is reduced to its kind,
+   * name and status. Empty, with `ok: false`, for a session that ended.
+   */
+  currentReport(): ResolutionReport;
+  /**
+   * Who uses the instance, a bounded page at a time: the owner reads every
+   * person admitted; anyone else the owner's entry and their own; an agent
+   * what its person would, and only with full access. Empty for a session
+   * that ended.
+   */
+  people(query?: PeopleQuery): PeoplePage;
   /** Core section 6.3: whether the renderer may load a `remote` prop's value; `record` is the audit record of the decision. */
   egress(url: string): { allowed: boolean; code?: string; record: string };
   /** Changes this session's environment; what reads it is brought up to date at once. */

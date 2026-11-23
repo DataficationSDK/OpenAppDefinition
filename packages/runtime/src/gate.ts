@@ -8,12 +8,15 @@
  */
 import { catalogContext, definitionTypeContext, originOf } from '@openappdefinition/core';
 import type { CapabilityEvent, CodeModule, Operation, PatternBudget, TypeContext } from '@openappdefinition/core';
-import type { AppRef, AuthorizationResult, GrantStore, Principal } from '@openappdefinition/grants';
+import type { AppRef, AuthorizationResult, GrantStore, OperationCheck, Principal } from '@openappdefinition/grants';
 import type { Auditor } from './audit.ts';
 import { REDACTED } from './audit.ts';
+import { CLEAN_FIELDS, fieldLabel, isClean, labelledInput } from './labels.ts';
+import type { Fields } from './labels.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
-import { RuntimeError } from './errors.ts';
+import { RatePutOff, RuntimeError } from './errors.ts';
+import { addDuration, msFromIso } from './time.ts';
 import { WITHHELD } from './steps.ts';
 import type { Origin } from './steps.ts';
 import { typeProblem, validateFields } from './fields.ts';
@@ -21,10 +24,14 @@ import type { AppNode, Binding } from './node.ts';
 import type { Place } from './place.ts';
 import { textDigest } from './requests.ts';
 import { personJson } from './scope.ts';
-import type { CodeRunner, HostReferenceContext, Surface } from './types.ts';
-import { define, isObject, messageOf, own, toJson } from './util.ts';
+import { MAX_ABOUT_BYTES } from './types.ts';
+import type { CodeRunner, EventContext, HostReferenceContext, ProviderInstance, Surface } from './types.ts';
+import { DEFAULT_COPY_LIMITS, define, isObject, messageOf, own, toJson } from './util.ts';
 import { EffectRecords, ONCE_UNREADABLE } from './once.ts';
 import type { EffectCall } from './once.ts';
+
+/** The most memory a code module may be given, whatever its `limits` ask (core section 11: a host MAY cap them). */
+export const MAX_CODE_MEMORY_MB = 256;
 
 export { withTimeout };
 
@@ -80,8 +87,8 @@ export interface CallOptions {
   surface: Surface | null;
   cause: string;
   env: Record<string, unknown>;
-  /** Record the input as redacted (it may carry sensitive state). */
-  redactInput: boolean;
+  /** What each field of the input was computed from that is sensitive: such a field is recorded redacted, and an error message withheld. */
+  inputLabels: Fields;
   /** Record the output as redacted. */
   redactOutput?: boolean;
   /** For a sourced entry, its name. */
@@ -96,16 +103,91 @@ export interface CallOptions {
    * returns an output that was computed from sensitive values.
    */
   once?: { key: string; tainted: () => void };
+  /**
+   * A call the grant's `rate` does not allow now is put off rather than
+   * failed (a read of a sourced entry): it throws `RatePutOff` and records
+   * nothing, since nothing was done.
+   */
+  putOffRate?: boolean;
+  /** Where the call stands in its cascade: how many levels below the work that started it, and that work's record. Level 0 when absent. */
+  chain?: { level: number; root: string };
+}
+
+/** Where a call in flight stands in its cascade. */
+export interface CallChain {
+  level: number;
+  root: string;
+}
+
+/**
+ * `CallContext.about`: whom the work of a call belongs to (the person, or
+ * the principal acting for no person that stands in a person's place), the
+ * part path of the definition whose steps made it and, when given, where
+ * the call stands in its cascade. Names are left out when they would take
+ * it over `MAX_ABOUT_BYTES`.
+ */
+export function aboutOf(node: AppNode, place: Place, cascade?: EventContext['cascade']): EventContext {
+  const make = (named: boolean): EventContext => {
+    const name = named ? { name: place.name } : {};
+    const at = cascade === undefined ? {} : { cascade: { ...cascade } };
+    return place.isPerson
+      ? { person: { id: place.owner.id, ...name }, from: [...node.path], ...at }
+      : { standIn: { id: place.owner.id, kind: place.owner.kind, ...name }, from: [...node.path], ...at };
+  };
+  const full = make(true);
+  return new TextEncoder().encode(JSON.stringify(full)).length <= MAX_ABOUT_BYTES ? full : make(false);
+}
+
+/** The code a failed provider call ends with: the work ended, the provider said it is unavailable here, or it failed. */
+function carried(e: unknown): string {
+  return e instanceof RuntimeError && (e.code === 'action.failed' || e.code === 'capability.unavailable') ? e.code : 'capability.failed';
 }
 
 function catalogCtx(node: AppNode, b: Binding): TypeContext | undefined {
   return b.catalog === undefined ? undefined : catalogContext(node.model.linked, b.catalog);
 }
 
+/** A call under `once` whose claim on its identity was taken over before its provider was called. */
+class ClaimLost extends Error {}
+
+/** Most times one call under `once` loses its claim before the provider is called and looks again, before it fails closed. */
+const MAX_CLAIM_LOSSES = 4;
+
 export class Gate {
   private readonly host: GateHost;
   /** Provider calls in flight, aborted when the app is disposed. */
   private readonly inFlight = new Set<AbortController>();
+  /** Where each provider call in flight stands in its cascade, by the connection it was made on, until the runtime stops waiting for it. */
+  private readonly calling = new Map<ProviderInstance, CallChain[]>();
+
+  /**
+   * The deepest in its cascade of the calls in flight on a connection, or
+   * undefined when none is: an event the provider delivers with no `about`
+   * of a call while calls are in flight is taken to follow from them.
+   */
+  deepestCall(instance: ProviderInstance): CallChain | undefined {
+    let deepest: CallChain | undefined;
+    for (const c of this.calling.get(instance) ?? []) if (deepest === undefined || c.level > deepest.level) deepest = c;
+    return deepest;
+  }
+
+  /** Counts a call as in flight on its connection until `settled` settles. */
+  private track(instance: ProviderInstance, chain: CallChain, settled: Promise<unknown>): void {
+    let list = this.calling.get(instance);
+    if (list === undefined) {
+      list = [];
+      this.calling.set(instance, list);
+    }
+    list.push(chain);
+    const done = (): void => {
+      const now = this.calling.get(instance);
+      if (now === undefined) return;
+      const i = now.indexOf(chain);
+      if (i >= 0) now.splice(i, 1);
+      if (now.length === 0) this.calling.delete(instance);
+    };
+    settled.then(done, done);
+  }
 
   /** Aborts every provider call in flight. */
   abortAll(reason: string): void {
@@ -128,6 +210,8 @@ export class Gate {
     const [alias = '', opName = ''] = ref.split('.');
     const base: Record<string, unknown> = { capability: alias, operation: opName, part: node.path };
     if (opts.source !== undefined) base['source'] = opts.source;
+    // A message may quote any part of the input, so it is withheld when any field was computed from a sensitive value.
+    const redactInput = !isClean(fieldLabel(opts.inputLabels, undefined));
     const fail = (code: string, message: string, extra: Record<string, unknown> = {}): never => {
       this.host.auditor.record({
         kind: 'operation',
@@ -135,7 +219,7 @@ export class Gate {
         surface: opts.surface,
         cause: opts.cause,
         data: { ...base, ...extra },
-        error: { code, message: opts.redactInput ? WITHHELD : message },
+        error: { code, message: redactInput ? WITHHELD : message },
       });
       throw new RuntimeError(code, message);
     };
@@ -158,27 +242,34 @@ export class Gate {
       if (e instanceof RuntimeError) throw e;
       return fail('capability.failed', `the input of ${ref} is not data: ${messageOf(e)}`);
     }
-    const recordedInput = opts.redactInput ? REDACTED : input;
+    const recordedInput = labelledInput(input, opts.inputLabels);
     // An interactive operation is asked of the acting principal's person, on an active surface of theirs.
     if (op.interactive === true && !this.host.personActive(opts.place.key)) {
       return fail('capability.unavailable', `${ref} asks a person for something and needs an open surface of theirs`, { input: recordedInput });
     }
     // An effect that happens once: a record under the call's identity decides whether the provider is called at all.
-    let effect: EffectCall | undefined;
-    if (opts.once !== undefined) {
-      const personal = b.traits.includes('personal');
-      const person = personal ? (personJson(opts.principal)?.id ?? null) : null;
-      try {
-        effect = await this.host.effects.begin({ part: [...node.path], alias, operation: opName, key: opts.once.key, person }, EffectRecords.digestOf(input), this.host.shareOfPrincipal(opts.principal));
-      } catch (e) {
-        // Whether it was done already cannot be told: nothing is called.
-        return fail('capability.failed', e instanceof RuntimeError ? e.message : ONCE_UNREADABLE, { input: recordedInput });
+    // A call whose claim on the identity was lost before the provider was called looks at the record again.
+    for (let attempt = 0; ; attempt++) {
+      let effect: EffectCall | undefined;
+      if (opts.once !== undefined) {
+        const personal = b.traits.includes('personal');
+        const person = personal ? (personJson(opts.principal)?.id ?? null) : null;
+        try {
+          effect = await this.host.effects.begin({ part: [...node.path], alias, operation: opName, key: opts.once.key, person }, EffectRecords.digestOf(input), this.host.shareOfPrincipal(opts.principal));
+        } catch (e) {
+          // Whether it was done already cannot be told: nothing is called.
+          return fail('capability.failed', e instanceof RuntimeError ? e.message : ONCE_UNREADABLE, { input: recordedInput });
+        }
       }
-    }
-    try {
-      return await this.callOnce(node, ref, alias, opName, op, b, ctx, input, recordedInput, base, opts, effect, fail);
-    } finally {
-      effect?.release();
+      try {
+        return await this.callOnce(node, ref, alias, opName, op, b, ctx, input, recordedInput, base, opts, effect, fail);
+      } catch (e) {
+        if (!(e instanceof ClaimLost)) throw e;
+        // Storage kept changing under the identity: whether it was done cannot be told, so nothing is called.
+        if (attempt + 1 >= MAX_CLAIM_LOSSES) return fail('capability.failed', ONCE_UNREADABLE, { input: recordedInput });
+      } finally {
+        effect?.release();
+      }
     }
   }
 
@@ -217,18 +308,19 @@ export class Gate {
             part: node.path,
             contract: b.contractId,
           })
-        : this.host.grants.authorizeOperation({
-        app: this.host.app,
-        principal: opts.principal,
-        capability: alias,
-        operation: opName,
-        scope: op.scope,
-        input,
-        env: opts.env,
-        part: node.path,
-        contract: b.contractId,
-        ...(opts.cause === '' ? {} : { cause: opts.cause }),
-      });
+        : this.host.grants.authorizeOperation(operationCheck());
+    const operationCheck = (): OperationCheck => ({
+      app: this.host.app,
+      principal: opts.principal,
+      capability: alias,
+      operation: opName,
+      scope: op.scope,
+      input,
+      env: opts.env,
+      part: node.path,
+      contract: b.contractId,
+      ...(opts.cause === '' ? {} : { cause: opts.cause }),
+    });
     let auth = authorize();
     // No grant covers the call: a request given by use is issued, or the person entitled is asked while the call waits.
     if (!auth.allowed && auth.code !== 'grant.rateLimited') {
@@ -236,6 +328,22 @@ export class Gate {
       // Nothing is called once the session that started the work ended, or the instance stopped, during the wait.
       if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
       if (issued) auth = authorize();
+    }
+    if (!auth.allowed && auth.code === 'grant.rateLimited' && opts.putOffRate === true) {
+      // Put off until the store says the rate allows the call; tried again once when it says it allows it now.
+      let allows = this.host.grants.rateAllowsAt(operationCheck());
+      if (allows.when === 'now') {
+        auth = authorize();
+        if (!auth.allowed && auth.code === 'grant.rateLimited') {
+          allows = this.host.grants.rateAllowsAt(operationCheck());
+          // A store that still refuses what it says it allows now is waited on until every use counted now has stopped counting.
+          if (allows.when === 'now') allows = { when: 'later', at: this.rateFreeAt(auth.grantId) };
+        }
+      }
+      if (!auth.allowed && auth.code === 'grant.rateLimited') {
+        if (allows.when === 'later') throw new RatePutOff(allows.at);
+        if (allows.when === 'never') auth = { allowed: false, code: allows.code, reason: allows.reason, ...(allows.grantId === undefined ? {} : { grantId: allows.grantId }) };
+      }
     }
     // The message never names a grant; the record keeps the id of the grant that came closest.
     if (!auth.allowed) {
@@ -261,10 +369,24 @@ export class Gate {
       return fail('capability.failed', `${ref} cannot be done once more: this app keeps as many records of such effects as it may`, { input: recordedInput });
     }
     if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
+    // The claim on the identity is saved again, with a fresh time, immediately before the provider is called: asking a
+    // person and reserving a place may have outlasted it, and a call never goes on under a claim it no longer holds.
+    if (effect !== undefined) {
+      let held: boolean;
+      try {
+        held = await effect.hold();
+      } catch (e) {
+        return fail('capability.failed', e instanceof RuntimeError ? e.message : ONCE_UNREADABLE, { input: recordedInput });
+      }
+      if (!held) throw new ClaimLost();
+      if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
+    }
     const controller = new AbortController();
     const instance = b.instance!;
     const person = personJson(opts.principal);
-    const callCtx = { principal: opts.principal, person, signal: controller.signal, ...(opts.once === undefined ? {} : { once: opts.once.key }) };
+    // Where the call stands in its cascade travels in `about`, so that an event that follows from it is a level of that cascade.
+    const chain: CallChain = { level: opts.chain?.level ?? 0, root: opts.chain?.root ?? opts.cause };
+    const callCtx = { principal: opts.principal, person, signal: controller.signal, about: aboutOf(node, opts.place, { ...chain, at: this.host.clock.now() }), ...(opts.once === undefined ? {} : { once: opts.once.key }) };
     // The provider's answer, as data that matches the contract, within the call's time limit.
     const answer = async (work: Promise<unknown>): Promise<unknown> => {
       let raw: unknown;
@@ -274,6 +396,8 @@ export class Gate {
           return new RuntimeError('capability.failed', `${ref} did not answer within ${this.host.timeoutMs} ms`);
         });
       } catch (e) {
+        // A provider that cannot carry the operation out on this host says so with `capability.unavailable`; every other failure is `capability.failed`.
+        if (!(e instanceof RuntimeError) && own(e, 'code') === 'capability.unavailable') throw new RuntimeError('capability.unavailable', `${ref} cannot be done on this host: ${messageOf(e)}`);
         throw new RuntimeError('capability.failed', e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`);
       }
       let output: unknown;
@@ -295,12 +419,13 @@ export class Gate {
       // Under `once`, the provider's outcome is followed to its end whatever becomes of the work that made the call
       // (its session ends, the instance stops or is replaced): the identity stays in progress until the provider
       // settles or the time limit passes, and a success is recorded whenever it arrives. Only the step is abandoned.
-      const tainted = opts.redactInput || opts.redactOutput === true;
+      const tainted = !isClean(fieldLabel(opts.inputLabels, undefined)) || opts.redactOutput === true;
       const followed = answer(Promise.resolve().then(() => instance.call(opName, input, callCtx))).then(async (out) => {
         await effect.record(out, tainted);
         return out;
       });
       effect.follow(followed);
+      this.track(instance, chain, followed);
       const ended = new Promise<never>((_, reject) => {
         stop = () => reject(new RuntimeError('action.failed', WORK_ENDED));
       });
@@ -311,8 +436,7 @@ export class Gate {
       try {
         output = await Promise.race([followed, ended]);
       } catch (e) {
-        const code = e instanceof RuntimeError && e.code === 'action.failed' ? 'action.failed' : 'capability.failed';
-        return fail(code, e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
+        return fail(carried(e), e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
       } finally {
         for (const sig of stops) sig.removeEventListener('abort', stop);
       }
@@ -329,9 +453,11 @@ export class Gate {
         const aborted = new Promise<never>((_, reject) => {
           controller.signal.addEventListener('abort', () => reject(new RuntimeError('capability.failed', `${ref} was cancelled: ${messageOf(controller.signal.reason)}`)), { once: true });
         });
-        output = await answer(Promise.race([called, aborted]));
+        const answered = answer(Promise.race([called, aborted]));
+        this.track(instance, chain, answered);
+        output = await answered;
       } catch (e) {
-        return fail('capability.failed', e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
+        return fail(carried(e), e instanceof RuntimeError ? e.message : `${ref} failed: ${messageOf(e)}`, { input: recordedInput });
       } finally {
         this.inFlight.delete(controller);
         for (const sig of stops) sig.removeEventListener('abort', stop);
@@ -347,6 +473,24 @@ export class Gate {
       data: { ...base, input: recordedInput, ...(opts.redactOutput === true ? { output: REDACTED } : {}) },
     });
     return output;
+  }
+
+  /**
+   * The moment by which every use counted now against the rates of a grant
+   * and the grants it derives from has stopped counting: now plus the
+   * longest `per` among them; one minute when no rate is found. Used only
+   * when the store refuses a use it says its rate allows now, so that such
+   * a read waits rather than being tried again at once without end.
+   */
+  private rateFreeAt(grantId: string | undefined): string {
+    const now = this.host.clock.now();
+    let latest: string | undefined;
+    for (const g of grantId === undefined ? [] : this.host.grants.chain(grantId)) {
+      const per = g.rate?.per;
+      const at = per === undefined ? undefined : addDuration(now, per);
+      if (at !== undefined && (latest === undefined || msFromIso(at) > msFromIso(latest))) latest = at;
+    }
+    return latest ?? addDuration(now, 'PT1M') ?? now;
   }
 
   /** Subscriptions whose events were withheld for lack of any covering grant, already recorded once. */
@@ -376,12 +520,12 @@ export class Gate {
     try {
       const checked = validateFields(catalogContext(node.model.linked, b.catalog), ev.payload, toJson(rawPayload ?? {}), patterns);
       if (!checked.ok) {
-        this.host.auditor.record({ kind: 'operation', principal, data, error: { code: 'capability.failed', message: `the payload of ${alias}.${eventName} does not match the contract: ${checked.message}` } });
+        this.host.auditor.record({ kind: 'event', principal, data, error: { code: 'capability.failed', message: `the payload of ${alias}.${eventName} does not match the contract: ${checked.message}` } });
         return undefined;
       }
       payload = checked.value;
     } catch (e) {
-      this.host.auditor.record({ kind: 'operation', principal, data, error: { code: 'capability.failed', message: `the payload of ${alias}.${eventName} is not data: ${messageOf(e)}` } });
+      this.host.auditor.record({ kind: 'event', principal, data, error: { code: 'capability.failed', message: `the payload of ${alias}.${eventName} is not data: ${messageOf(e)}` } });
       return undefined;
     }
     const subscription = `${node.path.join('.')}|${alias}.${eventName}`;
@@ -394,21 +538,23 @@ export class Gate {
         .some((g) => g.contract === b.contractId && (g.scopes ?? []).includes(ev.scope));
       if (!covered && !this.uncoveredRecorded.has(subscription)) {
         this.uncoveredRecorded.add(subscription);
-        this.host.auditor.record({ kind: 'operation', principal, data, error: { code: auth.code, message: `${alias}.${eventName} events are not delivered: ${auth.reason}` } });
+        this.host.auditor.record({ kind: 'event', principal, data, error: { code: auth.code, message: `${alias}.${eventName} events are not delivered: ${auth.reason}` } });
       }
       return undefined;
     }
     this.uncoveredRecorded.delete(subscription);
     data['grant'] = auth.grant.id;
-    const record = this.host.auditor.record({ kind: 'operation', principal, data });
+    const record = this.host.auditor.record({ kind: 'event', principal, data });
     return { payload, record };
   }
 
   /** Runs a code module of a node. Resolves with the validated output. */
-  async runCode(node: AppNode, name: string, rawInput: unknown, opts: { principal: Principal; place: Place; origin: Origin | null; surface: Surface | null; cause: string; redact?: boolean; patterns?: PatternBudget }): Promise<unknown> {
+  async runCode(node: AppNode, name: string, rawInput: unknown, opts: { principal: Principal; place: Place; origin: Origin | null; surface: Surface | null; cause: string; inputLabels?: Fields; patterns?: PatternBudget }): Promise<unknown> {
     const data: Record<string, unknown> = { module: name, part: node.path };
+    const labels = opts.inputLabels ?? CLEAN_FIELDS;
+    const redact = !isClean(fieldLabel(labels, undefined));
     const fail = (code: string, message: string): never => {
-      this.host.auditor.record({ kind: 'code', principal: opts.principal, surface: opts.surface, cause: opts.cause, data, error: { code, message: opts.redact === true ? WITHHELD : message } });
+      this.host.auditor.record({ kind: 'code', principal: opts.principal, surface: opts.surface, cause: opts.cause, data, error: { code, message: redact ? WITHHELD : message } });
       throw new RuntimeError(code, message);
     };
     const mod = own(node.model.definition.code, name) as CodeModule | undefined;
@@ -435,7 +581,8 @@ export class Gate {
       if (e instanceof RuntimeError) throw e;
       return fail('code.failed', `the input of ${name} is not data: ${messageOf(e)}`);
     }
-    const limits = { timeMs: mod.limits?.timeMs ?? 100, memoryMb: mod.limits?.memoryMb ?? 32 };
+    // The module's limits (core section 11: 100 ms and 32 MB unless it asks otherwise), capped by the host.
+    const limits = { timeMs: Math.min(mod.limits?.timeMs ?? 100, this.host.timeoutMs), memoryMb: Math.min(mod.limits?.memoryMb ?? 32, MAX_CODE_MEMORY_MB) };
     let raw: unknown;
     try {
       const work = Promise.resolve().then(() => runner.run({ runtime: 'js', source }, input, limits));
@@ -449,7 +596,9 @@ export class Gate {
     if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED);
     let output: unknown;
     try {
-      output = raw === undefined ? null : toJson(raw);
+      // A result is plain JSON data: `undefined` is not, at the top as anywhere inside it.
+      if (raw === undefined) throw new Error('the value is undefined, which is not JSON data');
+      output = toJson(raw, DEFAULT_COPY_LIMITS, true);
     } catch (e) {
       return fail('code.failed', `${name} returned something that is not data: ${messageOf(e)}`);
     }

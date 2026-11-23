@@ -81,5 +81,7 @@ test('a part whose grant the parent declines with false loads without it', async
   const app = await loadOk(host, d);
   const r = await app.invoke('check', {}, ctx);
   assert.equal(r.ok ? null : r.error.code, 'grant.denied');
-  assert.ok(app.report.items.some((i) => i.name === 'budget.readSavings' && i.status === 'missing'));
+  // Listed as declined by the including definition, not as missing.
+  assert.ok(app.report.items.some((i) => i.name === 'budget.readSavings' && i.status === 'degraded' && i.note === 'declined by the including app'));
+  assert.ok(app.parts['budget']!.currentReport().items.some((i) => i.name === 'budget.readSavings' && i.status === 'degraded'), 'the part handle reports it as it stands now too');
 });

@@ -168,7 +168,16 @@ test('a required personal request a person declines fails the load for that pers
   for (const who of [alice, bob, carol]) {
     const r = await w.host.load(app(), { principal: who, instance: 'x' });
     assert.equal(r.ok, false, who.id);
-    assert.match(!r.ok ? r.error.message : '', /desk was declined/);
+    if (r.ok) continue;
+    // Only the owner, who answers for it, is told which request and how it was asked; the others only that something the app needs was declined.
+    if (who === alice) {
+      assert.match(r.error.message, /desk was declined/);
+      assert.deepEqual(r.declined?.requests.map((q) => q.key), ['desk']);
+      assert.equal(r.declined?.others, false);
+    } else {
+      assert.equal(r.error.message, 'something this app needs was declined by the person who answers for it');
+      assert.deepEqual(r.declined, { requests: [], others: true });
+    }
   }
 });
 

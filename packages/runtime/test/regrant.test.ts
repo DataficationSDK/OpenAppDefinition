@@ -92,7 +92,7 @@ async function errorOf(app: { invoke(a: string, i: unknown, c: typeof ctx): Prom
 }
 
 /** Loads `first`, then `second`, and checks the request was asked again and the earlier grant withdrawn. */
-async function askedAgain(first: unknown, second: unknown, opts: LoadOpts = {}, secondOpts: LoadOpts = opts) {
+async function askedAgain(first: unknown, second: unknown, opts: LoadOpts = {}, secondOpts: LoadOpts = opts, changes?: string[]) {
   const w = world();
   const one = await loaded(w, first, opts);
   assert.equal(one.asked.length, 1);
@@ -102,6 +102,7 @@ async function askedAgain(first: unknown, second: unknown, opts: LoadOpts = {}, 
   const two = await loaded(w, second, secondOpts);
   assert.equal(two.asked.length, 1, 'the changed request is asked again');
   assert.equal(two.asked[0]!.replaces, true);
+  if (changes !== undefined) assert.deepEqual(two.asked[0]!.changes, changes, 'the request says what changed since the answer it replaces');
   assert.equal(w.grants.validity(old.id).valid, false, 'the earlier grant is withdrawn');
   const item = grantItem(two.report, two.asked[0]!.name);
   assert.equal(item?.detail?.['replaced'], old.id);
@@ -130,7 +131,7 @@ test('an unchanged definition is not asked again and keeps its grant', async () 
 });
 
 test('a changed capability config is asked again and the earlier grant is withdrawn', async () => {
-  const { w, two } = await askedAgain(bankApp(), bankApp({ use: { config: { accountKind: 'savings' } } }));
+  const { w, two } = await askedAgain(bankApp(), bankApp({ use: { config: { accountKind: 'savings' } } }), {}, {}, ['config']);
   assert.equal(valid(w).length, 1);
   assert.equal(await errorOf(two.app, 'list'), null);
 });
@@ -147,7 +148,7 @@ test('an alias rebound to another contract with the same scope is asked again', 
     actions: { list: { description: 'L.', steps: [{ call: 'bank.listTransactions' }] } },
   });
   const providers = [bankProvider(), bankProvider('com.example.otherbank.provider', 'com.example.otherbank:bank')];
-  const { w, two } = await askedAgain(bankApp(), other, { providers });
+  const { w, two } = await askedAgain(bankApp(), other, { providers }, { providers }, ['contract', 'provider']);
   assert.equal(two.asked[0]!.target && 'contract' in two.asked[0]!.target ? two.asked[0]!.target.contract : null, 'com.example.otherbank:bank');
   assert.deepEqual(valid(w).map((g) => g.contract), ['com.example.otherbank:bank']);
 });
@@ -164,14 +165,15 @@ test('a grant for another contract under the same alias does not authorize an op
 });
 
 test('changed scopes, where, rate, duration, reason or required are asked again', async () => {
-  const variants: Record<string, unknown>[] = [
-    { scopes: ['transactions.read', 'transactions.write'] },
-    { where: "input.accountKind == 'savings'" },
-    { rate: { count: 5, per: 'P1D' } },
-    { duration: 'P30D' },
-    { reason: 'Read your transactions to chart your spending.' },
+  const variants: [Record<string, unknown>, string[]][] = [
+    [{ scopes: ['transactions.read', 'transactions.write'] }, ['scopes']],
+    [{ where: "input.accountKind == 'savings'" }, ['where']],
+    [{ rate: { count: 5, per: 'P1D' } }, ['rate']],
+    [{ duration: 'P30D' }, ['duration']],
+    [{ reason: 'Read your transactions to chart your spending.' }, ['reason']],
+    [{ scopes: ['transactions.read', 'transactions.write'], rate: { count: 5, per: 'P1D' } }, ['scopes', 'rate']],
   ];
-  for (const grant of variants) await askedAgain(bankApp(), bankApp({ grant }));
+  for (const [grant, changes] of variants) await askedAgain(bankApp(), bankApp({ grant }), {}, {}, changes);
   // A request that becomes optional is withdrawn too; it is asked again when the person's work needs it.
   const w = world();
   await loaded(w, bankApp());
@@ -185,8 +187,8 @@ test('changed scopes, where, rate, duration, reason or required are asked again'
 test('a different provider or pricing is asked again', async () => {
   const paid = bankProvider();
   paid.pricing = { model: 'paid', terms: 'Two a month.' };
-  await askedAgain(bankApp(), bankApp(), { providers: [bankProvider()] }, { providers: [paid] });
-  await askedAgain(bankApp(), bankApp(), { providers: [bankProvider()] }, { providers: [bankProvider('com.example.otherprovider')] });
+  await askedAgain(bankApp(), bankApp(), { providers: [bankProvider()] }, { providers: [paid] }, ['pricing']);
+  await askedAgain(bankApp(), bankApp(), { providers: [bankProvider()] }, { providers: [bankProvider('com.example.otherprovider')] }, ['provider']);
 });
 
 test('a changed code module or its limits are asked again', async () => {
@@ -200,9 +202,9 @@ test('a changed code module or its limits are asked again', async () => {
   await loaded(w, codeApp('export default () => 1'), { codeRunner: runner });
   const same = await loaded(w, codeApp('export default () => 1'), { codeRunner: runner });
   assert.equal(same.asked.length, 0, 'unchanged code is not asked again');
-  const { two } = await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 2'), { codeRunner: runner });
+  const { two } = await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 2'), { codeRunner: runner }, { codeRunner: runner }, ['module']);
   assert.deepEqual(two.asked[0]!.target, { code: 'f' });
-  await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 1', { timeMs: 50 }), { codeRunner: runner });
+  await askedAgain(codeApp('export default () => 1'), codeApp('export default () => 1', { timeMs: 50 }), { codeRunner: runner }, { codeRunner: runner }, ['module']);
 });
 
 test('a request removed from the definition has its grant withdrawn', async () => {

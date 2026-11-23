@@ -239,12 +239,17 @@ test('a call whose provider never answers releases its identity when its time li
 class FlakyStorage extends MemoryStorage {
   failLoad: RegExp | undefined;
   failSave: RegExp | undefined;
+  /** Fails only the saves that keep a record of a call made: the record itself, and its entry in the table. */
+  failRecords = false;
   override async load(key: Parameters<MemoryStorage['load']>[0]) {
     if (this.failLoad?.test(key.entry) === true) throw new Error('storage timeout');
     return super.load(key);
   }
   override async save(key: Parameters<MemoryStorage['save']>[0], value: unknown, expected: string | null) {
     if (this.failSave?.test(key.entry) === true) throw new Error('storage is full');
+    const v = value as { digest?: unknown; entries?: unknown } | null;
+    const keeps = v !== null && typeof v === 'object' && (v.digest !== undefined || (Array.isArray(v.entries) && v.entries.some((e) => Array.isArray(e) && Number(e[3]) > 0)));
+    if (this.failRecords && key.entry.startsWith('$once.') && keeps) throw new Error('storage is full');
     return super.save(key, value, expected);
   }
 }
@@ -284,13 +289,13 @@ test('a record whose save failed is honoured, saved again at a later save and wh
   const kv = store();
   const { host } = makeHost({ storage, providers: [kv, vault()] });
   let a = await loadOk(host, app({}, false), alice, 'save');
-  storage.failSave = /^\$once\./;
+  storage.failRecords = true;
   assert.ok((await a.invoke('file', { id: 's1' }, NONE)).ok);
   assert.ok((await a.invoke('file', { id: 's1' }, NONE)).ok);
   assert.equal(kv.count('put'), 1, 'this host honours the record it could not save');
   assert.ok((await a.invoke('file', { id: 's2' }, NONE)).ok);
   assert.ok(a.diagnostics().filter((d) => /could not be saved/.test(d.message)).length >= 2, 'each failed save is reported');
-  storage.failSave = undefined;
+  storage.failRecords = false;
   await a.dispose();
   await ticks();
   const saved = storage.dump().filter((d) => d.key.includes('"$once.') && !d.key.includes('$once.index'));

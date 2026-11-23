@@ -86,8 +86,10 @@ export const DEFAULT_COPY_LIMITS: CopyLimits = { depth: 256, nodes: 1_000_000 };
  * `undefined` are dropped, negative zero becomes zero, and anything outside
  * JSON (functions, symbols, non-finite numbers, class instances, accessors,
  * cycles, sparse arrays) throws a `DataError`, as does data beyond the limits.
+ * With `strict`, a member holding `undefined` throws too (the result of a
+ * code module, core section 11).
  */
-export function toJson(value: unknown, limits: CopyLimits = DEFAULT_COPY_LIMITS): unknown {
+export function toJson(value: unknown, limits: CopyLimits = DEFAULT_COPY_LIMITS, strict = false): unknown {
   let count = 0;
   const seen = new Set<object>();
   const copy = (v: unknown, depth: number): unknown => {
@@ -118,7 +120,10 @@ export function toJson(value: unknown, limits: CopyLimits = DEFAULT_COPY_LIMITS)
         const desc = Object.getOwnPropertyDescriptor(v, key);
         if (desc === undefined || !desc.enumerable) continue;
         if (!('value' in desc)) throw new DataError('the value holds an accessor property');
-        if (desc.value === undefined) continue;
+        if (desc.value === undefined) {
+          if (strict) throw new DataError('the value holds undefined, which is not JSON data');
+          continue;
+        }
         define(out, key, copy(desc.value, depth + 1));
       }
       return out;

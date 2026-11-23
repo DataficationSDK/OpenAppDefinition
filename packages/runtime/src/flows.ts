@@ -10,9 +10,11 @@ import type { Transition } from '@openappdefinition/core';
 import { transitionsOf } from './compile.ts';
 import type { FlowModel } from './compile.ts';
 import { REDACTED } from './audit.ts';
-import { RuntimeError, toAppError } from './errors.ts';
+import { RuntimeError, labelError, toAppError } from './errors.ts';
 import { evalGuard } from './scope.ts';
 import { execSteps, flowElement, recordable, scopeOf, writePath } from './steps.ts';
+import { CLEAN, CLEAN_ENV, CLEAN_FIELDS, entryLabel, fieldsFrom, isClean, join } from './labels.ts';
+import type { Fields, Label } from './labels.ts';
 import type { Frame, FlowItem } from './steps.ts';
 import { isObject, own } from './util.ts';
 
@@ -30,8 +32,18 @@ export function currentState(frame: Frame, flow: FlowModel, key: unknown): strin
   return typeof s === 'string' ? s : flow.initial;
 }
 
-function flowFrame(frame: Frame, flow: FlowModel, key: unknown, payload: unknown, cause: string): Frame {
-  const f: Frame = { ...frame, roots: { event: payload }, locals: {}, cause };
+/** What a flow event carries: the labels of its payload and of its key (see `labels.ts`). */
+export interface FlowLabels {
+  payload: Fields;
+  key: Label;
+}
+
+const NO_LABELS: FlowLabels = { payload: CLEAN_FIELDS, key: CLEAN };
+
+function flowFrame(frame: Frame, flow: FlowModel, key: unknown, payload: unknown, cause: string, labels: FlowLabels): Frame {
+  // The element of a collection flow is computed from its collection, which may be sensitive.
+  const item = flow.collection === undefined ? CLEAN : entryLabel(frame.node, flow.collection.entry);
+  const f: Frame = { ...frame, roots: { event: payload }, locals: {}, cause, labels: { ...CLEAN_ENV, event: labels.payload, item } };
   delete f.item;
   delete f.index;
   // A flow's steps are not a visual handler's, and never see `view`.
@@ -42,19 +54,18 @@ function flowFrame(frame: Frame, flow: FlowModel, key: unknown, payload: unknown
 }
 
 /** A `send` step: picks the transition for `event` and takes it, or fails. */
-export async function sendEvent(frame: Frame, flowName: string, event: string, key: unknown, payload: unknown): Promise<void> {
+export async function sendEvent(frame: Frame, flowName: string, event: string, key: unknown, payload: unknown, labels: FlowLabels = NO_LABELS): Promise<void> {
   const flow = frame.node.model.flows.get(flowName);
   if (flow === undefined) throw new RuntimeError('flow.noTransition', `no flow ${flowName}`);
   if (flow.collection === undefined) key = undefined;
   const from = currentState(frame, flow, key);
-  if (from === undefined) throw new RuntimeError('flow.noTransition', `${flowName} has no instance with key ${JSON.stringify(key)}`);
+  if (from === undefined) throw labelError(new RuntimeError('flow.noTransition', `${flowName} has no instance with key ${JSON.stringify(key)}`), labels.key);
   const state = own(flow.states, from);
   if (!isObject(state) || state['final'] === true) throw new RuntimeError('flow.noTransition', `${flowName} is in ${from}, which takes no events`);
-  const f = flowFrame(frame, flow, key, payload, frame.cause);
+  const f = flowFrame(frame, flow, key, payload, frame.cause, labels);
   const problem = (m: string): void => frame.rt.diag(frame.node, m, 'expression.error');
   let chosen: Transition | undefined;
   for (const t of transitionsOf(state, event)) {
-    for (const g of [t.if, t.allow]) if (typeof g === 'string' && frame.rt.taints(frame.node, g, true)) frame.taint.on = true;
     if (typeof t.if !== 'string' || evalGuard(frame.node, t.if, scopeOf(f), problem)) {
       chosen = t;
       break;
@@ -64,7 +75,7 @@ export async function sendEvent(frame: Frame, flowName: string, event: string, k
   if (typeof chosen.allow === 'string' && !evalGuard(frame.node, chosen.allow, scopeOf(f), problem)) {
     throw new RuntimeError('flow.forbidden', `${flowName}: ${event} is not allowed in ${from}`);
   }
-  await takeTransition(frame, flow, key, from, chosen, event, payload);
+  await takeTransition(frame, flow, key, from, chosen, event, payload, labels);
 }
 
 /** Failures already recorded as a failed transition, so the timer that took it does not record them again. */
@@ -81,12 +92,12 @@ export function transitionFailed(e: unknown): boolean {
  * `enter` included, name the work that caused it); a failed one is recorded
  * with its error.
  */
-export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown, from: string, t: Transition, event: string | null, payload: unknown): Promise<void> {
+export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown, from: string, t: Transition, event: string | null, payload: unknown, labels: FlowLabels = NO_LABELS): Promise<void> {
   const to = String(t.to);
-  const collection = flow.collection?.entry;
-  if (collection !== undefined && frame.node.model.sensitiveClosure.has(collection)) frame.taint.on = true;
-  const data = (): Record<string, unknown> => ({ flow: flow.name, part: frame.node.path, from, to, event, key: frame.taint.on ? REDACTED : (key ?? null) });
-  const f = flowFrame(frame, flow, key, payload, frame.cause);
+  // The key is recorded in full unless it was computed from a sensitive value: the send's key, or the key of an element of a sensitive collection.
+  const keyLabel = join(labels.key, event === null && flow.collection !== undefined ? entryLabel(frame.node, flow.collection.entry) : CLEAN);
+  const data = (): Record<string, unknown> => ({ flow: flow.name, part: frame.node.path, from, to, event, key: isClean(keyLabel) ? (key ?? null) : REDACTED });
+  const f = flowFrame(frame, flow, key, payload, frame.cause, labels);
   const ik = instanceKey(key);
   const enteredAt = String(frame.env['now']);
   try {
@@ -102,7 +113,7 @@ export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown
     await execSteps(f, own(own(flow.states, to), 'enter'));
   } catch (e) {
     if (!transitionFailed(e)) {
-      frame.rt.auditor.record({ kind: 'flow', principal: frame.principal, surface: frame.surface, cause: frame.cause, data: data(), error: recordable(toAppError(e), frame.taint) });
+      frame.rt.auditor.record({ kind: 'flow', principal: frame.principal, surface: frame.surface, cause: frame.cause, data: data(), error: recordable(toAppError(e)) });
       if (typeof e === 'object' && e !== null) recordedFailures.add(e);
     }
     throw e;
@@ -114,7 +125,7 @@ export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown
   if (record !== '' && meta !== undefined && meta.state === to && meta.enteredAt === enteredAt && meta.cause === undefined) {
     frame.view.setFlowMeta(frame.node, flow.name, ik, { state: to, enteredAt, cause: record });
   }
-  frame.view.raise({ node: frame.node, name: `flow:${flow.name}`, payload: { from, to, event, key: key ?? null }, cause: record === '' ? frame.cause : record, tainted: frame.taint.on });
+  frame.view.raise({ node: frame.node, name: `flow:${flow.name}`, payload: { from, to, event, key: key ?? null }, cause: record === '' ? frame.cause : record, labels: fieldsFrom({ key: keyLabel }) });
 }
 
 /**
@@ -129,9 +140,8 @@ export async function afterElapsed(frame: Frame, flow: FlowModel, key: unknown, 
   if (meta !== undefined && meta.enteredAt !== enteredAt) return false;
   const t = own(own(own(flow.states, stateName), 'after'), duration) as Transition | undefined;
   if (!isObject(t)) return false;
-  const f = flowFrame(frame, flow, key, null, frame.cause);
+  const f = flowFrame(frame, flow, key, null, frame.cause, NO_LABELS);
   const problem = (m: string): void => frame.rt.diag(frame.node, m, 'expression.error');
-  for (const g of [t.if, t.allow]) if (typeof g === 'string' && frame.rt.taints(frame.node, g, true)) frame.taint.on = true;
   if (typeof t.if === 'string' && !evalGuard(frame.node, t.if, scopeOf(f), problem)) return false;
   if (typeof t.allow === 'string' && !evalGuard(frame.node, t.allow, scopeOf(f), problem)) {
     throw new RuntimeError('flow.forbidden', `${flow.name}: the ${duration} timer is not allowed to leave ${stateName}`);

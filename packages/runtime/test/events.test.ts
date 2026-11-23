@@ -40,7 +40,7 @@ const eventsDef = def({
     onBumped: { description: 'R.', when: { event: 'bumped' }, do: [{ append: 'state.seen', value: 'bumped' }] },
     onAction: { description: 'R.', when: { event: 'action:bump' }, do: [{ append: 'state.seen', value: '=`action:bump ${event.output}`' }] },
     onFlow: { description: 'R.', when: { event: 'flow:door' }, do: [{ append: 'state.seen', value: '=`flow:door ${event.to}`' }] },
-    // Each change re-triggers itself, so a cascade started by `loop` never ends and is discarded.
+    // Each change re-triggers itself, so a cascade started by `loop` stops at the limit, keeping what it wrote.
     again: { description: 'R.', when: { changes: 'state.ping' }, do: [{ set: 'state.ping', to: '=state.ping + 1' }] },
   },
 });
@@ -90,11 +90,11 @@ test('events of discarded work are not delivered', async () => {
   assert.equal((await app.invoke('emitThenFail', {}, ctx)).ok, false);
   assert.equal(got.length, 0, 'a failed action raises nothing');
   const loop = await app.invoke('loop', {}, ctx);
-  assert.equal(!loop.ok && loop.error.code, 'rule.cascade');
-  assert.equal(got.length, 0, 'a cascade that is discarded delivers neither action:loop nor anything else');
-  assert.equal(state(app)['ping'], 0);
+  assert.ok(loop.ok, 'a cascade that reaches the limit does not fail the action that started it');
+  assert.deepEqual(got.map((e) => e.name), ['action:loop'], 'what the action committed is delivered');
+  assert.equal(state(app)['ping'], 17, 'the action and sixteen levels of rules wrote, and the rule past the limit did not run');
   assert.ok((await app.invoke('outer', {}, ctx)).ok);
-  assert.deepEqual(got.map((e) => e.name), ['action:outer'], 'a nested run that failed raised nothing');
+  assert.deepEqual(got.map((e) => e.name), ['action:loop', 'action:outer'], 'a nested run that failed raised nothing');
 });
 
 test('a part\'s events reach the part\'s listeners, and its exported events the parent\'s', async () => {

@@ -174,8 +174,12 @@ export interface SourceModel {
   events: string[];
   /** `source.when`, when given. */
   when?: string;
-  /** `source.pages`, when given. */
-  pages?: number;
+  /** What `when` reads (also in `deps`). */
+  whenDeps: Set<Dep>;
+  /** `source.pages`, 1 when not given. */
+  pages: number;
+  /** The operation's `paging`, when it declares one. */
+  paging?: { cursor: string; next: string; items: string };
 }
 
 export interface RuleModel {
@@ -346,22 +350,32 @@ function stateEntry(name: string, raw: StateEntry, linked: Linked, compiler: Com
     const refresh = own(src, 'refresh');
     const on = Array.isArray(own(refresh, 'on')) ? (own(refresh, 'on') as unknown[]).filter((x): x is string => typeof x === 'string') : undefined;
     const every = own(refresh, 'every');
+    const when = own(src, 'when');
+    const whenDeps = typeof when === 'string' ? exprDeps(when, compiler) : new Set<Dep>();
+    const deps = valueDeps(own(src, 'with'), compiler);
+    for (const d of whenDeps) deps.add(d);
+    const pages = own(src, 'pages');
     const s: SourceModel = {
       call,
       alias: call.split('.')[0] ?? '',
-      deps: valueDeps(own(src, 'with'), compiler),
+      deps,
+      whenDeps,
+      pages: typeof pages === 'number' && Number.isInteger(pages) && pages >= 1 ? Math.min(pages, 50) : 1,
       onOpen: on === undefined ? true : on.includes('open'),
       onChange: on === undefined ? true : on.includes('change'),
       events: (on ?? []).filter((x) => x.includes('.')),
     };
     const op = operation(linked, call);
-    if (op !== undefined) s.operation = op;
+    if (op !== undefined) {
+      s.operation = op;
+      const paging = op.operation.paging as { cursor?: unknown; next?: unknown; items?: unknown } | undefined;
+      if (isObject(paging) && typeof paging.cursor === 'string' && typeof paging.next === 'string' && typeof paging.items === 'string') {
+        s.paging = { cursor: paging.cursor, next: paging.next, items: paging.items };
+      }
+    }
     if (hasOwn(src, 'with')) s.with = own(src, 'with');
     if (typeof every === 'string') s.every = every;
-    const when = own(src, 'when');
     if (typeof when === 'string') s.when = when;
-    const pages = own(src, 'pages');
-    if (typeof pages === 'number') s.pages = pages;
     e.source = s;
   }
   return e;

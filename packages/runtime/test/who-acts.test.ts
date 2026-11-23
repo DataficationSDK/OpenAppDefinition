@@ -77,7 +77,8 @@ function world(config: Partial<HostConfig> = {}): World {
   });
   const desk = new FakeProvider('test.desk', 'org.openappdefinition.test:desk', { status: () => 'open' });
   const ticker = new FakeProvider('test.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
-  const { host, clock } = makeHost({ providers: [vault, desk, ticker], ...config });
+  const { providers: more, ...rest } = config;
+  const { host, clock } = makeHost({ providers: [vault, desk, ticker, ...(more ?? [])], ...rest });
   return { host, clock, vault, desk, ticker };
 }
 
@@ -392,9 +393,14 @@ test('an event of a personal capability runs once, for the person it concerns, a
   assert.equal(seen(a).length + seen(b).length + seen(c).length, 1);
 });
 
-test('an event that belongs to a person runs once for them; any other runs once in each active session', async () => {
-  const w = world();
-  const d = whoActs({ rules: { rang: { description: 'R.', when: { event: 'desk.rang' }, do: [saw('rang')] } } });
+test('an event its contract says belongs to a person runs once for them; any other runs once in each active session, whomever about names', async () => {
+  const sched = new FakeProvider('test.scheduler', 'org.openappdefinition.core:scheduler', { wakeAt: (input) => String(input['at']), cancel: () => true }, '0.2.0');
+  const w = world({ providers: [sched] });
+  const d = whoActs({
+    capabilities: { sched: { contract: 'core:scheduler', description: 'Wakes the app.' } },
+    grants: { wake: { capability: 'sched', scopes: ['scheduler.background'], reason: 'Wake later.' } },
+    rules: { rang: { description: 'R.', when: { event: 'desk.rang' }, do: [saw('rang')] }, woke: { description: 'W.', when: { event: 'sched.wake' }, do: [saw('woke')] } },
+  });
   const phone = await loadOk(w.host, d, alice, 'w', { device: 'phone' });
   const laptop = await loadOk(w.host, d, alice, 'w', { device: 'laptop' });
   const b = await openSession(w.host, phone, bob);
@@ -402,16 +408,22 @@ test('an event that belongs to a person runs once for them; any other runs once 
   await phone.open('visual');
   await laptop.open('visual');
   await b.open('visual');
-  w.desk.emit('rang', {}, { person: { id: 'bob' } });
+  // A scheduler wake belongs to the person it was scheduled for (contracts.md section 9): Bob's, once.
+  sched.emit('wake', { key: 'k', at: '2026-03-02T10:00:00Z' }, { person: { id: 'bob' }, from: [] });
   await phone.settled();
-  assert.deepEqual(seen(b), ['rang:app:com.example.test:bob']);
+  assert.deepEqual(seen(b), ['woke:app:com.example.test:bob']);
   assert.deepEqual(seen(phone), []);
+  // The desk's contract does not say its event belongs to a person: an about that names Bob says where a call came
+  // from, so the event runs in each active session all the same.
+  w.desk.emit('rang', {}, { person: { id: 'bob' }, from: [] });
+  await phone.settled();
+  assert.equal(seen(phone).length, 2, 'Alice\'s two active sessions each');
+  assert.equal(seen(b).length, 2, 'Bob\'s once');
   w.desk.emit('rang', {});
   await phone.settled();
-  // Alice's two active sessions each, Bob's once; Carol has no active session.
-  assert.equal(seen(phone).length, 2);
-  assert.equal(seen(b).length, 2);
-  assert.deepEqual(seen(c), []);
+  assert.equal(seen(phone).length, 4);
+  assert.equal(seen(b).length, 3);
+  assert.deepEqual(seen(c), [], 'Carol has no active session');
 });
 
 test('becomes, source.with and a part\'s with are evaluated as the app on behalf of the person of the place', async () => {

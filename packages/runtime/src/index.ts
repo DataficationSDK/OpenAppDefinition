@@ -13,10 +13,12 @@ export { MemoryStorage, storageKeyString } from './storage.ts';
 export type { MemoryStorageOptions, SaveResult, StateStorage, StorageKey, StorageScope, StoredRecord } from './storage.ts';
 export { resolveConflict } from './conflict.ts';
 export type { ConflictInput, ConflictOutcome, ConflictPolicy } from './conflict.ts';
-export { ACTION_REFUSAL, ERROR_CODES, NotImplementedError, RuntimeError } from './errors.ts';
+export { ACTION_REFUSAL, ERROR_CODES, RatePutOff, RuntimeError } from './errors.ts';
 export { ONCE_KEPT_MS } from './once.ts';
 export type { AppError, ErrorCode, RuntimeDiagnostic } from './errors.ts';
 export { MAX_CASCADE } from './instance.ts';
+export { MAX_ABOUT_BYTES } from './types.ts';
+export { MAX_CODE_MEMORY_MB } from './gate.ts';
 export type {
   ActionResult,
   AdmitSpec,
@@ -51,6 +53,19 @@ export type {
   InvokeContext,
   LoadOptions,
   LoadResult,
+  DeclinedAtLoad,
+  PeopleQuery,
+  PeoplePage,
+  PersonEntry,
+  RequestChange,
+  ResumeResult,
+  AuditQuery,
+  AuditPage,
+  AuditKind,
+  AuditOutline,
+  AuditRecord,
+  AuditTombstone,
+  AuditView,
   Navigation,
   PersonRef,
   Principal,

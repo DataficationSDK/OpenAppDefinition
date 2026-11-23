@@ -5,8 +5,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeProvider, advance, agentFor, alice, def, loadOk, makeHost, state } from './helpers.ts';
-import { Host, MemoryStorage, SeededRandom } from '../src/index.ts';
+import { FakeProvider, advance, agentFor, alice, bob, def, loadOk, makeHost, state } from './helpers.ts';
+import { Host, ManualClock, MemoryStorage, SeededRandom } from '../src/index.ts';
 import type { App, Clock } from '../src/index.ts';
 import { testRegistry, approveAll } from './helpers.ts';
 
@@ -296,4 +296,237 @@ test('with no surface but a background grant, a change of env fires its rules', 
   host.setEnvironment({ online: true });
   await app.settled();
   assert.equal(state(app)['back'], 1);
+});
+
+test('an every rule that fell due while its session was not active fires once when it is active again, then on schedule', async () => {
+  const { host, clock } = makeHost();
+  const app = await loadOk(host, def({ state: { n: { type: 'integer', initial: 0 } }, rules: { tick: { description: 'T.', when: { every: 'PT1M' }, do: [{ set: 'state.n', to: '=state.n + 1' }] } } }));
+  await app.open('visual');
+  await advance(clock, app, MINUTE);
+  assert.equal(state(app)['n'], 1);
+  await app.close('visual');
+  await advance(clock, app, 5 * MINUTE + 30_000);
+  assert.equal(state(app)['n'], 1, 'nothing while no surface is open');
+  await app.open('visual');
+  await advance(clock, app, 0);
+  assert.equal(state(app)['n'], 2, 'once on resuming, not once per missed minute');
+  await advance(clock, app, 59_000);
+  assert.equal(state(app)['n'], 2);
+  await advance(clock, app, 1_000);
+  assert.equal(state(app)['n'], 3, 'then a minute later');
+  // Resumed before it fell due: it keeps its time.
+  await app.close('visual');
+  await advance(clock, app, 20_000);
+  await app.open('visual');
+  await advance(clock, app, 40_000);
+  assert.equal(state(app)['n'], 4);
+  assert.equal(fires(host, app, 'tick'), 4);
+});
+
+test('refresh.every with no active session reads the owner\'s value, with no session, only while a background grant is held', async () => {
+  const kv = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { count: (_i, ctx) => (ctx.person?.id === 'alice' ? 1 : 2) });
+  const ticker = new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => true });
+  for (const background of [false, true]) {
+    kv.calls.length = 0;
+    const { host, clock } = makeHost({ providers: [kv, ticker] });
+    const app = await loadOk(
+      host,
+      def({
+        capabilities: { kv: { contract: 't:lookup', description: 'Store.' }, ticker: { contract: 't:ticker', description: 'Runs.' } },
+        grants: {
+          kv: { capability: 'kv', scopes: ['lookup.read'], reason: 'Read.' },
+          ...(background ? { bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' } } : {}),
+        },
+        state: { n: { type: 'integer', source: { call: 'kv.count', refresh: { every: 'PT10M' } } } },
+      }),
+      alice,
+    );
+    const bob = { id: 'bob', kind: 'person' as const, name: 'Bob', roles: [], onBehalfOf: null };
+    host.admit(app.ref, bob);
+    const b = await loadOk(host, app.definition, bob, app.ref.instance);
+    for (let i = 0; i < 5; i++) await advance(clock, app, 5 * 60_000);
+    if (!background) assert.equal(kv.count('count'), 0, 'without a background grant nothing is read');
+    else {
+      assert.equal(kv.count('count'), 2, 'once per interval');
+      assert.ok(kv.calls.every((c) => c.person?.id === 'alice'), 'the owner\'s value, nobody else\'s');
+      assert.equal(state(app)['n'], 1);
+      assert.equal(state(b)['n'], null);
+    }
+  }
+});
+
+test('HostConfig.minIntervalMs bounds how often an every rule fires', async () => {
+  const { host, clock } = makeHost({ minIntervalMs: 10_000 });
+  const app = await loadOk(host, def({ state: { n: { type: 'integer', initial: 0 } }, rules: { tick: { description: 'T.', when: { every: 'PT1S' }, do: [{ set: 'state.n', to: '=state.n + 1' }] } } }));
+  await app.open('visual');
+  await advance(clock, app, 60_000);
+  assert.equal(state(app)['n'], 6);
+});
+
+/** The moments kept for a person's schedules, or the instance's (`person` empty). */
+async function kept(storage: MemoryStorage, app: App, person: string): Promise<Record<string, string> | undefined> {
+  const rec = await storage.load({ app: app.ref.id, instance: app.ref.instance, scope: person === '' ? 'shared' : 'user', person, device: '', entry: '$schedules' });
+  return rec?.value as Record<string, string> | undefined;
+}
+
+const DIGEST = JSON.stringify(['rule', [], 'digest']);
+
+function digestDef(rules: Record<string, unknown> = { digest: { description: 'Digest.', when: { every: 'PT1H', foreground: true }, do: [{ set: 'state.digests', to: '=state.digests + 1' }] } }) {
+  return def({ state: { digests: { type: 'integer', scope: 'shared', initial: 0 } }, rules });
+}
+
+test('a session schedule that fell due while the app was not running fires once when the person comes back', async () => {
+  const { host, clock, storage } = makeHost();
+  for (let use = 0; use < 4; use++) {
+    const app = await loadOk(host, digestDef(), alice, 'mine');
+    await app.open('visual');
+    await advance(clock, app, HOUR / 2);
+    // The first use is shorter than the interval; every later one starts with the digest that fell due meanwhile.
+    assert.equal(state(app)['digests'], use, `use ${use}`);
+    await app.dispose();
+    clock.advance(3 * HOUR);
+  }
+  const app = await loadOk(host, digestDef(), alice, 'mine');
+  assert.ok((await kept(storage, app, 'person:alice'))?.[DIGEST] !== undefined, 'the moment is kept in the person\'s values');
+});
+
+test('each person\'s schedules start from their own last visit', async () => {
+  const { host, clock, storage } = makeHost();
+  const t0 = clock.time;
+  // Alice visits at the start, Bob two hours later; each for half an hour, and the instance stops in between.
+  const a = await loadOk(host, digestDef(), alice, 'w');
+  host.admit(a.ref, bob);
+  await a.open('visual');
+  await advance(clock, a, HOUR / 2);
+  await a.dispose();
+  clock.advance(90 * MINUTE);
+  const b = await loadOk(host, digestDef(), bob, 'w');
+  await b.open('visual');
+  await advance(clock, b, HOUR / 2);
+  await b.dispose();
+  assert.equal(new Date((await kept(storage, b, 'person:alice'))![DIGEST]!).getTime(), t0 + HOUR);
+  assert.equal(new Date((await kept(storage, b, 'person:bob'))![DIGEST]!).getTime(), t0 + 3 * HOUR);
+  clock.advance(15 * MINUTE);
+  // At 2h45: Alice's digest fell due at 1h and fires at once; Bob's falls due at 3h, not a whole interval after he opens.
+  const a2 = await loadOk(host, digestDef(), alice, 'w');
+  await a2.open('visual');
+  await advance(clock, a2, 0);
+  assert.equal(state(a2)['digests'], 1, 'Alice\'s fires at once');
+  await a2.dispose();
+  const b2 = await loadOk(host, digestDef(), bob, 'w');
+  await b2.open('visual');
+  await advance(clock, b2, 0);
+  assert.equal(state(b2)['digests'], 1, 'Bob\'s is not due yet');
+  await advance(clock, b2, 15 * MINUTE);
+  assert.equal(state(b2)['digests'], 2, 'Bob\'s fires at its kept moment');
+});
+
+test('a kept moment further ahead than one interval, after the clock went back, is brought back to one interval from now', async () => {
+  const first = makeHost();
+  const a = await loadOk(first.host, digestDef(), alice, 'w');
+  await a.open('visual');
+  await advance(first.clock, a, HOUR / 2);
+  await a.dispose();
+  // The host comes back with its clock five hours behind the moment kept.
+  const clock = new ManualClock(first.clock.time - 5 * HOUR);
+  const host = new Host({ registry: testRegistry(), approver: approveAll, random: new SeededRandom(4), clock, storage: first.storage, grants: first.host.grants, audit: first.host.audit });
+  const b = await loadOk(host, digestDef(), alice, 'w');
+  await b.open('visual');
+  await advance(clock, b, HOUR - MINUTE);
+  assert.equal(state(b)['digests'], 0);
+  await advance(clock, b, MINUTE);
+  assert.equal(state(b)['digests'], 1, 'one interval after it was set, not at the moment kept');
+  assert.equal(new Date((await kept(first.storage, b, 'person:alice'))![DIGEST]!).getTime(), clock.time + HOUR);
+});
+
+test('an update that removes a schedule removes its kept moment, for the instance and for each person', async () => {
+  const ticker = new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
+  const { host, clock, storage } = makeHost({ providers: [ticker] });
+  const withRules = (rules: Record<string, unknown>, version: string) => {
+    const d = def({
+      capabilities: { ticker: { contract: 't:ticker', description: 'Runs.' } },
+      grants: { bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' } },
+      state: { digests: { type: 'integer', scope: 'shared', initial: 0 }, other: { type: 'integer', scope: 'shared', initial: 0 } },
+      rules,
+    });
+    (d as { version: string }).version = version;
+    return d;
+  };
+  const digest = { description: 'Digest.', when: { every: 'PT1H' }, do: [{ set: 'state.digests', to: '=state.digests + 1' }] };
+  const other = { description: 'Other.', when: { every: 'PT2H' }, do: [{ set: 'state.other', to: '=state.other + 1' }] };
+  const a = await loadOk(host, withRules({ digest, other }, '1.0.0'), alice, 'w');
+  host.admit(a.ref, bob);
+  await a.open('visual');
+  const m = await loadOk(host, withRules({ digest, other }, '1.0.0'), bob, 'w');
+  await m.open('visual');
+  await advance(clock, a, MINUTE);
+  await m.dispose();
+  const OTHER = JSON.stringify(['rule', [], 'other']);
+  assert.deepEqual(Object.keys((await kept(storage, a, ''))!).sort(), [DIGEST, OTHER].sort());
+  assert.deepEqual(Object.keys((await kept(storage, a, 'person:bob'))!).sort(), [DIGEST, OTHER].sort());
+  const b = await loadOk(host, withRules({ other }, '1.1.0'), alice, 'w');
+  await b.settled();
+  assert.deepEqual(Object.keys((await kept(storage, b, ''))!), [OTHER]);
+  assert.deepEqual(Object.keys((await kept(storage, b, 'person:alice'))!), [OTHER]);
+  assert.deepEqual(Object.keys((await kept(storage, b, 'person:bob'))!), [OTHER], 'also for a person who has not come back');
+  // A person who leaves takes their kept moments with them.
+  host.dismiss(b.ref, bob);
+  await b.settled();
+  assert.equal(await kept(storage, b, 'person:bob'), undefined);
+});
+
+test('an unattended schedule longer than the host stays up fires when it fell due, across restarts', async () => {
+  const d = def({
+    capabilities: { ticker: { contract: 't:ticker', description: 'Runs.' } },
+    grants: { bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' } },
+    state: { runs: { type: 'integer', scope: 'shared', initial: 0 } },
+    rules: { nightly: { description: 'Nightly.', when: { every: 'P1D' }, do: [{ set: 'state.runs', to: '=state.runs + 1' }] } },
+  });
+  const ticker = () => new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
+  const first = makeHost({ providers: [ticker()], maxUnattended: 0 });
+  const app = await loadOk(first.host, d, alice, 'w');
+  await app.dispose();
+  let at = first.clock.time;
+  let host: Host | undefined;
+  // Up ten hours, down two, so the host never runs for a whole day.
+  for (let k = 0; k < 6; k++) {
+    const clock = new ManualClock(at);
+    host = new Host({ registry: testRegistry(), providers: [ticker()], approver: approveAll, random: new SeededRandom(10 + k), clock, storage: first.storage, grants: first.host.grants, audit: first.host.audit });
+    assert.deepEqual(await host.resume(d, 'w'), { ok: true });
+    for (let i = 0; i < 10; i++) clock.advance(HOUR);
+    await new Promise((r) => setImmediate(r));
+    at += 12 * HOUR;
+  }
+  // Resumed at 0h, 12h, 24h, 36h, 48h and 60h: it fell due at 24h and at 48h.
+  const look = await loadOk(host!, d, alice, 'w');
+  assert.equal(state(look)['runs'], 2);
+});
+
+test('two hosts on one storage that resume an instance fire a schedule that fell due once, not once each', async () => {
+  const d = def({
+    capabilities: { ticker: { contract: 't:ticker', description: 'Runs.' } },
+    grants: { bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' } },
+    state: { runs: { type: 'integer', scope: 'shared', initial: 0 } },
+    rules: { hourly: { description: 'Hourly.', when: { every: 'PT1H' }, do: [{ call: 'ticker.ping', as: 'p' }] } },
+  });
+  const ticker = () => new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
+  const first = makeHost({ providers: [ticker()] });
+  const app = await loadOk(first.host, d, alice, 'w');
+  await app.dispose();
+  await advance(first.clock, app, 30 * MINUTE);
+  // Both hosts come up three hours later, long after the schedule fell due.
+  const at = first.clock.time + 3 * HOUR;
+  const made = [0, 1].map((k) => {
+    const clock = new ManualClock(at);
+    const p = ticker();
+    return { clock, p, host: new Host({ registry: testRegistry(), providers: [p], approver: approveAll, random: new SeededRandom(20 + k), clock, storage: first.storage, grants: first.host.grants, audit: first.host.audit }) };
+  });
+  for (const m of made) assert.deepEqual(await m.host.resume(d, 'w'), { ok: true });
+  for (const m of made) m.clock.advance(0);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(made[0]!.p.count('ping') + made[1]!.p.count('ping'), 1, 'one of them fired');
+  // Then once an hour between them.
+  for (const m of made) m.clock.advance(HOUR);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(made[0]!.p.count('ping') + made[1]!.p.count('ping'), 2);
 });

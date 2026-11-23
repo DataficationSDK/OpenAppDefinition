@@ -12,11 +12,11 @@ import type { Instance } from './instance.ts';
 import { normalizePrincipal } from './principal.ts';
 import { SystemRandom } from './random.ts';
 import type { RandomSource } from './random.ts';
-import { loadApp, markDefault, memberActions, replaceAccess } from './resolution.ts';
+import { loadApp, markDefault, memberActions, replaceAccess, resumeApp, wholeMarks } from './resolution.ts';
 import type { HostServices } from './resolution.ts';
 import { MemoryStorage } from './storage.ts';
 import type { StateStorage } from './storage.ts';
-import type { AdmitSpec, EnvConfig, EnvironmentPatch, HostConfig, LoadOptions, LoadResult } from './types.ts';
+import type { AdmitSpec, EnvConfig, EnvironmentPatch, HostConfig, LoadOptions, LoadResult, ResumeResult } from './types.ts';
 import { messageOf } from './util.ts';
 import type { EffectRecords } from './once.ts';
 
@@ -31,8 +31,10 @@ export class Host {
   private readonly env: EnvConfig;
   private readonly instances = new Map<string, Instance>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly resuming = new Set<string>();
   private readonly defaults = new Map<string, Set<string>>();
   private readonly effects = new Map<string, EffectRecords>();
+  private readonly grantChanges = new Map<string, Map<string, number[]>>();
 
   constructor(config: HostConfig) {
     if (config === null || typeof config !== 'object' || config.registry === undefined) throw new TypeError('Host needs a registry');
@@ -46,7 +48,7 @@ export class Host {
   }
 
   private services(): HostServices {
-    return { config: this.config, clock: this.clock, random: this.random, grants: this.grants, audit: this.audit, storage: this.storage, env: this.env, instances: this.instances, locks: this.locks, defaults: this.defaults, effects: this.effects };
+    return { config: this.config, clock: this.clock, random: this.random, grants: this.grants, audit: this.audit, storage: this.storage, env: this.env, instances: this.instances, locks: this.locks, resuming: this.resuming, defaults: this.defaults, effects: this.effects, grantChanges: this.grantChanges };
   }
 
   /**
@@ -77,6 +79,25 @@ export class Host {
       return await loadApp(this.services(), definition, options);
     } catch (e) {
       return { ok: false, report: { ok: false, items: [] }, diagnostics: [], error: { code: 'resolution.failed', message: `the app could not be loaded: ${messageOf(e)}` } };
+    }
+  }
+
+  /**
+   * Starts an installed instance with no session, as a host does when it
+   * starts for each instance that holds a grant on a capability with the
+   * `background` trait: built from storage, its providers bound and its
+   * timers running, with nobody asked anything. It runs until a session
+   * opens and ends, or its `background` grant is revoked or runs out with
+   * no session open. Refused for an instance not installed here, one that
+   * runs a definition of another digest (only its owner's load updates it),
+   * one that holds no such grant, and beyond `HostConfig.maxUnattended`.
+   * Returns nothing that can act on the instance. Never throws.
+   */
+  async resume(definition: unknown, instance: string): Promise<ResumeResult> {
+    try {
+      return await resumeApp(this.services(), definition, instance);
+    } catch (e) {
+      return { ok: false, error: { code: 'resolution.failed', message: `the app instance could not be started: ${messageOf(e)}`, by: 'host' } };
     }
   }
 
@@ -114,7 +135,7 @@ export class Host {
     if (actions === undefined) throw new TypeError('the app instance is not running here: name the actions to give');
     if (to.kind === 'person' && spec.resources !== undefined && spec.resources !== '*') throw new TypeError('a person who holds access sees what the surfaces show: a limit on resources binds agents only');
     const ownerPrincipal: Principal = { id: owner.id, kind: owner.kind, roles: [], onBehalfOf: null };
-    const grant = replaceAccess(this.grants, ref, ownerPrincipal, to, { actions, resources: spec.resources ?? '*', roles: spec.roles ?? [], ...(spec.expiresAt === undefined ? {} : { expiresAt: spec.expiresAt }) });
+    const grant = replaceAccess(this.grants, ref, ownerPrincipal, to, { actions, resources: spec.resources ?? '*', roles: spec.roles ?? [], ...(spec.expiresAt === undefined ? {} : { expiresAt: spec.expiresAt }) }, '', wholeMarks(this.services(), { id: ref.id, instance: ref.instance }));
     // Only access given as the default follows a later update; access given with a list keeps that list.
     if (spec.actions === undefined) markDefault(this.services(), { id: ref.id, instance: ref.instance }, grant.id);
     running?.grantsChanged();

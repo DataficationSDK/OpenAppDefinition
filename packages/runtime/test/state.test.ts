@@ -122,7 +122,8 @@ test('sensitive values are redacted in audit records and hidden from agents', as
   assert.ok(!text.includes('1234'));
   assert.ok(text.includes('"note":"hi"'));
   const op = host.audit.query({ kind: 'operation' })[0]!;
-  assert.equal((op.data as Record<string, unknown>)['input'], '[redacted]');
+  // Field by field: the one field computed from the pin is redacted.
+  assert.deepEqual((op.data as Record<string, unknown>)['input'], { amount: '[redacted]' });
   const agent = { id: 'ag', kind: 'agent' as const, roles: [], onBehalfOf: alice };
   assert.ok(app.delegate(agent, {}).ok);
   const ag = await loadOk(host, app.definition, agent, app.ref.instance);

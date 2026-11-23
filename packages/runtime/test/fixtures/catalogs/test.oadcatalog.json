@@ -33,6 +33,30 @@
         "date"
       ],
       "additionalProperties": false
+    },
+    "Page": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
     }
   },
   "contracts": {
@@ -197,6 +221,29 @@
             "scope": "lookup.read",
             "effect": "read",
             "interactive": true
+          },
+          "page": {
+            "description": "List numbers one page at a time.",
+            "input": {
+              "key": {
+                "type": "string",
+                "description": "Key.",
+                "default": ""
+              },
+              "cursor": {
+                "type": "string?",
+                "description": "The next value of the previous page.",
+                "required": false
+              }
+            },
+            "output": "Page",
+            "scope": "lookup.read",
+            "effect": "read",
+            "paging": {
+              "cursor": "cursor",
+              "next": "next",
+              "items": "items"
+            }
           }
         },
         "events": {

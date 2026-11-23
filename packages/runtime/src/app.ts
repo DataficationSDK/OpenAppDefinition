@@ -10,8 +10,9 @@
 import { evaluateSelectors, hasSelectors } from '@openappdefinition/expr';
 import type { Questions, ResolvedSegment } from '@openappdefinition/expr';
 import type { Definition, Linked, ViewStateEntry } from '@openappdefinition/core';
-import type { AppRef, Decision, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
-import { ACTION_REFUSAL, ActionRefusal, REFUSED_WORDS, RuntimeError, actionRefusal, toAppError } from './errors.ts';
+import { keptForLife } from '@openappdefinition/grants';
+import type { AppRef, AuditKind, AuditTombstone, AuditView, Decision, IssuedGrant, Principal, PrincipalRef } from '@openappdefinition/grants';
+import { ACTION_REFUSAL, ActionRefusal, REFUSED_WORDS, RuntimeError, actionRefusal, errorLabel, labelError, toAppError } from './errors.ts';
 import { ONCE_UNREADABLE } from './once.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import type { Instance, UnitOutcome } from './instance.ts';
@@ -19,13 +20,16 @@ import type { AppNode } from './node.ts';
 import { normalizePrincipal } from './principal.ts';
 import { approvalFor, approves, issueAnswer, recordDecline, statusOf } from './requests.ts';
 import type { RequestInfo } from './requests.ts';
-import { buildScope, evalGuard, evalValue } from './scope.ts';
+import { buildScope, evalGuard, evalValue, personJson } from './scope.ts';
 import { QuestionCache } from './questions.ts';
 import { typeProblem } from './fields.ts';
 import type { Session } from './session.ts';
 import { Layer } from './state.ts';
-import { admitAction, askConfirmation, asksConfirmation, execSteps, newUnit, precheck, readAt, recordable, runAction, viewRoot, writePath, writeViewState } from './steps.ts';
-import type { Admitted, Caller, Origin, Taint, ViewStateCell } from './steps.ts';
+import { admitAction, askConfirmation, asksConfirmation, execSteps, newUnit, precheck, readAt, recordable, runAction, selectorLabel, viewRoot, writePath, writeViewState } from './steps.ts';
+import type { Admitted, Caller, Origin, ViewStateCell } from './steps.ts';
+import { CLEAN, entryLabel, fieldsOf, isClean, readableLabel } from './labels.ts';
+import { localsAt, siteLabels, viewFields } from './viewlabels.ts';
+import type { Label } from './labels.ts';
 import { REDACTED } from './audit.ts';
 import type {
   ActionResult,
@@ -34,12 +38,17 @@ import type {
   AskResult,
   ConfirmPrompt,
   SessionEnd,
+  AuditPage,
+  AuditQuery,
   DelegationSpec,
   DispatchContext,
   EvalResult,
   EvalScope,
   InvokeContext,
   Navigation,
+  PeoplePage,
+  PeopleQuery,
+  PersonEntry,
   RequestView,
   ResolutionReport,
   SessionEnvironmentPatch,
@@ -66,6 +75,7 @@ export const AGENT_ACTION_REFUSAL: AppError = ACTION_REFUSAL;
 export const AGENT_RESOURCE_REFUSAL: AppError = Object.freeze({ code: 'action.forbidden', message: 'this resource is not available to the agent' });
 
 /** What a call beyond the bounds on work waiting is told. */
+const TOO_MANY_CHANGES = 'this person has changed who may do what in this app too often in the last hour; try again later';
 const TOO_MUCH: AppError = Object.freeze({ code: 'action.failed', message: 'too much work of this app is waiting already; try again when it has finished' });
 
 /** The refusal of an agent's input holding a file reference the host did not issue. It says no more than that. */
@@ -77,6 +87,10 @@ export const ACCESS_ENDED: AppError = Object.freeze({ code: 'grant.denied', mess
 export const SESSION_ENDED: AppError = Object.freeze({ code: 'action.failed', message: 'the session has ended' });
 
 /** The host's words for a message an agent is not told. */
+/** Records of a page of `App.audit` when no `limit` is given, and the most a page holds. */
+export const DEFAULT_AUDIT_PAGE = 100;
+export const MAX_AUDIT_PAGE = 500;
+
 export const WITHHELD_FROM_AGENT = 'this did not succeed; the reason is not shown because it may carry a value this agent cannot read';
 
 /** Refusals in the host's own fixed words, which carry nothing the app computed. */
@@ -95,13 +109,54 @@ function fixedRefusal(e: AppError): boolean {
 /**
  * What an agent is told of a failure (core section 7.3, "Messages and
  * outputs"): a message computed from a sensitive value the agent cannot
- * read is replaced by the host's words, and the code is kept. Today the rule
- * goes by the work, not by the value: when the work that failed read a
- * sensitive value, every message but the host's fixed refusals is replaced.
+ * read as a resource is replaced by the host's words, and the code is kept.
+ * It follows the value, as redaction in the audit log does (`labels.ts`): a
+ * message computed from nothing sensitive, or only from entries the agent
+ * may read, reaches it as written, whatever else the work read.
  */
-function forAgent(error: AppError, taint: Taint): AppError {
-  if (!taint.on || fixedRefusal(error)) return error;
+function forAgent(error: AppError, readable: (entry: string) => boolean): AppError {
+  const label = errorLabel(error);
+  if (isClean(label) || fixedRefusal(error)) return error;
+  if ([...label].every(readable)) return error;
   return { code: error.code, message: error.code === 'action.refused' ? REFUSED_WORDS : WITHHELD_FROM_AGENT, by: 'host' };
+}
+
+const UNREADABLE_CURSOR: AppError = Object.freeze({ code: 'action.invalidInput', message: 'after is not a cursor this log gave; read again from the start, without after' });
+
+/**
+ * A cursor of the audit log says where reading stood: the id of the last
+ * record read and how many records kept for the life of the instance the
+ * reader had read up to it (`<count>.<id>`).
+ */
+function readCursor(text: string): { lives: number; id: string } | undefined {
+  const m = /^(0|[1-9][0-9]{0,8})\.([^\s]{1,200})$/.exec(text);
+  return m === null ? undefined : { lives: Number(m[1]), id: m[2]! };
+}
+
+/**
+ * Where the page after a cursor starts in what the reader reads (`all`,
+ * oldest first): after the record the cursor names. When the reader no
+ * longer sees it but the log keeps it, after its place in the log. When
+ * the log no longer keeps it, every ordinary record before it went first
+ * (records leave oldest first) and only records kept for life remain of
+ * those before it: the page starts after the last of them the reader had
+ * read, so nothing is read twice or skipped.
+ */
+function resumeAt(all: readonly (AuditView | AuditTombstone)[], cursor: { lives: number; id: string }, life: (id: string) => boolean, log: readonly { id: string }[]): number {
+  const at = all.findIndex((r) => r.id === cursor.id);
+  if (at >= 0) return at + 1;
+  const place = log.findIndex((r) => r.id === cursor.id);
+  if (place >= 0) {
+    const later = new Set(log.slice(place + 1).map((r) => r.id));
+    const i = all.findIndex((r) => later.has(r.id));
+    return i < 0 ? all.length : i;
+  }
+  if (cursor.lives === 0) return 0;
+  let seen = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (life(all[i]!.id) && ++seen === cursor.lives) return i + 1;
+  }
+  return all.length;
 }
 
 function refuseAnswer(code: string, message: string): AnswerResult {
@@ -121,8 +176,11 @@ export class AppImpl implements App {
   private readonly node: AppNode;
   private readonly served: Surface[];
 
-  constructor(instance: Instance, session: Session, node: AppNode, reportFor: (node: AppNode) => ResolutionReport, served: Surface[]) {
+  private readonly reportNow: (node: AppNode, principal: Principal) => ResolutionReport;
+
+  constructor(instance: Instance, session: Session, node: AppNode, reportFor: (node: AppNode) => ResolutionReport, served: Surface[], reportNow: (node: AppNode, principal: Principal) => ResolutionReport) {
     this.k = instance;
+    this.reportNow = reportNow;
     this.s = session;
     this.node = node;
     this.ref = Object.freeze({ ...instance.app });
@@ -139,7 +197,7 @@ export class AppImpl implements App {
       owner: session.place.isPerson && session.place.owner.id === instance.owner.id && instance.owner.kind === 'person',
     }) as SessionInfo;
     const parts: Record<string, App> = {};
-    for (const [name, child] of node.children) define(parts, name, new AppImpl(instance, session, child, reportFor, served));
+    for (const [name, child] of node.children) define(parts, name, new AppImpl(instance, session, child, reportFor, served, reportNow));
     this.parts = Object.freeze(parts);
   }
 
@@ -350,7 +408,7 @@ export class AppImpl implements App {
       if (typeof id === 'string') shown.id = id;
       let ok = false;
       try {
-        ok = hook.accepts(Object.freeze(shown), principal) === true;
+        ok = hook.accepts(Object.freeze(shown), principal, Object.freeze({ ...this.k.app })) === true;
       } catch {
         ok = false;
       }
@@ -462,13 +520,14 @@ export class AppImpl implements App {
     return true;
   }
 
-  private finish(out: UnitOutcome, record: string, surface: Surface | null, data: Record<string, unknown>, taint: Taint, input?: unknown): ActionResult {
+  private finish(out: UnitOutcome, record: string, surface: Surface | null, data: Record<string, unknown>, input?: unknown): ActionResult {
     const k = this.k;
     const payload: Record<string, unknown> = { ...data, phase: 'result' };
-    if (out.ok && out.output !== undefined && out.output !== null) payload['output'] = taint.on ? REDACTED : out.output;
-    const final = k.auditor.record({ kind: 'action', principal: this.principal, surface, cause: record, data: payload, ...(out.ok ? {} : { error: recordable(out.error, taint) }) });
+    // The output is recorded in full unless it was computed from a sensitive value; a tool's output is returned as computed.
+    if (out.ok && out.output !== undefined && out.output !== null) payload['output'] = isClean(out.label) ? out.output : REDACTED;
+    const final = k.auditor.record({ kind: 'action', principal: this.principal, surface, cause: record, data: payload, ...(out.ok ? {} : { error: recordable(out.error) }) });
     const id = final || record;
-    if (!out.ok) return { ok: false, error: this.principal.kind === 'agent' ? forAgent(out.error, taint) : out.error, record: id };
+    if (!out.ok) return { ok: false, error: this.principal.kind === 'agent' ? forAgent(out.error, (entry) => k.agentReach(this.principal, 'resource', entry) !== undefined) : out.error, record: id };
     return { ok: true, output: out.output ?? null, record: id, ...(input === undefined ? {} : { input }) };
   }
 
@@ -554,7 +613,6 @@ export class AppImpl implements App {
     const caller: Caller = { principal, surface, ...(principal.kind === 'person' && typeof ctx?.confirm === 'function' ? { confirm: ctx.confirm } : {}) };
     const origin = this.origin(surface);
     let record = '';
-    const taint: Taint = { on: false };
     let admitted: Admitted;
     const unit = newUnit();
     unit.stop = this.s.stopWaits.signal;
@@ -564,7 +622,6 @@ export class AppImpl implements App {
         principal,
         surface,
         cause: '',
-        taint,
         external: true,
         caller,
         patterns: unit.patterns,
@@ -575,10 +632,10 @@ export class AppImpl implements App {
     } catch (e) {
       // A refusal of check 1 records the name as given and nothing else, whatever the reason.
       if (e instanceof ActionRefusal && record === '') return refuse({ ...ACTION_REFUSAL });
-      return this.finish({ ok: false, error: toAppError(e) }, record, surface, recorded, taint);
+      return this.finish({ ok: false, error: toAppError(e) }, record, surface, recorded);
     }
     if (principal.kind === 'agent' && !this.fileRefsAccepted(node, admitted, principal)) {
-      return this.finish({ ok: false, error: { ...FOREIGN_FILE_REF } }, record, surface, recorded, taint);
+      return this.finish({ ok: false, error: { ...FOREIGN_FILE_REF } }, record, surface, recorded);
     }
     const invocation = record === '' ? null : record;
     // Asked ahead of the work when `allow` and `require` hold now; otherwise asked when the action runs.
@@ -586,14 +643,14 @@ export class AppImpl implements App {
     if (asksConfirmation(admitted.action)) {
       const reader = k.reader(principal);
       const env = deepFreeze({ ...this.s.env, surface, invocation });
-      const now = { view: k.view(this.s.place, reader, this.s.env), env, principal, place: this.s.place, origin, caller, surface, unit, taint };
+      const now = { view: k.view(this.s.place, reader, this.s.env), env, principal, place: this.s.place, origin, caller, surface, unit };
       const pre = precheck(k, node, admitted, now);
       if (pre.holds) {
         try {
           await askConfirmation(k, caller, { place: this.s.place, origin, stop: this.s.stopWaits.signal }, node, name, admitted.action, admitted.input, pre.message);
           confirmed = true;
         } catch (e) {
-          return this.finish({ ok: false, error: toAppError(e) }, record, surface, recorded, taint);
+          return this.finish({ ok: false, error: toAppError(e) }, record, surface, recorded);
         }
       }
     }
@@ -613,7 +670,6 @@ export class AppImpl implements App {
           surface,
           cause: '',
           unit: c.unit,
-          taint,
           external: true,
           deferResult: true,
           admitted,
@@ -621,11 +677,11 @@ export class AppImpl implements App {
         });
         while (view.layers.length > 2) view.pop();
         k.commit(c, txn, 0, r.record);
-        return { ok: true, output: r.output };
+        return { ok: true, output: r.output, label: r.label };
       },
       { origin, cause: () => record },
     );
-    return this.finish(out, record, surface, recorded, taint, admitted.input);
+    return this.finish(out, record, surface, recorded, admitted.input);
   }
 
   /** The declaration of a view of this definition. */
@@ -678,7 +734,6 @@ export class AppImpl implements App {
     const record = k.auditor.record({ kind: 'handler', principal, surface, data: { ...data, phase: 'invoke' } });
     const navigations: Navigation[] = [];
     const ignored: Navigation[] = [];
-    const taint: Taint = { on: false };
     // The handler works on a copy of the view state; it is returned only when the handler succeeds.
     const cell = this.cellOf(handler!.view, ctx);
     const out = await k.serial(
@@ -696,8 +751,13 @@ export class AppImpl implements App {
         // The handler is the outermost invocation of what it runs.
         frame.env = deepFreeze({ ...frame.env, invocation: record === '' ? null : record });
         frame.viewState = cell;
-        frame.taint = taint;
-        if (isObject(ctx.locals)) frame.locals = { ...ctx.locals };
+        // What the view's values, the event and the presenter's names carry is told from the definition, never from what the presenter passed.
+        const site = siteLabels(this.node, pointer);
+        frame.labels = { ...frame.labels, view: viewFields(this.node, handler!.view), event: fieldsOf(site?.event ?? readableLabel(this.node)) };
+        if (isObject(ctx.locals)) {
+          frame.locals = { ...ctx.locals };
+          frame.labels = { ...frame.labels, locals: localsAt(site, this.node, Object.keys(frame.locals)) };
+        }
         await execSteps(frame, handler!.steps);
         while (view.layers.length > 2) view.pop();
         k.commit(c, txn, 0, record);
@@ -705,7 +765,7 @@ export class AppImpl implements App {
       },
       { origin, cause: () => record },
     );
-    const final = k.auditor.record({ kind: 'handler', principal, surface, cause: record, data: { ...data, phase: 'result' }, ...(out.ok ? {} : { error: recordable(out.error, taint) }) });
+    const final = k.auditor.record({ kind: 'handler', principal, surface, cause: record, data: { ...data, phase: 'result' }, ...(out.ok ? {} : { error: recordable(out.error) }) });
     if (!out.ok) return { ok: false, error: out.error, record: final || record };
     if (typeof ctx.navigate === 'function') {
       for (const n of navigations) {
@@ -731,6 +791,105 @@ export class AppImpl implements App {
     if (!hasSelectors(segs)) return segs as string[];
     const at = this.scopeFor({ ...(isObject(ctx?.locals) ? { locals: ctx!.locals } : {}), view: viewRoot(cell), surface: 'visual' }, false);
     return evaluateSelectors(segs, at.scope, { questions: at.questions });
+  }
+
+  /**
+   * Reads the instance's audit log as this session's principal may (core
+   * section 15, "Who reads the audit log"): the owner every record; a
+   * member their own invocations and what those caused on their own
+   * behalf in full, the rest in outline; an agent its own invocations in
+   * full, and in outline what they caused and, with full access, every
+   * other record. Paged by a cursor (`after`, `next`) that survives the
+   * log letting go of the record it names, and bounded (`limit`, at most
+   * 500). A session that ended, or a principal that holds no access, reads
+   * nothing. This is the only way a principal reads the log.
+   */
+  audit(query: AuditQuery = {}): AuditPage {
+    const none: AuditPage = { records: [], next: null };
+    if (this.gone() !== undefined) return none;
+    const k = this.k;
+    const reader = k.auditReader(this.principal);
+    if (reader === null || query === null || typeof query !== 'object') return none;
+    const limit = Number.isSafeInteger(query.limit) && (query.limit as number) > 0 ? Math.min(query.limit as number, MAX_AUDIT_PAGE) : DEFAULT_AUDIT_PAGE;
+    try {
+      if (typeof query.why === 'string') return { records: k.auditLog.whyFor(k.app, query.why, reader).slice(-MAX_AUDIT_PAGE), next: null };
+      const filter: { kind?: AuditKind | AuditKind[]; from?: string; to?: string } = {};
+      if (query.kind !== undefined) filter.kind = query.kind;
+      if (typeof query.from === 'string') filter.from = query.from;
+      if (typeof query.to === 'string') filter.to = query.to;
+      const all = k.auditLog.readFor(k.app, reader, filter);
+      const life = (id: string): boolean => {
+        const e = k.auditLog.get(id);
+        return e !== undefined && !('evicted' in e) && keptForLife(e);
+      };
+      let start = 0;
+      if (query.after !== undefined) {
+        const cursor = typeof query.after === 'string' ? readCursor(query.after) : undefined;
+        if (cursor === undefined) return { records: [], next: null, error: UNREADABLE_CURSOR };
+        start = resumeAt(all, cursor, life, k.auditLog.query({ app: k.app }));
+      }
+      const records = all.slice(start, start + limit);
+      if (start + limit >= all.length || records.length === 0) return { records, next: null };
+      let lives = 0;
+      for (let i = 0; i < start + records.length; i++) if (life(all[i]!.id)) lives++;
+      return { records, next: `${lives}.${records[records.length - 1]!.id}` };
+    } catch {
+      return none;
+    }
+  }
+
+  /**
+   * The resolution report as it stands now for this session's principal
+   * (core section 14), reduced to kind, name and status for an agent
+   * without full access.
+   */
+  currentReport(): ResolutionReport {
+    if (this.gone() !== undefined) return { ok: false, items: [] };
+    return this.reportNow(this.node, this.principal);
+  }
+
+  /**
+   * Who uses the instance. The text does not say what a member may learn
+   * of the others, so each principal learns the least: the owner every
+   * person admitted; anyone else the owner's entry and their own; an agent
+   * what its person would, and only with full access (an agent acting for
+   * no person, the owner's entry). Persons only, in the order: the owner,
+   * then by when their access was given. Paged and bounded as `audit` is.
+   */
+  people(query: PeopleQuery = {}): PeoplePage {
+    const none: PeoplePage = { people: [], next: null };
+    if (this.gone() !== undefined || query === null || typeof query !== 'object') return none;
+    const k = this.k;
+    const p = this.principal;
+    if (p.kind === 'app' || (p.kind === 'agent' && !k.fullAccess(p))) return none;
+    const limit = Number.isSafeInteger(query.limit) && (query.limit as number) > 0 ? Math.min(query.limit as number, MAX_AUDIT_PAGE) : DEFAULT_AUDIT_PAGE;
+    try {
+      const reader = p.kind === 'person' ? { id: p.id } : personJson(p);
+      const ownerIsPerson = k.owner.kind === 'person';
+      const readsAll = reader !== null && ownerIsPerson && reader.id === k.owner.id;
+      const declared = Object.keys(k.root.model.definition.roles ?? {});
+      const entry = (id: string, since: string): PersonEntry => {
+        const who: Principal = { id, kind: 'person', roles: [], onBehalfOf: null };
+        const owner = ownerIsPerson && id === k.owner.id;
+        const known = k.people.get(`person:${id}`);
+        return { key: `person:${id}`, id, name: owner ? k.ownerName : (known?.name ?? id), roles: [...k.grants.roles(k.app, who, declared)], owner, since };
+      };
+      const since = new Map<string, string>();
+      for (const g of k.grants.list({ kind: 'access', app: k.app, valid: true })) {
+        if (g.holder.kind !== 'person') continue;
+        if (!readsAll && g.holder.id !== reader?.id && g.holder.id !== k.owner.id) continue;
+        const at = since.get(g.holder.id);
+        if (at === undefined || g.issuedAt < at) since.set(g.holder.id, g.issuedAt);
+      }
+      const installed = k.grants.instance(k.app)?.installedAt;
+      if (ownerIsPerson && installed !== undefined) since.set(k.owner.id, installed);
+      const all = [...since].map(([id, at]) => entry(id, at)).sort((a, b) => (a.owner !== b.owner ? (a.owner ? -1 : 1) : a.since < b.since ? -1 : a.since > b.since ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const start = typeof query.after === 'string' ? all.findIndex((e) => e.key === query.after) + 1 : 0;
+      const people = all.slice(start, start + limit);
+      return deepFreeze({ people, next: start + limit < all.length && people.length > 0 ? people[people.length - 1]!.key : null }) as PeoplePage;
+    } catch {
+      return none;
+    }
   }
 
   /**
@@ -771,7 +930,8 @@ export class AppImpl implements App {
       }
       return { ok: true, record: '', viewState: cell.values };
     }
-    const record = k.auditor.record({ kind: 'state', principal, surface, data: { ...data, phase: 'invoke' } });
+    // Successive writes from one binding while the person types form one record (core section 15).
+    const record = k.auditor.record({ kind: 'state', principal, surface, data, coalesce: { key: JSON.stringify(['bind', this.s.id, path]), within: 'PT1M' } });
     let entry: string | undefined;
     try {
       const segs = this.node.model.compiler.path(path);
@@ -779,7 +939,8 @@ export class AppImpl implements App {
     } catch {
       entry = undefined;
     }
-    const taint: Taint = { on: entry !== undefined && this.node.model.sensitiveClosure.has(entry) };
+    // An error of a write to a sensitive entry may carry the value written.
+    const label: Label = entryLabel(this.node, entry);
     const out = await k.serial(
       this.s.place,
       async (c) => {
@@ -798,15 +959,26 @@ export class AppImpl implements App {
         const frame = k.callerFrame(c, this.node, view, record, { principal, surface }, {}, false);
         // The binding's selectors see the node's names and the view.
         frame.viewState = cell;
-        if (isObject(ctx?.locals)) frame.locals = { ...ctx.locals };
-        writePath(frame, path, { kind: 'set', value });
-        k.commit(c, txn, 0, record);
+        frame.labels = { ...frame.labels, view: viewFields(this.node, bind!.view) };
+        if (isObject(ctx?.locals)) {
+          frame.locals = { ...ctx.locals };
+          frame.labels = { ...frame.labels, locals: localsAt(siteLabels(this.node, pointer), this.node, Object.keys(frame.locals)) };
+        }
+        try {
+          writePath(frame, path, { kind: 'set', value });
+        } catch (e) {
+          // A failure of a selector may carry what the selector read.
+          throw labelError(e, selectorLabel(frame, path));
+        }
+        // The binding's own record is the record of the change.
+        k.commit(c, txn, 0, record, { quiet: true });
         return { ok: true };
       },
       { cause: () => record },
     );
-    const final = k.auditor.record({ kind: 'state', principal, surface, cause: record, data: { ...data, phase: 'result' }, ...(out.ok ? {} : { error: recordable(out.error, taint) }) });
-    return out.ok ? { ok: true, record: final || record } : { ok: false, error: out.error, record: final || record };
+    if (out.ok) return { ok: true, record };
+    const failed = k.auditor.record({ kind: 'state', principal, surface, cause: record, data: { ...data, phase: 'result' }, error: recordable(out.error, label) });
+    return { ok: false, error: out.error, record: failed || record };
   }
 
   readBinding(pointer: string, ctx?: WriteContext): EvalResult {
@@ -880,6 +1052,10 @@ export class AppImpl implements App {
     return this.gone() !== undefined;
   }
 
+  get fullAccess(): boolean {
+    return this.gone() === undefined && this.k.fullAccess(this.principal);
+  }
+
   onEnd(listener: (end: SessionEnd) => void): () => void {
     if (typeof listener !== 'function') return () => {};
     if (this.gone() !== undefined) {
@@ -930,7 +1106,7 @@ export class AppImpl implements App {
         status = 'unanswered';
       }
       const view: RequestView = { key: info.key, name: info.name, part: [...info.part], personal: info.personal, required: info.required, byUse: info.byUse, status, answerable: info.status === 'declared' && this.answers(info) };
-      if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced);
+      if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms);
       return deepFreeze(view);
     });
   }
@@ -953,7 +1129,7 @@ export class AppImpl implements App {
       }
     });
     if (infos.length === 0) return result;
-    const requests = infos.map((i) => approvalFor(this.k.grants, this.k.app, i, this.askedOf(i), this.k.replaced));
+    const requests = infos.map((i) => approvalFor(this.k.grants, this.k.app, i, this.askedOf(i), this.k.replaced, this.k.replacedTerms));
     result.asked = infos.map((i) => i.key);
     const work = (async (): Promise<void> => {
       let decisions: unknown;
@@ -969,6 +1145,8 @@ export class AppImpl implements App {
       if (this.gone() !== undefined) return;
       for (const info of infos) {
         const d = own(decisions, info.key);
+        // Each answer is an act that writes a record kept for life; past the bound the request stays unanswered.
+        if ((d === false || approves(d)) && !this.k.takeGrantChange(this.s)) continue;
         if (d === false) {
           if (recordDecline(this.k.grants, this.k.app, info, this.principal, true, this.s.loadRecord) !== '' || statusOf(this.k.grants, this.k.app, info, this.principal) === 'declined') result.declined.push(info.key);
         } else if (approves(d)) {
@@ -984,7 +1162,24 @@ export class AppImpl implements App {
     return result;
   }
 
+  /**
+   * Runs an act that writes records kept for the life of the instance,
+   * within the bound on such acts per person (`maxGrantChangesPerPerson`):
+   * past it the act is refused with `action.failed` and writes nothing. An
+   * act that was refused for another reason does not count.
+   */
+  private grantChange(act: () => AnswerResult): AnswerResult {
+    if (this.gone() === undefined && !this.k.takeGrantChange(this.s)) return refuseAnswer('action.failed', TOO_MANY_CHANGES);
+    const r = act();
+    if (!r.ok) this.k.returnGrantChange(this.s);
+    return r;
+  }
+
   allow(key: string, decision: Decision = {}): AnswerResult {
+    return this.grantChange(() => this.allowNow(key, decision));
+  }
+
+  private allowNow(key: string, decision: Decision = {}): AnswerResult {
     const info = this.info(key);
     if (info === undefined || info.status !== 'declared') return refuseAnswer('grant.denied', 'there is no such request to answer');
     if (!this.answers(info)) return refuseAnswer('grant.denied', info.personal ? 'only the person it is for answers a personal request' : 'only the owner answers a request of the instance');
@@ -995,6 +1190,10 @@ export class AppImpl implements App {
   }
 
   decline(key: string): AnswerResult {
+    return this.grantChange(() => this.declineNow(key));
+  }
+
+  private declineNow(key: string): AnswerResult {
     const info = this.info(key);
     if (info === undefined || info.status !== 'declared') return refuseAnswer('grant.denied', 'there is no such request to answer');
     if (!this.answers(info)) return refuseAnswer('grant.denied', info.personal ? 'only the person it is for answers a personal request' : 'only the owner answers a request of the instance');
@@ -1004,6 +1203,10 @@ export class AppImpl implements App {
   }
 
   revoke(key: string, person?: PrincipalRef): AnswerResult {
+    return this.grantChange(() => this.revokeNow(key, person));
+  }
+
+  private revokeNow(key: string, person?: PrincipalRef): AnswerResult {
     const info = this.info(key);
     if (info === undefined || info.status !== 'declared') return refuseAnswer('grant.denied', 'there is no such request');
     if (this.principal.kind !== 'person' || this.gone() !== undefined) return refuseAnswer('grant.denied', 'a person revokes a grant in the host\'s own interface');
@@ -1036,6 +1239,10 @@ export class AppImpl implements App {
   }
 
   delegate(agent: Principal, spec: DelegationSpec = {}): AnswerResult {
+    return this.grantChange(() => this.delegateNow(agent, spec));
+  }
+
+  private delegateNow(agent: Principal, spec: DelegationSpec = {}): AnswerResult {
     const to = normalizePrincipal(agent);
     if (to === undefined || to.kind !== 'agent') return refuseAnswer('grant.denied', 'access is delegated to an agent');
     if (this.principal.kind !== 'person' || this.gone() !== undefined) return refuseAnswer('grant.denied', 'a person delegates their own access');
@@ -1053,6 +1260,8 @@ export class AppImpl implements App {
     if (typeof spec.duration === 'string') narrowing['duration'] = spec.duration;
     try {
       const grant = this.k.grants.delegate(parent.id, to, narrowing, this.principal, this.s.loadRecord === '' ? {} : { cause: this.s.loadRecord });
+      // A delegation of all of the person's access, with no list of its own, is full access when theirs is (core section 6.1).
+      if (spec.actions === undefined) this.k.accessMarks.markWhole(grant.id);
       return { ok: true, grant };
     } catch (e) {
       return refuseAnswer('grant.denied', messageOf(e));
@@ -1060,6 +1269,10 @@ export class AppImpl implements App {
   }
 
   undelegate(agent: Principal): AnswerResult {
+    return this.grantChange(() => this.undelegateNow(agent));
+  }
+
+  private undelegateNow(agent: Principal): AnswerResult {
     const to = normalizePrincipal(agent);
     if (to === undefined || this.principal.kind !== 'person' || this.gone() !== undefined) return refuseAnswer('grant.denied', 'a person takes back what they gave an agent');
     try {

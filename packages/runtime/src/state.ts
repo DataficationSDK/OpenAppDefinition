@@ -18,12 +18,15 @@
  */
 import { affectedDerived } from './compile.ts';
 import type { Dep, NodeModel } from './compile.ts';
+import type { Fields } from './labels.ts';
 import { deepEqual, deepFreeze, define, own } from './util.ts';
 
 export interface SourceStatus {
   status: 'idle' | 'loading' | 'ready' | 'error';
   error: { code: string; message: string } | null;
   updatedAt: string | null;
+  /** Whether the latest successful read stopped with pages remaining. */
+  partial: boolean;
 }
 
 /** When a flow instance entered its current state. Key `''` is the singleton instance. */
@@ -72,8 +75,8 @@ export interface RaisedEvent {
   payload: unknown;
   /** Audit record that raised it. */
   cause: string | undefined;
-  /** The payload may carry a sensitive value. */
-  tainted?: boolean;
+  /** What the payload's fields were computed from that is sensitive (see `labels.ts`). */
+  labels?: Fields;
 }
 
 /** A set of pending changes over the layers below it. */

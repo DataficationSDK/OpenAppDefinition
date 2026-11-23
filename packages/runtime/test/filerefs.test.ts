@@ -30,9 +30,9 @@ async function setup(fileRefs?: FileRefPolicy): Promise<{ app: App; ag: App; age
     fileRefs === undefined
       ? undefined
       : {
-          accepts(ref, principal) {
+          accepts(ref, principal, app) {
             seen.push({ ref, principal: principal.id });
-            return fileRefs.accepts(ref, principal);
+            return fileRefs.accepts(ref, principal, app);
           },
         };
   const { host } = makeHost(policy === undefined ? {} : { fileRefs: policy });
@@ -68,4 +68,25 @@ test('without the hook an agent may pass no file reference; a person is not chec
   const refused = await ag.invoke('attach', { file: issued }, { surface: 'agent' });
   assert.equal(!refused.ok && refused.error.code, 'action.invalidInput');
   assert.ok((await app.invoke('attach', { file: forged }, { surface: null })).ok);
+});
+
+test('a file reference is good for one instance: the policy is told the instance, and a reference issued on another is refused', async () => {
+  // The host issued `issued` on the instance named files only; a policy written with two parameters keeps working.
+  const perInstance: FileRefPolicy = { accepts: (ref, _principal, app) => app.instance === 'files' && ref.id === issued.id };
+  const twoParams = { accepts: (ref: { uri: string; id?: string }) => ref.id === issued.id } as FileRefPolicy;
+  const { host } = makeHost({ fileRefs: perInstance });
+  const agent = agentFor(alice);
+  for (const name of ['files', 'other']) {
+    const owner = await loadOk(host, fileDef, alice, name);
+    assert.ok(owner.delegate(agent, { actions: ['attach'], resources: [] }).ok);
+  }
+  const onA = await loadOk(host, fileDef, agent, 'files');
+  const onB = await loadOk(host, fileDef, agent, 'other');
+  assert.ok((await onA.invoke('attach', { file: issued }, { surface: 'agent' })).ok);
+  const refused = await onB.invoke('attach', { file: issued }, { surface: 'agent' });
+  assert.equal(!refused.ok && refused.error.code, 'action.invalidInput');
+  const { host: h2 } = makeHost({ fileRefs: twoParams });
+  const owner = await loadOk(h2, fileDef, alice, 'files');
+  assert.ok(owner.delegate(agent, { actions: ['attach'], resources: [] }).ok);
+  assert.ok((await (await loadOk(h2, fileDef, agent, 'files')).invoke('attach', { file: issued }, { surface: 'agent' })).ok);
 });
