@@ -7,7 +7,7 @@
  * then the rest. Where it cannot be told whether a change widens or
  * narrows (a rewritten condition, for example), it is treated as widening.
  */
-import { capabilityContract, contract, deepEqualJson, givenByUse, operation, originOf, parseDuration, parseVersion, stepKind, walkDefinition } from '@openappdefinition/core';
+import { capabilityContract, contract, deepEqualJson, operation, originOf, parseDuration, parseVersion, stepKind, walkDefinition } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import type { Linked } from '@openappdefinition/core';
 import { explain, mergedAdjustment, partGrants } from './explain.ts';
@@ -19,7 +19,8 @@ import { callSites, sourceSites } from './outside.ts';
 import type { CallSite, SensitiveRead } from './outside.ts';
 import type { Origin } from './withhold.ts';
 import { describeHandler, describeSteps, sensitiveEntries } from './steps.ts';
-import { agentEvents, agentResources, agentTools, reachableOrigins, sensitivity } from './surface.ts';
+import { agentEvents, agentResources, agentTools, byUseOf, reachableOrigins, sensitivity } from './surface.ts';
+import type { ByUse } from './surface.ts';
 import { MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, isNameShaped, joinList, line, lit, nm, num, rateWords, t, words } from './text.ts';
 import { asString, entriesOf, isObject, keysOf, own, strings } from './util.ts';
 import type { Obj } from './util.ts';
@@ -92,7 +93,8 @@ interface Request {
 interface Resolved {
   /** False when the contract did not resolve. */
   known: boolean;
-  byUse: boolean;
+  /** Whether it is given by use, and on which catalog's word. */
+  byUse: ByUse | undefined;
   /** 0 low, 1 medium, 2 high, 3 not stated. */
   sensitivity: number;
   /** Operations covered, after `operations`, with their effects. */
@@ -107,13 +109,13 @@ interface Resolved {
 const SENSITIVITY = ['low', 'medium', 'high', 'not stated'];
 
 function resolved(holder: Linked, grant: Obj, request: ManifestRequest): Resolved {
-  const out: Resolved = { known: false, byUse: false, sensitivity: 0, operations: new Map(), events: new Set(), traits: new Set(), pricing: undefined, terms: undefined };
+  const out: Resolved = { known: false, byUse: undefined, sensitivity: 0, operations: new Map(), events: new Set(), traits: new Set(), pricing: undefined, terms: undefined };
   if (request.kind !== 'capability') return out;
   const match = capabilityContract(holder, request.capability ?? '');
   if (match === undefined) return out;
   out.known = true;
   const scopes = (request.scopes ?? []).map((sc) => sc.name);
-  out.byUse = givenByUse(match.contract, { scopes });
+  out.byUse = byUseOf(match, scopes);
   for (const sc of request.scopes ?? []) out.sensitivity = Math.max(out.sensitivity, sc.sensitivity === undefined ? 3 : SENSITIVITY.indexOf(sc.sensitivity));
   const iface = match.contract.interface as unknown as Obj;
   for (const [name, op] of entriesOf(own(iface, 'operations'))) {
@@ -398,13 +400,21 @@ class ChangeWriter {
     const bf = b.facts;
     const af = a.facts;
     if (bf.known && af.known) {
-      if (!bf.byUse && af.byUse) {
+      // Only the core catalog's mark holds on every host; another catalog's holds only where the host trusts that catalog.
+      const bu = bf.byUse;
+      const au = af.byUse;
+      if (au !== undefined && (bu === undefined || (bu.core === false && (au.core || au.catalog !== bu.catalog)))) {
         widens = true;
         changed = true;
-        details.push(line([t('Nobody is asked for this any more: its contract now says its scopes are given by use, so the person’s own act each time is taken as the answer.')], a.pointer, 'answeredBy'));
-      } else if (bf.byUse && !af.byUse) {
+        details.push(line(au.core
+          ? [t('Nobody is asked for this any more: its contract now says its scopes are given by use, so the person’s own act each time is taken as the answer.')]
+          : cat('A host that trusts the catalog ', lit(au.catalog), ' no longer asks for this: its contract now says its scopes are given by use, so there the person’s own act each time is taken as the answer. Any other host still asks for it.'), a.pointer, 'answeredBy'));
+      } else if (bu !== undefined && au === undefined) {
         changed = true;
         details.push(line([t('It is now asked: its contract no longer says its scopes are given by use.')], a.pointer, 'answeredBy'));
+      } else if (bu?.core === true && au?.core === false) {
+        changed = true;
+        details.push(line(cat('It may now be asked: its contract is no longer in the core catalog, so only a host that trusts the catalog ', lit(au.catalog), ' leaves it unasked, and any other host asks for it.'), a.pointer, 'answeredBy'));
       }
       if (af.sensitivity > bf.sensitivity) {
         widens = true;

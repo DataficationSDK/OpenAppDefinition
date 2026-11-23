@@ -412,7 +412,9 @@ test('a change in what a catalog makes of a request is reported, though the defi
   });
   const compare = async (b: string, a: string): Promise<ChangeExplanation> => explainChange(await linkWith(def(b), extra), await linkWith(def(a), extra));
   const byUse = await compare('1.0.0', '1.1.0');
-  widened(byUse, /Nobody is asked for this any more: its contract now says its scopes are given by use/);
+  // The camera catalog is not the core catalog, so the report says what a host that trusts it does, and that any other host still asks.
+  widened(byUse, /A host that trusts the catalog “com\.example\.cam” no longer asks for this: its contract now says its scopes are given by use, so there the person’s own act each time is taken as the answer\. Any other host still asks for it\./);
+  assert.doesNotMatch(text(byUse.permissions[0]!), /Nobody is asked/);
   assert.match(text(byUse.permissions[0]!), /It is now answered by each person for themselves/);
   const wider = await compare('1.0.0', '1.2.0');
   widened(wider, /What it covers is now rated high sensitivity, where it was low/);
@@ -422,6 +424,28 @@ test('a change in what a catalog makes of a request is reported, though the defi
   const asked = await compare('1.1.0', '1.0.0');
   const back = widened(asked, /It is now asked: its contract no longer says its scopes are given by use/);
   assert.match(text(back), /It is now answered by the app’s owner for everyone who uses this copy of the app/);
+});
+
+test('a catalog that marks a scope of a background or egress capability as given by use is never taken at its word', async () => {
+  // Such a catalog fails its checks, but a change report can still be asked for a definition that uses it.
+  for (const trait of ['background', 'egress']) {
+    const cam = (version: string, byUse: boolean): Def => {
+      const doc = camera(version, byUse, false, 'low') as { contracts: { cam: { interface: Def } } };
+      doc.contracts.cam.interface['traits'] = [trait];
+      doc.contracts.cam.interface['config'] = { origin: { type: 'string', description: 'Origin.' } };
+      return doc as unknown as Def;
+    };
+    const def = (version: string): Def => ({
+      oad: '0.2', id: 'com.example.photos', version: '1.0.0', meta: { name: 'Photos', description: 'Photos.' },
+      uses: { catalogs: { c: { id: 'com.example.cam', version } } },
+      capabilities: { cam: { contract: 'c:cam', description: 'Camera.', config: { origin: 'https://cam.example.com' } } },
+      grants: { g: { capability: 'cam', scopes: ['cam.use'], reason: 'Take photos.' } },
+    });
+    const extra = [cam('1.0.0', false), cam('1.1.0', true)];
+    const report = explainChange(await linkWith(def('1.0.0'), extra), await linkWith(def('1.1.0'), extra));
+    const all = [...report.permissions].map((e) => text(e)).join('\n');
+    assert.doesNotMatch(all, /given by use|no longer asks|Nobody is asked/, trait);
+  }
 });
 
 /** An included payment app in two versions: the second drops the check and the confirmation on its exported action. */

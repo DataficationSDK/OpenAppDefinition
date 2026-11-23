@@ -4,7 +4,7 @@
  * carrying the JSON Pointer it describes; `renderExplanation` turns it into
  * text or Markdown.
  */
-import { capabilityContract, capabilityEvent, contract, givenByUse, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
+import { capabilityContract, capabilityEvent, contract, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import { callSites } from './outside.ts';
@@ -15,8 +15,8 @@ import { WITHHELD_WRITTEN, describeHandler, describeSteps, describeValue, hasLit
 import { withholding } from './withhold.ts';
 import type { Withholding } from './withhold.ts';
 import type { StepContext } from './steps.ts';
-import { agentEvents, agentResources, agentSurface, agentTools, capabilitiesWithTrait, egressOrigins, grantsOn, partExport, permitsEgress, reachableOrigins, sensitivity } from './surface.ts';
-import type { ReachableOrigin, Sensitivity } from './surface.ts';
+import { agentEvents, agentResources, agentSurface, agentTools, byUseOf, capabilitiesWithTrait, egressOrigins, grantsOn, partExport, permitsEgress, reachableOrigins, sensitivity } from './surface.ts';
+import type { ByUse, ReachableOrigin, Sensitivity } from './surface.ts';
 import { MAX_LONG_AUTHOR_TEXT, MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, isNameShaped, joinList, line, lit, nm, num, plain, rateWords, t, words } from './text.ts';
 
 /** Calculations longer than this, in characters, are summarized by what they read. */
@@ -389,19 +389,25 @@ class Explainer {
       .filter(({ g, holder }) => strings(own(g, 'scopes')).some((s) => scopeDeclaration(holder, asString(own(g, 'capability')) ?? '', s)?.sensitivity === 'high'))
       .map(({ name }) => name);
     const high = highNames.length;
-    const byUseNames = [...grants.map(([name, g]) => ({ name, g, holder: this.linked, adjust: undefined as Obj | undefined })), ...pgs.map((pg) => ({ name: pg.name, g: pg.grant as unknown, holder: pg.holder, adjust: mergedAdjustment(pg) }))]
-      .filter(({ g, holder, adjust }) => {
+    const byUse = [...grants.map(([name, g]) => ({ name, g, holder: this.linked, adjust: undefined as Obj | undefined })), ...pgs.map((pg) => ({ name: pg.name, g: pg.grant as unknown, holder: pg.holder, adjust: mergedAdjustment(pg) }))]
+      .map(({ name, g, holder, adjust }) => {
         const match = capabilityContract(holder, asString(own(g, 'capability')) ?? '');
         const scopes = strings(own(g, 'scopes')).filter((sc) => adjust === undefined || !Array.isArray(adjust['scopes']) || strings(adjust['scopes']).includes(sc));
-        return match !== undefined && givenByUse(match.contract, { scopes });
-      })
-      .map(({ name }) => name);
+        return { name, by: byUseOf(match, scopes) };
+      });
+    // Only the core catalog's mark holds on every host; another catalog's holds only where the host trusts that catalog.
+    const byUseNames = byUse.filter(({ by }) => by?.core === true).map(({ name }) => name);
+    const byTrustNames = byUse.filter(({ by }) => by?.core === false).map(({ name }) => name);
     if (total === 0) out.push(line([t('Permissions: it asks for none.')], '/grants', 'permissions'));
     else {
       let text: Text = [t(`Permissions: it asks for ${count(total, 'permission')}`)];
       if (pgs.length > 0) text = cat(text, `, ${num(pgs.length)} of them for apps it includes`);
       if (high > 0) text = cat(text, `; ${num(high)} ${high === 1 ? 'covers' : 'cover'} information rated high sensitivity (`, joinList(highNames.map((h) => [nm(h)])), ')');
       if (byUseNames.length > 0) text = cat(text, `; ${num(byUseNames.length)} ${byUseNames.length === 1 ? 'is' : 'are'} given by use (`, joinList(byUseNames.map((h) => [nm(h)])), `): nobody is asked for ${byUseNames.length === 1 ? 'it' : 'them'} in advance, because nothing happens under ${byUseNames.length === 1 ? 'it' : 'them'} unless the person does it themselves each time`);
+      if (byTrustNames.length > 0) {
+        const one = byTrustNames.length === 1;
+        text = cat(text, `; ${num(byTrustNames.length)} ${one ? 'is' : 'are'} marked given by use by ${one ? 'its catalog' : 'their catalogs'} (`, joinList(byTrustNames.map((h) => [nm(h)])), `): a host that trusts ${one ? 'that catalog does not ask for it' : 'the catalog marking one of them does not ask for that one'} in advance, and any other host asks`);
+      }
       if (declinedCount > 0) text = cat(text, `. It declines ${count(declinedCount, 'more request')} on an included app’s behalf`);
       out.push(line(cat(text, '.'), '/grants', 'permissions'));
     }
@@ -1125,7 +1131,7 @@ class Explainer {
 
   private grantLines(holder: Linked, grant: Obj, p: string, _reasonPointer: string, adjust?: Obj): Line[] {
     const lines: Line[] = [];
-    let byUse = false;
+    let byUse: ByUse | undefined;
     let personal = false;
     if (Object.hasOwn(grant, 'code')) {
       lines.push(line(cat('It asks to run the code module ', nm(asString(grant['code']) ?? ''), '.'), `${p}/code`, 'target'));
@@ -1135,7 +1141,7 @@ class Explainer {
       const requested = strings(grant['scopes']);
       const scopes = adjust !== undefined && Array.isArray(adjust['scopes']) ? requested.filter((s) => strings(adjust['scopes']).includes(s)) : requested;
       const operations = narrowedOperations(grant, adjust);
-      byUse = match !== undefined && givenByUse(match.contract, { scopes });
+      byUse = byUseOf(match, scopes);
       personal = traitsOf(holder, alias).includes('personal');
       const children = scopes.map((s) => {
         const decl = scopeDeclaration(holder, alias, s);
@@ -1176,20 +1182,31 @@ class Explainer {
     lines.push(this.answeredBy(byUse, personal, `${p}/capability`));
     const required = grant['required'] !== false;
     let requiredWords: string;
-    if (!required) requiredWords = byUse ? 'Optional: the app works without it; what it covers does not work while it is withdrawn.' : 'Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.';
-    else if (byUse) requiredWords = personal ? 'Required: if a person withdraws it, the app does not load for them.' : 'Required: if it is withdrawn, the app does not load.';
+    if (!required) requiredWords = byUse?.core === true ? 'Optional: the app works without it; what it covers does not work while it is withdrawn.' : byUse !== undefined ? 'Optional: the app works without it, and what it covers does not work while it is not given.' : 'Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.';
+    else if (byUse?.core === true) requiredWords = personal ? 'Required: if a person withdraws it, the app does not load for them.' : 'Required: if it is withdrawn, the app does not load.';
+    else if (byUse !== undefined) requiredWords = personal ? 'Required: if a person declines or withdraws it, the app does not load for them.' : 'Required: if it is declined or withdrawn, the app does not load.';
     else requiredWords = personal ? 'Required: each person is asked before the app opens for them, and if they decline it, the app does not load for them.' : 'Required: it is asked before the app opens, and if it is declined, the app does not load.';
     lines.push(line([t(requiredWords)], `${p}/required`, 'required'));
     return lines;
   }
 
-  /** Who answers a request (see "Personal and instance grants" in core.md), or that nobody is asked because it is given by use. */
-  private answeredBy(byUse: boolean, personal: boolean, pointer: string): Line {
-    if (byUse) {
-      return line([t(`Nobody is asked for it in advance, because nothing happens under it unless the person does it themselves, each time, in the host’s own screens: they choose, capture, save or send it there, or have already handed the app what is acted on. It ${personal ? 'covers only what is done for that person, and ' : ''}can be withdrawn like any other permission.`)], pointer, 'answeredBy');
+  /**
+   * Who answers a request (see "Personal and instance grants" in core.md), or
+   * that nobody is asked because it is given by use. Only the core catalog's
+   * mark holds on every host, so for a scope another catalog marks, the
+   * explanation says what a host that trusts that catalog does and what any
+   * other host does.
+   */
+  private answeredBy(byUse: ByUse | undefined, personal: boolean, pointer: string): Line {
+    const because = 'because nothing happens under it unless the person does it themselves, each time, in the host’s own screens: they choose, capture, save or send it there, or have already handed the app what is acted on.';
+    if (byUse?.core === true) {
+      return line([t(`Nobody is asked for it in advance, ${because} It ${personal ? 'covers only what is done for that person, and ' : ''}can be withdrawn like any other permission.`)], pointer, 'answeredBy');
     }
-    if (personal) return line([t('Each person answers it for themselves, and it covers only what is done on their behalf.')], pointer, 'answeredBy');
-    return line([t('The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.')], pointer, 'answeredBy');
+    const asked = personal ? 'each person answers it for themselves, and it covers only what is done on their behalf.' : 'the app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.';
+    if (byUse !== undefined) {
+      return line(cat('A host that trusts the catalog ', lit(byUse.catalog), ` to mark it as given by use does not ask for it in advance, ${because} Any other host asks for it: ${asked}`), pointer, 'answeredBy');
+    }
+    return line([t(asked.charAt(0).toUpperCase() + asked.slice(1))], pointer, 'answeredBy');
   }
 
   private partGrantEntry(pg: PartGrant): Entry {

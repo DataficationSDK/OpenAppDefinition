@@ -272,6 +272,55 @@ test('a permission says who answers it, whether it is asked, and what it is limi
   assert.match(text, /Permissions: it asks for 4 permissions; .*1 is given by use \(pick files\)/);
 });
 
+/** A vendor catalog whose one scope is marked given by use, with the traits given. */
+function pickerCatalog(traits: string[]): Record<string, unknown> {
+  return {
+    oadCatalog: '0.2', id: 'com.example.picker', version: '1.0.0', meta: { name: 'Picker', description: 'Pick things.' },
+    contracts: { picker: { kind: 'capability', intent: 'Let a person pick a thing.', interface: {
+      traits,
+      config: { origin: { type: 'string', description: 'Where things come from.' } },
+      scopes: { 'things.pick': { description: 'Pick a thing.', sensitivity: 'low', consent: 'use' } },
+      operations: { pick: { description: 'Ask the person to pick a thing.', scope: 'things.pick', effect: 'read', interactive: true } },
+    } } },
+  };
+}
+
+async function pickerText(traits: string[], required: boolean): Promise<string> {
+  const def = {
+    oad: '0.2', id: 'com.example.picks', version: '1.0.0', meta: { name: 'Picks', description: 'Picks things.' },
+    uses: { catalogs: { p: { id: 'com.example.picker', version: '^1.0.0' } } },
+    capabilities: { things: { contract: 'p:picker', description: 'Things.', config: { origin: 'https://things.example.com' } } },
+    grants: { pickThings: { capability: 'things', scopes: ['things.pick'], reason: 'Pick things.', ...(required ? {} : { required: false }) } },
+  };
+  return renderExplanation(explain(await linkWith(def, [pickerCatalog(traits)])), 'text');
+}
+
+test('a permission given by use under a catalog other than the core catalog is unasked only by a host that trusts that catalog', async () => {
+  for (const traits of [[], ['personal']]) {
+    const text = await pickerText(traits, true);
+    const personal = traits.includes('personal');
+    assert.doesNotMatch(text, /Nobody is asked/);
+    assert.match(text, /Permissions: it asks for 1 permission; 1 is marked given by use by its catalog \(pick things\): a host that trusts that catalog does not ask for it in advance, and any other host asks\./);
+    assert.match(text, /A host that trusts the catalog “com\.example\.picker” to mark it as given by use does not ask for it in advance, because nothing happens under it unless the person does it themselves, each time, in the host’s own screens: they choose, capture, save or send it there, or have already handed the app what is acted on\. Any other host asks for it: /);
+    assert.match(text, personal
+      ? /Any other host asks for it: each person answers it for themselves, and it covers only what is done on their behalf\./
+      : /Any other host asks for it: the app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked\./);
+    assert.match(text, personal ? /Required: if a person declines or withdraws it, the app does not load for them\./ : /Required: if it is declined or withdrawn, the app does not load\./);
+  }
+  assert.match(await pickerText([], false), /Optional: the app works without it, and what it covers does not work while it is not given\./);
+});
+
+test('a permission for a background or egress capability is never explained as given by use, whatever its catalog says', async () => {
+  // Such a catalog fails its checks, but an explanation can still be asked for a definition that uses it.
+  for (const trait of ['background', 'egress']) {
+    const text = await pickerText([trait], true);
+    assert.doesNotMatch(text, /given by use|Nobody is asked|does not ask for it in advance/, trait);
+    assert.match(text, /Permissions: it asks for 1 permission\./, trait);
+    assert.match(text, /The app’s owner answers it once for everyone who uses this copy of the app/, trait);
+    assert.match(text, /Required: it is asked before the app opens, and if it is declined, the app does not load\./, trait);
+  }
+});
+
 test('a capability setting left to the host is named', async () => {
   const text = renderExplanation(explain(await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/config-left-to-host.oad.json')))), 'text');
   assert.match(text, /Its collection setting is left to the host: the app’s owner or the host’s policy supplies it when the service is connected, and it is part of what the approver answers\./);

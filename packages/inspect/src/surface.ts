@@ -3,11 +3,29 @@
  * computed from the definition alone. Shared by the explanation, the agent
  * manifest and the change explanation, so all three agree.
  */
-import { capabilityContract, originOf } from '@openappdefinition/core';
-import type { Linked } from '@openappdefinition/core';
+import { capabilityContract, givenByUse, originOf } from '@openappdefinition/core';
+import type { CapabilityContract, ContractMatch, Linked } from '@openappdefinition/core';
 import { parse, references } from '@openappdefinition/expr';
 import { asArray, asString, entriesOf, isObject, keysOf, own, strings } from './util.ts';
 import type { Obj } from './util.ts';
+
+/** The id of the core catalog, whose mark of a scope as given by use every host trusts. */
+export const CORE_CATALOG_ID = 'org.openappdefinition.core';
+
+/**
+ * How a request is given by use. `core` is true when its contract is in the
+ * core catalog, so no host asks for it in advance. Otherwise `catalog` is the
+ * id of the catalog that makes the promise, and only a host that trusts that
+ * catalog issues the grant without asking; any other host asks.
+ */
+export type ByUse = { core: true } | { core: false; catalog: string };
+
+/** Whether a request with these scopes is given by use, and on which catalog's word; undefined when it is asked. */
+export function byUseOf(match: ContractMatch<CapabilityContract> | undefined, scopes: readonly string[]): ByUse | undefined {
+  if (match === undefined || !givenByUse(match.contract, { scopes })) return undefined;
+  const id = asString(own(match.catalog, 'id')) ?? '';
+  return id === CORE_CATALOG_ID ? { core: true } : { core: false, catalog: id };
+}
 
 export function agentSurface(linked: Linked): Obj | undefined {
   const agent = own(own(linked.definition, 'surfaces'), 'agent');
