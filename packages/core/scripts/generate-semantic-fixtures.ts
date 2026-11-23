@@ -427,6 +427,7 @@ function valid(): Record<string, Doc> {
     }),
     'steps-and-scope.oad.json': stepsAndScope(),
     'views-and-voice.oad.json': viewsAndVoice(),
+    'navigation.oad.json': navigation(),
     'grants-and-parts.oad.json': grantsAndParts(),
     'static-types.oad.json': staticTypes(),
     'static-types-undeclared-output.oad.json': undeclaredOutput(),
@@ -675,6 +676,31 @@ function stepsAndScope(): Doc {
         when: { every: 'PT1H', foreground: true },
         if: "can('addLine', { qty: 1 }) && (state.last == null || canSend('lines', 'confirm', state.last))",
         do: [{ set: 'state.last', to: null }],
+      },
+    },
+  });
+}
+
+/** The main sections of an app: a computed label, a condition, an icon, and a view with only optional input. */
+function navigation(): Doc {
+  const page = (text: string): Doc => ({ body: { control: 't:label', props: { text } } });
+  return definition('com.example.semantic-navigation', 'Lists its main sections: one whose label counts the items, one offered only to the finance role, and one whose view takes only optional input; a view with a required input is reached by navigating.', {
+    roles: { finance: { description: 'Sees the totals.' } },
+    state: { items: { type: 'string[]', initial: [] } },
+    surfaces: {
+      visual: {
+        start: 'items',
+        navigation: [
+          { view: 'items', label: '=`Items (${size(state.items)})`', icon: 'list' },
+          { view: 'totals', label: 'Totals', when: "'finance' in user.roles" },
+          { view: 'settings', label: '=env.locale == \'fr\' ? \'Réglages\' : \'Settings\'', icon: 'settings' },
+        ],
+        views: {
+          items: { title: 'Items', body: { control: 't:button', props: { label: 'Open the first' }, on: { press: [{ navigate: 'item', with: { id: '=state.items[0]' } }] } } },
+          totals: page('Totals'),
+          settings: { input: { section: { type: 'string', required: false } }, ...page('Settings') },
+          item: { input: { id: { type: 'string' } }, title: '=view.id', body: { control: 't:label', props: { text: '=view.id' } } },
+        },
       },
     },
   });
@@ -1339,6 +1365,36 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('view-unknown-start.oad.json', 'view.unknown', '/surfaces/visual/start', fixture('start names a view that does not exist.', {
     surfaces: { visual: { start: 'main', views: { home: { body: { control: 't:label', props: { text: 'Hi' } } } } } },
+  }));
+  const sections = (navigation: unknown[], views: Doc = {}): Doc => ({
+    visual: {
+      start: 'home',
+      navigation,
+      views: { home: { body: { control: 't:label', props: { text: 'Home' } } }, ...views },
+    },
+  });
+  const record = { input: { id: { type: 'string' } }, body: { control: 't:label', props: { text: '=view.id' } } };
+  bad('navigation-unknown-view.oad.json', 'view.unknown', '/surfaces/visual/navigation/1/view', fixture('A main section names a view that does not exist.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { view: 'reports', label: 'Reports' }]),
+  }));
+  bad('navigation-required-input.oad.json', 'view.invalidNavigation', '/surfaces/visual/navigation/1/view', fixture('A main section names a view that needs an input, but a section is opened with none.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { view: 'record', label: 'Record' }], { record }),
+  }));
+  bad('navigation-listed-twice.oad.json', 'view.invalidNavigation', '/surfaces/visual/navigation/2/view', fixture('A view is listed twice as a main section.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { view: 'other', label: 'Other' }, { view: 'home', label: 'Start' }], { other: { body: { control: 't:label', props: { text: 'Other' } } } }),
+  }));
+  bad('navigation-label-reads-view.oad.json', 'expression.unknownRoot', '/surfaces/visual/navigation/0/label', fixture('A main section label reads view, which is not in scope there.', {
+    surfaces: sections([{ view: 'home', label: '=view.title' }]),
+  }));
+  bad('navigation-label-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/0/label', fixture('A computed main section label is a number, not a string.', {
+    state: { count: { type: 'number', initial: 0 } },
+    surfaces: sections([{ view: 'home', label: '=state.count' }]),
+  }));
+  bad('navigation-label-literal-mismatch.oad.json', 'value.typeMismatch', '/surfaces/visual/navigation/0/label', fixture('A literal main section label is a number, not a string.', {
+    surfaces: sections([{ view: 'home', label: 7 }]),
+  }));
+  bad('navigation-when-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/0/when', fixture('A main section condition is a list, not a boolean.', {
+    surfaces: sections([{ view: 'home', label: 'Home', when: 'user.roles' }]),
   }));
   bad('navigate-unknown-view.oad.json', 'view.unknown', '/surfaces/visual/views/home/body/on/press/navigate', fixture('navigate names a view that does not exist.', {
     surfaces: view({ control: 't:button', props: { label: 'Settings' }, on: { press: { navigate: 'settings' } } }),

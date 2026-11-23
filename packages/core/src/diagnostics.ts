@@ -113,7 +113,8 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'slot.unknown': { severity: 'error', applies: 'definition', rule: 'slots names slots the control contract declares.' },
   'slot.missing': { severity: 'error', applies: 'definition', rule: 'Every required slot of the control contract is filled.' },
   'node.children': { severity: 'error', applies: 'definition', rule: 'children respects the contract: none allows no children, one allows at most one.' },
-  'view.unknown': { severity: 'error', applies: 'definition', rule: 'start and every navigate step name a declared view.' },
+  'view.unknown': { severity: 'error', applies: 'definition', rule: 'start, every navigation entry and every navigate step name a declared view.' },
+  'view.invalidNavigation': { severity: 'error', applies: 'definition', rule: 'A navigation entry names a view whose input has no required field, and no view is listed twice.' },
 
   // Flows, exports and surfaces
   'flow.unknown': { severity: 'error', applies: 'definition', rule: 'send steps and canSend calls name a declared flow.' },

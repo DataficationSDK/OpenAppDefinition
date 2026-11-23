@@ -75,6 +75,7 @@ const definition: Definition = {
   surfaces: {
     visual: {
       start: 'home',
+      navigation: [{ view: 'home', label: '=`Home (${size(state.rows)})`', when: 'size(state.rows) > 0' }],
       views: {
         home: {
           title: '=view.q',
@@ -134,6 +135,8 @@ test('every position has the roots of the table in validation.md', () => {
     ['/flows/f/states/a/on/go/do/0/to', [...base, 'event', 'item', 'index']],
     ['/surfaces/visual/views/home/state/draft/initial', ['env', 'state', 'user', 'view']],
     ['/surfaces/visual/views/home/title', [...base, 'view']],
+    ['/surfaces/visual/navigation/0/label', base],
+    ['/surfaces/visual/navigation/0/when', base],
     ['/surfaces/visual/views/home/body/each/in', [...base, 'view']],
     // The node's each names its element but not its position, so index is a root.
     ['/surfaces/visual/views/home/body/on/select/0/to', [...base, 'view', 'event', 'index']],
@@ -204,6 +207,8 @@ test('random and uuid only in step expressions, never in path selectors; can and
     ['/flows/f/states/a/on/go/do/0/to', true],
     ['/surfaces/visual/views/home/body/on/select/0/to', true],
     ['/surfaces/visual/views/home/title', false],
+    ['/surfaces/visual/navigation/0/label', false],
+    ['/surfaces/visual/navigation/0/when', false],
   ];
   for (const [pointer, allowed] of effects) assert.equal(at(pointer).effects, allowed, `effects at ${pointer}`);
   const questions: [string, boolean][] = [
@@ -221,6 +226,8 @@ test('random and uuid only in step expressions, never in path selectors; can and
     ['/flows/f/states/a/on/go/do/0/to', true],
     ['/surfaces/visual/views/home/state/draft/initial', true],
     ['/surfaces/visual/views/home/title', true],
+    ['/surfaces/visual/navigation/0/label', true],
+    ['/surfaces/visual/navigation/0/when', true],
     ['/surfaces/voice/intents/go/reply', true],
   ];
   for (const [pointer, allowed] of questions) assert.equal(at(pointer).questions, allowed, `questions at ${pointer}`);
@@ -231,5 +238,20 @@ test('positions are named', () => {
   assert.equal(at('/surfaces/visual/views/home/state/draft/initial').position, 'viewStateInitial');
   assert.equal(at('/surfaces/visual/views/home/body/on/select/0/to').position, 'step');
   assert.equal(at('/surfaces/voice/announce/flow:f').position, 'announce');
+  assert.equal(at('/surfaces/visual/navigation/0/label').position, 'navigationLabel');
+  assert.equal(at('/surfaces/visual/navigation/0/label').kind, 'dynamic');
+  assert.equal(at('/surfaces/visual/navigation/0/when').position, 'navigationWhen');
+  assert.equal(at('/surfaces/visual/navigation/0/when').kind, 'expression');
   assert.equal(at('/surfaces/visual/views/home/body/slots/row/bind/value').pathKind, 'bind');
+});
+
+test('walkDefinition visits the label and condition of each main section, outside every view', () => {
+  const seen = new Map<string, { view?: string; roots: string[] }>();
+  walkDefinition(linked!, { site: (site, ctx) => seen.set(site.pointer, { ...(ctx.view === undefined ? {} : { view: ctx.view }), roots: [...ctx.roots] }) });
+  for (const key of ['label', 'when']) {
+    const visit = seen.get(`/surfaces/visual/navigation/0/${key}`);
+    assert.ok(visit, key);
+    assert.equal(visit.view, undefined, key);
+    assert.equal(visit.roots.includes('view'), false, key);
+  }
 });

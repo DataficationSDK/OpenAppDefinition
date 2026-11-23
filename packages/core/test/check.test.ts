@@ -380,3 +380,37 @@ test('a scope given by use is never the scope of an event, and its operations ar
   // An operation under an undeclared scope is reported as undeclared only.
   assert.deepEqual(report(use, { operations: { a: { ...op('write'), scope: 'photos.other' } } }), ['scope.undeclared /contracts/photos/interface/operations/a/scope']);
 });
+
+test('each main section names a declared view that takes no required input, listed once', () => {
+  const label = (value: string) => ({ body: { control: 'ui:text', props: { value } } });
+  const report = (navigation: unknown[]): string[] => check(definition({
+    surfaces: {
+      visual: {
+        start: 'home',
+        navigation: navigation as never,
+        views: {
+          home: label('Home'),
+          search: { input: { q: { type: 'string', required: false }, page: { type: 'integer', default: 1 } }, ...label('Search') },
+          record: { input: { id: { type: 'string' }, note: { type: 'string', required: false } }, ...label('Record') },
+        },
+      },
+    },
+  }), registry).diagnostics.map((d) => `${d.code} ${d.pointer}`);
+  const entry = (view: string) => ({ view, label: view });
+  assert.deepEqual(report([entry('home'), entry('search')]), []);
+  assert.deepEqual(report([entry('home'), entry('reports')]), ['view.unknown /surfaces/visual/navigation/1/view']);
+  assert.deepEqual(report([entry('back')]), ['view.unknown /surfaces/visual/navigation/0/view']);
+  assert.deepEqual(report([entry('record')]), ['view.invalidNavigation /surfaces/visual/navigation/0/view']);
+  // A view listed twice is reported at each entry after the first.
+  assert.deepEqual(report([entry('home'), entry('search'), entry('home'), entry('home')]), [
+    'view.invalidNavigation /surfaces/visual/navigation/2/view',
+    'view.invalidNavigation /surfaces/visual/navigation/3/view',
+  ]);
+  // A view that needs input and is listed twice is reported once for each entry.
+  assert.deepEqual(report([entry('record'), entry('record')]), [
+    'view.invalidNavigation /surfaces/visual/navigation/0/view',
+    'view.invalidNavigation /surfaces/visual/navigation/1/view',
+  ]);
+  const message = check(definition({ surfaces: { visual: { start: 'home', navigation: [entry('record')], views: { home: label('Home'), record: { input: { id: { type: 'string' } }, ...label('R') } } } } }), registry).diagnostics[0]!.message;
+  assert.match(message, /record needs the input id/);
+});

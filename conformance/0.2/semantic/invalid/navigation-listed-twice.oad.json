@@ -1,0 +1,54 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A view is listed twice as a main section."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "Home"
+        },
+        {
+          "view": "other",
+          "label": "Other"
+        },
+        {
+          "view": "home",
+          "label": "Start"
+        }
+      ],
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Home"
+            }
+          }
+        },
+        "other": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Other"
+            }
+          }
+        }
+      }
+    }
+  }
+}

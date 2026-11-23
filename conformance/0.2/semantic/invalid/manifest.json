@@ -492,6 +492,48 @@
     "violates": "start names a view that does not exist."
   },
   {
+    "file": "navigation-unknown-view.oad.json",
+    "code": "view.unknown",
+    "pointer": "/surfaces/visual/navigation/1/view",
+    "violates": "A main section names a view that does not exist."
+  },
+  {
+    "file": "navigation-required-input.oad.json",
+    "code": "view.invalidNavigation",
+    "pointer": "/surfaces/visual/navigation/1/view",
+    "violates": "A main section names a view that needs an input, but a section is opened with none."
+  },
+  {
+    "file": "navigation-listed-twice.oad.json",
+    "code": "view.invalidNavigation",
+    "pointer": "/surfaces/visual/navigation/2/view",
+    "violates": "A view is listed twice as a main section."
+  },
+  {
+    "file": "navigation-label-reads-view.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/surfaces/visual/navigation/0/label",
+    "violates": "A main section label reads view, which is not in scope there."
+  },
+  {
+    "file": "navigation-label-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/label",
+    "violates": "A computed main section label is a number, not a string."
+  },
+  {
+    "file": "navigation-label-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/label",
+    "violates": "A literal main section label is a number, not a string."
+  },
+  {
+    "file": "navigation-when-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/when",
+    "violates": "A main section condition is a list, not a boolean."
+  },
+  {
     "file": "navigate-unknown-view.oad.json",
     "code": "view.unknown",
     "pointer": "/surfaces/visual/views/home/body/on/press/navigate",

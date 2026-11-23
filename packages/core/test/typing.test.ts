@@ -331,6 +331,30 @@ test('each grant request is typed as held and declined, both boolean', () => {
   assert.deepEqual(derive('grants.write.declined'), ['expression.unknownMember /state/flag/derive']);
 });
 
+test('a main section: a computed label is a string, a condition a boolean, a literal label a string, and view is not in scope', () => {
+  const run = (entry: Record<string, unknown>): string[] => found(check(definition({
+    state: { count: { type: 'number', initial: 0 }, names: { type: 'string[]', initial: [] } },
+    surfaces: { visual: { start: 'home', navigation: [{ view: 'home', ...entry } as never], views: { home: { body: { control: 'ui:box' } } } } },
+  }), registry).diagnostics);
+  assert.deepEqual(run({ label: '=`Home (${state.count})`', when: 'state.count > 0' }), []);
+  assert.deepEqual(run({ label: '=state.names[0]', when: "'admin' in user.roles" }), []);
+  assert.deepEqual(run({ label: 'Home' }), []);
+  assert.deepEqual(run({ label: '==Home' }), []);
+  assert.deepEqual(run({ label: '=state.count' }), ['expression.typeMismatch /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(run({ label: '=state.names' }), ['expression.typeMismatch /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(run({ label: 7 }), ['value.typeMismatch /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(run({ label: { text: 'Home' } }), ['value.typeMismatch /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(run({ label: 'Home', when: 'state.count' }), ['expression.typeMismatch /surfaces/visual/navigation/0/when']);
+  // A main section sees the base roots and no view.
+  assert.deepEqual(run({ label: '=view.title' }), ['expression.unknownRoot /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(run({ label: 'Home', when: 'view.open' }), ['expression.unknownRoot /surfaces/visual/navigation/0/when']);
+  assert.deepEqual(run({ label: 'Home', when: 'input.x' }), ['expression.unknownRoot /surfaces/visual/navigation/0/when']);
+  // Every reference rule applies.
+  assert.deepEqual(run({ label: '=state.cuont' }), ['reference.unknownState /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(run({ label: 'Home', when: 'flows.tour.state == "a"' }), ['reference.unknownFlow /surfaces/visual/navigation/0/when']);
+  assert.deepEqual(run({ label: '=nope(1)' }), ['expression.unknownFunction /surfaces/visual/navigation/0/label']);
+});
+
 test('the local name of a step with orElse is the union of its output and its fallback', () => {
   const steps = (orElse: unknown): unknown[] => [{ call: 'store.get', with: { id: 'a' }, as: 'x', ...(orElse === undefined ? {} : { orElse }) }, { set: 'state.name', to: '=x.nme' }];
   const run = (orElse: unknown): string[] => found(check(definition({

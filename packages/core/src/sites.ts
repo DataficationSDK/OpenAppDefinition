@@ -41,6 +41,8 @@ export type SitePosition =
   | 'collection'
   | 'partWith'
   | 'exportInput'
+  | 'navigationLabel'
+  | 'navigationWhen'
   | 'viewTitle'
   | 'viewStateInitial'
   | 'node'
@@ -420,6 +422,12 @@ class Walker {
     }
     const surfaces = own(def, 'surfaces');
     const visual = own(surfaces, 'visual');
+    // A main section's label and condition see the base roots, and no view.
+    asArray(own(visual, 'navigation')).forEach((entry, i) => {
+      const p = `/surfaces/visual/navigation/${i}`;
+      this.emit('dynamic', own(entry, 'label'), `${p}/label`, top('navigationLabel', BASE_ROOTS));
+      this.emit('expression', own(entry, 'when'), `${p}/when`, top('navigationWhen', BASE_ROOTS));
+    });
     for (const [viewName, view] of entriesOf(own(visual, 'views'))) {
       const p = joinPointer('/surfaces/visual/views', viewName);
       for (const [entry, decl] of entriesOf(own(view, 'state'))) {

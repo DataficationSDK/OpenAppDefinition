@@ -429,9 +429,26 @@ export interface View {
   body: ViewNode;
 }
 
+/**
+ * One of the app's main sections: a view that takes no required input, the
+ * name it is shown under, and when it is offered.
+ */
+export interface NavigationEntry {
+  /** A declared view whose input has no required field. A view is listed at most once. */
+  view: string;
+  /** The section's name, evaluated with the base roots. */
+  label: DynamicValue;
+  /** A semantic icon name, as `meta.icon` takes. */
+  icon?: string;
+  /** The section is offered only while this is `true`. It decides what is offered, never what is allowed. */
+  when?: Expression;
+}
+
 export interface VisualSurface {
   start: string;
   views: Record<string, View>;
+  /** The app's main sections, in order: 1 to 12 entries. */
+  navigation?: NavigationEntry[];
 }
 
 export interface VoiceIntent {

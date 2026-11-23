@@ -443,7 +443,7 @@ type Place =
   | { kind: 'partial'; type: () => StaticType; what: string };
 
 /** Expression sites (written without `=`) whose value must be a boolean, by position. */
-const CONDITION_POSITIONS: ReadonlySet<string> = new Set(['allow', 'requireThat', 'ruleIf', 'becomes', 'sourceWhen', 'transitionIf', 'transitionAllow', 'grantWhere', 'partGrantWhere']);
+const CONDITION_POSITIONS: ReadonlySet<string> = new Set(['allow', 'requireThat', 'ruleIf', 'becomes', 'sourceWhen', 'transitionIf', 'transitionAllow', 'grantWhere', 'partGrantWhere', 'navigationWhen']);
 const ANY_LIST = listOf(ANY);
 /** A selector expression with no type of its own, for typing a path apart from its selectors. */
 const NULL_TREE: Expr = { kind: 'literal', pos: 0, value: null };
@@ -774,6 +774,9 @@ class DefinitionChecker {
         this.places.set(joinPointer('/surfaces/visual/views', view, 'state', entry, 'initial'), { kind: 'whole', type, what: `the initial value of view state ${entry}` });
       }
     }
+    asArray(own(own(own(this.def, 'surfaces'), 'visual'), 'navigation')).forEach((_, i) => {
+      this.places.set(`/surfaces/visual/navigation/${i}/label`, { kind: 'whole', type: () => STRING, what: `the label of main section ${i + 1}` });
+    });
   }
 
   private resolved(type: unknown, ctx: TypeContext = this.tctx): ResolvedType | undefined {
@@ -2493,11 +2496,42 @@ class DefinitionChecker {
     return true;
   }
 
+  /**
+   * Each main section names a declared view (`view.unknown`) that takes no
+   * required input, and no view is listed twice (`view.invalidNavigation`,
+   * at each entry after the first). A literal label is a string.
+   */
+  private navigationChecks(entries: readonly unknown[]): void {
+    const listed = new Set<string>();
+    entries.forEach((entry, i) => {
+      const p = `/surfaces/visual/navigation/${i}`;
+      const label = staticValue(own(entry, 'label'));
+      if (label !== undefined && typeof label.value !== 'string') this.add('value.typeMismatch', `${p}/label`, 'the label of a main section must be a string');
+      const view = asString(own(entry, 'view'));
+      if (view === undefined) return;
+      if (!Object.hasOwn(this.views, view)) {
+        this.add('view.unknown', `${p}/view`, `${view} is not a view`);
+        return;
+      }
+      if (listed.has(view)) {
+        this.add('view.invalidNavigation', `${p}/view`, `${view} is already listed as a main section; a view is listed once`);
+        return;
+      }
+      listed.add(view);
+      const input = asObject(own(own(this.views, view), 'input'));
+      const required = Object.keys(input).filter((name) => isRequiredField(input[name]));
+      if (required.length > 0) {
+        this.add('view.invalidNavigation', `${p}/view`, `${view} needs the input ${required.join(', ')}, but a main section is opened with no input`);
+      }
+    });
+  }
+
   private surfaceChecks(): void {
     const surfaces = own(this.def, 'surfaces');
     const visual = own(surfaces, 'visual');
     const start = asString(own(visual, 'start'));
     if (start !== undefined && !Object.hasOwn(this.views, start)) this.add('view.unknown', '/surfaces/visual/start', `${start} is not a view`);
+    this.navigationChecks(asArray(own(visual, 'navigation')));
 
     const agent = own(surfaces, 'agent');
     const tools = own(agent, 'tools');
