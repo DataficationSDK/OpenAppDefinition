@@ -349,3 +349,34 @@ test('a list type at the end of a long chain of references is still known to be 
   const doc = definition({ types: types as Definition['types'], state: { n: { type: 'T0', initial: 1 } }, actions: { a: { description: 'A.', steps: [{ append: 'state.n', value: 2 }] } } });
   assert.deepEqual(check(doc, registry).diagnostics.map((d) => `${d.code} ${d.pointer}`), ['write.notList /actions/a/steps/0/append']);
 });
+
+test('a scope given by use is never the scope of an event, and its operations are interactive or read', () => {
+  const report = (scope: Record<string, unknown>, iface: Record<string, unknown>): string[] => checkCatalog({
+    oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'C.' },
+    contracts: { photos: { kind: 'capability', intent: 'Photos.', interface: { scopes: { 'photos.pick': { description: 'Choose photos.', sensitivity: 'low', ...scope } }, ...iface } } },
+  }).diagnostics.map((d) => `${d.code} ${d.pointer}`);
+  const use = { consent: 'use' };
+  const op = (effect: string, interactive?: boolean) => ({ description: 'Do it.', scope: 'photos.pick', effect, ...(interactive === undefined ? {} : { interactive }) });
+  const ev = () => ({ description: 'Happened.', scope: 'photos.pick' });
+  // An event under such a scope.
+  assert.deepEqual(report(use, { events: { added: ev() } }), ['contract.invalidConsent /contracts/photos/interface/events/added/scope']);
+  // Operations that are not interactive: write and external are at fault, read is allowed.
+  assert.deepEqual(report(use, { operations: { remove: op('write') } }), ['contract.invalidConsent /contracts/photos/interface/operations/remove/scope']);
+  assert.deepEqual(report(use, { operations: { post: op('external', false) } }), ['contract.invalidConsent /contracts/photos/interface/operations/post/scope']);
+  assert.deepEqual(report(use, { operations: { read: op('read') } }), []);
+  // An interactive operation of any effect is allowed.
+  assert.deepEqual(report(use, { operations: { a: op('read', true), b: op('write', true), c: op('external', true) } }), []);
+  // Reported once for each event or operation at fault.
+  assert.deepEqual(report(use, { operations: { a: op('write'), b: op('external'), c: op('read') }, events: { x: ev(), y: ev() } }).sort(), [
+    'contract.invalidConsent /contracts/photos/interface/events/x/scope',
+    'contract.invalidConsent /contracts/photos/interface/events/y/scope',
+    'contract.invalidConsent /contracts/photos/interface/operations/a/scope',
+    'contract.invalidConsent /contracts/photos/interface/operations/b/scope',
+  ]);
+  // A scope that is asked, explicitly or by default, is never reported.
+  const everything = { operations: { a: op('write'), b: op('external'), c: op('read') }, events: { x: ev() } };
+  assert.deepEqual(report({ consent: 'asked' }, everything), []);
+  assert.deepEqual(report({}, everything), []);
+  // An operation under an undeclared scope is reported as undeclared only.
+  assert.deepEqual(report(use, { operations: { a: { ...op('write'), scope: 'photos.other' } } }), ['scope.undeclared /contracts/photos/interface/operations/a/scope']);
+});

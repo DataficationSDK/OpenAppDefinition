@@ -581,6 +581,13 @@ export interface CapabilityEvent {
 export interface ScopeDeclaration {
   description: string;
   sensitivity: 'low' | 'medium' | 'high';
+  /**
+   * `asked` (the default) or `use`. A scope given by use promises that
+   * nothing happens under it unless a person does it themselves at that
+   * moment in the host's own interface, or has already handed the app the
+   * thing acted on; a request whose scopes are all given by use is not asked.
+   */
+  consent?: 'asked' | 'use';
 }
 
 export type Trait = 'background' | 'offline' | 'multiUser' | 'egress' | 'personal';

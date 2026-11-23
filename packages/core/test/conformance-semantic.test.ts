@@ -149,6 +149,14 @@ test('the core catalog passes checkCatalog', () => {
   assert.deepEqual(diagnostics, [], format(diagnostics));
 });
 
+test('the core catalog gives by use exactly the scopes of choosing, capturing, saving and sharing', () => {
+  const byUse: string[] = [];
+  for (const contract of Object.values((core as { contracts: Record<string, { interface: { scopes?: Record<string, { consent?: string }> } }> }).contracts)) {
+    for (const [name, scope] of Object.entries(contract.interface.scopes ?? {})) if (scope.consent === 'use') byUse.push(name);
+  }
+  assert.deepEqual(byUse.sort(), ['files.pick', 'files.read', 'files.save', 'media.camera', 'media.microphone', 'share.send']);
+});
+
 // The schema-level catalog fixtures, including those that use other catalogs,
 // are semantically clean against the core catalog.
 const catalogValidDir = new URL('conformance/0.2/catalogs/valid/', repo);

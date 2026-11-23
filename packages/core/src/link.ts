@@ -376,6 +376,25 @@ export function scopeDeclaration(linked: Linked, capability: string, scope: stri
   return isObject(found) ? (found as unknown as ScopeDeclaration) : undefined;
 }
 
+/**
+ * Whether a grant request is given by use: true exactly when it names at
+ * least one scope and every scope it names is declared by `contract` with
+ * `consent: "use"`. A scope the contract does not declare, or declares as
+ * asked, makes it false; so does a request with no scopes. `operations` only
+ * narrows what the grant covers, so it does not change the answer.
+ *
+ * A host issues the grant for a request given by use without asking anyone,
+ * and records that nobody was asked (core.md section 6, "When a request is
+ * asked"). A host that does not trust the catalog the contract came from
+ * should treat its scopes as asked and not call this.
+ */
+export function givenByUse(contract: CapabilityContract, request: { scopes: readonly string[]; operations?: readonly string[] }): boolean {
+  const scopes = own(request, 'scopes');
+  if (!Array.isArray(scopes) || scopes.length === 0) return false;
+  const declared = own(own(contract, 'interface'), 'scopes');
+  return scopes.every((scope) => typeof scope === 'string' && own(own(declared, scope), 'consent') === 'use');
+}
+
 export interface CatalogTypeMatch {
   schema: TypeSchema;
   catalog: Catalog;

@@ -1,0 +1,31 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "An operation under a scope given by use writes without being interactive."
+  },
+  "contracts": {
+    "picker": {
+      "kind": "capability",
+      "intent": "Let a person choose a photo.",
+      "interface": {
+        "scopes": {
+          "photos.pick": {
+            "description": "Ask the person to choose a photo.",
+            "sensitivity": "low",
+            "consent": "use"
+          }
+        },
+        "operations": {
+          "remove": {
+            "description": "Delete a photo from the library.",
+            "scope": "photos.pick",
+            "effect": "write"
+          }
+        }
+      }
+    }
+  }
+}

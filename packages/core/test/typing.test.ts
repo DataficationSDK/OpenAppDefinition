@@ -315,6 +315,22 @@ test('roots are typed at every position', () => {
   ].sort((x, y) => (x.split(' ')[1]! < y.split(' ')[1]! ? -1 : x.split(' ')[1]! > y.split(' ')[1]! ? 1 : 0)));
 });
 
+test('each grant request is typed as held and declined, both boolean', () => {
+  const derive = (expr: string): string[] => found(check(definition({
+    capabilities: { store },
+    grants: { read },
+    state: { flag: { type: 'boolean', derive: expr } },
+  }), registry).diagnostics);
+  assert.deepEqual(derive('grants.read.held'), []);
+  assert.deepEqual(derive('grants.read.declined'), []);
+  assert.deepEqual(derive('!grants.read.declined && !grants.read.held'), []);
+  assert.deepEqual(derive("grants.read['declined']"), []);
+  assert.deepEqual(derive('grants.read.declined + 1'), ['expression.typeMismatch /state/flag/derive']);
+  assert.deepEqual(derive('grants.read.asked'), ['expression.unknownMember /state/flag/derive']);
+  assert.deepEqual(derive('grants.read.decline'), ['expression.unknownMember /state/flag/derive']);
+  assert.deepEqual(derive('grants.write.declined'), ['expression.unknownMember /state/flag/derive']);
+});
+
 test('the local name of a step with orElse is the union of its output and its fallback', () => {
   const steps = (orElse: unknown): unknown[] => [{ call: 'store.get', with: { id: 'a' }, as: 'x', ...(orElse === undefined ? {} : { orElse }) }, { set: 'state.name', to: '=x.nme' }];
   const run = (orElse: unknown): string[] => found(check(definition({

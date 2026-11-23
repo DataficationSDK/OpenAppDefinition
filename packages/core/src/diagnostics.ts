@@ -133,6 +133,7 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'contract.unknownReference': { severity: 'error', applies: 'catalog', rule: 'labelProp names a declared prop, degradeTo names another control contract of this catalog or of a catalog it uses, and deprecated.replacement names another contract of the same kind in this catalog.' },
   'contract.invalidRequires': { severity: 'error', applies: 'catalog', rule: 'requires entries name a capability contract of this catalog or of a catalog it uses, and scopes that contract declares.' },
   'contract.invalidPaging': { severity: 'error', applies: 'catalog', rule: 'An operation that declares paging has a map output naming the next and items members, items is a list, and cursor is an optional string input field.' },
+  'contract.invalidConsent': { severity: 'error', applies: 'catalog', rule: 'A scope given by use (consent "use") is not the scope of an event, and every operation under it that is not interactive has effect read.' },
   'contract.egressWithoutOrigin': { severity: 'error', applies: 'catalog', rule: 'A capability contract with the egress trait declares a config field named origin.', schemaEnforced: true },
   'contract.outputShadowsProp': { severity: 'error', applies: 'catalog', rule: 'A control output does not share a name with a prop of the same control.' },
   'contract.valueChangeMismatch': { severity: 'warning', applies: 'catalog', rule: 'A bindable prop named value and a change event of the same control carry a payload field value of the same type.' },

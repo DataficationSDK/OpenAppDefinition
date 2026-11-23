@@ -210,7 +210,7 @@ export class TypeComparer {
 const SOURCE_STATUS: MapType = mapOf({ status: STRING, error: mapOf({ code: STRING, message: STRING }), updatedAt: STRING, partial: BOOLEAN });
 const AVAILABLE: MapType = mapOf({ available: BOOLEAN });
 const FLOW_STATE: MapType = mapOf({ state: STRING });
-const HELD: MapType = mapOf({ held: BOOLEAN });
+const GRANT_STATUS: MapType = mapOf({ held: BOOLEAN, declined: BOOLEAN });
 /** The static type of `error` in `onError` steps and in `orElse`. */
 export const ERROR_TYPE: MapType = mapOf({ code: STRING, message: STRING });
 /** The static type of `event` for a flow's events. */
@@ -398,7 +398,7 @@ export class DefinitionTypes {
   }
 
   private grants(): StaticType {
-    return this.cache.get('grants', () => mapOf(new Map(keysOf(own(this.def, 'grants')).map((k) => [k, HELD]))));
+    return this.cache.get('grants', () => mapOf(new Map(keysOf(own(this.def, 'grants')).map((k) => [k, GRANT_STATUS]))));
   }
 
   /** `parts`: a member for each part, `{ state: S }` with what the part exports; `any` for a part that did not resolve. */

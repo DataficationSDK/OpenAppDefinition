@@ -12,11 +12,12 @@ import {
   controlContract,
   digest,
   digestSync,
+  givenByUse,
   link,
   operation,
   scopeDeclaration,
 } from '../src/index.ts';
-import type { Catalog, Definition } from '../src/index.ts';
+import type { CapabilityContract, Catalog, Definition } from '../src/index.ts';
 import { loadRegistryFromDirectory } from '../src/node.ts';
 
 function catalog(version: string): Catalog {
@@ -237,4 +238,31 @@ test('part.tooDeep does not depend on the order in which includes are met', () =
   assert.deepEqual(codes(['com.example.b1', 'com.example.x']), ['part.tooDeep /uses/definitions/d0']);
   assert.deepEqual(codes(['com.example.b1']), ['part.tooDeep /uses/definitions/d0']);
   assert.deepEqual(codes(['com.example.x']), []);
+});
+
+test('givenByUse is true exactly when a request names scopes and every one is given by use', () => {
+  const contract = {
+    kind: 'capability',
+    intent: 'Files a person chooses.',
+    interface: {
+      scopes: {
+        'files.pick': { description: 'Choose files.', sensitivity: 'low', consent: 'use' },
+        'files.save': { description: 'Save files.', sensitivity: 'low', consent: 'use' },
+        'files.list': { description: 'List files.', sensitivity: 'medium', consent: 'asked' },
+        'files.watch': { description: 'Watch files.', sensitivity: 'medium' },
+      },
+    },
+  } as CapabilityContract;
+  assert.equal(givenByUse(contract, { scopes: ['files.pick'] }), true);
+  assert.equal(givenByUse(contract, { scopes: ['files.pick', 'files.save'], operations: ['pick'] }), true);
+  assert.equal(givenByUse(contract, { scopes: ['files.pick', 'files.list'] }), false);
+  assert.equal(givenByUse(contract, { scopes: ['files.watch'] }), false);
+  assert.equal(givenByUse(contract, { scopes: ['files.list'] }), false);
+  assert.equal(givenByUse(contract, { scopes: [] }), false);
+  // A scope the contract does not declare makes it false.
+  assert.equal(givenByUse(contract, { scopes: ['files.pick', 'files.delete'] }), false);
+  assert.equal(givenByUse(contract, { scopes: ['__proto__'] }), false);
+  // A contract with no scopes, or a malformed request, is never given by use.
+  assert.equal(givenByUse({ kind: 'capability', intent: 'None.', interface: {} }, { scopes: ['files.pick'] }), false);
+  assert.equal(givenByUse(contract, { scopes: 'files.pick' } as never), false);
 });

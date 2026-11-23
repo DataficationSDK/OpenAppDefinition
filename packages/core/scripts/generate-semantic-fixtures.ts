@@ -1915,6 +1915,19 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('catalog-paging-next-missing.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/next', catalogUsing('The output of an operation that pages names no next member.', pagedOp({ input: cursorInput, output: { type: 'object', properties: { items: { type: 'array' } } }, paging })));
   bad('catalog-paging-items-not-list.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/items', catalogUsing('The items member of a paged output is not a list.', pagedOp({ input: cursorInput, output: { type: 'object', properties: { items: { $ref: 't:Item' }, next: { type: ['string', 'null'] } } }, paging })));
   bad('catalog-paging-cursor-required.oadcatalog.json', 'contract.invalidPaging', '/contracts/stub/interface/operations/list/paging/cursor', catalogUsing('The cursor input of an operation that pages is required.', pagedOp({ input: { cursor: { type: 'string' } }, output: 't:ItemPage', paging })));
+  const pickerWith = (iface: Doc): Doc => ({
+    picker: { kind: 'capability', intent: 'Let a person choose a photo.', interface: { scopes: { 'photos.pick': { description: 'Ask the person to choose a photo.', sensitivity: 'low', consent: 'use' } }, ...iface } },
+  });
+  bad('catalog-consent-event.oadcatalog.json', 'contract.invalidConsent', '/contracts/picker/interface/events/added/scope', catalog('An event is under a scope given by use.', pickerWith({
+    operations: { choose: { description: 'Ask the person to choose a photo.', scope: 'photos.pick', effect: 'read', interactive: true } },
+    events: { added: { description: 'A photo was added to the library.', scope: 'photos.pick' } },
+  })));
+  bad('catalog-consent-write.oadcatalog.json', 'contract.invalidConsent', '/contracts/picker/interface/operations/remove/scope', catalog('An operation under a scope given by use writes without being interactive.', pickerWith({
+    operations: { remove: { description: 'Delete a photo from the library.', scope: 'photos.pick', effect: 'write' } },
+  })));
+  bad('catalog-consent-external.oadcatalog.json', 'contract.invalidConsent', '/contracts/picker/interface/operations/post/scope', catalog('An operation under a scope given by use acts in the world without being interactive.', pickerWith({
+    operations: { post: { description: 'Publish a photo.', scope: 'photos.pick', effect: 'external' } },
+  })));
   bad('catalog-pattern-outside-dialect.oadcatalog.json', 'type.invalid', '/types/Code/pattern', catalogUsing('A type pattern uses a backreference, which the pattern dialect does not have.', { stub }, {
     types: { Code: { type: 'string', pattern: '^(a)\\1$' } },
   }));
@@ -1957,6 +1970,16 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('types-unknown-grant.oad.json', 'expression.unknownMember', '/state/held/derive', ledger('An expression reads a grant request that the definition does not make.', {
     state: { held: { type: 'boolean', derive: 'grants.readSavings.held' } },
+  }));
+  bad('types-grant-declined-mismatch.oad.json', 'expression.typeMismatch', '/state/refusals/derive', ledger('An expression reads whether a grant request is declined, which is a boolean, into a number.', {
+    capabilities: { bank },
+    grants: { readBank },
+    state: { offered: { type: 'boolean', derive: '!grants.readBank.declined && !grants.readBank.held' }, refusals: { type: 'number', derive: 'grants.readBank.declined' } },
+  }));
+  bad('types-grant-unknown-status.oad.json', 'expression.unknownMember', '/state/refused/derive', ledger('An expression reads a member of a grant request other than held and declined.', {
+    capabilities: { bank },
+    grants: { readBank },
+    state: { refused: { type: 'boolean', derive: 'grants.readBank.refused' } },
   }));
 
   // Every kind of place a value goes

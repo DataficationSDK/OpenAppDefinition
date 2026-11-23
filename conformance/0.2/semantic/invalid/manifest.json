@@ -1332,6 +1332,24 @@
     "violates": "The cursor input of an operation that pages is required."
   },
   {
+    "file": "catalog-consent-event.oadcatalog.json",
+    "code": "contract.invalidConsent",
+    "pointer": "/contracts/picker/interface/events/added/scope",
+    "violates": "An event is under a scope given by use."
+  },
+  {
+    "file": "catalog-consent-write.oadcatalog.json",
+    "code": "contract.invalidConsent",
+    "pointer": "/contracts/picker/interface/operations/remove/scope",
+    "violates": "An operation under a scope given by use writes without being interactive."
+  },
+  {
+    "file": "catalog-consent-external.oadcatalog.json",
+    "code": "contract.invalidConsent",
+    "pointer": "/contracts/picker/interface/operations/post/scope",
+    "violates": "An operation under a scope given by use acts in the world without being interactive."
+  },
+  {
     "file": "catalog-pattern-outside-dialect.oadcatalog.json",
     "code": "type.invalid",
     "pointer": "/types/Code/pattern",
@@ -1378,6 +1396,18 @@
     "code": "expression.unknownMember",
     "pointer": "/state/held/derive",
     "violates": "An expression reads a grant request that the definition does not make."
+  },
+  {
+    "file": "types-grant-declined-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/state/refusals/derive",
+    "violates": "An expression reads whether a grant request is declined, which is a boolean, into a number."
+  },
+  {
+    "file": "types-grant-unknown-status.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/state/refused/derive",
+    "violates": "An expression reads a member of a grant request other than held and declined."
   },
   {
     "file": "types-initial-mismatch.oad.json",

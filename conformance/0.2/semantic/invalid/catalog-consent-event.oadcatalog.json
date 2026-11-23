@@ -1,0 +1,38 @@
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.semantic-catalog",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic catalog fixture",
+    "description": "An event is under a scope given by use."
+  },
+  "contracts": {
+    "picker": {
+      "kind": "capability",
+      "intent": "Let a person choose a photo.",
+      "interface": {
+        "scopes": {
+          "photos.pick": {
+            "description": "Ask the person to choose a photo.",
+            "sensitivity": "low",
+            "consent": "use"
+          }
+        },
+        "operations": {
+          "choose": {
+            "description": "Ask the person to choose a photo.",
+            "scope": "photos.pick",
+            "effect": "read",
+            "interactive": true
+          }
+        },
+        "events": {
+          "added": {
+            "description": "A photo was added to the library.",
+            "scope": "photos.pick"
+          }
+        }
+      }
+    }
+  }
+}

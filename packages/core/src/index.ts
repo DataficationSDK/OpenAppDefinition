@@ -30,6 +30,7 @@ export {
   operation,
   capabilityEvent,
   scopeDeclaration,
+  givenByUse,
   catalogType,
   capabilities,
   splitContractRef,

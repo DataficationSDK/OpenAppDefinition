@@ -47,6 +47,11 @@ function checkScopeName(scope: string, pointer: string, diags: Diagnostics): voi
   }
 }
 
+/** Whether a declared scope is marked `consent: "use"`. */
+function scopeGivenByUse(scopes: Obj, scope: string): boolean {
+  return own(own(scopes, scope), 'consent') === 'use';
+}
+
 /** What the checks of one catalog share. */
 interface CatalogScope {
   catalog: Catalog;
@@ -121,6 +126,9 @@ function checkCapability(contract: Obj, scope: CatalogScope, p: string): void {
     if (own(decl, 'output') !== undefined) checkTypeRef(ctx, own(decl, 'output'), `${op_}/output`, diags);
     const opScope = asString(own(decl, 'scope'));
     if (opScope !== undefined && !Object.hasOwn(scopes, opScope)) diags.add('scope.undeclared', `${op_}/scope`, `scope ${opScope} is not declared in scopes`);
+    else if (opScope !== undefined && scopeGivenByUse(scopes, opScope) && own(decl, 'interactive') !== true && own(decl, 'effect') !== 'read') {
+      diags.add('contract.invalidConsent', `${op_}/scope`, `operation ${op} is under scope ${opScope}, which is given by use, so it must be interactive or have effect read`);
+    }
     if (isObject(decl) && isObject(decl['paging'])) checkPaging(decl, decl['paging'], scope, op_);
   }
   for (const [event, decl] of entriesOf(iface['events'])) {
@@ -129,6 +137,9 @@ function checkCapability(contract: Obj, scope: CatalogScope, p: string): void {
     checkFieldMap(ctx, own(decl, 'payload'), `${ep}/payload`, diags, true, scope.patterns);
     const evScope = asString(own(decl, 'scope'));
     if (evScope !== undefined && !Object.hasOwn(scopes, evScope)) diags.add('scope.undeclared', `${ep}/scope`, `scope ${evScope} is not declared in scopes`);
+    else if (evScope !== undefined && scopeGivenByUse(scopes, evScope)) {
+      diags.add('contract.invalidConsent', `${ep}/scope`, `event ${event} is under scope ${evScope}, which is given by use; no event may have a scope given by use`);
+    }
   }
   if (asArray(iface['traits']).includes('egress') && !isObject(own(config, 'origin'))) {
     diags.add('contract.egressWithoutOrigin', `${p}/interface/traits`, 'a capability with the egress trait declares a config field named origin');
