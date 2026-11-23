@@ -1,0 +1,181 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.expense-agent",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Expense helper",
+    "description": "A headless app served only to agents, with narrowed tools, resources and events."
+  },
+  "instructions": "Log each expense as soon as the user mentions it. Amounts are in the account currency.",
+  "tools": [
+    {
+      "name": "logExpense",
+      "description": "Record one expense. Use the category the user names, or ask.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "Amount in the account currency"
+          },
+          "category": {
+            "type": "string",
+            "description": "travel, meals or supplies"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "category"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "string"
+      },
+      "confirm": false,
+      "conditions": "the amount given is more than 0"
+    },
+    {
+      "name": "closeMonth",
+      "description": "Close the month for reporting.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": true
+    }
+  ],
+  "resources": [
+    {
+      "name": "expenses",
+      "description": "Recorded expenses.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Expense"
+        },
+        "$defs": {
+          "Expense": {
+            "type": "object",
+            "required": [
+              "id",
+              "amount",
+              "category"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "travel",
+                  "meals",
+                  "supplies"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "cardNumber",
+      "description": "Corporate card on file.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored",
+      "sensitive": true
+    },
+    {
+      "name": "budget",
+      "description": "Monthly budget.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "spent",
+      "description": "Total spent this month.",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "derived"
+    }
+  ],
+  "events": [
+    {
+      "name": "overBudget",
+      "description": "Raised by the action logExpense.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "spent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Spent."
+          }
+        },
+        "required": [
+          "spent"
+        ]
+      }
+    },
+    {
+      "name": "flow:month",
+      "description": "Raised each time the flow month moves from one stage to another.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The stage the process moved from."
+          },
+          "to": {
+            "type": "string",
+            "description": "The stage the process moved to."
+          },
+          "event": {
+            "type": "string",
+            "description": "The event that moved it."
+          },
+          "key": {
+            "description": "For a process per list entry, the key of the entry that moved."
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "event",
+          "key"
+        ]
+      }
+    }
+  ],
+  "requests": [],
+  "grants": null
+}

@@ -6,8 +6,9 @@ SUMMARY
 
 - “Expense filing” is an app with the id “com.example.expense-agent”, version “1.0.0”.
 - Its author describes it as: “Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent; it has no screen.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 12 values, offers 7 actions and runs 1 multi-step process.
-- On its own: it follows 4 rules that act without being asked. It asks for permission to keep running while you are not using it (through scheduler).
+- On its own: it follows 4 rules that act without being asked and it fetches policy from outside services again on a schedule. It asks for permission to keep running while nobody has it open (through scheduler), so these can run then: the rule poll claims, the rule deadline reminder and the timed fetch of policy.
 - Outside services: claims (required), notify (optional) and scheduler (optional).
 - Permissions: it asks for 5 permissions; 1 covers information rated high sensitivity (file claims).
 - It can act outside the app (send, pay or publish) through: claims (submit claim) and notify (send).
@@ -24,7 +25,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Expenses
     Described as: “Every receipt filed with this app, open or settled, with who filed it and against which policy.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - When changes made at the same time clash, they are merged (list entries are matched by reference).
     - It holds a list of expenses.
     - Agents can read it.
@@ -32,27 +33,28 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Known claims
     Described as: “The claims you filed, as the expense system last reported them.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of claims.
     - Agents can read it.
 
 * Claims checked at
     Described as: “When the expense system was last asked about your claims.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date and time, or nothing.
 
 * Last deadline reminder
     Described as: “When you were last reminded about the filing deadline, so it happens once per month.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date, or nothing.
 
 * Policy
     Described as: “Your organization's current expense policy.”
     - Fetched by asking claims to get policy.
-    - It is fetched again every day and when the app opens.
-    - It cannot be changed by the app; it shows what the service returned last.
+    - It is fetched again every day and when someone opens the app.
+    - The timed fetch can also run while nobody has the app open, because the app asks for permission to run in the background.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
     - It holds a policy.
     - Agents can read it.
 
@@ -109,6 +111,13 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Receipts: a list of receipts. Described as: “The receipts to file, as read from the receipt images.”
     - It gives back a list of expenses.
     - It may be done only when the number of entries in the receipts given is more than 0, the number of entries in the receipts given is at most 50, (the result of taking the receipts given, then taking reference from each entry, then removing repeated entries, then counting them) is the number of entries in the receipts given and (for every entry of the receipts given, expenses has no entry where its reference is the receipt's reference). Otherwise it is refused.
+    - It sends check to the review process, so it can succeed only where that process allows the move:
+        - From the stage filed, if the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged, with no check on who makes the move.
+        - From the stage filed, otherwise, it moves to ready, with no check on who makes the move.
+        - From the stage flagged, if the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged, with no check on who makes the move.
+        - From the stage flagged, otherwise, it moves to ready, with no check on who makes the move.
+        - From the stage ready, if the expense's justification is empty text and the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged, with no check on who makes the move.
+        - From the stage ready, otherwise, it moves to ready, with no check on who makes the move.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -148,6 +157,8 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Justification: text. Described as: “The user's reason, in their words, at least ten characters.”
     - It gives back an expense.
     - It may be done only when flagged has an entry where its reference is the reference given. Otherwise it is refused.
+    - It sends justify to the review process, so it can succeed only where that process allows the move:
+        - From the stage flagged, it moves to ready, and only when (the length of (the event's justification, or empty text if there is none) without spaces at either end) is at least 10; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -160,6 +171,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Reference: text. Described as: “The reference of the expense to withdraw.”
     - It may be done only when open expenses has an entry where its reference is the reference given. Otherwise it is refused.
+    - It sends withdraw to the review process, so it can succeed only where that process allows the move:
+        - From the stage flagged, it moves to withdrawn, with no check on who makes the move.
+        - From the stage ready, it moves to withdrawn, with no check on who makes the move.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -168,7 +182,14 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Recheck policy
     Described as: “Check every open expense against the current policy again, for example after the policy changed.”
     - It needs no input.
-    - There is no extra check: anyone with access to the app can do it.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends check to the review process, so it can succeed only where that process allows the move:
+        - From the stage filed, if the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged, with no check on who makes the move.
+        - From the stage filed, otherwise, it moves to ready, with no check on who makes the move.
+        - From the stage flagged, if the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged, with no check on who makes the move.
+        - From the stage flagged, otherwise, it moves to ready, with no check on who makes the move.
+        - From the stage ready, if the expense's justification is empty text and the number of entries in problems of (the first entry of findings where its reference is the expense's reference, or nothing if there is none) is more than 0, it moves to flagged, with no check on who makes the move.
+        - From the stage ready, otherwise, it moves to ready, with no check on who makes the move.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -181,7 +202,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Purpose: text. Described as: “What the spending was for overall, such as Customer visits in March.”
     - It gives back a claim.
     - It may be done only when the number of entries in ready is more than 0, policy is set and (the length of the purpose given without spaces at either end) is more than 0. Otherwise it is refused.
-    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - It sends submit to the review process, so it can succeed only where that process allows the move:
+        - From the stage ready, it moves to submitted, with no check on who makes the move.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - What it does:
         - Call claims to submit claim (this acts outside the app), keeping the result as claim, with:
@@ -202,7 +225,11 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Refresh claims
     Described as: “Ask the expense system where your claims stand and update the expenses on them.”
     - It needs no input.
-    - There is no extra check: anyone with access to the app can do it.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends pay to the review process, so it can succeed only where that process allows the move:
+        - From the stage submitted, it moves to paid, with no check on who makes the move.
+    - It sends refuse to the review process, so it can succeed only where that process allows the move:
+        - From the stage submitted, it moves to rejected, with no check on who makes the move.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -218,7 +245,11 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Mark the expenses on a claim as paid or refused when the expense system says so, and tell the user.”
     - It needs:
         - Claim: a claim. Described as: “The claim as the expense system reports it.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It sends pay to the review process, so it can succeed only where that process allows the move:
+        - From the stage submitted, it moves to paid, with no check on who makes the move.
+    - It sends refuse to the review process, so it can succeed only where that process allows the move:
+        - From the stage submitted, it moves to rejected, with no check on who makes the move.
     - What it does:
         - If status of the claim given is one of “paid” or “rejected” and (expenses has an entry where its claim id is id of the claim given and its status is “submitted”):
             - For each entry of expenses where its claim id is id of the claim given and its status is “submitted”, called line:
@@ -234,12 +265,12 @@ Actions are the only way to change what the app holds or make it act. Whoever st
             - Call notify to send (this acts outside the app), with:
                 - Title: “Expense claim paid” if status of the claim given is “paid”; otherwise “Expense claim refused”
                 - Body: the text “Your claim for [total of the claim given] [currency of the claim given] was paid.” if status of the claim given is “paid”; otherwise the text “Your claim for [total of the claim given] [currency of the claim given] was refused. [note of the claim given, or empty text if there is none]”
-                - If that fails, the failure is ignored.
+                - If that fails, it carries on with the next step.
 
 WHAT IT DOES ON ITS OWN (4)
 ---------------------------
 
-Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
 
 * Recheck when policy changes
     Described as: “When the organization publishes a new revision of the expense policy, check every open expense against it again.”
@@ -257,8 +288,8 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
     Described as: “Every six hours, while any claim is still being reviewed, ask the expense system where it stands. Runs unattended.”
     - Every 6 hours, if expenses has an entry where its status is “submitted”, then:
         - Run the action refresh claims
-            - If that fails, the failure is ignored.
-    - This rule can also run while the app is not open, because the app asks for permission to run in the background.
+            - If that fails, it carries on with the next step.
+    - This rule can also run while nobody has the app open, because the app asks for permission to run in the background. It runs once per interval for each person who has the app open.
 
 * Deadline reminder
     Described as: “Once a day, if the filing deadline is three days away or less and expenses are still open, remind the user once for that deadline. Runs unattended.”
@@ -272,8 +303,8 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - Title: “Expenses due soon”
             - Body: the text “[the number of entries in ready] ready and [the number of entries in flagged] flagged expenses must be filed by [next deadline].”
             - Urgency: “normal”
-            - If that fails, the failure is ignored.
-    - This rule can also run while the app is not open, because the app asks for permission to run in the background.
+            - If that fails, it carries on with the next step.
+    - This rule can also run while nobody has the app open, because the app asks for permission to run in the background. It runs once per interval for each person who has the app open.
 
 ITS PROCESSES (1)
 -----------------
@@ -392,9 +423,9 @@ Each outside service is named by what it does, not by who provides it. Your host
 
 * Scheduler
     Described as: “Lets the app check on your claims and the filing deadline while no agent is using it.”
-    - Its contract “core:scheduler” is for: “Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.”
+    - Its contract “core:scheduler” is for: “Let the app run while nobody has it open. Holding a grant on this capability permits every rules, flow after timers and timed source refreshes to run unattended, and lets rules fire on capability events and changes of the environment while no session is open. It can also wake the app at chosen moments, for the person on whose behalf each wake was scheduled.”
     - Optional: the app still works without it.
-    - A permission on it lets the app run while you are not using it.
+    - A permission on it lets the app run while nobody has it open.
     - No step of the app calls it directly.
     - Permissions asked for on it: unattended.
 
@@ -411,7 +442,8 @@ These are requests, not permissions already given: you or your host approve them
         - Get policy (only reads): “Get the organization's current expense policy.”
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Follow claims
     Reason given: “See whether the claims you filed were approved, refused or paid.”
@@ -422,7 +454,8 @@ These are requests, not permissions already given: you or your host approve them
     - It also lets the app be told when: claim updated.
     - Limited to at most 12 times a day.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * File claims
     Reason given: “File expense claims in your name. Every claim needs your confirmation first.”
@@ -432,30 +465,33 @@ These are requests, not permissions already given: you or your host approve them
         - Submit claim (acts outside the app: it can send, pay or publish): “File a claim for reimbursement. The organization starts reviewing it at once, so it cannot be recalled through this contract.”
     - Limited to at most 5 times a day.
     - It asks to keep this permission for at most 90 days.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Reminders
     Reason given: “Remind you before the filing deadline and tell you when a claim is paid or refused.”
     - It asks to use notify for:
         - “notify.self”: “Send you notifications.” Sensitivity: low.
     - This lets it:
-        - Send (acts outside the app: it can send, pay or publish): “Notify the current user. Returns an identifier for the notification.”
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.”
     - Limited to at most 3 times a day.
     - No time limit is asked for.
-    - Optional: if it is declined, the app still loads, and what it covers will not work.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.
 
 * Unattended
     Reason given: “Check on your claims every six hours and look at the filing deadline once a day, even when no agent has the app open.”
     - It asks to use scheduler for:
-        - “scheduler.background”: “Run this app's timers and rules while you are not using it.” Sensitivity: medium.
+        - “scheduler.background”: “Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns.” Sensitivity: medium.
     - This lets it:
-        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.”
-        - Cancel (changes data the service holds): “Cancel a pending wake-up by its key. Does nothing if none is pending.”
+        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event on behalf of the person for whom it is scheduled. Wakes are kept by the instance, not by a session; a time that has passed is due at once, and a key that is already pending replaces the earlier wake. Returns the time the wake is due: the current time for a time that has passed, and otherwise possibly later than asked where the platform limits background work. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with capability.failed.”
+        - Cancel (changes data the service holds): “Cancel a pending wake by its key. Does nothing if none is pending.”
     - It also lets the app be told when: wake.
-    - Holding it lets the app run while you are not using it.
+    - Holding it lets the app run while nobody has it open.
     - No limit on how often is asked for.
     - It asks to keep this permission for at most 90 days.
-    - Optional: if it is declined, the app still loads, and what it covers will not work.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.
 
 CODE IT RUNS
 ------------
@@ -477,7 +513,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - Submit claim (the tool “submitClaim”), which needs a person to confirm each call.
         - Refresh claims (the tool “refreshClaims”).
     - Agents can read: expenses, known claims, policy, open expenses, findings, flagged, ready, ready total and next deadline.
-    - Agents can be told when: expense filed, claim submitted, claim settled, deadline approaching and the review process moves.
+    - Agents can be told when: expense filed, claim submitted, claim settled, deadline approaching and the review process moves. They learn only the event’s name and time.
     - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
 
 WHAT IT INCLUDES

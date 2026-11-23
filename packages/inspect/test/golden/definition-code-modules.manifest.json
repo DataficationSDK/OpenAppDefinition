@@ -1,0 +1,36 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.word-game",
+  "version": "2.1.0",
+  "meta": {
+    "name": "Word game",
+    "description": "Inline and external code modules, each gated by a code grant."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "scoring",
+      "kind": "code",
+      "reason": "Runs a small scoring function for the game.",
+      "required": true,
+      "personal": false,
+      "code": "scoreWord"
+    },
+    {
+      "name": "dictionary",
+      "kind": "code",
+      "reason": "Checks that played words are real words.",
+      "required": false,
+      "personal": false,
+      "code": "checkDictionary",
+      "rate": {
+        "count": 600,
+        "per": "PT1H"
+      },
+      "duration": "P30D"
+    }
+  ],
+  "grants": null
+}

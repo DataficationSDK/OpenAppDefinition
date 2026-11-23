@@ -1,0 +1,33 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.helpdesk",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Help desk",
+    "description": "An app that lists its main sections: one with a label that counts what is open, one offered only to leads, and a ticket view that takes an input and is reached by navigating, not listed as a section.",
+    "icon": "chat"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "tickets",
+      "label": "the text “Tickets ([the number of entries in tickets])”",
+      "labelComputed": true,
+      "icon": "chat"
+    },
+    {
+      "view": "overview",
+      "label": "Overview",
+      "offeredWhen": "the user has the lead role"
+    },
+    {
+      "view": "settings",
+      "label": "Settings",
+      "icon": "settings"
+    }
+  ],
+  "grants": null
+}

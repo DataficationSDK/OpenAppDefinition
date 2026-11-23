@@ -1,0 +1,23 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-undeclared-output",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Reads what a code module and an action give back when they declare no output, binds a control output into a wider type, and asks can about each row."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "scoring",
+      "kind": "code",
+      "reason": "Scores words.",
+      "required": true,
+      "personal": false,
+      "code": "score"
+    }
+  ],
+  "grants": null
+}

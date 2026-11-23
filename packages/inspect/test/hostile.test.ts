@@ -95,3 +95,29 @@ test('change explanations treat author text the same way', async () => {
 test('escapeMarkdown escapes every meaningful character', () => {
   assert.equal(escapeMarkdown('[a](b) *c* <d> # e'), '\\[a\\]\\(b\\) \\*c\\* \\<d\\> \\# e');
 });
+
+test('flow checks and run chains stay in proportion to the definition', async () => {
+  const n = 150;
+  const states: Record<string, unknown> = {};
+  for (let i = 0; i < n; i++) states[`s${i}`] = { on: { go: [{ to: `s${(i + 1) % n}`, if: 'item.a > 1', allow: "'x' in user.roles" }, { to: 's0' }] } };
+  const actions: Record<string, unknown> = {};
+  for (let i = 0; i < n; i++) {
+    actions[`a${i}`] = {
+      description: 'Moves on.',
+      allow: 'true',
+      steps: [{ send: 'go', to: 'proc', key: '1' }, ...(i + 1 < n ? [{ run: `a${i + 1}` }] : [])],
+    };
+  }
+  const def = {
+    oad: '0.2', id: 'com.example.many', version: '1.0.0', meta: { name: 'Many', description: 'Many.' },
+    state: { list: { type: 'any', initial: [] } },
+    flows: { proc: { description: 'A process.', over: { collection: 'state.list', key: 'id', field: 'stage' }, initial: 's0', states } },
+    actions,
+  };
+  const size = JSON.stringify(def).length;
+  const text = renderExplanation(explain(await linkDefinition(def as unknown as Definition)), 'text');
+  // Each action lists at most a fixed number of moves and runs, so the text grows with the definition, not with its square.
+  assert.ok(text.length < 60 * size, `explanation is ${text.length} characters for a definition of ${size}`);
+  const change = renderChange(explainChange(await linkDefinition(def as unknown as Definition), await linkDefinition(def as unknown as Definition)), 'text');
+  assert.ok(change.length < 2000);
+});

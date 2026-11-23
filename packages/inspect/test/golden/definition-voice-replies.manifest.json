@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.voice-replies",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Spoken savings",
+    "description": "A voice surface with a greeting, an intent that runs an action and replies with its output, an intent that only replies, and announcements of app events."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

@@ -193,7 +193,8 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "number"
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "remaining",
@@ -202,7 +203,8 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "number"
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "progress",
@@ -211,7 +213,8 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "number"
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "daysLeft",
@@ -243,7 +246,8 @@
           }
         ]
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "onTrack",
@@ -252,7 +256,8 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "boolean"
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     }
   ],
   "events": [
@@ -383,6 +388,7 @@
       "kind": "capability",
       "reason": "See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.",
       "required": true,
+      "personal": false,
       "capability": "bank",
       "contract": "com.example.finance:accounts",
       "scopes": [
@@ -404,6 +410,7 @@
       "kind": "capability",
       "reason": "Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.",
       "required": false,
+      "personal": false,
       "capability": "notify",
       "contract": "org.openappdefinition.core:notify",
       "scopes": [

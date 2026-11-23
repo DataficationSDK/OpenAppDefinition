@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.extended",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Extended",
+    "description": "Carries vendor extensions under reverse-DNS namespaces, which hosts that do not understand them ignore."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

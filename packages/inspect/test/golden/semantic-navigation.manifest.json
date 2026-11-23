@@ -1,0 +1,33 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-navigation",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Lists its main sections: one whose label counts the items, one offered only to the finance role, and one whose view takes only optional input; a view with a required input is reached by navigating."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "items",
+      "label": "the text “Items ([the number of entries in items])”",
+      "labelComputed": true,
+      "icon": "list"
+    },
+    {
+      "view": "totals",
+      "label": "Totals",
+      "offeredWhen": "the user has the finance role"
+    },
+    {
+      "view": "settings",
+      "label": "“Réglages” if the user's language setting is “fr”; otherwise “Settings”",
+      "labelComputed": true,
+      "icon": "settings"
+    }
+  ],
+  "grants": null
+}

@@ -1,0 +1,230 @@
+App: “Shopping list”
+====================
+
+SUMMARY
+-------
+
+- “Shopping list” is an app with the id “com.example.steps”, version “1.0.0”.
+- Its author describes it as: “Exercises every step kind available in action bodies.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 4 values, offers 6 actions and runs 1 multi-step process.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: notify (required).
+- Permissions: it asks for 2 permissions.
+- It can act outside the app (send, pay or publish) through: notify (send).
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs 1 code module of its own, in a sandbox.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (4)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Items
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of items.
+
+* Settings
+    - Stored. It starts as a record with:
+        - Currency: “USD”
+        - Rounding: 2
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds settings.
+
+* Total
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Last error
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text, or nothing.
+
+WHAT IT CAN DO (6)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Add item
+    Described as: “Add an item to the list.”
+    - It needs:
+        - Name: text. Described as: “What to buy”.
+        - Price: a number (if left out, 0). Described as: “Expected price”.
+    - It gives back text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Add an entry to items with:
+            - Id: a new unique id
+            - Name: the name given
+            - Price: the price given
+            - Done: false
+        - Clear last error
+        - Run the action recalculate
+        - Announce the event item added, with:
+            - Name: the name given
+        - Finish, giving back id of the last entry of items
+
+* Clear done
+    Described as: “Remove items that are done.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Remove from items every entry where its done is true
+        - Run the action recalculate
+
+* Mark all done
+    Described as: “Mark every item as done and switch to whole-unit rounding.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - In items, change every entry where its done is false, setting:
+            - Done: true
+        - Change settings, setting:
+            - Rounding: 0
+
+* Recalculate
+    Described as: “Recompute the rounded total.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Set total to 0
+        - For each entry of items, called entry:
+            - Run the code module round price, keeping the result as rounded, with:
+                - Price: price of entry
+                - Places: rounding of settings
+                - If that fails:
+                    - Set last error to the error message
+                    - Then it carries on with the next step, with rounded set to nothing.
+            - Set total to total plus rounded
+
+* Announce total
+    Described as: “Send a notification with the total.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
+    - What it does:
+        - Call notify to send (this acts outside the app), keeping the result as receipt, with:
+            - Title: “List total”
+            - Body: the text “Total: [total]”
+            - If that fails:
+                - Set last error to the error code
+                - Then it carries on with the next step, with receipt set to nothing.
+
+* Check out
+    Described as: “Pay for the list.”
+    - It needs no input.
+    - It may be done only when the number of entries in items is more than 0. Otherwise it is refused.
+    - It sends pay to the checkout process, so it can succeed only where that process allows the move:
+        - From the stage shopping, it moves to paid, with no check on who makes the move.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
+    - What it does:
+        - If total is at most 0:
+            - Stop with the error “list.empty” and the message “There is nothing to pay for.”
+        - Otherwise:
+            - Send pay to the checkout process, with:
+                - Amount: total
+            - Run the action announce total
+                - If that fails:
+                    - Set last error to “=notification failed”
+                    - Then it carries on with the next step.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The checkout process
+    Described as: “The list moves from shopping to paid.”
+    - There is one of this process for the whole app.
+    - It starts at the stage shopping.
+    - Its stages:
+        - Shopping
+            - On pay: it moves to paid.
+                - There is no extra check on who may make this move.
+        - Paid (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE (1)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Notify
+    Described as: “Sends you a notification with the list total.”
+    - Its contract “core:notify” is for: “Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the action announce total.
+    - Permissions asked for on it: send notifications.
+
+WHAT IT ASKS PERMISSION FOR (2)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Send notifications
+    Reason given: “Tell you the total when you finish the list.”
+    - It asks to use notify for:
+        - “notify.self”: “Send you notifications.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Rounding
+    Reason given: “Rounds prices consistently.”
+    - It asks to run the code module round price.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS (1)
+----------------
+
+Code runs in a sandbox, only with a permission naming it. By the rules of the standard it cannot reach the network, storage, the clock or randomness, and it cannot use outside services: it only turns its input into its output.
+
+* Round price
+    Described as: “Rounds a price to a number of decimal places.”
+    - Written in JavaScript.
+    - Its code is written into the definition (105 characters).
+    - It takes:
+        - Price: a number.
+        - Places: a whole number.
+    - It gives back a number.
+    - Each run may take at most 100 milliseconds and 32 megabytes (the standard limits).
+    - It runs only with the permission rounding.
+    - It is run by the action recalculate.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

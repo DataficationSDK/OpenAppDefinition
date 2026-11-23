@@ -1,0 +1,69 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-steps",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Binds local names with let, as and indexAs, supplies fallbacks with orElse, takes an effect once, asks for a source to be read again, writes through selectors, and asks in advance with can and canSend."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "read",
+      "kind": "capability",
+      "reason": "Read your items a page at a time.",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.read",
+          "description": "Read your items.",
+          "sensitivity": "low"
+        }
+      ],
+      "operations": [
+        "page"
+      ]
+    },
+    {
+      "name": "save",
+      "kind": "capability",
+      "reason": "Save your items.",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.write",
+          "description": "Change your items.",
+          "sensitivity": "medium"
+        }
+      ],
+      "operations": [
+        "save"
+      ]
+    },
+    {
+      "name": "tell",
+      "kind": "capability",
+      "reason": "Tell you about orders.",
+      "required": true,
+      "personal": false,
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

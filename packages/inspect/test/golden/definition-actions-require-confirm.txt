@@ -1,0 +1,118 @@
+App: “Savings goal”
+===================
+
+SUMMARY
+-------
+
+- “Savings goal” is an app with the id “com.example.requirements”, version “1.0.0”.
+- Its author describes it as: “Actions that state what must hold before they run, and ask for confirmation with and without a message.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers 3 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Goal
+    Described as: “Savings target”
+    - Stored. It starts as 5000.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Saved
+    Described as: “Saved so far”
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Start date
+    Described as: “Day saving started”
+    - Stored. It starts as today's date.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date.
+
+WHAT IT CAN DO (3)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Set goal
+    Described as: “Change the savings target.”
+    - It needs:
+        - Amount: a number. Described as: “New target amount”.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The amount given is more than 0. Otherwise it is refused with the message “The goal must be more than zero.”
+        - The amount given is at least saved. Otherwise it is refused with the message “The goal cannot be below the [saved] already saved.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Set goal to the amount given
+
+* Start over
+    Described as: “Start saving again from today.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: “This sets aside the [saved] saved so far.”
+    - What it does:
+        - Set saved to 0
+        - Set start date to today's date
+
+* Clear goal
+    Described as: “Remove the savings target.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
+    - What it does:
+        - Set goal to 0
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

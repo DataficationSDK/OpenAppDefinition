@@ -1,0 +1,18 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.typed",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Typed records",
+    "description": "Named types that reference each other with $ref, oneOf alternatives, the allowed formats, and every form of local type reference.",
+    "derivedFrom": {
+      "id": "com.example.invoices",
+      "version": "0.4.0"
+    }
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

@@ -382,7 +382,8 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "number"
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "savingsPerWeek",
@@ -398,7 +399,8 @@
           }
         ]
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "funded",
@@ -407,7 +409,8 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "boolean"
       },
-      "kind": "derived"
+      "kind": "derived",
+      "sensitive": true
     },
     {
       "name": "daysToGo",
@@ -508,6 +511,7 @@
       "kind": "capability",
       "reason": "Tell you when you have saved enough for the trip, when savings fall behind, and two weeks before departure.",
       "required": false,
+      "personal": false,
       "capability": "notify",
       "contract": "org.openappdefinition.core:notify",
       "scopes": [
@@ -527,6 +531,7 @@
       "kind": "capability",
       "reason": "See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.",
       "required": true,
+      "personal": false,
       "part": [
         "savings"
       ],

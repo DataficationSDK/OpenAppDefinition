@@ -1,0 +1,216 @@
+App: “Savings rules”
+====================
+
+SUMMARY
+-------
+
+- “Savings rules” is an app with the id “com.example.rules”, version “1.0.0”.
+- Its author describes it as: “Exercises every rule trigger: becomes, changes, each form of event, every and lifecycle.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 5 values, offers 1 action and runs 1 multi-step process.
+- On its own: it follows 10 rules that act without being asked. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
+- Outside services: bank (required) and notify (required).
+- Permissions: it asks for 2 permissions; 1 covers information rated high sensitivity (watch deposits).
+- It can act outside the app (send, pay or publish) through: notify (send).
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (5)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Goal
+    - Stored. It starts as 1000.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Saved
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Opened count
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Log
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of text values.
+
+* Status
+    - Stored. It starts as “saving”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+
+WHAT IT CAN DO (1)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Deposit
+    Described as: “Record a deposit.”
+    - It needs:
+        - Amount: a number.
+    - It may be done only when the amount given is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set saved to saved plus the amount given
+
+WHAT IT DOES ON ITS OWN (10)
+----------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Celebrate goal
+    Described as: “When savings reach the goal, send a congratulation.”
+    - When it becomes true that saved is at least goal, if goal is more than 0, then:
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Goal reached”
+            - Body: the text “You saved [saved]”
+        - Announce the event goal reached, with:
+            - Saved: saved
+    - It also runs when someone opens the app while that is already true, for that person.
+    - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
+
+* Log goal change
+    Described as: “Record every change to the goal.”
+    - When goal changes, then:
+        - Add the text “Goal [the previous value] -> [the new value]” to log
+
+* On goal reached
+    Described as: “When the app raises goalReached, finish the plan.”
+    - When this app announces goal reached, then:
+        - Send finish to the plan process
+
+* On bank deposit
+    Described as: “When the bank posts a transaction, log it.”
+    - When bank reports transaction posted, then:
+        - Add the text “Bank: [amount of the event's transaction]” to log
+    - The contract of bank describes this event as: “A new transaction was booked on one of the connected accounts. The payload repeats the account kind and direction under the names listTransactions takes as filters, so a grant narrowed by them narrows this event the same way.”
+
+* After deposit
+    Described as: “After every deposit action completes, log it.”
+    - When the action deposit finishes, then:
+        - Add “Deposit recorded” to log
+
+* On plan move
+    Described as: “Mirror the plan's stage into state.”
+    - When the plan process moves from one stage to another, then:
+        - Set status to the stage it moved to
+
+* Weekly reminder
+    Described as: “Remind you to save once a week.”
+    - Every week, if saved is less than goal, then:
+        - Call notify to send (this acts outside the app), with:
+            - Title: “Keep going”
+            - Body: “A small deposit this week keeps you on track.”
+    - This rule runs only while someone has the app open. It runs once per interval for each person who has the app open.
+
+* Welcome
+    Described as: “Say hello on install.”
+    - When the app is installed, it does this:
+        - Add “Installed” to log
+
+* Count opens
+    Described as: “Count how often the app is opened.”
+    - When someone opens the app, it does this:
+        - Set opened count to opened count plus 1
+
+* Farewell
+    Described as: “Note when the app closes.”
+    - When someone closes the app, it does this:
+        - Add “Closed” to log
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The plan process
+    Described as: “A savings plan moves from saving to done.”
+    - There is one of this process for the whole app.
+    - It starts at the stage saving.
+    - Its stages:
+        - Saving
+            - On finish: it moves to done.
+                - There is no extra check on who may make this move.
+        - Done (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE (2)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Bank
+    Described as: “Notices new deposits.”
+    - Its contract “finance:accounts” is for: “Read a person's bank accounts, the transactions on them and their balances, without moving money. Use it to track savings, budgets and spending.”
+    - Required: the app does not load without it.
+    - No step of the app calls it directly.
+    - The app listens for: transaction posted.
+    - Permissions asked for on it: watch deposits.
+
+* Notify
+    Described as: “Sends you reminders and congratulations.”
+    - Its contract “core:notify” is for: “Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the rule celebrate goal and the rule weekly reminder.
+    - Permissions asked for on it: send notifications.
+
+WHAT IT ASKS PERMISSION FOR (2)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Watch deposits
+    Reason given: “Notice new deposits.”
+    - It asks to use bank for:
+        - “transactions.read”: “See transactions on your connected accounts: amounts, dates and descriptions.” Sensitivity: high.
+    - This lets it:
+        - List transactions (only reads): “List transactions, newest first, filtered by kind of account, direction and date range.”
+    - It also lets the app be told when: transaction posted.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Send notifications
+    Reason given: “Remind and congratulate you.”
+    - It asks to use notify for:
+        - “notify.self”: “Send you notifications.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.”
+    - Limited to at most 10 times a day.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

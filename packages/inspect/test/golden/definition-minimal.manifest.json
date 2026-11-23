@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.minimal",
+  "version": "0.1.0",
+  "meta": {
+    "name": "Minimal",
+    "description": "The smallest valid definition: only the four required keys."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

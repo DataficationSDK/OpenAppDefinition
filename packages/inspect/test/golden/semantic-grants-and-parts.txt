@@ -1,0 +1,215 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-grants”, version “1.0.0”.
+- Its author describes it as: “Grant requests narrowed to operations, a part request narrowed by the parent, an agent surface that names what the part exports, egress through a request that names a read, and contracts used through a degradation and through a catalog that uses another.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 2 values and offers 1 action.
+- On its own: it fetches shelves from outside services by itself, at the moments listed with each.
+- Outside services: alerts (required), images (required) and shelves (required).
+- Permissions: it asks for 5 permissions, 2 of them for apps it includes.
+- It can act outside the app (send, pay or publish) through: the included app budget's alerts (send).
+- People use it on 1 screen.
+- AI agents can call 2 actions and read 2 values.
+- It runs no code of its own.
+- Web origins: it can only read or load content from “https://images.example.com”.
+- It includes 1 other app: budget.
+
+WHAT IT HOLDS (2)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Goal
+    - Stored. It starts as 100.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+    - Agents can read it.
+
+* Shelves
+    - Fetched by asking shelves to list.
+    - Each time, it reads up to 3 pages of results, one after another, and joins them.
+    - It is fetched again when someone opens the app and when a value it is fetched with changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds any value.
+
+WHAT IT CAN DO (1)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Deposit
+    Described as: “Save money in the budget part.”
+    - It needs:
+        - Amount: a number.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Run the action log deposit of the budget part, with:
+            - Amount: the amount given
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules, but it still fetches values from outside services by itself, as described with each.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (3)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Alerts
+    Described as: “Tells you things.”
+    - Its contract “t:alerts” is for: “Tell the person something.”
+    - Required: the app does not load without it.
+    - No step of the app calls it directly.
+    - The app asks for no permission on it, so it cannot use it.
+
+* Images
+    Described as: “Gallery images and news.”
+    - Its contract “t:web” is for: “Fetch from one network origin.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Origin: “https://images.example.com”
+    - It reaches the web origin it is set up with. A permission on it that covers reading also lets the app show content, such as images, from there.
+    - No step of the app calls it directly.
+    - Permissions asked for on it: gallery and news.
+
+* Shelves
+    Described as: “The shelves of the store.”
+    - Its contract “x:shelves” is for: “List the shelves of a store, a page at a time.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - List (only reads), for fetching shelves.
+    - Permissions asked for on it: shelves.
+
+WHAT IT ASKS PERMISSION FOR (5)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Gallery
+    Reason given: “Show gallery images.”
+    - It asks to use images for:
+        - “web.read”: “Fetch from this origin.” Sensitivity: medium.
+        - “web.send”: “Send to this origin.” Sensitivity: medium.
+    - It covers only this operation or event: get.
+    - This lets it:
+        - Get (only reads): “Fetch a path.”
+    - Holding it lets the app load content from the web origin this service is set up with.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* News
+    Reason given: “Show the news feed.”
+    - It asks to use images for:
+        - “web.read”: “Fetch from this origin.” Sensitivity: medium.
+    - This lets it:
+        - Get (only reads): “Fetch a path.”
+    - Holding it lets the app load content from the web origin this service is set up with.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Shelves
+    Reason given: “Show the shelves.”
+    - It asks to use shelves for:
+        - “shelves.read”: “Read the shelves.” Sensitivity: low.
+    - This lets it:
+        - List (only reads): “List shelves.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Send alerts (for the included app budget)
+    Reason given: “Tell you when you reach the goal.”
+    - Requested by the included app budget (“Semantic fixture”), not by this app itself.
+    - It asks to use alerts for:
+        - “alerts.send”: “Send you alerts.” Sensitivity: low.
+    - It covers only this operation or event: send.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Send an alert.”
+    - The app that includes it adds a condition: only when the size of the text in the request is less than 100.
+    - Limited to at most 10 times a day.
+    - It asks to keep this permission for at most 30 days.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Scoring (for the included app budget)
+    Reason given: “Scores deposits.”
+    - Requested by the included app budget (“Semantic fixture”), not by this app itself.
+    - It asks to run the code module score.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - It shows the screen summary of the included app budget.
+    - It can load content from the web: “https://images.example.com/hero.png” (for the picture control), but only from the web origins listed under network.
+
+* AI agents
+    - Agents can call these actions as tools:
+        - Deposit (the tool “deposit”).
+        - Log deposit of the included app budget (the tool “budget.logDeposit”).
+    - Agents can read: goal and saved of the included app budget.
+    - Agents can be told when: the included app budget announces goal reached. They learn only the event’s name and time.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES (1)
+--------------------
+
+An included app keeps its own values. This app sees only what the included app shares, and the included app’s permission requests are shown with this app’s.
+
+* The included app budget
+    - It is the app “com.example.semantic-part” at a version matching “^1.0.0”, not pinned to exact content, so a newer matching version may be used.
+    - Found version “1.0.0”, named “Semantic fixture”.
+    - Its author describes it as: “A budget that a parent includes as a part.”
+    - Its goal always follows goal from this app.
+    - Its alerts uses this app’s alerts.
+    - This app can read its values: saved and remaining.
+    - This app can run its actions: log deposit.
+    - This app can listen for its events: goal reached.
+    - This app can show its screens: summary.
+    - It asks for 2 permissions of its own, listed with this app’s permissions.
+
+WHERE IT CAN REACH ON THE NETWORK (1)
+-------------------------------------
+
+The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there; where it only reads, it can only read, or load content such as images, from there.
+Outside services are connected by the host, which decides how they reach the network.
+
+* The web origin “https://images.example.com”
+    - The app can only read, or load content from, it.
+    - Reached through images, with the permissions gallery (which only reads) and news (which only reads).
+    - Content the screens load from the web, which the host allows only from origins a reading permission covers:
+        - The screen home loads “https://images.example.com/hero.png” (for the picture control)
+
+ROLES
+-----
+
+It names no roles.

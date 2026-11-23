@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.flows",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Purchase approval",
+    "description": "A singleton onboarding flow and a collection flow over purchase requests, with after, enter and exit."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

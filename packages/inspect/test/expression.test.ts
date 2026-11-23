@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { describeExpression, describeSteps, describeValue, renderText } from '../src/index.ts';
 import type { ExpressionContext } from '../src/index.ts';
 import { linkDefinition, readDefinition, repo } from './load.ts';
+import { parse } from '@openappdefinition/expr';
+import { measurePhrase, nodeCount } from '../src/expression.ts';
 
 function says(source: string, expected: string, context: ExpressionContext = {}): void {
   assert.equal(describeExpression(source, context), expected, source);
@@ -259,4 +261,136 @@ test('steps read as sentences', async () => {
   assert.equal(renderText(branch[0]!.text), 'if the amount given is more than 10:');
   assert.equal(renderText(branch[1]!.text), 'otherwise:');
   assert.equal(renderText(branch[0]!.children![0]!.text), 'announce the event big');
+});
+
+test('let names a sub-result, and the name reads as itself', () => {
+  says('let(limit, state.limits[0], limit.max)', 'max of limit, where limit is the first entry of limits');
+  says('let(a, 1, let(b, a + 1, a + b))', 'a plus b, where b is a plus 1, where a is 1');
+  says('let(open, state.tickets.filter(t, t.status == "open"), size(open) == 0)', 'the number of entries in open is 0, where open is tickets where its status is “open”', condition);
+  says('!let(n, state.count, n > 3)', 'n is at most 3, where n is count', condition);
+  says('state.items.map(x, let(y, x.a, y + x.b))', '(y plus b, where y is a) for each of items');
+});
+
+test('the functions of version 0.2 read as words', () => {
+  says('merge(state.base, {done: true})', 'the fields of base and of (a record with done set to true), the second taking precedence where both have a field of the same name');
+  says('compact(state.form)', 'form without the fields that are set to nothing');
+  says('enumerate(state.tiles)', 'each entry of tiles together with its position (counting from 0)');
+  says('state.answers.indexBy(a, a.itemId)', 'answers as a lookup by item id (the last entry wins when several share one)');
+  says("formatNumber(state.total, {style: 'currency'})", "total written out as an amount of money in the user's currency for display");
+  says("formatNumber(state.share, {style: 'percent', digits: 1})", 'share written out as a percentage with 1 digit after the decimal point for display');
+  says('formatNumber(state.total)', 'total written out as a number for display');
+  says("formatDate(state.due, 'time')", 'the time of day of due, written out for display');
+  says('formatDate(state.due)', 'due written out for display');
+  says('relativeTime(state.due)', 'how long ago or how far ahead due is, in words');
+  says("plural(state.n, {one: 'check', other: 'checks'})", "“check” or “checks”, whichever fits the number n in the user's language");
+  says("matches(input.code, '^[A-Z]{3}$')", 'the code given matches the pattern “^[A-Z]{3}$”', { ...action, ...condition });
+  says("!matches(input.code, '^[A-Z]{3}$')", 'the code given does not match the pattern “^[A-Z]{3}$”', { ...action, ...condition });
+  says("atTime(state.deadline, '09:00')", "the moment it is “09:00” on deadline in the user's time zone");
+  says("dateIn(env.now, 'Asia/Tokyo')", 'the calendar date of the current time in the time zone “Asia/Tokyo”');
+});
+
+test('asking in advance reads as whether an action could be run or an event sent', () => {
+  says("can('setGoal', {amount: 5})", 'whether the action set goal could be run now with amount set to 5', { condition: false });
+  says("can('setGoal')", 'the action set goal could be run now', condition);
+  says("!can('budget.logDeposit', {})", 'the action log deposit of the included app budget could not be run now with no input', condition);
+  says("canSend('approval', 'approve', item.id)", "the event approve could be sent to the approval process now for the entry whose key is the item's id", condition);
+  says("!canSend('onboarding', 'begin')", 'the event begin could not be sent to the onboarding process now', condition);
+});
+
+test('the roots of version 0.2 read as words', () => {
+  says('grants.camera.held', 'the permission camera has been given', condition);
+  says('!grants.camera.held', 'the permission camera has not been given', condition);
+  says('grants.camera.declined', 'the permission camera was refused', condition);
+  says('!grants.camera.declined', 'the permission camera has not been refused', condition);
+  says('grants.camera.declined', 'whether the permission camera was refused', { condition: false });
+  says('output.total', 'the total the action gave back');
+  says('output', 'what the action gave back');
+  says('item.requesterId == user.person.id', "the item's requester id is the id of the person the user is or acts for", condition);
+  says('user.person.name', 'the name of the person the user is or acts for');
+  says('view.draft', "this screen's draft", { viewState: ['draft'] });
+  says('view.recordId', 'the record id this screen was opened with', { viewState: ['draft'] });
+  says('sources.tickets.partial', 'tickets stopped with pages left to read', condition);
+  says('!sources.tickets.partial', 'tickets was read in full', condition);
+  says('env.invocation', 'the audit record of the work being done');
+});
+
+test('an expression this package cannot phrase still reads as text', () => {
+  for (const source of ["can(state.x)", "canSend('a', state.b)", 'let(x, 1, x.y.z[state.q](1))', "plural(1, state.forms)", 'formatNumber(1, {style: state.s, extra: 1})']) {
+    const words = describeExpression(source);
+    assert.equal(typeof words, 'string');
+    assert.ok(words.length > 0 && !words.includes('\n'), source);
+  }
+});
+
+test('the steps of version 0.2 read as sentences', async () => {
+  const linked = await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json')));
+  const lines = (steps: unknown[]): string[] => {
+    const out: string[] = [];
+    const walk = (ls: ReturnType<typeof describeSteps>, depth: number): void => {
+      for (const l of ls) {
+        out.push(`${'  '.repeat(depth)}${renderText(l.text)}`);
+        if (l.children !== undefined) walk(l.children, depth + 1);
+      }
+    };
+    walk(describeSteps(steps, '/actions/x/steps', { linked, input: 'action' }), 0);
+    return out;
+  };
+  assert.deepEqual(lines([{ let: 'id', to: '=uuid()' }, { set: 'state.goal', to: '=id' }]), ['keep a new unique id as id for the steps that follow', 'set goal to id']);
+  assert.deepEqual(lines([{ refresh: 'state.items' }]), ['ask for items to be fetched again now, without waiting for it']);
+  assert.deepEqual(lines([{ call: 'alerts.send', with: { text: 'Hi' }, once: '=`hi:${input.id}`' }]), [
+    'call alerts to send (this acts outside the app), with:',
+    '  text: “Hi”',
+    '  It takes effect at most once for the key the text “hi:[the id given]”: a repeat with the same input gives back the earlier result without acting again, and a repeat with a different input fails.',
+  ]);
+  assert.deepEqual(lines([{ run: 'notify', as: 'r', orElse: 0 }]), ['run the action notify, keeping the result as r', '  If that fails, it carries on with the next step, with r set to 0.']);
+  assert.deepEqual(lines([{ run: 'notify', onError: [{ set: 'state.goal', to: 0 }] }]), ['run the action notify', '  If that fails:', '    set goal to 0', '    then it carries on with the next step.']);
+  assert.deepEqual(lines([{ run: 'notify', onError: [{ fail: 'app.down', message: 'Down' }] }]), ['run the action notify', '  If that fails:', '    stop with the error “app.down” and the message “Down”']);
+  assert.deepEqual(lines([{ each: 'state.requests', as: 'r', indexAs: 'i', do: [{ set: 'state.requests[id=r.id].note', to: '=i' }] }]), [
+    'for each entry of requests, called r, with its position (counting from 0) called i:',
+    '  set note of the request whose id is id of r to i',
+  ]);
+  assert.deepEqual(lines([{ patch: 'state.requests', where: 'item.id == input.id', with: { amount: '=item.amount + 1' } }]), [
+    'in requests, change every entry where its id is the id given, setting:',
+    '  amount: its amount plus 1',
+  ]);
+  assert.deepEqual(lines([{ remove: 'state.requests', where: 'index > 2' }]), ['remove from requests every entry where its position (counting from 0) is more than 2']);
+});
+
+test('nested list macros, and mixes of them, are phrased with work in proportion to their size', () => {
+  const macros = ['map', 'filter', 'all', 'exists', 'find', 'count', 'sortBy', 'groupBy', 'indexBy', 'sumBy', 'minBy', 'maxBy', 'distinctBy'];
+  const nest = (depth: number, pick: (level: number) => string): string => {
+    let s = 'v0 > 0';
+    for (let i = 1; i <= depth; i++) s = `state.l${i % 3}.${pick(i)}(v${i}, ${i % 2 === 0 ? `${s} && v${i}.ok` : s})`;
+    return s;
+  };
+  const shapes: [string, (level: number) => string][] = [
+    ...macros.map((m): [string, (level: number) => string] => [m, () => m]),
+    ['mixed', (level) => macros[level % macros.length]!],
+    ['mixed in reverse', (level) => macros[(macros.length * 4 - level) % macros.length]!],
+  ];
+  for (const [name, pick] of shapes) {
+    for (const condition of [true, false]) {
+      const per: number[] = [];
+      for (const depth of [10, 20, 30]) {
+        const ast = parse(nest(depth, pick));
+        const { text, visits } = measurePhrase(ast, { condition });
+        assert.ok(text.length > 0);
+        per.push(visits / nodeCount(ast));
+      }
+      // Work per node stays the same as the nesting deepens: it grows with the size, not exponentially.
+      assert.ok(per[2]! <= per[0]! * 1.5 + 1, `${name}: work per node ${per.map((x) => x.toFixed(2)).join(', ')}`);
+      assert.ok(per[2]! < 48, `${name}: work per node ${per[2]}`);
+    }
+  }
+});
+
+test('the work budget shows the formula instead of running long', () => {
+  const ast = parse('state.a.map(x, x.b) + state.c');
+  const generous = measurePhrase(ast, {});
+  assert.ok(generous.visits > 0 && !renderText(generous.text).includes('`'));
+  // Every construct counts against the same budget, so a phrase can never cost more than the budget allows.
+  let deep = 'state.a';
+  for (let i = 0; i < 90; i++) deep = `default(${deep}, state.b${i})`;
+  const big = parse(deep);
+  assert.ok(measurePhrase(big, {}).visits <= 512 + 48 * nodeCount(big));
 });

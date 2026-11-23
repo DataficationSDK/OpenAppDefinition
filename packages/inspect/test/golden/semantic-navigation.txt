@@ -1,0 +1,103 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-navigation”, version “1.0.0”.
+- Its author describes it as: “Lists its main sections: one whose label counts the items, one offered only to the finance role, and one whose view takes only optional input; a view with a required input is reached by navigating.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 1 value and offers no actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 4 screens.
+- It names 1 role: finance. The host decides who holds each role.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (1)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Items
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of text values.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen items, with the icon “list”, labelled the text “Items ([the number of entries in items])”.
+        - The screen totals, offered only while the user has the finance role, labelled “Totals”.
+        - The screen settings, with the icon “settings”, labelled “Réglages” if the user's language setting is “fr”; otherwise “Settings”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen items
+    - This is the first screen.
+    - Its title is “Items”.
+    - It leads to the screens: item.
+
+* The screen totals
+
+* The screen settings
+    - It is opened with:
+        - Section: text (optional).
+
+* The screen item
+    - Its title is the id this screen was opened with.
+    - It is opened with:
+        - Id: text.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES (1)
+---------
+
+The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.
+
+* The finance role
+    Described as: “Sees the totals.”

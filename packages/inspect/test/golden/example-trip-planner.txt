@@ -6,8 +6,9 @@ SUMMARY
 
 - “Trip Planner” is an app with the id “com.example.trip-planner”, version “1.0.0”.
 - Its author describes it as: “Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip Savings, whose goal follows the trip's total cost and whose deadline is the departure date.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 21 values and offers 6 actions.
-- On its own: it follows 4 rules that act without being asked. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.
+- On its own: it follows 4 rules that act without being asked and the app it includes, savings, also acts on its own.
 - Outside services: bank (required) and notify (optional).
 - Permissions: it asks for 2 permissions, 1 of them for apps it includes; 1 covers information rated high sensitivity (read savings deposits). It declines 1 more request on an included app’s behalf.
 - It can act outside the app (send, pay or publish) through: notify (send).
@@ -25,35 +26,35 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Destination
     Described as: “Where you are going.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text, or nothing.
     - Agents can read it.
 
 * Departs
     Described as: “The day you leave. The savings deadline follows it.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date, or nothing.
     - Agents can read it.
 
 * Returns
     Described as: “The day you come back.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date, or nothing.
     - Agents can read it.
 
 * Travelers
     Described as: “How many people are going.”
     - Stored. It starts as 1.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a whole number.
     - Agents can read it.
 
 * Costs
     Described as: “What the trip is expected to cost, item by item.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of costs.
     - Agents can read it.
 
@@ -80,56 +81,56 @@ Each value is stored (kept and changed by the app), calculated from other values
             - Id: “packing”
             - Label: “Pack”
             - Done: false
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of tasks.
     - Agents can read it.
 
 * Draft destination
     Described as: “The destination being typed into the trip form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft departs
     Described as: “The departure date being chosen in the trip form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a date, or nothing.
 
 * Draft returns
     Described as: “The return date being chosen in the trip form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a date, or nothing.
 
 * Draft travelers
     Described as: “The number of travelers being entered in the trip form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a whole number, or nothing.
 
 * Draft label
     Described as: “The cost being described in the cost form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft category
     Described as: “The category being picked in the cost form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft amount
     Described as: “The amount being entered in the cost or cash form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a number, or nothing.
 
 * Form error
     Described as: “The problem with the last form you submitted.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Trip cost
@@ -148,18 +149,21 @@ Each value is stored (kept and changed by the app), calculated from other values
     Described as: “How much is still to be saved for the trip.”
     - Calculated: remaining of the savings part.
     - It holds a number.
+    - Sensitive, because it is calculated from sensitive values (remaining of the included app savings): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
 
 * Savings per week
     Described as: “How much to put aside each week to have the trip paid for by departure.”
     - Calculated: per week of the savings part.
     - It holds a number, or nothing.
+    - Sensitive, because it is calculated from sensitive values (per week of the included app savings): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
 
 * Funded
     Described as: “Whether enough has been saved to pay for the whole trip.”
-    - Calculated: whether trip cost is more than 0 and remaining of the savings part is 0.
+    - Calculated: whether trip cost is more than a value written in the definition and remaining of the savings part is a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
     - It holds yes or no.
+    - Sensitive, because it is calculated from sensitive values (remaining of the included app savings): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
 
 * Days to go
@@ -258,7 +262,8 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Amount: a number. Described as: “How much, in your currency.”
         - Note: text (if left out, “Cash for the trip”). Described as: “A short note to recognize it by.”
     - It gives back text.
-    - There is no extra check: anyone with access to the app can do it.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It runs the action add cash deposit of the included app savings, which has checks of its own: if they do not pass, that step fails.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -271,7 +276,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 WHAT IT DOES ON ITS OWN (4)
 ---------------------------
 
-Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
 
 * Announce funded
     Described as: “When the savings part reaches the trip's cost, tell you the trip is paid for.”
@@ -283,7 +288,7 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - Title: “Your trip is paid for”
             - Body: the text “You have saved enough for [destination, or “your trip” if there is none]. Time to book what is left.”
             - View: “home”
-            - If that fails, the failure is ignored.
+            - If that fails, it carries on with the next step.
 
 * Pass on milestone
     Described as: “When the savings part passes a milestone, let agents following the trip know.”
@@ -299,7 +304,7 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - Title: “Trip savings are behind”
             - Body: the text “Set aside about [(the event's per week, or 0 if there is none) rounded to a whole number] a week to have [destination, or “the trip” if there is none] paid for by [departs].”
             - View: “home”
-            - If that fails, the failure is ignored.
+            - If that fails, it carries on with the next step.
 
 * Departure soon
     Described as: “Two weeks before departure, remind you what is still to book or do.”
@@ -311,7 +316,8 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - Title: the text “[days to go] days to go”
             - Body: the text “Still to do: [the text in (label for each of (tasks where its done is false)) joined with “, ” between each].”
             - View: “home”
-            - If that fails, the failure is ignored.
+            - If that fails, it carries on with the next step.
+    - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
 
 ITS PROCESSES
 -------------
@@ -348,10 +354,11 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to use notify for:
         - “notify.self”: “Send you notifications.” Sensitivity: low.
     - This lets it:
-        - Send (acts outside the app: it can send, pay or publish): “Notify the current user. Returns an identifier for the notification.”
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.”
     - Limited to at most twice a day.
     - No time limit is asked for.
-    - Optional: if it is declined, the app still loads, and what it covers will not work.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.
 
 * Read savings deposits (for the included app savings)
     Reason given: “See deposits into your savings accounts since you started saving, so your progress updates by itself. The request is limited to money coming in to savings accounts: the app cannot see your spending or your other accounts.”
@@ -364,7 +371,8 @@ These are requests, not permissions already given: you or your host approve them
     - Only when the account kind in the request is “savings” and the direction in the request is “in”.
     - Limited to at most 8 times a day, narrowed by the app that includes it (the included app asked for at most 24 times a day).
     - It may be kept for at most 9 months, narrowed by the app that includes it (the included app asked for 1 year).
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Progress notices (for the included app savings)
     Reason given: “Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.”
@@ -415,8 +423,8 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - Remove cost (the tool “removeCost”).
         - Set task done (the tool “setTaskDone”).
         - Save cash (the tool “saveCash”).
-    - Agents can read: destination, departs, returns, travelers, costs, tasks, trip cost, still to book, savings left, savings per week, funded and days to go.
-    - Agents can be told when: trip funded, savings milestone and departure soon.
+    - Agents can read: destination, departs, returns, travelers, costs, tasks, trip cost, still to book, savings left (sensitive, listed for agents by name), savings per week (sensitive, listed for agents by name), funded (sensitive, listed for agents by name) and days to go.
+    - Agents can be told when: trip funded, savings milestone and departure soon. They learn only the event’s name and time.
     - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
 
 WHAT IT INCLUDES (1)

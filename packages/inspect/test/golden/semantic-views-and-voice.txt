@@ -1,0 +1,223 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-views”, version “1.0.0”.
+- Its author describes it as: “A view with its own state, bindings to view state and to one element of a list, handlers that bind local names and ask for a source to be read again, a fallback that is a complete node, and a voice surface that replies with output and announces events.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 5 values, offers 2 actions and runs 1 multi-step process.
+- On its own: it fetches items and secret from outside services by itself, at the moments listed with each.
+- Outside services: store (required) and vault (required).
+- Permissions: it asks for 2 permissions; 1 covers information rated high sensitivity (secret).
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- People use it on 1 screen.
+- AI agents can call 2 actions and read 3 values.
+- It can be used by voice.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (5)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Items
+    - Fetched by asking store to list.
+    - It is fetched again when someone opens the app and when a value it is fetched with changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds a list of items.
+    - Agents can read it.
+
+* Secret
+    - Fetched by asking vault to read.
+    - It is fetched again when someone opens the app and when a value it is fetched with changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds text.
+    - Marked sensitive: it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
+
+* Answers
+    - Stored. It starts as a list of 1 entry with:
+        - Entry 1: a record with:
+            - Id: “q1”
+            - Note: empty text
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of answers.
+    - Agents can read it.
+
+* Saved
+    - Stored. It starts as 0.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a whole number.
+    - Agents can read it.
+
+* Helper
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Save
+    Described as: “Save a title.”
+    - It needs:
+        - Title: text.
+    - It gives back a whole number.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - It can be started by voice.
+    - What it does:
+        - Set saved to saved plus 1
+        - Announce the event saved, with:
+            - Title: the title given
+        - Finish, giving back saved
+
+* Finish
+    Described as: “Finish the survey.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends finish to the survey process, so it can succeed only where that process allows the move:
+        - From the stage open, it moves to done, with no check on who makes the move.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send finish to the survey process
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules, but it still fetches values from outside services by itself, as described with each.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The survey process
+    Described as: “The survey runs until it is finished.”
+    - There is one of this process for the whole app.
+    - It starts at the stage open.
+    - Its stages:
+        - Open
+            - On finish: it moves to done.
+                - There is no extra check on who may make this move.
+        - Done (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE (2)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Store
+    Described as: “Your items.”
+    - Its contract “t:store” is for: “Keep items in a remote collection.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Collection: “items”
+    - The app uses it to:
+        - List (only reads), for fetching items.
+    - Permissions asked for on it: read.
+
+* Vault
+    Described as: “The secret you keep.”
+    - Its contract “t:vault” is for: “Read a secret the person keeps.”
+    - Required: the app does not load without it.
+    - It acts for one person at a time (their device, accounts or files): each person answers its permissions for themselves, and it acts only on their behalf.
+    - The app uses it to:
+        - Read (only reads), for fetching secret.
+    - Permissions asked for on it: secret.
+
+WHAT IT ASKS PERMISSION FOR (2)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read
+    Reason given: “Read your items.”
+    - It asks to use store for:
+        - “store.read”: “Read your items.” Sensitivity: low.
+    - This lets it:
+        - List (only reads): “List items.”
+        - Page (only reads): “List items one page at a time.”
+        - Pick (only reads): “Ask the person to pick an item.”
+    - It also lets the app be told when: changed.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Secret
+    Reason given: “Show your secret picture.”
+    - It asks to use vault for:
+        - “vault.read”: “Read your secret.” Sensitivity: high.
+    - This lets it:
+        - Read (only reads): “Read the secret.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - Each person answers it for themselves, and it covers only what is done on their behalf.
+    - Required: each person is asked before the app opens for them, and if they decline it, the app does not load for them.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (3)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is the text “[saved] saved”.
+    - It is opened with:
+        - Start: text (optional).
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Draft: text (it starts as the start this screen was opened with, or empty text if there is none).
+        - Count: a whole number (it starts as 0).
+    - From here you can start: save and finish.
+    - It leads to the screens: home.
+    - It changes these values directly as you use it: answers.
+    - It shows content named by secret (for the picture control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+* AI agents
+    - Agents can call these actions as tools:
+        - Save (the tool “save”).
+        - Finish (the tool “finish”).
+    - Agents can read: items, answers and saved.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+* Voice
+    - When a voice session starts, it says the text “[saved] saved so far.”
+    - Voice commands:
+        - Saying something like “save {title}” runs the action save.
+            - When the action succeeds, it replies with the text “Saved [the title given], [what the action gave back] in all.”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
+        - Saying something like “how many have I saved” gets a spoken answer and changes nothing.
+            - It replies with the text “[saved] so far.”
+    - Spoken announcements:
+        - When the app announces saved during a voice session, it says the text “Saved [the event's title].”
+        - When the survey process moves during a voice session, it says the text “The survey is [the stage it moved to].”
+    - Voice support is experimental in this version of the standard.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

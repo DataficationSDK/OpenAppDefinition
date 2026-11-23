@@ -1,0 +1,130 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.ticket-board",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Ticket board",
+    "description": "Sourced state read only while a condition holds, paged and refreshed on a schedule and on events, with internal entries of every kind."
+  },
+  "tools": [
+    {
+      "name": "chooseTeam",
+      "description": "Show the tickets of a team.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "description": "The team to show"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "teamId"
+        ]
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "teamId",
+      "description": "The team whose tickets are shown",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "openTickets",
+      "description": "The team's open tickets",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/org.openappdefinition.core:RecordPage",
+        "$defs": {
+          "org.openappdefinition.core:Record": {
+            "title": "Record",
+            "description": "One record in a collection: an object with a stable id and any other fields the collection defines.",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable identifier assigned by the provider."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": true
+          },
+          "org.openappdefinition.core:RecordPage": {
+            "title": "Record page",
+            "description": "One page of records from a list operation.",
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/org.openappdefinition.core:Record"
+                },
+                "description": "The records on this page, in the requested order."
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Cursor for the following page, or null when there is none. It is good only for the listing that produced it."
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Number of records that pass the filter, across every page, when the provider knows it."
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "sourced",
+      "source": "tickets.list"
+    }
+  ],
+  "events": [],
+  "requests": [
+    {
+      "name": "readTickets",
+      "kind": "capability",
+      "reason": "List and count your team's open tickets, and hear when they change.",
+      "required": true,
+      "personal": false,
+      "capability": "tickets",
+      "contract": "org.openappdefinition.core:records",
+      "scopes": [
+        {
+          "name": "records.read",
+          "description": "Read records in the collection.",
+          "sensitivity": "medium"
+        }
+      ],
+      "operations": [
+        "list",
+        "count",
+        "changed"
+      ]
+    }
+  ],
+  "grants": null
+}

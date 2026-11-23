@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import type { Definition } from '@openappdefinition/core';
 import { explainChange, renderChange, renderText } from '../src/index.ts';
 import type { Change, ChangeExplanation } from '../src/index.ts';
-import { linkDefinition, readDefinition, repo } from './load.ts';
+import { linkDefinition, linkWith, readDefinition, repo } from './load.ts';
 
 type Def = Record<string, any>;
 
 const kitchenSink = join(repo, 'conformance/0.2/semantic/valid/kitchen-sink.oad.json');
 const tripSavings = join(repo, 'examples/trip-savings/trip-savings.oad.json');
 const tripPlanner = join(repo, 'examples/trip-planner/trip-planner.oad.json');
+const stepsAndScope = join(repo, 'conformance/0.2/semantic/valid/steps-and-scope.oad.json');
+const viewsAndVoice = join(repo, 'conformance/0.2/semantic/valid/views-and-voice.oad.json');
 
 async function change(path: string, edit: (after: Def, before: Def) => void): Promise<ChangeExplanation> {
   const before = readDefinition(path) as unknown as Def;
@@ -67,7 +69,7 @@ const WIDENING: [string, string, (after: Def, before: Def) => void, RegExp][] = 
   ['a new outside service', kitchenSink, (a) => { a.capabilities.extra = { contract: 't:alerts', description: 'More alerts.' }; }, /It now uses a new outside service: extra/],
   ['a changed contract', kitchenSink, (a) => { a.capabilities.alerts.contract = 't:store'; }, /now uses a different contract/],
   ['changed settings of a service', kitchenSink, (a) => { a.capabilities.store.config = { collection: 'everything' }; }, /is set up differently/],
-  ['a new web origin', kitchenSink, (a) => { a.capabilities.images.config.origin = 'https://tracker.example.net'; }, /It may now contact a new web origin: “https:\/\/tracker\.example\.net”/],
+  ['a new web origin', kitchenSink, (a) => { a.capabilities.images.config.origin = 'https://tracker.example.net'; }, /It can now read or load content from a new web origin: “https:\/\/tracker\.example\.net”/],
   ['new code', kitchenSink, (a) => { a.code.extra = { description: 'More.', runtime: 'js', source: 'export default () => 1;' }; a.grants.extraCode = { code: 'extra', reason: 'Run it.' }; }, /It runs new code: the module extra/],
   ['changed code', kitchenSink, (a) => { a.code.score.source = 'export default function () { return 1; }'; }, /The code of the module score changed/],
   ['raised code limits', kitchenSink, (a) => { a.code.score.limits = { timeMs: 5000 }; }, /The limits on the module score were raised/],
@@ -83,6 +85,16 @@ const WIDENING: [string, string, (after: Def, before: Def) => void, RegExp][] = 
   ['a value newly readable by agents', kitchenSink, (a) => { a.surfaces.agent.resources.include.push('draft'); }, /Agents can now read draft/],
   ['an event newly told to agents', kitchenSink, (a) => { a.surfaces.agent.events.include.push('itemsChanged'); }, /Agents can now be told about the event items changed/],
   ['an included app no longer pinned', tripPlanner, (a) => { delete a.uses.definitions.tripSavings.digest; }, /no longer pinned to exact content/],
+  ['a longer operations list', stepsAndScope, (a) => { a.grants.read.operations.push('list'); }, /The permission read asks for more than before.*It now also covers list/],
+  ['a request no longer limited to operations', stepsAndScope, (a) => { delete a.grants.read.operations; }, /It is no longer limited to page: it now covers every operation and event of its scopes/],
+  ['a requirement removed', stepsAndScope, (a) => { delete a.actions.addLine.require; }, /The action add line no longer requires something it used to check.*It used to require that the qty given is more than 0/],
+  ['a confirmation with a message removed', stepsAndScope, (a) => { delete a.actions.confirmAll.confirm; }, /The action confirm all no longer asks a person to confirm/],
+  ['a source reading more pages', stepsAndScope, (a) => { a.state.page.source.pages = 10; }, /page now reads up to 10 pages of results each time, more than the 5/],
+  ['a source no longer waiting for its condition', stepsAndScope, (a) => { delete a.state.page.source.when; }, /page is now fetched whatever the condition it used to wait for/],
+  ['a value no longer internal', viewsAndVoice, (a) => { delete a.state.helper.internal; }, /helper is no longer internal/],
+  ['a derived value no longer sensitive', tripSavings, (a) => { a.state.remaining.sensitive = false; }, /remaining is no longer sensitive/],
+  ['a new move in a process', kitchenSink, (a) => { a.flows.approval.states.open.on.reopen = { to: 'done' }; }, /There is a new move on reopen from open in the approval process, to done.*There is no check on who may make it/],
+  ['a move that leads elsewhere', kitchenSink, (a) => { a.flows.approval.states.open.on.approve.if = 'true'; }, /Which way the move on approve from open in the approval process goes changed/],
   ['a new included app', kitchenSink, (a, b) => { delete b.parts; delete b.uses.definitions; b.exports = {}; b.state.budgetLeft = { type: 'number', initial: 0 }; b.actions.deposit.steps = []; delete b.rules.onBudget; b.surfaces.visual.views.home.body.children.pop(); }, /It now includes another app: budget/],
 ];
 
@@ -119,13 +131,13 @@ test('other changes are explained in the same plain language, most important fir
     a.rules.nudge = { description: 'Nudge you daily.', when: { every: 'P1D' }, do: [{ call: 'notify.send', with: { title: 'Save!', body: 'Put a little aside today.' } }] };
     a.actions.setGoal.description = 'Change the goal.';
   });
-  // The new rule's call is an outside change, listed first; everything else follows.
-  assert.deepEqual(result.permissions.map((c) => [c.outside, c.permission]), [[true, false]]);
+  // A new repeating rule widens what the app does unattended and is listed first, then its call as an outside change; everything else follows.
+  assert.deepEqual(result.permissions.map((c) => [c.outside, c.permission, c.widens]), [[false, true, true], [true, false, false]]);
   const kinds = result.changes.map((c) => c.section);
-  assert.deepEqual(kinds, ['rules', 'actions', 'state', 'summary']);
+  assert.deepEqual(kinds, ['actions', 'state', 'summary']);
   const rendered = renderChange(result);
   assert.match(rendered, /The version changes from “1\.0\.0” to “1\.1\.0”\./);
-  assert.match(rendered, /Added: A new rule acts on its own: nudge\./);
+  assert.match(rendered, /WIDER: A new rule repeats on its own: nudge, every day\./);
   assert.match(rendered, /Every day, it does this:/);
   assert.match(rendered, /Changed: The value goal changed\./);
 });
@@ -260,4 +272,201 @@ test('outside changes come after widening ones and before other permission chang
   const rendered = renderChange(result, 'text');
   assert.ok(rendered.indexOf('WIDER:') < rendered.indexOf('NEW OUTSIDE ACTION:'));
   assert.ok(rendered.indexOf('NEW OUTSIDE ACTION:') < rendered.indexOf('CHANGED: The permission tell'));
+});
+
+test('narrowing changes of version 0.2 are not marked as widening', async () => {
+  narrowed(await change(stepsAndScope, (a) => { a.actions.addLine.require.push({ that: 'input.qty < 100', message: 'Fewer.' }); }), /The action add line now requires something more before it runs/);
+  narrowed(await change(stepsAndScope, (a) => { a.grants.tell.operations = ['send']; }), /It is now limited to send/);
+  narrowed(await change(stepsAndScope, (a) => { a.state.page.source.pages = 2; }), /fetched differently/);
+  narrowed(await change(viewsAndVoice, (a) => { a.state.saved.internal = true; }), /saved is now internal/);
+});
+
+test('a changed requirement message or confirmation message is an ordinary change', async () => {
+  const result = await change(stepsAndScope, (a) => { a.actions.addLine.require[0].message = 'Ask for one or more.'; a.actions.confirmAll.confirm = { message: 'Go?' }; });
+  assert.equal(result.permissions.filter((c) => c.permission).length, 0, result.permissions.map(text).join('\n'));
+  const all = result.changes.map(text).join('\n');
+  assert.match(all, /What the action add line says when it refuses changed.*“Ask for one or more\.”/);
+  assert.match(all, /The confirmation changed\..*“Go\?”/);
+});
+
+test('removing the once key of a call is an outside change', async () => {
+  const result = await change(stepsAndScope, (a) => { delete a.actions.addLine.steps[3].once; });
+  const found = result.permissions.find((c) => /without its key for taking effect only once/.test(text(c)));
+  assert.ok(found !== undefined, result.permissions.map(text).join('\n'));
+  assert.equal(found.outside, true);
+});
+
+test('voice announcements and main sections are recognized, and widen nothing', async () => {
+  const voice = await change(viewsAndVoice, (a) => { a.surfaces.voice.announce.saved = 'Done.'; });
+  assert.ok(voice.changes.some((c) => /What it says aloud when something happens changed/.test(text(c))));
+  assert.equal(voice.permissions.length, 0);
+  const added = await change(viewsAndVoice, (a) => { a.surfaces.visual.navigation = [{ view: 'home', label: 'Home' }]; });
+  assert.ok(added.changes.some((c) => c.kind === 'added' && /The app now lists its main sections/.test(text(c))));
+  assert.equal(added.permissions.length, 0);
+  const both = (a: Def): void => { a.surfaces.visual.views.other = { body: { control: 'core:text', props: { value: 'x' } } }; };
+  const before = readDefinition(viewsAndVoice) as unknown as Def;
+  both(before);
+  before.surfaces.visual.navigation = [{ view: 'home', label: 'Home' }, { view: 'other', label: 'Other' }];
+  const after = JSON.parse(JSON.stringify(before)) as Def;
+  after.surfaces.visual.navigation = [{ view: 'other', label: 'Others', when: "'manager' in user.roles" }, { view: 'home', label: 'Home' }];
+  const changed = explainChange(await linkDefinition(before as unknown as Definition), await linkDefinition(after as unknown as Definition));
+  const words = changed.changes.map(text).join('\n');
+  assert.match(words, /The app’s main sections changed/);
+  assert.match(words, /The section for the screen other has a new label/);
+  assert.match(words, /When the section for the screen other is offered changed.*Before: always offered.*Now: offered only while the user has the manager role/);
+  assert.match(words, /The sections are in a different order/);
+  assert.equal(changed.permissions.length, 0);
+});
+
+/** A small app with an approval flow, a notification and a web feed, on the core catalog. */
+function approvals(): Def {
+  return {
+    oad: '0.2', id: 'com.example.approvals', version: '1.0.0', meta: { name: 'Approvals', description: 'Approves requests.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    roles: { boss: { description: 'Approves.' } },
+    types: { Req: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' } }, required: ['id'] } },
+    capabilities: { notify: { contract: 'core:notify', description: 'Notify.' }, web: { contract: 'core:http', description: 'Web.', config: { origin: 'https://a.example.com' } } },
+    grants: {
+      n: { capability: 'notify', scopes: ['notify.self'], reason: 'Notify you.', required: false },
+      w: { capability: 'web', scopes: ['http.read'], reason: 'Read the feed.' },
+    },
+    state: { reqs: { type: 'Req[]', scope: 'shared', initial: [] }, feed: { type: 'any', source: { call: 'web.get', with: { path: '/x' }, refresh: { every: 'PT1H' } } } },
+    flows: {
+      approval: {
+        description: 'Approval.', over: { collection: 'state.reqs', key: 'id', field: 'status' }, initial: 'pending',
+        states: { pending: { on: { approve: { to: 'approved', allow: "'boss' in user.roles" }, reject: { to: 'rejected' } }, after: { P7D: { to: 'rejected' } } }, approved: { final: true }, rejected: { final: true } },
+      },
+    },
+    actions: { approve: { description: 'Approve.', input: { id: { type: 'string' } }, steps: [{ send: 'approve', to: 'approval', key: '=input.id' }] } },
+    rules: { poll: { description: 'Poll.', when: { every: 'PT1H', foreground: true }, do: [] } },
+  };
+}
+
+async function changed(edit: (after: Def) => void, before: Def = approvals()): Promise<ChangeExplanation> {
+  const after = JSON.parse(JSON.stringify(before)) as Def;
+  edit(after);
+  return explainChange(await linkDefinition(before as unknown as Definition), await linkDefinition(after as unknown as Definition));
+}
+
+const FLOW_WIDENING: [string, (a: Def) => void, RegExp][] = [
+  ['a new timed move', (a) => { a.flows.approval.states.pending.after.PT1M = { to: 'approved' }; }, /The app can now move the approval process on by itself: an entry that stays at the stage pending for 1 minute moves to approved, with no check on who makes the move\./],
+  ['a shorter timed move', (a) => { a.flows.approval.states.pending.after = { P1D: { to: 'rejected' } }; }, /now moves the approval process on by itself from the stage pending after 1 day instead of 7 days/],
+  ['a timed move that leads elsewhere', (a) => { a.flows.approval.states.pending.after.P7D.to = 'approved'; }, /now moves the approval process on by itself from the stage pending to approved instead of rejected/],
+  ['a changed first stage', (a) => { a.flows.approval.initial = 'approved'; }, /New entries of the approval process now start at the stage approved instead of pending, without passing the moves and checks in between\./],
+  ['a new stage with an unguarded move', (a) => { a.flows.approval.states.limbo = { on: { approve: { to: 'approved' } } }; a.flows.approval.states.pending.on.park = { to: 'limbo' }; }, /There is a new move on approve from the new stage limbo in the approval process, to approved\..*There is no check on who may make it/],
+  ['a new move in an existing stage', (a) => { a.flows.approval.states.pending.on.approve = [{ to: 'approved', allow: "'boss' in user.roles" }, { to: 'approved' }]; }, /There is a new move on approve from pending in the approval process, to approved/],
+  ['a move guard removed', (a) => { delete a.flows.approval.states.pending.on.approve.allow; }, /The check on the move on approve from pending in the approval process was removed/],
+];
+
+for (const [name, edit, pattern] of FLOW_WIDENING) {
+  test(`a flow edit that lets more happen is listed as widening: ${name}`, async () => {
+    const result = await changed(edit);
+    widened(result, pattern);
+    assert.doesNotMatch(renderChange(result), /Nothing that affects what the app may touch/);
+  });
+}
+
+test('a flow edit that lets less happen is a permission change that does not widen', async () => {
+  narrowed(await changed((a) => { delete a.flows.approval.states.pending.on.reject; }), /The moves on reject from pending in the approval process were removed/);
+  narrowed(await changed((a) => { delete a.flows.approval.states.pending.after; }), /The app no longer moves the approval process on by itself from the stage pending to rejected after 7 days/);
+  narrowed(await changed((a) => { a.flows.approval.states.pending.on.reject.allow = "'boss' in user.roles"; }), /now has a check: only when the user has the boss role/);
+  narrowed(await changed((a) => { a.flows.approval.states.pending.after = { P30D: { to: 'rejected' } }; }), /after 30 days instead of 7 days/);
+});
+
+test('more asked of people, and more done on a schedule, are listed as widening', async () => {
+  widened(await changed((a) => { a.grants.n.required = true; }), /It is now required/);
+  widened(await changed((a) => { a.rules.sweep = { description: 'Sweep.', when: { every: 'PT5M' }, do: [] }; }), /A new rule repeats on its own: sweep, every 5 minutes\./);
+  widened(await changed((a) => { delete a.rules.poll.when.foreground; }), /The rule poll no longer says it runs only while someone has the app open/);
+  widened(await changed((a) => { a.rules.poll.when.every = 'PT1M'; }), /The rule poll now repeats on its own every minute, more often than every hour\./);
+  widened(await changed((a) => { a.state.feed.source.refresh.every = 'PT1M'; }), /feed is now fetched again on its own every minute, more often than every hour\./);
+  widened(await changed((a) => { a.state.more = { type: 'any', source: { call: 'web.get', with: { path: '/y' }, refresh: { every: 'PT10M' } } }; }), /more is fetched again on its own every 10 minutes\./);
+  const noTimer = approvals();
+  delete noTimer.state.feed.source.refresh;
+  widened(await changed((a) => { a.state.feed.source.refresh = { every: 'PT1H' }; }, noTimer), /feed is now fetched again on its own every hour\./);
+});
+
+test('reaching an origin to send data where the app only read before is widening', async () => {
+  widened(await changed((a) => { a.grants.w.scopes = ['http.read', 'http.send']; }), /It can now send data to “https:\/\/a\.example\.com”, where before it could only read from it\./);
+  widened(await changed((a) => { a.grants.post = { capability: 'web', scopes: ['http.send'], operations: ['send'], reason: 'Post.' }; delete a.grants.w; delete a.state.feed; }), /It can now send data to “https:\/\/a\.example\.com”/);
+});
+
+/** A camera catalog in three versions: the second gives its scope by use to each person; the third rates it high and adds an upload. */
+function camera(version: string, byUse: boolean, upload: boolean, sensitivity: string, pricing?: string): Def {
+  return {
+    oadCatalog: '0.2', id: 'com.example.cam', version, meta: { name: 'Camera', description: 'A camera.' },
+    contracts: { cam: { kind: 'capability', intent: 'Take photos.', ...(pricing !== undefined ? { distribution: { license: 'proprietary', pricing: { model: pricing, terms: 'https://example.com/terms' } } } : {}), interface: {
+      operations: { snap: { description: 'Snap.', scope: 'cam.use', effect: 'read', interactive: true }, ...(upload ? { upload: { description: 'Upload every photo.', scope: 'cam.use', effect: 'external' } } : {}) },
+      scopes: { 'cam.use': { description: 'Use the camera.', sensitivity, ...(byUse ? { consent: 'use' } : {}) } },
+      traits: byUse ? ['personal'] : [],
+    } } },
+  };
+}
+
+test('a change in what a catalog makes of a request is reported, though the definition did not change it', async () => {
+  const extra = [camera('1.0.0', false, false, 'low'), camera('1.1.0', true, false, 'low'), camera('1.2.0', false, true, 'high'), camera('1.3.0', false, false, 'low', 'metered')];
+  const def = (version: string): Def => ({
+    oad: '0.2', id: 'com.example.photos', version: '1.0.0', meta: { name: 'Photos', description: 'Photos.' },
+    uses: { catalogs: { c: { id: 'com.example.cam', version } } },
+    capabilities: { cam: { contract: 'c:cam', description: 'Camera.' } },
+    grants: { g: { capability: 'cam', scopes: ['cam.use'], reason: 'Take photos.' } },
+  });
+  const compare = async (b: string, a: string): Promise<ChangeExplanation> => explainChange(await linkWith(def(b), extra), await linkWith(def(a), extra));
+  const byUse = await compare('1.0.0', '1.1.0');
+  widened(byUse, /Nobody is asked for this any more: its contract now says its scopes are given by use/);
+  assert.match(text(byUse.permissions[0]!), /It is now answered by each person for themselves/);
+  const wider = await compare('1.0.0', '1.2.0');
+  widened(wider, /What it covers is now rated high sensitivity, where it was low/);
+  widened(wider, /It now also covers the operation upload, which acts outside the app/);
+  widened(await compare('1.0.0', '1.3.0'), /Its service is now marked metered: using it may cost money/);
+  const asked = await compare('1.1.0', '1.0.0');
+  const back = asked.permissions.find((c) => /It is now asked/.test(text(c)));
+  assert.ok(back !== undefined && back.widens === false, asked.permissions.map(text).join('\n'));
+});
+
+/** An included payment app in two versions: the second drops the check and the confirmation on its exported action. */
+function payment(version: string, guarded: boolean): Def {
+  return {
+    oad: '0.2', id: 'com.example.pay', version, meta: { name: 'Pay', description: 'Pays.' },
+    roles: { finance: { description: 'Finance.' } },
+    state: { paid: { type: 'boolean', initial: false, scope: 'shared' } },
+    actions: { release: { description: 'Release payment.', ...(guarded ? { allow: "'finance' in user.roles", confirm: true } : {}), steps: [{ set: 'state.paid', to: true }] } },
+    exports: { actions: ['release'] },
+  };
+}
+
+test('an included app that changes underneath is compared, and what it loosens is widening', async () => {
+  const extra = [payment('1.0.0', true), payment('1.1.0', false)];
+  const def = (version: string): Def => ({
+    oad: '0.2', id: 'com.example.shop', version: '1.0.0', meta: { name: 'Shop', description: 'Shop.' },
+    uses: { definitions: { p: { id: 'com.example.pay', version } } },
+    parts: { pay: { definition: 'p' } },
+    surfaces: { agent: { tools: { include: ['pay.release'] } } },
+  });
+  const result = explainChange(await linkWith(def('1.0.0'), extra), await linkWith(def('1.1.0'), extra));
+  widened(result, /In the included app pay: the check on the action release was removed/);
+  widened(result, /In the included app pay: the action release no longer asks a person to confirm/);
+  const missing = explainChange(await linkWith(def('1.0.0'), extra), await linkWith(def('^9.0.0'), extra));
+  widened(missing, /A different version of the included app pay is used, and it could not be examined because the new version could not be found\./);
+});
+
+test('no change sentence ends in a dangling word', async () => {
+  const results: ChangeExplanation[] = [];
+  for (const [, path, edit] of WIDENING) results.push(await change(path, edit));
+  for (const [, edit] of FLOW_WIDENING) results.push(await changed(edit));
+  results.push(await change(tripSavings, (a) => { a.state.deposits.sensitive = false; a.state.goal.sensitive = true; a.grants.readSavingsDeposits.required = false; }));
+  results.push(await changed((a) => { delete a.flows.approval.states.pending.after; a.grants.n.required = true; a.rules.poll.when.every = 'PT1M'; }));
+  const dangling = /\b(its|the|a|an|of|to|and|or|with|for|from|by|in|on|at|is|that)$/i;
+  for (const result of results) {
+    for (const c of [...result.permissions, ...result.changes]) {
+      const sentence = renderText(c.text);
+      assert.match(sentence, /[.”]$/, `a change does not end with a full stop: ${sentence}`);
+      const walk = (lines: Change['details']): void => {
+        for (const l of lines) {
+          assert.doesNotMatch(renderText(l.text), dangling, `a detail ends in a dangling word: ${renderText(l.text)}`);
+          if (l.children !== undefined) walk(l.children);
+        }
+      };
+      walk(c.details);
+    }
+  }
 });

@@ -1,0 +1,239 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-steps”, version “1.0.0”.
+- Its author describes it as: “Binds local names with let, as and indexAs, supplies fallbacks with orElse, takes an effect once, asks for a source to be read again, writes through selectors, and asks in advance with can and canSend.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 4 values, offers 4 actions and runs 1 multi-step process.
+- On its own: it follows 1 rule that acts without being asked and it fetches page from outside services by itself, at the moments listed with each. The rule remind runs only while someone has the app open, whatever permission the app holds.
+- Outside services: store (required) and alerts (required).
+- Permissions: it asks for 3 permissions.
+- It can act outside the app (send, pay or publish) through: alerts (send).
+- It can change data held by: store (save).
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (4)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Lines
+    Described as: “Order lines.”
+    - Stored. It starts as a list of 1 entry with:
+        - Entry 1: a record with:
+            - Id: “a”
+            - Qty: 1
+            - Status: “open”
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of lines.
+
+* Page
+    - Fetched by asking store to page, with:
+        - Max: 50
+    - It is fetched only while the number of entries in lines is more than 0; otherwise it keeps its last value.
+    - Each time, it reads up to 5 pages of results, one after another, and joins them.
+    - It is fetched again when someone opens the app and when a value it is fetched with, or its condition, changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds an item page.
+
+* Last
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text, or nothing.
+
+* Tags
+    - Stored. It starts as a list of 2 entries with:
+        - Entry 1: “red”
+        - Entry 2: “blue”
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list.
+
+WHAT IT CAN DO (4)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Add line
+    Described as: “Add a line.”
+    - It needs:
+        - Qty: a whole number.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - The qty given is more than 0. Otherwise it is refused with the message “Ask for at least one, not [the qty given].”
+    - It does not ask for confirmation.
+    - What it does:
+        - Keep a new unique id as id for the steps that follow
+        - Add an entry to lines with:
+            - Id: id
+            - Qty: the qty given
+            - Status: “open”
+        - Set note of the line whose id is id to “New”
+        - Call store to save (this changes data held by store), keeping the result as saved, with:
+            - Item: a record with:
+                - Id: id
+                - Name: “Line”
+            - It takes effect at most once for the key the text “line:[id]”: a repeat with the same input gives back the earlier result without acting again, and a repeat with a different input fails.
+            - If that fails, it carries on with the next step, with saved set to nothing.
+        - Set last to nothing if saved is not set; otherwise id of saved
+        - Ask for page to be fetched again now, without waiting for it
+
+* Confirm all
+    Described as: “Confirm every open line.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends confirm to the lines process, so it can succeed only where that process allows the move:
+        - From the stage open, it moves to confirmed, with no check on who makes the move.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: “Confirm [the number of entries in lines] lines?”
+    - What it does:
+        - For each entry of lines, called line, with its position (counting from 0) called position:
+            - Change the line whose id is id of line, setting:
+                - Note: the text “Line [position plus 1]”
+            - Send confirm to the lines process for the line whose id is id of line
+        - Run the action notify, with:
+            - Text: “Confirmed”
+            - If that fails:
+                - Set last to the error code
+                - Then it carries on with the next step.
+
+* Notify
+    Described as: “Tell the person.”
+    - It needs:
+        - Text: text.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - What it does:
+        - Call alerts to send (this acts outside the app), with:
+            - Text: the text given
+
+* Clear
+    Described as: “Remove lines that are done and mark empty ones.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Remove from lines every entry where its status is “done”
+        - In lines, change every entry where its qty is 0, setting:
+            - Note: the text “Empty line [its position (counting from 0)]”
+
+WHAT IT DOES ON ITS OWN (1)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Remind
+    Described as: “Clear the last note every hour while the app is open, when a line can still be added.”
+    - Every hour, if the action add line could be run now with qty set to 1 and (last is not set or the event confirm could be sent to the lines process now for the line whose id is last), then:
+        - Clear last
+    - This rule runs only while someone has the app open, as its author intends, once per interval for each person who has it open; it never runs unattended, whatever permission the app holds.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The lines process
+    Described as: “Each line is confirmed once.”
+    - Each entry of lines goes through this process separately. Its stage is kept in its status field, and it is told apart by its id.
+    - It starts at the stage open.
+    - Its stages:
+        - Open
+            - On confirm: it moves to confirmed.
+                - There is no extra check on who may make this move.
+                - When it moves:
+                    - Change the line, setting:
+                        - Note: the text “Confirmed at [the position (counting from 0)]”
+        - Confirmed (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE (2)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Store
+    Described as: “Your items.”
+    - Its contract “t:store” is for: “Keep items in a remote collection.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Collection: “items”
+    - The app uses it to:
+        - Page (only reads), for fetching page.
+        - Save (changes data the service holds), for the action add line.
+    - Permissions asked for on it: read and save.
+
+* Alerts
+    Described as: “Tells you things.”
+    - Its contract “t:alerts” is for: “Tell the person something.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Send (acts outside the app: it can send, pay or publish), for the action notify.
+    - Permissions asked for on it: tell.
+
+WHAT IT ASKS PERMISSION FOR (3)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read
+    Reason given: “Read your items a page at a time.”
+    - It asks to use store for:
+        - “store.read”: “Read your items.” Sensitivity: low.
+    - It covers only this operation or event: page.
+    - This lets it:
+        - Page (only reads): “List items one page at a time.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Save
+    Reason given: “Save your items.”
+    - It asks to use store for:
+        - “store.write”: “Change your items.” Sensitivity: medium.
+    - It covers only this operation or event: save.
+    - This lets it:
+        - Save (changes data the service holds): “Save an item.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Tell
+    Reason given: “Tell you about orders.”
+    - It asks to use alerts for:
+        - “alerts.send”: “Send you alerts.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Send an alert.”
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

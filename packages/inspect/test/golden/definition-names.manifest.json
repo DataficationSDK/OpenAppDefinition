@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.names",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Names",
+    "description": "Names that begin with a reserved word but are not one (inner, nullable, trueCount, inbox), and local names that are not expression roots."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

@@ -1,0 +1,39 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.steps",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Shopping list",
+    "description": "Exercises every step kind available in action bodies."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "sendNotifications",
+      "kind": "capability",
+      "reason": "Tell you the total when you finish the list.",
+      "required": true,
+      "personal": false,
+      "capability": "notify",
+      "contract": "org.openappdefinition.core:notify",
+      "scopes": [
+        {
+          "name": "notify.self",
+          "description": "Send you notifications.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "rounding",
+      "kind": "code",
+      "reason": "Rounds prices consistently.",
+      "required": true,
+      "personal": false,
+      "code": "roundPrice"
+    }
+  ],
+  "grants": null
+}

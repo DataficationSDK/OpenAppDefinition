@@ -14,8 +14,8 @@ export { renderExplanation, renderChange, renderText, escapeMarkdown } from './r
 export { agentManifest, withHeldGrants, MANIFEST_FORMAT } from './manifest.ts';
 export type { AgentManifest, ManifestTool, ManifestResource, ManifestEvent, ManifestRequest, HeldGrant, ManifestOptions } from './manifest.ts';
 export { explainChange } from './change.ts';
-export { agentTools, agentResources, agentEvents, egressOrigins } from './surface.ts';
-export type { EgressOrigin } from './surface.ts';
+export { agentTools, agentResources, agentEvents, egressOrigins, reachableOrigins } from './surface.ts';
+export type { EgressOrigin, OriginGrant, ReachableOrigin } from './surface.ts';
 export type {
   Segment,
   Text,

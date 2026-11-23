@@ -1,0 +1,95 @@
+App: “Connection watch”
+=======================
+
+SUMMARY
+-------
+
+- “Connection watch” is an app with the id “com.example.connection-watch”, version “1.0.0”.
+- Its author describes it as: “An every trigger meant to run only while a surface is open, and a becomes trigger that also fires when a session opens while it already holds.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 2 values and offers no actions.
+- On its own: it follows 2 rules that act without being asked. The rule count minutes runs only while someone has the app open, whatever permission the app holds.
+- Outside services: none.
+- Permissions: it asks for none.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (2)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Ticks
+    Described as: “Minutes the app has been open”
+    - Stored. It starts as 0.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds a whole number.
+
+* Last online
+    Described as: “When the device was last seen online”
+    - Stored. It starts empty.
+    - Kept on one device, separately for each person who uses the app there.
+    - It holds a date and time, or nothing.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN (2)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Count minutes
+    Described as: “Count the minutes while the app is open.”
+    - Every minute, it does this:
+        - Set ticks to ticks plus 1
+    - This rule runs only while someone has the app open, as its author intends, once per interval for each person who has it open; it never runs unattended, whatever permission the app holds.
+
+* Note online
+    Described as: “Note when the device is online, also when it already is as a session opens.”
+    - When it becomes true that the device is online, then:
+        - Set last online to the current time
+    - It also runs when someone opens the app while that is already true, for that person.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

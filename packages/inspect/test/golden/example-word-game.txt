@@ -6,8 +6,9 @@ SUMMARY
 
 - “Word Builder” is an app with the id “com.example.word-game”, version “1.0.0”.
 - Its author describes it as: “A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 19 values, offers 19 actions and runs 1 multi-step process.
-- On its own: it follows 2 rules that act without being asked. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.
+- On its own: it follows 2 rules that act without being asked. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
 - Outside services: none.
 - Permissions: it asks for 1 permission.
 - None of the permissions it asks for lets it change outside data or send, pay or publish anything.
@@ -44,79 +45,79 @@ Each value is stored (kept and changed by the app), calculated from other values
         - Entry 18: “ranger”
         - Entry 19: “ladder”
         - Entry 20: “marble”
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of text values.
 
 * Base word
     Described as: “This round's hidden word, which uses every letter.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text, or nothing.
 
 * Tiles
     Described as: “The letters on the board.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of tiles.
 
 * Picked
     Described as: “The tiles picked so far for the word being built, in order.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of text values.
 
 * Possible
     Described as: “Every word the round's letters can make, longest first.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of text values.
 
 * Found
     Described as: “Words found this round.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of text values.
 
 * Score
     Described as: “Points this round.”
     - Stored. It starts as 0.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a whole number.
 
 * Time left
     Described as: “Seconds left in the round.”
     - Stored. It starts as 0.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a whole number.
 
 * Round seconds
     Described as: “How long a round lasts on this device.”
     - Stored. It starts as 90.
-    - Kept on this device only.
+    - Kept on one device, separately for each person who uses the app there.
     - It holds a whole number.
 
 * Best score
     Described as: “The best score on this device.”
     - Stored. It starts as 0.
-    - Kept on this device only.
+    - Kept on one device, separately for each person who uses the app there.
     - It holds a whole number.
 
 * Last message
     Described as: “What the game last said about a guess.”
     - Stored. It starts as “Say start, or tap the board, to play.”
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text.
 
 * Last tone
     Described as: “The color token for the last message: success, danger, warning or textMuted.”
     - Stored. It starts as “textMuted”.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text.
 
 * Typed
     Described as: “A word being typed instead of tapped.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Current word
@@ -160,6 +161,10 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs no input.
     - It gives back text.
     - It may be done only when the current stage of the game process is one of “ready” or “roundOver”. Otherwise it is refused.
+    - It sends start to the game process, so it can succeed only where that process allows the move:
+        - From the stage ready, it moves to playing, with no check on who makes the move.
+    - It sends play again to the game process, so it can succeed only where that process allows the move:
+        - From the stage round over, it moves to playing, with no check on who makes the move.
     - It does not ask for confirmation.
     - It can be started by voice.
     - What it does:
@@ -173,6 +178,8 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Stop the clock for a moment.”
     - It needs no input.
     - It may be done only when the game process is at the playing stage. Otherwise it is refused.
+    - It sends pause to the game process, so it can succeed only where that process allows the move:
+        - From the stage playing, it moves to paused, with no check on who makes the move.
     - It does not ask for confirmation.
     - It can be started by voice.
     - What it does:
@@ -182,6 +189,8 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Start the clock again after a pause.”
     - It needs no input.
     - It may be done only when the game process is at the paused stage. Otherwise it is refused.
+    - It sends resume to the game process, so it can succeed only where that process allows the move:
+        - From the stage paused, it moves to playing, with no check on who makes the move.
     - It does not ask for confirmation.
     - It can be started by voice.
     - What it does:
@@ -191,6 +200,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Finish the round now and see the words that were missed.”
     - It needs no input.
     - It may be done only when the current stage of the game process is one of “playing” or “paused”. Otherwise it is refused.
+    - It sends give up to the game process, so it can succeed only where that process allows the move:
+        - From the stage playing, it moves to round over, with no check on who makes the move.
+        - From the stage paused, it moves to round over, with no check on who makes the move.
     - It does not ask for confirmation.
     - It can be started by voice.
     - What it does:
@@ -240,7 +252,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - What it does:
         - For each entry of (for each of tiles, a record with id set to id and r set to (a random number from 0 up to but not including 1)) sorted by r, in ascending order, called shuffled:
             - In tiles, change every entry where its id is id of shuffled, setting:
-                - Pos: the position (counting from 0)
+                - Pos: its position (counting from 0)
         - Finish, giving back letters
 
 * Read letters
@@ -277,7 +289,16 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Target: text, or nothing. Described as: “The name of the shape that was tapped, if any.”
         - Phase: text. Described as: “down, move, up or cancel.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It sends resume to the game process, so it can succeed only where that process allows the move:
+        - From the stage paused, it moves to playing, with no check on who makes the move.
+    - It sends start to the game process, so it can succeed only where that process allows the move:
+        - From the stage ready, it moves to playing, with no check on who makes the move.
+    - It sends play again to the game process, so it can succeed only where that process allows the move:
+        - From the stage round over, it moves to playing, with no check on who makes the move.
+    - It runs the action resume game, which has checks of its own: if they do not pass, that step fails.
+    - It runs the action start game, which has checks of its own: if they do not pass, that step fails.
+    - It runs the action shuffle tiles, which has checks of its own: if they do not pass, that step fails.
     - What it does:
         - If the phase given is “down” and the target given is set:
             - If the target given is “overlay”:
@@ -302,7 +323,8 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Key: text. Described as: “The key, as a W3C UI Events key value.”
         - Phase: text. Described as: “down or up.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It runs the action shuffle tiles, which has checks of its own: if they do not pass, that step fails.
     - What it does:
         - If the phase given is “down” and the game process is at the playing stage:
             - If the key given is “Enter”:
@@ -319,7 +341,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Add a letter tile to the word being built.”
     - It needs:
         - Id: text. Described as: “Which tile.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - If tiles has an entry where its id is the id given and its used is false:
             - In tiles, change every entry where its id is the id given, setting:
@@ -329,7 +351,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Remove last letter
     Described as: “Take the last letter off the word being built.”
     - It needs no input.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - If the number of entries in picked is more than 0:
             - In tiles, change every entry where its id is the last entry of picked, setting:
@@ -339,7 +361,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Clear word
     Described as: “Put every picked letter back.”
     - It needs no input.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - In tiles, change every entry where its used is true, setting:
             - Used: false
@@ -348,7 +370,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Submit word
     Described as: “Try the word built from the picked tiles, then put the tiles back.”
     - It needs no input.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Run the action score word, with:
             - Word: current word
@@ -359,7 +381,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Word: text. Described as: “The word, in lower case.”
     - It gives back a whole number.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - If the length of the word given is less than 3:
             - Set last message to “Words need at least three letters.”
@@ -386,7 +408,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Deal round
     Described as: “Pick a new hidden word at random, deal its letters in a random order, find every word they make, and start the clock.”
     - It needs no input.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Set base word to a randomly chosen entry of (big words where it is not (base word, or empty text if there is none))
         - Set tiles to an empty list
@@ -411,7 +433,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Letters: text. Described as: “The letters.”
     - It gives back a list of text values.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Run the code module find words, keeping the result as words, with:
             - Letters: the letters given
@@ -422,7 +444,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 WHAT IT DOES ON ITS OWN (2)
 ---------------------------
 
-Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
 
 * Tick
     Described as: “Every second while a round is being played, take a second off the clock, and end the round when it runs out.”
@@ -432,7 +454,7 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - Send time up to the game process
         - Otherwise:
             - Set time left to time left minus 1
-    - This rule runs only while the app is open.
+    - This rule runs only while someone has the app open. It runs once per interval for each person who has the app open.
 
 * Ten second warning
     Described as: “When ten seconds are left, say so.”
@@ -505,7 +527,8 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to run the code module find words.
     - Limited to at most 120 times an hour.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 CODE IT RUNS (1)
 ----------------
@@ -536,26 +559,35 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - It shows content named by scene (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
 
 * Voice
-    - It greets you with the text “Your letters are [letters]. [time left] seconds left.” if the game process is at the playing stage; “The game is paused. Say keep going to continue.” if the game process is at the paused stage; otherwise “Welcome to Word Builder. Say start to play.”
+    - When a voice session starts, it says the text “Your letters are [letters]. [time left] seconds left.” if the game process is at the playing stage; “The game is paused. Say keep going to continue.” if the game process is at the paused stage; otherwise “Welcome to Word Builder. Say start to play.”
     - Voice commands:
         - Saying something like “start”, “let's play”, “new game”, “play again” or “next round” runs the action start game.
-            - It replies with the text “Your letters are [letters]. Find as many words as you can. Go!”
+            - When the action succeeds, it replies with the text “Your letters are [letters]. Find as many words as you can. Go!”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “{word}”, “try {word}”, “is {word} a word”, “I found {word}” or “how about {word}” runs the action guess word.
-            - It replies with last message.
+            - When the action succeeds, it replies with last message.
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “give me a hint”, “I'm stuck” or “help me” runs the action give hint.
-            - It replies with last message.
+            - When the action succeeds, it replies with last message.
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “what are my letters”, “say the letters again” or “repeat the letters” runs the action read letters.
-            - It replies with “Say start to get some letters.” if the number of entries in tiles is 0; otherwise the text “Your letters are [letters].”
+            - When the action succeeds, it replies with “Say start to get some letters.” if the number of entries in tiles is 0; otherwise the text “Your letters are [letters].”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “shuffle”, “mix them up” or “shake the letters” runs the action shuffle tiles.
-            - It replies with the text “Now they are [letters].”
+            - When the action succeeds, it replies with the text “Now they are [letters].”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “what's my score”, “how much time is left” or “how am I doing” runs the action check progress.
-            - It replies with the text “[score] points, [the number of entries in found] words found, [time left] seconds left.”
+            - When the action succeeds, it replies with the text “[score] points, [the number of entries in found] words found, [time left] seconds left.”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “pause”, “wait” or “hold on” runs the action pause game.
-            - It replies with “Paused. Say keep going when you are ready.”
+            - When the action succeeds, it replies with “Paused. Say keep going when you are ready.”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “keep going”, “resume” or “I'm back” runs the action resume game.
-            - It replies with the text “Go! Your letters are [letters].”
+            - When the action succeeds, it replies with the text “Go! Your letters are [letters].”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
         - Saying something like “stop”, “I give up” or “end the round” runs the action end round.
-            - It replies with last message.
+            - When the action succeeds, it replies with last message.
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
     - Voice support is experimental in this version of the standard.
 
 WHAT IT INCLUDES

@@ -1,0 +1,51 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.rules",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Savings rules",
+    "description": "Exercises every rule trigger: becomes, changes, each form of event, every and lifecycle."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "watchDeposits",
+      "kind": "capability",
+      "reason": "Notice new deposits.",
+      "required": true,
+      "personal": false,
+      "capability": "bank",
+      "contract": "com.example.finance:accounts",
+      "scopes": [
+        {
+          "name": "transactions.read",
+          "description": "See transactions on your connected accounts: amounts, dates and descriptions.",
+          "sensitivity": "high"
+        }
+      ]
+    },
+    {
+      "name": "sendNotifications",
+      "kind": "capability",
+      "reason": "Remind and congratulate you.",
+      "required": true,
+      "personal": false,
+      "capability": "notify",
+      "contract": "org.openappdefinition.core:notify",
+      "scopes": [
+        {
+          "name": "notify.self",
+          "description": "Send you notifications.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 10,
+        "per": "P1D"
+      }
+    }
+  ],
+  "grants": null
+}

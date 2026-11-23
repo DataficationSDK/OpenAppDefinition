@@ -1,0 +1,115 @@
+App: “Voice savings”
+====================
+
+SUMMARY
+-------
+
+- “Voice savings” is an app with the id “com.example.voice-savings”, version “0.3.0”.
+- Its author describes it as: “A voice surface with a greeting and intents mapped onto actions.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers 2 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- It can be used by voice.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Goal
+    - Stored. It starts as 5000.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Saved
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Remaining
+    - Calculated: goal minus saved.
+    - It holds a number.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Log deposit
+    Described as: “Record money put into savings.”
+    - It needs:
+        - Amount: a number. Described as: “Amount saved”.
+    - It may be done only when the amount given is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Set saved to saved plus the amount given
+
+* Set goal
+    Described as: “Change the savings target.”
+    - It needs:
+        - Amount: a number.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Set goal to the amount given
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Voice
+    - When a voice session starts, it says the text “You have saved [saved] of [goal].”
+    - Voice commands:
+        - Saying something like “I saved {amount} dollars” or “add {amount} to savings” runs the action log deposit.
+            - When the action succeeds, it replies with the text “Added. [remaining] to go.”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
+        - Saying something like “set my goal to {amount}” runs the action set goal.
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
+    - Voice support is experimental in this version of the standard.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

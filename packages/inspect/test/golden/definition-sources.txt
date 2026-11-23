@@ -1,0 +1,168 @@
+App: “Ticket board”
+===================
+
+SUMMARY
+-------
+
+- “Ticket board” is an app with the id “com.example.ticket-board”, version “1.0.0”.
+- Its author describes it as: “Sourced state read only while a condition holds, paged and refreshed on a schedule and on events, with internal entries of every kind.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 5 values and offers 1 action.
+- On its own: it fetches open tickets and ticket count from outside services again on a schedule. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
+- Outside services: tickets (required).
+- Permissions: it asks for 1 permission.
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- AI agents can call 1 action and read 2 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (5)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Team id
+    Described as: “The team whose tickets are shown”
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text, or nothing.
+    - Agents can read it.
+
+* Last viewed
+    Described as: “When the board was last opened”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date and time, or nothing.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Has team
+    Described as: “Whether a team is chosen”
+    - Calculated: whether team id is set.
+    - It holds yes or no.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+* Open tickets
+    Described as: “The team's open tickets”
+    - Fetched by asking tickets to list, with:
+        - Filter: a list of 1 entry with:
+            - Entry 1: a record with:
+                - Field: “team”
+                - Op: “eq”
+                - Value: team id
+        - Limit: 500
+    - It is fetched only while team id is set; otherwise it keeps its last value.
+    - Each time, it reads up to 10 pages of results, one after another, and joins them.
+    - It is fetched again every hour, when someone opens the app, when a value it is fetched with, or its condition, changes and when tickets reports changed.
+    - The timed fetch runs only while someone has the app open.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds a record page.
+    - Agents can read it.
+
+* Ticket count
+    Described as: “How many tickets the team has”
+    - Fetched by asking tickets to count, with:
+        - Filter: a list of 1 entry with:
+            - Entry 1: a record with:
+                - Field: “team”
+                - Op: “eq”
+                - Value: team id
+    - It is fetched only while has team is true; otherwise it keeps its last value.
+    - It is fetched again every 15 minutes, when someone opens the app and when a value it is fetched with, or its condition, changes.
+    - The timed fetch runs only while someone has the app open.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds a record count.
+    - Internal: agents can never read it, and apps that include this one cannot see it.
+
+WHAT IT CAN DO (1)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Choose team
+    Described as: “Show the tickets of a team.”
+    - It needs:
+        - Team id: text. Described as: “The team to show”.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Set team id to the team id given
+        - Set last viewed to the current time
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules, but it still fetches values from outside services by itself, as described with each.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (1)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Tickets
+    Described as: “The support tickets your team works on.”
+    - Its contract “core:records” is for: “Read and change a collection of records kept somewhere else, such as tickets in a tracker, rows in a spreadsheet or rows in a database table. Adapters to those systems implement this contract. Some providers also work offline, queueing changes until they reconnect.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Collection: “tickets”
+    - The app uses it to:
+        - List (only reads), for fetching open tickets.
+        - Count (only reads), for fetching ticket count.
+    - The app listens for: changed.
+    - Permissions asked for on it: read tickets.
+
+WHAT IT ASKS PERMISSION FOR (1)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read tickets
+    Reason given: “List and count your team's open tickets, and hear when they change.”
+    - It asks to use tickets for:
+        - “records.read”: “Read records in the collection.” Sensitivity: medium.
+    - It covers only these operations and events: list, count and changed.
+    - This lets it:
+        - List (only reads): “List records that pass every condition, in the requested order, one page at a time. A record that exists throughout the paging and keeps its sort values is listed exactly once.”
+        - Count (only reads): “Count the records that pass every condition.”
+    - It also lets the app be told when: changed.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* AI agents
+    - Agents can call these actions as tools:
+        - Choose team (the tool “chooseTeam”).
+    - Agents can read: team id and open tickets.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

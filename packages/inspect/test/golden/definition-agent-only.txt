@@ -1,0 +1,157 @@
+App: “Expense helper”
+=====================
+
+SUMMARY
+-------
+
+- “Expense helper” is an app with the id “com.example.expense-agent”, version “1.0.0”.
+- Its author describes it as: “A headless app served only to agents, with narrowed tools, resources and events.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 4 values, offers 3 actions and runs 1 multi-step process.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- AI agents can call 2 actions and read 4 values.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (4)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Expenses
+    Described as: “Recorded expenses.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of expenses.
+    - Agents can read it.
+
+* Card number
+    Described as: “Corporate card on file.”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text, or nothing.
+    - Marked sensitive: it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
+    - Agents can read it.
+
+* Budget
+    Described as: “Monthly budget.”
+    - Stored. It starts as 2000.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+    - Agents can read it.
+
+* Spent
+    Described as: “Total spent this month.”
+    - Calculated: the sum of amount for each of expenses.
+    - It holds a number.
+    - Agents can read it.
+
+WHAT IT CAN DO (3)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Log expense
+    Described as: “Record an expense.”
+    - It needs:
+        - Amount: a number. Described as: “Amount in the account currency”.
+        - Category: text. Described as: “travel, meals or supplies”.
+    - It gives back text.
+    - It may be done only when the amount given is more than 0. Otherwise it is refused.
+    - It does not ask for confirmation.
+    - Agents can call it as a tool.
+    - What it does:
+        - Add an entry to expenses with:
+            - Id: a new unique id
+            - Amount: the amount given
+            - Category: the category given
+        - If spent is more than budget:
+            - Announce the event over budget, with:
+                - Spent: spent
+        - Finish, giving back “Recorded”
+
+* Close month
+    Described as: “Close the month for reporting.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends close to the month process, so it can succeed only where that process allows the move:
+        - From the stage open, it moves to closed, with no check on who makes the move.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
+    - Agents can call it as a tool.
+    - What it does:
+        - Send close to the month process
+
+* Reset all
+    Described as: “Delete every expense.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - Agents cannot call it.
+    - What it does:
+        - Set expenses to an empty list
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The month process
+    Described as: “The month is open, then closed for reporting.”
+    - There is one of this process for the whole app.
+    - It starts at the stage open.
+    - Its stages:
+        - Open
+            - On close: it moves to closed.
+                - There is no extra check on who may make this move.
+        - Closed (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (1)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* AI agents
+    Instructions for agents: “Log each expense as soon as the user mentions it. Amounts are in the account currency.”
+    - Agents can call these actions as tools:
+        - Log expense (the tool “logExpense”). Described for agents as: “Record one expense. Use the category the user names, or ask.”
+        - Close month (the tool “closeMonth”), which needs a person to confirm each call.
+    - Agents can read: expenses, card number (sensitive, listed for agents by name), budget and spent.
+    - Agents can be told when: over budget and the month process moves. They learn only the event’s name and time.
+    - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

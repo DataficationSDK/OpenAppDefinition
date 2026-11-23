@@ -95,3 +95,83 @@ test('a host adds the grants it holds without changing the rest', async () => {
   assert.equal(manifest.grants, null);
   assert.deepEqual({ ...held, grants: null }, manifest);
 });
+
+function small(agent: Record<string, unknown>): Definition {
+  return {
+    oad: '0.2',
+    id: 'com.example.small',
+    version: '1.0.0',
+    meta: { name: 'Small', description: 'Small.' },
+    uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+    capabilities: { files: { contract: 'core:files', description: 'Files.' }, people: { contract: 'core:directory', description: 'People.' } },
+    grants: {
+      pick: { capability: 'files', scopes: ['files.pick'], reason: 'Pick.' },
+      managers: { capability: 'people', scopes: ['directory.read'], operations: ['manager'], reason: 'Managers.' },
+    },
+    state: {
+      secret: { type: 'number', initial: 1, sensitive: true },
+      doubled: { type: 'number', derive: 'state.secret * 2' },
+      shown: { type: 'number', derive: 'state.secret > 0 ? 1 : 0', sensitive: false },
+      helper: { type: 'number', initial: 0, internal: true },
+      plain: { type: 'number', initial: 0 },
+    },
+    actions: {
+      ask: { description: 'Ask.', confirm: { message: 'Sure?' }, steps: [] },
+      quiet: { description: 'Quiet.', steps: [] },
+    },
+    surfaces: { agent, visual: { start: 'home', views: { home: { state: { draft: { type: 'number' } }, body: { control: 'core:text', props: { value: 'x' } } } } } },
+  } as unknown as Definition;
+}
+
+test('resources follow effective sensitivity, never include internal entries or view state', async () => {
+  const byDefault = agentManifest(await linkDefinition(small({})));
+  assert.deepEqual(byDefault.resources.map((r) => r.name), ['shown', 'plain']);
+  const included = agentManifest(await linkDefinition(small({ resources: { include: ['doubled', 'helper', 'draft', 'plain'] } })));
+  assert.deepEqual(included.resources.map((r) => [r.name, r.sensitive]), [['doubled', true], ['plain', undefined]]);
+});
+
+test('a tool whose confirmation carries a message needs confirmation', async () => {
+  const manifest = agentManifest(await linkDefinition(small({})));
+  assert.deepEqual(manifest.tools.map((t) => [t.name, t.confirm]), [['ask', true], ['quiet', false]]);
+  assert.ok(!JSON.stringify(manifest).includes('Sure?'), 'the manifest carries no confirmation message');
+});
+
+test('requests say whether they are personal and carry their operations', async () => {
+  const manifest = agentManifest(await linkDefinition(small({})));
+  const pick = manifest.requests.find((r) => r.name === 'pick')!;
+  const managers = manifest.requests.find((r) => r.name === 'managers')!;
+  assert.equal(pick.personal, true);
+  assert.equal(pick.operations, undefined);
+  assert.equal(managers.personal, false);
+  assert.deepEqual(managers.operations, ['manager']);
+});
+
+test('include lists may name a part’s exported action, state entry and event', async () => {
+  const manifest = agentManifest(await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/grants-and-parts.oad.json'))));
+  assert.deepEqual(manifest.tools.map((t) => t.name), ['deposit', 'budget.logDeposit']);
+  assert.ok(manifest.tools[1]!.description.length > 0);
+  assert.deepEqual(manifest.resources.map((r) => r.name), ['goal', 'budget.saved']);
+  assert.deepEqual(manifest.events, [{ name: 'budget.goalReached', description: 'Raised by the included app budget.' }]);
+  const send = manifest.requests.find((r) => r.name === 'sendAlerts')!;
+  assert.deepEqual(send.operations, ['send']);
+});
+
+test('a part name the part does not export is not offered', async () => {
+  const def = readDefinition(join(repo, 'conformance/0.2/semantic/valid/grants-and-parts.oad.json')) as unknown as Record<string, any>;
+  def['surfaces']['agent']['tools']['include'].push('budget.private');
+  def['surfaces']['agent']['resources']['include'].push('budget.hidden', 'nobody.saved');
+  const manifest = agentManifest(await linkDefinition(def as unknown as Definition));
+  assert.deepEqual(manifest.tools.map((t) => t.name), ['deposit', 'budget.logDeposit']);
+  assert.deepEqual(manifest.resources.map((r) => r.name), ['goal', 'budget.saved']);
+});
+
+test('the manifest lists the main sections in order, with computed labels and conditions in words', async () => {
+  const manifest = agentManifest(await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/navigation.oad.json'))));
+  assert.deepEqual(manifest.navigation, [
+    { view: 'items', label: 'the text “Items ([the number of entries in items])”', labelComputed: true, icon: 'list' },
+    { view: 'totals', label: 'Totals', offeredWhen: 'the user has the finance role' },
+    { view: 'settings', label: "“Réglages” if the user's language setting is “fr”; otherwise “Settings”", labelComputed: true, icon: 'settings' },
+  ]);
+  const none = agentManifest(await linkDefinition(readDefinition(kitchenSink)));
+  assert.equal(none.navigation, undefined);
+});

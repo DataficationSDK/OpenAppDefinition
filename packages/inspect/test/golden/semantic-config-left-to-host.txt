@@ -1,0 +1,102 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-config-host”, version “1.0.0”.
+- Its author describes it as: “Leaves the required collection of a capability for the host to supply.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 1 value and offers no actions.
+- On its own: it fetches items from outside services by itself, at the moments listed with each.
+- Outside services: store (required).
+- Permissions: it asks for 1 permission.
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (1)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Items
+    - Fetched by asking store to list.
+    - It is fetched again when someone opens the app and when a value it is fetched with changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds a list of items.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules, but it still fetches values from outside services by itself, as described with each.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (1)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Store
+    Described as: “Your items, in a collection your host names.”
+    - Its contract “t:store” is for: “Keep items in a remote collection.”
+    - Required: the app does not load without it.
+    - Its collection setting is left to the host: the app’s owner or the host’s policy supplies it when the service is connected, and it is part of what the approver answers.
+    - The app uses it to:
+        - List (only reads), for fetching items.
+    - Permissions asked for on it: read.
+
+WHAT IT ASKS PERMISSION FOR (1)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read
+    Reason given: “Read your items.”
+    - It asks to use store for:
+        - “store.read”: “Read your items.” Sensitivity: low.
+    - This lets it:
+        - List (only reads): “List items.”
+        - Page (only reads): “List items one page at a time.”
+        - Pick (only reads): “Ask the person to pick an item.”
+    - It also lets the app be told when: changed.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

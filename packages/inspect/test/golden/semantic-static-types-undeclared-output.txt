@@ -1,0 +1,162 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-undeclared-output”, version “1.0.0”.
+- Its author describes it as: “Reads what a code module and an action give back when they declare no output, binds a control output into a wider type, and asks can about each row.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers 3 actions.
+- On its own: it follows 1 rule that acts without being asked.
+- Outside services: none.
+- Permissions: it asks for 1 permission.
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- People use it on 1 screen.
+- It can be used by voice.
+- It runs 1 code module of its own, in a sandbox.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Bonus
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Contact
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a contact, or nothing.
+
+* Rows
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of rows.
+
+WHAT IT CAN DO (3)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Play
+    Described as: “Play a word.”
+    - It needs:
+        - Word: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Run the code module score, keeping the result as r, with:
+            - Word: the word given
+            - If that fails, it carries on with the next step, with r set to a record with:
+                - Score: 0
+        - Set bonus to bonus of r, or 0 if there is none
+        - If score of r is more than 3:
+            - Finish, giving back a record with:
+                - Score: score of r
+                - Bonus: bonus of r, or 0 if there is none
+
+* Replay
+    Described as: “Play a word again.”
+    - It needs:
+        - Word: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Run the action play, keeping the result as p, with:
+            - Word: the word given
+            - If that fails, it carries on with the next step, with p set to a record with:
+                - Score: 0
+        - Set bonus to bonus of p, or 0 if there is none
+
+* Take
+    Described as: “Take some of a row.”
+    - It needs:
+        - Qty: a whole number.
+        - Name: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - It does nothing.
+
+WHAT IT DOES ON ITS OWN (1)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* On play
+    Described as: “Keep the bonus.”
+    - When the action play finishes, then:
+        - Set bonus to bonus of the event's output, or 0 if there is none
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR (1)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Scoring
+    Reason given: “Scores words.”
+    - It asks to run the code module score.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS (1)
+----------------
+
+Code runs in a sandbox, only with a permission naming it. By the rules of the standard it cannot reach the network, storage, the clock or randomness, and it cannot use outside services: it only turns its input into its output.
+
+* Score
+    Described as: “Scores a word.”
+    - Written in JavaScript.
+    - Its code is written into the definition (63 characters).
+    - It takes:
+        - Word: text.
+    - Each run may take at most 100 milliseconds and 32 megabytes (the standard limits).
+    - It runs only with the permission scoring.
+    - It is run by the action play.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - It changes these values directly as you use it: contact.
+
+* Voice
+    - Voice commands:
+        - Saying something like “play {word}” runs the action play.
+            - When the action succeeds, it replies with the text “Bonus [the bonus the action gave back, or 0 if there is none].”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
+    - Voice support is experimental in this version of the standard.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

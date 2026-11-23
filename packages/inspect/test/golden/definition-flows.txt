@@ -1,0 +1,184 @@
+App: “Purchase approval”
+========================
+
+SUMMARY
+-------
+
+- “Purchase approval” is an app with the id “com.example.flows”, version “1.0.0”.
+- Its author describes it as: “A singleton onboarding flow and a collection flow over purchase requests, with after, enter and exit.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values, offers 2 actions and runs 2 multi-step processes.
+- On its own: some of its processes move on by themselves after a set time. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
+- Outside services: none.
+- Permissions: it asks for none.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It names 3 roles: manager, finance and director. The host decides who holds each role.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Requests
+    - Stored. It starts as an empty list.
+    - Shared: one value for everyone who uses this copy of the app.
+    - When changes made at the same time clash, they are merged (list entries are matched by id).
+    - It holds a list of requests.
+
+* Tour seen
+    - Stored. It starts as false.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds yes or no.
+
+* Audit
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of text values.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Submit
+    Described as: “Submit a purchase request.”
+    - It needs:
+        - Id: text.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends submit to the approval process, so it can succeed only where that process allows the move:
+        - From the stage draft, if the request's amount is more than 500, it moves to manager review, with no check on who makes the move.
+        - From the stage draft, otherwise, it moves to approved, with no check on who makes the move.
+    - It does not ask for confirmation.
+    - What it does:
+        - Send submit to the approval process for the request whose id is the id given
+
+* Start tour
+    Described as: “Start the onboarding tour.”
+    - It needs no input.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends begin to the onboarding process, so it can succeed only where that process allows the move:
+        - From the stage idle, it moves to welcome, with no check on who makes the move.
+    - It does not ask for confirmation.
+    - What it does:
+        - Send begin to the onboarding process
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules, but it still moves processes on after a set time by itself, as described with each.
+
+ITS PROCESSES (2)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The onboarding process
+    Described as: “A one-time tour: welcome, then tips, then done.”
+    - There is one of this process for the whole app.
+    - It starts at the stage idle.
+    - Its stages:
+        - Idle
+            - On begin: it moves to welcome.
+                - There is no extra check on who may make this move.
+        - Welcome
+            - Described as: “Shows a welcome message.”
+            - On arriving at this stage:
+                - Add “tour started” to audit
+            - On next: it moves to tips.
+                - There is no extra check on who may make this move.
+            - On skip: it moves to done.
+                - There is no extra check on who may make this move.
+            - If it stays at this stage for 30 seconds: it moves to tips.
+                - This timer runs only while someone has the app open.
+        - Tips
+            - On leaving this stage:
+                - Set tour seen to true
+            - On next: it moves to done.
+                - There is no extra check on who may make this move.
+        - Done (a final stage: nothing moves on from here)
+
+* The approval process
+    Described as: “Purchase requests move from draft through manager and finance review.”
+    - Each entry of requests goes through this process separately. Its stage is kept in its status field, and it is told apart by its id.
+    - It starts at the stage draft.
+    - Its stages:
+        - Draft
+            - On submit, the first of these that applies:
+                - If the request's amount is more than 500, it moves to manager review.
+                    - There is no extra check on who may make this move.
+                - Otherwise, it moves to approved.
+                    - There is no extra check on who may make this move.
+        - Manager review
+            - Described as: “Waiting for the requester's manager.”
+            - On arriving at this stage:
+                - Change the request, setting:
+                    - Reminders: 0
+            - On approve: it moves to finance review.
+                - Only allowed when the user has the manager role. Otherwise the move is refused.
+            - On reject: it moves to rejected.
+                - Only allowed when the user has the manager role. Otherwise the move is refused.
+                - When it moves:
+                    - Change the request, setting:
+                        - Rejected by: the user's id
+            - If it stays at this stage for 3 days: it moves to escalated.
+                - When it moves:
+                    - Add the text “escalated [the request's id]” to audit
+                - This timer runs only while someone has the app open.
+        - Finance review
+            - On leaving this stage:
+                - Add the text “finance done [the request's id]” to audit
+            - On approve: it moves to approved.
+                - Only allowed when the user has the finance role. Otherwise the move is refused.
+            - On reject: it moves to rejected.
+                - Only allowed when the user has the finance role. Otherwise the move is refused.
+        - Escalated
+            - On approve: it moves to finance review.
+                - Only allowed when the user has the director role. Otherwise the move is refused.
+        - Approved (a final stage: nothing moves on from here)
+        - Rejected (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES (3)
+---------
+
+The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.
+
+* The manager role
+    Described as: “Approves requests from their reports.”
+
+* The finance role
+    Described as: “Approves requests after manager review.”
+
+* The director role
+    Described as: “Handles escalated requests.”

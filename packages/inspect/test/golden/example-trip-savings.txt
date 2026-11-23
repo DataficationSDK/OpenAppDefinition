@@ -6,8 +6,9 @@ SUMMARY
 
 - “Trip Savings” is an app with the id “com.example.trip-savings”, version “1.0.0”.
 - Its author describes it as: “Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 23 values and offers 4 actions.
-- On its own: it follows 3 rules that act without being asked. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.
+- On its own: it follows 3 rules that act without being asked and it fetches deposits from outside services again on a schedule. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
 - Outside services: bank (required) and notify (optional).
 - Permissions: it asks for 2 permissions; 1 covers information rated high sensitivity (read savings deposits).
 - It can act outside the app (send, pay or publish) through: notify (send).
@@ -24,7 +25,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Goal
     Described as: “How much you want to have saved for the trip, in your own currency.”
     - Stored. It starts as 5000.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a number.
     - Agents can read it.
     - An app that includes this one can set it, as the input goal.
@@ -32,7 +33,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Target date
     Described as: “The day you want the money by. Starts as the first day of the coming summer.”
     - Stored. It starts as the text “[the year of today's date]-06-21” if the month number (1 to 12) of today's date is less than 6; otherwise the text “[the year of today's date plus 1]-06-21”.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date, or nothing.
     - Agents can read it.
     - An app that includes this one can set it, as the input target date.
@@ -40,13 +41,13 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Start date
     Described as: “The day you started saving. Only deposits from this day on count.”
     - Stored. It starts as today's date.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date.
 
 * Cash deposits
     Described as: “Money you set aside outside the bank, which still counts toward the goal.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of cash deposits.
     - Agents can read it.
 
@@ -56,63 +57,65 @@ Each value is stored (kept and changed by the app), calculated from other values
         - Account kind: “savings”
         - Direction: “in”
         - Since: start date
-    - It is fetched again every 6 hours, when the app opens, when a value it is fetched with changes and when bank reports transaction posted.
-    - It cannot be changed by the app; it shows what the service returned last.
+    - It is fetched again every 6 hours, when someone opens the app, when a value it is fetched with changes and when bank reports transaction posted.
+    - The timed fetch runs only while someone has the app open.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
     - It holds a list of transactions.
     - Marked sensitive: it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
 
 * Celebrated
     Described as: “Milestones already celebrated, as percentages of the goal, so each one is announced only once.”
     - Stored. It starts as an empty list.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of whole numbers.
 
 * Last behind notice
     Described as: “When you were last told you were falling behind, so the reminder comes at most once a week.”
     - Stored. It starts empty.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date, or nothing.
 
 * Notice problem
     Described as: “Why the last notification could not be sent, if it failed.”
     - Stored. It starts empty.
-    - Kept on this device only.
+    - Kept on one device, separately for each person who uses the app there.
     - It holds text, or nothing.
 
 * Form error
     Described as: “The problem with the last form you submitted, shown beside the form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft goal
     Described as: “The goal being typed into the goal form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a number, or nothing.
 
 * Draft date
     Described as: “The date being chosen in the goal form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a date, or nothing.
 
 * Draft cash
     Described as: “The amount being typed into the cash form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a number, or nothing.
 
 * Draft note
     Described as: “The note being typed into the cash form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Bank saved
     Described as: “Money that has arrived in your savings accounts since you started, not counting deposits the bank is still processing.”
     - Calculated: the sum of amount for each of (deposits where its pending is false).
     - It holds a number.
+    - Sensitive, because it is calculated from sensitive values (deposits): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
 
 * Cash saved
     Described as: “Money you set aside outside the bank.”
@@ -123,20 +126,23 @@ Each value is stored (kept and changed by the app), calculated from other values
     Described as: “Everything saved toward the trip so far.”
     - Calculated: bank saved plus cash saved.
     - It holds a number.
+    - Sensitive, because it is calculated from sensitive values (bank saved): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
     - Apps that include this one can read it.
 
 * Remaining
     Described as: “How much is still left to save.”
-    - Calculated: the larger of (goal minus saved) and 0.
+    - Calculated: the larger of (goal minus saved) and a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
     - It holds a number.
+    - Sensitive, because it is calculated from sensitive values (saved): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
     - Apps that include this one can read it.
 
 * Progress
     Described as: “The share of the goal saved so far, from 0 to 1.”
-    - Calculated: (the smaller of (saved divided by goal) and 1) if goal is more than 0; otherwise 0.
+    - Calculated: (the smaller of (saved divided by goal) and a value written in the definition) if goal is more than a value written in the definition; otherwise a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
     - It holds a number.
+    - Sensitive, because it is calculated from sensitive values (saved): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
     - Apps that include this one can read it.
 
@@ -148,8 +154,9 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Per week
     Described as: “How much to put aside each week from now on to reach the goal by the target date.”
-    - Calculated: nothing if days left is not set; remaining if days left is less than 7; otherwise (remaining divided by (days left divided by 7)) rounded to 2 decimal places.
+    - Calculated: nothing if days left is not set; remaining if days left is less than a value written in the definition; otherwise the formula `round(state.remaining / (state.daysLeft / …), …)`. The values written in its formula are not shown because the entry is sensitive.
     - It holds a number, or nothing.
+    - Sensitive, because it is calculated from sensitive values (remaining): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
     - Apps that include this one can read it.
 
@@ -160,16 +167,17 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * On track
     Described as: “Whether savings are within a tenth of where an even pace would put them today.”
-    - Calculated: whether expected by now is not set or saved is at least expected by now times 0.9.
+    - Calculated: whether expected by now is not set or saved is at least expected by now times a value written in the definition. The values written in its formula are not shown because the entry is sensitive.
     - It holds yes or no.
+    - Sensitive, because it is calculated from sensitive values (saved): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
     - Agents can read it.
     - Apps that include this one can read it.
 
 * Recent deposits
     Described as: “The twenty most recent bank and cash deposits, newest first, for display.”
-    - Calculated from deposits and cash deposits. The calculation is long; in words:
-        - The result of taking ((for each of deposits, a record with id set to id, date set to date, description set to description, amount set to amount and source set to “Bank”) followed by (for each of cash deposits, a record with id set to id, date set to date, description set to note, amount set to amount and source set to “Cash”)), then sorting by date, in ascending order, then reversing the order, then keeping the first 20.
+    - Calculated: the formula `slice(reverse((default(state.deposits, []).map(d, {id: d.id, date: d.date, description: d.description, amount: d.amount, source: …}) + state.cashDeposits.map(c, {id: c.id, date: c.date, description: c.note, amount: c.amount, source: …})).sortBy(r, r.date)), …, …)`. The values written in its formula are not shown because the entry is sensitive.
     - It holds a list of values of any kind.
+    - Sensitive, because it is calculated from sensitive values (deposits): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.
 
 WHAT IT CAN DO (4)
 ------------------
@@ -232,7 +240,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Start saving from today: forget cash deposits, ignore bank deposits before today and reset the milestones. The goal and date stay as they are.”
     - It needs no input.
     - There is no extra check: anyone with access to the app can do it.
-    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - What it does:
         - Set start date to today's date
@@ -243,7 +251,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 WHAT IT DOES ON ITS OWN (3)
 ---------------------------
 
-Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
 
 * Celebrate halfway
     Described as: “The first time your savings pass half of the goal, celebrate and send a notification.”
@@ -259,6 +267,8 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - View: “home”
             - If that fails:
                 - Set notice problem to the error message
+                - Then it carries on with the next step.
+    - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
 
 * Celebrate goal
     Described as: “The first time your savings reach the goal, celebrate and send a notification.”
@@ -274,6 +284,8 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - Urgency: “high”
             - If that fails:
                 - Set notice problem to the error message
+                - Then it carries on with the next step.
+    - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
 
 * Warn when behind
     Described as: “When fresh bank data shows you have fallen behind an even pace, tell you how much to save each week to catch up, at most once a week.”
@@ -289,6 +301,8 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
             - View: “home”
             - If that fails:
                 - Set notice problem to the error message
+                - Then it carries on with the next step.
+    - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
 
 ITS PROCESSES
 -------------
@@ -332,17 +346,19 @@ These are requests, not permissions already given: you or your host approve them
     - Only when the account kind in the request is “savings” and the direction in the request is “in”.
     - Limited to at most 24 times a day.
     - It asks to keep this permission for at most 1 year.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Progress notices
     Reason given: “Tell you when you pass the halfway mark, when you reach the goal, and at most once a week when you fall behind.”
     - It asks to use notify for:
         - “notify.self”: “Send you notifications.” Sensitivity: low.
     - This lets it:
-        - Send (acts outside the app: it can send, pay or publish): “Notify the current user. Returns an identifier for the notification.”
+        - Send (acts outside the app: it can send, pay or publish): “Notify the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.”
     - Limited to at most 3 times a day.
     - No time limit is asked for.
-    - Optional: if it is declined, the app still loads, and what it covers will not work.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.
 
 CODE IT RUNS
 ------------
@@ -381,8 +397,8 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - Add cash deposit (the tool “addCashDeposit”).
         - Remove cash deposit (the tool “removeCashDeposit”).
         - Start over (the tool “startOver”), which needs a person to confirm each call.
-    - Agents can read: goal, target date, cash deposits, saved, remaining, progress, days left, per week and on track.
-    - Agents can be told when: goal reached, milestone reached, fell behind and goal changed.
+    - Agents can read: goal, target date, cash deposits, saved (sensitive, listed for agents by name), remaining (sensitive, listed for agents by name), progress (sensitive, listed for agents by name), days left, per week (sensitive, listed for agents by name) and on track (sensitive, listed for agents by name).
+    - Agents can be told when: goal reached, milestone reached, fell behind and goal changed. They learn only the event’s name and time.
     - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
 
 WHAT IT INCLUDES

@@ -3,9 +3,9 @@
  * that has no faithful phrase is shown as the formula itself, introduced by
  * the words "the formula", because a wrong paraphrase is worse than none.
  */
-import { own } from './util.ts';
+import { isObject, own } from './util.ts';
 import { freeIdentifiers, parse } from '@openappdefinition/expr';
-import type { Expr, MacroExpr } from '@openappdefinition/expr';
+import type { Expr, LetExpr, MacroExpr } from '@openappdefinition/expr';
 import type { FieldMap, Linked } from '@openappdefinition/core';
 import type { Text } from './model.ts';
 import { cat, formula, isNameShaped, joinList, lit, nm, num, ordinal, plain, singular, t, words, durationWords } from './text.ts';
@@ -32,8 +32,19 @@ export interface ExpressionContext {
   item?: { noun?: string; its?: boolean };
   /** What `event` holds: a state change, a flow transition, a control event, or a payload. */
   event?: 'changes' | 'flow' | 'control' | 'payload';
-  /** Local names bound by `as` that are in scope. */
+  /** Local names bound by `as`, `let` or `indexAs` that are in scope. */
   locals?: readonly string[];
+  /**
+   * In a view: the names of its view state entries, so `view.<name>` reads
+   * as the screen's own value rather than as a value it was opened with.
+   */
+  viewState?: readonly string[];
+  /**
+   * Show every value written in the expression (other than `null`) as "a
+   * value written in the definition", for the formula of a sensitive entry,
+   * which could otherwise spell out the value it holds.
+   */
+  withholdLiterals?: boolean;
   /**
    * `true`: read the expression as a condition, so a bare value `x` reads
    * "x is true". `false`: read it as a value, so a condition reads "whether
@@ -72,31 +83,24 @@ interface MacroBinding {
    * `value`: members read as bare names ("amount"); `predicate`: members
    * read "its amount"; `noun`: the element is named by a noun from its list
    * ("the receipt's reference"), used when another list operation is nested
-   * inside, so "its" can only mean the inner element.
+   * inside, so "its" can only mean the inner element. `local`: a name bound
+   * by `let`, read as the name itself.
    */
-  style: 'value' | 'predicate' | 'noun';
+  style: 'value' | 'predicate' | 'noun' | 'local';
   noun?: string;
+  /** For a `let` name, the kind of value it holds. */
+  kind?: Kind;
 }
 
-function containsMacro(e: Expr, depth = 0): boolean {
-  if (depth > 120) return true;
-  switch (e.kind) {
-    case 'macro': return true;
-    case 'literal':
-    case 'ident': return false;
-    case 'member': return containsMacro(e.target, depth + 1);
-    case 'index': return containsMacro(e.target, depth + 1) || containsMacro(e.index, depth + 1);
-    case 'call': return e.args.some((a) => containsMacro(a, depth + 1));
-    case 'method': return containsMacro(e.target, depth + 1) || e.args.some((a) => containsMacro(a, depth + 1));
-    case 'has': return containsMacro(e.path, depth + 1);
-    case 'default': return containsMacro(e.value, depth + 1) || containsMacro(e.fallback, depth + 1);
-    case 'unary': return containsMacro(e.operand, depth + 1);
-    case 'binary': return containsMacro(e.left, depth + 1) || containsMacro(e.right, depth + 1);
-    case 'conditional': return containsMacro(e.test, depth + 1) || containsMacro(e.consequent, depth + 1) || containsMacro(e.alternate, depth + 1);
-    case 'list': return e.items.some((i) => containsMacro(i, depth + 1));
-    case 'map': return e.entries.some((en) => containsMacro(en.value, depth + 1));
-    case 'template': return e.values.some((v) => containsMacro(v, depth + 1));
-  }
+const macroMemo = new WeakMap<Expr, boolean>();
+
+/** Whether a tree holds a list macro, worked out once per node. */
+function containsMacro(e: Expr): boolean {
+  const known = macroMemo.get(e);
+  if (known !== undefined) return known;
+  const result = e.kind === 'macro' || children(e).some((c) => containsMacro(c));
+  macroMemo.set(e, result);
+  return result;
 }
 
 /** A noun for one element of a list: `state.receipts` gives "receipt". */
@@ -201,24 +205,146 @@ const FUNCTION_KINDS: Record<string, Kind> = {
   contains: 'boolean', startsWith: 'boolean', endsWith: 'boolean', lower: 'string', upper: 'string', trim: 'string', split: 'list', join: 'string',
   replace: 'string', substring: 'string', indexOf: 'number', padStart: 'string', padEnd: 'string', addDays: 'date', addMonths: 'date',
   addDuration: 'date', daysBetween: 'number', durationBetween: 'number', datePart: 'number', startOf: 'date', toDate: 'date', seconds: 'number',
-  random: 'number', uuid: 'string',
+  random: 'number', uuid: 'string', merge: 'map', compact: 'map', enumerate: 'list', matches: 'boolean', atTime: 'date', dateIn: 'date',
+  formatNumber: 'string', formatDate: 'string', relativeTime: 'string', plural: 'string', can: 'boolean', canSend: 'boolean',
 };
 
 const MACRO_KINDS: Record<string, Kind> = {
-  map: 'list', filter: 'list', all: 'boolean', exists: 'boolean', count: 'number', sortBy: 'list', groupBy: 'map', sumBy: 'number', distinctBy: 'list',
+  map: 'list', filter: 'list', all: 'boolean', exists: 'boolean', count: 'number', sortBy: 'list', groupBy: 'map', indexBy: 'map', sumBy: 'number', distinctBy: 'list',
 };
 
+/** The work budget ran out: the expression is shown as written instead. */
+class OutOfBudget extends Error {
+  constructor() {
+    super('phrasing budget exhausted');
+  }
+}
+
+/** Work allowed per syntax node, and a floor for small expressions. */
+const WORK_PER_NODE = 48;
+const WORK_FLOOR = 512;
+
+/** The number of syntax nodes in a tree. */
+export function nodeCount(e: Expr): number {
+  let n = 0;
+  const stack: Expr[] = [e];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    n++;
+    stack.push(...children(cur));
+  }
+  return n;
+}
+
+function children(e: Expr): Expr[] {
+  switch (e.kind) {
+    case 'literal':
+    case 'ident': return [];
+    case 'member': return [e.target];
+    case 'index': return [e.target, e.index];
+    case 'call': return e.args;
+    case 'method': return [e.target, ...e.args];
+    case 'macro': return [e.target, e.body];
+    case 'has': return [e.path];
+    case 'default': return [e.value, e.fallback];
+    case 'let': return [e.value, e.body];
+    case 'unary': return [e.operand];
+    case 'binary': return [e.left, e.right];
+    case 'conditional': return [e.test, e.consequent, e.alternate];
+    case 'list': return e.items;
+    case 'map': return e.entries.map((en) => en.value);
+    case 'template': return e.values;
+  }
+}
+
+type Memo = { ok: Phrase | Kind } | { err: unknown };
+
+/**
+ * Turns one syntax tree into words. Every node is phrased, and its kind
+ * worked out, at most once for each set of names in scope (results are kept
+ * per node), and the total work is bounded in proportion to the size of the
+ * tree: when it runs out the whole expression is shown as its formula.
+ */
 class Phraser {
   private readonly ctx: ExpressionContext;
   private readonly macros: MacroBinding[] = [];
+  /** An id for each distinct stack of bound names, so results can be kept per node and scope. */
+  private readonly scopeIds: number[] = [];
+  private readonly scopeIntern = new Map<string, number>();
+  private readonly memo = new WeakMap<Expr, Map<string, Memo>>();
+  private readonly freeMemo = new WeakMap<Expr, string[]>();
+  /** Units of work done so far, one per node phrased or kind worked out, and the limit. */
+  visits = 0;
+  private readonly limit: number;
 
-  constructor(ctx: ExpressionContext) {
+  constructor(ctx: ExpressionContext, size = 0) {
     this.ctx = ctx;
+    this.limit = size > 0 ? WORK_FLOOR + WORK_PER_NODE * size : Number.POSITIVE_INFINITY;
+  }
+
+  private scopeId(): number {
+    return this.scopeIds.length === 0 ? 0 : this.scopeIds[this.scopeIds.length - 1]!;
+  }
+
+  /** Runs `fn` with a name bound by a list macro or `let`. */
+  private bound<T>(binding: MacroBinding, fn: () => T): T {
+    const key = `${this.scopeId()}|${binding.name}|${binding.style}|${binding.noun ?? ''}|${binding.kind ?? ''}`;
+    let id = this.scopeIntern.get(key);
+    if (id === undefined) {
+      id = this.scopeIntern.size + 1;
+      this.scopeIntern.set(key, id);
+    }
+    this.macros.push(binding);
+    this.scopeIds.push(id);
+    try {
+      return fn();
+    } finally {
+      this.macros.pop();
+      this.scopeIds.pop();
+    }
+  }
+
+  /** A result kept per node, method and scope; the work is counted when it is first computed. */
+  private once<T extends Phrase | Kind>(e: Expr, method: string, fn: () => T): T {
+    let byNode = this.memo.get(e);
+    if (byNode === undefined) {
+      byNode = new Map();
+      this.memo.set(e, byNode);
+    }
+    const key = `${method}:${this.scopeId()}`;
+    const found = byNode.get(key);
+    if (found !== undefined) {
+      if ('err' in found) throw found.err;
+      return found.ok as T;
+    }
+    if (++this.visits > this.limit) throw new OutOfBudget();
+    try {
+      const ok = fn();
+      byNode.set(key, { ok });
+      return ok;
+    } catch (err) {
+      if (err instanceof OutOfBudget) throw err;
+      byNode.set(key, { err });
+      throw err;
+    }
+  }
+
+  private free(e: Expr): string[] {
+    let found = this.freeMemo.get(e);
+    if (found === undefined) {
+      found = freeIdentifiers(e);
+      this.freeMemo.set(e, found);
+    }
+    return found;
   }
 
   // Kinds
 
   kind(e: Expr): Kind {
+    return this.once(e, 'kind', () => this.kindRaw(e));
+  }
+
+  private kindRaw(e: Expr): Kind {
     switch (e.kind) {
       case 'literal':
         if (e.value === null) return 'null';
@@ -275,6 +401,10 @@ class Phraser {
       }
       case 'macro':
         return MACRO_KINDS[e.name] ?? 'unknown';
+      case 'let': {
+        const k = this.kind(e.value);
+        return this.bound({ name: e.name, style: 'local', kind: k }, () => this.kind(e.body));
+      }
       case 'ident':
       case 'member':
       case 'index':
@@ -286,7 +416,9 @@ class Phraser {
     const path = staticPath(e);
     if (path === undefined) return 'unknown';
     const [root, ...rest] = path;
-    if (this.macros.some((m) => m.name === root) || this.ctx.locals?.includes(root!) === true) return 'unknown';
+    const bound = this.binder(root!);
+    if (bound !== undefined) return bound.style === 'local' && rest.length === 0 ? bound.kind ?? 'unknown' : 'unknown';
+    if (this.ctx.locals?.includes(root!) === true) return 'unknown';
     switch (root) {
       case 'state': {
         if (rest.length === 0) return 'map';
@@ -305,12 +437,16 @@ class Phraser {
       case 'sources':
         if (rest[1] === 'updatedAt') return 'date';
         if (rest[1] === 'status') return 'string';
+        if (rest[1] === 'partial') return 'boolean';
         return 'unknown';
+      case 'grants':
+        return rest.length === 2 && (rest[1] === 'held' || rest[1] === 'declined') ? 'boolean' : 'unknown';
       case 'capabilities':
         return rest[1] === 'available' ? 'boolean' : 'unknown';
       case 'user':
         if (rest[0] === 'roles') return rest.length === 1 ? 'list' : 'unknown';
         if (rest[0] === 'id' || rest[0] === 'name' || rest[0] === 'kind') return 'string';
+        if (rest[0] === 'person' && (rest[1] === 'id' || rest[1] === 'name') && rest.length === 2) return 'string';
         return 'unknown';
       case 'index':
         return 'number';
@@ -319,6 +455,12 @@ class Phraser {
       default:
         return 'unknown';
     }
+  }
+
+  /** The innermost macro variable or `let` name called `name`, if any. */
+  private binder(name: string): MacroBinding | undefined {
+    for (let i = this.macros.length - 1; i >= 0; i--) if (this.macros[i]!.name === name) return this.macros[i];
+    return undefined;
   }
 
   // Entry points
@@ -344,14 +486,14 @@ class Phraser {
     } catch (err) {
       if (!(err instanceof Unphraseable)) throw err;
       if (err.variable !== undefined && !this.ownsVariable(e, err.variable)) throw err;
-      const bound = freeIdentifiers(e).find((name) => this.macros.some((m) => m.name === name));
+      const bound = this.free(e).find((name) => this.macros.some((m) => m.name === name));
       if (bound !== undefined) throw new Unphraseable(bound);
       return this.formulaPhrase(e);
     }
   }
 
   private ownsVariable(e: Expr, variable: string): boolean {
-    return e.kind === 'macro' && e.variable === variable;
+    return (e.kind === 'macro' && e.variable === variable) || (e.kind === 'let' && e.name === variable);
   }
 
   formulaPhrase(e: Expr): Phrase {
@@ -361,6 +503,10 @@ class Phraser {
   // Values
 
   value(e: Expr): Phrase {
+    return this.once(e, 'value', () => this.valueRaw(e));
+  }
+
+  private valueRaw(e: Expr): Phrase {
     switch (e.kind) {
       case 'literal': return this.literal(e.value);
       case 'ident':
@@ -371,6 +517,7 @@ class Phraser {
       case 'macro': return this.guard(e, () => this.pipeline(e) ?? this.macro(e));
       case 'has': return this.has(e.path, false);
       case 'default': return this.dflt(e.value, e.fallback);
+      case 'let': return this.guard(e, () => this.letPhrase(e, 'value'));
       case 'unary':
         if (e.op === '!') return this.neg(e.operand);
         if (numLit(e.operand) !== undefined) return ph([t(num(-numLit(e.operand)!))], ATOM);
@@ -502,20 +649,23 @@ class Phraser {
     for (let i = this.macros.length - 1; i >= 0; i--) {
       const m = this.macros[i]!;
       if (m.name !== name) continue;
+      if (m.style === 'local') return { text: [nm(name)], used: 0 };
       if (m.style === 'noun') {
         if (first === undefined) return { text: [t(`the ${m.noun!}`)], used: 0 };
         return { text: cat(`the ${m.noun!}'s `, nm(first)), used: 1 };
       }
-      if (i !== this.macros.length - 1) throw new Unphraseable(name);
+      if (this.macros.slice(i + 1).some((x) => x.style !== 'local')) throw new Unphraseable(name);
       if (first === undefined) {
         // A bare "it" is clear only when nothing else in scope reads as "it".
-        if (this.macros.some((x, j) => j !== i && x.style !== 'noun') || this.ctx.item?.its === true) throw new Unphraseable(name);
+        if (this.macros.some((x, j) => j !== i && x.style !== 'noun' && x.style !== 'local') || this.ctx.item?.its === true) throw new Unphraseable(name);
         return { text: [t('it')], used: 0 };
       }
       return m.style === 'value' ? { text: [nm(first)], used: 1 } : { text: cat('its ', nm(first)), used: 1 };
     }
     if (this.ctx.locals?.includes(name) === true) return { text: [nm(name)], used: 0 };
     switch (name) {
+      case WRITTEN:
+        return { text: [t('a value written in the definition')], used: 0 };
       case 'state':
         if (first === undefined) return { text: [t("the app's state")], used: 0 };
         return { text: [nm(first)], used: 1 };
@@ -541,6 +691,11 @@ class Phraser {
       case 'user':
         if (first === undefined) return { text: [t('the user')], used: 0 };
         if (first === 'kind') return { text: [t('the kind of user')], used: 1 };
+        if (first === 'person') {
+          if (second === 'id') return { text: [t('the id of the person the user is or acts for')], used: 2 };
+          if (second === 'name') return { text: [t('the name of the person the user is or acts for')], used: 2 };
+          return { text: [t('the person the user is or acts for')], used: 1 };
+        }
         if (first === 'onBehalfOf') return { text: [t('the one the user acts for')], used: 1 };
         return { text: cat("the user's ", nm(first)), used: 1 };
       case 'env':
@@ -553,6 +708,7 @@ class Phraser {
           case 'online': return { text: [t('whether the device is online')], used: 1 };
           case 'surface': return { text: [t('where the request came from')], used: 1 };
           case 'host': return { text: [t('the host app')], used: 1 };
+          case 'invocation': return { text: [t('the audit record of the work being done')], used: 1 };
           case undefined: return { text: [t('the environment')], used: 0 };
           default: return { text: cat('the environment setting ', nm(first)), used: 1 };
         }
@@ -561,6 +717,7 @@ class Phraser {
         if (second === 'status') return { text: cat('the loading status of ', nm(first)), used: 2 };
         if (second === 'error') return { text: cat('the error from loading ', nm(first)), used: 2 };
         if (second === 'updatedAt') return { text: cat('when ', nm(first), ' was last loaded'), used: 2 };
+        if (second === 'partial') return { text: cat('whether ', nm(first), ' stopped with pages left to read'), used: 2 };
         return { text: cat('the loading details of ', nm(first)), used: 1 };
       case 'capabilities':
         if (first !== undefined && second === 'available') return { text: cat('whether ', nm(first), ' is available'), used: 2 };
@@ -568,6 +725,13 @@ class Phraser {
       case 'flows':
         if (first !== undefined && second === 'state') return { text: cat('the current stage of the ', nm(first), ' process'), used: 2 };
         throw new Unphraseable();
+      case 'grants':
+        if (first !== undefined && second === 'held') return { text: cat('whether the permission ', nm(first), ' has been given'), used: 2 };
+        if (first !== undefined && second === 'declined') return { text: cat('whether the permission ', nm(first), ' was refused'), used: 2 };
+        throw new Unphraseable();
+      case 'output':
+        if (first === undefined) return { text: [t('what the action gave back')], used: 0 };
+        return { text: cat('the ', nm(first), ' the action gave back'), used: 1 };
       case 'parts':
         if (first !== undefined && second === 'state' && third !== undefined) return { text: cat(nm(third), ' of the ', nm(first), ' part'), used: 3 };
         throw new Unphraseable();
@@ -586,7 +750,8 @@ class Phraser {
         if (first === undefined) return { text: [t('the error')], used: 0 };
         return { text: cat("the error's ", nm(first)), used: 1 };
       case 'view':
-        if (first === undefined) return { text: [t('the values this screen was opened with')], used: 0 };
+        if (first === undefined) return { text: [t(this.ctx.viewState !== undefined && this.ctx.viewState.length > 0 ? 'the values of this screen' : 'the values this screen was opened with')], used: 0 };
+        if (this.ctx.viewState?.includes(first) === true) return { text: cat("this screen's ", nm(first)), used: 1 };
         return { text: cat('the ', nm(first), ' this screen was opened with'), used: 1 };
       default:
         return { text: [nm(name)], used: 0 };
@@ -596,6 +761,10 @@ class Phraser {
   // Conditions
 
   cond(e: Expr): Phrase {
+    return this.once(e, 'cond', () => this.condRaw(e));
+  }
+
+  private condRaw(e: Expr): Phrase {
     switch (e.kind) {
       case 'literal':
         if (e.value === true) return ph([t('always')], ATOM);
@@ -611,14 +780,29 @@ class Phraser {
         if (path !== undefined && path.length === 2 && path[0] === 'env' && path[1] === 'online' && !this.shadowed('env')) {
           return ph([t('the device is online')], CMP);
         }
+        const special = this.flag(path, false);
+        if (special !== undefined) return special;
         return ph(cat(fit(this.refSafe(e), ATOM), ' is true'), CMP);
       }
       case 'unary':
         if (e.op === '!') return this.neg(e.operand);
         return this.value(e);
+      case 'let':
+        return this.guard(e, () => this.letPhrase(e, 'cond'));
       default:
         return this.value(e);
     }
+  }
+
+  /** Yes-or-no values with their own words: `grants.x.held`, `grants.x.declined`, `sources.x.partial`. */
+  private flag(path: string[] | undefined, negated: boolean): Phrase | undefined {
+    if (path === undefined || path.length !== 3) return undefined;
+    const [root, name, field] = path as [string, string, string];
+    if (this.shadowed(root)) return undefined;
+    if (root === 'grants' && field === 'held') return ph(cat('the permission ', nm(name), negated ? ' has not been given' : ' has been given'), CMP);
+    if (root === 'grants' && field === 'declined') return ph(cat('the permission ', nm(name), negated ? ' has not been refused' : ' was refused'), CMP);
+    if (root === 'sources' && field === 'partial') return ph(cat(nm(name), negated ? ' was read in full' : ' stopped with pages left to read'), CMP);
+    return undefined;
   }
 
   private shadowed(name: string): boolean {
@@ -626,6 +810,10 @@ class Phraser {
   }
 
   neg(e: Expr): Phrase {
+    return this.once(e, 'neg', () => this.negRaw(e));
+  }
+
+  private negRaw(e: Expr): Phrase {
     switch (e.kind) {
       case 'literal':
         if (e.value === true) return ph([t('never')], ATOM);
@@ -636,6 +824,8 @@ class Phraser {
         break;
       case 'has':
         return this.has(e.path, true);
+      case 'let':
+        return this.guard(e, () => this.letPhrase(e, 'neg'));
       case 'macro':
         if (e.name === 'exists') return this.guard(e, () => this.macro(e, true));
         break;
@@ -664,6 +854,8 @@ class Phraser {
         if (path !== undefined && path.length === 2 && path[0] === 'env' && path[1] === 'online' && !this.shadowed('env')) {
           return ph([t('the device is offline')], CMP);
         }
+        const special = this.flag(path, true);
+        if (special !== undefined) return special;
         return ph(cat(fit(this.refSafe(e), ATOM), ' is false'), CMP);
       }
       case 'call':
@@ -673,6 +865,8 @@ class Phraser {
           const verb = e.name === 'startsWith' ? 'does not start with' : e.name === 'endsWith' ? 'does not end with' : 'does not contain';
           return ph(cat(fit(this.value(args[0]!), ATOM), ` ${verb} `, fit(this.value(args[1]!), ATOM)), CMP);
         }
+        if (e.name === 'matches' && args.length === 2) return this.guard(e, () => this.matchesPhrase(args[0]!, args[1]!, true));
+        if (e.kind === 'call' && (e.name === 'can' || e.name === 'canSend')) return this.guard(e, () => this.question(e.name, e.args, true));
         break;
       }
       default:
@@ -856,12 +1050,7 @@ class Phraser {
   }
 
   private body(e: MacroExpr, predicate: boolean): Phrase {
-    this.macros.push(this.binding(e, predicate));
-    try {
-      return predicate ? this.cond(e.body) : this.value(e.body);
-    } finally {
-      this.macros.pop();
-    }
+    return this.bound(this.binding(e, predicate), () => (predicate ? this.cond(e.body) : this.value(e.body)));
   }
 
   /** One list operation of a pipeline, with the list it applies to. */
@@ -1137,10 +1326,122 @@ class Phraser {
       case 'uuid':
         if (n === 0) return ph([t('a new unique id')], ATOM);
         break;
+      case 'merge':
+        if (n === 2) return ph(cat('the fields of ', this.closed(a0!), ' and of ', this.closed(a1!), ', the second taking precedence where both have a field of the same name'), COMPOUND);
+        break;
+      case 'compact':
+        if (n === 1) return ph(cat(this.closed(a0!), ' without the fields that are set to nothing'), COMPOUND);
+        break;
+      case 'enumerate':
+        if (n === 1) return ph(cat('each entry of ', this.closed(a0!), ' together with its position (counting from 0)'), COMPOUND);
+        break;
+      case 'matches':
+        if (n === 2) return this.matchesPhrase(a0!, a1!, false);
+        break;
+      case 'atTime':
+        if (n === 2 || n === 3) return ph(cat('the moment it is ', this.closed(a1!), ' on ', this.closed(a0!), this.zoneWords(a2)), COMPOUND);
+        break;
+      case 'dateIn':
+        if (n === 1 || n === 2) return ph(cat('the calendar date of ', this.closed(a0!), this.zoneWords(a1)), COMPOUND);
+        break;
+      case 'formatNumber':
+        if (n === 1 || n === 2) return this.formatNumber(a0!, a1);
+        break;
+      case 'formatDate': {
+        if (n !== 1 && n !== 2) break;
+        const style = a1 !== undefined && isStringLit(a1) ? a1.value : undefined;
+        if (a1 !== undefined && style === undefined) return ph(cat(this.closed(a0!), ' written out for display in the style ', this.closed(a1)), COMPOUND);
+        if (style === 'time') return ph(cat('the time of day of ', this.closed(a0!), ', written out for display'), COMPOUND);
+        if (style === 'short' || style === 'long') return ph(cat(this.closed(a0!), ` written out for display in ${style} form`), COMPOUND);
+        if (style === undefined || style === 'medium') return ph(cat(this.closed(a0!), ' written out for display'), COMPOUND);
+        return ph(cat(this.closed(a0!), ' written out for display in the style ', lit(style)), COMPOUND);
+      }
+      case 'relativeTime':
+        if (n === 1) return ph(cat('how long ago or how far ahead ', this.closed(a0!), ' is, in words'), COMPOUND);
+        break;
+      case 'plural': {
+        if (n !== 2) break;
+        if (a1!.kind === 'map' && a1.entries.length > 0 && a1.entries.every((en) => isStringLit(en.value))) {
+          const forms = a1.entries.map((en) => [lit((en.value as { value: string }).value)]);
+          return ph(cat(joinList(forms, 'or'), ', whichever fits the number ', this.closed(a0!), " in the user's language"), COMPOUND);
+        }
+        return ph(cat('the word form from ', this.closed(a1!), ' that fits the number ', this.closed(a0!)), COMPOUND);
+      }
+      case 'can':
+      case 'canSend':
+        return this.question(name, args, false);
       default:
         break;
     }
     throw new Unphraseable();
+  }
+
+  /** ` in the time zone X`, or the user's time zone when no zone is given. */
+  private zoneWords(zone: Expr | undefined): Text {
+    return zone === undefined ? [t(" in the user's time zone")] : cat(' in the time zone ', this.closed(zone));
+  }
+
+  private matchesPhrase(subject: Expr, pattern: Expr, negated: boolean): Phrase {
+    const p = isStringLit(pattern) ? [lit(pattern.value)] : this.closed(pattern);
+    return ph(cat(this.closed(subject), negated ? ' does not match the pattern ' : ' matches the pattern ', p), CMP);
+  }
+
+  private formatNumber(n: Expr, options: Expr | undefined): Phrase {
+    if (options === undefined) return ph(cat(this.closed(n), ' written out as a number for display'), COMPOUND);
+    if (options.kind !== 'map') return ph(cat(this.closed(n), ' written out for display with the options ', this.closed(options)), COMPOUND);
+    let style = 'decimal';
+    let currency: Text | undefined;
+    let digits: Text | undefined;
+    for (const en of options.entries) {
+      if (isLit(en.value, null)) continue;
+      if (en.key === 'style' && isStringLit(en.value)) style = en.value.value;
+      else if (en.key === 'currency') currency = isStringLit(en.value) ? [lit(en.value.value)] : this.closed(en.value);
+      else if (en.key === 'digits') {
+        const d = numLit(en.value);
+        digits = d !== undefined ? [t(`${num(d)} ${d === 1 ? 'digit' : 'digits'} after the decimal point`)] : cat('as many digits after the decimal point as ', this.closed(en.value));
+      } else return ph(cat(this.closed(n), ' written out for display with the options ', this.closed(options)), COMPOUND);
+    }
+    const styleWords: Record<string, string> = { decimal: ' written out as a number', percent: ' written out as a percentage', currency: ' written out as an amount of money', compact: ' written out in short form' };
+    const base = Object.hasOwn(styleWords, style) ? styleWords[style]! : ' written out';
+    const extra: Text[] = [];
+    if (style === 'currency') extra.push(currency !== undefined ? cat('in the currency ', currency) : [t("in the user's currency")]);
+    if (digits !== undefined) extra.push(cat('with ', digits));
+    return ph(cat(this.closed(n), base, extra.length > 0 ? cat(' ', joinList(extra)) : [], ' for display'), COMPOUND);
+  }
+
+  /** `can(...)` and `canSend(...)`: whether an action could be run, or a flow event sent, now. */
+  private question(name: string, args: Expr[], negated: boolean): Phrase {
+    const [a0, a1, a2] = args;
+    if (name === 'can') {
+      if (a0 === undefined || !isStringLit(a0) || args.length > 2) throw new Unphraseable();
+      const dot = a0.value.indexOf('.');
+      const action = dot > 0 ? cat('the action ', nm(a0.value.slice(dot + 1)), ' of the included app ', nm(a0.value.slice(0, dot))) : cat('the action ', nm(a0.value));
+      let input: Text = [];
+      if (a1 !== undefined) {
+        if (a1.kind === 'map' && a1.entries.length === 0) input = [t(' with no input')];
+        else if (a1.kind === 'map' && a1.entries.length <= 12) input = cat(' with ', joinList(a1.entries.map((en) => cat(nm(en.key), ' set to ', fit(this.value(en.value), ATOM)))));
+        else input = cat(' with the input ', this.closed(a1));
+      }
+      return ph(cat(action, negated ? ' could not be run now' : ' could be run now', input), CMP);
+    }
+    if (a0 === undefined || a1 === undefined || !isStringLit(a0) || !isStringLit(a1) || args.length > 3) throw new Unphraseable();
+    let key: Text = [];
+    if (a2 !== undefined) {
+      const over = own(own(own(this.ctx.linked?.definition, 'flows'), a0.value), 'over');
+      const collection = own(over, 'collection');
+      const field = own(over, 'key');
+      const last = typeof collection === 'string' ? collection.split('.').pop() ?? '' : '';
+      const noun = isNameShaped(last) ? singular(words(last)) ?? 'entry' : 'entry';
+      key = cat(` for the ${noun} whose `, isObject(over) && typeof field === 'string' ? [nm(field)] : [t('key')], ' is ', this.closed(a2));
+    }
+    return ph(cat('the event ', nm(a1.value), negated ? ' could not be sent to the ' : ' could be sent to the ', nm(a0.value), ' process now', key), CMP);
+  }
+
+  /** `let(name, value, body)`: the body, then what the name stands for. */
+  private letPhrase(e: LetExpr, mode: 'value' | 'cond' | 'neg'): Phrase {
+    const value = this.value(e.value);
+    const body = this.bound({ name: e.name, style: 'local', kind: this.kind(e.value) }, () => (mode === 'cond' ? this.cond(e.body) : mode === 'neg' ? this.neg(e.body) : this.value(e.body)));
+    return ph(cat(fit(body, OR, true), ', where ', nm(e.name), ' is ', fit(value, COND, true)), COMPOUND);
   }
 
   private slice(args: Expr[], unit: string | undefined): Phrase {
@@ -1203,6 +1504,8 @@ class Phraser {
       }
       case 'groupBy':
         return ph(cat(recvText, ' grouped by ', bodyClosed), COMPOUND);
+      case 'indexBy':
+        return ph(cat(recvText, ' as a lookup by ', bodyClosed, ' (the last entry wins when several share one)'), COMPOUND);
       case 'sumBy':
         return ph(cat('the sum of ', bodyClosed, ' for each of ', recvText), COMPOUND);
       case 'minBy':
@@ -1220,12 +1523,7 @@ class Phraser {
   }
 
   private kindInMacro(e: MacroExpr): Kind {
-    this.macros.push({ name: e.variable, style: 'value' });
-    try {
-      return this.kind(e.body);
-    } finally {
-      this.macros.pop();
-    }
+    return this.bound({ name: e.variable, style: 'value' }, () => this.kind(e.body));
   }
 }
 
@@ -1241,20 +1539,68 @@ export function phraseExpression(source: string, context: ExpressionContext = {}
   return phraseAst(ast, context);
 }
 
+/** Stands in for a value written in an expression whose values are withheld; never a name an author can write. */
+const WRITTEN = '…';
+
+/** A copy of a tree with every literal other than `null` replaced by a stand-in, and the written text of templates with one. */
+function withoutLiterals(e: Expr, depth = 0): Expr {
+  const w = (x: Expr): Expr => withoutLiterals(x, depth + 1);
+  const stand: Expr = { kind: 'ident', pos: e.pos, name: WRITTEN };
+  if (depth > 200) return stand;
+  switch (e.kind) {
+    case 'literal': return e.value === null ? e : stand;
+    case 'ident': return e;
+    case 'member': return { ...e, target: w(e.target) };
+    case 'index': return { ...e, target: w(e.target), index: w(e.index) };
+    case 'call': return { ...e, args: e.args.map(w) };
+    case 'method': return { ...e, target: w(e.target), args: e.args.map(w) };
+    case 'macro': return { ...e, target: w(e.target), body: w(e.body) };
+    case 'has': return e;
+    case 'default': return { ...e, value: w(e.value), fallback: w(e.fallback) };
+    case 'let': return { ...e, value: w(e.value), body: w(e.body) };
+    case 'unary': return { ...e, operand: w(e.operand) };
+    case 'binary': return { ...e, left: w(e.left), right: w(e.right) };
+    case 'conditional': return { ...e, test: w(e.test), consequent: w(e.consequent), alternate: w(e.alternate) };
+    case 'list': return { ...e, items: e.items.map(w) };
+    case 'map': return { ...e, entries: e.entries.map((en) => ({ key: en.key, value: w(en.value) })) };
+    case 'template': {
+      const written = e.strings.some((x) => x !== '');
+      const values = e.values.map(w);
+      return written ? { ...e, strings: ['', ...values.map(() => '')], values: [stand, ...values] } : { ...e, values };
+    }
+  }
+}
+
 /** A syntax tree in words. */
 export function phraseAst(ast: Expr, context: ExpressionContext = {}): Text {
-  const phraser = new Phraser(context);
+  if (context.withholdLiterals === true) ast = withoutLiterals(ast);
+  // "its" stands for `item` only where the expression reads it; otherwise a list macro may use the word.
+  if (context.item?.its === true) {
+    const free = freeIdentifiers(ast);
+    if (!free.includes('item') && !free.includes('index')) context = { ...context, item: undefined };
+  }
+  return measurePhrase(ast, context).text;
+}
+
+/**
+ * A syntax tree in words, with the units of work it took. The work is
+ * bounded in proportion to the size of the tree; past the bound, or when no
+ * faithful phrase exists, the formula is shown as written.
+ */
+export function measurePhrase(ast: Expr, context: ExpressionContext = {}): { text: Text; visits: number } {
+  const phraser = new Phraser(context, nodeCount(ast));
   try {
-    return phraser.top(ast, context.condition);
+    return { text: phraser.top(ast, context.condition), visits: phraser.visits };
   } catch {
-    return phraser.formulaPhrase(ast).text;
+    return { text: new Phraser(context).formulaPhrase(ast).text, visits: phraser.visits };
   }
 }
 
 /** The kind of value an expression produces, as far as can be told without running it. */
 export function expressionKind(source: string, context: ExpressionContext = {}): Kind {
   try {
-    return new Phraser(context).kind(parse(source));
+    const ast = parse(source);
+    return new Phraser(context, nodeCount(ast)).kind(ast);
   } catch {
     return 'unknown';
   }

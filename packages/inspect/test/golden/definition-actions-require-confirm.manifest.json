@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.requirements",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Savings goal",
+    "description": "Actions that state what must hold before they run, and ask for confirmation with and without a message."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

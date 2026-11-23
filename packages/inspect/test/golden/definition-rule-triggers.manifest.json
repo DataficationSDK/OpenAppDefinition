@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.connection-watch",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Connection watch",
+    "description": "An every trigger meant to run only while a surface is open, and a becomes trigger that also fires when a session opens while it already holds."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

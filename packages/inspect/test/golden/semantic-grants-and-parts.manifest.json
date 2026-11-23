@@ -1,0 +1,169 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-grants",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Grant requests narrowed to operations, a part request narrowed by the parent, an agent surface that names what the part exports, egress through a request that names a read, and contracts used through a degradation and through a catalog that uses another."
+  },
+  "tools": [
+    {
+      "name": "deposit",
+      "description": "Save money in the budget part.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "confirm": false
+    },
+    {
+      "name": "budget.logDeposit",
+      "description": "Record a deposit.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "amount"
+        ]
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "goal",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "budget.saved",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "number"
+      },
+      "kind": "stored"
+    }
+  ],
+  "events": [
+    {
+      "name": "budget.goalReached",
+      "description": "Raised by the included app budget."
+    }
+  ],
+  "requests": [
+    {
+      "name": "gallery",
+      "kind": "capability",
+      "reason": "Show gallery images.",
+      "required": true,
+      "personal": false,
+      "capability": "images",
+      "contract": "com.example.semantic-test:web",
+      "scopes": [
+        {
+          "name": "web.read",
+          "description": "Fetch from this origin.",
+          "sensitivity": "medium"
+        },
+        {
+          "name": "web.send",
+          "description": "Send to this origin.",
+          "sensitivity": "medium"
+        }
+      ],
+      "operations": [
+        "get"
+      ]
+    },
+    {
+      "name": "news",
+      "kind": "capability",
+      "reason": "Show the news feed.",
+      "required": true,
+      "personal": false,
+      "capability": "images",
+      "contract": "com.example.semantic-test:web",
+      "scopes": [
+        {
+          "name": "web.read",
+          "description": "Fetch from this origin.",
+          "sensitivity": "medium"
+        }
+      ]
+    },
+    {
+      "name": "shelves",
+      "kind": "capability",
+      "reason": "Show the shelves.",
+      "required": true,
+      "personal": false,
+      "capability": "shelves",
+      "contract": "com.example.semantic-extra:shelves",
+      "scopes": [
+        {
+          "name": "shelves.read",
+          "description": "Read the shelves.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "sendAlerts",
+      "kind": "capability",
+      "reason": "Tell you when you reach the goal.",
+      "required": true,
+      "personal": false,
+      "part": [
+        "budget"
+      ],
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ],
+      "operations": [
+        "send"
+      ],
+      "rate": {
+        "count": 10,
+        "per": "P1D"
+      },
+      "duration": "P30D",
+      "where": "size(input.text) < 100"
+    },
+    {
+      "name": "scoring",
+      "kind": "code",
+      "reason": "Scores deposits.",
+      "required": true,
+      "personal": false,
+      "part": [
+        "budget"
+      ],
+      "code": "score"
+    }
+  ],
+  "grants": null
+}

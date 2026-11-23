@@ -100,9 +100,16 @@ export function isNameShaped(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 128 && NAME_RE.test(value);
 }
 
-/** A name from the definition in words; anything not shaped like a name is shown as a quoted literal. */
+/** Names longer than this are shown exactly as written, so a long name cannot read as a sentence of the explanation. */
+export const MAX_WORDED_NAME = 32;
+
+/**
+ * A name from the definition in words. A name longer than
+ * `MAX_WORDED_NAME`, and anything not shaped like a name, is shown as the
+ * exact identifier in quotation marks.
+ */
 export function nm(name: string): Segment {
-  return isNameShaped(name) ? { type: 'name', text: words(name) } : lit(name);
+  return isNameShaped(name) && name.length <= MAX_WORDED_NAME ? { type: 'name', text: words(name) } : lit(name);
 }
 
 /** Concatenates texts and strings (strings become generated text). */

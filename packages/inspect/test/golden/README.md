@@ -1,6 +1,6 @@
 # Golden files
 
-Each definition under `conformance/0.2/semantic/valid/`, and each example app under `examples/` that passes `check`, has two golden files here:
+Each definition under `conformance/0.2/semantic/valid/`, each definition under `conformance/0.2/definitions/valid/` except those `LEFT_OUT` in `test/load.ts` names with a reason, and each example app under `examples/` has two golden files here:
 
 - `<name>.txt`: its explanation, rendered as plain text.
 - `<name>.manifest.json`: its agent manifest. An app with no agent surface has one too, with no tools, resources or events.

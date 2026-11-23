@@ -105,12 +105,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -127,7 +127,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -299,12 +299,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -321,7 +321,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -515,12 +515,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -537,7 +537,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -841,12 +841,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -863,7 +863,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -1202,12 +1202,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -1224,7 +1224,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -1436,12 +1436,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -1458,7 +1458,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -1635,12 +1635,12 @@
           },
           "org.openappdefinition.core:FileRef": {
             "title": "File reference",
-            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host and are meaningful only to that host.",
+            "description": "A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file.",
             "type": "object",
             "properties": {
               "id": {
                 "type": "string",
-                "description": "Host-issued identifier of the file."
+                "description": "Host-issued identifier of the file, unguessable: at least 128 random bits."
               },
               "name": {
                 "type": "string",
@@ -1657,7 +1657,7 @@
               },
               "uri": {
                 "type": "string",
-                "description": "Host-issued address that image controls and canvas image shapes can display. The host already holds the file, so showing it is not egress and needs no grant."
+                "description": "Host-issued address that image controls and canvas image shapes can display, good only for the app instance it was issued to. The host already holds the file, so showing it is not egress and needs no grant."
               }
             },
             "required": [
@@ -1860,6 +1860,7 @@
       "kind": "capability",
       "reason": "Read the expense policy so each receipt can be checked against it before anything is filed.",
       "required": true,
+      "personal": false,
       "capability": "claims",
       "contract": "com.example.expenses:claims",
       "scopes": [
@@ -1875,6 +1876,7 @@
       "kind": "capability",
       "reason": "See whether the claims you filed were approved, refused or paid.",
       "required": true,
+      "personal": false,
       "capability": "claims",
       "contract": "com.example.expenses:claims",
       "scopes": [
@@ -1894,6 +1896,7 @@
       "kind": "capability",
       "reason": "File expense claims in your name. Every claim needs your confirmation first.",
       "required": true,
+      "personal": false,
       "capability": "claims",
       "contract": "com.example.expenses:claims",
       "scopes": [
@@ -1914,6 +1917,7 @@
       "kind": "capability",
       "reason": "Remind you before the filing deadline and tell you when a claim is paid or refused.",
       "required": false,
+      "personal": false,
       "capability": "notify",
       "contract": "org.openappdefinition.core:notify",
       "scopes": [
@@ -1933,12 +1937,13 @@
       "kind": "capability",
       "reason": "Check on your claims every six hours and look at the filing deadline once a day, even when no agent has the app open.",
       "required": false,
+      "personal": false,
       "capability": "scheduler",
       "contract": "org.openappdefinition.core:scheduler",
       "scopes": [
         {
           "name": "scheduler.background",
-          "description": "Run this app's timers and rules while you are not using it.",
+          "description": "Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns.",
           "sensitivity": "medium"
         }
       ],

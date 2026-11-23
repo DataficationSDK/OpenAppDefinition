@@ -1,0 +1,106 @@
+App: “Help desk”
+================
+
+SUMMARY
+-------
+
+- “Help desk” is an app with the id “com.example.helpdesk”, version “1.0.0”.
+- Its author describes it as: “An app that lists its main sections: one with a label that counts what is open, one offered only to leads, and a ticket view that takes an input and is reached by navigating, not listed as a section.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 1 value and offers no actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 4 screens.
+- It names 1 role: lead. The host decides who holds each role.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (1)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Tickets
+    Described as: “Open tickets”
+    - Stored. It starts as an empty list.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of text values.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen tickets, with the icon “chat”, labelled the text “Tickets ([the number of entries in tickets])”.
+        - The screen overview, offered only while the user has the lead role, labelled “Overview”.
+        - The screen settings, with the icon “settings”, labelled “Settings”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen tickets
+    - This is the first screen.
+    - Its title is “Tickets”.
+    - It leads to the screens: ticket.
+
+* The screen overview
+    - Its title is “Overview”.
+
+* The screen settings
+    - Its title is “Settings”.
+    - It is opened with:
+        - Section: text (optional).
+
+* The screen ticket
+    - Its title is the id this screen was opened with.
+    - It is opened with:
+        - Id: text.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES (1)
+---------
+
+The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.
+
+* The lead role
+    Described as: “Leads the support team.”

@@ -1,0 +1,148 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-views",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A view with its own state, bindings to view state and to one element of a list, handlers that bind local names and ask for a source to be read again, a fallback that is a complete node, and a voice surface that replies with output and announces events."
+  },
+  "tools": [
+    {
+      "name": "save",
+      "description": "Save a title.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ]
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "confirm": false
+    },
+    {
+      "name": "finish",
+      "description": "Finish the survey.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "confirm": false
+    }
+  ],
+  "resources": [
+    {
+      "name": "items",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/com.example.semantic-test:Item"
+        },
+        "$defs": {
+          "com.example.semantic-test:Item": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "kind": "sourced",
+      "source": "store.list"
+    },
+    {
+      "name": "answers",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Answer"
+        },
+        "$defs": {
+          "Answer": {
+            "type": "object",
+            "required": [
+              "id",
+              "note"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "kind": "stored"
+    },
+    {
+      "name": "saved",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "integer"
+      },
+      "kind": "stored"
+    }
+  ],
+  "events": [],
+  "requests": [
+    {
+      "name": "read",
+      "kind": "capability",
+      "reason": "Read your items.",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.read",
+          "description": "Read your items.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "secret",
+      "kind": "capability",
+      "reason": "Show your secret picture.",
+      "required": true,
+      "personal": true,
+      "capability": "vault",
+      "contract": "com.example.semantic-test:vault",
+      "scopes": [
+        {
+          "name": "vault.read",
+          "description": "Read your secret.",
+          "sensitivity": "high"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

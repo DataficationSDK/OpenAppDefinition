@@ -6,8 +6,9 @@ SUMMARY
 
 - “Support Dashboard” is an app with the id “com.example.support-dashboard”, version “1.0.0”.
 - Its author describes it as: “Shows the team's open support tickets by priority, refreshed every hour, with a searchable, sortable list of every ticket.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 15 values and offers 5 actions.
-- On its own: nothing. Everything it does starts with an action someone takes.
+- On its own: it fetches overview and ticket page from outside services again on a schedule. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
 - Outside services: helpdesk (required).
 - Permissions: it asks for 1 permission.
 - None of the permissions it asks for lets it change outside data or send, pay or publish anything.
@@ -37,8 +38,9 @@ Each value is stored (kept and changed by the app), calculated from other values
                 - Field: “updatedAt”
                 - Direction: “desc”
         - Limit: 500
-    - It is fetched again every hour and when the app opens.
-    - It cannot be changed by the app; it shows what the service returned last.
+    - It is fetched again every hour and when someone opens the app.
+    - The timed fetch runs only while someone has the app open.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
     - It holds a ticket page.
 
 * Filters
@@ -47,7 +49,7 @@ Each value is stored (kept and changed by the app), calculated from other values
         - Priority: nothing
         - Status: “active”
         - Search: empty text
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds filters.
 
 * Sort key
@@ -55,26 +57,26 @@ Each value is stored (kept and changed by the app), calculated from other values
     - Stored. It starts as a record with:
         - Field: “updatedAt”
         - Direction: “desc”
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a sort key.
 
 * Page
     Described as: “Which page of the ticket list is showing.”
     - Stored. It starts as 1.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a whole number.
 
 * Cursors
     Described as: “The help desk's cursor for each page visited so far: the first page has none.”
     - Stored. It starts as a list of 1 entry with:
         - Entry 1: nothing
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a list.
 
 * Search draft
     Described as: “The search text being typed, applied when the search is submitted.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Ticket page
@@ -84,8 +86,9 @@ Each value is stored (kept and changed by the app), calculated from other values
         - Sort: a list of sort key
         - Limit: 50
         - Cursor: the entry at position (page minus 1) (counting from 0) of cursors
-    - It is fetched again every hour, when the app opens and when a value it is fetched with changes.
-    - It cannot be changed by the app; it shows what the service returned last.
+    - It is fetched again every hour, when someone opens the app and when a value it is fetched with changes.
+    - The timed fetch runs only while someone has the app open.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
     - It holds a ticket page.
 
 * Open tickets
@@ -146,7 +149,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Priority: text, or nothing (optional). Described as: “urgent, high, normal or low; null for any.”
         - Status: text (optional). Described as: “active (new, open or pending), new, open, pending, solved, closed, or any.”
         - Search: text (optional). Described as: “Words the subject must contain; empty for no search.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - It runs only when (the input includes no value for priority, the priority given is not set or the priority given is one of “urgent”, “high”, “normal” or “low”) and (the input includes no value for status or the status given is one of “active”, “new”, “open”, “pending”, “solved”, “closed” or “any”). Otherwise it is refused.
     - What it does:
         - Set filters to a record with:
@@ -160,7 +163,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Clear filters
     Described as: “Show every active ticket again, with no priority filter or search.”
     - It needs no input.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Set filters to a record with:
             - Priority: nothing
@@ -176,7 +179,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Field: text. Described as: “The column to order by: subject, priority, status, requester, assignee, createdAt or updatedAt.”
         - Direction: one of “asc” or “desc”. Described as: “asc for smallest or earliest first, desc for largest or latest first.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - It runs only when the field given is one of “subject”, “priority”, “status”, “requester”, “assignee”, “createdAt” or “updatedAt”. Otherwise it is refused.
     - What it does:
         - Set sort key to a record with:
@@ -190,7 +193,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Show another page of the ticket list. The help desk pages by cursor, so only pages already visited and the next one can be reached.”
     - It needs:
         - Page: a whole number. Described as: “The page to show, counting from 1.”
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - It runs only when the page given is at least 1 and (the page given is at most the number of entries in cursors or (the page given is the number of entries in cursors plus 1 and next of ticket page is present)). Otherwise it is refused.
     - What it does:
         - If the page given is more than the number of entries in cursors:
@@ -221,7 +224,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 WHAT IT DOES ON ITS OWN
 -----------------------
 
-It has no rules: it does nothing by itself.
+It has no rules, but it still fetches values from outside services by itself, as described with each.
 
 ITS PROCESSES
 -------------
@@ -253,12 +256,15 @@ These are requests, not permissions already given: you or your host approve them
     - It asks to use helpdesk for:
         - “records.read”: “Read records in the collection.” Sensitivity: medium.
     - This lets it:
-        - List (only reads): “List records that pass every condition, in the requested order, one page at a time.”
+        - List (only reads): “List records that pass every condition, in the requested order, one page at a time. A record that exists throughout the paging and keeps its sort values is listed exactly once.”
         - Get (only reads): “Get one record by id. Returns null if there is none.”
+        - Count (only reads): “Count the records that pass every condition.”
+        - Aggregate (only reads): “Group the records that pass every condition and compute measures for each group. Groups come in ascending order of their keys, in the order list sorts by, and truncated says when more groups existed than limit.”
     - It also lets the app be told when: changed.
     - Limited to at most 600 times an hour.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 CODE IT RUNS
 ------------

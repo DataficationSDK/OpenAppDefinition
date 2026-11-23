@@ -23,6 +23,7 @@
       "kind": "capability",
       "reason": "File each finished inspection, with its answers, photos and documents, as a new report. The app cannot read, change or delete existing reports.",
       "required": true,
+      "personal": false,
       "capability": "reports",
       "contract": "org.openappdefinition.core:records",
       "scopes": [
@@ -42,6 +43,7 @@
       "kind": "capability",
       "reason": "Record exactly where each inspection took place, once when it starts and again only if you ask.",
       "required": false,
+      "personal": true,
       "capability": "location",
       "contract": "org.openappdefinition.core:location",
       "scopes": [
@@ -61,6 +63,7 @@
       "kind": "capability",
       "reason": "Let you photograph problems from inside the checklist. A photo is only taken when you press the shutter.",
       "required": false,
+      "personal": true,
       "capability": "camera",
       "contract": "org.openappdefinition.core:media",
       "scopes": [
@@ -76,12 +79,13 @@
       "kind": "capability",
       "reason": "Check every 15 minutes for a connection and send finished inspections that are waiting, even when the app is closed.",
       "required": false,
+      "personal": false,
       "capability": "scheduler",
       "contract": "org.openappdefinition.core:scheduler",
       "scopes": [
         {
           "name": "scheduler.background",
-          "description": "Run this app's timers and rules while you are not using it.",
+          "description": "Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns.",
           "sensitivity": "medium"
         }
       ]

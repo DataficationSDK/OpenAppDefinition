@@ -1,0 +1,31 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-config-host",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Leaves the required collection of a capability for the host to supply."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "read",
+      "kind": "capability",
+      "reason": "Read your items.",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.read",
+          "description": "Read your items.",
+          "sensitivity": "low"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

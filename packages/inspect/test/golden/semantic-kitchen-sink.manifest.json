@@ -216,6 +216,7 @@
       "kind": "capability",
       "reason": "Read and save your items.",
       "required": true,
+      "personal": false,
       "capability": "store",
       "contract": "com.example.semantic-test:store",
       "scopes": [
@@ -241,6 +242,7 @@
       "kind": "capability",
       "reason": "Tell you about requests.",
       "required": true,
+      "personal": false,
       "capability": "alerts",
       "contract": "com.example.semantic-test:alerts",
       "scopes": [
@@ -256,6 +258,7 @@
       "kind": "capability",
       "reason": "Remind you while the app is closed.",
       "required": true,
+      "personal": false,
       "capability": "clock",
       "contract": "com.example.semantic-test:clock",
       "scopes": [
@@ -271,6 +274,7 @@
       "kind": "capability",
       "reason": "Show gallery images and news.",
       "required": true,
+      "personal": false,
       "capability": "images",
       "contract": "com.example.semantic-test:web",
       "scopes": [
@@ -287,6 +291,7 @@
       "kind": "code",
       "reason": "Scores requests.",
       "required": true,
+      "personal": false,
       "code": "score"
     },
     {
@@ -294,6 +299,7 @@
       "kind": "capability",
       "reason": "Tell you when you reach the goal.",
       "required": true,
+      "personal": false,
       "part": [
         "budget"
       ],

@@ -1,0 +1,121 @@
+App: “Names”
+============
+
+SUMMARY
+-------
+
+- “Names” is an app with the id “com.example.names”, version “1.0.0”.
+- Its author describes it as: “Names that begin with a reserved word but are not one (inner, nullable, trueCount, inbox), and local names that are not expression roots.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 4 values, offers 2 actions and runs 1 multi-step process.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (4)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Inner
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Nullable
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text, or nothing.
+
+* True count
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Inbox
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of text values.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* False positive
+    Described as: “Count messages that look urgent.”
+    - It needs:
+        - In value: text.
+        - Null ok: yes or no (if left out, true).
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - For each entry of inbox, called message:
+            - If message contains “!”:
+                - Set true count to true count plus 1
+        - Set inner to the number of entries in inbox
+        - Run the action noop, keeping the result as items
+
+* Noop
+    Described as: “Do nothing.”
+    - It needs no input.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
+    - It does nothing.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The in flow process
+    Described as: “A flow whose state names start with reserved words.”
+    - There is one of this process for the whole app.
+    - It starts at the stage in progress.
+    - Its stages:
+        - In progress
+            - On nullify: it moves to true end.
+                - There is no extra check on who may make this move.
+        - True end (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

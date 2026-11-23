@@ -1,0 +1,119 @@
+App: “Inspections”
+==================
+
+SUMMARY
+-------
+
+- “Inspections” is an app with the id “com.example.inspections”, version “1.0.0”.
+- Its author describes it as: “Writes through paths that select list elements by a field, and list types with item counts, unique items and a pattern.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 1 value and offers 4 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (1)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Inspections
+    Described as: “Every inspection”
+    - Stored. It starts as an empty list.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of inspections.
+
+WHAT IT CAN DO (4)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Record result
+    Described as: “Record the result of one check.”
+    - It needs:
+        - Inspection id: text.
+        - Check: text.
+        - Result: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set result of the check whose key is the check given in the inspection whose id is the inspection id given to the result given
+
+* Add note
+    Described as: “Add a note to one check.”
+    - It needs:
+        - Inspection id: text.
+        - Check: text.
+        - Note: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Add the note given to notes of the check whose key is the check given in the inspection whose id is the inspection id given
+
+* Drop check
+    Described as: “Remove one check from an inspection.”
+    - It needs:
+        - Inspection id: text.
+        - Check: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Remove from checks of the inspection whose id is the inspection id given every entry where its key is the check given
+
+* Reset results
+    Described as: “Clear every recorded result of an inspection.”
+    - It needs:
+        - Inspection id: text.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - In checks of the inspection whose id is the inspection id given, change every entry where its result is set, setting:
+            - Result: nothing
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

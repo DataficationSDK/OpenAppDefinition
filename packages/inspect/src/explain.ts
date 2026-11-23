@@ -4,17 +4,19 @@
  * carrying the JSON Pointer it describes; `renderExplanation` turns it into
  * text or Markdown.
  */
-import { capabilityContract, capabilityEvent, contract, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
+import { capabilityContract, capabilityEvent, contract, givenByUse, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { parse, references } from '@openappdefinition/expr';
 import { phraseExpression } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
 import type { Entry, Explanation, Line, Section, SectionId, Text } from './model.ts';
-import { describeHandler, describeSteps, describeValue, itemNoun, pathWords, sensitiveEntries, targetEntry } from './steps.ts';
+import { WITHHELD_WRITTEN, describeHandler, describeSteps, describeValue, hasLiteral, itemNoun, pathWords, sensitiveEntries, targetEntry } from './steps.ts';
+import { reaches, withholding } from './withhold.ts';
+import type { Withholding } from './withhold.ts';
 import type { StepContext } from './steps.ts';
-import { agentEvents, agentResources, agentSurface, agentTools, capabilitiesWithTrait, egressOrigins, grantsOn } from './surface.ts';
-import type { EgressOrigin } from './surface.ts';
-import { MAX_LONG_AUTHOR_TEXT, MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, joinList, line, lit, nm, num, plain, rateWords, t, words } from './text.ts';
+import { agentEvents, agentResources, agentSurface, agentTools, capabilitiesWithTrait, egressOrigins, grantsOn, partExport, permitsEgress, reachableOrigins, sensitivity } from './surface.ts';
+import type { ReachableOrigin, Sensitivity } from './surface.ts';
+import { MAX_LONG_AUTHOR_TEXT, MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, isNameShaped, joinList, line, lit, nm, num, plain, rateWords, t, words } from './text.ts';
 
 /** Calculations longer than this, in characters, are summarized by what they read. */
 const LONG_PHRASE = 400;
@@ -63,17 +65,20 @@ const EFFECT_WORDS: Record<string, string> = {
 };
 
 const SCOPE_WORDS: Record<string, string> = {
-  session: 'Kept only while the app is open, then forgotten.',
-  device: 'Kept on this device only.',
-  user: 'Kept for you, and follows you across your devices.',
+  session: 'Kept only while the app is open (one value for each person on each device), then forgotten.',
+  device: 'Kept on one device, separately for each person who uses the app there.',
+  user: 'Each person who uses the app has their own value, which follows them across their devices.',
   shared: 'Shared: one value for everyone who uses this copy of the app.',
 };
 
 const LIFECYCLE_WORDS: Record<string, string> = {
   install: 'When the app is installed',
-  open: 'When the app is opened',
-  close: 'When the app is closed',
+  open: 'When someone opens the app',
+  close: 'When someone closes the app',
 };
+
+/** The most lines one action lists for the flow moves and other actions it is subject to. */
+const MAX_GUARD_LINES = 12;
 
 /** A part's grant request as seen from the root definition. */
 export interface PartGrant {
@@ -129,6 +134,13 @@ interface ViewFacts {
   controls: Set<string>;
 }
 
+/** The checks beyond its own that an action is subject to, as explanation lines. */
+interface Guarded {
+  lines: Line[];
+  /** False when the search for further checks gave up, so it cannot be said that there are none. */
+  complete: boolean;
+}
+
 function newViewFacts(): ViewFacts {
   return { runs: [], navigates: [], calls: [], sets: [], binds: [], partViews: [], remote: [], controls: new Set() };
 }
@@ -140,23 +152,28 @@ class Explainer {
   private readonly tools: string[];
   private readonly resources: string[];
   private readonly hasAgent: boolean;
-  private readonly background: string[];
+  /** The capabilities, in this app or an included one, through which the app asks to run in the background. */
+  private readonly background: Text[];
   private readonly calls: CallSite[] = [];
   private readonly views = new Map<string, ViewFacts>();
   private readonly codeRuns = new Map<string, Text[]>();
   private readonly sensitive: Set<string>;
-  private readonly writesSensitiveMemo = new Map<string, boolean>();
+  private readonly sens: Sensitivity;
+  private readonly wh: Withholding;
+  private readonly guardsMemo = new Map<string, Guarded>();
 
   constructor(linked: Linked, options: ExplainOptions) {
     this.linked = linked;
+    this.sens = sensitivity(linked);
     this.sensitive = sensitiveEntries(linked);
     for (const name of options.withhold ?? []) if (typeof name === 'string') this.sensitive.add(name);
+    this.wh = withholding(linked, this.sensitive);
     this.def = (isObject(linked.definition) ? linked.definition : {}) as unknown as Obj;
     this.withSteps = options.steps !== false;
     this.tools = agentTools(linked);
     this.resources = agentResources(linked);
     this.hasAgent = agentSurface(linked) !== undefined;
-    this.background = capabilitiesWithTrait(linked, 'background').filter((alias) => grantsOn(linked, alias).length > 0);
+    this.background = this.backgroundVia();
     this.collect();
   }
 
@@ -307,6 +324,7 @@ class Explainer {
     out.push(line(cat(name !== undefined ? [author(name, '/meta/name', MAX_NAME_TEXT)] : [t('This app')], ' is an app with the id ', lit(asString(own(def, 'id')) ?? ''), ', version ', lit(asString(own(def, 'version')) ?? ''), '.'), '', 'identity'));
     const description = asString(own(meta, 'description'));
     if (description !== undefined) out.push(line(cat('Its author describes it as: ', author(description, '/meta/description'), '.'), '/meta/description', 'description'));
+    out.push(line([t('The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.')], '', 'names'));
     const derived = own(meta, 'derivedFrom');
     if (isObject(derived)) out.push(line(cat('It was made from another app: ', lit(asString(derived['id']) ?? ''), ', version ', lit(asString(derived['version']) ?? ''), '.'), '/meta/derivedFrom'));
 
@@ -321,21 +339,45 @@ class Explainer {
     // On its own
     const rules = n('rules');
     const timers = entriesOf(own(def, 'flows')).some(([, f]) => entriesOf(own(f, 'states')).some(([, s]) => keysOf(own(s, 'after')).length > 0));
-    if (rules === 0 && !timers) out.push(line([t('On its own: nothing. Everything it does starts with an action someone takes.')], '/rules', 'onItsOwn'));
+    const sourced = entriesOf(own(def, 'state')).filter(([, e]) => isObject(own(e, 'source')));
+    const timedSources = sourced.filter(([, e]) => typeof own(own(own(e, 'source'), 'refresh'), 'every') === 'string');
+    const everyRules = entriesOf(own(def, 'rules')).filter(([, r]) => Object.hasOwn(isObject(own(r, 'when')) ? (own(r, 'when') as Obj) : {}, 'every'));
+    const busyParts = this.partsActingAlone();
+    if (rules === 0 && !timers && sourced.length === 0 && busyParts.length === 0) out.push(line([t('On its own: nothing. Everything it does starts with an action someone takes.')], '/rules', 'onItsOwn'));
     else {
-      const what = rules > 0
-        ? `it follows ${count(rules, 'rule')} that act without being asked${timers ? ', and some of its processes move on by themselves after a set time' : ''}`
-        : 'some of its processes move on by themselves after a set time';
-      const when = this.background.length > 0
-        ? cat('. It asks for permission to keep running while you are not using it (through ', joinList(this.background.map((a) => [nm(a)])), ').')
-        : [t('. It does not ask for permission to run in the background, so its timers and repeating rules run only while it is open.')];
-      out.push(line(cat(`On its own: ${what}`, when), '/rules', 'onItsOwn'));
+      const what: Text[] = [];
+      if (rules > 0) what.push([t(`it follows ${count(rules, 'rule')} that ${rules === 1 ? 'acts' : 'act'} without being asked`)]);
+      if (timers) what.push([t('some of its processes move on by themselves after a set time')]);
+      if (timedSources.length > 0) what.push(cat('it fetches ', joinList(timedSources.map(([name]) => [nm(name)])), ' from outside services again on a schedule'));
+      const untimed = sourced.filter(([, e]) => typeof own(own(own(e, 'source'), 'refresh'), 'every') !== 'string');
+      if (untimed.length > 0) what.push(cat('it fetches ', joinList(untimed.map(([name]) => [nm(name)])), ' from outside services by itself, at the moments listed with each'));
+      if (busyParts.length > 0) what.push(cat(busyParts.length === 1 ? 'the app it includes, ' : 'the apps it includes, ', joinList(busyParts.map((x) => [nm(x)])), ', also ', busyParts.length === 1 ? 'acts' : 'act', ' on ', busyParts.length === 1 ? 'its' : 'their', ' own'));
+      // What runs on a schedule; a rule that says `foreground` never runs unattended, whatever the app holds.
+      const unattended: Text[] = [
+        ...everyRules.filter(([, r]) => own(own(r, 'when'), 'foreground') !== true).map(([name]) => cat('the rule ', nm(name))),
+        ...entriesOf(own(def, 'flows')).filter(([, f]) => entriesOf(own(f, 'states')).some(([, st]) => keysOf(own(st, 'after')).length > 0)).map(([name]) => cat('the timed moves of the ', nm(name), ' process')),
+        ...timedSources.map(([name]) => cat('the timed fetch of ', nm(name))),
+      ];
+      const foreground = everyRules.filter(([, r]) => own(own(r, 'when'), 'foreground') === true).map(([name]) => [nm(name)]);
+      let when: Text;
+      if (unattended.length === 0) when = [t('.')];
+      else if (this.background.length > 0) when = cat('. It asks for permission to keep running while nobody has it open (through ', joinList(this.background), '), so these can run then: ', joinList(unattended), '.');
+      else when = [t('. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.')];
+      if (foreground.length > 0) when = cat(when, ' ', foreground.length === 1 ? 'The rule ' : 'The rules ', joinList(foreground), ` ${foreground.length === 1 ? 'runs' : 'run'} only while someone has the app open, whatever permission the app holds.`);
+      out.push(line(cat('On its own: ', joinList(what), when), '/rules', 'onItsOwn'));
     }
 
     // Reach
-    const caps = entriesOf(own(def, 'capabilities'));
+    const caps: Text[] = entriesOf(own(def, 'capabilities')).map(([a, c]) => cat(nm(a), own(c, 'required') === false ? ' (optional)' : ' (required)'));
+    // An included app's own capabilities, unless it uses one of this app's.
+    for (const { path, linked: child, mapping } of this.partTree()) {
+      for (const [a, c] of entriesOf(own(child.definition, 'capabilities'))) {
+        if (own(mapping, a) !== undefined) continue;
+        caps.push(cat(nm(a), ' (of the included app ', nm(path[path.length - 1]!), own(c, 'required') === false ? ', optional)' : ', required)'));
+      }
+    }
     if (caps.length === 0) out.push(line([t('Outside services: none.')], '/capabilities', 'reach'));
-    else out.push(line(cat('Outside services: ', joinList(caps.map(([a, c]) => cat(nm(a), own(c, 'required') === false ? ' (optional)' : ' (required)'))), '.'), '/capabilities', 'reach'));
+    else out.push(line(cat('Outside services: ', joinList(caps), '.'), '/capabilities', 'reach'));
 
     const grants = entriesOf(own(def, 'grants'));
     const allPgs = partGrants(this.linked);
@@ -346,11 +388,19 @@ class Explainer {
       .filter(({ g, holder }) => strings(own(g, 'scopes')).some((s) => scopeDeclaration(holder, asString(own(g, 'capability')) ?? '', s)?.sensitivity === 'high'))
       .map(({ name }) => name);
     const high = highNames.length;
+    const byUseNames = [...grants.map(([name, g]) => ({ name, g, holder: this.linked, adjust: undefined as Obj | undefined })), ...pgs.map((pg) => ({ name: pg.name, g: pg.grant as unknown, holder: pg.holder, adjust: mergedAdjustment(pg) }))]
+      .filter(({ g, holder, adjust }) => {
+        const match = capabilityContract(holder, asString(own(g, 'capability')) ?? '');
+        const scopes = strings(own(g, 'scopes')).filter((sc) => adjust === undefined || !Array.isArray(adjust['scopes']) || strings(adjust['scopes']).includes(sc));
+        return match !== undefined && givenByUse(match.contract, { scopes });
+      })
+      .map(({ name }) => name);
     if (total === 0) out.push(line([t('Permissions: it asks for none.')], '/grants', 'permissions'));
     else {
       let text: Text = [t(`Permissions: it asks for ${count(total, 'permission')}`)];
       if (pgs.length > 0) text = cat(text, `, ${num(pgs.length)} of them for apps it includes`);
       if (high > 0) text = cat(text, `; ${num(high)} ${high === 1 ? 'covers' : 'cover'} information rated high sensitivity (`, joinList(highNames.map((h) => [nm(h)])), ')');
+      if (byUseNames.length > 0) text = cat(text, `; ${num(byUseNames.length)} ${byUseNames.length === 1 ? 'is' : 'are'} given by use (`, joinList(byUseNames.map((h) => [nm(h)])), `): nobody is asked for ${byUseNames.length === 1 ? 'it' : 'them'} in advance, because nothing happens under ${byUseNames.length === 1 ? 'it' : 'them'} unless the person does it themselves each time`);
       if (declinedCount > 0) text = cat(text, `. It declines ${count(declinedCount, 'more request')} on an included app’s behalf`);
       out.push(line(cat(text, '.'), '/grants', 'permissions'));
     }
@@ -376,9 +426,17 @@ class Explainer {
 
     const code = n('code');
     out.push(line([t(code === 0 ? 'It runs no code of its own.' : `It runs ${count(code, 'code module')} of its own, in a sandbox.`)], '/code', 'code'));
-    const origins = egressOrigins(this.linked);
+    const origins = reachableOrigins(this.linked);
     if (origins.length === 0) out.push(line([t('It names no web origin to contact or load content from.')], '/capabilities', 'network'));
-    else out.push(line(cat('Web origins it may contact: ', joinList(origins.map((o) => (o.origin !== undefined ? [lit(o.origin)] : cat('one set when the app loads (through ', nm(o.capability), ')')))), '.'), '/capabilities', 'network'));
+    else {
+      const named = (o: ReachableOrigin): Text => (o.origin !== undefined ? [lit(o.origin)] : cat('one set when the app loads (through ', nm(o.capability), ')'));
+      const sends = origins.filter((o) => o.sends);
+      const reads = origins.filter((o) => !o.sends);
+      const parts: Text[] = [];
+      if (sends.length > 0) parts.push(cat('it can send data to ', joinList(sends.map(named))));
+      if (reads.length > 0) parts.push(cat('it can only read or load content from ', joinList(reads.map(named))));
+      out.push(line(cat('Web origins: ', joinList(parts, 'and'), '.'), '/capabilities', 'network'));
+    }
     const partNames = keysOf(own(def, 'parts'));
     if (partNames.length > 0) out.push(line(cat('It includes ', count(partNames.length, 'other app'), ': ', joinList(partNames.map((p) => [nm(p)])), '.'), '/parts', 'parts'));
 
@@ -388,6 +446,24 @@ class Explainer {
       out.push(line(cat('Some things it uses could not be found (', joinList([...missing, ...missingParts].map((m) => [nm(m)])), '), so parts of this explanation are incomplete.'), '/uses', 'incomplete'));
     }
     return out;
+  }
+
+  /** Included apps, by part name, that have rules, flow timers or sourced values of their own, at any depth. */
+  private partsActingAlone(): string[] {
+    const acts = (l: Linked, depth: number): boolean => {
+      const d = l.definition as unknown;
+      if (keysOf(own(d, 'rules')).length > 0) return true;
+      if (entriesOf(own(d, 'state')).some(([, e]) => isObject(own(e, 'source')))) return true;
+      if (entriesOf(own(d, 'flows')).some(([, f]) => entriesOf(own(f, 'states')).some(([, st]) => keysOf(own(st, 'after')).length > 0))) return true;
+      return depth < 8 && keysOf(own(d, 'parts')).some((name) => {
+        const child = own(l.parts, name) as Linked | undefined;
+        return child !== undefined && acts(child, depth + 1);
+      });
+    };
+    return keysOf(own(this.def, 'parts')).filter((name) => {
+      const child = own(this.linked.parts, name) as Linked | undefined;
+      return child !== undefined && acts(child, 1);
+    });
   }
 
   /** Capabilities whose granted scopes cover operations with an effect, as `alias (op, op)`. */
@@ -400,8 +476,9 @@ class Explainer {
         if (alias === undefined) continue;
         const match = capabilityContract(holder, alias);
         const scopes = strings(own(g, 'scopes'));
+        const operations = isObject(g) ? narrowedOperations(g, undefined) : undefined;
         for (const [opName, op] of entriesOf(own(match?.contract.interface, 'operations'))) {
-          if (own(op, 'effect') === effect && scopes.includes(asString(own(op, 'scope')) ?? '')) {
+          if (own(op, 'effect') === effect && scopes.includes(asString(own(op, 'scope')) ?? '') && (operations === undefined || operations.includes(opName))) {
             const list = byCap.get(alias) ?? [];
             if (!list.includes(opName)) list.push(opName);
             byCap.set(alias, list);
@@ -435,6 +512,52 @@ class Explainer {
     };
     for (const [, cap] of entriesOf(own(this.def, 'capabilities'))) consider(asString(own(cap, 'contract')) ?? '');
     for (const facts of this.views.values()) for (const ref of facts.controls) consider(ref);
+    for (const { path, linked: child, mapping } of this.partTree()) {
+      for (const [a, cap] of entriesOf(own(child.definition, 'capabilities'))) {
+        if (own(mapping, a) !== undefined) continue;
+        const ref = asString(own(cap, 'contract')) ?? '';
+        const model = own(own(own(contract(child, ref)?.contract, 'distribution'), 'pricing'), 'model');
+        if (model === 'paid' || model === 'metered') out.push(cat(lit(ref), ` (${model}, used by the included app `, nm(path[path.length - 1]!), ')'));
+      }
+    }
+    return out;
+  }
+
+  /** Every included app, at any depth, with the part names leading to it and how its capabilities map onto its parent's. */
+  private partTree(): { path: string[]; linked: Linked; mapping: unknown }[] {
+    const out: { path: string[]; linked: Linked; mapping: unknown }[] = [];
+    const visit = (current: Linked, path: string[], depth: number): void => {
+      if (depth > 8) return;
+      for (const [name, part] of entriesOf(own(current.definition, 'parts'))) {
+        const child = own(current.parts, name) as Linked | undefined;
+        if (child === undefined) continue;
+        out.push({ path: [...path, name], linked: child, mapping: own(part, 'capabilities') });
+        visit(child, [...path, name], depth + 1);
+      }
+    };
+    visit(this.linked, [], 0);
+    return out;
+  }
+
+  /**
+   * The capabilities with the `background` trait on which the app, or an
+   * included app, makes a request the including app has not declined.
+   */
+  private backgroundVia(): Text[] {
+    const out: Text[] = capabilitiesWithTrait(this.linked, 'background').filter((alias) => grantsOn(this.linked, alias).length > 0).map((a) => [nm(a)]);
+    const seen = new Set<string>();
+    for (const pg of partGrants(this.linked)) {
+      if (pg.adjustments.some((x) => x.adjustment === false)) continue;
+      const alias = asString(own(pg.grant, 'capability'));
+      if (alias === undefined || !traitsOf(pg.holder, alias).includes('background')) continue;
+      const adjust = mergedAdjustment(pg);
+      const scopes = strings(own(pg.grant, 'scopes')).filter((sc) => adjust === undefined || !Array.isArray(adjust['scopes']) || strings(adjust['scopes']).includes(sc));
+      if (scopes.length === 0) continue;
+      const key = `${pg.path.join('.')}.${alias}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cat(nm(alias), ' of the included app ', nm(pg.path[pg.path.length - 1]!)));
+    }
     return out;
   }
 
@@ -450,8 +573,17 @@ class Explainer {
     const lines: Line[] = [];
     const ctx: ExpressionContext = { linked: this.linked };
     if (Object.hasOwn(entry as Obj, 'derive')) {
-      const phrase = this.expr(own(entry, 'derive'), { condition: false });
-      if (plain(phrase).length <= LONG_PHRASE) lines.push(line(cat('Calculated: ', phrase, '.'), `${p}/derive`, 'kind'));
+      const derive = own(entry, 'derive');
+      const phrase = this.expr(derive, { condition: false });
+      // The formula of a sensitive entry may spell out its value, so only what it reads is named.
+      if (this.sensitive.has(name) && (typeof derive !== 'string' || hasLiteral(`=${derive}`))) {
+        // The formula of a sensitive entry may spell out its value, so the values written in it are not shown.
+        const hidden = this.expr(derive, { condition: false, withholdLiterals: true });
+        const note = ' The values written in its formula are not shown because the entry is sensitive.';
+        if (plain(hidden).length <= LONG_PHRASE) lines.push(line(cat('Calculated: ', hidden, '.', note), `${p}/derive`, 'kind'));
+        else lines.push(line(cat('Calculated from ', this.inputsOf(derive), '.', note), `${p}/derive`, 'kind'));
+      }
+      else if (plain(phrase).length <= LONG_PHRASE) lines.push(line(cat('Calculated: ', phrase, '.'), `${p}/derive`, 'kind'));
       else lines.push(line(cat('Calculated from ', this.inputsOf(own(entry, 'derive')), '. The calculation is long; in words:'), `${p}/derive`, 'kind', [line(cat(phrase, '.'), `${p}/derive`, 'formula')]));
     } else if (Object.hasOwn(entry as Obj, 'source')) {
       const source = own(entry, 'source');
@@ -462,8 +594,14 @@ class Explainer {
       const v = w === undefined ? undefined : describeValue(w, ctx, `${p}/source/with`);
       if (v?.fields !== undefined) lines.push(line(cat(head, ', with:'), `${p}/source`, 'kind', v.fields));
       else lines.push(line(cat(head, v !== undefined ? cat(' with ', v.text) : [], '.'), `${p}/source`, 'kind'));
-      lines.push(line(this.refreshWords(own(source, 'refresh')), `${p}/source/refresh`, 'refresh'));
-      lines.push(line([t('It cannot be changed by the app; it shows what the service returned last.')], `${p}/source`, 'kind'));
+      const when = own(source, 'when');
+      if (typeof when === 'string') lines.push(line(cat('It is fetched only while ', this.expr(when, { condition: true }), '; otherwise it keeps its last value.'), `${p}/source/when`, 'when'));
+      const pages = own(source, 'pages');
+      if (typeof pages === 'number' && pages > 1) lines.push(line([t(`Each time, it reads up to ${num(pages)} pages of results, one after another, and joins them.`)], `${p}/source/pages`, 'pages'));
+      const refresh = own(source, 'refresh');
+      lines.push(line(this.refreshWords(refresh, typeof when === 'string'), `${p}/source/refresh`, 'refresh'));
+      if (typeof own(refresh, 'every') === 'string') lines.push(line([t(this.backgroundWords('The timed fetch'))], `${p}/source/refresh/every`, 'background'));
+      lines.push(line([t('Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.')], `${p}/source`, 'kind'));
     } else {
       const initial = own(entry, 'initial');
       if (initial === undefined) lines.push(line([t('Stored. It starts empty.')], p, 'kind'));
@@ -484,9 +622,19 @@ class Explainer {
       } else if (conflict === 'reject') lines.push(line([t('A change based on an out-of-date copy is refused.')], `${p}/conflict`, 'conflict'));
     }
     lines.push(line(cat('It holds ', typeWords(own(entry, 'type')), '.'), `${p}/type`, 'type'));
+    const reads = this.sens.readsSensitive.get(name);
+    const readsWords = (list: readonly string[]): Text => joinList(list.slice(0, 8).map((r) => {
+      const dot = r.indexOf('.');
+      return dot > 0 ? cat(nm(r.slice(dot + 1)), ' of the included app ', nm(r.slice(0, dot))) : [nm(r)];
+    }));
     if (own(entry, 'sensitive') === true) {
       lines.push(line([t('Marked sensitive: it is hidden in audit records, and agents cannot read it unless it is listed for them by name.')], `${p}/sensitive`, 'sensitive'));
+    } else if (reads !== undefined && own(entry, 'sensitive') === false) {
+      lines.push(line(cat('It is calculated from sensitive values (', readsWords(reads), '), but its author marks the result as safe to show: it is not hidden in audit records, and agents may be able to read it.'), `${p}/sensitive`, 'sensitive'));
+    } else if (reads !== undefined) {
+      lines.push(line(cat('Sensitive, because it is calculated from sensitive values (', readsWords(reads), '): it is hidden in audit records, and agents cannot read it unless it is listed for them by name.'), `${p}/derive`, 'sensitive'));
     }
+    if (own(entry, 'internal') === true) lines.push(line([t('Internal: agents can never read it, and apps that include this one cannot see it.')], `${p}/internal`, 'internal'));
     if (this.resources.includes(name)) lines.push(line([t('Agents can read it.')], '/surfaces/agent/resources', 'agent'));
     const exportsState = strings(own(own(this.def, 'exports'), 'state'));
     if (exportsState.includes(name)) lines.push(line([t('Apps that include this one can read it.')], '/exports/state', 'export'));
@@ -523,14 +671,15 @@ class Explainer {
     return d === undefined ? {} : { description: d };
   }
 
-  private refreshWords(refresh: unknown): Text {
+  /** When a sourced entry is read again. `on` is `open` and `change` whenever it is absent, also beside `every`. */
+  private refreshWords(refresh: unknown, conditional = false): Text {
     const parts: Text[] = [];
     const every = asString(own(refresh, 'every'));
-    const on = isObject(refresh) && Array.isArray(refresh['on']) ? strings(refresh['on']) : refresh === undefined ? ['open', 'change'] : [];
+    const on = isObject(refresh) && Array.isArray(refresh['on']) ? strings(refresh['on']) : ['open', 'change'];
     if (every !== undefined) parts.push([t(everyWords(every) ?? 'at a set interval')]);
     for (const o of on) {
-      if (o === 'open') parts.push([t('when the app opens')]);
-      else if (o === 'change') parts.push([t('when a value it is fetched with changes')]);
+      if (o === 'open') parts.push([t('when someone opens the app')]);
+      else if (o === 'change') parts.push([t(conditional ? 'when a value it is fetched with, or its condition, changes' : 'when a value it is fetched with changes')]);
       else {
         const dot = o.indexOf('.');
         parts.push(dot > 0 ? cat('when ', nm(o.slice(0, dot)), ' reports ', nm(o.slice(dot + 1))) : cat('on ', lit(o)));
@@ -554,19 +703,26 @@ class Explainer {
     const fields = entriesOf(input);
     if (fields.length === 0) lines.push(line([t('It needs no input.')], p, 'input'));
     else {
-      const hide = this.writesSensitive(name);
-      lines.push(line([t('It needs:')], `${p}/input`, 'input', fields.map(([f, field]) => this.fieldLine(f, field, ptr('actions', name, 'input', f), hide))));
+      const reach = this.wh.action(name);
+      lines.push(line([t('It needs:')], `${p}/input`, 'input', fields.map(([f, field]) => this.fieldLine(f, field, ptr('actions', name, 'input', f), reaches(reach, f)))));
     }
     const output = own(action, 'output');
     if (output !== undefined) lines.push(line(cat('It gives back ', typeWords(output), '.'), `${p}/output`, 'output'));
     const internal = own(action, 'internal') === true;
     const allow = own(action, 'allow');
-    if (internal) lines.push(line([t('Only the app’s own steps can run it. People and agents cannot start it directly.')], `${p}/internal`, 'who'));
-    if (allow !== undefined) lines.push(line(cat(internal ? 'It runs only when ' : 'It may be done only when ', this.expr(allow, { input: 'action', inputFields: input as never, condition: true }), '. Otherwise it is refused.'), `${p}/allow`, 'guard'));
-    else if (!internal) lines.push(line([t('There is no extra check: anyone with access to the app can do it.')], p, 'guard'));
+    const actionCtx: ExpressionContext = { input: 'action', inputFields: input as never };
+    const require = asArray(own(action, 'require'));
+    const guarded = this.guards(name);
+    if (internal) lines.push(line([t('Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.')], `${p}/internal`, 'who'));
+    if (allow !== undefined) lines.push(line(cat(internal ? 'It runs only when ' : 'It may be done only when ', this.expr(allow, { ...actionCtx, condition: true }), '. Otherwise it is refused.'), `${p}/allow`, 'guard'));
+    else if (!internal && require.length === 0 && guarded.lines.length === 0 && guarded.complete) lines.push(line([t('There is no extra check: anyone with access to the app can do it.')], p, 'guard'));
+    else if (!internal) lines.push(line([t('Anyone with access to the app may start it, but it is subject to the checks below.')], p, 'guard'));
+    if (require.length > 0) {
+      lines.push(line([t('Before it does anything, it requires, in this order:')], `${p}/require`, 'require', require.map((r, i) => this.requirementLine(r, `${p}/require/${i}`, actionCtx))));
+    }
+    lines.push(...guarded.lines);
     if (!internal) {
-      if (own(action, 'confirm') === true) lines.push(line([t('It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.')], `${p}/confirm`, 'confirm'));
-      else lines.push(line([t('It does not ask for confirmation.')], p, 'confirm'));
+      lines.push(this.confirmLine(own(action, 'confirm'), `${p}/confirm`, p, actionCtx));
       const ways: string[] = [];
       if (this.hasAgent) ways.push(this.tools.includes(name) ? 'Agents can call it as a tool.' : 'Agents cannot call it.');
       const intents = entriesOf(own(own(own(this.def, 'surfaces'), 'voice'), 'intents')).filter(([, i]) => own(i, 'action') === name);
@@ -581,33 +737,153 @@ class Explainer {
     return { pointer: p, kind: 'action', name, title: [nm(name)], ...this.optDesc(own(action, 'description'), `${p}/description`), lines };
   }
 
+  /** One `require` entry: its condition in words and its message, verbatim, as written for people. */
+  private requirementLine(entry: unknown, pointer: string, ctx: ExpressionContext): Line {
+    const that = this.expr(own(entry, 'that'), { ...ctx, condition: true });
+    const message = own(entry, 'message');
+    const words = this.messageWords(message, `${pointer}/message`, ctx);
+    return line(cat(that, '. Otherwise it is refused with the message ', words.text, '.'), pointer, 'requirement');
+  }
+
+  /** A message an author wrote for people (a `require` or `confirm` message): verbatim when it is fixed text, otherwise in words. */
+  private messageWords(message: unknown, pointer: string, ctx: ExpressionContext): { text: Text; fixed: boolean } {
+    if (typeof message === 'string' && !(message.startsWith('=') && !message.startsWith('=='))) {
+      return { text: [author(message.startsWith('==') ? message.slice(1) : message, pointer)], fixed: true };
+    }
+    if (message === undefined) return { text: [t('nothing')], fixed: false };
+    const text = describeValue(message, { linked: this.linked, ...ctx }, pointer).text;
+    // A template reads "the text “...”"; after "the message" the quotation marks are enough.
+    const first = text[0];
+    if (first !== undefined && first.type === 'text' && first.text.startsWith('the text “')) return { text: [t(first.text.slice('the text '.length)), ...text.slice(1)], fixed: false };
+    return { text, fixed: false };
+  }
+
+  private confirmLine(confirm: unknown, pointer: string, actionPointer: string, ctx: ExpressionContext): Line {
+    if (confirm !== true && !isObject(confirm)) return line([t('It does not ask for confirmation.')], actionPointer, 'confirm');
+    const head = 'It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking';
+    if (!isObject(confirm) || confirm['message'] === undefined) return line([t(`${head}.`)], pointer, 'confirm');
+    return line(cat(head, ', with the app’s own words: ', this.messageWords(confirm['message'], `${pointer}/message`, ctx).text, '.'), pointer, 'confirm');
+  }
+
   /**
-   * Whether an action writes a sensitive entry, in its own steps or in an
-   * action of this definition it runs. Its input defaults may then be values
-   * of that entry, so they are not shown.
+   * What else decides whether an action can do what it sets out to do: the
+   * flow moves its steps (or the steps of actions it runs) ask for, each
+   * subject to that transition's `if` and `allow`, and the actions it runs
+   * that have checks of their own. Each action is read once.
    */
-  private writesSensitive(action: string, seen: Set<string> = new Set()): boolean {
-    const known = this.writesSensitiveMemo.get(action);
+  private guards(action: string): Guarded {
+    const known = this.guardsMemo.get(action);
     if (known !== undefined) return known;
-    if (seen.has(action) || seen.size > 200) return true;
-    seen.add(action);
-    const visit = (steps: unknown, depth: number): boolean => {
-      if (!Array.isArray(steps) || depth > 40) return depth > 40;
-      for (const step of steps) {
-        if (!isObject(step)) continue;
-        for (const key of ['set', 'append', 'remove', 'patch']) {
-          const entry = Object.hasOwn(step, key) ? targetEntry(step[key]) : undefined;
-          if (entry !== undefined && this.sensitive.has(entry)) return true;
-        }
-        const run = asString(own(step, 'run'));
-        if (run !== undefined && !run.includes('.') && this.writesSensitive(run, seen)) return true;
-        for (const key of ['then', 'else', 'do', 'onError']) if (visit(own(step, key), depth + 1)) return true;
+    type Holder = { linked: Linked; part: string[] };
+    const sends: { holder: Holder; flow: string; event: string; pointer: string }[] = [];
+    const runs: { name: string; pointer: string; part: string[] }[] = [];
+    const root: Holder = { linked: this.linked, part: [] };
+    const seen = new Set<string>([`.${action}`]);
+    // Each queued action carries the pointer, in this definition, of the step that reached it.
+    const queue: { holder: Holder; name: string; pointer: string | undefined }[] = [{ holder: root, name: action, pointer: undefined }];
+    let budget = 2000;
+    let complete = true;
+    while (queue.length > 0) {
+      if (budget <= 0) {
+        complete = false;
+        break;
       }
-      return false;
-    };
-    const result = this.sensitive.size > 0 && visit(own(own(own(this.def, 'actions'), action), 'steps'), 0);
-    this.writesSensitiveMemo.set(action, result);
-    return result;
+      const current = queue.shift()!;
+      const visit = (steps: unknown, pointer: string, depth: number): void => {
+        if (!Array.isArray(steps)) return;
+        if (depth > 40) {
+          complete = false;
+          return;
+        }
+        steps.forEach((step, i) => {
+          if (!isObject(step)) return;
+          if (--budget <= 0) {
+            complete = false;
+            return;
+          }
+          const sp = current.pointer ?? `${pointer}/${i}`;
+          const kind = stepKind(step);
+          if (kind === 'send') {
+            const flow = asString(step['to']) ?? '';
+            const event = asString(step['send']) ?? '';
+            if (!sends.some((x) => x.holder.linked === current.holder.linked && x.flow === flow && x.event === event)) sends.push({ holder: current.holder, flow, event, pointer: sp });
+          } else if (kind === 'run') {
+            const target = asString(step['run']) ?? '';
+            const defs = own(current.holder.linked.definition, 'actions');
+            if (target.includes('.')) {
+              const found = partExport(current.holder.linked, target, 'actions');
+              if (found === undefined) complete = false;
+              else {
+                const part = [...current.holder.part, found.part];
+                const a = own(own(found.linked.definition, 'actions'), found.name);
+                if ((own(a, 'allow') !== undefined || asArray(own(a, 'require')).length > 0) && !runs.some((r) => r.name === found.name && r.part.join('.') === part.join('.'))) runs.push({ name: found.name, part, pointer: sp });
+                const key = `${part.join('.')}.${found.name}`;
+                if (!seen.has(key) && part.length <= 8) {
+                  seen.add(key);
+                  queue.push({ holder: { linked: found.linked, part }, name: found.name, pointer: sp });
+                }
+              }
+            } else {
+              const a = own(defs, target);
+              const key = `${current.holder.part.join('.')}.${target}`;
+              if ((own(a, 'allow') !== undefined || asArray(own(a, 'require')).length > 0) && !runs.some((r) => r.name === target && r.part.join('.') === current.holder.part.join('.'))) runs.push({ name: target, part: current.holder.part, pointer: sp });
+              if (!seen.has(key) && isObject(a)) {
+                seen.add(key);
+                queue.push({ holder: current.holder, name: target, pointer: current.pointer });
+              }
+            }
+          }
+          for (const key of ['then', 'else', 'do', 'onError']) visit(step[key], `${sp}/${key}`, depth + 1);
+        });
+      };
+      visit(own(own(own(current.holder.linked.definition, 'actions'), current.name), 'steps'), ptr('actions', current.name, 'steps'), 0);
+    }
+    const lines: Line[] = [];
+    for (const send of sends.slice(0, MAX_GUARD_LINES)) lines.push(this.sendGuardLine(send.holder.linked, send.holder.part, send.flow, send.event, send.pointer));
+    if (sends.length > MAX_GUARD_LINES) lines.push(line([t(`It moves processes on in ${num(sends.length - MAX_GUARD_LINES)} more ways, each subject to the checks of its process.`)], ptr('actions', action, 'steps'), 'flowGuard'));
+    for (const run of runs.slice(0, MAX_GUARD_LINES)) {
+      const which = run.part.length > 0 ? cat(nm(run.name), ' of the included app ', nm(run.part[run.part.length - 1]!)) : [nm(run.name)];
+      lines.push(line(cat('It runs the action ', which, ', which has checks of its own: if they do not pass, that step fails.'), run.pointer, 'runGuard'));
+    }
+    if (runs.length > MAX_GUARD_LINES) lines.push(line([t(`It runs ${num(runs.length - MAX_GUARD_LINES)} more actions with checks of their own.`)], ptr('actions', action, 'steps'), 'runGuard'));
+    if (!complete) lines.push(line([t('Its steps are too long or too deeply nested, or run an included app that could not be found, so further checks may apply that could not all be listed here.')], ptr('actions', action, 'steps'), 'runGuard'));
+    const out = { lines, complete };
+    this.guardsMemo.set(action, out);
+    return out;
+  }
+
+  /** The checks on the moves a flow event can cause, from every stage that handles it. */
+  private sendGuardLine(holder: Linked, part: string[], flowName: string, event: string, pointer: string): Line {
+    const flow = own(own(holder.definition, 'flows'), flowName);
+    const over = own(flow, 'over');
+    const noun = isObject(over) ? itemNoun(over['collection']) : undefined;
+    const ctx: ExpressionContext = { linked: holder, event: 'payload', ...(noun !== undefined ? { item: { noun } } : {}) };
+    const children: Line[] = [];
+    let total = 0;
+    const inPart = part.length === 0 ? undefined : part;
+    for (const [stage, st] of entriesOf(own(flow, 'states'))) {
+      const trs = own(own(st, 'on'), event);
+      if (trs === undefined) continue;
+      const list = Array.isArray(trs) ? trs : [trs];
+      list.forEach((tr, i) => {
+        total++;
+        if (children.length >= MAX_GUARD_LINES) return;
+        const tp = inPart !== undefined ? pointer : Array.isArray(trs) ? ptr('flows', flowName, 'states', stage, 'on', event, i) : ptr('flows', flowName, 'states', stage, 'on', event);
+        const cond = own(tr, 'if');
+        const allow = own(tr, 'allow');
+        children.push(line(cat(
+          'from the stage ', nm(stage), ', ',
+          typeof cond === 'string' ? cat('if ', this.expr(cond, { ...ctx, condition: true }), ', ') : list.length > 1 && i > 0 ? 'otherwise, ' : '',
+          'it moves to ', nm(asString(own(tr, 'to')) ?? ''),
+          typeof allow === 'string' ? cat(', and only when ', this.expr(allow, { ...ctx, condition: true }), '; otherwise it is refused') : ', with no check on who makes the move',
+          '.',
+        ), tp, 'move'));
+      });
+    }
+    const process: Text = inPart !== undefined ? cat(' process of the included app ', nm(inPart[inPart.length - 1]!)) : [t(' process')];
+    if (total > children.length) children.push(line([t(`and ${count(total - children.length, 'more move')}.`)], inPart !== undefined ? pointer : ptr('flows', flowName), 'move'));
+    if (total === 0) return line(cat('It sends ', nm(event), ' to the ', nm(flowName), process, ', but no stage of that process handles it, so that step always fails.'), pointer, 'flowGuard');
+    return line(cat('It sends ', nm(event), ' to the ', nm(flowName), process, ', so it can succeed only where that process allows the move:'), pointer, 'flowGuard', children);
   }
 
   private fieldLine(name: string, field: unknown, pointer: string, hideDefault = false): Line {
@@ -623,8 +899,14 @@ class Explainer {
   // Rules
 
   private rulesIntro(): Line[] {
-    if (keysOf(own(this.def, 'rules')).length === 0) return [line([t('It has no rules: it does nothing by itself.')])];
-    const intro = [line([t('Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.')])];
+    if (keysOf(own(this.def, 'rules')).length === 0) {
+      const sourced = entriesOf(own(this.def, 'state')).some(([, e]) => isObject(own(e, 'source')));
+      const timers = entriesOf(own(this.def, 'flows')).some(([, f]) => entriesOf(own(f, 'states')).some(([, st]) => keysOf(own(st, 'after')).length > 0));
+      if (!sourced && !timers) return [line([t('It has no rules: it does nothing by itself.')])];
+      const what = [...(sourced ? ['fetches values from outside services'] : []), ...(timers ? ['moves processes on after a set time'] : [])].join(' and ');
+      return [line([t(`It has no rules, but it still ${what} by itself, as described with each.`)])];
+    }
+    const intro = [line([t('Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.')])];
     return intro;
   }
 
@@ -657,7 +939,10 @@ class Explainer {
     const sentence = cat(head, cond !== undefined ? cat(', if ', this.expr(cond, { ...ctx, condition: true }), ', then:') : timed ? ', it does this:' : ', then:');
     const steps = this.withSteps ? describeSteps(own(rule, 'do'), `${p}/do`, this.stepCtx(ctx)) : [];
     lines.push(line(sentence, `${p}/when`, 'trigger', steps));
-    if (isObject(when) && when['initial'] === true) lines.push(line([t('It also runs when the app starts if that is already true.')], `${p}/when/initial`, 'trigger'));
+    if (isObject(when) && when['initial'] === true) lines.push(line([t('It also runs when someone opens the app while that is already true, for that person.')], `${p}/when/initial`, 'trigger'));
+    if (isObject(when) && Object.hasOwn(when, 'becomes') && cond !== undefined) {
+      lines.push(line([t('The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.')], `${p}/if`, 'condition'));
+    }
     if (isObject(when) && Object.hasOwn(when, 'event')) {
       const event = asString(when['event']) ?? '';
       const ce = capabilityEvent(this.linked, event);
@@ -665,14 +950,17 @@ class Explainer {
         lines.push(line(cat('The contract of ', nm(ce.capability), ' describes this event as: ', author(ce.event.description, `${p}/when/event`), '.'), `${p}/when/event`, 'trigger'));
       }
     }
-    if (isObject(when) && Object.hasOwn(when, 'every')) lines.push(line([t(this.backgroundWords('This rule'))], `${p}/when/every`, 'background'));
+    if (isObject(when) && Object.hasOwn(when, 'every')) {
+      const foreground = when['foreground'] === true;
+      lines.push(line([t(foreground ? 'This rule runs only while someone has the app open, as its author intends, once per interval for each person who has it open; it never runs unattended, whatever permission the app holds.' : `${this.backgroundWords('This rule')} It runs once per interval for each person who has the app open.`)], foreground ? `${p}/when/foreground` : `${p}/when/every`, 'background'));
+    }
     return { pointer: p, kind: 'rule', name, title: [nm(name)], ...this.optDesc(own(rule, 'description'), `${p}/description`), lines };
   }
 
   private backgroundWords(subject: string): string {
     return this.background.length > 0
-      ? `${subject} can also run while the app is not open, because the app asks for permission to run in the background.`
-      : `${subject} runs only while the app is open.`;
+      ? `${subject} can also run while nobody has the app open, because the app asks for permission to run in the background.`
+      : `${subject} runs only while someone has the app open.`;
   }
 
   private eventWords(event: string): Text {
@@ -783,8 +1071,14 @@ class Explainer {
       else lines.push(line(cat('It is set up with ', v.text, '.'), `${p}/config`, 'config'));
     }
     const traits = strings(own(match?.contract.interface, 'traits'));
-    if (traits.includes('background')) lines.push(line([t('A permission on it lets the app run while you are not using it.')], `${p}/contract`, 'trait'));
-    if (traits.includes('egress')) lines.push(line([t('It reaches the web origin it is set up with, and a permission on it lets the app show content, such as images, from there.')], `${p}/contract`, 'trait'));
+    const leftOut = entriesOf(own(match?.contract.interface, 'config')).filter(([field, f]) => isRequiredField(f) && own(config, field) === undefined).map(([field]) => field);
+    if (leftOut.length > 0) {
+      const who = traits.includes('personal') ? 'each person supplies it when they answer its permissions, or the host’s policy does' : 'the app’s owner or the host’s policy supplies it when the service is connected';
+      lines.push(line(cat('Its ', joinList(leftOut.map((f) => [nm(f)])), leftOut.length === 1 ? ' setting is' : ' settings are', ` left to the host: ${who}, and it is part of what the approver answers.`), `${p}/config`, 'config'));
+    }
+    if (traits.includes('personal')) lines.push(line([t('It acts for one person at a time (their device, accounts or files): each person answers its permissions for themselves, and it acts only on their behalf.')], `${p}/contract`, 'trait'));
+    if (traits.includes('background')) lines.push(line([t('A permission on it lets the app run while nobody has it open.')], `${p}/contract`, 'trait'));
+    if (traits.includes('egress')) lines.push(line([t('It reaches the web origin it is set up with. A permission on it that covers reading also lets the app show content, such as images, from there.')], `${p}/contract`, 'trait'));
     if (traits.includes('multiUser')) lines.push(line([t('It can tell the app who people are and which roles they hold.')], `${p}/contract`, 'trait'));
     if (traits.includes('offline')) lines.push(line([t('It can work without a network connection.')], `${p}/contract`, 'trait'));
     const used = this.calls.filter((c) => c.ref.startsWith(`${alias}.`));
@@ -830,6 +1124,8 @@ class Explainer {
 
   private grantLines(holder: Linked, grant: Obj, p: string, _reasonPointer: string, adjust?: Obj): Line[] {
     const lines: Line[] = [];
+    let byUse = false;
+    let personal = false;
     if (Object.hasOwn(grant, 'code')) {
       lines.push(line(cat('It asks to run the code module ', nm(asString(grant['code']) ?? ''), '.'), `${p}/code`, 'target'));
     } else {
@@ -837,13 +1133,17 @@ class Explainer {
       const match = capabilityContract(holder, alias);
       const requested = strings(grant['scopes']);
       const scopes = adjust !== undefined && Array.isArray(adjust['scopes']) ? requested.filter((s) => strings(adjust['scopes']).includes(s)) : requested;
+      const operations = narrowedOperations(grant, adjust);
+      byUse = match !== undefined && givenByUse(match.contract, { scopes });
+      personal = traitsOf(holder, alias).includes('personal');
       const children = scopes.map((s) => {
         const decl = scopeDeclaration(holder, alias, s);
         if (decl === undefined) return line(cat(lit(s), ': its contract does not describe this.'), `${p}/scopes`, 'scope');
         return line(cat(lit(s), ': ', author(asString(decl.description) ?? '', `${p}/scopes`), `. Sensitivity: ${asString(decl.sensitivity) ?? 'not stated'}.`), `${p}/scopes`, 'scope');
       });
       lines.push(line(cat('It asks to use ', nm(alias), ' for:'), `${p}/scopes`, 'target', children));
-      const ops = entriesOf(own(match?.contract.interface, 'operations')).filter(([, op]) => scopes.includes(asString(own(op, 'scope')) ?? ''));
+      if (operations !== undefined) lines.push(line(cat('It covers only ', operations.length === 1 ? 'this operation or event' : 'these operations and events', ': ', joinList(operations.map((o) => [t(isNameShaped(o) ? words(o) : o)])), '.'), adjust !== undefined && Array.isArray(adjust['operations']) ? p : `${p}/operations`, 'operations'));
+      const ops = entriesOf(own(match?.contract.interface, 'operations')).filter(([o, op]) => scopes.includes(asString(own(op, 'scope')) ?? '') && (operations === undefined || operations.includes(o)));
       if (ops.length > 0) {
         lines.push(line([t('This lets it:')], `${p}/scopes`, 'covers', ops.map(([o, op]) => {
           const effect = asString(own(op, 'effect')) ?? '';
@@ -851,20 +1151,44 @@ class Explainer {
           return line(cat(words(o), Object.hasOwn(EFFECT_WORDS, effect) ? ` (${EFFECT_WORDS[effect]})` : '', description !== undefined ? cat(': ', author(description, `${p}/capability`)) : [], '.'), `${p}/scopes`, 'operation');
         })));
       }
-      const events = entriesOf(own(match?.contract.interface, 'events')).filter(([, ev]) => scopes.includes(asString(own(ev, 'scope')) ?? ''));
+      const events = entriesOf(own(match?.contract.interface, 'events')).filter(([e, ev]) => scopes.includes(asString(own(ev, 'scope')) ?? '') && (operations === undefined || operations.includes(e)));
       if (events.length > 0) lines.push(line(cat('It also lets the app be told when: ', joinList(events.map(([e]) => [t(words(e))])), '.'), `${p}/scopes`, 'covers'));
       const where = grant['where'];
       if (typeof where === 'string') lines.push(line(cat('Only when ', this.expr(where, { input: 'grant', condition: true }), '.'), `${p}/where`, 'condition'));
-      if (traitsOf(holder, alias).includes('background')) lines.push(line([t('Holding it lets the app run while you are not using it.')], `${p}/capability`, 'background'));
-      if (traitsOf(holder, alias).includes('egress')) lines.push(line([t('Holding it lets the app load content from the web origin this service is set up with.')], `${p}/capability`, 'egress'));
+      if (traitsOf(holder, alias).includes('background')) lines.push(line([t('Holding it lets the app run while nobody has it open.')], `${p}/capability`, 'background'));
+      const pricing = own(own(match?.contract, 'distribution'), 'pricing');
+      const model = asString(own(pricing, 'model'));
+      if (model === 'paid' || model === 'metered') {
+        const terms = asString(own(pricing, 'terms'));
+        lines.push(line(cat(`Using it may cost money: its contract is marked ${model}`, terms !== undefined ? cat(', with terms at ', lit(terms)) : [], '.'), `${p}/capability`, 'cost'));
+      }
+      if (traitsOf(holder, alias).includes('egress')) {
+        const egress = permitsEgress(holder, operations === undefined ? grant : { ...grant, operations });
+        lines.push(line([t(egress ? 'Holding it lets the app load content from the web origin this service is set up with.' : 'It names no reading operation, so it does not let the app load content from the web.')], `${p}/capability`, 'egress'));
+      }
     }
     const rate = rateWords(grant['rate']);
-    lines.push(line([t(rate !== undefined ? `Limited to ${rate}.` : 'No limit on how often is asked for.')], `${p}/rate`, 'limit'));
+    lines.push(line([t(rate !== undefined ? `Limited to ${rate}${personal ? ' for each person' : ''}.` : 'No limit on how often is asked for.')], `${p}/rate`, 'limit'));
     const duration = asString(grant['duration']);
     const dw = duration !== undefined ? durationWords(duration) : undefined;
     lines.push(line([t(duration === undefined ? 'No time limit is asked for.' : dw !== undefined ? `It asks to keep this permission for at most ${dw}.` : 'It asks for a time limit that is not well formed.')], `${p}/duration`, 'duration'));
-    lines.push(line([t(grant['required'] === false ? 'Optional: if it is declined, the app still loads, and what it covers will not work.' : 'Required: if it is declined, the app does not load.')], `${p}/required`, 'required'));
+    lines.push(this.answeredBy(byUse, personal, `${p}/capability`));
+    const required = grant['required'] !== false;
+    let requiredWords: string;
+    if (!required) requiredWords = byUse ? 'Optional: the app works without it; what it covers does not work while it is withdrawn.' : 'Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.';
+    else if (byUse) requiredWords = personal ? 'Required: if a person withdraws it, the app does not load for them.' : 'Required: if it is withdrawn, the app does not load.';
+    else requiredWords = personal ? 'Required: each person is asked before the app opens for them, and if they decline it, the app does not load for them.' : 'Required: it is asked before the app opens, and if it is declined, the app does not load.';
+    lines.push(line([t(requiredWords)], `${p}/required`, 'required'));
     return lines;
+  }
+
+  /** Who answers a request (see "Personal and instance grants" in core.md), or that nobody is asked because it is given by use. */
+  private answeredBy(byUse: boolean, personal: boolean, pointer: string): Line {
+    if (byUse) {
+      return line([t(`Nobody is asked for it in advance, because nothing happens under it unless the person does it themselves, each time, in the host’s own screens: they choose, capture, save or send it there, or have already handed the app what is acted on. It ${personal ? 'covers only what is done for that person, and ' : ''}can be withdrawn like any other permission.`)], pointer, 'answeredBy');
+    }
+    if (personal) return line([t('Each person answers it for themselves, and it covers only what is done on their behalf.')], pointer, 'answeredBy');
+    return line([t('The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.')], pointer, 'answeredBy');
   }
 
   private partGrantEntry(pg: PartGrant): Entry {
@@ -878,8 +1202,7 @@ class Explainer {
       lines.push(line(cat(pg.path.length === 1 ? 'This app declines it' : 'It is declined by the app that includes it', ', so it is never asked for, and what it covers does not work in the included app.'), declined.pointer, 'declined'));
       lines.push(...this.grantLines(pg.holder, pg.grant, pg.pointer, pg.pointer).filter((l) => l.topic === 'target'));
     } else {
-      let adjust: Obj | undefined;
-      for (const a of pg.adjustments) if (a.adjustment !== false) adjust = { ...(adjust ?? {}), ...a.adjustment };
+      const adjust = mergedAdjustment(pg);
       for (const l of this.grantLines(pg.holder, pg.grant, pg.pointer, pg.pointer, adjust)) {
         if (l.topic === 'limit') {
           for (const a of pg.adjustments) {
@@ -960,6 +1283,7 @@ class Explainer {
     const surfaces = own(this.def, 'surfaces');
     const visual = own(surfaces, 'visual');
     const start = asString(own(visual, 'start'));
+    if (Array.isArray(own(visual, 'navigation'))) out.push(this.safe('navigation', 'navigation', '/surfaces/visual/navigation', () => this.navigationEntry(own(visual, 'navigation') as unknown[])));
     for (const [view, v] of entriesOf(own(visual, 'views'))) out.push(this.safe('view', view, ptr('surfaces', 'visual', 'views', view), () => this.viewEntry(view, v, view === start)));
     if (this.hasAgent) out.push(this.safe('agent', 'agent', '/surfaces/agent', () => this.agentEntry()));
     const voice = own(surfaces, 'voice');
@@ -967,15 +1291,51 @@ class Explainer {
     return out;
   }
 
+  /** The app's main sections, in order (see "Main navigation" in core.md). */
+  private navigationEntry(sections: unknown[]): Entry {
+    const p = '/surfaces/visual/navigation';
+    const ctx: ExpressionContext = { linked: this.linked };
+    const children = sections.slice(0, 40).map((section, i) => {
+      const sp = `${p}/${i}`;
+      const view = asString(own(section, 'view')) ?? '';
+      const label = own(section, 'label');
+      const when = own(section, 'when');
+      const icon = asString(own(section, 'icon'));
+      // The label comes last, so a label that is itself a condition cannot run into the words after it.
+      return line(cat(
+        'the screen ', nm(view),
+        icon !== undefined ? cat(', with the icon ', lit(icon)) : [],
+        typeof when === 'string' ? cat(', offered only while ', this.expr(when, { condition: true })) : [],
+        ', labelled ', label === undefined ? [nm(view)] : describeValue(label, ctx, `${sp}/label`).text,
+        '.',
+      ), sp, 'section');
+    });
+    const lines: Line[] = [
+      line([t('Its main sections, in this order:')], p, 'sections', children),
+      line([t('Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.')], p, 'note'),
+    ];
+    return { pointer: p, kind: 'navigation', name: 'navigation', title: [t('Main sections')], lines };
+  }
+
   private viewEntry(name: string, view: unknown, isStart: boolean): Entry {
     const p = ptr('surfaces', 'visual', 'views', name);
     const lines: Line[] = [];
-    const ctx: ExpressionContext = { linked: this.linked };
+    const viewState = entriesOf(own(view, 'state'));
+    const ctx: ExpressionContext = { linked: this.linked, viewState: viewState.map(([n]) => n) };
     if (isStart) lines.push(line([t('This is the first screen.')], '/surfaces/visual/start', 'start'));
     const title = own(view, 'title');
     if (title !== undefined) lines.push(line(cat('Its title is ', describeValue(title, ctx, `${p}/title`).text, '.'), `${p}/title`, 'title'));
     const inputs = entriesOf(own(view, 'input'));
     if (inputs.length > 0) lines.push(line([t('It is opened with:')], `${p}/input`, 'input', inputs.map(([f, field]) => this.fieldLine(f, field, ptr('surfaces', 'visual', 'views', name, 'input', f)))));
+    if (viewState.length > 0) {
+      lines.push(line([t('It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:')], `${p}/state`, 'viewState', viewState.map(([f, entry]) => {
+        const sp = ptr('surfaces', 'visual', 'views', name, 'state', f);
+        const initial = own(entry, 'initial');
+        const start = initial === undefined ? [t('it starts empty')] : cat('it starts as ', describeValue(initial, ctx, `${sp}/initial`).text);
+        const description = asString(own(entry, 'description'));
+        return line(cat(nm(f), ': ', typeWords(own(entry, 'type')), ' (', start, ')', description !== undefined ? cat('. Described as: ', author(description, `${sp}/description`)) : [], '.'), sp, 'field');
+      })));
+    }
     const facts = this.views.get(name) ?? newViewFacts();
     const unique = <T,>(xs: T[], key: (x: T) => string): T[] => xs.filter((x, i) => xs.findIndex((y) => key(y) === key(x)) === i);
     const runs = unique(facts.runs, (r) => r.ref);
@@ -994,8 +1354,8 @@ class Explainer {
         return dot > 0 ? cat(nm(c.ref.slice(0, dot)), ' to ', words(c.ref.slice(dot + 1))) : [lit(c.ref)];
       })), '.'), calls[0]!.pointer, 'calls'));
     }
-    const writes = unique([...facts.binds, ...facts.sets].filter((s) => s.path.startsWith('state.')), (s) => s.path.split('.')[1] ?? '');
-    if (writes.length > 0) lines.push(line(cat('It changes these values directly as you use it: ', joinList(writes.map((s) => pathWords(`state.${s.path.split('.')[1] ?? ''}`, ctx))), '.'), writes[0]!.pointer, 'writes'));
+    const writes = unique([...facts.binds, ...facts.sets].filter((s) => targetEntry(s.path) !== undefined), (s) => targetEntry(s.path)!);
+    if (writes.length > 0) lines.push(line(cat('It changes these values directly as you use it: ', joinList(writes.map((s) => pathWords(`state.${targetEntry(s.path)!}`, ctx))), '.'), writes[0]!.pointer, 'writes'));
     for (const pv of facts.partViews) lines.push(line(cat('It shows the screen ', nm(pv.view), ' of the included app ', nm(pv.part), '.'), pv.pointer, 'part'));
     for (const ref of facts.controls) {
       const pricing = own(own(contract(this.linked, ref)?.contract, 'distribution'), 'pricing');
@@ -1022,18 +1382,33 @@ class Explainer {
     if (this.tools.length === 0) lines.push(line([t('Agents can call none of its actions.')], `${p}/tools`, 'tools'));
     else {
       lines.push(line([t('Agents can call these actions as tools:')], `${p}/tools`, 'tools', this.tools.map((name) => {
-        const action = own(own(this.def, 'actions'), name);
+        const found = partExport(this.linked, name, 'actions');
+        const action = found !== undefined ? own(own(found.linked.definition, 'actions'), found.name) : own(own(this.def, 'actions'), name);
         const override = asString(own(describe, name));
-        const parts: Text = cat(nm(name), ' (the tool ', lit(name), ')');
-        const confirm = own(action, 'confirm') === true ? ', which needs a person to confirm each call' : '';
-        return line(cat(parts, confirm, override !== undefined ? cat('. Described for agents as: ', author(override, ptr('surfaces', 'agent', 'tools', 'describe', name))) : [], '.'), ptr('actions', name), 'tool');
+        const label: Text = found !== undefined ? cat(nm(found.name), ' of the included app ', nm(found.part)) : [nm(name)];
+        const parts: Text = cat(label, ' (the tool ', lit(name), ')');
+        const c = own(action, 'confirm');
+        const confirm = c === true || isObject(c) ? ', which needs a person to confirm each call' : '';
+        return line(cat(parts, confirm, override !== undefined ? cat('. Described for agents as: ', author(override, ptr('surfaces', 'agent', 'tools', 'describe', name))) : [], '.'), found !== undefined ? '/surfaces/agent/tools/include' : ptr('actions', name), 'tool');
       })));
     }
-    const sensitive = this.resources.filter((r) => own(own(own(this.def, 'state'), r), 'sensitive') === true);
     if (this.resources.length === 0) lines.push(line([t('Agents can read none of its values.')], `${p}/resources`, 'resources'));
-    else lines.push(line(cat('Agents can read: ', joinList(this.resources.map((r) => cat(nm(r), sensitive.includes(r) ? ' (marked sensitive, listed for agents by name)' : ''))), '.'), `${p}/resources`, 'resources'));
+    else {
+      lines.push(line(cat('Agents can read: ', joinList(this.resources.map((r) => {
+        const found = partExport(this.linked, r, 'state');
+        if (found !== undefined) return cat(nm(found.name), ' of the included app ', nm(found.part), sensitivity(found.linked).sensitive.has(found.name) ? ' (sensitive, listed for agents by name)' : '');
+        return cat(nm(r), this.sens.sensitive.has(r) ? ' (sensitive, listed for agents by name)' : '');
+      })), '.'), `${p}/resources`, 'resources'));
+    }
     const events = agentEvents(this.linked);
-    if (events.length > 0) lines.push(line(cat('Agents can be told when: ', joinList(events.map((e) => (e.startsWith('flow:') ? cat('the ', nm(e.slice(5)), ' process moves') : e.startsWith('action:') ? cat('the action ', nm(e.slice(7)), ' finishes') : [nm(e)]))), '.'), `${p}/events`, 'events'));
+    if (events.length > 0) {
+      lines.push(line(cat('Agents can be told when: ', joinList(events.map((e) => {
+        if (e.startsWith('flow:')) return cat('the ', nm(e.slice(5)), ' process moves');
+        if (e.startsWith('action:')) return cat('the action ', nm(e.slice(7)), ' finishes');
+        const found = partExport(this.linked, e, 'events');
+        return found !== undefined ? cat('the included app ', nm(found.part), ' announces ', nm(found.name)) : [nm(e)];
+      })), '. They learn only the event’s name and time.'), `${p}/events`, 'events'));
+    }
     lines.push(line([t('Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.')], p, 'note'));
     const instructions = asString(own(agent, 'instructions'));
     const description = instructions !== undefined ? { description: [author(instructions, `${p}/instructions`, MAX_LONG_AUTHOR_TEXT)] } : {};
@@ -1044,15 +1419,29 @@ class Explainer {
     const p = '/surfaces/voice';
     const lines: Line[] = [];
     const ctx: ExpressionContext = { linked: this.linked };
-    if (voice['greeting'] !== undefined) lines.push(line(cat('It greets you with ', describeValue(voice['greeting'], ctx, `${p}/greeting`).text, '.'), `${p}/greeting`, 'greeting'));
+    if (voice['greeting'] !== undefined) lines.push(line(cat('When a voice session starts, it says ', describeValue(voice['greeting'], ctx, `${p}/greeting`).text, '.'), `${p}/greeting`, 'greeting'));
     const intents = entriesOf(voice['intents']).map(([name, intent]) => {
       const ip = ptr('surfaces', 'voice', 'intents', name);
-      const examples = strings(own(intent, 'examples')).slice(0, 6).map((e) => [lit(e)]);
+      const all = strings(own(intent, 'examples'));
+      const examples = all.slice(0, 6).map((e) => [lit(e)]);
+      if (all.length > 6) examples.push([t(`${num(all.length - 6)} more`)]);
+      const action = asString(own(intent, 'action'));
       const reply = own(intent, 'reply');
-      const children = reply !== undefined ? [line(cat('It replies with ', describeValue(reply, ctx, `${ip}/reply`).text, '.'), `${ip}/reply`, 'reply')] : [];
-      return line(cat('Saying something like ', joinList(examples, 'or'), ' runs the action ', nm(asString(own(intent, 'action')) ?? ''), '.'), ip, 'intent', children);
+      const actionInput = action !== undefined ? own(own(own(this.def, 'actions'), action), 'input') : undefined;
+      const replyCtx: ExpressionContext = { ...ctx, input: 'action', inputFields: actionInput as never };
+      const children: Line[] = [];
+      if (reply !== undefined) children.push(line(cat(action !== undefined ? 'When the action succeeds, it replies with ' : 'It replies with ', describeValue(reply, replyCtx, `${ip}/reply`).text, '.'), `${ip}/reply`, 'reply'));
+      if (action !== undefined) children.push(line([t('If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.')], ip, 'note'));
+      const does: Text = action !== undefined ? cat(' runs the action ', nm(action)) : [t(' gets a spoken answer and changes nothing')];
+      return line(cat('Saying something like ', joinList(examples, 'or'), does, '.'), ip, 'intent', children);
     });
     if (intents.length > 0) lines.push(line([t('Voice commands:')], `${p}/intents`, 'intents', intents));
+    const announce = entriesOf(voice['announce']).map(([event, words_]) => {
+      const ap = ptr('surfaces', 'voice', 'announce', event);
+      const what = event.startsWith('flow:') ? cat('the ', nm(event.slice(5)), ' process moves') : cat('the app announces ', nm(event));
+      return line(cat('When ', what, ' during a voice session, it says ', describeValue(words_, { ...ctx, event: event.startsWith('flow:') ? 'flow' : 'payload' }, ap).text, '.'), ap, 'announce');
+    });
+    if (announce.length > 0) lines.push(line([t('Spoken announcements:')], `${p}/announce`, 'announce', announce));
     lines.push(line([t('Voice support is experimental in this version of the standard.')], p, 'note'));
     return { pointer: p, kind: 'voice', name: 'voice', title: [t('Voice')], lines };
   }
@@ -1085,7 +1474,11 @@ class Explainer {
     const inputs = own(exports, 'inputs');
     for (const [key, value] of entriesOf(own(part, 'with'))) {
       const target = asString(own(inputs, key));
-      lines.push(line(cat('Its ', target !== undefined && target.startsWith('state.') ? pathWords(target, {}) : [nm(key)], ' always follows ', describeValue(value, { linked: this.linked }, ptr('parts', name, 'with', key)).text, ' from this app.'), ptr('parts', name, 'with', key), 'input'));
+      const entry = targetEntry(target);
+      // A value written here is stored in the part; when the part keeps it in a sensitive entry, or where that cannot be told, it is not shown.
+      const hidden = hasLiteral(value) && (entry === undefined || sensitivity(child).sensitive.has(entry));
+      const shown = hidden ? [t('a value written in the definition')] : describeValue(value, { linked: this.linked }, ptr('parts', name, 'with', key)).text;
+      lines.push(line(cat('Its ', target !== undefined && target.startsWith('state.') ? pathWords(target, {}) : [nm(key)], ' always follows ', shown, ' from this app', hidden ? ' (the value is not shown because the included app may keep it in a sensitive entry).' : '.'), ptr('parts', name, 'with', key), 'input'));
     }
     const partCaps = keysOf(own(child.definition, 'capabilities'));
     const mapping = own(part, 'capabilities');
@@ -1108,13 +1501,11 @@ class Explainer {
   // Network
 
   private networkIntro(): Line[] {
-    const origins = egressOrigins(this.linked);
-    const fromParts = this.partOrigins();
     const out: Line[] = [];
-    if (origins.length === 0 && fromParts.length === 0) {
+    if (reachableOrigins(this.linked).length === 0) {
       out.push(line([t('This app names no web origin it may contact or load content from.')], '/capabilities', 'none'));
     } else {
-      out.push(line([t('The host lets the app contact, or load content such as images from, only these web origins, and only while the app holds the permission named.')], '/capabilities', 'origins'));
+      out.push(line([t('The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there; where it only reads, it can only read, or load content such as images, from there.')], '/capabilities', 'origins'));
     }
     if (keysOf(own(this.def, 'capabilities')).length > 0) {
       out.push(line([t('Outside services are connected by the host, which decides how they reach the network.')], '/capabilities', 'services'));
@@ -1122,57 +1513,39 @@ class Explainer {
     return out;
   }
 
-  private partOrigins(): { path: string[]; origin: EgressOrigin }[] {
-    const out: { path: string[]; origin: EgressOrigin }[] = [];
-    const visit = (current: Linked, path: string[], depth: number): void => {
-      if (depth > 8) return;
-      for (const [partName] of entriesOf(own(current.definition, 'parts'))) {
-        const child = own(current.parts, partName) as Linked | undefined;
-        if (child === undefined) continue;
-        for (const o of egressOrigins(child)) out.push({ path: [...path, partName], origin: o });
-        visit(child, [...path, partName], depth + 1);
-      }
-    };
-    visit(this.linked, [], 0);
-    return out;
-  }
-
-  private originEntry(o: EgressOrigin, path: string[], pointer: string): Entry {
+  private originEntry(o: ReachableOrigin): Entry {
     const lines: Line[] = [];
+    const pointer = o.pointer;
     const title: Text = o.origin !== undefined ? cat('the web origin ', lit(o.origin)) : [t('a web origin set when the app loads')];
     if (o.origin === undefined) {
       const conf = o.configured;
-      lines.push(line(cat('It is set to ', typeof conf === 'string' && conf.startsWith('=') ? phraseExpression(conf.slice(1), { linked: this.linked }) : describeValue(conf, {}, pointer).text, '.'), pointer, 'origin'));
+      if (conf === undefined) lines.push(line([t('The definition leaves it to the host: the app’s owner or the host’s policy supplies it when the service is connected.')], pointer, 'origin'));
+      else lines.push(line(cat('It is set to ', typeof conf === 'string' && conf.startsWith('=') ? phraseExpression(conf.slice(1), { linked: this.linked }) : describeValue(conf, {}, pointer).text, '.'), pointer, 'origin'));
     }
-    if (path.length > 0) lines.push(line(cat('It is used by the included app ', nm(path[path.length - 1]!), '.'), pointer, 'attribution'));
-    lines.push(line(cat('Reached through ', nm(o.capability), ', with the permission ', joinList(o.grants.map((g) => [nm(g)])), '.'), pointer, 'via'));
-    if (path.length === 0) {
+    lines.push(line([t(o.sends ? 'The app can send data to it.' : 'The app can only read, or load content from, it.')], pointer, 'sends'));
+    const service = o.part.length > 0 ? cat(nm(o.capability), ' of the included app ', nm(o.part[o.part.length - 1]!)) : [nm(o.capability)];
+    lines.push(line(cat('Reached through ', service, ', with the ', o.grants.length === 1 ? 'permission ' : 'permissions ', joinList(o.grants.map((g) => cat(nm(g.name.split('.').pop()!), ' (', g.part.length > 0 ? cat('of the included app ', nm(g.part[g.part.length - 1]!), ', ') : [], g.sends ? 'which can send)' : 'which only reads)'))), '.'), pointer, 'via'));
+    if (o.part.length === 0) {
       const remote: Line[] = [];
       for (const [view, facts] of this.views) {
         for (const r of facts.remote) {
           remote.push(line(cat('the screen ', nm(view), ' loads ', describeValue(r.value, { linked: this.linked }, r.pointer).text, ' (for ', controlWords(r.control), ')'), r.pointer, 'egress'));
         }
       }
-      if (remote.length > 0) lines.push(line([t('Content the screens load from the web, which the host allows only from this list of origins:')], pointer, 'remote', remote));
+      if (remote.length > 0 && o.grants.some((g) => g.loads)) lines.push(line([t('Content the screens load from the web, which the host allows only from origins a reading permission covers:')], pointer, 'remote', remote));
     }
     return { pointer, kind: 'origin', name: o.origin ?? o.capability, title, lines };
   }
 
   private networkEntries(): Entry[] {
-    const out: Entry[] = [];
-    for (const o of egressOrigins(this.linked)) out.push(this.safe('origin', o.capability, o.pointer, () => this.originEntry(o, [], o.pointer)));
-    for (const { path, origin } of this.partOrigins()) {
-      const pointer = ptr('parts', path[0]!);
-      out.push(this.safe('origin', origin.capability, pointer, () => this.originEntry(origin, path, pointer)));
-    }
-    return out;
+    return reachableOrigins(this.linked).map((o) => this.safe('origin', o.capability, o.pointer, () => this.originEntry(o)));
   }
 
   // Roles
 
   private rolesIntro(): Line[] {
     if (keysOf(own(this.def, 'roles')).length === 0) return [line([t('It names no roles.')])];
-    return [line([t('The app never says who holds a role: the host decides, from your organization or from the app’s owner. A person who installs the app for their own use holds every role.')])];
+    return [line([t('The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.')])];
   }
 
   private roleEntry(name: string, role: unknown): Entry {
@@ -1185,6 +1558,30 @@ class Explainer {
 function controlWords(ref: string): Text {
   const parts = splitContractRef(ref);
   return parts === undefined ? cat('the control ', lit(ref)) : cat('the ', nm(parts.name), ' control');
+}
+
+/** The adjustments every including definition made to a part's request, merged; undefined when there are none. */
+export function mergedAdjustment(pg: PartGrant): Obj | undefined {
+  let adjust: Obj | undefined;
+  for (const a of pg.adjustments) {
+    if (a.adjustment === false) continue;
+    const next: Obj = { ...(adjust ?? {}), ...a.adjustment };
+    // Each level can only narrow: scopes and operations are intersected, not replaced.
+    for (const key of ['scopes', 'operations']) {
+      if (adjust !== undefined && Array.isArray(adjust[key]) && Array.isArray(a.adjustment[key])) next[key] = strings(adjust[key]).filter((x) => strings(a.adjustment !== false ? a.adjustment[key] : []).includes(x));
+      else if (adjust !== undefined && Array.isArray(adjust[key])) next[key] = adjust[key];
+    }
+    adjust = next;
+  }
+  return adjust;
+}
+
+/** A request's `operations`, as narrowed by an including definition's adjustment; undefined when it covers every operation of its scopes. */
+function narrowedOperations(grant: Obj, adjust: Obj | undefined): string[] | undefined {
+  const own_ = Array.isArray(grant['operations']) ? strings(grant['operations']) : undefined;
+  const narrowed = adjust !== undefined && Array.isArray(adjust['operations']) ? strings(adjust['operations']) : undefined;
+  if (own_ === undefined) return narrowed;
+  return narrowed === undefined ? own_ : own_.filter((o) => narrowed.includes(o));
 }
 
 function traitsOf(linked: Linked, alias: string): string[] {

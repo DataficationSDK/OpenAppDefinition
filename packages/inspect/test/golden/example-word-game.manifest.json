@@ -23,6 +23,7 @@
       "kind": "code",
       "reason": "Runs a small built-in word list to find every word hidden in each round's letters, so the game can check your guesses and show the words you missed. It has no access to anything else.",
       "required": true,
+      "personal": false,
       "code": "findWords",
       "rate": {
         "count": 120,

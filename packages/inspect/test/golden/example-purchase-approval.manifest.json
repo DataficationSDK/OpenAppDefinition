@@ -1290,6 +1290,7 @@
       "kind": "capability",
       "reason": "Find the requester's manager, that manager's manager for escalations, and the members of finance. The app does not search the directory by name.",
       "required": true,
+      "personal": false,
       "capability": "people",
       "contract": "org.openappdefinition.core:directory",
       "scopes": [
@@ -1310,6 +1311,7 @@
       "kind": "capability",
       "reason": "Tell the manager or finance that a request is waiting for them, and tell the requester when it is decided.",
       "required": true,
+      "personal": false,
       "capability": "notify",
       "contract": "org.openappdefinition.core:notify",
       "scopes": [
@@ -1329,12 +1331,13 @@
       "kind": "capability",
       "reason": "Escalate a request that has waited three days for its manager, even when nobody has the app open.",
       "required": true,
+      "personal": false,
       "capability": "scheduler",
       "contract": "org.openappdefinition.core:scheduler",
       "scopes": [
         {
           "name": "scheduler.background",
-          "description": "Run this app's timers and rules while you are not using it.",
+          "description": "Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns.",
           "sensitivity": "medium"
         }
       ]

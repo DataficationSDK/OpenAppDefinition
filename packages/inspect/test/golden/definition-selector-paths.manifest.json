@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.inspections",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Inspections",
+    "description": "Writes through paths that select list elements by a field, and list types with item counts, unique items and a pattern."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}

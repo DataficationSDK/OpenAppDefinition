@@ -10,8 +10,8 @@ import type { FieldMap, Linked, TypeRef } from '@openappdefinition/core';
 import { parse } from '@openappdefinition/expr';
 import { describeExpression, expressionKind } from './expression.ts';
 import type { ExpressionContext } from './expression.ts';
-import { partGrants } from './explain.ts';
-import { agentEvents, agentResources, agentSurface, agentTools } from './surface.ts';
+import { mergedAdjustment, partGrants } from './explain.ts';
+import { agentEvents, agentResources, agentSurface, agentTools, partExport, sensitivity } from './surface.ts';
 import { asString, entriesOf, isObject, own, setOwn, strings } from './util.ts';
 import type { Obj } from './util.ts';
 
@@ -19,7 +19,7 @@ import type { Obj } from './util.ts';
 export const MANIFEST_FORMAT = '0.2';
 
 export interface ManifestTool {
-  /** The action's name, which is the tool's name. */
+  /** The action's name, which is the tool's name; `part.action` for an exported action of a part. */
   name: string;
   /** The `describe` override for agents when present, otherwise the action's description. */
   description: string;
@@ -27,22 +27,26 @@ export interface ManifestTool {
   inputSchema: Record<string, unknown>;
   /** Self-contained JSON Schema of the action's output, when it declares one. */
   outputSchema?: Record<string, unknown>;
-  /** Whether the host must obtain a person's confirmation before running it for an agent. */
+  /** Whether the host must obtain a person's confirmation before running it for an agent (`confirm` is `true` or a message). */
   confirm: boolean;
   /** The action's `allow` guard in words, when it has one. A call that does not meet it is refused. */
   conditions?: string;
 }
 
 export interface ManifestResource {
-  /** The state entry's name. */
+  /** The state entry's name; `part.name` for exported state of a part. */
   name: string;
   description?: string;
   /** Self-contained JSON Schema of the entry's type. */
   schema: Record<string, unknown>;
   kind: 'stored' | 'derived' | 'sourced';
-  /** For a sourced entry, the `alias.operation` it is read from. */
+  /** For a sourced entry, the `alias.operation` it is read from; for a part's entry, prefixed with the part's name and a dot. */
   source?: string;
-  /** Present and true when the entry is marked sensitive and is exposed because `resources.include` lists it. */
+  /**
+   * Present and true when the entry is sensitive (marked so, or derived from
+   * a sensitive value without `sensitive: false`) and is exposed because
+   * `resources.include` names it.
+   */
   sensitive?: true;
 }
 
@@ -52,6 +56,23 @@ export interface ManifestEvent {
   description?: string;
   /** JSON Schema of the payload, when it can be known from the definition. */
   payload?: Record<string, unknown>;
+}
+
+/**
+ * One of the app's main sections (see "Main navigation" in core.md). It
+ * says what a screen offers, never what anyone may do: a section that is
+ * not offered can still be opened, and actions keep their own checks.
+ */
+export interface ManifestSection {
+  /** The view the section opens. */
+  view: string;
+  /** The label: the text as written when it is fixed, otherwise the computed label in words. */
+  label: string;
+  /** Present and true when the label is computed, so `label` describes it rather than quoting it. */
+  labelComputed?: true;
+  icon?: string;
+  /** When the section is offered, in words, if it is not always offered. */
+  offeredWhen?: string;
 }
 
 export interface ManifestScope {
@@ -78,6 +99,15 @@ export interface ManifestRequest {
   duration?: string;
   /** The `where` condition as written. For a part's request narrowed by its parent, both conditions joined with `&&`. */
   where?: string;
+  /** For a capability request: the operations and events it is limited to, as narrowed by a parent, when it names them. */
+  operations?: string[];
+  /**
+   * Whether the request is personal (on a capability with the `personal`
+   * trait), answered by each person for themselves and covering only what is
+   * done on their behalf. Otherwise, as for every code request, it is
+   * answered by the owner for the whole instance.
+   */
+  personal: boolean;
 }
 
 /**
@@ -103,6 +133,8 @@ export interface AgentManifest {
   events: ManifestEvent[];
   /** What the app asks for. These are requests, not issued permissions. */
   requests: ManifestRequest[];
+  /** The visual surface's main sections, in order, when it lists them. */
+  navigation?: ManifestSection[];
   /**
    * The grants the app actually holds. A definition alone cannot know them,
    * so this is `null` until a host fills it in with `withHeldGrants`.
@@ -231,7 +263,7 @@ function scopeList(linked: Linked, capability: string, scopes: string[]): Manife
 /** A grant request as the manifest lists it, with a parent's narrowing applied. */
 export function requestOf(holder: Linked, name: string, grant: Obj, path: string[] | undefined, adjust: Obj | undefined): ManifestRequest {
   const isCode = Object.hasOwn(grant, 'code') && !Object.hasOwn(grant, 'capability');
-  const out: ManifestRequest = { name, kind: isCode ? 'code' : 'capability', reason: asString(grant['reason']) ?? '', required: grant['required'] !== false };
+  const out: ManifestRequest = { name, kind: isCode ? 'code' : 'capability', reason: asString(grant['reason']) ?? '', required: grant['required'] !== false, personal: false };
   if (path !== undefined) out.part = path;
   if (isCode) out.code = asString(grant['code']) ?? '';
   else {
@@ -242,6 +274,11 @@ export function requestOf(holder: Linked, name: string, grant: Obj, path: string
     let scopes = strings(grant['scopes']);
     if (adjust !== undefined && Array.isArray(adjust['scopes'])) scopes = scopes.filter((s) => strings(adjust['scopes']).includes(s));
     out.scopes = scopeList(holder, capability, scopes);
+    const own_ = Array.isArray(grant['operations']) ? strings(grant['operations']) : undefined;
+    const narrowed = adjust !== undefined && Array.isArray(adjust['operations']) ? strings(adjust['operations']) : undefined;
+    const operations = own_ === undefined ? narrowed : narrowed === undefined ? own_ : own_.filter((o) => narrowed.includes(o));
+    if (operations !== undefined) out.operations = operations;
+    out.personal = strings(own(match?.contract.interface, 'traits')).includes('personal');
   }
   const rate = adjust !== undefined && isObject(adjust['rate']) ? adjust['rate'] : grant['rate'];
   if (isObject(rate) && typeof rate['count'] === 'number' && typeof rate['per'] === 'string') out.rate = { count: rate['count'], per: rate['per'] };
@@ -265,29 +302,36 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
   const def = linked.definition as unknown as Obj;
   const describe = own(own(agent, 'tools'), 'describe');
   const tools: ManifestTool[] = agentTools(linked).map((name) => {
-    const action = own(own(def, 'actions'), name) as Obj;
+    // A part's exported action is described in the part's own terms.
+    const found = partExport(linked, name, 'actions');
+    const holder = found?.linked ?? linked;
+    const action = own(own(holder.definition, 'actions'), found?.name ?? name) as Obj;
     const override = asString(own(describe, name));
     const output = own(action, 'output');
     const allow = asString(own(action, 'allow'));
+    const confirm = own(action, 'confirm');
     return {
       name,
       description: override ?? asString(own(action, 'description')) ?? '',
-      inputSchema: fieldMapToJsonSchema(linked, own(action, 'input') as FieldMap | undefined),
-      ...(output !== undefined ? { outputSchema: toJsonSchema(linked, output as TypeRef) } : {}),
-      confirm: own(action, 'confirm') === true,
+      inputSchema: fieldMapToJsonSchema(holder, own(action, 'input') as FieldMap | undefined),
+      ...(output !== undefined ? { outputSchema: toJsonSchema(holder, output as TypeRef) } : {}),
+      confirm: confirm === true || isObject(confirm),
       ...(allow !== undefined && options.conditions !== false
-        ? { conditions: describeExpression(allow, { linked, input: 'action', inputFields: own(action, 'input') as FieldMap | undefined, condition: true }) }
+        ? { conditions: describeExpression(allow, { linked: holder, input: 'action', inputFields: own(action, 'input') as FieldMap | undefined, condition: true }) }
         : {}),
     };
   });
   const resources: ManifestResource[] = agentResources(linked).map((name) => {
-    const entry = own(own(def, 'state'), name) as Obj;
-    const res: ManifestResource = { name, schema: toJsonSchema(linked, own(entry, 'type') as TypeRef), kind: stateKind(entry) };
+    const found = partExport(linked, name, 'state');
+    const holder = found?.linked ?? linked;
+    const entryName = found?.name ?? name;
+    const entry = own(own(holder.definition, 'state'), entryName) as Obj;
+    const res: ManifestResource = { name, schema: toJsonSchema(holder, own(entry, 'type') as TypeRef), kind: stateKind(entry) };
     const description = asString(own(entry, 'description'));
     if (description !== undefined) res.description = description;
     const source = asString(own(own(entry, 'source'), 'call'));
-    if (source !== undefined) res.source = source;
-    if (own(entry, 'sensitive') === true) res.sensitive = true;
+    if (source !== undefined) res.source = found !== undefined ? `${found.part}.${source}` : source;
+    if (sensitivity(holder).sensitive.has(entryName)) res.sensitive = true;
     return { name: res.name, ...(res.description !== undefined ? { description: res.description } : {}), schema: res.schema, kind: res.kind, ...(res.source !== undefined ? { source: res.source } : {}), ...(res.sensitive ? { sensitive: true as const } : {}) };
   });
   const emitted = emittedEvents(linked);
@@ -298,6 +342,9 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
       ev.payload = clone(FLOW_PAYLOAD);
     } else if (name.startsWith('action:')) {
       ev.description = `Raised when the action ${name.slice(7)} completes.`;
+    } else if (partExport(linked, name, 'events') !== undefined) {
+      const found = partExport(linked, name, 'events')!;
+      ev.description = `Raised by the included app ${found.part}.`;
     } else {
       const found = emitted.get(name);
       if (found !== undefined) {
@@ -314,9 +361,7 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
     .map(([name, g]) => requestOf(linked, name, g as Obj, undefined, undefined));
   for (const pg of partGrants(linked)) {
     if (pg.adjustments.some((a) => a.adjustment === false)) continue;
-    let adjust: Obj | undefined;
-    for (const a of pg.adjustments) if (a.adjustment !== false) adjust = { ...(adjust ?? {}), ...a.adjustment };
-    requests.push(requestOf(pg.holder, pg.name, pg.grant, pg.path, adjust));
+    requests.push(requestOf(pg.holder, pg.name, pg.grant, pg.path, mergedAdjustment(pg)));
   }
   const manifest: AgentManifest = {
     oadAgentManifest: MANIFEST_FORMAT,
@@ -329,11 +374,47 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
     requests,
     grants: null,
   };
+  const navigation = navigationOf(linked);
   const instructions = agent === undefined ? undefined : asString(own(agent, 'instructions'));
-  if (instructions !== undefined) {
-    return { oadAgentManifest: manifest.oadAgentManifest, id: manifest.id, version: manifest.version, meta: manifest.meta, instructions, tools, resources, events, requests, grants: null };
-  }
-  return manifest;
+  return {
+    oadAgentManifest: manifest.oadAgentManifest,
+    id: manifest.id,
+    version: manifest.version,
+    meta: manifest.meta,
+    ...(instructions !== undefined ? { instructions } : {}),
+    tools,
+    resources,
+    events,
+    requests,
+    ...(navigation !== undefined ? { navigation } : {}),
+    grants: null,
+  };
+}
+
+const MAX_SECTIONS = 40;
+
+/** The main sections of the visual surface, read defensively, in order. */
+function navigationOf(linked: Linked): ManifestSection[] | undefined {
+  const list = own(own(own(linked.definition, 'surfaces'), 'visual'), 'navigation');
+  if (!Array.isArray(list)) return undefined;
+  return list.slice(0, MAX_SECTIONS).filter(isObject).map((entry) => {
+    const view = asString(entry['view']) ?? '';
+    const label = entry['label'];
+    const out: ManifestSection = { view, label: view };
+    if (typeof label === 'string' && !(label.startsWith('=') && !label.startsWith('=='))) out.label = label.startsWith('==') ? label.slice(1) : label;
+    else if (typeof label === 'string') {
+      out.label = describeExpression(label.slice(1), { linked, condition: false });
+      out.labelComputed = true;
+    } else if (label !== undefined) {
+      out.label = JSON.stringify(label);
+      out.labelComputed = true;
+    }
+    const icon = asString(entry['icon']);
+    if (icon !== undefined) out.icon = icon;
+    const when = asString(entry['when']);
+    if (when !== undefined) out.offeredWhen = describeExpression(when, { linked, condition: true });
+    return out;
+  });
 }
 
 /** A copy of a manifest with the grants a host has issued to the app. */

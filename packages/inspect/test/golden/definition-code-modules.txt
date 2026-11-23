@@ -1,0 +1,144 @@
+App: “Word game”
+================
+
+SUMMARY
+-------
+
+- “Word game” is an app with the id “com.example.word-game”, version “2.1.0”.
+- Its author describes it as: “Inline and external code modules, each gated by a code grant.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers 1 action.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for 2 permissions.
+- None of the permissions it asks for lets it change outside data or send, pay or publish anything.
+- It has no screens, agent tools or voice commands: other apps can only use what it shares with them.
+- It runs 2 code modules of its own, in a sandbox.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Word
+    - Stored. It starts as empty text.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds text.
+
+* Score
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Valid
+    - Stored. It starts as true.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds yes or no.
+
+WHAT IT CAN DO (1)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Play
+    Described as: “Play a word and add its score.”
+    - It needs:
+        - Word: text. Described as: “The word to play”.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Run the code module check dictionary, keeping the result as is word, with:
+            - Word: the word given
+            - If that fails:
+                - Set valid to true
+                - Then it carries on with the next step, with is word set to nothing.
+        - Set valid to is word
+        - If is word is true:
+            - Run the code module score word, keeping the result as points, with:
+                - Word: the word given
+            - Set score to score plus points
+            - Set word to the word given
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR (2)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Scoring
+    Reason given: “Runs a small scoring function for the game.”
+    - It asks to run the code module score word.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Dictionary
+    Reason given: “Checks that played words are real words.”
+    - It asks to run the code module check dictionary.
+    - Limited to at most 600 times an hour.
+    - It asks to keep this permission for at most 30 days.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Optional: the app works without it, and what it covers does not work while it is not given. The host may ask for it later, at the latest when the person’s own work first needs it.
+
+CODE IT RUNS (2)
+----------------
+
+Code runs in a sandbox, only with a permission naming it. By the rules of the standard it cannot reach the network, storage, the clock or randomness, and it cannot use outside services: it only turns its input into its output.
+
+* Score word
+    Described as: “Scores a word by letter rarity and length.”
+    - Written in JavaScript.
+    - Its code is written into the definition (62 characters).
+    - It takes:
+        - Word: text.
+    - It gives back a whole number.
+    - Each run may take at most 50 milliseconds and 16 megabytes.
+    - It runs only with the permission scoring.
+    - It is run by the action play.
+
+* Check dictionary
+    Described as: “Checks a word against a bundled word list.”
+    - Written in JavaScript.
+    - Its code is loaded from “https://example.com/modules/dictionary-1.4.0.js”, pinned to exact content by a digest.
+    - It takes:
+        - Word: text.
+    - It gives back yes or no.
+    - Each run may take at most 100 milliseconds and 32 megabytes (the standard limits).
+    - It runs only with the permission dictionary.
+    - It is run by the action play.
+
+HOW IT CAN BE USED
+------------------
+
+It has no screens, agent tools or voice commands. It is still a complete app that other apps can include.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

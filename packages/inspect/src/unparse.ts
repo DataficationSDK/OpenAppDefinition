@@ -87,6 +87,8 @@ export function unparse(e: Expr, parent = 0): string {
       return `has(${unparse(e.path)})`;
     case 'default':
       return `default(${unparse(e.value)}, ${unparse(e.fallback)})`;
+    case 'let':
+      return `let(${e.name}, ${unparse(e.value)}, ${unparse(e.body)})`;
     case 'unary':
       return wrap(`${e.op}${unparse(e.operand, 7)}`, 7);
     case 'binary': {

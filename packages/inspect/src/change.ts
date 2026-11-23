@@ -7,9 +7,9 @@
  * then the rest. Where it cannot be told whether a change widens or
  * narrows (a rewritten condition, for example), it is treated as widening.
  */
-import { deepEqualJson, operation, parseDuration, parseVersion } from '@openappdefinition/core';
+import { capabilityContract, deepEqualJson, givenByUse, operation, parseDuration, parseVersion } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
-import { explain, partGrants } from './explain.ts';
+import { explain, mergedAdjustment, partGrants } from './explain.ts';
 import { phraseExpression } from './expression.ts';
 import { requestOf } from './manifest.ts';
 import type { ManifestRequest } from './manifest.ts';
@@ -17,8 +17,8 @@ import type { Change, ChangeExplanation, ChangeKind, Entry, Explanation, Line, S
 import { callSites, sourceSites } from './outside.ts';
 import type { CallSite, SensitiveRead } from './outside.ts';
 import { describeHandler, describeSteps, sensitiveEntries } from './steps.ts';
-import { agentEvents, agentResources, agentTools, egressOrigins } from './surface.ts';
-import { MAX_NAME_TEXT, author, cat, count, durationWords, isNameShaped, joinList, line, lit, nm, num, rateWords, t, words } from './text.ts';
+import { agentEvents, agentResources, agentTools, reachableOrigins, sensitivity } from './surface.ts';
+import { MAX_NAME_TEXT, author, cat, count, durationWords, everyWords, isNameShaped, joinList, line, lit, nm, num, rateWords, t, words } from './text.ts';
 import { asString, entriesOf, isObject, keysOf, own, strings } from './util.ts';
 import type { Obj } from './util.ts';
 
@@ -83,21 +83,63 @@ interface Request {
   pointer: string;
   title: Text;
   path: string[];
+  facts: Resolved;
+}
+
+/** What a request amounts to once its contract is resolved: what the approver would be shown. */
+interface Resolved {
+  /** False when the contract did not resolve. */
+  known: boolean;
+  byUse: boolean;
+  /** 0 low, 1 medium, 2 high, 3 not stated. */
+  sensitivity: number;
+  /** Operations covered, after `operations`, with their effects. */
+  operations: Map<string, string>;
+  events: Set<string>;
+  traits: Set<string>;
+  pricing: string | undefined;
+}
+
+const SENSITIVITY = ['low', 'medium', 'high', 'not stated'];
+
+function resolved(holder: Linked, grant: Obj, request: ManifestRequest): Resolved {
+  const out: Resolved = { known: false, byUse: false, sensitivity: 0, operations: new Map(), events: new Set(), traits: new Set(), pricing: undefined };
+  if (request.kind !== 'capability') return out;
+  const match = capabilityContract(holder, request.capability ?? '');
+  if (match === undefined) return out;
+  out.known = true;
+  const scopes = (request.scopes ?? []).map((sc) => sc.name);
+  out.byUse = givenByUse(match.contract, { scopes });
+  for (const sc of request.scopes ?? []) out.sensitivity = Math.max(out.sensitivity, sc.sensitivity === undefined ? 3 : SENSITIVITY.indexOf(sc.sensitivity));
+  const iface = match.contract.interface as unknown as Obj;
+  for (const [name, op] of entriesOf(own(iface, 'operations'))) {
+    if (scopes.includes(asString(own(op, 'scope')) ?? '') && (request.operations === undefined || request.operations.includes(name))) out.operations.set(name, asString(own(op, 'effect')) ?? 'unknown');
+  }
+  for (const [name, ev] of entriesOf(own(iface, 'events'))) {
+    if (scopes.includes(asString(own(ev, 'scope')) ?? '') && (request.operations === undefined || request.operations.includes(name))) out.events.add(name);
+  }
+  for (const trait of strings(own(iface, 'traits'))) out.traits.add(trait);
+  const model = asString(own(own(own(match.contract, 'distribution'), 'pricing'), 'model'));
+  if (model === 'paid' || model === 'metered') out.pricing = model;
+  void grant;
+  return out;
 }
 
 function requests(linked: Linked): Map<string, Request> {
   const out = new Map<string, Request>();
   for (const [name, g] of entriesOf(own(linked.definition, 'grants'))) {
     if (!isObject(g)) continue;
-    out.set(`/${name}`, { key: `/${name}`, request: requestOf(linked, name, g, undefined, undefined), declined: false, pointer: ptr('grants', name), title: [nm(name)], path: [] });
+    const request = requestOf(linked, name, g, undefined, undefined);
+    out.set(`/${name}`, { key: `/${name}`, request, declined: false, pointer: ptr('grants', name), title: [nm(name)], path: [], facts: resolved(linked, g, request) });
   }
   for (const pg of partGrants(linked)) {
-    let adjust: Obj | undefined;
-    for (const a of pg.adjustments) if (a.adjustment !== false) adjust = { ...(adjust ?? {}), ...a.adjustment };
+    const adjust = mergedAdjustment(pg);
     const key = `${pg.path.join('/')}/${pg.name}`;
+    const request = requestOf(pg.holder, pg.name, pg.grant, pg.path, adjust);
     out.set(key, {
       key,
-      request: requestOf(pg.holder, pg.name, pg.grant, pg.path, adjust),
+      request,
+      facts: resolved(pg.holder, pg.grant, request),
       declined: pg.adjustments.some((a) => a.adjustment === false),
       pointer: pg.pointer,
       title: cat(nm(pg.name), ' (for the included app ', nm(pg.path[pg.path.length - 1]!), ')'),
@@ -119,18 +161,26 @@ class ChangeWriter {
   private readonly b: Obj;
   private readonly a: Obj;
   private readonly withheld: Set<string>;
+  private readonly sensitiveBefore: ReadonlySet<string>;
+  private readonly sensitiveAfter: ReadonlySet<string>;
   private readonly beforeEntries: Map<string, Entry>;
   private readonly afterEntries: Map<string, Entry>;
   private readonly out: (Change & { order: number })[] = [];
   private order = 0;
 
-  constructor(before: Linked, after: Linked) {
+  /** How many parts deep this comparison is: an included app is compared as its own definition, without its permissions and outside effects, which the including app's comparison covers. */
+  private readonly depth: number;
+
+  constructor(before: Linked, after: Linked, depth = 0) {
+    this.depth = depth;
     this.before = before;
     this.after = after;
     this.b = (isObject(before.definition) ? before.definition : {}) as unknown as Obj;
     this.a = (isObject(after.definition) ? after.definition : {}) as unknown as Obj;
     // A value sensitive in either version is withheld from both, so a summary never shows it on the side where it was not marked.
     this.withheld = new Set([...sensitiveEntries(before), ...sensitiveEntries(after)]);
+    this.sensitiveBefore = sensitivity(before).sensitive;
+    this.sensitiveAfter = sensitivity(after).sensitive;
     this.beforeEntries = entryIndex(explain(before, { withhold: this.withheld }));
     this.afterEntries = entryIndex(explain(after, { withhold: this.withheld }));
   }
@@ -155,10 +205,11 @@ class ChangeWriter {
     return typeof source === 'string' ? phraseExpression(source, { condition: true, ...ctx }) : [t('nothing')];
   }
 
-  run(): ChangeExplanation {
-    this.grants();
+  /** Every change, unsorted. */
+  collect(): (Change & { order: number })[] {
+    if (this.depth === 0) this.grants();
     this.capabilities();
-    this.egress();
+    if (this.depth === 0) this.egress();
     this.code();
     this.agent();
     this.actions();
@@ -172,7 +223,12 @@ class ChangeWriter {
     this.uses();
     this.meta();
     this.extensions();
-    this.outside(this.before, this.after, [], undefined, 0);
+    if (this.depth === 0) this.outside(this.before, this.after, [], undefined, 0);
+    return this.out;
+  }
+
+  run(): ChangeExplanation {
+    this.collect();
     // First: widening permission changes, then outside effects, then other permission changes, then everything else.
     const group = (c: Change): number => (c.permission && c.widens ? 0 : c.outside ? 1 : c.permission ? 2 : 3);
     const sorted = [...this.out].sort((x, y) => group(x) - group(y) || x.rank - y.rank || x.order - y.order);
@@ -295,6 +351,78 @@ class ChangeWriter {
       changed = true;
       details.push(line(cat('It no longer covers ', lit(s), '.'), `${a.pointer}/scopes`, 'scope'));
     }
+    const opWords = (ops: string[]): Text => joinList(ops.map((o) => [t(isNameShaped(o) ? words(o) : o)]));
+    if (br.operations !== undefined && ar.operations === undefined) {
+      widens = true;
+      changed = true;
+      details.push(line(cat('It is no longer limited to ', opWords(br.operations), ': it now covers every operation and event of its scopes.'), a.pointer, 'operations'));
+    } else if (br.operations === undefined && ar.operations !== undefined) {
+      changed = true;
+      details.push(line(cat('It is now limited to ', opWords(ar.operations), '.'), `${a.pointer}/operations`, 'operations'));
+    } else if (br.operations !== undefined && ar.operations !== undefined) {
+      const more = ar.operations.filter((o) => !br.operations!.includes(o));
+      const fewer = br.operations.filter((o) => !ar.operations!.includes(o));
+      if (more.length > 0) {
+        widens = true;
+        changed = true;
+        details.push(line(cat('It now also covers ', opWords(more), '.'), `${a.pointer}/operations`, 'operations'));
+      }
+      if (fewer.length > 0) {
+        changed = true;
+        details.push(line(cat('It no longer covers ', opWords(fewer), '.'), `${a.pointer}/operations`, 'operations'));
+      }
+    }
+    if (br.personal !== ar.personal) {
+      changed = true;
+      details.push(line([t(ar.personal ? 'It is now answered by each person for themselves.' : 'It is now answered by the app’s owner for everyone who uses this copy of the app.')], a.pointer, 'answeredBy'));
+    }
+    // What the contract makes of the request: the same words can come to mean more when the catalog changes.
+    const bf = b.facts;
+    const af = a.facts;
+    if (bf.known && af.known) {
+      if (!bf.byUse && af.byUse) {
+        widens = true;
+        changed = true;
+        details.push(line([t('Nobody is asked for this any more: its contract now says its scopes are given by use, so the person’s own act each time is taken as the answer.')], a.pointer, 'answeredBy'));
+      } else if (bf.byUse && !af.byUse) {
+        changed = true;
+        details.push(line([t('It is now asked: its contract no longer says its scopes are given by use.')], a.pointer, 'answeredBy'));
+      }
+      if (af.sensitivity > bf.sensitivity) {
+        widens = true;
+        changed = true;
+        details.push(line([t(`What it covers is now rated ${SENSITIVITY[af.sensitivity]} sensitivity, where it was ${SENSITIVITY[bf.sensitivity]}.`)], `${a.pointer}/scopes`, 'scope'));
+      }
+      for (const [op, effect] of af.operations) {
+        const was = bf.operations.get(op);
+        if (was === effect) continue;
+        widens = true;
+        changed = true;
+        const what = effect === 'read' ? 'which only reads' : effect === 'write' ? 'which changes data the service holds' : effect === 'external' ? 'which acts outside the app' : 'whose effect its contract does not state';
+        details.push(line(cat(was === undefined ? 'It now also covers the operation ' : 'It now covers the operation ', [t(isNameShaped(op) ? words(op) : op)], `, ${what}.`), `${a.pointer}/scopes`, 'covers'));
+      }
+      for (const ev of af.events) {
+        if (bf.events.has(ev)) continue;
+        widens = true;
+        changed = true;
+        details.push(line(cat('It now also lets the app be told about the event ', [t(isNameShaped(ev) ? words(ev) : ev)], '.'), `${a.pointer}/scopes`, 'covers'));
+      }
+      for (const trait of af.traits) {
+        if (bf.traits.has(trait)) continue;
+        widens = trait !== 'personal' ? true : widens;
+        changed = true;
+        details.push(line([t(`Its service now has the ${trait} trait${trait === 'background' ? ', so holding it lets the app run while nobody has it open' : trait === 'egress' ? ', so holding it can let the app load content from the web' : ''}.`)], a.pointer, 'trait'));
+      }
+      if (af.pricing !== undefined && bf.pricing === undefined) {
+        widens = true;
+        changed = true;
+        details.push(line([t(`Its service is now marked ${af.pricing}: using it may cost money.`)], a.pointer, 'cost'));
+      }
+    } else if (bf.known !== af.known) {
+      changed = true;
+      if (!af.known) widens = true;
+      details.push(line([t(af.known ? 'Its contract can now be found.' : 'Its contract can no longer be found, so what it covers cannot be examined.')], a.pointer, 'contract'));
+    }
     if (br.where !== ar.where) {
       changed = true;
       const ctx = { linked: this.after, input: 'grant' as const };
@@ -327,6 +455,8 @@ class ChangeWriter {
     }
     if (br.required !== ar.required) {
       changed = true;
+      // A required request must be answered before the app opens, so turning one required asks more of the person.
+      if (ar.required) widens = true;
       details.push(line([t(ar.required ? 'It is now required: if it is declined, the app does not load.' : 'It is now optional: the app loads even if it is declined.')], `${a.pointer}/required`, 'required'));
     }
     if (br.reason !== ar.reason) {
@@ -366,34 +496,35 @@ class ChangeWriter {
     }
   }
 
-  private origins(linked: Linked): Map<string, string> {
-    const out = new Map<string, string>();
-    const visit = (l: Linked, prefix: string, depth: number): void => {
-      if (depth > 8) return;
-      for (const o of egressOrigins(l)) {
-        const key = o.origin ?? `${prefix}${o.capability}: ${JSON.stringify(o.configured ?? null)}`;
-        if (!out.has(key)) out.set(key, prefix === '' ? o.pointer : ptr('parts', prefix.split('/')[0]!));
-      }
-      for (const [name] of entriesOf(own(l.definition, 'parts'))) {
-        const child = own(l.parts, name) as Linked | undefined;
-        if (child !== undefined) visit(child, `${prefix}${name}/`, depth + 1);
-      }
-    };
-    visit(linked, '', 0);
+  /** Every origin the app can reach, keyed by origin (or by where it is configured), with whether it can send there. */
+  private origins(linked: Linked): Map<string, { pointer: string; sends: boolean }> {
+    const out = new Map<string, { pointer: string; sends: boolean }>();
+    for (const o of reachableOrigins(linked)) {
+      const key = o.origin ?? `${o.part.join('/')}/${o.capability}: ${JSON.stringify(o.configured ?? null)}`;
+      const found = out.get(key);
+      if (found !== undefined) found.sends = found.sends || o.sends;
+      else out.set(key, { pointer: o.pointer, sends: o.sends });
+    }
     return out;
   }
 
   private egress(): void {
     const b = this.origins(this.before);
     const a = this.origins(this.after);
-    for (const [origin, pointer] of a) {
-      if (b.has(origin)) continue;
-      const text = /^https?:\/\//.test(origin) ? cat('It may now contact a new web origin: ', lit(origin), '.') : [t('It may now contact a web origin that is set when the app loads.')];
-      this.add('added', 'network', pointer, RANK.egress, text, [], true, true);
+    const name = (origin: string): Text => (/^https?:\/\//.test(origin) ? [lit(origin)] : [t('a web origin that is set when the app loads')]);
+    for (const [origin, { pointer, sends }] of a) {
+      const old = b.get(origin);
+      if (old === undefined) {
+        this.add('added', 'network', pointer, RANK.egress, cat(sends ? 'It can now send data to a new web origin: ' : 'It can now read or load content from a new web origin: ', name(origin), '.'), [], true, true);
+      } else if (sends && !old.sends) {
+        this.add('changed', 'network', pointer, RANK.egress, cat('It can now send data to ', name(origin), ', where before it could only read from it.'), [], true, true);
+      } else if (!sends && old.sends) {
+        this.add('changed', 'network', pointer, RANK.egress, cat('It can now only read from ', name(origin), ', where before it could send data there.'), [], true, false);
+      }
     }
-    for (const [origin, pointer] of b) {
+    for (const [origin, { pointer }] of b) {
       if (a.has(origin)) continue;
-      this.add('removed', 'network', pointer, RANK.egress, /^https?:\/\//.test(origin) ? cat('It no longer contacts the web origin ', lit(origin), '.') : [t('It no longer contacts a web origin set when the app loads.')], [], true, false);
+      this.add('removed', 'network', pointer, RANK.egress, cat('It no longer reaches ', name(origin), '.'), [], true, false);
     }
   }
 
@@ -429,17 +560,17 @@ class ChangeWriter {
       if (bt.includes(name)) continue;
       const action = own(own(this.a, 'actions'), name);
       const details: Line[] = [];
-      if (own(action, 'confirm') !== true) details.push(line([t('It does not ask a person to confirm.')], ptr('actions', name), 'confirm'));
+      if (!confirms(own(action, 'confirm'))) details.push(line([t('It does not ask a person to confirm.')], ptr('actions', name), 'confirm'));
       details.push(...(this.afterEntries.get(`action:${ptr('actions', name)}`)?.lines.filter((l) => l.topic === 'guard') ?? []));
-      this.add('added', 'surfaces', ptr('actions', name), RANK.tool, cat('Agents can now call the action ', nm(name), '.'), details, true, true);
+      this.add('added', 'surfaces', name.includes('.') ? '/surfaces/agent/tools' : ptr('actions', name), RANK.tool, cat('Agents can now call the action ', nm(name), '.'), details, true, true);
     }
     for (const name of bt) if (!at.includes(name)) this.add('removed', 'surfaces', '/surfaces/agent', RANK.tool, cat('Agents can no longer call the action ', nm(name), '.'), [], true, false);
     const br = agentResources(this.before);
     const ar = agentResources(this.after);
     for (const name of ar) {
       if (br.includes(name)) continue;
-      const sensitive = own(own(own(this.a, 'state'), name), 'sensitive') === true;
-      this.add('added', 'surfaces', ptr('state', name), RANK.exposure, cat('Agents can now read ', nm(name), sensitive ? ', which is marked sensitive.' : '.'), [], true, true);
+      const sensitive = this.sensitiveAfter.has(name);
+      this.add('added', 'surfaces', name.includes('.') ? '/surfaces/agent/resources' : ptr('state', name), RANK.exposure, cat('Agents can now read ', nm(name), sensitive ? ', which is sensitive.' : '.'), [], true, true);
     }
     for (const name of br) if (!ar.includes(name)) this.add('removed', 'surfaces', '/surfaces/agent', RANK.exposure, cat('Agents can no longer read ', nm(name), '.'), [], true, false);
     const be = agentEvents(this.before);
@@ -478,18 +609,21 @@ class ChangeWriter {
       const remaining = [...(b.get(owner) ?? [])];
       const unmatched: CallSite[] = [];
       for (const a of sites) {
-        const i = remaining.findIndex((x) => x.ref === a.ref && same(x.with, a.with));
+        const i = remaining.findIndex((x) => x.ref === a.ref && same(x.with, a.with) && same(x.step['once'], a.step['once']));
         if (i >= 0) remaining.splice(i, 1);
         else unmatched.push(a);
       }
       for (const u of unmatched) {
-        let i = remaining.findIndex((x) => x.ref === u.ref);
+        let i = remaining.findIndex((x) => x.ref === u.ref && same(x.with, u.with));
+        if (i < 0) i = remaining.findIndex((x) => x.ref === u.ref);
         if (i < 0 && remaining.length > 0) i = 0;
         const prev = i >= 0 ? remaining.splice(i, 1)[0] : undefined;
         const { call, effect } = effectWords(after, u.ref);
         let text: Text;
         if (prev === undefined) text = cat(prefix, u.label, ' now calls ', call, effect, '.');
         else if (prev.ref !== u.ref) text = cat(prefix, u.label, ' now calls ', call, ' instead of ', effectWords(before, prev.ref).call, effect, '.');
+        else if (same(prev.with, u.with) && u.step['once'] === undefined) text = cat(prefix, u.label, ' calls ', call, effect, ' without its key for taking effect only once, so a retry can repeat the effect.');
+        else if (same(prev.with, u.with)) text = cat(prefix, u.label, ' calls ', call, effect, prev.step['once'] === undefined ? ' with a new key for taking effect only once.' : ' with a different key for taking effect only once.');
         else text = cat(prefix, u.label, ' now calls ', call, ' with different inputs', effect, '.');
         text = cat(text, sensitiveWords(u.sensitive));
         const details = [this.callDetails(after, u, 'Now:')];
@@ -504,14 +638,29 @@ class ChangeWriter {
       const { call, effect } = effectWords(after, ref);
       const self = own(own(own(after.definition, 'state'), s.entry), 'sensitive') === true ? [t(' The value it fetches is marked sensitive.')] : [];
       let text: Text;
-      if (prev === undefined) text = cat(prefix, 'the value ', nm(s.entry), ' is now fetched by asking ', call, effect, '.');
+      if (prev === undefined) {
+        text = cat(prefix, 'the value ', nm(s.entry), ' is now fetched by asking ', call, effect, '.');
+        const every = asString(own(s.source['refresh'], 'every'));
+        if (every !== undefined) this.add('added', 'state', pointer ?? `${s.pointer}/refresh/every`, RANK.outside, cat(prefix, 'the value ', nm(s.entry), ` is fetched again on its own ${everyWords(every) ?? 'at a set interval'}.`), [], true, true);
+      }
       else {
         const reasons: Text[] = [];
         if (!same(prev.source['call'], s.source['call'])) reasons.push([t('a different operation')]);
         if (!same(prev.source['with'], s.source['with'])) reasons.push([t('different inputs')]);
         if (!same(prev.source['refresh'], s.source['refresh'])) reasons.push([t('at different times')]);
+        if (!same(prev.source['when'], s.source['when'])) reasons.push([t(s.source['when'] === undefined ? 'no longer only while a condition holds' : 'under a different condition')]);
+        if (!same(prev.source['pages'], s.source['pages'])) reasons.push([t(`up to ${num(pagesOf(s.source))} ${pagesOf(s.source) === 1 ? 'page' : 'pages'} instead of ${num(pagesOf(prev.source))}`)]);
         if (reasons.length === 0) continue;
         text = cat(prefix, 'the value ', nm(s.entry), ' is now fetched differently (', joinList(reasons), '): it asks ', call, effect, '.');
+        const be = asString(own(prev.source['refresh'], 'every'));
+        const ae = asString(own(s.source['refresh'], 'every'));
+        if (ae !== undefined && (be === undefined || (seconds(ae) ?? 0) < (seconds(be) ?? 0))) {
+          this.add('changed', 'state', pointer ?? `${s.pointer}/refresh/every`, RANK.outside, cat(prefix, 'the value ', nm(s.entry), ` is now fetched again on its own ${everyWords(ae) ?? 'at a set interval'}`, be === undefined ? '.' : `, more often than ${everyWords(be) ?? 'before'}.`), [], true, true);
+        }
+        // Reading more pages reads more of the service's data each time; reading without a condition reads it more often.
+        if (pagesOf(s.source) > pagesOf(prev.source) || (prev.source['when'] !== undefined && s.source['when'] === undefined)) {
+          this.add('changed', 'state', pointer ?? `${s.pointer}/${pagesOf(s.source) > pagesOf(prev.source) ? 'pages' : 'when'}`, RANK.outside, cat(prefix, 'the value ', nm(s.entry), pagesOf(s.source) > pagesOf(prev.source) ? ` now reads up to ${num(pagesOf(s.source))} pages of results each time, more than the ${num(pagesOf(prev.source))} it read before.` : ' is now fetched whatever the condition it used to wait for.'), [], true, true);
+        }
       }
       text = cat(text, sensitiveWords(s.sensitive), self);
       const keep = (l: Line): boolean => l.topic === 'kind' || l.topic === 'refresh';
@@ -543,11 +692,12 @@ class ChangeWriter {
         continue;
       }
       const inputs = own(action, 'input') as never;
-      if (own(old, 'confirm') === true && own(action, 'confirm') !== true) {
+      if (confirms(own(old, 'confirm')) && !confirms(own(action, 'confirm'))) {
         this.add('changed', 'actions', p, RANK.confirm, cat('The action ', nm(name), ' no longer asks a person to confirm before it runs.'), [], true, true);
-      } else if (own(old, 'confirm') !== true && own(action, 'confirm') === true) {
+      } else if (!confirms(own(old, 'confirm')) && confirms(own(action, 'confirm'))) {
         this.add('changed', 'actions', `${p}/confirm`, RANK.confirm, cat('The action ', nm(name), ' now asks a person to confirm before it runs.'), [], true, false);
       }
+      this.requirements(name, old, action);
       if (own(old, 'internal') === true && own(action, 'internal') !== true) {
         this.add('changed', 'actions', p, RANK.guard, cat('The action ', nm(name), ' was only for the app’s own steps; people and agents can now start it.'), [], true, true);
       } else if (own(old, 'internal') !== true && own(action, 'internal') === true) {
@@ -570,10 +720,44 @@ class ChangeWriter {
       for (const f of keysOf(bin)) if (own(ain, f) === undefined) aspects.push(line(cat('It no longer takes the input ', nm(f), '.'), `${p}/input`, 'input'));
       for (const f of keysOf(ain)) if (own(bin, f) !== undefined && !same(own(bin, f), own(ain, f))) aspects.push(line(cat('The input ', nm(f), ' changed.'), ptr('actions', name, 'input', f), 'input'));
       if (!same(own(old, 'output'), own(action, 'output'))) aspects.push(line([t('What it gives back changed.')], `${p}/output`, 'output'));
+      if (confirms(own(old, 'confirm')) && confirms(own(action, 'confirm')) && !same(own(old, 'confirm'), own(action, 'confirm'))) {
+        aspects.push(...this.entryLines('after', 'action', p).filter((l) => l.topic === 'confirm').map((l) => line(cat('The confirmation changed. ', l.text), l.pointer, 'confirm')));
+      }
       if (!same(own(old, 'steps'), own(action, 'steps'))) aspects.push(...this.stepsChange(own(old, 'steps'), own(action, 'steps'), `${p}/steps`, { input: 'action', inputFields: own(old, 'input') as never }, { input: 'action', inputFields: inputs }));
       if (aspects.length > 0) this.add('changed', 'actions', p, RANK.action, cat('The action ', nm(name), ' changed.'), aspects);
     }
     for (const [name] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'actions', ptr('actions', name), RANK.action, cat('The action ', nm(name), ' was removed.'));
+  }
+
+  /**
+   * The `require` entries of an action. A condition that is no longer
+   * required, or that changed, loosens what the action checks; a new one
+   * tightens it. A changed message alone is not a change of permission.
+   */
+  private requirements(name: string, old: unknown, action: unknown): void {
+    const p = ptr('actions', name);
+    const before = asArray(own(old, 'require'));
+    const after = asArray(own(action, 'require'));
+    const thatOf = (r: unknown): string => (typeof own(r, 'that') === 'string' ? (own(r, 'that') as string) : JSON.stringify(own(r, 'that') ?? null));
+    const bThat = before.map(thatOf);
+    const aThat = after.map(thatOf);
+    const bctx = { linked: this.before, input: 'action' as const, inputFields: own(old, 'input') as never };
+    const actx = { linked: this.after, input: 'action' as const, inputFields: own(action, 'input') as never };
+    const removed = before.filter((_, i) => !aThat.includes(bThat[i]!));
+    const added = after.map((r, i) => ({ r, i })).filter(({ i }) => !bThat.includes(aThat[i]!));
+    if (removed.length > 0) {
+      this.add('changed', 'actions', p, RANK.guard, cat('The action ', nm(name), removed.length === 1 ? ' no longer requires something it used to check before it runs.' : ` no longer requires ${num(removed.length)} things it used to check before it runs.`),
+        removed.map((r) => line(cat('It used to require that ', this.expr(own(r, 'that'), bctx), '.'), undefined, 'before')), true, true);
+    }
+    if (added.length > 0) {
+      this.add('changed', 'actions', `${p}/require`, RANK.guard, cat('The action ', nm(name), added.length === 1 ? ' now requires something more before it runs.' : ` now requires ${num(added.length)} more things before it runs.`),
+        added.map(({ r, i }) => line(cat('It requires that ', this.expr(own(r, 'that'), actx), '.'), ptr('actions', name, 'require', i), 'after')), true, false);
+    }
+    const reordered = removed.length === 0 && added.length === 0 && !same(bThat, aThat);
+    const messages = after.some((r, i) => { const j = bThat.indexOf(aThat[i]!); return j >= 0 && !same(own(before[j], 'message'), own(r, 'message')); });
+    if (reordered || messages) {
+      this.add('changed', 'actions', `${p}/require`, RANK.action, cat('What the action ', nm(name), ' says when it refuses changed.'), this.entryLines('after', 'action', p).filter((l) => l.topic === 'require'));
+    }
   }
 
   /** Before and after of a step list, and any outside services it now calls. */
@@ -611,9 +795,19 @@ class ChangeWriter {
     for (const [name, rule] of entriesOf(a)) {
       const p = ptr('rules', name);
       const old = own(b, name);
+      const every = repeating(rule);
       if (old === undefined) {
-        this.add('added', 'rules', p, RANK.rule, cat('A new rule acts on its own: ', nm(name), '.'), this.entryLines('after', 'rule', p));
+        if (every !== undefined) this.add('added', 'rules', p, RANK.guard, cat('A new rule repeats on its own: ', nm(name), `, ${everyWords(every) ?? 'at a set interval'}.`), this.entryLines('after', 'rule', p), true, true);
+        else this.add('added', 'rules', p, RANK.rule, cat('A new rule acts on its own: ', nm(name), '.'), this.entryLines('after', 'rule', p));
         continue;
+      }
+      const was = repeating(old);
+      if (every !== undefined && (was === undefined || (seconds(every) ?? 0) < (seconds(was) ?? 0))) {
+        this.add('changed', 'rules', `${p}/when`, RANK.guard, cat('The rule ', nm(name), ` now repeats on its own ${everyWords(every) ?? 'at a set interval'}`, was === undefined ? '.' : `, more often than ${everyWords(was) ?? 'before'}.`), [], true, true);
+      }
+      const fg = (r: unknown): boolean => own(own(r, 'when'), 'foreground') === true;
+      if (every !== undefined && was !== undefined && fg(old) && !fg(rule)) {
+        this.add('changed', 'rules', `${p}/when`, RANK.guard, cat('The rule ', nm(name), ' no longer says it runs only while someone has the app open, so it can run unattended where the app may run in the background.'), [], true, true);
       }
       if (!same(old, rule)) {
         const details: Line[] = [];
@@ -624,6 +818,15 @@ class ChangeWriter {
       }
     }
     for (const [name] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'rules', ptr('rules', name), RANK.rule, cat('The rule ', nm(name), ' was removed.'));
+  }
+
+  private transitionDetails(tr: unknown, pointer: string): Line[] {
+    const out: Line[] = [];
+    const cond = own(tr, 'if');
+    const allow = own(tr, 'allow');
+    if (typeof cond === 'string') out.push(line(cat('It is taken only if ', this.expr(cond, { linked: this.after, event: 'payload' }), '.'), `${pointer}/if`, 'condition'));
+    out.push(typeof allow === 'string' ? line(cat('It is allowed only when ', this.expr(allow, { linked: this.after, event: 'payload' }), '.'), `${pointer}/allow`, 'guard') : line([t('There is no check on who may make it.')], pointer, 'guard'));
+    return out;
   }
 
   private flows(): void {
@@ -637,29 +840,41 @@ class ChangeWriter {
         continue;
       }
       if (same(old, flow)) continue;
-      // Guards on moves.
+      const process = cat('the ', nm(name), ' process');
+      const bInitial = asString(own(old, 'initial'));
+      const aInitial = asString(own(flow, 'initial'));
+      if (bInitial !== aInitial) {
+        // Starting further along skips the checks of every move in between.
+        this.add('changed', 'flows', `${p}/initial`, RANK.guard, cat('New entries of ', process, ' now start at the stage ', nm(aInitial ?? ''), ' instead of ', nm(bInitial ?? ''), ', without passing the moves and checks in between.'), [], true, true);
+      }
+      const oldStates = own(old, 'states');
       for (const [stage, st] of entriesOf(own(flow, 'states'))) {
+        const ost = own(oldStates, stage);
+        const isNew = ost === undefined;
         for (const [event, trs] of entriesOf(own(st, 'on'))) {
           const list = Array.isArray(trs) ? trs : [trs];
-          const oldTrs = own(own(own(own(old, 'states'), stage), 'on'), event);
+          const oldTrs = own(own(ost, 'on'), event);
           const oldList = Array.isArray(oldTrs) ? oldTrs : oldTrs === undefined ? [] : [oldTrs];
           list.forEach((tr, i) => {
-            const prev = oldList[i];
-            if (prev === undefined) return;
             const tp = Array.isArray(trs) ? ptr('flows', name, 'states', stage, 'on', event, i) : ptr('flows', name, 'states', stage, 'on', event);
-            const ba = own(prev, 'allow');
-            const aa = own(tr, 'allow');
-            if (ba === aa) return;
-            const where = cat('the move on ', nm(event), ' from ', nm(stage), ' in the ', nm(name), ' process');
-            const ctx = { linked: this.after, event: 'payload' as const };
-            if (aa === undefined) this.add('changed', 'flows', tp, RANK.guard, cat('The check on ', where, ' was removed.'), [line(cat('It used to be allowed only when ', this.expr(ba, { linked: this.before, event: 'payload' }), '.'), undefined, 'before')], true, true);
-            else if (ba === undefined) this.add('changed', 'flows', `${tp}/allow`, RANK.guard, cat(where, ' now has a check: only when ', this.expr(aa, ctx), '.'), [], true, false);
-            else this.add('changed', 'flows', `${tp}/allow`, RANK.guard, cat('The check on ', where, ' changed.'), [this.beforeAfter('Who may make it', cat('only when ', this.expr(ba, { linked: this.before, event: 'payload' })), cat('only when ', this.expr(aa, ctx)), `${tp}/allow`)], true, true);
+            this.compareMove(name, stage, event, oldList[i], tr, tp, isNew);
           });
+          for (let i = list.length; i < oldList.length; i++) {
+            this.add('removed', 'flows', ptr('flows', name, 'states', stage, 'on'), RANK.guard, cat('A move on ', nm(event), ' from ', nm(stage), ' in ', process, ' was removed.'), [], true, false);
+          }
         }
+        for (const [event] of entriesOf(own(ost, 'on'))) {
+          if (own(own(st, 'on'), event) !== undefined) continue;
+          this.add('removed', 'flows', ptr('flows', name, 'states', stage, 'on'), RANK.guard, cat('The moves on ', nm(event), ' from ', nm(stage), ' in ', process, ' were removed.'), [], true, false);
+        }
+        this.compareTimers(name, stage, own(ost, 'after'), own(st, 'after'));
+      }
+      for (const [stage, ost] of entriesOf(oldStates)) {
+        if (own(own(flow, 'states'), stage) !== undefined) continue;
+        if (keysOf(own(ost, 'on')).length > 0 || keysOf(own(ost, 'after')).length > 0) this.add('removed', 'flows', `${p}/states`, RANK.guard, cat('The stage ', nm(stage), ' of ', process, ' was removed, with its moves.'), [], true, false);
       }
       const details: Line[] = [];
-      const bs = keysOf(own(old, 'states'));
+      const bs = keysOf(oldStates);
       const as = keysOf(own(flow, 'states'));
       for (const s of as) if (!bs.includes(s)) details.push(line(cat('A new stage: ', nm(s), '.'), ptr('flows', name, 'states', s), 'stage'));
       for (const s of bs) if (!as.includes(s)) details.push(line(cat('The stage ', nm(s), ' was removed.'), `${p}/states`, 'stage'));
@@ -667,6 +882,70 @@ class ChangeWriter {
       this.add('changed', 'flows', p, RANK.flow, cat('The ', nm(name), ' process changed.'), details);
     }
     for (const [name] of entriesOf(b)) if (own(a, name) === undefined) this.add('removed', 'flows', ptr('flows', name), RANK.flow, cat('The ', nm(name), ' process was removed.'));
+  }
+
+  /** One move a flow event causes, compared with the move at the same place before. */
+  private compareMove(flow: string, stage: string, event: string, prev: unknown, tr: unknown, tp: string, newStage: boolean): void {
+    const move = cat('move on ', nm(event), ' from ', nm(stage), ' in the ', nm(flow), ' process');
+    if (prev === undefined) {
+      const text = newStage
+        ? cat('There is a new move on ', nm(event), ' from the new stage ', nm(stage), ' in the ', nm(flow), ' process, to ', nm(asString(own(tr, 'to')) ?? ''), '.')
+        : cat('There is a new ', move, ', to ', nm(asString(own(tr, 'to')) ?? ''), '.');
+      this.add('added', 'flows', tp, RANK.guard, text, this.transitionDetails(tr, tp), true, true);
+      return;
+    }
+    const bto = own(prev, 'to');
+    const ato = own(tr, 'to');
+    const bif = own(prev, 'if');
+    const aif = own(tr, 'if');
+    if (bto !== ato || bif !== aif) {
+      // Which move is taken decides which checks and stages a request passes through.
+      const parts: Line[] = [];
+      if (bto !== ato) parts.push(this.beforeAfter('Where it leads', [nm(asString(bto) ?? '')], [nm(asString(ato) ?? '')], `${tp}/to`));
+      if (bif !== aif) parts.push(this.beforeAfter('When it is taken', bif === undefined ? [t('always')] : cat('only if ', this.expr(bif, { linked: this.before, event: 'payload' })), aif === undefined ? [t('always')] : cat('only if ', this.expr(aif, { linked: this.after, event: 'payload' })), `${tp}/if`));
+      this.add('changed', 'flows', tp, RANK.guard, cat('Which way the ', move, ' goes changed.'), parts, true, true);
+    }
+    const ba = own(prev, 'allow');
+    const aa = own(tr, 'allow');
+    if (same(ba, aa)) return;
+    const where = cat('the ', move);
+    const ctx = { linked: this.after, event: 'payload' as const };
+    if (aa === undefined) this.add('changed', 'flows', tp, RANK.guard, cat('The check on ', where, ' was removed.'), [line(cat('It used to be allowed only when ', this.expr(ba, { linked: this.before, event: 'payload' }), '.'), undefined, 'before')], true, true);
+    else if (ba === undefined) this.add('changed', 'flows', `${tp}/allow`, RANK.guard, cat(where, ' now has a check: only when ', this.expr(aa, ctx), '.'), [], true, false);
+    else this.add('changed', 'flows', `${tp}/allow`, RANK.guard, cat('The check on ', where, ' changed.'), [this.beforeAfter('Who may make it', cat('only when ', this.expr(ba, { linked: this.before, event: 'payload' })), cat('only when ', this.expr(aa, ctx)), `${tp}/allow`)], true, true);
+  }
+
+  /**
+   * The timed moves of one stage. A timed move is made by the app itself,
+   * with no check on who makes it, so a new one, a shorter one or one that
+   * leads elsewhere lets the app move things on by itself.
+   */
+  private compareTimers(flow: string, stage: string, before: unknown, after: unknown): void {
+    const process = cat('the ', nm(flow), ' process');
+    const used = new Set<string>();
+    const wait = (d: string): Text => [t(durationWords(d) ?? d)];
+    for (const [duration, tr] of entriesOf(after)) {
+      const tp = ptr('flows', flow, 'states', stage, 'after', duration);
+      const to = asString(own(tr, 'to')) ?? '';
+      let prevKey: string | undefined = own(before, duration) !== undefined ? duration : undefined;
+      if (prevKey === undefined) prevKey = entriesOf(before).find(([k, x]) => !used.has(k) && own(after, k) === undefined && own(x, 'to') === to)?.[0];
+      if (prevKey === undefined) {
+        this.add('added', 'flows', tp, RANK.guard, cat('The app can now move ', process, ' on by itself: an entry that stays at the stage ', nm(stage), ' for ', wait(duration), ' moves to ', nm(to), ', with no check on who makes the move.'), [], true, true);
+        continue;
+      }
+      used.add(prevKey);
+      const prev = own(before, prevKey);
+      const pto = asString(own(prev, 'to')) ?? '';
+      if (pto !== to) this.add('changed', 'flows', tp, RANK.guard, cat('The app now moves ', process, ' on by itself from the stage ', nm(stage), ' to ', nm(to), ' instead of ', nm(pto), ', after ', wait(duration), '.'), [], true, true);
+      if (prevKey !== duration) {
+        const shorter = (seconds(duration) ?? 0) < (seconds(prevKey) ?? 0);
+        this.add('changed', 'flows', tp, RANK.guard, cat('The app now moves ', process, ' on by itself from the stage ', nm(stage), ' after ', wait(duration), ' instead of ', wait(prevKey), '.'), [], true, shorter || seconds(duration) === undefined);
+      }
+    }
+    for (const [duration, tr] of entriesOf(before)) {
+      if (used.has(duration) || own(after, duration) !== undefined) continue;
+      this.add('removed', 'flows', ptr('flows', flow, 'states', stage), RANK.guard, cat('The app no longer moves ', process, ' on by itself from the stage ', nm(stage), ' to ', nm(asString(own(tr, 'to')) ?? ''), ' after ', wait(duration), '.'), [], true, false);
+    }
   }
 
   private state(): void {
@@ -679,10 +958,15 @@ class ChangeWriter {
         this.add('added', 'state', p, RANK.state, cat('A new value: ', nm(name), '.'), this.entryLines('after', 'state', p));
         continue;
       }
-      if (own(old, 'sensitive') === true && own(entry, 'sensitive') !== true) {
-        this.add('changed', 'state', p, RANK.exposure, cat(nm(name), ' is no longer marked sensitive: its value is no longer hidden in audit records, and agents can read it unless the agent surface leaves it out.'), [], true, true);
-      } else if (own(old, 'sensitive') !== true && own(entry, 'sensitive') === true) {
-        this.add('changed', 'state', `${p}/sensitive`, RANK.exposure, cat(nm(name), ' is now marked sensitive.'), [], true, false);
+      if (this.sensitiveBefore.has(name) && !this.sensitiveAfter.has(name)) {
+        this.add('changed', 'state', p, RANK.exposure, cat(nm(name), own(old, 'sensitive') === true ? ' is no longer marked sensitive' : ' is no longer sensitive', ': its value is no longer hidden in audit records, and agents can read it unless the agent surface leaves it out.'), this.entryLines('after', 'state', p).filter((l) => l.topic === 'sensitive'), true, true);
+      } else if (!this.sensitiveBefore.has(name) && this.sensitiveAfter.has(name)) {
+        this.add('changed', 'state', `${p}/sensitive`, RANK.exposure, cat(nm(name), own(entry, 'sensitive') === true ? ' is now marked sensitive.' : ' is now sensitive.'), this.entryLines('after', 'state', p).filter((l) => l.topic === 'sensitive'), true, false);
+      }
+      if (own(old, 'internal') === true && own(entry, 'internal') !== true) {
+        this.add('changed', 'state', p, RANK.exposure, cat(nm(name), ' is no longer internal: agents can read it unless the agent surface leaves it out, and it can be shared with apps that include this one.'), [], true, true);
+      } else if (own(old, 'internal') !== true && own(entry, 'internal') === true) {
+        this.add('changed', 'state', `${p}/internal`, RANK.exposure, cat(nm(name), ' is now internal: agents can never read it.'), [], true, false);
       }
       const bscope = asString(own(old, 'scope')) ?? 'user';
       const ascope = asString(own(entry, 'scope')) ?? 'user';
@@ -692,6 +976,7 @@ class ChangeWriter {
       const rest = (e: unknown): Obj => {
         const o: Obj = { ...(isObject(e) ? e : {}) };
         delete o['sensitive'];
+        delete o['internal'];
         // A changed source is an outside change and is listed there.
         if (isObject(own(old, 'source')) && isObject(own(entry, 'source'))) delete o['source'];
         if (bscope !== ascope && (ascope === 'shared' || bscope === 'shared')) delete o['scope'];
@@ -724,8 +1009,19 @@ class ChangeWriter {
       if (own(bu, 'digest') !== undefined && own(au, 'digest') === undefined) {
         this.add('changed', 'parts', p, RANK.part, cat('The included app ', nm(name), ' is no longer pinned to exact content, so a different version may be used without this app changing.'), [], true, true);
       }
-      if (!same(own(bu, 'id'), own(au, 'id')) || !same(own(bu, 'version'), own(au, 'version')) || (own(au, 'digest') !== undefined && !same(own(bu, 'digest'), own(au, 'digest')))) {
-        this.add('changed', 'parts', p, RANK.part, cat('A different version of the included app ', nm(name), ' is used.'), this.entryLines('after', 'part', p).filter((l) => l.topic === 'identity' || l.topic === 'resolved'), true, false);
+      const bl = own(this.before.parts, name) as Linked | undefined;
+      const al = own(this.after.parts, name) as Linked | undefined;
+      const reference = !same(own(bu, 'id'), own(au, 'id')) || !same(own(bu, 'version'), own(au, 'version')) || (own(au, 'digest') !== undefined && !same(own(bu, 'digest'), own(au, 'digest')));
+      if (bl === undefined || al === undefined) {
+        // What it would do cannot be examined, so the change is treated as widening.
+        if (reference || bl !== al) this.add('changed', 'parts', p, RANK.part, cat('A different version of the included app ', nm(name), ' is used, and it could not be examined because ', bl === undefined && al === undefined ? 'neither version' : al === undefined ? 'the new version' : 'the earlier version', ' could not be found.'), this.entryLines('after', 'part', p).filter((l) => l.topic === 'identity' || l.topic === 'resolved'), true, true);
+      } else if (!same(bl.definition, al.definition)) {
+        this.add('changed', 'parts', p, RANK.part, cat(reference ? 'A different version of the included app ' : 'The included app ', nm(name), reference ? ' is used.' : ' resolves to a different definition.'), this.entryLines('after', 'part', p).filter((l) => l.topic === 'identity' || l.topic === 'resolved'), true, false);
+        if (this.depth < 8) {
+          for (const c of new ChangeWriter(bl, al, this.depth + 1).collect()) {
+            this.add(c.kind, c.section, p, c.rank, cat('In the included app ', nm(name), ': ', lowerFirst(c.text)), c.details, c.permission, c.widens, c.outside);
+          }
+        }
       }
       const rest = (x: unknown): Obj => {
         const o: Obj = { ...(isObject(x) ? x : {}) };
@@ -749,6 +1045,7 @@ class ChangeWriter {
       else if (!same(old, view)) this.add('changed', 'surfaces', p, RANK.surface, cat('The screen ', nm(name), ' changed.'), this.entryLines('after', 'view', p));
     }
     for (const [name] of entriesOf(bv)) if (own(av, name) === undefined) this.add('removed', 'surfaces', ptr('surfaces', 'visual', 'views', name), RANK.surface, cat('The screen ', nm(name), ' was removed.'));
+    this.navigation();
     const bstart = own(own(own(this.b, 'surfaces'), 'visual'), 'start');
     const astart = own(own(own(this.a, 'surfaces'), 'visual'), 'start');
     if (bstart !== astart && astart !== undefined && bstart !== undefined) this.add('changed', 'surfaces', '/surfaces/visual/start', RANK.surface, cat('The first screen is now ', nm(asString(astart) ?? ''), '.'));
@@ -765,6 +1062,45 @@ class ChangeWriter {
     if (!same(own(own(own(this.b, 'surfaces'), 'voice'), 'greeting'), own(own(own(this.a, 'surfaces'), 'voice'), 'greeting'))) {
       this.add('changed', 'surfaces', '/surfaces/voice/greeting', RANK.surface, [t('The voice greeting changed.')], this.entryLines('after', 'voice', '/surfaces/voice').filter((l) => l.topic === 'greeting'));
     }
+    const ba = own(own(own(this.b, 'surfaces'), 'voice'), 'announce');
+    const aa = own(own(own(this.a, 'surfaces'), 'voice'), 'announce');
+    if (!same(ba, aa) && (ba !== undefined || aa !== undefined)) {
+      this.add('changed', 'surfaces', '/surfaces/voice/announce', RANK.surface, [t('What it says aloud when something happens changed.')], this.entryLines('after', 'voice', '/surfaces/voice').filter((l) => l.topic === 'announce'));
+    }
+  }
+
+  /** The main sections: added, removed, reordered, relabelled or offered under another condition. None of these changes what the app may do. */
+  private navigation(): void {
+    const list = (def: Obj): unknown[] => asArray(own(own(own(def, 'surfaces'), 'visual'), 'navigation'));
+    const b = list(this.b);
+    const a = list(this.a);
+    if (same(b, a)) return;
+    const p = '/surfaces/visual/navigation';
+    const viewOf = (x: unknown): string => asString(own(x, 'view')) ?? '';
+    const bv = b.map(viewOf);
+    const av = a.map(viewOf);
+    const details: Line[] = [];
+    a.forEach((section, i) => {
+      const sp = `${p}/${i}`;
+      const j = bv.indexOf(av[i]!);
+      if (j < 0) {
+        details.push(line(cat('A new section opens the screen ', nm(av[i]!), '.'), sp, 'section'));
+        return;
+      }
+      const old = b[j];
+      if (!same(own(old, 'label'), own(section, 'label'))) details.push(line(cat('The section for the screen ', nm(av[i]!), ' has a new label.'), `${sp}/label`, 'section'));
+      if (!same(own(old, 'when'), own(section, 'when'))) {
+        const words = (w: unknown, linked: Linked): Text => (typeof w === 'string' ? cat('offered only while ', this.expr(w, { linked })) : [t('always offered')]);
+        const ba = this.beforeAfter('When it is offered', words(own(old, 'when'), this.before), words(own(section, 'when'), this.after), `${sp}/when`);
+        details.push(line(cat('When the section for the screen ', nm(av[i]!), ' is offered changed.'), `${sp}/when`, 'section', ba.children));
+      }
+      if (!same(own(old, 'icon'), own(section, 'icon'))) details.push(line(cat('The section for the screen ', nm(av[i]!), ' has a different icon.'), `${sp}/icon`, 'section'));
+    });
+    for (const v of bv) if (!av.includes(v)) details.push(line(cat('The section that opened the screen ', nm(v), ' was removed.'), p, 'section'));
+    const kept = av.filter((v) => bv.includes(v));
+    if (!same(kept, bv.filter((v) => av.includes(v)))) details.push(line([t('The sections are in a different order.')], p, 'section'));
+    if (a.length > 0) details.push(...this.entryLines('after', 'navigation', p).filter((l) => l.topic === 'sections' || l.topic === 'note'));
+    this.add(b.length === 0 ? 'added' : a.length === 0 ? 'removed' : 'changed', 'surfaces', p, RANK.surface, [t(b.length === 0 ? 'The app now lists its main sections.' : a.length === 0 ? 'The app no longer lists main sections.' : 'The app’s main sections changed.')], details);
   }
 
   private roles(): void {
@@ -825,6 +1161,33 @@ class ChangeWriter {
     }
     for (const [ns] of entriesOf(b)) if (own(a, ns) === undefined) this.add('removed', 'summary', ptr('extensions', ns), RANK.extension, cat('Extension data for ', lit(ns), ' was removed.'));
   }
+}
+
+/** A sentence made to continue another: its first generated letter in lower case, unless it starts a name. */
+function lowerFirst(text: Text): Text {
+  const first = text[0];
+  if (first === undefined || first.type !== 'text' || /^[A-Z][A-Z]/.test(first.text)) return text;
+  return [{ type: 'text', text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...text.slice(1)];
+}
+
+/** How many pages a source reads: `pages`, 1 by default. */
+function pagesOf(source: Obj): number {
+  const pages = source['pages'];
+  return typeof pages === 'number' && Number.isFinite(pages) ? pages : 1;
+}
+
+/** Whether an action's `confirm` asks for confirmation: `true` or a message. */
+function confirms(confirm: unknown): boolean {
+  return confirm === true || isObject(confirm);
+}
+
+/** The interval of an `every` rule, or undefined for any other trigger. */
+function repeating(rule: unknown): string | undefined {
+  return asString(own(own(rule, 'when'), 'every'));
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
 function effectWords(linked: Linked, ref: string): { call: Text; effect: Text } {

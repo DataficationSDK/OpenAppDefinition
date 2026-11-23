@@ -1,0 +1,289 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-static-types”, version “1.0.0”.
+- Its author describes it as: “Reads typed roots and local names only as their types allow, and holds every worked case of static types that is not reported.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 18 values, offers 1 action and runs 1 multi-step process.
+- On its own: it follows 3 rules that act without being asked and it fetches page and deposits from outside services by itself, at the moments listed with each.
+- Outside services: bank (required) and alerts (of the included app budget, required).
+- Permissions: it asks for 3 permissions, 2 of them for apps it includes.
+- It can act outside the app (send, pay or publish) through: the included app budget's alerts (send).
+- People use it on 1 screen.
+- It can be used by voice.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+- It includes 1 other app: budget.
+
+WHAT IT HOLDS (18)
+------------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Goal
+    - Stored. It starts as 1000.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a number.
+
+* Half
+    - Calculated: goal divided by 2.
+    - It holds a whole number.
+
+* Last date
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date, or nothing.
+
+* Day
+    - Stored. It starts as “2026-01-01”.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date.
+
+* Settings
+    - Stored. It starts as an empty record.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds settings.
+
+* Theme
+    - Calculated: theme of settings.
+    - It holds any value.
+
+* Page
+    - Fetched by asking bank to summary.
+    - It is fetched again when someone opens the app and when a value it is fetched with changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds an overview.
+
+* Deposits
+    - Fetched by asking bank to list transactions, with:
+        - Since: last date
+    - It is fetched only while goal is more than 0; otherwise it keeps its last value.
+    - It is fetched again when someone opens the app and when a value it is fetched with, or its condition, changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds a list of transactions.
+
+* Policy
+    - Stored. It starts as a record with:
+        - Version: 1
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a policy.
+
+* Saved
+    - Calculated: the sum of amount for each of deposits.
+    - It holds a number.
+
+* Latest
+    - Calculated: the entry of deposits with the largest date, or nothing if it is empty.
+    - It holds a transaction, or nothing.
+
+* Labels
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of text values.
+
+* Started at
+    - Stored. It starts as the current time.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a date and time.
+
+* Status
+    - Calculated: the loading status of deposits.
+    - It holds text.
+
+* Online
+    - Calculated: whether bank is available, the permission read bank has been given and the device is online.
+    - It holds yes or no.
+
+* Budget left
+    - Calculated: remaining of the budget part.
+    - It holds a number.
+
+* Helper
+    - Calculated: name of person of the one the user acts for, or the user's name if there is none.
+    - It holds text.
+
+* Orders
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of orders.
+
+WHAT IT CAN DO (1)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Rename
+    Described as: “Rename the goal.”
+    - It needs:
+        - Label: text.
+    - It gives back a number.
+    - It may be done only when the length of the label given is more than 0 and the user's id is not empty text. Otherwise it is refused.
+    - Before it does anything, it requires, in this order:
+        - Version of policy is at least 1. Otherwise it is refused with the message “Policy [version of policy] applies.”
+    - It does not ask for confirmation.
+    - It can be started by voice.
+    - What it does:
+        - Set last date to the label given
+        - Set goal to nothing
+        - Keep the length of the label given as n for the steps that follow
+        - Call bank to list transactions, keeping the result as found, with:
+            - Since: day
+        - For each entry of found, called tx, with its position (counting from 0) called i:
+            - Add the text “[i]: [memo of tx, or empty text if there is none]” to labels
+        - For each entry of found where its amount is more than 0:
+            - Add the current entry's id to labels
+        - Remove from labels every entry where it is empty text and its position (counting from 0) is at least 0
+        - Finish, giving back n plus the size of found
+
+WHAT IT DOES ON ITS OWN (3)
+---------------------------
+
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* On posted
+    Described as: “Raise the goal by what was posted.”
+    - When bank reports posted, then:
+        - Set goal to goal plus the event's amount
+    - The contract of bank describes this event as: “A transaction was posted.”
+
+* On rename
+    Described as: “Keep the label.”
+    - When the action rename finishes, if the event's output is more than 0, then:
+        - Add label of the event's input to labels
+
+* On goal
+    Described as: “Note a higher goal.”
+    - When goal changes, if the new value is more than the previous value, then:
+        - Set last date to today's date
+
+ITS PROCESSES (1)
+-----------------
+
+A process moves through named stages, and only the moves listed here are possible.
+
+* The shipping process
+    Described as: “Each order is shipped once.”
+    - Each entry of orders goes through this process separately. Its stage is kept in its status field, and it is told apart by its id.
+    - It starts at the stage open.
+    - Its stages:
+        - Open
+            - On ship: it moves to shipped, but only if the order's id is not empty text (otherwise it stays).
+                - There is no extra check on who may make this move.
+                - When it moves:
+                    - For each entry of labels, called label:
+                        - Add the text “[the order's id]: [label] ([the position (counting from 0)])” to the order's notes
+        - Shipped (a final stage: nothing moves on from here)
+
+WHAT IT USES FROM OUTSIDE (1)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Bank
+    Described as: “Your bank.”
+    - Its contract “finance:bank” is for: “Read your bank account.”
+    - Required: the app does not load without it.
+    - The app uses it to:
+        - Summary (only reads), for fetching page.
+        - List transactions (only reads), for fetching deposits and the action rename.
+    - The app listens for: posted.
+    - Permissions asked for on it: read bank.
+
+WHAT IT ASKS PERMISSION FOR (3)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read bank
+    Reason given: “Read your transactions.”
+    - It asks to use bank for:
+        - “bank.read”: “Read your transactions.” Sensitivity: low.
+    - This lets it:
+        - List transactions (only reads): “List transactions since a date.”
+        - Summary (only reads): “Sum up the account.”
+    - It also lets the app be told when: posted.
+    - Only when (the amount in the request, or 0 if there is none) is less than 1000.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Send alerts (for the included app budget)
+    Reason given: “Tell you when you reach the goal.”
+    - Requested by the included app budget (“Semantic fixture”), not by this app itself.
+    - It asks to use alerts for:
+        - “alerts.send”: “Send you alerts.” Sensitivity: low.
+    - This lets it:
+        - Send (acts outside the app: it can send, pay or publish): “Send an alert.”
+    - Limited to at most 10 times a day.
+    - It asks to keep this permission for at most 30 days.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Scoring (for the included app budget)
+    Reason given: “Scores deposits.”
+    - Requested by the included app budget (“Semantic fixture”), not by this app itself.
+    - It asks to run the code module score.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - Its title is the text “[the number of entries in labels] labels”.
+    - It is opened with:
+        - Start: text (optional).
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Draft: text (it starts as the start this screen was opened with, or empty text if there is none).
+        - Count: a whole number (it starts as 0).
+    - From here you can start: rename.
+    - It changes these values directly as you use it: day.
+
+* Voice
+    - Voice commands:
+        - Saying something like “rename to {label}” runs the action rename.
+            - When the action succeeds, it replies with the text “Renamed to [the label given]; [what the action gave back] so far.”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
+    - Voice support is experimental in this version of the standard.
+
+WHAT IT INCLUDES (1)
+--------------------
+
+An included app keeps its own values. This app sees only what the included app shares, and the included app’s permission requests are shown with this app’s.
+
+* The included app budget
+    - It is the app “com.example.semantic-part” at a version matching “^1.0.0”, not pinned to exact content, so a newer matching version may be used.
+    - Found version “1.0.0”, named “Semantic fixture”.
+    - Its author describes it as: “A budget that a parent includes as a part.”
+    - Its goal always follows goal from this app.
+    - Its alerts is connected by the host separately.
+    - This app can read its values: saved and remaining.
+    - This app can run its actions: log deposit.
+    - This app can listen for its events: goal reached.
+    - This app can show its screens: summary.
+    - It asks for 2 permissions of its own, listed with this app’s permissions.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

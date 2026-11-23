@@ -6,8 +6,9 @@ SUMMARY
 
 - “Purchase Approvals” is an app with the id “com.example.purchase-approval”, version “1.0.0”.
 - Its author describes it as: “Routes purchase requests over the approval limit to the requester's manager and then to finance, escalates to the manager's own manager after three days without an answer, and keeps a record of every decision. Requests at or under the limit are approved straight away.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 14 values, offers 11 actions and runs 1 multi-step process.
-- On its own: some of its processes move on by themselves after a set time. It asks for permission to keep running while you are not using it (through scheduler).
+- On its own: some of its processes move on by themselves after a set time. It asks for permission to keep running while nobody has it open (through scheduler), so these can run then: the timed moves of the approval process.
 - Outside services: people (required), notify (required) and scheduler (required).
 - Permissions: it asks for 3 permissions.
 - It can act outside the app (send, pay or publish) through: notify (send to).
@@ -44,55 +45,55 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Draft title
     Described as: “Title being typed in the request form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft description
     Described as: “Description being typed in the request form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft vendor
     Described as: “Vendor being typed in the request form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft category
     Described as: “Category being picked in the request form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft amount
     Described as: “Amount being entered in the request form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a number, or nothing.
 
 * Draft needed by
     Described as: “Date being picked in the request form.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a date, or nothing.
 
 * Draft limit
     Described as: “New approval limit being entered by finance.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds a number, or nothing.
 
 * Decision note
     Described as: “Note being typed to go with a decision.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Form error
     Described as: “The problem with the last thing you tried to do.”
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Open requests
@@ -130,6 +131,11 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Submit now: yes or no (if left out, true). Described as: “Submit for approval straight away.”
     - It gives back a request.
     - It may be done only when (the length of the title given without spaces at either end) is more than 0, the amount given is more than 0 and (the length of the vendor given without spaces at either end) is more than 0. Otherwise it is refused.
+    - It sends submit to the approval process, so it can succeed only where that process allows the move:
+        - From the stage draft, if the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, if the request's amount is more than threshold of settings, it moves to finance review, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, otherwise, it moves to approved, and only when the user's id is the request's requester id; otherwise it is refused.
+    - It runs the action submit request, which has checks of its own: if they do not pass, that step fails.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -164,6 +170,10 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Id: text. Described as: “Which request.”
     - It may be done only when requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”. Otherwise it is refused.
+    - It sends submit to the approval process, so it can succeed only where that process allows the move:
+        - From the stage draft, if the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, if the request's amount is more than threshold of settings, it moves to finance review, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, otherwise, it moves to approved, and only when the user's id is the request's requester id; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -198,7 +208,11 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Note: text (if left out, empty text). Described as: “Optional comment for the record.”
     - It gives back text.
     - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
-    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - It sends approve to the approval process, so it can succeed only where that process allows the move:
+        - From the stage manager review, it moves to finance review, and only when the user's id is the request's manager id; otherwise it is refused.
+        - From the stage escalated, it moves to finance review, and only when the user's id is the request's manager id or the user's id is the request's escalated to; otherwise it is refused.
+        - From the stage finance review, it moves to approved, and only when the user has the finance role and the user's id is not the request's requester id; otherwise it is refused.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - What it does:
         - Send approve to the approval process for the request whose id is the id given, with:
@@ -212,6 +226,10 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Id: text. Described as: “Which request.”
         - Note: text. Described as: “What needs to change.”
     - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - It sends send back to the approval process, so it can succeed only where that process allows the move:
+        - From the stage manager review, it moves to draft, and only when the user's id is the request's manager id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+        - From the stage escalated, it moves to draft, and only when (the user's id is the request's manager id or the user's id is the request's escalated to) and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+        - From the stage finance review, it moves to draft, and only when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -225,7 +243,11 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Id: text. Described as: “Which request.”
         - Note: text. Described as: “Why it is declined.”
     - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
-    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - It sends reject to the approval process, so it can succeed only where that process allows the move:
+        - From the stage manager review, it moves to rejected, and only when the user's id is the request's manager id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+        - From the stage escalated, it moves to rejected, and only when (the user's id is the request's manager id or the user's id is the request's escalated to) and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+        - From the stage finance review, it moves to rejected, and only when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - What it does:
         - Send reject to the approval process for the request whose id is the id given, with:
@@ -238,6 +260,11 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Id: text. Described as: “Which request.”
         - Note: text (if left out, empty text). Described as: “Optional reason.”
     - It may be done only when requests has an entry where its id is the id given and its requester id is the user's id. Otherwise it is refused.
+    - It sends withdraw to the approval process, so it can succeed only where that process allows the move:
+        - From the stage draft, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage manager review, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage escalated, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage finance review, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -271,7 +298,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Person id: text. Described as: “Whose manager.”
     - It gives back a principal, or nothing.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Call people to manager, keeping the result as found, with:
             - Of: the person id given
@@ -283,7 +310,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Look up who is in finance, or nobody if the directory cannot answer.”
     - It needs no input.
     - It gives back a list of principals.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Call people to members, keeping the result as team, with:
             - Role: “finance”
@@ -294,7 +321,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 WHAT IT DOES ON ITS OWN
 -----------------------
 
-It has no rules: it does nothing by itself.
+It has no rules, but it still moves processes on after a set time by itself, as described with each.
 
 ITS PROCESSES (1)
 -----------------
@@ -371,6 +398,7 @@ A process moves through named stages, and only the moves listed here are possibl
                             - By name: the user's name
                             - Action: “noticeFailed”
                             - Note: the text “Could not notify [the request's manager name]: [the error message]”
+                        - Then it carries on with the next step.
             - On approve: it moves to finance review.
                 - Only allowed when the user's id is the request's manager id. Otherwise the move is refused.
                 - When it moves:
@@ -410,7 +438,7 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Action: “withdrawn”
                         - Note: the event's note, or empty text if there is none
             - If it stays at this stage for 3 days: it moves to escalated.
-                - This timer can also run while the app is not open, because the app asks for permission to run in the background.
+                - This timer can also run while nobody has the app open, because the app asks for permission to run in the background.
         - Escalated
             - Described as: “The manager has not answered for three days, so their own manager can decide too.”
             - On arriving at this stage:
@@ -439,6 +467,7 @@ A process moves through named stages, and only the moves listed here are possibl
                                 - By name: the user's name
                                 - Action: “noticeFailed”
                                 - Note: the text “Could not notify [name of skip level]: [the error message]”
+                            - Then it carries on with the next step.
                 - Otherwise:
                     - Add an entry to the request's history with:
                         - At: the current time
@@ -451,7 +480,7 @@ A process moves through named stages, and only the moves listed here are possibl
                     - Title: “Reminder: a purchase request is waiting for you”
                     - Body: the text “[the request's title] from [the request's requester name] has waited three days.”
                     - View: “home”
-                    - If that fails, the failure is ignored.
+                    - If that fails, it carries on with the next step.
             - On approve: it moves to finance review.
                 - Only allowed when the user's id is the request's manager id or the user's id is the request's escalated to. Otherwise the move is refused.
                 - When it moves:
@@ -500,7 +529,7 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Title: “Purchase request ready for finance”
                         - Body: the text “[the request's title]: [the request's amount] [the request's currency] for [the request's requester name].”
                         - View: “home”
-                        - If that fails, the failure is ignored.
+                        - If that fails, it carries on with the next step.
             - On approve: it moves to approved.
                 - Only allowed when the user has the finance role and the user's id is not the request's requester id. Otherwise the move is refused.
                 - When it moves:
@@ -550,7 +579,7 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Title: “Purchase approved”
                         - Body: the text “[the request's title] was approved. You can go ahead and buy it.”
                         - View: “home”
-                        - If that fails, the failure is ignored.
+                        - If that fails, it carries on with the next step.
         - Rejected (a final stage: nothing moves on from here)
             - Described as: “Refused. The history says why.”
             - On arriving at this stage:
@@ -559,7 +588,7 @@ A process moves through named stages, and only the moves listed here are possibl
                     - Title: “Purchase request declined”
                     - Body: the text “[the request's title] was declined: [note of the last entry of the request's history]”
                     - View: “home”
-                    - If that fails, the failure is ignored.
+                    - If that fails, it carries on with the next step.
         - Withdrawn (a final stage: nothing moves on from here)
             - Described as: “Taken back by the requester.”
 
@@ -588,9 +617,9 @@ Each outside service is named by what it does, not by who provides it. Your host
 
 * Scheduler
     Described as: “Lets the three-day escalation happen even when nobody has the app open.”
-    - Its contract “core:scheduler” is for: “Let the app keep time while nobody has it open. Holding a grant on this capability permits timers, every rules and flow deadlines to run unattended. It can also wake the app once at a chosen moment.”
+    - Its contract “core:scheduler” is for: “Let the app run while nobody has it open. Holding a grant on this capability permits every rules, flow after timers and timed source refreshes to run unattended, and lets rules fire on capability events and changes of the environment while no session is open. It can also wake the app at chosen moments, for the person on whose behalf each wake was scheduled.”
     - Required: the app does not load without it.
-    - A permission on it lets the app run while you are not using it.
+    - A permission on it lets the app run while nobody has it open.
     - No step of the app calls it directly.
     - Permissions asked for on it: escalate unattended.
 
@@ -605,36 +634,39 @@ These are requests, not permissions already given: you or your host approve them
         - “directory.read”: “See the names, roles and reporting lines of people in your organization.” Sensitivity: medium.
     - This lets it:
         - Get (only reads): “Get a principal by id. Returns null if there is none.”
-        - Manager (only reads): “Get the manager of a principal, or of the current user when of is absent. Returns null if they have none.”
+        - Manager (only reads): “Get the manager of a principal, or, when of is absent, of the current user: the person the acting principal is or acts for, never an agent or the app. Returns null if they have none; without of, fails with capability.failed when the acting principal has no person.”
         - Members (only reads): “List the principals that hold a role.”
         - Find (only reads): “Find people whose name matches some text, for choosing an assignee or approver.”
     - Only when the request includes no value for text.
     - Limited to at most 500 times a day.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Notify approvers
     Reason given: “Tell the manager or finance that a request is waiting for them, and tell the requester when it is decided.”
     - It asks to use notify for:
         - “notify.others”: “Send notifications to other people on your behalf.” Sensitivity: medium.
     - This lets it:
-        - Send to (acts outside the app: it can send, pay or publish): “Notify another principal, by id, on the current user's behalf. Returns an identifier for the notification.”
+        - Send to (acts outside the app: it can send, pay or publish): “Notify another principal, by id, on behalf of the current user: the person the acting principal is or acts for, never an agent or the app. Fails with capability.failed when the acting principal has no person; otherwise returns an identifier for the notification.”
     - Limited to at most 200 times a day.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Escalate unattended
     Reason given: “Escalate a request that has waited three days for its manager, even when nobody has the app open.”
     - It asks to use scheduler for:
-        - “scheduler.background”: “Run this app's timers and rules while you are not using it.” Sensitivity: medium.
+        - “scheduler.background”: “Let this app run while nobody has it open: its repeating rules, deadlines and scheduled data refreshes run unattended, it responds to events from its other capabilities and to changes such as coming back online, and it can wake itself at times it sets. Unattended, it acts for the owner of the app, or for the person a deadline, an event or a wake concerns.” Sensitivity: medium.
     - This lets it:
-        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event. Returns the time the host will actually wake the app, which may be later than asked where the platform limits background work.”
-        - Cancel (changes data the service holds): “Cancel a pending wake-up by its key. Does nothing if none is pending.”
+        - Wake at (changes data the service holds): “Wake the app once at the given time, raising the wake event on behalf of the person for whom it is scheduled. Wakes are kept by the instance, not by a session; a time that has passed is due at once, and a key that is already pending replaces the earlier wake. Returns the time the wake is due: the current time for a time that has passed, and otherwise possibly later than asked where the platform limits background work. A host supports at least 100 pending wakes per instance and times up to ten years ahead; a request beyond what it supports fails with capability.failed.”
+        - Cancel (changes data the service holds): “Cancel a pending wake by its key. Does nothing if none is pending.”
     - It also lets the app be told when: wake.
-    - Holding it lets the app run while you are not using it.
+    - Holding it lets the app run while nobody has it open.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 CODE IT RUNS
 ------------
@@ -686,7 +718,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - Set approval limit (the tool “setApprovalLimit”).
         - My queue (the tool “myQueue”).
     - Agents can read: requests, settings, open requests, approved this month and overdue.
-    - Agents can be told when: the approval process moves.
+    - Agents can be told when: the approval process moves. They learn only the event’s name and time.
     - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
 
 WHAT IT INCLUDES
@@ -703,7 +735,7 @@ Outside services are connected by the host, which decides how they reach the net
 ROLES (1)
 ---------
 
-The app never says who holds a role: the host decides, from your organization or from the app’s owner. A person who installs the app for their own use holds every role.
+The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.
 
 * The finance role
     Described as: “Gives the final approval on requests over the limit, and sets the approval limit.”

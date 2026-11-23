@@ -6,8 +6,9 @@ SUMMARY
 
 - “Semantic fixture” is an app with the id “com.example.semantic-kitchen-sink”, version “1.0.0”.
 - Its author describes it as: “Uses every part of a definition and passes every semantic check without a warning.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 14 values, offers 8 actions and runs 2 multi-step processes.
-- On its own: it follows 9 rules that act without being asked, and some of its processes move on by themselves after a set time. It asks for permission to keep running while you are not using it (through clock).
+- On its own: it follows 9 rules that act without being asked, some of its processes move on by themselves after a set time and it fetches items from outside services again on a schedule. It asks for permission to keep running while nobody has it open (through clock), so these can run then: the rule hourly, the timed moves of the onboarding process, the timed moves of the approval process and the timed fetch of items.
 - Outside services: store (required), alerts (required), clock (required) and images (required).
 - Permissions: it asks for 6 permissions, 1 of them for apps it includes. It declines 1 more request on an included app’s behalf.
 - It can act outside the app (send, pay or publish) through: alerts (send) and the included app budget's alerts (send).
@@ -17,7 +18,7 @@ SUMMARY
 - It can be used by voice.
 - It names 1 role: manager. The host decides who holds each role.
 - It runs 1 code module of its own, in a sandbox.
-- Web origins it may contact: “https://images.example.com”.
+- Web origins: it can only read or load content from “https://images.example.com”.
 - It includes 1 other app: budget.
 
 WHAT IT HOLDS (14)
@@ -36,7 +37,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 * Goal
     Described as: “Target total.”
     - Stored. It starts as 100.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a number.
     - Agents can read it.
     - Apps that include this one can read it.
@@ -44,36 +45,37 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Draft
     - Stored. It starts empty.
-    - Kept only while the app is open, then forgotten.
+    - Kept only while the app is open (one value for each person on each device), then forgotten.
     - It holds text, or nothing.
 
 * Draft valid
     - Stored. It starts as true.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds yes or no.
 
 * Payment
     - Stored. It starts as a record with:
         - Kind: “card”
         - Last 4: “4242”
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a choice, or nothing.
 
 * Picture
     - Stored. It starts as “https://images.example.com/default.png”.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text.
 
 * Started at
     - Stored. It starts as the current time.
-    - Kept for you, and follows you across your devices.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a date and time.
 
 * Items
     - Fetched by asking store to list, with:
         - Max: 20
-    - It is fetched again every hour, when the app opens, when a value it is fetched with changes, when store reports changed and when store reports saved.
-    - It cannot be changed by the app; it shows what the service returned last.
+    - It is fetched again every hour, when someone opens the app, when a value it is fetched with changes, when store reports changed and when store reports saved.
+    - The timed fetch can also run while nobody has the app open, because the app asks for permission to run in the background.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
     - It holds a list of items.
 
 * Item count
@@ -139,7 +141,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Id: text.
     - It may be done only when the user has the manager role. Otherwise it is refused.
-    - It asks a person to confirm before it runs when an agent starts it, and should ask when a person starts it too.
+    - It sends approve to the approval process, so it can succeed only where that process allows the move:
+        - From the stage open, it moves to done, and only when the user has the manager role; otherwise it is refused.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - Apps that include this one can run it.
     - What it does:
@@ -164,7 +168,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Send an alert.”
     - It needs:
         - Text: text.
-    - Only the app’s own steps can run it. People and agents cannot start it directly.
+    - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
     - What it does:
         - Call alerts to send (this acts outside the app), with:
             - Text: the text given
@@ -186,7 +190,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Start tour
     Described as: “Start the tour.”
     - It needs no input.
-    - There is no extra check: anyone with access to the app can do it.
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - It sends begin to the onboarding process, so it can succeed only where that process allows the move:
+        - From the stage idle, it moves to welcome, with no check on who makes the move.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -216,7 +222,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 WHAT IT DOES ON ITS OWN (9)
 ---------------------------
 
-Rules act without anyone asking. They run as the app, on behalf of the person whose values they change.
+Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
 
 * On small
     Described as: “Raise the goal for small requests.”
@@ -250,7 +256,7 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
     Described as: “Notice a large goal.”
     - When it becomes true that goal is at least 1000, then:
         - Announce the event big goal
-    - It also runs when the app starts if that is already true.
+    - It also runs when someone opens the app while that is already true, for that person.
 
 * Draft changed
     Described as: “Track draft edits.”
@@ -262,11 +268,11 @@ Rules act without anyone asking. They run as the app, on behalf of the person wh
     - Every hour, it does this:
         - Call alerts to send (this acts outside the app), with:
             - Text: “Hourly check”
-    - This rule can also run while the app is not open, because the app asks for permission to run in the background.
+    - This rule can also run while nobody has the app open, because the app asks for permission to run in the background. It runs once per interval for each person who has the app open.
 
 * Opened
     Described as: “Start the tour on first open.”
-    - When the app is opened, if the onboarding process is at the idle stage, then:
+    - When someone opens the app, if the onboarding process is at the idle stage, then:
         - Run the action start tour
 
 ITS PROCESSES (2)
@@ -291,7 +297,7 @@ A process moves through named stages, and only the moves listed here are possibl
                 - Otherwise, it moves to done.
                     - There is no extra check on who may make this move.
             - If it stays at this stage for 30 seconds: it moves to done.
-                - This timer can also run while the app is not open, because the app asks for permission to run in the background.
+                - This timer can also run while nobody has the app open, because the app asks for permission to run in the background.
         - Done (a final stage: nothing moves on from here)
 
 * The approval process
@@ -308,7 +314,7 @@ A process moves through named stages, and only the moves listed here are possibl
             - If it stays at this stage for 3 days: it moves to done.
                 - When it moves:
                     - Set the request's note to “Approved automatically”
-                - This timer can also run while the app is not open, because the app asks for permission to run in the background.
+                - This timer can also run while nobody has the app open, because the app asks for permission to run in the background.
         - Done (a final stage: nothing moves on from here)
 
 WHAT IT USES FROM OUTSIDE (4)
@@ -340,7 +346,7 @@ Each outside service is named by what it does, not by who provides it. Your host
     Described as: “Wakes the app to send reminders.”
     - Its contract “t:clock” is for: “Wake the app at a time, even when no surface is open.”
     - Required: the app does not load without it.
-    - A permission on it lets the app run while you are not using it.
+    - A permission on it lets the app run while nobody has it open.
     - The app uses it to:
         - Wake (changes data the service holds), for the action remind.
     - Permissions asked for on it: wake.
@@ -351,7 +357,7 @@ Each outside service is named by what it does, not by who provides it. Your host
     - Required: the app does not load without it.
     - It is set up with:
         - Origin: “https://images.example.com”
-    - It reaches the web origin it is set up with, and a permission on it lets the app show content, such as images, from there.
+    - It reaches the web origin it is set up with. A permission on it that covers reading also lets the app show content, such as images, from there.
     - No step of the app calls it directly.
     - Permissions asked for on it: images.
 
@@ -367,13 +373,15 @@ These are requests, not permissions already given: you or your host approve them
         - “store.write”: “Change your items.” Sensitivity: medium.
     - This lets it:
         - List (only reads): “List items.”
+        - Page (only reads): “List items one page at a time.”
         - Pick (only reads): “Ask the person to pick an item.”
         - Save (changes data the service holds): “Save an item.”
     - It also lets the app be told when: changed and saved.
     - Only when (the max in the request, or 10 if there is none) is at most 50.
     - Limited to at most 100 times an hour.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Tell
     Reason given: “Tell you about requests.”
@@ -383,7 +391,8 @@ These are requests, not permissions already given: you or your host approve them
         - Send (acts outside the app: it can send, pay or publish): “Send an alert.”
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Wake
     Reason given: “Remind you while the app is closed.”
@@ -391,10 +400,11 @@ These are requests, not permissions already given: you or your host approve them
         - “clock.wake”: “Run while the app is closed.” Sensitivity: medium.
     - This lets it:
         - Wake (changes data the service holds): “Wake the app later.”
-    - Holding it lets the app run while you are not using it.
+    - Holding it lets the app run while nobody has it open.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Images
     Reason given: “Show gallery images and news.”
@@ -405,14 +415,16 @@ These are requests, not permissions already given: you or your host approve them
     - Holding it lets the app load content from the web origin this service is set up with.
     - No limit on how often is asked for.
     - It asks to keep this permission for at most 90 days.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Scoring
     Reason given: “Scores requests.”
     - It asks to run the code module score.
     - No limit on how often is asked for.
     - No time limit is asked for.
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Send alerts (for the included app budget)
     Reason given: “Tell you when you reach the goal.”
@@ -424,7 +436,8 @@ These are requests, not permissions already given: you or your host approve them
     - The app that includes it adds a condition: only when the size of the text in the request is less than 200.
     - Limited to at most 5 times a day, narrowed by the app that includes it (the included app asked for at most 10 times a day).
     - It may be kept for at most 7 days, narrowed by the app that includes it (the included app asked for 30 days).
-    - Required: if it is declined, the app does not load.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
 
 * Scoring (for the included app budget)
     Reason given: “Scores deposits.”
@@ -478,14 +491,15 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - Deposit (the tool “deposit”).
         - Remind (the tool “remind”).
     - Agents can read: requests and goal.
-    - Agents can be told when: small request and the onboarding process moves.
+    - Agents can be told when: small request and the onboarding process moves. They learn only the event’s name and time.
     - Every tool call is subject to the same checks and confirmations as when a person acts, and an agent can only use the actions it has been given access to.
 
 * Voice
-    - It greets you with the text “You have [the number of entries in requests] requests.”
+    - When a voice session starts, it says the text “You have [the number of entries in requests] requests.”
     - Voice commands:
         - Saying something like “request {amount}” or “ask for {amount} because {note}” runs the action submit.
-            - It replies with “Submitted.”
+            - When the action succeeds, it replies with “Submitted.”
+            - If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.
     - Voice support is experimental in this version of the standard.
 
 WHAT IT INCLUDES (1)
@@ -508,19 +522,20 @@ An included app keeps its own values. This app sees only what the included app s
 WHERE IT CAN REACH ON THE NETWORK (1)
 -------------------------------------
 
-The host lets the app contact, or load content such as images from, only these web origins, and only while the app holds the permission named.
+The app reaches only these web origins, and only while it holds a permission named with each. Where a permission covers sending, the app can send data there; where it only reads, it can only read, or load content such as images, from there.
 Outside services are connected by the host, which decides how they reach the network.
 
 * The web origin “https://images.example.com”
-    - Reached through images, with the permission images.
-    - Content the screens load from the web, which the host allows only from this list of origins:
+    - The app can only read, or load content from, it.
+    - Reached through images, with the permission images (which only reads).
+    - Content the screens load from the web, which the host allows only from origins a reading permission covers:
         - The screen home loads “https://images.example.com/hero.png” (for the picture control)
         - The screen home loads picture (for the picture control)
 
 ROLES (1)
 ---------
 
-The app never says who holds a role: the host decides, from your organization or from the app’s owner. A person who installs the app for their own use holds every role.
+The app never says who holds a role: the host decides. The app’s owner holds every role unless the host assigns them otherwise; anyone else holds only the roles the host gives them, and none by default. An agent holds only the roles delegated to it.
 
 * The manager role
     Described as: “Approves requests.”

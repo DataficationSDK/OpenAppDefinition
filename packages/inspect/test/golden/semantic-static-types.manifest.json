@@ -1,0 +1,67 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-static-types",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Reads typed roots and local names only as their types allow, and holds every worked case of static types that is not reported."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "readBank",
+      "kind": "capability",
+      "reason": "Read your transactions.",
+      "required": true,
+      "personal": false,
+      "capability": "bank",
+      "contract": "com.example.semantic-finance:bank",
+      "scopes": [
+        {
+          "name": "bank.read",
+          "description": "Read your transactions.",
+          "sensitivity": "low"
+        }
+      ],
+      "where": "default(input.amount, 0) < 1000"
+    },
+    {
+      "name": "sendAlerts",
+      "kind": "capability",
+      "reason": "Tell you when you reach the goal.",
+      "required": true,
+      "personal": false,
+      "part": [
+        "budget"
+      ],
+      "capability": "alerts",
+      "contract": "com.example.semantic-test:alerts",
+      "scopes": [
+        {
+          "name": "alerts.send",
+          "description": "Send you alerts.",
+          "sensitivity": "low"
+        }
+      ],
+      "rate": {
+        "count": 10,
+        "per": "P1D"
+      },
+      "duration": "P30D"
+    },
+    {
+      "name": "scoring",
+      "kind": "code",
+      "reason": "Scores deposits.",
+      "required": true,
+      "personal": false,
+      "part": [
+        "budget"
+      ],
+      "code": "score"
+    }
+  ],
+  "grants": null
+}

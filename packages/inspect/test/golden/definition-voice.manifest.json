@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.voice-savings",
+  "version": "0.3.0",
+  "meta": {
+    "name": "Voice savings",
+    "description": "A voice surface with a greeting and intents mapped onto actions."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}
