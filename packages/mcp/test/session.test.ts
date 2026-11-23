@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RESOURCE_NOT_FOUND } from '../src/index.ts';
+import type { DelegationSpec } from '@openappdefinition/runtime';
+import { actionNameOf, RESOURCE_NOT_FOUND, toolNameOf } from '../src/index.ts';
 import {
   SAVINGS_RESOURCES,
   SAVINGS_TOOLS,
   SECRET_PIN,
   agentFor,
+  agentSession,
   alice,
   connect,
-  delegate,
   errorOf,
   loadOk,
   makeHost,
@@ -19,14 +20,14 @@ import {
   ticks,
 } from './helpers.ts';
 
-async function setup(spec: { actions: '*' | string[]; resources: '*' | string[] } = { actions: '*', resources: '*' }) {
+async function setup(spec?: DelegationSpec) {
   const { host, clock } = makeHost();
   const app = await loadOk(host, savings());
   const agent = agentFor(alice);
-  const grant = delegate(host, app, agent, spec);
-  const s = await connect({ host, app, principal: agent });
+  const session = await agentSession(host, app, agent, spec);
+  const s = await connect({ host, app: session });
   const base = `oad://com.example.savings/${encodeURIComponent(app.ref.instance)}`;
-  return { host, clock, app, agent, grant, s, base };
+  return { host, clock, app, agent, session, s, base };
 }
 
 test('identifies the app and carries its instructions', async () => {
@@ -57,7 +58,7 @@ test('lists the tools of the agent surface with their schemas', async () => {
   assert.equal(total.outputSchema, undefined, 'a number output is returned as text');
   const reset = tools.find((t) => t.name === 'reset')!;
   assert.match(reset.description ?? '', /A person must confirm each call/);
-  assert.match(reset.description ?? '', /cannot ask for that/);
+  assert.match(reset.description ?? '', /does not ask for that/);
   const setGoal = tools.find((t) => t.name === 'setGoal')!;
   assert.match(setGoal.description ?? '', /allowed only when/);
   await s.close();
@@ -75,7 +76,7 @@ test('calls a tool through the app and returns structured content for object out
   const nothing = await s.call('setGoal', { amount: 200 });
   assert.equal(outputOf(nothing), null);
   assert.equal(nothing.structuredContent, undefined);
-  assert.equal(app.read('goal', { principal: alice }).ok, true);
+  assert.deepEqual(app.read('goal'), { ok: true, value: 200 });
   await s.close();
 });
 
@@ -92,17 +93,18 @@ test('returns failures as tool errors with the stable code and message', async (
 
 test('withholds an error message computed from a sensitive value', async () => {
   const { s, app } = await setup();
-  assert.ok((await app.invoke('setPin', { value: SECRET_PIN }, { principal: alice, surface: null })).ok);
+  assert.ok((await app.invoke('setPin', { value: SECRET_PIN }, { surface: null })).ok);
   const e = errorOf(await s.call('checkPin', { guess: 'nope' }));
   assert.equal(e.code, 'pin.wrong');
+  // The message was computed from the sensitive `pin`, which this agent cannot read: the host's own words replace it.
   assert.doesNotMatch(e.message, /7319/);
-  assert.match(e.message, /withheld/);
+  assert.notEqual(e.message, '');
   assert.ok(!s.sent.some((m) => m.includes('7319')));
   await s.close();
 });
 
 test('lists state resources and the fixed resources, and reads them', async () => {
-  const { s, base, app } = await setup();
+  const { s, base, app, session } = await setup();
   const { resources } = await s.client.listResources();
   const uris = resources.map((r) => r.uri);
   assert.deepEqual(uris, [
@@ -119,6 +121,9 @@ test('lists state resources and the fixed resources, and reads them', async () =
   assert.equal(await readText(s.client, `${base}/state/saved`), '25');
   assert.equal(await readText(s.client, `${base}/state/remaining`), '75');
 
+  // An optional request is asked when the person is asked, not at load.
+  assert.deepEqual(JSON.parse(await readText(s.client, `${base}/manifest`)).grants, []);
+  await app.ask();
   const manifest = JSON.parse(await readText(s.client, `${base}/manifest`));
   assert.equal(manifest.oadAgentManifest, '0.2');
   assert.equal(manifest.id, 'com.example.savings');
@@ -130,7 +135,11 @@ test('lists state resources and the fixed resources, and reads them', async () =
   const md = await readText(s.client, `${base}/explanation`);
   assert.match(md, /^# App: .Savings./);
   const report = JSON.parse(await readText(s.client, `${base}/report`));
-  assert.deepEqual(report, JSON.parse(JSON.stringify(app.report)));
+  assert.deepEqual(report, JSON.parse(JSON.stringify(session.currentReport())), "the agent's own session's report as it stands now, in full for full access");
+  // The request asked after load shows where it stands now, not where it stood at load.
+  const tellMe = (r: { items: { kind: string; name: string; status: string }[] }) => r.items.find((i) => i.name === 'tellMe')?.status;
+  assert.notEqual(tellMe(session.report), tellMe(report));
+  assert.equal(tellMe(report), 'satisfied');
   const events = JSON.parse(await readText(s.client, `${base}/events`));
   assert.deepEqual(events.events.map((e: { name: string }) => e.name), ['deposited']);
   assert.equal(Object.hasOwn(events.events[0], 'payload'), false);
@@ -147,7 +156,7 @@ test('notifies subscribers of committed changes to entries they may read, withou
   await s.client.subscribeResource({ uri: `${base}/state/saved` });
   await s.client.subscribeResource({ uri: `${base}/state/remaining` });
   await s.client.subscribeResource({ uri: `${base}/events` });
-  await app.invoke('deposit', { amount: 10 }, { principal: alice, surface: null });
+  await app.invoke('deposit', { amount: 10 }, { surface: null });
   await app.settled();
   await ticks();
   assert.deepEqual([...s.updates].sort(), [`${base}/events`, `${base}/state/remaining`, `${base}/state/saved`]);
@@ -155,7 +164,7 @@ test('notifies subscribers of committed changes to entries they may read, withou
   for (const n of notes) assert.deepEqual(Object.keys(JSON.parse(n).params), ['uri']);
   s.updates.length = 0;
   await s.client.unsubscribeResource({ uri: `${base}/state/saved` });
-  await app.invoke('setGoal', { amount: 500 }, { principal: alice, surface: null });
+  await app.invoke('setGoal', { amount: 500 }, { surface: null });
   await app.settled();
   await ticks();
   assert.deepEqual(s.updates, [`${base}/state/remaining`]);
@@ -171,8 +180,8 @@ test('keeps a bounded list of recent events the surface lists', async () => {
     return { host: h.host, app: await loadOk(h.host, savings()) };
   })();
   const agent = agentFor(alice);
-  delegate(host, app, agent, { actions: '*', resources: '*' });
-  const s = await connect({ host, app, principal: agent, limits: { maxEvents: 3 } });
+  const session = await agentSession(host, app, agent);
+  const s = await connect({ host, app: session, limits: { maxEvents: 3 } });
   const base = `oad://com.example.savings/${app.ref.instance}`;
   for (let i = 0; i < 5; i++) await s.call('deposit', { amount: 1 });
   const events = JSON.parse(await readText(s.client, `${base}/events`));
@@ -188,8 +197,8 @@ test('pages long lists with strict cursors', async () => {
     return { host: h.host, app: await loadOk(h.host, savings()) };
   })();
   const agent = agentFor(alice);
-  delegate(host, app, agent, { actions: '*', resources: '*' });
-  const s = await connect({ host, app, principal: agent, limits: { pageSize: 3 } });
+  const session = await agentSession(host, app, agent);
+  const s = await connect({ host, app: session, limits: { pageSize: 3 } });
   const names: string[] = [];
   let cursor: string | undefined;
   do {
@@ -220,12 +229,61 @@ test('an app without an agent surface exposes nothing but its fixed descriptions
   const { host } = makeHost();
   const app = await loadOk(host, savings(null));
   const agent = agentFor(alice);
-  delegate(host, app, agent, { actions: '*', resources: '*' });
-  const s = await connect({ host, app, principal: agent });
+  const session = await agentSession(host, app, agent);
+  const s = await connect({ host, app: session });
   assert.deepEqual((await s.client.listTools()).tools, []);
   const uris = (await s.client.listResources()).resources.map((r) => r.uri);
   assert.equal(uris.length, 5);
   assert.ok(uris.every((u) => !u.includes('/state/')));
   assert.equal(errorOf(await s.call('deposit', { amount: 1 })).code, 'action.forbidden');
+  await s.close();
+});
+
+test('a derived entry that reads user is read for the agent', async () => {
+  const { s, base, app } = await setup();
+  assert.equal(await readText(s.client, `${base}/state/reader`), JSON.stringify('agent-1'));
+  assert.deepEqual(app.read('reader'), { ok: true, value: 'alice' });
+  await s.close();
+});
+
+test("serves a part's exported action, entry and event under names clients accept", async () => {
+  const { host } = makeHost();
+  const app = await loadOk(host, savings({ tools: { include: ['deposit', 'piggy.addCoin'] }, resources: { include: ['saved', 'piggy.coins'] }, events: { include: ['deposited', 'piggy.coinAdded'] } }));
+  const session = await agentSession(host, app, agentFor(alice));
+  const s = await connect({ host, app: session });
+  const base = `oad://com.example.savings/${encodeURIComponent(app.ref.instance)}`;
+  const { tools } = await s.client.listTools();
+  assert.deepEqual(tools.map((t) => t.name), ['deposit', 'piggy-addCoin']);
+  assert.equal(toolNameOf('piggy.addCoin'), 'piggy-addCoin');
+  assert.equal(toolNameOf('outer.inner.addCoin'), 'outer-inner-addCoin');
+  assert.equal(actionNameOf('outer-inner-addCoin'), 'outer.inner.addCoin');
+  for (const t of tools) assert.match(t.name, /^[A-Za-z0-9_-]{1,64}$/);
+  await s.client.subscribeResource({ uri: `${base}/state/piggy.coins` });
+  await s.client.subscribeResource({ uri: `${base}/events` });
+  assert.deepEqual(outputOf(await s.call('piggy-addCoin')), 1);
+  await ticks();
+  assert.ok(s.updates.includes(`${base}/state/piggy.coins`));
+  assert.ok(s.updates.includes(`${base}/events`));
+  assert.equal(await readText(s.client, `${base}/state/piggy.coins`), '1');
+  const events = JSON.parse(await readText(s.client, `${base}/events`));
+  assert.deepEqual(events.events, [{ seq: 1, name: 'piggy.coinAdded', at: '2026-03-02T09:00:00Z' }]);
+  // The dotted spelling is not a tool name here, and neither is any other spelling.
+  for (const name of ['piggy.addCoin', 'piggy_addCoin', 'piggy--addCoin', 'Piggy-addCoin', 'piggy-coins', 'piggy-addcoin']) {
+    assert.deepEqual(errorOf(await s.call(name)), { code: 'action.forbidden', message: 'this action is not available' }, name);
+  }
+  const manifest = JSON.parse(await readText(s.client, `${base}/manifest`));
+  assert.deepEqual(manifest.tools.map((t: { name: string }) => t.name), ['deposit', 'piggy.addCoin']);
+  await s.close();
+});
+
+test('a part action the agent access does not name is neither listed nor served', async () => {
+  const { host } = makeHost();
+  const app = await loadOk(host, savings({ tools: { include: ['deposit', 'piggy.addCoin'] }, resources: { include: ['saved', 'piggy.coins'] } }));
+  const session = await agentSession(host, app, agentFor(alice), { actions: ['deposit'], resources: ['saved'] });
+  const s = await connect({ host, app: session });
+  const base = `oad://com.example.savings/${encodeURIComponent(app.ref.instance)}`;
+  assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), ['deposit']);
+  assert.deepEqual(errorOf(await s.call('piggy-addCoin')), { code: 'action.forbidden', message: 'this action is not available' });
+  assert.equal((await rpcError(s.client.readResource({ uri: `${base}/state/piggy.coins` }))).code, RESOURCE_NOT_FOUND);
   await s.close();
 });

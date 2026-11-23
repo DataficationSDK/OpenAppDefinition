@@ -15,8 +15,8 @@ import type { CallToolResult, ElicitRequest, ElicitResult, JSONRPCMessage } from
 import { MemoryRegistry } from '@openappdefinition/core';
 import type { Definition } from '@openappdefinition/core';
 import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
-import type { App, ApprovalRequest, Approver, CapabilityProvider, Decision, HostConfig, Principal, ProviderInstance } from '@openappdefinition/runtime';
-import type { AccessSpec, IssuedGrant } from '@openappdefinition/grants';
+import type { IssuedGrant } from '@openappdefinition/grants';
+import type { App, ApprovalRequest, Approver, CapabilityProvider, Decision, DelegationSpec, HostConfig, Principal, ProviderInstance } from '@openappdefinition/runtime';
 import { createAgentServer } from '../src/index.ts';
 import type { AgentApp, AgentServer, AgentServerOptions } from '../src/index.ts';
 
@@ -37,8 +37,14 @@ export const PIGGY: Record<string, unknown> = {
   meta: { name: 'Piggy', description: 'Counts coins.' },
   uses: { catalogs: { core: CORE } },
   state: { coins: { type: 'number', initial: 0, description: 'Coins counted.' } },
-  actions: { addCoin: { description: 'Adds a coin.', steps: [{ set: 'state.coins', to: '=state.coins + 1' }] } },
-  exports: { state: ['coins'], actions: ['addCoin'] },
+  actions: {
+    addCoin: {
+      description: 'Adds a coin.',
+      output: 'number',
+      steps: [{ set: 'state.coins', to: '=state.coins + 1' }, { emit: 'coinAdded', with: { coins: '=state.coins' } }, { return: '=state.coins' }],
+    },
+  },
+  exports: { state: ['coins'], actions: ['addCoin'], events: ['coinAdded'] },
 };
 
 export const SECRET_PIN = 'pin-7319-secret';
@@ -85,6 +91,8 @@ export function savings(agent: Record<string, unknown> | null = {}): Definition 
       pin: { type: 'string', initial: INITIAL_PIN, sensitive: true, description: 'A secret code.' },
       memo: { type: 'string', initial: INITIAL_MEMO, description: 'A private note.' },
       remaining: { type: 'number', derive: 'state.goal - state.saved', description: 'What is left to save.' },
+      reader: { type: 'string', derive: 'user.id', description: 'Who reads this.' },
+      pinCopy: { type: 'string', derive: 'state.pin', description: 'The code again, and so sensitive too.' },
     },
     actions: {
       setGoal: {
@@ -108,6 +116,7 @@ export function savings(agent: Record<string, unknown> | null = {}): Definition 
       reset: { description: 'Clears the savings.', confirm: true, steps: [{ set: 'state.saved', to: 0 }] },
       share: {
         description: 'Shares the code with a helper.',
+        confirm: true,
         steps: [{ run: 'reveal', with: { value: '=state.pin' } }],
       },
       reveal: {
@@ -143,7 +152,7 @@ export function savings(agent: Record<string, unknown> | null = {}): Definition 
 
 /** Every agent tool of `savings()`, in document order. */
 export const SAVINGS_TOOLS = ['setGoal', 'deposit', 'total', 'reset', 'share', 'checkPin', 'failPlain', 'notifyMemo'];
-export const SAVINGS_RESOURCES = ['goal', 'saved', 'remaining'];
+export const SAVINGS_RESOURCES = ['goal', 'saved', 'remaining', 'reader'];
 
 export const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice', roles: [], onBehalfOf: null };
 export const bob: Principal = { id: 'bob', kind: 'person', name: 'Bob', roles: [], onBehalfOf: null };
@@ -192,17 +201,30 @@ export function makeHost(config: Partial<HostConfig> = {}): TestHost & { notific
   return { host, clock, notifications };
 }
 
-export async function loadOk(host: Host, definition: unknown, principal: Principal = alice): Promise<App> {
-  const r = await host.load(definition, { principal });
+export async function loadOk(host: Host, definition: unknown, principal: Principal = alice, instance?: string): Promise<App> {
+  const r = await host.load(definition, { principal, ...(instance !== undefined ? { instance } : {}) });
   if (!r.ok) throw new Error(`load failed: ${r.error.message}\n${JSON.stringify(r.report.items.filter((i) => i.status !== 'satisfied'), null, 1)}`);
   await r.app.open('agent');
   await r.app.settled();
   return r.app;
 }
 
-/** Gives an agent access to the app, delegated from alice. */
-export function delegate(host: Host, app: App, agent: Principal, spec: AccessSpec, issuer: Principal = alice): IssuedGrant {
-  return host.grants.grantAccess(app.ref, agent, spec, issuer);
+/** The person using `owner` gives the agent part of their access (by default all of it). */
+export function delegate(owner: App, agent: Principal, spec?: DelegationSpec): IssuedGrant {
+  const r = owner.delegate(agent, spec);
+  if (!r.ok || r.grant === undefined) throw new Error(`delegation failed: ${JSON.stringify(r)}`);
+  return r.grant;
+}
+
+/** The agent's own session on the instance `owner` uses. */
+export async function loadAgent(host: Host, owner: App, agent: Principal): Promise<App> {
+  return loadOk(host, owner.definition, agent, owner.ref.instance);
+}
+
+/** Delegates to the agent and loads its session. */
+export async function agentSession(host: Host, owner: App, agent: Principal, spec?: DelegationSpec): Promise<App> {
+  delegate(owner, agent, spec);
+  return loadAgent(host, owner, agent);
 }
 
 /** Lets pending promise callbacks run without involving any timer. */
@@ -314,7 +336,7 @@ export async function rpcError(p: Promise<unknown>): Promise<{ code: number; mes
  * is recorded and throws. The adapter catches broadly, so the test asserts
  * on the record, not only on the exception.
  */
-export const AGENT_MEMBERS = new Set<PropertyKey>(['ref', 'linked', 'report', 'invoke', 'read', 'subscribe', 'onEvent']);
+export const AGENT_MEMBERS = new Set<PropertyKey>(['ref', 'linked', 'report', 'session', 'ended', 'invoke', 'read', 'audit', 'currentReport', 'onEnd', 'subscribe', 'onEvent']);
 
 export function guardedApp(app: App, violations: string[]): AgentApp {
   const fail = (what: string): never => {

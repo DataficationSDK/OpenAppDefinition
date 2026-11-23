@@ -9,13 +9,14 @@ import { join } from 'node:path';
 import { capabilityContract, check } from '@openappdefinition/core';
 import type { Definition } from '@openappdefinition/core';
 import { agentManifest } from '@openappdefinition/inspect';
-import type { App, Host, Principal } from '@openappdefinition/runtime';
-import { FakeProvider, agentFor, alice, connect, delegate, errorOf, guardedApp, makeHost, needles, readJson, readText, registry, repo, ticks } from './helpers.ts';
+import type { App, ConfirmRequest, HostConfig, Host, Principal } from '@openappdefinition/runtime';
+import { toolNameOf } from '../src/index.ts';
+import { FakeProvider, agentFor, agentSession, alice, connect, errorOf, guardedApp, makeHost, needles, readJson, readText, registry, repo, ticks } from './helpers.ts';
 import type { Session } from './helpers.ts';
 
 const EXAMPLES = ['expense-agent', 'trip-savings', 'purchase-approval', 'support-dashboard'];
 
-async function loadExample(name: string): Promise<{ host: Host; app: App; definition: Definition }> {
+async function loadExample(name: string, config: Partial<HostConfig> = {}): Promise<{ host: Host; app: App; definition: Definition }> {
   const definition = readJson(join(repo, 'examples', name, `${name}.oad.json`)) as Definition;
   const samplePath = join(repo, 'examples', name, 'sample-data.json');
   const sample = (existsSync(samplePath) ? readJson(samplePath) : {}) as Record<string, Record<string, unknown>>;
@@ -35,7 +36,7 @@ async function loadExample(name: string): Promise<{ host: Host; app: App; defini
     }
     providers.push(new FakeProvider(`example.${alias}`, `${m.catalog.id}:${m.name}`, handlers, m.catalog.version));
   }
-  const { host } = makeHost({ providers });
+  const { host } = makeHost({ providers, ...config });
   const r = await host.load(definition, { principal: alice });
   assert.ok(r.ok, `${name} loads`);
   if (!r.ok) throw new Error('unreachable');
@@ -62,17 +63,16 @@ function assertNoNeedles(s: Session, list: string[], label: string): void {
 for (const name of EXAMPLES) {
   test(`${name}: an agent with full access lists, reads and calls what the surface exposes`, async () => {
     const { host, app, definition } = await loadExample(name);
-    const agent = agentFor(alice);
-    delegate(host, app, agent, { actions: '*', resources: '*' });
+    const session = await agentSession(host, app, agentFor(alice));
     const violations: string[] = [];
-    const s = await connect({ host, app: guardedApp(app, violations), principal: agent });
+    const s = await connect({ host, app: guardedApp(session, violations) });
     const manifest = agentManifest(app.linked);
     const { tools } = await s.client.listTools();
-    assert.deepEqual(tools.map((t) => t.name), manifest.tools.map((t) => t.name));
+    assert.deepEqual(tools.map((t) => t.name), manifest.tools.map((t) => toolNameOf(t.name)));
     for (const t of tools) {
       assert.equal(t.inputSchema.type, 'object');
       if (t.outputSchema !== undefined) assert.equal(t.outputSchema.type, 'object');
-      const m = manifest.tools.find((x) => x.name === t.name)!;
+      const m = manifest.tools.find((x) => toolNameOf(x.name) === t.name)!;
       if (m.confirm) assert.match(t.description ?? '', /A person must confirm/);
     }
     const { resources } = await s.client.listResources();
@@ -81,7 +81,7 @@ for (const name of EXAMPLES) {
     for (const r of resources) {
       const text = await readText(s.client, r.uri);
       if (r.uri.includes('/state/')) {
-        const direct = app.read(r.name, { principal: agent });
+        const direct = session.read(r.name);
         assert.ok(direct.ok);
         assert.deepEqual(JSON.parse(text), JSON.parse(JSON.stringify(direct.ok ? direct.value ?? null : null)));
       }
@@ -91,9 +91,9 @@ for (const name of EXAMPLES) {
     for (const t of manifest.tools) {
       const required = (t.inputSchema['required'] as string[] | undefined) ?? [];
       if (required.length > 0) continue;
-      const r = await s.call(t.name, {});
+      const r = await s.call(toolNameOf(t.name), {});
       if (r.isError === true) assert.match(errorOf(r).code, /^[a-z]+\.[A-Za-z]+$/);
-      else if (tools.find((x) => x.name === t.name)?.outputSchema !== undefined) assert.ok(r.structuredContent !== undefined);
+      else if (tools.find((x) => x.name === toolNameOf(t.name))?.outputSchema !== undefined) assert.ok(r.structuredContent !== undefined);
     }
     await app.settled();
     await ticks();
@@ -113,12 +113,11 @@ for (const name of EXAMPLES) {
     const tool = manifest.tools[0]!.name;
     const resource = manifest.resources[0]!.name;
     const agent: Principal = agentFor(alice, 'narrow');
-    delegate(host, app, agent, { actions: [tool], resources: [resource] });
-    const s = await connect({ host, app, principal: agent });
-    assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), [tool]);
+    const s = await connect({ host, app: await agentSession(host, app, agent, { actions: [tool], resources: [resource] }) });
+    assert.deepEqual((await s.client.listTools()).tools.map((t) => t.name), [toolNameOf(tool)]);
     const uris = (await s.client.listResources()).resources.map((r) => r.uri).filter((u) => u.includes('/state/'));
     assert.deepEqual(uris, [`oad://${encodeURIComponent(app.ref.id)}/${encodeURIComponent(app.ref.instance)}/state/${resource}`]);
-    for (const other of manifest.tools.slice(1)) assert.equal(errorOf(await s.call(other.name, {})).message, 'There is no tool by that name that this agent may call.');
+    for (const other of manifest.tools.slice(1)) assert.deepEqual(errorOf(await s.call(toolNameOf(other.name), {})), { code: 'action.forbidden', message: 'this action is not available' });
     // Sensitive entries that the surface does not list are never resources.
     for (const [entry, e] of Object.entries((definition.state ?? {}) as Record<string, { sensitive?: boolean }>)) {
       if (e.sensitive === true && !manifest.resources.some((r) => r.name === entry)) {
@@ -132,13 +131,11 @@ for (const name of EXAMPLES) {
 
 test('trip-savings: the sensitive bank deposits are never exposed, and startOver needs a person', async () => {
   const { host, app, definition } = await loadExample('trip-savings');
-  const agent = agentFor(alice);
-  delegate(host, app, agent, { actions: '*', resources: '*' });
-  const s = await connect({ host, app, principal: agent });
+  const s = await connect({ host, app: await agentSession(host, app, agentFor(alice)) });
   const base = `oad://${app.ref.id}/${app.ref.instance}`;
   await assert.rejects(s.client.readResource({ uri: `${base}/state/deposits` }));
   const e = errorOf(await s.call('startOver'));
-  assert.equal(e.code, 'action.forbidden');
+  assert.equal(e.code, 'action.declined');
   const goal = await s.call('setGoal', { amount: 1200, by: '2026-09-01' });
   assert.notEqual(goal.isError, true);
   assert.equal(JSON.parse(await readText(s.client, `${base}/state/goal`)), 1200);
@@ -151,11 +148,9 @@ test('trip-savings: the sensitive bank deposits are never exposed, and startOver
 });
 
 test('purchase-approval: a request is made as the agent, and approval is guarded before anyone is asked', async () => {
-  const { host, app } = await loadExample('purchase-approval');
-  const agent = agentFor(alice);
-  delegate(host, app, agent, { actions: '*', resources: '*' });
   const asked: string[] = [];
-  const s = await connect({ host, app, principal: agent, confirmation: { mode: 'ask', ask: async (r) => (asked.push(r.action), true) } });
+  const { host, app } = await loadExample('purchase-approval', { confirm: async (r: ConfirmRequest) => (asked.push(r.prompt.action), true) });
+  const s = await connect({ host, app: await agentSession(host, app, agentFor(alice)), confirmation: 'ask' });
   const made = await s.call('requestPurchase', { title: 'Laptop stand', amount: 40, vendor: 'Example Supply', category: 'equipment', description: 'For the desk.', neededBy: '2026-04-01' });
   const request = made.structuredContent as { id: string; requesterId: string; status: string };
   assert.equal(request.requesterId, 'agent-1', 'the request is made as the agent, not as the person it acts for');

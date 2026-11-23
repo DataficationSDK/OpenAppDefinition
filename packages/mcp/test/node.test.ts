@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { createAgentServer } from '../src/index.ts';
 import { serveStdio } from '../src/node.ts';
-import { agentFor, alice, delegate, loadOk, makeHost, savings } from './helpers.ts';
+import { agentFor, alice, agentSession, loadOk, makeHost, savings } from './helpers.ts';
 
 function lines(stream: PassThrough): { next(): Promise<unknown> } {
   let buffer = '';
@@ -26,9 +26,7 @@ function lines(stream: PassThrough): { next(): Promise<unknown> } {
 test('serves an agent over standard input and output with a bounded read buffer', async () => {
   const { host } = makeHost();
   const app = await loadOk(host, savings());
-  const agent = agentFor(alice);
-  delegate(host, app, agent, { actions: ['total'], resources: [] });
-  const server = createAgentServer({ host, app, principal: agent });
+  const server = createAgentServer({ host, app: await agentSession(host, app, agentFor(alice), { actions: ['total'], resources: [] }) });
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const out = lines(stdout);
