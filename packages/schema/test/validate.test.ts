@@ -668,6 +668,24 @@ test('catalogs: uses, alias references, the personal trait and paging', () => {
   assert.deepEqual(catalog({}, capability({}, { requires: [{ contract: 'core:files:x', scopes: ['files.read'] }] })), ['/contracts/c/requires/0/contract']);
 });
 
+test('catalogs: a scope may say whether it is asked or given by use', () => {
+  const scopes = (scope: Record<string, unknown>) =>
+    validateDocument('catalog', {
+      oadCatalog: '0.2', id: 'com.example.c', version: '1.0.0', meta: { name: 'C', description: 'D' },
+      contracts: { c: { kind: 'capability', intent: 'Do things.', interface: { scopes: { 'things.pick': { description: 'Pick.', sensitivity: 'low', ...scope } } } } },
+    }).issues;
+  assert.deepEqual(scopes({}), []);
+  assert.deepEqual(scopes({ consent: 'asked' }), []);
+  assert.deepEqual(scopes({ consent: 'use' }), []);
+  for (const bad of ['given', 'Use', '', true, null, ['use']]) {
+    const issues = scopes({ consent: bad });
+    assert.deepEqual(issues.map((i) => i.pointer), ['/contracts/c/interface/scopes/things.pick/consent'], JSON.stringify(bad));
+  }
+  const sensitivity = scopes({ sensitivity: 'extreme' })[0]!;
+  const consent = scopes({ consent: 'always' })[0]!;
+  assert.equal(consent.keyword, sensitivity.keyword);
+});
+
 // Strings built from a pattern's own alphabet: long runs of one construct,
 // ended by a character that makes the match fail at the very end. A pattern
 // that backtracks exponentially takes seconds on these; a linear one, a few

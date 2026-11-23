@@ -100,6 +100,11 @@
     "pointer": "/contracts/reader/interface/scopes/things.read/sensitivity"
   },
   {
+    "file": "scope-unknown-consent.oadcatalog.json",
+    "violates": "consent is asked or use.",
+    "pointer": "/contracts/reader/interface/scopes/things.read/consent"
+  },
+  {
     "file": "unknown-trait.oadcatalog.json",
     "violates": "The traits defined in 0.2 are background, offline, multiUser, egress and personal.",
     "pointer": "/contracts/reader/interface/traits/0"

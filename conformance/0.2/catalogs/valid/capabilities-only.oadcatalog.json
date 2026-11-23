@@ -95,6 +95,46 @@
         "traits": ["multiUser"]
       },
       "requires": [ { "contract": "accounts", "scopes": ["balance.read"] } ]
+    },
+    "statements": {
+      "kind": "capability",
+      "intent": "Import bank statements a person chooses, and save copies where they choose.",
+      "interface": {
+        "operations": {
+          "choose": {
+            "description": "Ask the person to choose a statement file.",
+            "output": "string",
+            "scope": "statements.choose",
+            "effect": "read",
+            "interactive": true
+          },
+          "readChosen": {
+            "description": "Read the contents of a statement file the person chose.",
+            "input": { "id": { "type": "string" } },
+            "output": "string",
+            "scope": "statements.choose",
+            "effect": "read"
+          },
+          "saveCopy": {
+            "description": "Ask the person where to save a copy of a statement, and save it there.",
+            "input": { "id": { "type": "string" } },
+            "scope": "statements.save",
+            "effect": "write",
+            "interactive": true
+          }
+        },
+        "events": {
+          "statementReady": {
+            "description": "The bank published a new statement.",
+            "scope": "statements.notify"
+          }
+        },
+        "scopes": {
+          "statements.choose": { "description": "Ask you to choose statement files, and read the ones you choose.", "sensitivity": "medium", "consent": "use" },
+          "statements.save": { "description": "Ask you where to save a copy of a statement.", "sensitivity": "low", "consent": "use" },
+          "statements.notify": { "description": "Tell the app when a new statement is published.", "sensitivity": "low", "consent": "asked" }
+        }
+      }
     }
   }
 }

@@ -717,6 +717,10 @@
         "sensitivity": {
           "description": "low, medium or high. Hosts should require stronger confirmation for higher sensitivity.",
           "enum": ["low", "medium", "high"]
+        },
+        "consent": {
+          "description": "asked (the default) or use. A scope given by use promises that nothing happens under it unless a person does it themselves at that moment in the host's own interface, or has already handed the app the thing acted on; a request whose scopes are all given by use is not asked.",
+          "enum": ["asked", "use"]
         }
       },
       "additionalProperties": false
