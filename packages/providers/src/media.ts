@@ -1,60 +1,47 @@
 /**
  * Reference provider for `org.openappdefinition.core:media`. The person
- * takes the photo or makes the recording through host-supplied capture
- * callbacks; the result goes into a file store (share it with the files
- * provider so the app can read it) and the app receives its FileRef. A
- * person who cancels yields null.
- *
- * Without callbacks, the provider captures placeholder content: a one-pixel
- * PNG photo and a short silent WAV clip, so demos and tests work with no
- * device.
+ * takes the photo or makes the recording in the host's own interface,
+ * through the `InteractionHost` the host supplies; the result goes into a
+ * file store (share it with the files provider so the app can read it),
+ * recorded as handed over by that person, and the app receives its FileRef.
+ * A person who cancels yields null. Without an interaction host, both
+ * operations fail with `capability.unavailable`.
  */
-import type { AppRef, CapabilityProvider, Principal, ProviderInstance } from '@openappdefinition/runtime';
-import { FileStore, isKind } from './files.ts';
+import type { AppRef, CapabilityProvider, PersonRef, ProviderInstance } from '@openappdefinition/runtime';
+import { FileStore, isKind, nameOf } from './files.ts';
 import type { FileContent } from './files.ts';
 import { decodeBase64 } from './codec.ts';
+import { askPerson } from './interactions.ts';
+import type { InteractionHost } from './interactions.ts';
 import {
+  guarded,
   CORE_CATALOG,
   CORE_VERSION,
   Connection,
   durationMs,
   fail,
-  hostCallback,
   isObject,
   readConnect,
   readEnum,
   readInput,
+  readPerson,
   readPrincipal,
   readSignal,
   throwIfAborted,
 } from './util.ts';
 
-export interface CaptureRequest {
-  app: AppRef;
-  alias: string;
-  principal: Principal;
-  signal: AbortSignal | undefined;
-}
-
-export interface PhotoRequest extends CaptureRequest {
-  facing: 'any' | 'front' | 'back';
-}
-
-export interface AudioRequest extends CaptureRequest {
-  /** Longest recording allowed, in ms, when the app set one. */
-  maxDurationMs?: number;
-}
-
-type Captured = FileContent | null | undefined;
-
 export interface MediaOptions {
   id?: string;
   /** Where captures are stored. Default: a store of the provider's own. */
   store?: FileStore;
-  /** Takes a photo; resolve to null when the person cancels. The media type must be an image type. */
-  camera?: (request: PhotoRequest) => Captured | Promise<Captured>;
-  /** Records audio; resolve to null when the person cancels. The media type must be an audio type. */
-  microphone?: (request: AudioRequest) => Captured | Promise<Captured>;
+  /**
+   * The host's interface in which the person takes a photo or records. A
+   * photo must be an image and a recording audio. Without it, both
+   * operations fail with `capability.unavailable`.
+   */
+  interactions?: InteractionHost;
+  /** The name of an app, shown when the person is asked. */
+  appName?: (app: AppRef) => string | undefined;
 }
 
 export interface MediaProvider extends CapabilityProvider {
@@ -64,8 +51,13 @@ export interface MediaProvider extends CapabilityProvider {
 /** A 1x1 transparent PNG. */
 const PLACEHOLDER_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
-/** A WAV header for 0.1 s of 8 kHz, 8-bit mono silence. */
-function silentWav(): Uint8Array {
+/** A one-pixel PNG photo, for a scripted person's answer in tests and demos. */
+export function placeholderPhoto(name = 'photo.png'): FileContent {
+  return { name, mediaType: 'image/png', bytes: decodeBase64(PLACEHOLDER_PNG) };
+}
+
+/** A tenth of a second of silent WAV audio, for a scripted person's answer in tests and demos. */
+export function placeholderRecording(name = 'recording.wav'): FileContent {
   const samples = 800;
   const out = new Uint8Array(44 + samples);
   const view = new DataView(out.buffer);
@@ -86,20 +78,15 @@ function silentWav(): Uint8Array {
   ascii(36, 'data');
   view.setUint32(40, samples, true);
   out.fill(128, 44);
-  return out;
+  return { name, mediaType: 'audio/wav', bytes: out };
 }
 
 export function mediaProvider(options: MediaOptions = {}): MediaProvider {
   const store = options.store ?? new FileStore();
-  let photos = 0;
-  let clips = 0;
-  const camera = options.camera ?? ((): FileContent => ({ name: `photo-${++photos}.png`, mediaType: 'image/png', bytes: decodeBase64(PLACEHOLDER_PNG) }));
-  const microphone = options.microphone ?? ((): FileContent => ({ name: `recording-${++clips}.wav`, mediaType: 'audio/wav', bytes: silentWav() }));
 
-  const keep = (captured: Captured, kind: 'image' | 'audio', app: AppRef): unknown => {
-    if (captured === null || captured === undefined) return null;
+  const keep = (captured: FileContent | undefined, kind: 'image' | 'audio', app: AppRef, person: PersonRef | null): unknown => {
     if (!isObject(captured) || typeof captured.mediaType !== 'string' || !isKind(captured.mediaType, kind)) fail(kind === 'image' ? 'the camera did not give a photo' : 'the microphone did not give a recording');
-    return store.add(captured, app);
+    return store.add(captured, app, { person, via: 'capture' });
   };
 
   return {
@@ -109,38 +96,40 @@ export function mediaProvider(options: MediaOptions = {}): MediaProvider {
     pricing: { model: 'free' },
     store,
     connect(_config: unknown, ctx: unknown): ProviderInstance {
-      const { app, alias } = readConnect(ctx);
+      const { app, alias, part } = readConnect(ctx);
+      const appName = nameOf(options.appName, app);
+      const at = { app, alias, part, ...(appName === undefined ? {} : { appName }) };
       const conn = new Connection();
-      return {
+      return guarded({
         async call(operation, input, callCtx) {
           conn.check();
           const signal = readSignal(callCtx);
           throwIfAborted(signal);
           const principal = readPrincipal(callCtx);
-          const base = { app: { ...app }, alias, principal, signal };
+          const person = readPerson(callCtx);
           if (operation === 'capturePhoto') {
             const v = readInput(input, 'capturePhoto', ['facing']);
             const facing = readEnum(v['facing'], 'facing', ['any', 'front', 'back'] as const, 'any');
-            const captured = await hostCallback(() => camera({ ...base, facing }), signal, 'the photo could not be taken');
+            const result = await askPerson(options.interactions, { kind: 'capturePhoto', facing }, at, principal, person, signal);
             conn.check();
-            return keep(captured, 'image', app);
+            return result.done ? keep(result.file, 'image', app, person) : null;
           }
           if (operation === 'captureAudio') {
             const v = readInput(input, 'captureAudio', ['maxDuration']);
-            const request: AudioRequest = { ...base };
+            let maxDurationMs: number | undefined;
             if (v['maxDuration'] !== undefined) {
               const ms = durationMs(v['maxDuration']);
               if (!Number.isFinite(ms) || ms <= 0) fail('maxDuration must be a positive duration such as PT30S');
-              request.maxDurationMs = ms;
+              maxDurationMs = ms;
             }
-            const captured = await hostCallback(() => microphone(request), signal, 'the recording could not be made');
+            const result = await askPerson(options.interactions, maxDurationMs === undefined ? { kind: 'captureAudio' } : { kind: 'captureAudio', maxDurationMs }, at, principal, person, signal);
             conn.check();
-            return keep(captured, 'audio', app);
+            return result.done ? keep(result.file, 'audio', app, person) : null;
           }
           return fail(`media has no operation ${JSON.stringify(String(operation).slice(0, 64))}`);
         },
         dispose: () => conn.dispose(),
-      };
+      });
     },
   };
 }

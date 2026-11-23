@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { ManualClock } from '@openappdefinition/runtime';
-import { OFFLINE_MESSAGE, UNBOUND_MESSAGE, controlProviders, providersFor, reachesNetwork } from '../src/index.ts';
+import { OFFLINE_MESSAGE, UNBOUND_MESSAGE, controlProviders, providersFor, reachesNetwork, scriptedInteractions } from '../src/index.ts';
 import { alice, appA, counter, ctx, exampleRegistry, readJson, refuses, repo } from './helpers.ts';
 
 const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
@@ -43,7 +43,7 @@ function linkedOf(definition: unknown, extra: unknown[] = []): Linked {
 
 function setup(options: { without?: string[]; sample?: unknown } = {}): { control: ReturnType<typeof controlProviders>; online: { value: boolean } } {
   const linked = linkedOf(parent, [child]);
-  const set = providersFor(linked, { clock: new ManualClock(), newId: counter(), sample: options.sample ?? {} });
+  const set = providersFor(linked, { clock: new ManualClock(), newId: counter(), sample: options.sample ?? {}, interactions: scriptedInteractions() });
   const online = { value: true };
   const control = controlProviders(linked, set.providers, { online: () => online.value, ...(options.without === undefined ? {} : { without: options.without }) });
   return { control, online };
@@ -76,11 +76,14 @@ test('offline: services fail as unreachable and their events stop; the device ke
   await refuses(tickets.call('list', {}, ctx()), new RegExp(OFFLINE_MESSAGE));
   await refuses(notify.call('sendTo', { to: 'bob', title: 'Hi' }, ctx()), new RegExp(OFFLINE_MESSAGE));
   assert.equal(typeof (await notify.call('send', { title: 'Hi' }, ctx())), 'string', 'a notification on this device needs no network');
-  assert.deepEqual(await files.call('pick', {}, ctx()), [], 'files on the device are still there');
+  assert.deepEqual(await files.call('pick', {}, ctx()), [], 'picking files on the device still works (the person cancelled)');
   assert.equal(control.deliver('tickets', 'changed', { id: 'T-1', change: 'deleted' }), 0, 'a service that cannot be reached sends nothing');
   assert.deepEqual(heard, []);
   online.value = true;
   assert.deepEqual(await tickets.call('list', {}, ctx()), { items: [] });
+  // An event's person, as a provider says it, is passed on.
+  const clipboard = await providerOf(control, 'clipboard').connect({}, { app: appA, alias: 'clip', part: ['kid'] });
+  assert.equal(typeof clipboard.call, 'function');
   assert.equal(control.deliver('tickets', 'changed', { id: 'T-1', change: 'deleted' }), 1);
   assert.deepEqual(heard, [{ id: 'T-1', change: 'deleted' }]);
 });
@@ -96,6 +99,16 @@ test('delivering an event reaches the subscriptions of the alias, and only of a 
   assert.throws(() => control.deliver('tickets', 'exploded', {}), /no event "exploded"/);
   assert.throws(() => control.deliver('nobody', 'changed', {}), /no event/);
   assert.throws(() => control.deliver('tickets', 'changed', { when: new Date() }), /JSON data/);
+  // The person an event concerns is passed on as a provider would say it.
+  const abouts: unknown[] = [];
+  const offAbout = tickets.subscribe!('changed', (_p, about) => abouts.push(about));
+  control.deliver('tickets', 'changed', payload, { person: { id: 'bob', name: 'Bob' } });
+  control.deliver('tickets', 'changed', payload);
+  assert.deepEqual(abouts, [{ person: { id: 'bob', name: 'Bob' } }, undefined]);
+  offAbout();
+  heard.length = 0;
+  assert.throws(() => control.deliver('tickets', 'changed', payload, { person: { name: 'no id' } } as never), /about must be/);
+  assert.throws(() => control.deliver('tickets', 'changed', payload, { someone: 'x' } as never), /about must be/);
   off();
   assert.equal(control.deliver('tickets', 'changed', payload), 0);
   tickets.subscribe!('changed', (p) => heard.push(p));
@@ -123,6 +136,11 @@ test('an answer replaced from then on: a value, a failure, and the provider\'s o
   assert.throws(() => control.answer('tickets', 'list', { value: 1, error: 'x' } as never), /value \} or \{ error/);
   assert.throws(() => control.answer('tickets', 'list', { error: '' }), /message/);
   await refuses(tickets.call('list', {}, ctx(alice, AbortSignal.abort())), /cancelled/);
+  // Only the person completes an interactive operation: it can be made to fail, never answered.
+  assert.throws(() => control.answer('files', 'pick', { value: [] }), /only the person completes it/);
+  control.answer('files', 'pick', { error: 'the picker is broken' });
+  const files = await providerOf(control, 'files').connect({}, { app: appA, alias: 'files', part: [] });
+  await refuses(files.call('pick', {}, ctx()), /the picker is broken/);
 });
 
 test('a capability left unbound does not connect, by alias or by dotted part key; an unknown name is refused', async () => {

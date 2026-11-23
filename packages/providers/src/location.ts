@@ -5,13 +5,18 @@
  * (the default) snaps the position to the centre of a fixed grid cell of
  * 0.02 degrees (about 2.2 km north to south) and reports an accuracy of at
  * least 2 km, so the precise value never leaves the provider and repeated
- * requests from one place give the same answer. `maxAge` lets a position
- * measured by this app instance within that age be reused instead of
- * measuring again; positions are never shared between app instances.
+ * requests from one place give the same answer.
+ *
+ * Location is personal: the position is that of the device of the person
+ * the call is made for, and the source is told who that is. `maxAge` lets a
+ * position measured for the same person by the same app instance within
+ * that age be reused instead of measuring again; positions are never shared
+ * between people or between app instances.
  */
 import { SystemClock } from '@openappdefinition/runtime';
-import type { AppRef, CapabilityProvider, Clock, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
 import {
+  guarded,
   CORE_CATALOG,
   CORE_VERSION,
   Connection,
@@ -21,11 +26,14 @@ import {
   hostCallback,
   instanceKey,
   isObject,
+  limitOption,
   readConnect,
   readEnum,
   readInput,
   readPrincipal,
   readSignal,
+  requirePerson,
+  unavailable,
   throwIfAborted,
 } from './util.ts';
 
@@ -37,6 +45,8 @@ export interface GeoPoint {
 
 export interface PositionRequest {
   precision: 'approximate' | 'precise';
+  /** The person whose device's position is asked for. */
+  person: PersonRef;
   app: AppRef;
   alias: string;
   principal: Principal;
@@ -47,13 +57,19 @@ export interface LocationOptions {
   id?: string;
   clock?: Clock;
   /**
-   * Measures the device's position. The provider coarsens it when the app
-   * asked for an approximate one. Default: `position`.
+   * Measures the position of the device of `request.person`. The provider
+   * coarsens it when the app asked for an approximate one. Without a
+   * source, `current` fails with `capability.unavailable`: nothing answers
+   * for the person's device.
    */
   source?: (request: PositionRequest) => GeoPoint | Promise<GeoPoint>;
-  /** The fixed position the default source reports. Default latitude 0, longitude 0, accuracy 10 m. */
-  position?: GeoPoint;
+  /** Most remembered positions (one per instance and person); the least recently measured is forgotten first. Default 10000. */
+  maxRemembered?: number;
+  /** Most bytes the remembered positions take, keys counted. Default 2 MiB. */
+  maxRememberedBytes?: number;
 }
+
+export interface LocationProvider extends CapabilityProvider {}
 
 export const APPROXIMATE_CELL_DEGREES = 0.02;
 export const APPROXIMATE_ACCURACY_METERS = 2000;
@@ -83,11 +99,15 @@ export function coarsen(p: GeoPoint): GeoPoint {
   };
 }
 
-export function locationProvider(options: LocationOptions = {}): CapabilityProvider {
+export function locationProvider(options: LocationOptions = {}): LocationProvider {
   const clock = options.clock ?? new SystemClock();
-  const fixed = checkPoint(options.position ?? { latitude: 0, longitude: 0, accuracy: 10 });
-  const source = options.source ?? ((): GeoPoint => ({ ...fixed }));
+  const source = options.source;
+  const maxRemembered = limitOption(options.maxRemembered, 'maxRemembered', 10_000);
+  const maxRememberedBytes = limitOption(options.maxRememberedBytes, 'maxRememberedBytes', 2 * 1024 * 1024);
   const lastKnown = new Map<string, { point: GeoPoint; at: number; precise: boolean }>();
+  let rememberedBytes = 0;
+  /** What one remembered position costs: its key and four numbers. */
+  const cost = (key: string): number => key.length + 64;
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.location',
@@ -96,14 +116,16 @@ export function locationProvider(options: LocationOptions = {}): CapabilityProvi
     pricing: { model: 'free' },
     connect(_config: unknown, ctx: unknown): ProviderInstance {
       const { app, alias } = readConnect(ctx);
-      const key = instanceKey(app);
+      const instance = instanceKey(app);
       const conn = new Connection();
-      return {
+      return guarded({
         async call(operation, input, callCtx) {
           conn.check();
           const signal = readSignal(callCtx);
           throwIfAborted(signal);
           const principal = readPrincipal(callCtx);
+          const person = requirePerson(callCtx, 'the position');
+          const key = JSON.stringify([instance, person.id]);
           if (operation !== 'current') fail(`location has no operation ${JSON.stringify(String(operation).slice(0, 64))}`);
           const v = readInput(input, 'current', ['precision', 'maxAge']);
           const precision = readEnum(v['precision'], 'precision', ['approximate', 'precise'] as const, 'approximate');
@@ -120,20 +142,28 @@ export function locationProvider(options: LocationOptions = {}): CapabilityProvi
             point = cached.point;
             precise = cached.precise;
           } else {
-            const raw = await hostCallback(() => source({ precision, app: { ...app }, alias, principal, signal }), signal, 'the position could not be determined');
+            if (source === undefined) unavailable('this host cannot tell where a device is');
+            const raw = await hostCallback(() => source({ precision, person: { ...person }, app: { ...app }, alias, principal, signal }), signal, 'the position could not be determined');
             conn.check();
             point = checkPoint(raw);
             precise = precision === 'precise';
             // An approximate request keeps only the coarsened value, so a later precise request measures again.
             if (!precise) point = coarsen(point);
+            if (lastKnown.delete(key)) rememberedBytes -= cost(key);
             lastKnown.set(key, { point, at: now, precise });
+            rememberedBytes += cost(key);
+            while (lastKnown.size > maxRemembered || rememberedBytes > maxRememberedBytes) {
+              const oldest = lastKnown.keys().next().value as string;
+              lastKnown.delete(oldest);
+              rememberedBytes -= cost(oldest);
+            }
           }
           return precision === 'approximate' ? coarsen(point) : { ...point };
         },
         dispose: () => {
           conn.dispose();
         },
-      };
+      });
     },
   };
 }

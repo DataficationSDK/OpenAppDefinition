@@ -1,21 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ManualClock } from '@openappdefinition/runtime';
-import { APPROXIMATE_ACCURACY_METERS, coarsen, directoryProvider, locationProvider } from '../src/index.ts';
+import { APPROXIMATE_ACCURACY_METERS, ProviderError, coarsen, directoryProvider, locationProvider } from '../src/index.ts';
 import type { GeoPoint } from '../src/index.ts';
-import { aborted, agentFor, alice, appA, appB, appFor, bob, connect, ctx, refuses } from './helpers.ts';
+import { aborted, agentFor, alice, appA, appB, appFor, bob, carol, connect, ctx, refuses } from './helpers.ts';
 
 const precise: GeoPoint = { latitude: 51.507211, longitude: -0.127586, accuracy: 6.5 };
 
 test('location: approximate positions are coarsened before they leave the provider', async () => {
   const asked: string[] = [];
-  const i = await connect(locationProvider({ clock: new ManualClock(), source: (req) => (asked.push(req.precision), { ...precise }) }));
+  const i = await connect(locationProvider({ clock: new ManualClock(), source: (req) => (asked.push(`${req.precision} ${req.person.id}`), { ...precise }) }));
   const approx = (await i.call('current', {}, ctx())) as GeoPoint;
   assert.deepEqual(approx, { latitude: 51.51, longitude: -0.13, accuracy: APPROXIMATE_ACCURACY_METERS });
   assert.ok(Math.abs(approx.latitude - precise.latitude) > 0.001);
   const exact = (await i.call('current', { precision: 'precise' }, ctx())) as GeoPoint;
   assert.deepEqual(exact, precise);
-  assert.deepEqual(asked, ['approximate', 'precise']);
+  assert.deepEqual(asked, ['approximate alice', 'precise alice']);
   // Nearby points in the same cell give the same answer; the grid is stable.
   assert.deepEqual(coarsen({ latitude: 51.5001, longitude: -0.1399 }), coarsen({ latitude: 51.5199, longitude: -0.1201 }));
   assert.deepEqual(coarsen(coarsen(precise)), coarsen(precise));
@@ -53,8 +53,37 @@ test('location: maxAge reuses a recent position of the same instance only', asyn
   assert.equal(measured, 6);
 });
 
+test('location: the position is the person\'s; one person\'s is never returned for another', async () => {
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  const where: Record<string, GeoPoint> = {
+    alice: { latitude: 48.8566, longitude: 2.3522, accuracy: 5 },
+    bob: { latitude: 40.7128, longitude: -74.006, accuracy: 5 },
+    carol: { latitude: -33.8688, longitude: 151.2093, accuracy: 5 },
+  };
+  const measured: string[] = [];
+  const p = locationProvider({ clock, source: (req) => (measured.push(req.person.id), { ...where[req.person.id]! }) });
+  const i = await connect(p, {}, appA);
+  assert.deepEqual(await i.call('current', { precision: 'precise' }, ctx()), where['alice']);
+  // Within maxAge, a remembered position is reused only for the same person.
+  assert.deepEqual(await i.call('current', { precision: 'precise', maxAge: 'PT1H' }, ctx(bob)), where['bob']);
+  assert.deepEqual(await i.call('current', { precision: 'precise', maxAge: 'PT1H' }, ctx(appFor(carol))), where['carol']);
+  assert.deepEqual(await i.call('current', { precision: 'precise', maxAge: 'PT1H' }, ctx(agentFor(alice))), where['alice']);
+  assert.deepEqual(measured, ['alice', 'bob', 'carol'], 'the agent for Alice reused her own position');
+  await refuses(i.call('current', {}, ctx(agentFor(null))), /acts for no person/);
+  // Remembered positions are bounded.
+  const few = await connect(locationProvider({ clock, maxRemembered: 1, source: (req) => (measured.push(req.person.id), { ...where[req.person.id]! }) }));
+  await few.call('current', {}, ctx());
+  await few.call('current', {}, ctx(bob));
+  await few.call('current', { maxAge: 'PT1H' }, ctx());
+  assert.deepEqual(measured.slice(3), ['alice', 'bob', 'alice']);
+});
+
 test('location: refusals, bad sources and cancellation', async () => {
-  const i = await connect(locationProvider({ clock: new ManualClock() }));
+  // With no source nothing answers for the person's device.
+  const none = await connect(locationProvider({ clock: new ManualClock() }));
+  const e = await refuses(none.call('current', { precision: 'precise' }, ctx()), /cannot tell where a device is/);
+  assert.equal((e as ProviderError).code, 'capability.unavailable');
+  const i = await connect(locationProvider({ clock: new ManualClock(), source: () => ({ latitude: 0, longitude: 0, accuracy: 10 }) }));
   assert.deepEqual(await i.call('current', { precision: 'precise' }, ctx()), { latitude: 0, longitude: 0, accuracy: 10 });
   await refuses(i.call('current', { precision: 'exact' }, ctx()), /precision/);
   await refuses(i.call('current', { maxAge: '5 minutes' }, ctx()), /duration/);
@@ -79,18 +108,28 @@ const people = [
   { id: 'zoe', name: 'Zoë Lindqvist', roles: ['finance'] },
 ];
 
-test('directory: me follows the delegation chain to a person', async () => {
+test('directory: me is the person the call is made for, never an agent or the app', async () => {
   const d = directoryProvider({ people });
   const i = await connect(d);
   const aliceP = { id: 'alice', kind: 'person', name: 'Alice Moreau', roles: ['employee'], onBehalfOf: null };
   assert.deepEqual(await i.call('me', {}, ctx()), aliceP);
   assert.deepEqual(await i.call('me', {}, ctx(agentFor(alice))), aliceP);
   assert.deepEqual(await i.call('me', {}, ctx(appFor(agentFor(alice)))), aliceP);
-  await refuses(i.call('me', {}, ctx(agentFor(null))), /does not act for a person/);
-  await refuses(i.call('me', {}, ctx({ ...bob, id: 'stranger' })), /not in the directory/);
-  // An agent listed under a person's id is still followed to the person it acts for.
+  assert.equal(((await i.call('me', {}, ctx(bob))) as { id: string }).id, 'bob');
+  await refuses(i.call('me', {}, ctx(agentFor(null))), /acts for no person/);
+  await refuses(i.call('manager', {}, ctx(appFor(null))), /acts for no person/);
+  await refuses(i.call('me', {}, ctx(carol)), /not in the directory/);
+  // An agent whose own id is a listed person's is still the person it acts for.
   assert.equal(((await i.call('me', {}, ctx({ ...agentFor(bob), id: 'alice' }))) as { id: string }).id, 'bob');
-  assert.equal(d.whoIs(agentFor(bob))?.id, 'bob');
+  // The person comes from the call, not from the principal: a call made for Bob is Bob's.
+  assert.equal(((await i.call('me', {}, { ...ctx(alice), person: { id: 'bob', name: 'Bob' } })) as { id: string }).id, 'bob');
+  await refuses(i.call('me', {}, { ...ctx(alice), person: { id: '' } as never }), /not valid/);
+  assert.equal(d.whoIs('bob')?.id, 'bob');
+  assert.equal(d.whoIs({ id: 'alice', name: 'Alice' })?.name, 'Alice Moreau');
+  assert.equal(d.whoIs('carol'), undefined);
+  // Identity and roles for more than one person (the multiUser trait), for a host that maps them.
+  assert.deepEqual(d.rolesOf('bob'), ['employee', 'finance']);
+  assert.equal(d.rolesOf('carol'), undefined);
 });
 
 test('directory: get, manager, members and find', async () => {
@@ -117,4 +156,19 @@ test('directory: get, manager, members and find', async () => {
   }
   assert.throws(() => directoryProvider({ people: [{ id: 'a', name: 'A', manager: 'ghost' }] }), TypeError);
   assert.throws(() => directoryProvider({ people: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }] }), TypeError);
+});
+
+test('location: remembered positions are bounded in bytes as well as in number', async () => {
+  const clock = new ManualClock('2026-03-02T09:00:00Z');
+  let measured = 0;
+  const p = locationProvider({ clock, maxRememberedBytes: 400, source: () => (measured++, { latitude: 1, longitude: 2 }) });
+  const i = await connect(p, {}, appA);
+  const people = Array.from({ length: 6 }, (_, n) => ({ ...alice, id: `person-${n}-${'x'.repeat(40)}` }));
+  for (const who of people) await i.call('current', { maxAge: 'PT1H' }, ctx(who));
+  assert.equal(measured, 6);
+  // The newest are remembered; the oldest were forgotten to stay within the budget.
+  await i.call('current', { maxAge: 'PT1H' }, ctx(people[5]!));
+  assert.equal(measured, 6);
+  await i.call('current', { maxAge: 'PT1H' }, ctx(people[0]!));
+  assert.equal(measured, 7);
 });

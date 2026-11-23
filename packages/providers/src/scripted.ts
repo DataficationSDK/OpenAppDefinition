@@ -5,7 +5,16 @@
  * A sample document maps a capability alias to its operations' outputs:
  * `{ "<alias>": { "<operation>": <output> } }`. Every call answers with a
  * fresh deep copy of the output, so nothing an app does to a result changes
- * the sample.
+ * the sample. Answers for one person go under `"$person"`:
+ * `{ "$person": { "<person id>": { "<alias>": { "<operation>": <output> } } } }`.
+ * A call made for that person answers from there first; an answer given
+ * outside `$person` applies to everyone.
+ *
+ * Interactive operations are put to the person first, through the
+ * `interactions` option, as the reference providers do: the sample (or
+ * handler) answers only when the person completes the interaction, a
+ * cancel gives the contract's answer for a cancel, and with no interaction
+ * host the call fails with `capability.unavailable`.
  *
  * Aliases and parts: the runtime connects a provider under the alias the
  * capability has in the definition that declares it, with the part path of
@@ -25,15 +34,22 @@
  */
 import { capabilityContract, catalogTypeContext, validateValue } from '@openappdefinition/core';
 import type { CapabilityContract, Catalog, Linked } from '@openappdefinition/core';
-import type { AppRef, CapabilityProvider, Principal, ProviderInstance } from '@openappdefinition/runtime';
-import { FileStore, checkFileName, checkMediaType } from './files.ts';
-import type { FileContent } from './files.ts';
+import type { AppRef, CapabilityProvider, EventContext, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import { FILE_KINDS, FileStore, checkFileName, checkMediaType } from './files.ts';
+import type { FileContent, FileKind, FileRef } from './files.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from './filerefs.ts';
-import { Connection, Ring, hasOwn, isObject, limitOption, plainJson, readConnect, readSignal, throwIfAborted, untilAborted } from './util.ts';
-import type { IdSource } from './util.ts';
+import { askPerson } from './interactions.ts';
+import type { Interaction, InteractionHost } from './interactions.ts';
+import { guarded, BoundedLog, CORE_CATALOG, Connection, ProviderError, jsonSize, durationMs, fail, hasOwn, isObject, limitOption, plainJson, readConnect, readOnce, readPerson, readSignal, throwIfAborted, untilAborted } from './util.ts';
 
-/** `{ "<alias>": { "<operation>": <output> } }`. */
+/**
+ * `{ "<alias>": { "<operation>": <output> } }`, with answers for one person
+ * under `"$person"`: `{ "$person": { "<person id>": { "<alias>": { ... } } } }`.
+ */
 export type SampleDocument = Record<string, Record<string, unknown>>;
+
+/** The key of a sample document that holds answers for one person. */
+export const PERSON_SAMPLES = '$person';
 
 /** One capability binding a definition tree makes the host connect. */
 export interface TreeBinding {
@@ -78,6 +94,10 @@ export interface ScriptedContext {
   app: AppRef;
   config: unknown;
   principal: Principal;
+  /** The person the call is made for, or null. */
+  person: PersonRef | null;
+  /** The call's `once` key, when it has one. */
+  once?: string;
   signal: AbortSignal | undefined;
 }
 
@@ -91,6 +111,10 @@ export interface ScriptedCall {
   app: AppRef;
   input: unknown;
   principal: Principal;
+  /** The person the call was made for, or null. */
+  person: PersonRef | null;
+  /** The call's `once` key, when it had one. */
+  once?: string;
   /** Whether the call answered (from a handler or a sample) or failed. */
   ok: boolean;
 }
@@ -103,14 +127,20 @@ export interface ScriptedOptions {
   handlers?: Record<string, ScriptedHandler>;
   /** Most calls kept in the record; older ones are dropped. Default 1000. */
   maxCalls?: number;
+  /** Most bytes the record of calls keeps; older calls are dropped. An input larger than 64 KiB is recorded as null. Default 8 MiB. */
+  maxCallBytes?: number;
   /** Prefix of provider ids. Default `org.openappdefinition.providers.scripted`. */
   idPrefix?: string;
   /** The store issued file references go into. Default: a store of the scripted providers' own. */
   store?: FileStore;
-  /** Id source for that default store. */
-  newId?: IdSource;
   /** Content for file references in samples, keyed by the sample reference's `uri` (or `id`). */
   files?: Record<string, { bytes: Uint8Array | string; mediaType: string }>;
+  /**
+   * The host's interface in which the person completes an interactive
+   * operation. Without it, every interactive operation fails with
+   * `capability.unavailable`.
+   */
+  interactions?: InteractionHost;
 }
 
 export interface Scripted {
@@ -118,21 +148,22 @@ export interface Scripted {
   readonly providers: CapabilityProvider[];
   /** The file store that file references in sample outputs are issued from. */
   readonly store: FileStore;
-  /** Calls made so far, oldest first, optionally for one alias (or dotted part key) or operation. */
-  calls(filter?: { alias?: string; operation?: string }): ScriptedCall[];
+  /** Calls made so far, oldest first, optionally for one alias (or dotted part key), operation or person. */
+  calls(filter?: { alias?: string; operation?: string; person?: string }): ScriptedCall[];
   clearCalls(): void;
   /**
    * Pushes a capability event to every live connection made under `alias`,
    * or, for a dotted key such as `savings.bank`, to the connections of that
    * part only. Returns how many listeners heard it. Throws when the
-   * capability's contract has no such event.
+   * capability's contract has no such event. `about` names the person the
+   * event concerns; an event of a personal capability needs one.
    */
-  emit(alias: string, event: string, payload: unknown): number;
+  emit(alias: string, event: string, payload: unknown, about?: EventContext): number;
   /** Sets or, with undefined, removes the handler for one operation. */
   handle(alias: string, operation: string, handler: ScriptedHandler | undefined): void;
   /** The provider for a contract, if the tree uses it. */
   providerFor(contractId: string, version?: string): CapabilityProvider | undefined;
-  /** Whether calls under this alias (in this part) are answered by a sample or a handler. */
+  /** Whether calls under this alias (in this part) are answered by a sample or a handler, for anyone or for some person. */
   covers(alias: string, part?: string[]): boolean;
 }
 
@@ -141,7 +172,47 @@ interface Live {
   part: string[];
   app: AppRef;
   conn: Connection;
-  listeners: Map<string, Set<(payload: unknown) => void>>;
+  listeners: Map<string, Set<(payload: unknown, about?: EventContext) => void>>;
+}
+
+/** The interaction an interactive operation puts to the person, and what it answers when they cancel. */
+function interactionFor(contractId: string, operation: string, input: Record<string, unknown>): { interaction: Interaction; cancelled: () => unknown } {
+  const name = contractId.startsWith(`${CORE_CATALOG}:`) ? contractId.slice(CORE_CATALOG.length + 1) : undefined;
+  const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+  if (name === 'files' && operation === 'pick') {
+    const accept = Array.isArray(input['accept']) ? (input['accept'].filter((k) => (FILE_KINDS as readonly unknown[]).includes(k)) as FileKind[]) : ['any' as FileKind];
+    return { interaction: { kind: 'pickFiles', accept: accept.length === 0 ? ['any'] : accept, multiple: input['multiple'] === true }, cancelled: () => [] };
+  }
+  if (name === 'files' && operation === 'save') {
+    const size = (() => {
+      try {
+        return new TextEncoder().encode(typeof input['content'] === 'string' ? input['content'] : JSON.stringify(input['content'] ?? null)).byteLength;
+      } catch {
+        return 0;
+      }
+    })();
+    return { interaction: { kind: 'saveFile', name: text(input['name']) ?? 'file', mediaType: text(input['mediaType']) ?? 'application/octet-stream', size }, cancelled: () => null };
+  }
+  if (name === 'media' && operation === 'capturePhoto') {
+    const f = input['facing'];
+    return { interaction: { kind: 'capturePhoto', facing: f === 'front' || f === 'back' ? f : 'any' }, cancelled: () => null };
+  }
+  if (name === 'media' && operation === 'captureAudio') {
+    const ms = input['maxDuration'] === undefined ? Number.NaN : durationMs(input['maxDuration']);
+    return { interaction: Number.isFinite(ms) && ms > 0 ? { kind: 'captureAudio', maxDurationMs: ms } : { kind: 'captureAudio' }, cancelled: () => null };
+  }
+  if (name === 'share' && operation === 'send') {
+    const share: Interaction = { kind: 'share' };
+    if (text(input['title']) !== undefined) share.title = text(input['title'])!;
+    if (text(input['text']) !== undefined) share.text = text(input['text'])!;
+    if (text(input['url']) !== undefined) share.url = text(input['url'])!;
+    if (Array.isArray(input['files'])) share.files = input['files'] as FileRef[];
+    return { interaction: share, cancelled: () => false };
+  }
+  return {
+    interaction: { kind: 'operation', contract: contractId, operation, input },
+    cancelled: () => fail('the person did not complete it'),
+  };
 }
 
 function slug(text: string): string {
@@ -153,17 +224,24 @@ function dotted(part: string[], alias: string): string {
 }
 
 export function scriptedProviders(linked: Linked, sample: unknown = {}, options: ScriptedOptions = {}): Scripted {
-  const samples: SampleDocument = isObject(sample) ? (plainJson(sample, 'the sample document') as SampleDocument) : {};
+  const doc: SampleDocument = isObject(sample) ? (plainJson(sample, 'the sample document') as SampleDocument) : {};
+  const samples: SampleDocument = {};
+  for (const [k, v] of Object.entries(doc)) if (!k.startsWith('$')) samples[k] = v;
+  /** Samples for one person, by person id. */
+  const perPerson = new Map<string, SampleDocument>();
+  const byPerson = doc[PERSON_SAMPLES];
+  if (isObject(byPerson)) for (const [id, d] of Object.entries(byPerson)) if (isObject(d)) perPerson.set(id, d as SampleDocument);
+  const appName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
   const handlers = new Map<string, ScriptedHandler>(Object.entries(options.handlers ?? {}));
-  const record = new Ring<ScriptedCall>(limitOption(options.maxCalls, 'maxCalls', 1000));
+  const record = new BoundedLog<ScriptedCall>(limitOption(options.maxCalls, 'maxCalls', 1000), limitOption(options.maxCallBytes, 'maxCallBytes', 8 * 1024 * 1024));
   const prefix = options.idPrefix ?? 'org.openappdefinition.providers.scripted';
-  const store = options.store ?? new FileStore(options.newId === undefined ? {} : { newId: options.newId });
+  const store = options.store ?? new FileStore();
   const fileContent = new Map<string, { bytes: Uint8Array | string; mediaType: string }>(Object.entries(options.files ?? {}));
   const bindings = treeBindings(linked);
   const live: Live[] = [];
   const groups = new Map<string, { contractId: string; version: string; contract: CapabilityContract; provider: CapabilityProvider }>();
 
-  const hasSamples = (key: string): boolean => hasOwn(samples, key) && isObject(samples[key]);
+  const hasSamples = (key: string): boolean => (hasOwn(samples, key) && isObject(samples[key])) || [...perPerson.values()].some((d) => hasOwn(d, key) && isObject(d[key]));
   const hasHandlers = (key: string): boolean => [...handlers.keys()].some((k) => k.startsWith(`${key}.`) && !k.slice(key.length + 1).includes('.'));
 
   /** The key a connection answers from: its dotted part key when the document has one, else its alias. */
@@ -175,8 +253,8 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
     return alias;
   };
 
-  /** Replaces sample file references with ones the store issued to `app`. */
-  const issueFiles = (app: AppRef, ref: Record<string, unknown>): unknown => {
+  /** Replaces sample file references with ones the store issued to `app`, handed over for `person`. */
+  const issueFiles = (app: AppRef, person: PersonRef | null, ref: Record<string, unknown>): unknown => {
     const sampleKey = typeof ref['uri'] === 'string' ? ref['uri'] : typeof ref['id'] === 'string' ? ref['id'] : undefined;
     let name = 'file';
     try {
@@ -195,7 +273,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
     if (given !== undefined) content = { name, mediaType: given.mediaType, bytes: given.bytes };
     else if (sampleType?.startsWith('image/') === true) content = { name, mediaType: 'image/svg+xml', bytes: placeholderSvg(name) };
     else content = { name, mediaType: sampleType ?? 'application/octet-stream', bytes: '' };
-    return store.add(content, app);
+    return store.add(content, app, { person, via: 'sample' });
   };
 
   const makeProvider = (contractId: string, version: string, contract: CapabilityContract, catalog: Catalog): CapabilityProvider => ({
@@ -215,30 +293,54 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
       });
       const operations = contract.interface.operations ?? {};
       const events = contract.interface.events ?? {};
-      return {
+      return guarded({
         async call(operation, input, callCtx) {
           me.conn.check();
           const signal = readSignal(callCtx);
           throwIfAborted(signal);
           const principal = (isObject(callCtx) ? callCtx['principal'] : undefined) as Principal;
-          const entry: ScriptedCall = { alias, part: [...part], operation: String(operation), app: { ...app }, input: safeCopy(input), principal: safeCopy(principal) as Principal, ok: false };
-          record.push(entry);
-          if (typeof operation !== 'string' || !hasOwn(operations, operation)) throw new Error(`the contract of ${alias} has no operation ${JSON.stringify(String(operation).slice(0, 64))}`);
+          const person = readPerson(callCtx);
+          const onceKey = readOnce(callCtx);
+          const inputCopy = safeCopy(input);
+          const entry: ScriptedCall = { alias, part: [...part], operation: String(operation).slice(0, 200), app: { ...app }, input: jsonSize(inputCopy) > MAX_RECORDED_INPUT ? null : inputCopy, principal: safeCopy(principal) as Principal, person, ok: false };
+          if (onceKey !== undefined) entry.once = onceKey;
+          record.push(entry, jsonSize(entry) + 64);
+          if (typeof operation !== 'string' || !hasOwn(operations, operation)) fail(`the contract of ${alias} has no operation ${JSON.stringify(String(operation).slice(0, 64))}`);
           const key = keyFor(alias, part);
           const handler = handlers.get(`${key}.${operation}`) ?? (key === alias ? undefined : handlers.get(`${alias}.${operation}`));
+          const copy = (isObject(input) ? plainJson(input, 'the input') : {}) as Record<string, unknown>;
+          // An interactive operation is the person's to complete; nothing answers it before they do.
+          if (operations[operation]!.interactive === true) {
+            const asked = interactionFor(contractId, operation, copy);
+            const at = { app, alias, part, ...(appName === undefined ? {} : { appName }) };
+            const result = await askPerson(options.interactions, asked.interaction, at, principal, person, signal);
+            me.conn.check();
+            if (!result.done) {
+              const cancelled = asked.cancelled();
+              entry.ok = true;
+              return cancelled;
+            }
+          }
           let out: unknown;
           if (handler !== undefined) {
-            const copy = (isObject(input) ? plainJson(input, 'the input') : {}) as Record<string, unknown>;
-            out = await untilAborted(Promise.resolve().then(() => handler(copy, { alias, part: [...part], operation, app: { ...app }, config: safeCopy(config), principal, signal })), signal);
+            const hctx: ScriptedContext = { alias, part: [...part], operation, app: { ...app }, config: safeCopy(config), principal, person, signal };
+            if (onceKey !== undefined) hctx.once = onceKey;
+            try {
+              out = await untilAborted(Promise.resolve().then(() => handler(copy, hctx)), signal);
+            } catch (e) {
+              // A handler is the host's own code, standing in for a service: its message is passed on as the service's.
+              if (e instanceof ProviderError) throw e;
+              fail(e instanceof Error && typeof e.message === 'string' ? e.message.slice(0, 2000) : 'the scripted answer failed');
+            }
             throwIfAborted(signal);
             entry.ok = true;
             return out === undefined ? null : structuredClone(out);
           }
-          const s = sampleFor(samples, key, operation);
-          if (!s.found) throw new Error(`no sample output for ${key}.${operation}`);
+          const s = sampleFor(samples, perPerson, person, key, operation);
+          if (!s.found) fail(`no sample output for ${key}.${operation}`);
           out = s.value === undefined ? null : structuredClone(s.value);
           const declared = operations[operation]!.output;
-          if (declared !== undefined && mentionsFileRef(catalog, declared)) out = replaceFileRefs(catalog, declared, out, (ref) => issueFiles(app, ref));
+          if (declared !== undefined && mentionsFileRef(catalog, declared)) out = replaceFileRefs(catalog, declared, out, (ref) => issueFiles(app, person, ref));
           entry.ok = true;
           return out;
         },
@@ -256,7 +358,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
           };
         },
         dispose: () => me.conn.dispose(),
-      };
+      });
     },
   });
 
@@ -275,11 +377,16 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
     calls(filter) {
       return record
         .list()
-        .filter((c) => (filter?.alias === undefined || addressed(filter.alias, c)) && (filter?.operation === undefined || c.operation === filter.operation))
+        .filter(
+          (c) =>
+            (filter?.alias === undefined || addressed(filter.alias, c)) &&
+            (filter?.operation === undefined || c.operation === filter.operation) &&
+            (filter?.person === undefined || c.person?.id === filter.person),
+        )
         .map((c) => structuredClone(c));
     },
     clearCalls: () => record.clear(),
-    emit(alias, event, payload) {
+    emit(alias, event, payload, about) {
       const known = bindings.some((b) => addressed(alias, { alias: b.alias, part: b.path }) && hasOwn(b.contract.interface.events ?? {}, event));
       if (!known) throw new Error(`the capability ${alias} has no event ${event}`);
       let heard = 0;
@@ -288,7 +395,7 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
         for (const listener of [...(l.listeners.get(event) ?? [])]) {
           heard++;
           try {
-            listener(structuredClone(payload));
+            listener(structuredClone(payload), about === undefined ? undefined : structuredClone(about));
           } catch {
             // A failing listener does not stop delivery to the others.
           }
@@ -311,11 +418,22 @@ export function scriptedProviders(linked: Linked, sample: unknown = {}, options:
   };
 }
 
-function sampleFor(samples: SampleDocument, key: string, operation: string): { found: boolean; value?: unknown } {
-  const entry = hasOwn(samples, key) ? samples[key] : undefined;
-  if (!isObject(entry) || !hasOwn(entry, operation)) return { found: false };
-  return { found: true, value: entry[operation] };
+/** The sample for a call: the person's own when the document has one, else the one for everyone. */
+function sampleFor(samples: SampleDocument, perPerson: Map<string, SampleDocument>, person: PersonRef | null, key: string, operation: string): { found: boolean; value?: unknown } {
+  const from = (doc: SampleDocument | undefined): { found: boolean; value?: unknown } => {
+    const entry = doc !== undefined && hasOwn(doc, key) ? doc[key] : undefined;
+    if (!isObject(entry) || !hasOwn(entry, operation)) return { found: false };
+    return { found: true, value: entry[operation] };
+  };
+  if (person !== null) {
+    const own = from(perPerson.get(person.id));
+    if (own.found) return own;
+  }
+  return from(samples);
 }
+
+/** Largest call input kept in the record of calls, as JSON text. */
+const MAX_RECORDED_INPUT = 64 * 1024;
 
 function safeCopy(value: unknown): unknown {
   try {
@@ -337,38 +455,67 @@ export interface SampleProblem {
  * alias that the definition or an unmapped part capability declares, or the
  * dotted key (`savings.bank`) of an unmapped part capability; every
  * operation must be in that capability's contract; and every output must
- * conform to the operation's output type.
+ * conform to the operation's output type. Answers for one person, under
+ * `$person`, are checked the same way, and the document may hold no other
+ * key that starts with `$`.
  */
 export function validateSample(linked: Linked, sample: unknown): SampleProblem[] {
   if (!isObject(sample)) return [{ path: '', message: 'the sample document must be an object' }];
+  // The same limits as scriptedProviders: a document it would refuse is reported here, and nothing deeper is walked.
+  let doc: Record<string, unknown>;
+  try {
+    doc = plainJson(sample, 'the sample document') as Record<string, unknown>;
+  } catch (e) {
+    return [{ path: '', message: e instanceof ProviderError ? e.message : 'the sample document is not plain data' }];
+  }
   const problems: SampleProblem[] = [];
   const bindings = treeBindings(linked);
-  for (const alias of Object.keys(sample)) {
-    const entry = sample[alias];
-    const matches = alias.includes('.') ? bindings.filter((b) => b.path.length > 0 && dotted(b.path, b.alias) === alias) : bindings.filter((b) => b.alias === alias);
-    if (matches.length === 0) {
-      const hint = alias.includes('.') ? '; a dotted key names a part capability its parent does not map, as <part>.<alias>' : '';
-      problems.push({ path: alias, message: `the definition declares no capability ${alias} that a provider is connected for${hint}` });
-      continue;
-    }
-    if (!isObject(entry)) {
-      problems.push({ path: alias, message: 'the samples of a capability must be an object of operation outputs' });
-      continue;
-    }
-    for (const op of Object.keys(entry)) {
-      for (const b of matches) {
-        const where = b.path.length === 0 ? '' : ` (in part ${b.path.join('.')})`;
-        const operation = b.contract.interface.operations?.[op];
-        if (!isObject(operation) || !hasOwn(b.contract.interface.operations ?? {}, op)) {
-          problems.push({ path: `${alias}.${op}`, message: `the contract ${b.contractId}${where} has no operation ${op}` });
-          continue;
+  const checkDocument = (doc: Record<string, unknown>, prefix: string): void => {
+    for (const alias of Object.keys(doc)) {
+      const path = `${prefix}${alias}`;
+      if (alias.startsWith('$')) {
+        if (prefix === '' && alias === PERSON_SAMPLES) continue;
+        problems.push({ path, message: prefix === '' ? `a sample document has no section ${alias}; answers for one person go under ${PERSON_SAMPLES}` : 'answers for one person cannot hold another section' });
+        continue;
+      }
+      const entry = doc[alias];
+      const matches = alias.includes('.') ? bindings.filter((b) => b.path.length > 0 && dotted(b.path, b.alias) === alias) : bindings.filter((b) => b.alias === alias);
+      if (matches.length === 0) {
+        const hint = alias.includes('.') ? '; a dotted key names a part capability its parent does not map, as <part>.<alias>' : '';
+        problems.push({ path, message: `the definition declares no capability ${alias} that a provider is connected for${hint}` });
+        continue;
+      }
+      if (!isObject(entry)) {
+        problems.push({ path, message: 'the samples of a capability must be an object of operation outputs' });
+        continue;
+      }
+      for (const op of Object.keys(entry)) {
+        for (const b of matches) {
+          const where = b.path.length === 0 ? '' : ` (in part ${b.path.join('.')})`;
+          const operation = b.contract.interface.operations?.[op];
+          if (!isObject(operation) || !hasOwn(b.contract.interface.operations ?? {}, op)) {
+            problems.push({ path: `${path}.${op}`, message: `the contract ${b.contractId}${where} has no operation ${op}` });
+            continue;
+          }
+          if (operation.output === undefined) continue;
+          const issues = validateValue(catalogTypeContext(b.catalog), operation.output, entry[op]);
+          if (issues.length > 0) {
+            const i = issues[0]!;
+            problems.push({ path: `${path}.${op}`, message: `the output does not match ${typeof operation.output === 'string' ? operation.output : 'the output type'}${where}: ${i.pointer === '' ? '' : `${i.pointer}: `}${i.message}` });
+          }
         }
-        if (operation.output === undefined) continue;
-        const issues = validateValue(catalogTypeContext(b.catalog), operation.output, entry[op]);
-        if (issues.length > 0) {
-          const i = issues[0]!;
-          problems.push({ path: `${alias}.${op}`, message: `the output does not match ${typeof operation.output === 'string' ? operation.output : 'the output type'}${where}: ${i.pointer === '' ? '' : `${i.pointer}: `}${i.message}` });
-        }
+      }
+    }
+  };
+  checkDocument(doc, '');
+  const byPerson = doc[PERSON_SAMPLES];
+  if (byPerson !== undefined) {
+    if (!isObject(byPerson)) problems.push({ path: PERSON_SAMPLES, message: 'answers for one person must be an object keyed by person id' });
+    else {
+      for (const [id, doc] of Object.entries(byPerson)) {
+        if (id === '' || id.length > 256) problems.push({ path: `${PERSON_SAMPLES}.${id}`, message: 'a person id must be 1 to 256 characters' });
+        else if (!isObject(doc)) problems.push({ path: `${PERSON_SAMPLES}.${id}`, message: 'the answers for a person must be a sample document' });
+        else checkDocument(doc, `${PERSON_SAMPLES}.${id}.`);
       }
     }
   }

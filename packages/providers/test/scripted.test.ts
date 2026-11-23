@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Catalog, Linked } from '@openappdefinition/core';
 import { ManualClock } from '@openappdefinition/runtime';
-import { FileStore, providersFor, scriptedProviders, treeBindings, validateSample } from '../src/index.ts';
+import { FileStore, ProviderError, providersFor, scriptedInteractions, scriptedProviders, treeBindings, validateSample } from '../src/index.ts';
 import { mentionsFileRef, placeholderSvg, replaceFileRefs } from '../src/filerefs.ts';
 import type { FileRef } from '../src/index.ts';
-import { EXAMPLES, aborted, alice, appA, appB, counter, ctx, exampleRegistry, readJson, refuses, repo, ticks } from './helpers.ts';
+import { EXAMPLES, aborted, agentFor, alice, appA, appB, bob, carol, counter, ctx, exampleRegistry, readJson, refuses, repo, ticks } from './helpers.ts';
 
 const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
 
@@ -132,7 +132,8 @@ test('validateSample: unknown aliases, unknown operations and outputs that do no
 
 test('providersFor: scripted where the sample covers an alias, reference elsewhere, nothing for unknown contracts', async () => {
   const linked = linkedOf(parent, [child]);
-  const set = providersFor(linked, { clock: new ManualClock(), newId: counter('x'), sample: { notify: { send: 'scripted-ntf' } }, fileOptions: { pickable: [{ name: 'a.txt', mediaType: 'text/plain', bytes: 'hello' }] } });
+  const person = scriptedInteractions({ answers: { pickFiles: { done: true, files: [{ name: 'a.txt', mediaType: 'text/plain', bytes: 'hello' }] } } });
+  const set = providersFor(linked, { clock: new ManualClock(), newId: counter('x'), sample: { notify: { send: 'scripted-ntf' } }, interactions: person });
   assert.deepEqual(set.providers.map((p) => p.id), [
     'org.openappdefinition.providers.sample.notify',
     'org.openappdefinition.providers.records',
@@ -149,7 +150,10 @@ test('providersFor: scripted where the sample covers an alias, reference elsewhe
   // Files reach the shared store, and the set's isHostReference knows their uris.
   const files = await set.providers[2]!.connect({}, { app: appA, alias: 'files' });
   const [ref] = (await files.call('pick', {}, ctx())) as FileRef[];
-  assert.equal(set.isHostReference(ref!.uri!), true);
+  assert.equal(set.isHostReference(ref!.uri!, { app: appA }), true);
+  assert.equal(set.isHostReference(ref!.uri!, { app: appB }), false, 'a reference is good only for the instance it was issued to');
+  // The person is asked in the name of the app.
+  assert.deepEqual(person.asked()[0]!.app, { ...appA, name: 'Parent' });
   // A contract this package does not implement and the sample does not cover gets no provider.
   const savings = check(readJson(join(repo, 'examples/trip-savings/trip-savings.oad.json')), exampleRegistry()).linked!;
   assert.deepEqual(providersFor(savings, {}).providers.map((p) => p.contract), ['org.openappdefinition.core:notify']);
@@ -219,14 +223,18 @@ test('scripted: file references in sample outputs are issued by the shared store
   const registry = exampleRegistry();
   const linked = check(readJson(join(repo, 'examples/site-inspection/site-inspection.oad.json')), registry).linked!;
   const sample = readJson(join(repo, 'examples/site-inspection/sample-data.json')) as { camera: { capturePhoto: FileRef } };
-  const set = providersFor(linked, { clock: new ManualClock(), newId: counter('f'), sample });
+  const person = scriptedInteractions({ answers: { capturePhoto: { done: true } } });
+  const set = providersFor(linked, { clock: new ManualClock(), newId: counter('f'), sample, interactions: person });
   assert.equal(set.scripted.store, set.files);
   const camera = set.providers.find((p) => p.contract === 'org.openappdefinition.core:media')!;
   const instance = await camera.connect({}, { app: appA, alias: 'camera' });
   const ref = (await instance.call('capturePhoto', { facing: 'back' }, ctx())) as FileRef;
+  // The sample answers only once the person has taken the photo in the host's interface.
+  assert.deepEqual(person.asked()[0]!.interaction, { kind: 'capturePhoto', facing: 'back' });
+  assert.deepEqual(set.files.handings(ref.id), [{ app: appA, person: 'alice', via: 'sample' }]);
   assert.notEqual(ref.uri, sample.camera.capturePhoto.uri);
-  assert.equal(set.isHostReference(ref.uri!), true);
-  assert.equal(set.isHostReference(sample.camera.capturePhoto.uri!), false);
+  assert.equal(set.isHostReference(ref.uri!, { app: appA }), true);
+  assert.equal(set.isHostReference(sample.camera.capturePhoto.uri!, { app: appA }), false);
   assert.equal(ref.name, 'IMG_2048.jpg');
   assert.equal(ref.mediaType, 'image/svg+xml');
   const shown = set.files.resolve(ref.uri!, appA)!;
@@ -246,7 +254,7 @@ test('scripted: file references in sample outputs are issued by the shared store
 
 test('scripted: file content comes from the files option, and untrusted names are escaped', async () => {
   const linked = linkedOf(parent, [child]);
-  const store = new FileStore({ newId: counter('s') });
+  const store = new FileStore({ insecureIdsForTests: counter('s') });
   const s = scriptedProviders(
     linked,
     {
@@ -259,7 +267,7 @@ test('scripted: file content comes from the files option, and untrusted names ar
         save: null,
       },
     },
-    { store, files: { 'sample:notes': { bytes: 'hello', mediaType: 'text/plain' } } },
+    { store, files: { 'sample:notes': { bytes: 'hello', mediaType: 'text/plain' } }, interactions: scriptedInteractions({ answers: { pickFiles: { done: true }, saveFile: { done: true } } }) },
   );
   const files = s.providerFor('org.openappdefinition.core:files')!;
   const i = await files.connect({}, { app: appA, alias: 'files' });
@@ -297,4 +305,95 @@ test('file references are found by declared type, also inside declared types', (
   let n = 0;
   const out = replaceFileRefs(catalog, 'Report[]', [{ title: 'FileRef-looking text', photo: file, more: [file, file], maybe: null }], () => `issued-${++n}`);
   assert.deepEqual(out, [{ title: 'FileRef-looking text', photo: 'issued-1', more: ['issued-2', 'issued-3'], maybe: null }]);
+});
+
+test('scripted: an interactive operation is put to the person first; with no interaction host it is unavailable', async () => {
+  const registry = exampleRegistry();
+  const linked = check(readJson(join(repo, 'examples/site-inspection/site-inspection.oad.json')), registry).linked!;
+  const sample = readJson(join(repo, 'examples/site-inspection/sample-data.json'));
+  // No interaction host: the sample never answers by itself.
+  const bare = providersFor(linked, { clock: new ManualClock(), newId: counter('f'), sample });
+  const camera = await bare.providers.find((p) => p.contract === 'org.openappdefinition.core:media')!.connect({}, { app: appA, alias: 'camera' });
+  const e = await refuses(camera.call('capturePhoto', {}, ctx()), /no interface/);
+  assert.equal((e as ProviderError).code, 'capability.unavailable');
+  assert.equal(bare.files.list().length, 0);
+  // A person who cancels gives the contract's answer for a cancel.
+  const person = scriptedInteractions({ answers: { capturePhoto: (req) => (req.person.id === 'bob' ? { done: false } : { done: true }) } });
+  const set = providersFor(linked, { clock: new ManualClock(), newId: counter('g'), sample, interactions: person });
+  const cam = await set.providers.find((p) => p.contract === 'org.openappdefinition.core:media')!.connect({}, { app: appA, alias: 'camera' });
+  assert.equal(await cam.call('capturePhoto', {}, ctx(bob)), null);
+  assert.equal(((await cam.call('capturePhoto', {}, ctx(agentFor(carol)))) as FileRef).name, 'IMG_2048.jpg');
+  assert.deepEqual(
+    person.asked().map((a) => [a.person.id, a.agent?.id ?? null, a.app.name]),
+    [
+      ['bob', null, 'Site Inspection'],
+      ['carol', 'agent-1', 'Site Inspection'],
+    ],
+  );
+  // Location is not interactive: its sample answers at once.
+  const location = await set.providers.find((p) => p.contract === 'org.openappdefinition.core:location')!.connect({}, { app: appA, alias: 'location' });
+  assert.equal(typeof ((await location.call('current', {}, ctx())) as { latitude: number }).latitude, 'number');
+  assert.equal(person.asked().length, 2);
+});
+
+test('scripted: an interactive operation of a contract outside the core catalog is asked as an operation', async () => {
+  const reg = new MemoryRegistry();
+  reg.tryAdd(readJson(join(repo, 'catalogs/core/core.oadcatalog.json')));
+  reg.tryAdd(readJson(join(repo, 'packages/runtime/test/fixtures/catalogs/test.oadcatalog.json')));
+  const definition = {
+    oad: '0.2',
+    id: 'com.example.lookup',
+    version: '1.0.0',
+    meta: { name: 'Lookup', description: 'Asks a person to pick.' },
+    uses: { catalogs: { test: { id: 'org.openappdefinition.test', version: '^1.2.0' } } },
+    capabilities: { look: { contract: 'test:lookup', description: 'Look things up.' } },
+  };
+  const r = check(definition, reg);
+  assert.ok(r.linked !== undefined, JSON.stringify(r.diagnostics.filter((d) => d.severity === 'error')));
+  const person = scriptedInteractions({ answers: { operation: (req) => ({ done: req.person.id === 'alice' }) } });
+  const s = scriptedProviders(r.linked, { look: { pick: 'picked' } }, { interactions: person });
+  const look = await s.providers[0]!.connect({}, { app: appA, alias: 'look' });
+  assert.equal(await look.call('pick', {}, ctx()), 'picked');
+  await refuses(look.call('pick', {}, ctx(bob)), /did not complete/);
+  assert.deepEqual(person.asked()[0]!.interaction, { kind: 'operation', contract: 'org.openappdefinition.test:lookup', operation: 'pick', input: {} });
+});
+
+test('scripted: answers for one person come first; an answer with no person applies to everyone', async () => {
+  const linked = linkedOf(parent, [child]);
+  const sample = {
+    tickets: { list: { items: [{ id: 'everyone' }] }, get: null },
+    $person: {
+      bob: { tickets: { list: { items: [{ id: 'bob only' }] } } },
+      carol: { 'kid.clip': { read: 'carol in the part' } },
+    },
+  };
+  assert.deepEqual(validateSample(linked, sample), []);
+  const s = scriptedProviders(linked, sample);
+  const records = s.providerFor('org.openappdefinition.core:records')!;
+  const i = await records.connect({ collection: 'tickets' }, { app: appA, alias: 'tickets' });
+  assert.deepEqual(await i.call('list', {}, ctx(alice)), { items: [{ id: 'everyone' }] });
+  assert.deepEqual(await i.call('list', {}, ctx(bob)), { items: [{ id: 'bob only' }] });
+  assert.deepEqual(await i.call('list', {}, ctx(agentFor(bob))), { items: [{ id: 'bob only' }] });
+  assert.equal(await i.call('get', { id: 'x' }, ctx(bob)), null, 'what Bob has no answer of his own for comes from the general one');
+  assert.deepEqual(s.calls({ person: 'bob' }).map((c) => c.operation), ['list', 'list', 'get']);
+  assert.deepEqual(s.calls({ person: 'alice' })[0]!.person, { id: 'alice', name: 'Alice' });
+  // A capability only one person has answers for is covered, and answers nobody else.
+  assert.equal(s.covers('clip', ['kid']), true);
+  const clip = await s.providerFor('org.openappdefinition.core:clipboard')!.connect({}, at('clip', ['kid']));
+  assert.equal(await clip.call('read', {}, ctx(carol)), 'carol in the part');
+  await refuses(clip.call('read', {}, ctx(alice)), /no sample output for kid\.clip\.read/);
+  // Handlers and events see the person too.
+  s.handle('tickets', 'count', (_input, c) => ({ count: c.person?.id === 'carol' ? 3 : 0 }));
+  assert.deepEqual(await i.call('count', {}, ctx(carol)), { count: 3 });
+  const abouts: unknown[] = [];
+  i.subscribe!('changed', (_p, about) => abouts.push(about));
+  s.emit('tickets', 'changed', { id: 'T-1', change: 'deleted' }, { person: { id: 'bob' } });
+  s.emit('tickets', 'changed', { id: 'T-1', change: 'deleted' });
+  assert.deepEqual(abouts, [{ person: { id: 'bob' } }, undefined]);
+  // Problems in the per-person section are reported where they are.
+  assert.deepEqual(
+    validateSample(linked, { $person: { bob: { tickets: { list: 5 }, nobody: {} }, '': {} }, $people: {} }).map((p) => p.path),
+    ['$people', '$person.bob.tickets.list', '$person.bob.nobody', '$person.'],
+  );
+  assert.deepEqual(validateSample(linked, { $person: [] }).map((p) => p.path), ['$person']);
 });

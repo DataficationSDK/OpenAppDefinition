@@ -49,6 +49,7 @@ const definition = {
     note: { description: 'Add a note.', input: { text: { type: 'string', description: 'Text.' } }, steps: [{ call: 'notes.create', with: { fields: { text: '=input.text' } } }] },
   },
   rules: { onNote: { description: 'Count note changes.', when: { event: 'notes.changed' }, do: [{ set: 'state.heard', to: '=state.heard + 1' }] } },
+  surfaces: { agent: {}, visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'Notes' } } } } } },
 };
 
 test('host: a dot segment that passes a grant condition is still refused, and the secret stays out of the audit log', async () => {
@@ -67,6 +68,8 @@ test('host: a dot segment that passes a grant condition is still refused, and th
   const loaded = await host.load(definition, { principal: alice });
   assert.ok(loaded.ok, loaded.ok ? '' : `${loaded.error.message} ${JSON.stringify(loaded.diagnostics)}`);
   const app = loaded.app;
+  // An event of a capability that names no person reaches each active session: Alice's, while she has the app open.
+  await app.open('visual');
   const ctx = { principal: alice, surface: null } as const;
   assert.ok((await app.invoke('fetch', { path: '/v1/tickets/42' }, ctx)).ok);
   assert.equal(app.snapshot().state['status'], 200);
@@ -83,7 +86,7 @@ test('host: a dot segment that passes a grant condition is still refused, and th
   await ticks(3);
   await app.settled();
   assert.equal(app.snapshot().state['heard'], 1);
-  assert.equal(set.records.snapshot().collections['notes']?.records.length, 1);
+  assert.equal(set.records.snapshot().collections.find((c) => c.name === 'notes')?.records.length, 1);
   assert.ok(!JSON.stringify(host.audit.snapshot()).includes('host-secret'));
   await app.dispose();
 });

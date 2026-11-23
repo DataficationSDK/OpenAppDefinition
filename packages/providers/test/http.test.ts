@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canonicalOrigin, httpProvider } from '../src/index.ts';
 import type { FetchLike, HttpOptions } from '../src/index.ts';
-import { aborted, alice, appA, ctx, refuses } from './helpers.ts';
+import { ManualClock } from '@openappdefinition/runtime';
+import { aborted, agentFor, alice, appA, bob, carol, ctx, refuses, ticks } from './helpers.ts';
 import type { ProviderInstance } from '@openappdefinition/runtime';
 
 const ORIGIN = 'https://api.example.com';
@@ -259,6 +260,13 @@ test('http: headers an app must not set are refused', async () => {
     { 'X-A': '1', 'x-a': '2' },
   ];
   for (const headers of refused) await refuses(api.call('get', { path: '/', headers }, ctx()), /header/);
+  // Every header the contract lists, and every name under its prefixes, is refused rather than dropped.
+  const listed = [
+    'host', 'cookie', 'cookie2', 'set-cookie', 'set-cookie2', 'connection', 'keep-alive', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'content-length', 'expect',
+    'origin', 'referer', 'via', 'forwarded', 'max-forwards', 'http2-settings', 'accept-encoding', 'accept-charset', 'date', 'dnt', 'access-control-request-headers',
+    'access-control-request-method', 'x-real-ip', 'x-original-url', 'x-rewrite-url', 'proxy-x', 'sec-x', 'x-forwarded-x', 'x-http-method-override', 'x-http-method', 'x-method-override',
+  ];
+  for (const name of listed) await refuses(api.call('get', { path: '/', headers: { [name]: 'x' } }, ctx()), new RegExp(`header ${name} cannot be set`));
   await refuses(api.call('get', { path: '/', headers: { 'x-a': 5 } as unknown as Record<string, string> }, ctx()), /header/);
   assert.equal(r.sent.length, 0);
   await api.call('get', { path: '/', headers: { Accept: 'application/json', 'X-Custom': 'yes', authorization: 'Bearer app-own' } }, ctx());
@@ -317,22 +325,27 @@ test('http: auth host without connected credentials fails without naming any', a
   assert.ok(!e2.message.includes(TOKEN));
 });
 
-test('http: per-call credentials see the principal and a custom header name', async () => {
+test('http: the credential lookup is told the instance and the capability, never who calls; every caller carries the same', async () => {
   const r = recorder();
-  const seen: string[] = [];
+  const seen: unknown[] = [];
+  let connected = true;
   const p = httpProvider({
     fetch: r.fetch,
-    secrets: ({ origin, principal }) => {
-      seen.push(`${origin} ${principal.id}`);
-      return principal.id === 'alice' ? { header: 'X-Api-Key', value: 'k-alice-123456' } : undefined;
+    secrets: (request) => {
+      seen.push(request);
+      return connected ? { header: 'X-Api-Key', value: 'k-owner-123456' } : undefined;
     },
   });
-  const api = await p.connect({ origin: ORIGIN, auth: 'host' }, { app: appA, alias: 'api' });
+  const api = await p.connect({ origin: ORIGIN, auth: 'host' }, { app: appA, alias: 'api', part: ['kid'] });
   await api.call('get', { path: '/' }, ctx());
-  assert.equal(r.sent[0]!.headers['x-api-key'], 'k-alice-123456');
-  assert.deepEqual(seen, [`${ORIGIN} alice`]);
+  await api.call('get', { path: '/' }, ctx(agentFor(bob)));
+  await api.call('get', { path: '/' }, ctx(carol));
+  assert.deepEqual(r.sent.map((x) => x.headers['x-api-key']), ['k-owner-123456', 'k-owner-123456', 'k-owner-123456']);
+  assert.deepEqual(seen[0], { origin: ORIGIN, app: appA, alias: 'api', part: ['kid'] });
+  assert.ok(seen.every((x) => Object.keys(x as object).sort().join() === 'alias,app,origin,part'), 'nothing about the caller');
   await refuses(api.call('get', { path: '/', headers: { 'x-api-key': 'mine' } }, ctx()), /set by the host/);
-  await refuses(api.call('get', { path: '/' }, ctx({ ...alice, id: 'bob' })), /no credentials/);
+  connected = false;
+  await refuses(api.call('get', { path: '/' }, ctx()), /no credentials/);
 });
 
 test('http: redirects are returned, never followed', async () => {
@@ -391,6 +404,9 @@ test('http: bodies are decoded per the declared content type', async () => {
     [new Response('', { headers: { 'content-type': 'application/json' } }), null],
     [new Response(null, { status: 204 }), null],
     [new Response('café'), 'café'],
+    // Binary content is decoded as UTF-8 text with invalid sequences replaced, so it cannot be read through http.
+    [new Response(new Uint8Array([0xff, 0xfe, 0x41, 0xc3]), { headers: { 'content-type': 'application/octet-stream' } }), '\ufffd\ufffdA\ufffd'],
+    [new Response(new Uint8Array([0x7b, 0xff, 0x7d]), { headers: { 'content-type': 'application/json' } }), '{\ufffd}'],
   ];
   for (const [response, body] of cases) {
     const api = await connected({ fetch: async () => response });
@@ -486,4 +502,136 @@ test('http: query values are encoded and cannot change the origin or path', asyn
   const many: Record<string, string> = {};
   for (let i = 0; i < 101; i++) many[`k${i}`] = 'v';
   await refuses(api.call('get', { path: '/', query: many }, ctx()), /more than 100/);
+});
+
+test('http: a send with a once key is made once and a repeat gets the first response; a get is always made', async () => {
+  let n = 0;
+  const r = recorder(() => new Response(JSON.stringify({ n: ++n }), { status: 201, headers: { 'content-type': 'application/json' } }));
+  const api = await httpProvider({ fetch: r.fetch, clock: new ManualClock() }).connect({ origin: ORIGIN }, { app: appA, alias: 'api', part: [] });
+  const first = await api.call('send', { path: '/v1/reports', body: { id: 7 } }, ctx(alice, undefined, 'report:7'));
+  assert.deepEqual(await api.call('send', { path: '/v1/reports', body: { id: 7 } }, ctx(bob, undefined, 'report:7')), first);
+  assert.equal(r.sent.length, 1);
+  await refuses(api.call('send', { path: '/v1/reports', body: { id: 8 } }, ctx(alice, undefined, 'report:7')), /different input/);
+  assert.equal(r.sent.length, 1);
+  await api.call('get', { path: '/v1/reports' }, ctx(alice, undefined, 'k'));
+  await api.call('get', { path: '/v1/reports' }, ctx(alice, undefined, 'k'));
+  assert.equal(r.sent.length, 3);
+  // A failed send is not remembered.
+  let down = true;
+  const flaky = await httpProvider({
+    fetch: async () => {
+      if (down) throw new Error('connection reset');
+      return new Response('ok');
+    },
+    clock: new ManualClock(),
+  }).connect({ origin: ORIGIN }, { app: appA, alias: 'api' });
+  await refuses(flaky.call('send', { path: '/x' }, ctx(alice, undefined, 'x')), /failed/);
+  down = false;
+  assert.equal(((await flaky.call('send', { path: '/x' }, ctx(alice, undefined, 'x'))) as { body: unknown }).body, 'ok');
+});
+
+test('http: a service that does not answer in full within the time limit fails the call', async () => {
+  const clock = new ManualClock();
+  let signal: AbortSignal | undefined;
+  const hanging = await httpProvider({
+    clock,
+    timeoutMs: 5000,
+    fetch: async (_url, init) => {
+      signal = init.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    },
+  }).connect({ origin: ORIGIN }, { app: appA, alias: 'api' });
+  const pending = hanging.call('get', { path: '/' }, ctx());
+  await ticks(2);
+  clock.advance(4999);
+  await ticks(2);
+  clock.advance(1);
+  await refuses(pending, /did not answer within 5000 ms/);
+  assert.equal(signal?.aborted, true, 'the request is cancelled');
+  // A body that trickles in past the limit fails the same way.
+  const slow = await httpProvider({
+    clock,
+    timeoutMs: 5000,
+    fetch: async () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"partial"')) }), { headers: { 'content-type': 'application/json' } }),
+  }).connect({ origin: ORIGIN }, { app: appA, alias: 'api' });
+  const reading = slow.call('get', { path: '/' }, ctx());
+  await ticks(4);
+  clock.advance(5000);
+  await refuses(reading, /did not answer within 5000 ms/);
+  assert.equal(clock.pending, 0, 'no timer is left behind');
+  assert.throws(() => httpProvider({ timeoutMs: 0 }), TypeError);
+});
+
+test('http: a path with an encoded dot is refused, in either case, and nothing is sent', async () => {
+  const r = recorder();
+  const api = await connected({ fetch: r.fetch });
+  for (const path of ['/%2e', '/%2E', '/a%2eb', '/a/%2e%2e/b', '/a/.%2E/b', '/a/%2e/b']) await refuses(api.call('get', { path }, ctx()), /encoded character|\. or \.\. segments/);
+  assert.equal(r.sent.length, 0);
+});
+
+test('http: an answer the platform reached through a redirect, or from another address, is refused', async () => {
+  const answers: (() => Response)[] = [
+    () => {
+      const res = new Response('secret from an internal host');
+      Object.defineProperty(res, 'redirected', { value: true });
+      return res;
+    },
+    () => {
+      const res = new Response('from elsewhere');
+      Object.defineProperty(res, 'url', { value: 'http://169.254.169.254/latest/meta-data' });
+      return res;
+    },
+  ];
+  for (const answer of answers) {
+    const api = await connected({ fetch: async () => answer() });
+    await refuses(api.call('get', { path: '/r' }, ctx()), /another address than the service/);
+  }
+  const same = await connected({
+    fetch: async () => {
+      const res = new Response('ok');
+      Object.defineProperty(res, 'url', { value: `${ORIGIN}/r` });
+      return res;
+    },
+  });
+  assert.equal(((await same.call('get', { path: '/r' }, ctx())) as { body: unknown }).body, 'ok');
+});
+
+test('http: a deeply nested JSON body is returned as its text, and a send under a once key is made once whatever its answer', async () => {
+  const deep = '['.repeat(100_000) + ']'.repeat(100_000);
+  let posts = 0;
+  const api = await connected({
+    clock: new ManualClock(),
+    fetch: async (_url, init) => {
+      if (init.method === 'POST') posts++;
+      return new Response(deep, { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const got = (await api.call('get', { path: '/deep' }, ctx())) as { body: unknown };
+  assert.equal(typeof got.body, 'string');
+  const shallow = (await (await connected({ fetch: async () => new Response('[[[1]]]', { headers: { 'content-type': 'application/json' } }) })).call('get', { path: '/' }, ctx())) as { body: unknown };
+  assert.deepEqual(shallow.body, [[[1]]]);
+  // The answer is too large to keep, so a repeat is refused rather than sent again.
+  await api.call('send', { path: '/pay', body: { amount: 5 } }, ctx(alice, undefined, 'pay-1'));
+  await refuses(api.call('send', { path: '/pay', body: { amount: 5 } }, ctx(alice, undefined, 'pay-1')), /already made under the same once key/);
+  assert.equal(posts, 1);
+  // An effect whose answer failed after the service received it stays made.
+  let calls = 0;
+  const broken = await connected({
+    clock: new ManualClock(),
+    fetch: async () => {
+      calls++;
+      return new Response(new ReadableStream({ pull: (c) => c.error(new Error('reset')) }));
+    },
+  });
+  await refuses(broken.call('send', { path: '/pay' }, ctx(alice, undefined, 'k')), /could not be read/);
+  await refuses(broken.call('send', { path: '/pay' }, ctx(alice, undefined, 'k')), /already made/);
+  assert.equal(calls, 1);
+});
+
+test('http: once records keep a digest of the input and a bounded answer, so many large sends retain little', async () => {
+  const big = 'a'.repeat(200_000);
+  const api = await connected({ clock: new ManualClock(), fetch: async () => new Response(big) });
+  for (let k = 0; k < 20; k++) await api.call('send', { path: '/x', body: big, encoding: 'text' }, ctx(alice, undefined, `k${k}`));
+  await refuses(api.call('send', { path: '/x', body: big, encoding: 'text' }, ctx(alice, undefined, 'k3')), /already made/);
+  await refuses(api.call('send', { path: '/x', body: `${big}b`, encoding: 'text' }, ctx(alice, undefined, 'k3')), /different input/);
 });

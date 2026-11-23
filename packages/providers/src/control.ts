@@ -11,14 +11,15 @@
  *   it, through the same subscription the runtime holds, so it meets the
  *   runtime's payload and grant checks like any other;
  * - the answer of one operation can be replaced, with a value or a failure,
- *   from then on.
+ *   from then on; an interactive operation can be made to fail, never
+ *   answered with a value, since only the person completes it.
  *
  * A capability is named by its alias, which addresses every connection made
  * under that alias, or by the dotted key of a part capability its parent
  * does not map (`savings.bank`), which addresses that part's connection only.
  */
 import type { Linked } from '@openappdefinition/core';
-import type { CapabilityProvider, ProviderInstance } from '@openappdefinition/runtime';
+import type { CapabilityProvider, EventContext, ProviderInstance } from '@openappdefinition/runtime';
 import { treeBindings } from './scripted.ts';
 import type { TreeBinding } from './scripted.ts';
 import { CORE_CATALOG, ProviderError, hasOwn, isObject, plainJson, readConnect, readSignal, throwIfAborted } from './util.ts';
@@ -68,17 +69,22 @@ export interface ProviderControl {
    * Delivers an event of a capability to every live subscription made under
    * `key`, as its provider would, and returns how many listeners heard it
    * (zero when the app does not listen to that event, and while offline for
-   * a capability that reaches a network). Throws `TypeError` when the app
-   * declares no such capability or its contract has no such event.
+   * a capability that reaches a network). `about` names the person the
+   * event concerns, as a provider says it; an event of a personal capability
+   * reaches the app only with one. Throws `TypeError` when the app declares
+   * no such capability or its contract has no such event, or `about` is
+   * not `{ person: { id, name? } }`.
    */
-  deliver(key: string, event: string, payload: unknown): number;
+  deliver(key: string, event: string, payload: unknown, about?: EventContext): number;
   /**
    * Replaces the answer of one operation from now on: `{ value }` is returned
    * (a fresh copy for every call), `{ error }` fails the call with that
    * message, `undefined` gives the provider its own answers back. While
    * offline, an operation that reaches a network still fails as unreachable.
    * Throws `TypeError` when the app declares no such capability or its
-   * contract has no such operation, or the answer is not one of these.
+   * contract has no such operation, the answer is not one of these, or it
+   * is a value for an interactive operation (which only the person
+   * completes, in the host's interface).
    */
   answer(key: string, operation: string, answer: ControlledAnswer | undefined): void;
 }
@@ -88,7 +94,19 @@ interface Subscription {
   alias: string;
   part: string[];
   event: string;
-  listener: (payload: unknown) => void;
+  listener: (payload: unknown, about?: EventContext) => void;
+}
+
+function readAbout(about: unknown): EventContext | undefined {
+  if (about === undefined) return undefined;
+  if (!isObject(about)) throw new TypeError('about must be { person: { id, name? } }');
+  const keys = Object.keys(about);
+  if (keys.length === 0) return {};
+  const p = about['person'];
+  if (keys.length !== 1 || !isObject(p) || typeof p['id'] !== 'string' || p['id'] === '' || p['id'].length > 256 || (p['name'] !== undefined && typeof p['name'] !== 'string')) {
+    throw new TypeError('about must be { person: { id, name? } }');
+  }
+  return { person: typeof p['name'] === 'string' ? { id: p['id'], name: p['name'] } : { id: p['id'] } };
 }
 
 function dotted(part: readonly string[], alias: string): string {
@@ -156,8 +174,8 @@ export function controlProviders(linked: Linked, providers: readonly CapabilityP
       subscribe(event, listener) {
         if (typeof event !== 'string' || typeof listener !== 'function') return () => {};
         // Events from a service stop while the service cannot be reached.
-        const guarded = (payload: unknown): void => {
-          if (!offline()) listener(payload);
+        const guarded = (payload: unknown, about?: EventContext): void => {
+          if (!offline()) listener(payload, about);
         };
         const s: Subscription = { contractId, alias, part, event, listener: guarded };
         subscriptions.add(s);
@@ -205,7 +223,7 @@ export function controlProviders(linked: Linked, providers: readonly CapabilityP
   return {
     providers: wrapped,
     without,
-    deliver(key, event, payload) {
+    deliver(key, event, payload, about) {
       const matches = known(key).filter((b) => typeof event === 'string' && hasOwn(b.contract.interface.events ?? {}, event));
       if (matches.length === 0) throw new TypeError(`the capability ${JSON.stringify(String(key))} has no event ${JSON.stringify(String(event))}`);
       let copy: unknown;
@@ -214,13 +232,14 @@ export function controlProviders(linked: Linked, providers: readonly CapabilityP
       } catch {
         throw new TypeError('an event payload must be JSON data');
       }
+      const context = readAbout(about);
       let heard = 0;
       for (const s of [...subscriptions]) {
         if (s.event !== event || !addresses(key, s.alias, s.part)) continue;
         if (!isOnline() && reachesNetwork(s.contractId)) continue;
         heard++;
         try {
-          s.listener(structuredClone(copy));
+          s.listener(structuredClone(copy), context === undefined ? undefined : structuredClone(context));
         } catch {
           // A failing listener does not stop delivery to the others.
         }
@@ -231,6 +250,9 @@ export function controlProviders(linked: Linked, providers: readonly CapabilityP
       const matches = known(key).filter((b) => typeof operation === 'string' && hasOwn(b.contract.interface.operations ?? {}, operation));
       if (matches.length === 0) throw new TypeError(`the capability ${JSON.stringify(String(key))} has no operation ${JSON.stringify(String(operation))}`);
       const a = readAnswer(answer);
+      if (a !== undefined && 'value' in a && matches.some((b) => b.contract.interface.operations?.[operation]?.interactive === true)) {
+        throw new TypeError(`${operation} asks a person for something; only the person completes it, so it cannot be given an answer`);
+      }
       if (a === undefined) answers.delete(`${key}.${operation}`);
       else answers.set(`${key}.${operation}`, a);
     },

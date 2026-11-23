@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { MemoryRegistry } from '@openappdefinition/core';
-import type { AppRef, CapabilityProvider, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = resolve(here, '../../..');
@@ -14,6 +14,7 @@ export function readJson(path: string): unknown {
 
 export const alice: Principal = { id: 'alice', kind: 'person', name: 'Alice', roles: [], onBehalfOf: null };
 export const bob: Principal = { id: 'bob', kind: 'person', name: 'Bob', roles: [], onBehalfOf: null };
+export const carol: Principal = { id: 'carol', kind: 'person', name: 'Carol', roles: [], onBehalfOf: null };
 export const agentFor = (p: Principal | null, id = 'agent-1'): Principal => ({ id, kind: 'agent', name: 'Helper', roles: [], onBehalfOf: p });
 export const appFor = (p: Principal | null, id = 'app-1'): Principal => ({ id, kind: 'app', name: 'App', roles: [], onBehalfOf: p });
 
@@ -28,11 +29,32 @@ export function counter(prefix = 'id'): () => string {
 
 export interface Ctx {
   principal: Principal;
+  person: PersonRef | null;
   signal: AbortSignal;
+  once?: string;
+  about?: unknown;
 }
 
-export function ctx(principal: Principal = alice, signal: AbortSignal = new AbortController().signal): Ctx {
-  return { principal, signal };
+/** A call context that says whom the work belongs to, as the runtime may pass it. */
+export function withAbout(c: Ctx, about: unknown): Ctx {
+  return { ...c, about };
+}
+
+/** The person a principal is or acts for, as the runtime derives `CallContext.person`. */
+export function personOfPrincipal(principal: Principal | null): PersonRef | null {
+  let p: Principal | null = principal;
+  for (let i = 0; p !== null && i < 16; i++) {
+    if (p.kind === 'person') return { id: p.id, name: p.name ?? p.id };
+    p = p.onBehalfOf;
+  }
+  return null;
+}
+
+/** A call context as the runtime builds it: the principal, its person and a signal. */
+export function ctx(principal: Principal = alice, signal: AbortSignal = new AbortController().signal, once?: string): Ctx {
+  const c: Ctx = { principal, person: personOfPrincipal(principal), signal };
+  if (once !== undefined) c.once = once;
+  return c;
 }
 
 export function aborted(): AbortSignal {

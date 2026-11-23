@@ -6,7 +6,7 @@
  * every error carries a message that is safe to show to a person.
  */
 import type { Clock } from '@openappdefinition/runtime';
-import type { AppRef, Principal } from '@openappdefinition/runtime';
+import type { AppRef, PersonRef, Principal } from '@openappdefinition/runtime';
 
 /** The catalog every reference provider implements a contract of. */
 export const CORE_CATALOG = 'org.openappdefinition.core';
@@ -16,10 +16,19 @@ export const CORE_VERSION = '0.2.0';
 /** A source of fresh, unique identifiers. */
 export type IdSource = () => string;
 
-/** What every provider operation receives from its host. */
+/**
+ * What every provider operation receives from its host: the principal
+ * acting, the person the call is made for (null when the work acts for no
+ * person), the cancellation signal and, for a call step that carries one,
+ * its `once` key.
+ */
 export interface CallContext {
   principal: Principal;
+  person: PersonRef | null;
   signal: AbortSignal;
+  once?: string;
+  /** Whom the work of the call belongs to, as the event context of an event the call schedules. */
+  about?: { person?: { id: string; name?: string } };
 }
 
 /** What `connect` receives from its host. */
@@ -34,19 +43,33 @@ export interface ConnectContext {
   part: string[];
 }
 
+/** The error codes a provider failure stands for (core section 17). */
+export type ProviderErrorCode = 'capability.failed' | 'capability.unavailable';
+
 /**
  * The only error type the providers throw. Its message is written for the
  * person using the app and never contains a secret or another app's data.
+ * `code` says what the failure stands for: `capability.unavailable` when the
+ * host cannot carry the operation out at all (an interactive operation with
+ * no interaction interface), `capability.failed` otherwise.
  */
 export class ProviderError extends Error {
-  constructor(message: string) {
+  readonly code: ProviderErrorCode;
+
+  constructor(message: string, code: ProviderErrorCode = 'capability.failed') {
     super(message);
     this.name = 'ProviderError';
+    this.code = code;
   }
 }
 
 export function fail(message: string): never {
   throw new ProviderError(message);
+}
+
+/** Fails with `capability.unavailable`. */
+export function unavailable(message: string): never {
+  throw new ProviderError(message, 'capability.unavailable');
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {
@@ -263,18 +286,55 @@ export function readSignal(ctx: unknown): AbortSignal | undefined {
   return s instanceof AbortSignal ? s : undefined;
 }
 
+const PERSON_ID = /^[^\u0000-\u001f\u007f]{1,256}$/;
+
 /**
- * The person a principal ultimately acts for: the principal itself when it
- * is a person, otherwise the first person along its `onBehalfOf` chain.
- * Undefined when the chain reaches no person.
+ * The person a call is made for, from `CallContext.person`: `{ id, name }`,
+ * or null when the work acts for no person. Never derived from anything
+ * else, so a provider cannot mistake an agent or the app for a person. A
+ * malformed person fails the call.
  */
-export function actingPerson(principal: Principal): Principal | undefined {
-  let p: Principal | null | undefined = principal;
-  for (let depth = 0; p !== null && p !== undefined && depth < 32; depth++) {
-    if (isObject(p) && p.kind === 'person' && typeof p.id === 'string') return p;
-    p = isObject(p) ? (p.onBehalfOf as Principal | null | undefined) : undefined;
+export function readPerson(ctx: unknown): PersonRef | null {
+  const p = isObject(ctx) ? ctx['person'] : undefined;
+  if (p === null || p === undefined) return null;
+  if (!isObject(p) || typeof p['id'] !== 'string' || !PERSON_ID.test(p['id'])) fail('the call names a person that is not valid');
+  const name = typeof p['name'] === 'string' && p['name'].length > 0 && p['name'].length <= 4096 ? p['name'] : p['id'];
+  return { id: p['id'], name };
+}
+
+/** The person a call is made for; fails when the work acts for no person. */
+export function requirePerson(ctx: unknown, what = 'this operation'): PersonRef {
+  const person = readPerson(ctx);
+  if (person === null) fail(`${what} acts for a person, and this work acts for no person`);
+  return person;
+}
+
+/**
+ * The `once` key of a call, when the host passed one: a string of 1 to 200
+ * code points. Anything else fails the call.
+ */
+export function readOnce(ctx: unknown): string | undefined {
+  const k = isObject(ctx) ? ctx['once'] : undefined;
+  if (k === undefined) return undefined;
+  if (typeof k !== 'string') fail('the once key must be text');
+  const n = [...k].length;
+  if (n < 1 || n > 200) fail('the once key must be 1 to 200 characters');
+  return k;
+}
+
+/**
+ * The agent that started the work of a call, if any: the acting principal
+ * when it is an agent, or the first agent along its `onBehalfOf` chain.
+ */
+export function agentOf(principal: Principal): { id: string; name?: string } | null {
+  let p: unknown = principal;
+  for (let depth = 0; isObject(p) && depth < 32; depth++) {
+    if (p['kind'] === 'agent' && typeof p['id'] === 'string') {
+      return typeof p['name'] === 'string' ? { id: p['id'], name: p['name'] } : { id: p['id'] };
+    }
+    p = p['onBehalfOf'];
   }
-  return undefined;
+  return null;
 }
 
 // Time
@@ -461,4 +521,280 @@ export class Listeners {
   clear(): void {
     this.map.clear();
   }
+}
+
+/** Canonical JSON text: object keys sorted, so equal values have equal text. */
+export function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (isObject(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+
+/** The length of a value's JSON text, or Infinity when it has none (too deep, cyclic, not data). */
+export function jsonSize(v: unknown): number {
+  try {
+    const t = JSON.stringify(v);
+    return typeof t === 'string' ? t.length : 0;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * How deeply a parsed JSON value nests, counted without recursion and
+ * stopping as soon as it passes `limit`, so a hostile document cannot
+ * exhaust the stack. Returns `limit + 1` for anything deeper.
+ */
+export function depthOf(value: unknown, limit: number): number {
+  let deepest = 0;
+  const stack: [unknown, number][] = [[value, 0]];
+  let visited = 0;
+  while (stack.length > 0) {
+    const [v, d] = stack.pop()!;
+    if (++visited > MAX_NODES * 10) return limit + 1;
+    if (d > deepest) deepest = d;
+    if (deepest > limit) return limit + 1;
+    if (v !== null && typeof v === 'object') for (const x of Object.values(v as object)) if (x !== null && typeof x === 'object') stack.push([x, d + 1]);
+  }
+  return deepest;
+}
+
+/**
+ * A list that keeps its newest entries within a count and a byte budget.
+ * An entry larger than the whole budget is not kept.
+ */
+export class BoundedLog<T> {
+  private readonly items: { item: T; bytes: number }[] = [];
+  private bytes = 0;
+  private readonly limit: number;
+  private readonly maxBytes: number;
+
+  constructor(limit: number, maxBytes: number) {
+    this.limit = limit;
+    this.maxBytes = maxBytes;
+  }
+
+  /** Adds an entry of the given size; false when it alone is larger than the budget. */
+  push(item: T, bytes: number): boolean {
+    if (!(bytes <= this.maxBytes)) return false;
+    this.items.push({ item, bytes });
+    this.bytes += bytes;
+    while (this.items.length > this.limit || this.bytes > this.maxBytes) this.bytes -= this.items.shift()!.bytes;
+    return true;
+  }
+
+  list(): T[] {
+    return this.items.map((x) => x.item);
+  }
+
+  clear(): void {
+    this.items.length = 0;
+    this.bytes = 0;
+  }
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  get byteSize(): number {
+    return this.bytes;
+  }
+}
+
+/** The SHA-256 of a text, in hex, from the platform's `crypto`. */
+export async function sha256(text: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  let out = '';
+  for (const b of digest) out += b.toString(16).padStart(2, '0');
+  return out;
+}
+
+/** How long a provider remembers an effect made under a `once` key: 30 days. */
+export const ONCE_KEEP_MS = 30 * 86_400_000;
+/** The largest answer to an effect a provider keeps to answer a repeat with, as JSON text. */
+export const ONCE_MAX_ANSWER = 16 * 1024;
+
+interface OnceEntry {
+  digest: string;
+  at: number;
+  made: boolean;
+  /** The first answer as JSON text, when it was small enough to keep. */
+  answer?: string;
+  bytes: number;
+  pending?: Promise<void>;
+}
+
+/** Bytes an entry costs beyond its answer: its identity and digest. */
+const ONCE_ENTRY_BYTES = 256;
+
+/**
+ * The effects one instance made under `once` keys (contracts section 4): an
+ * effect is performed once per identity, and a repeat with an equal input is
+ * answered as the first call was. The input is kept only as its SHA-256. A
+ * repeat with a different input is refused, a repeat while the first is in
+ * progress waits for it, and a call that failed before its effect was made
+ * is forgotten so it can be tried again.
+ *
+ * The work calls `made()` the moment its effect has happened; from then on
+ * the effect stays recorded whatever happens to the answer. An answer up to
+ * `ONCE_MAX_ANSWER` is kept to answer a repeat with; for a larger one, or
+ * an effect whose answer never came back, a repeat is refused saying the
+ * effect was already made. At most `max` effects and `maxBytes` bytes are
+ * remembered, each for 30 days; the oldest are forgotten first.
+ */
+export class OnceLog {
+  private readonly entries = new Map<string, OnceEntry>();
+  private readonly max: number;
+  private readonly maxBytes: number;
+  private bytes = 0;
+  private readonly now: () => number;
+
+  constructor(max: number, maxBytes: number, now: () => number) {
+    this.max = max;
+    this.maxBytes = maxBytes;
+    this.now = now;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get byteSize(): number {
+    return this.bytes;
+  }
+
+  async run<T>(identity: string, input: unknown, work: (made: () => void) => Promise<T>): Promise<T> {
+    const digest = await sha256(canonical(input));
+    for (let round = 0; round < 3; round++) {
+      this.expire();
+      const e = this.entries.get(identity);
+      if (e === undefined) break;
+      if (e.digest !== digest) fail('this effect was already made under the same once key with a different input');
+      if (e.pending === undefined) {
+        if (e.answer === undefined) fail('this effect was already made under the same once key');
+        return JSON.parse(e.answer) as T;
+      }
+      await e.pending;
+    }
+    if (this.entries.has(identity)) fail('this effect is still in progress under the same once key');
+    let settle: () => void = () => {};
+    const entry: OnceEntry = { digest, at: this.now(), made: false, bytes: ONCE_ENTRY_BYTES + identity.length, pending: new Promise<void>((r) => (settle = r)) };
+    this.entries.set(identity, entry);
+    this.bytes += entry.bytes;
+    this.trim(entry);
+    try {
+      const answer = await work(() => {
+        entry.made = true;
+      });
+      entry.made = true;
+      let text: string | undefined;
+      try {
+        text = JSON.stringify(answer ?? null);
+      } catch {
+        text = undefined;
+      }
+      if (text !== undefined && text.length <= ONCE_MAX_ANSWER) {
+        entry.answer = text;
+        entry.bytes += text.length;
+        this.bytes += text.length;
+        this.trim(entry);
+      }
+      return answer;
+    } catch (e) {
+      // An effect that was made stays recorded, so a repeat cannot make it twice.
+      if (!entry.made && this.entries.get(identity) === entry) this.drop(identity);
+      throw e;
+    } finally {
+      delete entry.pending;
+      settle();
+    }
+  }
+
+  private drop(key: string): void {
+    const e = this.entries.get(key);
+    if (e === undefined) return;
+    this.entries.delete(key);
+    this.bytes -= e.bytes;
+  }
+
+  /** Forgets the oldest entries, never `keep`, until within the count and the byte budget. */
+  private trim(keep: OnceEntry): void {
+    for (const [k, e] of this.entries) {
+      if (this.entries.size <= this.max && this.bytes <= this.maxBytes) return;
+      if (e !== keep && e.pending === undefined) this.drop(k);
+    }
+  }
+
+  private expire(): void {
+    const now = this.now();
+    for (const [k, e] of this.entries) {
+      if (now - e.at <= ONCE_KEEP_MS) break;
+      if (e.pending === undefined) this.drop(k);
+    }
+  }
+}
+
+/** Default limits of the `once` records of one instance. */
+export const ONCE_MAX_EFFECTS = 1000;
+export const ONCE_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Once logs by instance, for a provider factory: each instance has its own,
+ * kept across its connections, and at most `maxInstances` are kept (the
+ * least recently used is forgotten).
+ */
+export class OnceLogs {
+  private readonly logs = new Map<string, OnceLog>();
+  private readonly now: () => number;
+  private readonly maxInstances: number;
+
+  constructor(now: () => number, maxInstances = 1000) {
+    this.now = now;
+    this.maxInstances = maxInstances;
+  }
+
+  of(app: AppRef): OnceLog {
+    const key = instanceKey(app);
+    let log = this.logs.get(key);
+    if (log !== undefined) {
+      this.logs.delete(key);
+      this.logs.set(key, log);
+      return log;
+    }
+    log = new OnceLog(ONCE_MAX_EFFECTS, ONCE_MAX_BYTES, this.now);
+    this.logs.set(key, log);
+    while (this.logs.size > this.maxInstances) this.logs.delete(this.logs.keys().next().value as string);
+    return log;
+  }
+
+  /**
+   * Runs `work` for a call: once per identity when the call carries a
+   * `once` key, and plainly otherwise. `identity` names the effect within
+   * the instance (the part, the alias, the operation and, for a personal
+   * capability, the person); the key is added to it. `work` calls `made()`
+   * as soon as its effect has happened.
+   */
+  run<T>(app: AppRef, ctx: unknown, identity: unknown[], input: unknown, work: (made: () => void) => Promise<T>): Promise<T> {
+    const key = readOnce(ctx);
+    if (key === undefined) return work(() => {});
+    return this.of(app).run(JSON.stringify([...identity, key]), input, work);
+  }
+}
+
+/**
+ * Wraps a provider instance so that whatever its code throws reaches the
+ * runtime as a `ProviderError`: anything else (a stack overflow, a bug) is
+ * reported with a fixed message that names nothing.
+ */
+export function guarded<T extends { call(operation: string, input: unknown, ctx: never): Promise<unknown> }>(instance: T): T {
+  const inner = instance.call.bind(instance);
+  instance.call = (async (operation: string, input: unknown, ctx: never): Promise<unknown> => {
+    try {
+      return await inner(operation, input, ctx);
+    } catch (e) {
+      if (e instanceof ProviderError) throw e;
+      throw new ProviderError('the capability failed unexpectedly');
+    }
+  }) as T['call'];
+  return instance;
 }

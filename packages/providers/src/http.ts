@@ -24,14 +24,23 @@
  *   error or anything else the app can read; occurrences a service echoes
  *   back are replaced.
  * - The response body is read as a stream and refused once it exceeds the
- *   limit (1 MiB by default).
+ *   limit (1 MiB by default), and a service that has not answered in full
+ *   within the time limit (30 s by default) fails the call.
+ * - A `send` that carries a `once` key is made once per key; a repeat is
+ *   answered with the first response.
  */
-import type { AppRef, CapabilityProvider, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import { SystemClock } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock, ProviderInstance } from '@openappdefinition/runtime';
 import {
+  guarded,
   CORE_CATALOG,
   CORE_VERSION,
   Connection,
+  OnceLogs,
+  ProviderError,
+  clockMs,
   define,
+  depthOf,
   fail,
   hasOwn,
   isObject,
@@ -51,7 +60,7 @@ export type HttpSecret = string | { header: string; value: string };
 
 export type HttpSecrets =
   | Record<string, HttpSecret>
-  | ((request: { origin: string; app: AppRef; alias: string; principal: Principal }) => HttpSecret | undefined | Promise<HttpSecret | undefined>);
+  | ((request: { origin: string; app: AppRef; alias: string; part: string[] }) => HttpSecret | undefined | Promise<HttpSecret | undefined>);
 
 /** The subset of the platform `fetch` the provider uses. */
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -73,6 +82,10 @@ export interface HttpOptions {
   maxResponseBytes?: number;
   /** Largest request body in bytes. Default 1 MiB. */
   maxRequestBytes?: number;
+  /** Longest wait for a service to answer in full, response body included, in ms. Default 30000. */
+  timeoutMs?: number;
+  /** The clock the time limit and `once` records are timed on. */
+  clock?: Clock;
 }
 
 export const HTTP_DEFAULT_MAX_BYTES = 1024 * 1024;
@@ -83,6 +96,19 @@ const MAX_QUERY_ENTRIES = 100;
 const MAX_HEADERS = 50;
 const MAX_HEADER_VALUE = 8192;
 const MAX_RESPONSE_HEADERS = 200;
+/** Deepest parsed JSON body returned as a value; anything deeper is returned as its text. */
+const MAX_BODY_DEPTH = 60;
+
+/** Whether a response says it came from `origin`: its `url`, when the platform gives one, has that origin. */
+function answeredFrom(response: Response, origin: string): boolean {
+  const u = (response as { url?: unknown }).url;
+  if (typeof u !== 'string' || u === '') return true;
+  try {
+    return new URL(u).origin === origin;
+  } catch {
+    return false;
+  }
+}
 
 /** Header names an app may never set, matched lowercase. */
 const FORBIDDEN_HEADERS = new Set([
@@ -462,6 +488,9 @@ export interface HttpProvider extends CapabilityProvider {}
 export function httpProvider(options: HttpOptions = {}): HttpProvider {
   const maxResponse = limitOption(options.maxResponseBytes, 'maxResponseBytes', HTTP_DEFAULT_MAX_BYTES);
   const maxRequest = limitOption(options.maxRequestBytes, 'maxRequestBytes', HTTP_DEFAULT_MAX_BYTES);
+  const timeoutMs = limitOption(options.timeoutMs, 'timeoutMs', 30_000);
+  const clock = options.clock ?? new SystemClock();
+  const once = new OnceLogs(() => clockMs(clock));
   const originOpts = { allowPrivate: options.allowPrivate === true, allowHttp: options.allowHttp === true };
   // Secret keys are canonicalized once, so a lookup by the configured origin is exact.
   const secretTable = new Map<string, unknown>();
@@ -484,7 +513,7 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
     version: CORE_VERSION,
     pricing: { model: 'free' },
     connect(config: unknown, ctx: unknown): ProviderInstance {
-      const { app, alias } = readConnect(ctx);
+      const { app, alias, part } = readConnect(ctx);
       const cfg = readInput(config, 'the http config', ['origin', 'auth']);
       const origin = canonicalOrigin(cfg['origin'], originOpts);
       const auth = readEnum(cfg['auth'], 'auth', ['none', 'host'] as const, 'none');
@@ -495,12 +524,13 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
       }
       const conn = new Connection();
 
-      const credentialFor = async (principal: Principal, signal: AbortSignal | undefined): Promise<Credential | undefined> => {
+      // The credential is the owner's, connected for the origin: every call of the instance carries it, whoever is using the app.
+      const credentialFor = async (signal: AbortSignal | undefined): Promise<Credential | undefined> => {
         if (auth !== 'host') return undefined;
         if (fixed !== undefined) return fixed;
         let found: unknown;
         try {
-          found = await secretFn!({ origin, app: { ...app }, alias, principal });
+          found = await secretFn!({ origin, app: { ...app }, alias, part: [...part] });
         } catch {
           found = undefined;
         }
@@ -511,12 +541,12 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
 
       const doFetch = options.fetch ?? (globalThis as { fetch?: FetchLike }).fetch?.bind(globalThis);
 
-      return {
+      return guarded({
         async call(operation, input, callCtx) {
           conn.check();
           const signal = readSignal(callCtx);
           throwIfAborted(signal);
-          const principal = readPrincipal(callCtx);
+          readPrincipal(callCtx);
           let method: string;
           let v: Record<string, unknown>;
           if (operation === 'get') {
@@ -530,7 +560,7 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
           }
           const path = checkPath(v['path']);
           const url = buildUrl(origin, path, readQuery(v['query']));
-          const credential = await credentialFor(principal, signal);
+          const credential = await credentialFor(signal);
           const headers = readHeaders(v['headers'], credential?.header);
           let body: string | undefined;
           if (operation === 'send') {
@@ -546,6 +576,36 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
           // The last line of defence: whatever happened above, nothing leaves for another origin.
           if (url.origin !== origin) fail('the request does not stay on the configured origin');
           if (doFetch === undefined) fail('this host cannot make network requests');
+          const run = (made: () => void): Promise<unknown> => send(doFetch, url, method, headers, body, credential, signal, made);
+          // Only a send has an effect to make once; a get is a read.
+          return operation === 'send' ? once.run(app, callCtx, [part, alias, 'send'], v, run) : run(() => {});
+        },
+        dispose: () => conn.dispose(),
+      });
+
+      /** Sends one request and reads its response, within the time limit. */
+      async function send(doFetch: FetchLike, url: URL, method: string, headers: Record<string, string>, body: string | undefined, credential: Credential | undefined, outer: AbortSignal | undefined, made: () => void): Promise<unknown> {
+        throwIfAborted(outer);
+        const limit = new AbortController();
+        let timedOut = false;
+        const onOuter = (): void => limit.abort(outer?.reason);
+        outer?.addEventListener('abort', onOuter, { once: true });
+        const timer = clock.setTimer(() => {
+          timedOut = true;
+          limit.abort(new ProviderError('timed out'));
+        }, timeoutMs);
+        try {
+          return await exchange(doFetch, url, method, headers, body, credential, limit.signal, made);
+        } catch (e) {
+          if (timedOut && !(outer?.aborted ?? false)) fail(`the service at ${origin} did not answer within ${timeoutMs} ms`);
+          throw e;
+        } finally {
+          clock.clearTimer(timer);
+          outer?.removeEventListener('abort', onOuter);
+        }
+      }
+
+      async function exchange(doFetch: FetchLike, url: URL, method: string, headers: Record<string, string>, body: string | undefined, credential: Credential | undefined, signal: AbortSignal, made: () => void): Promise<unknown> {
           const init: RequestInit = {
             method,
             headers,
@@ -555,7 +615,7 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
             cache: 'no-store',
           };
           if (body !== undefined) init.body = body;
-          if (signal !== undefined) init.signal = signal;
+          init.signal = signal;
           throwIfAborted(signal);
           let response: Response;
           const pending = Promise.resolve().then(() => doFetch(url.href, init));
@@ -568,6 +628,8 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
             throwIfAborted(signal);
             return fail(`the request to ${origin} failed`);
           }
+          // The service has answered, so the request reached it: the effect is made, whatever happens to the answer.
+          made();
           if (!isObject(response) || typeof response.status !== 'number' || !isObject(response.headers)) fail(`the request to ${origin} failed`);
           if (conn.disposed) {
             await cancelBody(response);
@@ -576,6 +638,11 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
           if (response.type === 'opaqueredirect' || response.status === 0) {
             await cancelBody(response);
             fail('the service answered with a redirect, and redirects are not followed');
+          }
+          // A fetch that followed a redirect anyway (a host's own, or a polyfill) gave the answer of another address.
+          if (response.redirected === true || !answeredFrom(response, origin)) {
+            await cancelBody(response);
+            fail('the answer came from another address than the service, and redirects are not followed');
           }
           if (!Number.isInteger(response.status) || response.status < 100 || response.status > 599) {
             await cancelBody(response);
@@ -603,20 +670,20 @@ export function httpProvider(options: HttpOptions = {}): HttpProvider {
           if (bytes.byteLength > 0) {
             out = text;
             if (isJsonType(response.headers.get('content-type') ?? undefined)) {
+              let parsed: unknown = text;
               try {
                 // JSON.parse gives plain data only; a key such as __proto__ becomes an own property.
-                out = scrubValue(JSON.parse(text) as unknown, needles);
+                parsed = JSON.parse(text) as unknown;
               } catch {
-                // A service that declares JSON and sends something else (or JSON nested too deeply to
-                // walk) is answered with the text it sent.
-                out = text;
+                parsed = text;
               }
+              // A service that declares JSON and sends something else, or JSON nested deeper than an app
+              // value may be, is answered with the text it sent.
+              out = parsed !== text && depthOf(parsed, MAX_BODY_DEPTH) <= MAX_BODY_DEPTH ? scrubValue(parsed, needles) : text;
             }
           }
           return { status: response.status, headers: outHeaders, body: out };
-        },
-        dispose: () => conn.dispose(),
-      };
+      }
     },
   };
 }

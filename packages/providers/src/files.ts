@@ -3,22 +3,29 @@
  * `org.openappdefinition.core:files`.
  *
  * Every file gets a host-issued `id` and a separate `uri`, both from the
- * injected id source, so with the default source (random UUIDs) neither can
- * be guessed. Possession of a reference is not enough to read a file: the
- * store remembers which app instances were given each file (by `pick`,
- * `save` or a media capture) and refuses every other instance, whatever
- * reference it presents.
+ * injected id source; the default source gives 128 random bits, so neither
+ * can be guessed. Possession of a reference is not enough to read a file:
+ * the store remembers which app instances were issued each file (by `pick`,
+ * `save`, a media capture or a hand-over through the host), and who handed
+ * it to each, and refuses every other instance, whatever reference it
+ * presents. Within an instance a reference is good for every person of it
+ * (core section 5: a reference kept in `shared` state shares the file).
+ *
+ * Picking and saving are completed by the person in the host's interface,
+ * through the `InteractionHost` the host supplies.
  */
 import { SystemClock } from '@openappdefinition/runtime';
-import type { AppRef, CapabilityProvider, Clock, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock, PersonRef, ProviderInstance } from '@openappdefinition/runtime';
 import { decodeBase64, encodeBase64, formatRecords, parseRecords } from './codec.ts';
+import { askPerson } from './interactions.ts';
+import type { InteractionHost } from './interactions.ts';
 import {
+  guarded,
   CORE_CATALOG,
   CORE_VERSION,
   Connection,
   clockMs,
   fail,
-  hostCallback,
   instanceKey,
   isObject,
   isoFromMs,
@@ -30,6 +37,7 @@ import {
   readConnect,
   readEnum,
   readInput,
+  readPerson,
   readPrincipal,
   readSignal,
   readString,
@@ -58,14 +66,45 @@ export type FileKind = 'image' | 'video' | 'audio' | 'document' | 'spreadsheet' 
 export const FILE_KINDS: readonly FileKind[] = ['image', 'video', 'audio', 'document', 'spreadsheet', 'text', 'any'];
 
 export interface FileStoreOptions {
-  newId?: IdSource;
   clock?: Clock;
+  /**
+   * Ids for tests only: a predictable id source in place of the 128 random
+   * bits every file reference must have. Never pass it in a host; a host
+   * that does lets anyone who can guess an id read the file.
+   */
+  insecureIdsForTests?: IdSource;
   /** Largest file in bytes. Default 10 MiB. */
   maxFileBytes?: number;
   /** Most files kept. Default 1000. */
   maxFiles?: number;
+  /** Most bytes kept, all files together. Default 256 MiB. */
+  maxBytes?: number;
+  /** Most files issued to one app instance; less than `maxFiles`. Default 500. */
+  maxFilesPerInstance?: number;
+  /** Most bytes of files issued to one app instance; less than `maxBytes`. Default 64 MiB. */
+  maxBytesPerInstance?: number;
+  /** Most files one person hands to one app instance. Default 200. */
+  maxFilesPerPerson?: number;
+  /** Most bytes of files one person hands to one app instance. Default 32 MiB. */
+  maxBytesPerPerson?: number;
   /** Prefix of issued `uri` values. Default `oad-file:`. */
   uriPrefix?: string;
+}
+
+/** How a file came to an app instance. */
+export type FileVia = 'pick' | 'save' | 'capture' | 'host' | 'sample';
+
+/** Who handed a file to one app instance, and how. `person` is null when no person did (the host, a sample). */
+export interface FileHanding {
+  app: AppRef;
+  person: string | null;
+  via: FileVia;
+}
+
+/** Who hands a file to an instance, as `add` and `give` take it. */
+export interface HandedBy {
+  person?: PersonRef | string | null;
+  via?: FileVia;
 }
 
 /** A change to a file store, as `onChange` reports it. */
@@ -84,7 +123,14 @@ export interface StoredFileRecord {
   created: string;
   /** The app instances that may read it. */
   owners: AppRef[];
+  /** Who handed it to each of those instances; an owner missing here was handed over by the host. */
+  handed?: FileHanding[];
   bytes: Uint8Array;
+}
+
+interface Handing {
+  person: string | null;
+  via: FileVia;
 }
 
 interface StoredFile {
@@ -94,7 +140,19 @@ interface StoredFile {
   mediaType: string;
   bytes: Uint8Array;
   created: string;
-  owners: Set<string>;
+  /** Instance key to who handed the file to that instance. */
+  owners: Map<string, Handing>;
+}
+
+const VIAS: readonly FileVia[] = ['pick', 'save', 'capture', 'host', 'sample'];
+
+function handingOf(from: HandedBy | undefined): Handing {
+  const p = from?.person;
+  const person = typeof p === 'string' ? p : isObject(p) && typeof p.id === 'string' ? p.id : null;
+  if (person !== null && (person.length === 0 || person.length > 256)) fail('the person who handed the file is not valid');
+  const via = from?.via ?? (person === null ? 'host' : 'pick');
+  if (!VIAS.includes(via)) fail('the way the file was handed over is not known');
+  return { person, via };
 }
 
 const NAME = { min: 1, max: 255, singleLine: true };
@@ -184,14 +242,31 @@ export class FileStore {
   private readonly byUri = new Map<string, StoredFile>();
   readonly maxFileBytes: number;
   readonly maxFiles: number;
+  readonly maxFilesPerInstance: number;
+  readonly maxFilesPerPerson: number;
+  readonly maxBytes: number;
+  readonly maxBytesPerInstance: number;
+  readonly maxBytesPerPerson: number;
   private readonly prefix: string;
+  /** Files and bytes issued per instance, and per instance and person, kept up to date with `owners`. */
+  private readonly perInstance = new Map<string, { files: number; bytes: number }>();
+  private readonly perPerson = new Map<string, { files: number; bytes: number }>();
+  private totalBytes = 0;
   private readonly listeners = new Set<(change: FileStoreChange) => void>();
 
   constructor(options: FileStoreOptions = {}) {
-    this.ids = options.newId ?? secretIds();
+    this.ids = options.insecureIdsForTests ?? secretIds();
     this.clock = options.clock ?? new SystemClock();
     this.maxFileBytes = limitOption(options.maxFileBytes, 'maxFileBytes', 10 * 1024 * 1024);
     this.maxFiles = limitOption(options.maxFiles, 'maxFiles', 1000);
+    this.maxBytes = limitOption(options.maxBytes, 'maxBytes', 256 * 1024 * 1024);
+    this.maxFilesPerInstance = limitOption(options.maxFilesPerInstance, 'maxFilesPerInstance', Math.min(500, Math.max(1, this.maxFiles - 1)));
+    this.maxBytesPerInstance = limitOption(options.maxBytesPerInstance, 'maxBytesPerInstance', Math.min(64 * 1024 * 1024, Math.max(1, this.maxBytes - 1)));
+    this.maxFilesPerPerson = limitOption(options.maxFilesPerPerson, 'maxFilesPerPerson', 200);
+    this.maxBytesPerPerson = limitOption(options.maxBytesPerPerson, 'maxBytesPerPerson', 32 * 1024 * 1024);
+    // One instance can never use up the whole store.
+    if (this.maxFilesPerInstance >= this.maxFiles) throw new TypeError('maxFilesPerInstance must be less than maxFiles');
+    if (this.maxBytesPerInstance >= this.maxBytes) throw new TypeError('maxBytesPerInstance must be less than maxBytes');
     const prefix = options.uriPrefix ?? 'oad-file:';
     if (!/^[a-z][a-z0-9+.-]*:[A-Za-z0-9/._-]*$/.test(prefix) || /^(?:https?|javascript|data|blob|file):/i.test(prefix)) {
       throw new TypeError('uriPrefix must be a scheme of its own, such as oad-file:');
@@ -200,25 +275,61 @@ export class FileStore {
   }
 
   /**
-   * Whether a value is a `uri` this store issued. Suitable for the
-   * runtime's `HostConfig.isHostReference`.
+   * Whether a value is a `uri` this store issued to the app instance in
+   * `ctx`, as the runtime's `HostConfig.isHostReference` asks: a reference
+   * is good only for the instance it was issued to. Without an app to
+   * answer for, nothing is.
    */
-  readonly isHostReference = (value: string): boolean => typeof value === 'string' && this.byUri.has(value);
+  readonly isHostReference = (value: string, ctx?: { app?: AppRef }): boolean => {
+    if (typeof value !== 'string' || !isObject(ctx) || !isObject(ctx.app)) return false;
+    const f = this.byUri.get(value);
+    return f !== undefined && f.owners.has(instanceKey(ctx.app));
+  };
 
   /**
    * The bytes and media type behind an issued `uri`, so a renderer can show
-   * a file. With `app`, only a file that instance was given resolves; a
-   * renderer should always pass the app it is drawing.
+   * a file: only a file issued to the instance `app` it draws resolves.
    */
-  resolve(uri: string, app?: AppRef): { bytes: Uint8Array; mediaType: string; name: string } | undefined {
+  resolve(uri: string, app: AppRef): { bytes: Uint8Array; mediaType: string; name: string } | undefined {
     const f = typeof uri === 'string' ? this.byUri.get(uri) : undefined;
-    if (f === undefined) return undefined;
-    if (app !== undefined && !f.owners.has(instanceKey(app))) return undefined;
+    if (f === undefined || !isObject(app) || typeof app.id !== 'string' || typeof app.instance !== 'string') return undefined;
+    if (!f.owners.has(instanceKey(app))) return undefined;
     return { bytes: f.bytes.slice(), mediaType: f.mediaType, name: f.name };
   }
 
-  /** Adds a file for an app instance and returns its reference. */
-  add(content: FileContent, owner: AppRef): FileRef {
+  private personKey(instance: string, person: string): string {
+    return JSON.stringify([instance, person]);
+  }
+
+  private count(instance: string, h: Handing, sign: 1 | -1, bytes: number): void {
+    const bump = (m: Map<string, { files: number; bytes: number }>, k: string): void => {
+      const u = m.get(k) ?? { files: 0, bytes: 0 };
+      u.files += sign;
+      u.bytes += sign * bytes;
+      if (u.files <= 0) m.delete(k);
+      else m.set(k, u);
+    };
+    bump(this.perInstance, instance);
+    if (h.person !== null) bump(this.perPerson, this.personKey(instance, h.person));
+  }
+
+  /** Fails when an instance, or a person within it, may be issued no more files, or none of this size. */
+  private checkRoom(instance: string, h: Handing, bytes: number): void {
+    const i = this.perInstance.get(instance) ?? { files: 0, bytes: 0 };
+    if (i.files >= this.maxFilesPerInstance) fail(`this app already holds the most files allowed (${this.maxFilesPerInstance})`);
+    if (i.bytes + bytes > this.maxBytesPerInstance) fail(`this app's files would take more than the ${this.maxBytesPerInstance} bytes allowed`);
+    if (h.person === null) return;
+    const p = this.perPerson.get(this.personKey(instance, h.person)) ?? { files: 0, bytes: 0 };
+    if (p.files >= this.maxFilesPerPerson) fail(`you have already given this app the most files allowed (${this.maxFilesPerPerson})`);
+    if (p.bytes + bytes > this.maxBytesPerPerson) fail(`the files you have given this app would take more than the ${this.maxBytesPerPerson} bytes allowed`);
+  }
+
+  /**
+   * Adds a file for an app instance and returns its reference. `from` says
+   * who handed it to the instance and how; without it, the host did.
+   */
+  add(content: FileContent, owner: AppRef, from?: HandedBy): FileRef {
+    const handing = handingOf(from);
     if (!isObject(content)) fail('the file is not usable');
     const name = checkFileName(content.name);
     const mediaType = checkMediaType(content.mediaType);
@@ -226,33 +337,53 @@ export class FileStore {
     const bytes = typeof raw === 'string' ? new TextEncoder().encode(raw) : raw instanceof Uint8Array ? raw.slice() : undefined;
     if (bytes === undefined) fail('the file has no content');
     if (bytes.byteLength > this.maxFileBytes) fail(`the file is larger than ${this.maxFileBytes} bytes`);
-    if (this.byId.size >= this.maxFiles) fail('the file store is full');
+    if (this.byId.size >= this.maxFiles || this.totalBytes + bytes.byteLength > this.maxBytes) fail('the file store is full');
+    const key = instanceKey(owner);
+    this.checkRoom(key, handing, bytes.byteLength);
     const id = nextId(this.ids);
     const uri = `${this.prefix}${nextId(this.ids)}`;
     if (this.byId.has(id) || this.byUri.has(uri)) fail('the host could not issue an identifier');
-    const f: StoredFile = { id, uri, name, mediaType, bytes, created: isoFromMs(clockMs(this.clock)), owners: new Set([instanceKey(owner)]) };
+    const f: StoredFile = { id, uri, name, mediaType, bytes, created: isoFromMs(clockMs(this.clock)), owners: new Map([[key, handing]]) };
+    this.count(key, handing, 1, bytes.byteLength);
+    this.totalBytes += bytes.byteLength;
     this.byId.set(id, f);
     this.byUri.set(uri, f);
     this.emit({ kind: 'added', id });
     return this.refOf(f);
   }
 
-  /** Lets another app instance read a file, as when a person hands it over. */
-  give(id: string, to: AppRef): boolean {
+  /**
+   * Lets another app instance read a file, as when a person hands it over
+   * through the host. `from` says who handed it; without it, the host did.
+   * Fails when that instance or person may be issued no more files.
+   */
+  give(id: string, to: AppRef, from?: HandedBy): boolean {
     const f = this.byId.get(id);
     if (f === undefined) return false;
     const key = instanceKey(to);
     if (!f.owners.has(key)) {
-      f.owners.add(key);
+      const handing = handingOf(from);
+      this.checkRoom(key, handing, f.bytes.byteLength);
+      f.owners.set(key, handing);
+      this.count(key, handing, 1, f.bytes.byteLength);
       this.emit({ kind: 'given', id });
     }
     return true;
+  }
+
+  /** Who handed a file to each instance that may read it. */
+  handings(id: string): FileHanding[] {
+    const f = typeof id === 'string' ? this.byId.get(id) : undefined;
+    if (f === undefined) return [];
+    return [...f.owners].map(([k, h]) => ({ app: appOfKey(k), person: h.person, via: h.via }));
   }
 
   /** Removes a file. */
   delete(id: string): boolean {
     const f = this.byId.get(id);
     if (f === undefined) return false;
+    for (const [k, h] of f.owners) this.count(k, h, -1, f.bytes.byteLength);
+    this.totalBytes -= f.bytes.byteLength;
     this.byId.delete(id);
     this.byUri.delete(f.uri);
     this.emit({ kind: 'deleted', id });
@@ -275,7 +406,16 @@ export class FileStore {
   exportFile(id: string): StoredFileRecord | undefined {
     const f = typeof id === 'string' ? this.byId.get(id) : undefined;
     if (f === undefined) return undefined;
-    return { id: f.id, uri: f.uri, name: f.name, mediaType: f.mediaType, created: f.created, owners: [...f.owners].map(appOfKey), bytes: f.bytes.slice() };
+    return {
+      id: f.id,
+      uri: f.uri,
+      name: f.name,
+      mediaType: f.mediaType,
+      created: f.created,
+      owners: [...f.owners.keys()].map(appOfKey),
+      handed: [...f.owners].map(([k, h]) => ({ app: appOfKey(k), person: h.person, via: h.via })),
+      bytes: f.bytes.slice(),
+    };
   }
 
   /**
@@ -298,14 +438,26 @@ export class FileStore {
     if (record.bytes.byteLength > this.maxFileBytes) fail(`the file is larger than ${this.maxFileBytes} bytes`);
     if (typeof record.created !== 'string' || !Number.isFinite(Date.parse(record.created))) fail('the kept file has no creation time');
     if (!Array.isArray(record.owners) || record.owners.length === 0 || record.owners.length > 1000) fail('the kept file has no owners');
-    const owners = new Set<string>();
+    const owners = new Map<string, Handing>();
     for (const o of record.owners) {
       if (!isObject(o) || typeof o.id !== 'string' || typeof o.instance !== 'string') fail('the kept file names an owner that is not an app instance');
-      owners.add(instanceKey({ id: o.id, instance: o.instance }));
+      owners.set(instanceKey({ id: o.id, instance: o.instance }), { person: null, via: 'host' });
+    }
+    if (record.handed !== undefined) {
+      if (!Array.isArray(record.handed) || record.handed.length > 1000) fail('the kept file says who handed it in a form that is not usable');
+      for (const h of record.handed) {
+        if (!isObject(h) || !isObject(h.app) || typeof h.app.id !== 'string' || typeof h.app.instance !== 'string') fail('the kept file says who handed it in a form that is not usable');
+        const k = instanceKey({ id: h.app.id, instance: h.app.instance });
+        if (!owners.has(k)) fail('the kept file says who handed it to an instance that is not an owner');
+        if (h.person !== null && typeof h.person !== 'string') fail('the kept file says who handed it in a form that is not usable');
+        owners.set(k, handingOf({ person: h.person, via: h.via }));
+      }
     }
     if (this.byId.has(id) || this.byUri.has(uri)) fail('the store already holds that file');
-    if (this.byId.size >= this.maxFiles) fail('the file store is full');
+    if (this.byId.size >= this.maxFiles || this.totalBytes + record.bytes.byteLength > this.maxBytes) fail('the file store is full');
     const f: StoredFile = { id, uri, name, mediaType, bytes: record.bytes.slice(), created: record.created, owners };
+    for (const [k, h] of owners) this.count(k, h, 1, f.bytes.byteLength);
+    this.totalBytes += f.bytes.byteLength;
     this.byId.set(id, f);
     this.byUri.set(uri, f);
     return this.refOf(f);
@@ -343,7 +495,8 @@ export class FileStore {
     if (!isObject(ref) || typeof ref['id'] !== 'string') return undefined;
     const f = this.byId.get(ref['id']);
     if (f === undefined || !f.owners.has(instanceKey(app))) return undefined;
-    if (ref['uri'] !== undefined && ref['uri'] !== f.uri) return undefined;
+    // A reference is presented whole: its uri must be there and be the one issued with its id.
+    if (ref['uri'] !== f.uri) return undefined;
     return { name: f.name, mediaType: f.mediaType, bytes: f.bytes };
   }
 
@@ -364,44 +517,18 @@ export class FileStore {
   }
 }
 
-export interface PickRequest {
-  accept: FileKind[];
-  multiple: boolean;
-  app: AppRef;
-  alias: string;
-  principal: Principal;
-  signal: AbortSignal | undefined;
-}
-
-export interface SaveRequest {
-  name: string;
-  mediaType: string;
-  size: number;
-  app: AppRef;
-  alias: string;
-  principal: Principal;
-  signal: AbortSignal | undefined;
-}
-
 export interface FilesOptions {
   id?: string;
   /** The store files live in. Default: a store of the provider's own. */
   store?: FileStore;
-  newId?: IdSource;
   clock?: Clock;
   /**
-   * Asks the person to choose files. Return the chosen content, or an empty
-   * list or null when they cancel. Default: offers `pickable`.
+   * The host's interface in which the person picks and saves files. Without
+   * it, `pick` and `save` fail with `capability.unavailable`.
    */
-  pick?: (request: PickRequest) => FileContent[] | null | undefined | Promise<FileContent[] | null | undefined>;
-  /** Files the default picker offers: it chooses those that match `accept`, the first only unless `multiple`. Default none. */
-  pickable?: FileContent[];
-  /**
-   * Asks the person where to save. Return false or null when they cancel,
-   * true to keep the suggested name, or `{ name }` for the name they chose.
-   * Default: saves under the suggested name.
-   */
-  save?: (request: SaveRequest) => boolean | null | undefined | { name?: string } | Promise<boolean | null | undefined | { name?: string }>;
+  interactions?: InteractionHost;
+  /** The name of an app, shown when the person is asked. */
+  appName?: (app: AppRef) => string | undefined;
   /** Prefix CSV cells that a spreadsheet would run as formulas with `'` when saving records. Default true. */
   guardFormulas?: boolean;
 }
@@ -448,8 +575,12 @@ export function decodeAs(file: { name: string; mediaType: string; bytes: Uint8Ar
   return fail('this host reads records only from CSV or tab-separated files');
 }
 
-/** Encodes content given with `as` into bytes and a default media type. */
-export function encodeAs(content: unknown, as: As, name: string, guard: boolean): { bytes: Uint8Array; mediaType: string } {
+/**
+ * Encodes content given with `as` into bytes and a default media type.
+ * Records are written as tab-separated text when the name ends in `.tsv` or
+ * the media type given is tab-separated, and as CSV otherwise.
+ */
+export function encodeAs(content: unknown, as: As, name: string, guard: boolean, mediaType?: string): { bytes: Uint8Array; mediaType: string } {
   const enc = new TextEncoder();
   if (as === 'text') {
     if (typeof content !== 'string') fail('with as text, content must be text');
@@ -460,20 +591,17 @@ export function encodeAs(content: unknown, as: As, name: string, guard: boolean)
     return { bytes: enc.encode(JSON.stringify(v, null, 2)), mediaType: 'application/json' };
   }
   if (as === 'records') {
-    return { bytes: enc.encode(formatRecords(plainJson(content, 'content'), guard)), mediaType: 'text/csv' };
+    const tabs = mediaTypeOf(name) === 'text/tab-separated-values' || mediaType?.split(';')[0]?.trim().toLowerCase() === 'text/tab-separated-values';
+    return { bytes: enc.encode(formatRecords(plainJson(content, 'content'), guard, tabs ? '\t' : ',')), mediaType: tabs ? 'text/tab-separated-values' : 'text/csv' };
   }
   if (typeof content !== 'string') fail('with as base64, content must be base64 text');
   return { bytes: decodeBase64(content), mediaType: mediaTypeOf(name) ?? 'application/octet-stream' };
 }
 
 export function filesProvider(options: FilesOptions = {}): FilesProvider {
-  const store = options.store ?? new FileStore({ ...(options.newId === undefined ? {} : { newId: options.newId }), ...(options.clock === undefined ? {} : { clock: options.clock }) });
+  const store = options.store ?? new FileStore(options.clock === undefined ? {} : { clock: options.clock });
   const guard = options.guardFormulas !== false;
-  const pickable = (options.pickable ?? []).map((f) => ({ ...f }));
-  const defaultPick = (req: PickRequest): FileContent[] => {
-    const matching = pickable.filter((f) => req.accept.some((k) => isKind(f.mediaType, k)));
-    return req.multiple ? matching : matching.slice(0, 1);
-  };
+  const interactions = options.interactions;
 
   return {
     id: options.id ?? 'org.openappdefinition.providers.files',
@@ -482,26 +610,27 @@ export function filesProvider(options: FilesOptions = {}): FilesProvider {
     pricing: { model: 'free' },
     store,
     connect(_config: unknown, ctx: unknown): ProviderInstance {
-      const { app, alias } = readConnect(ctx);
+      const { app, alias, part } = readConnect(ctx);
+      const appName = nameOf(options.appName, app);
+      const at = { app, alias, part, ...(appName === undefined ? {} : { appName }) };
       const conn = new Connection();
-      return {
+      return guarded({
         async call(operation, input, callCtx) {
           conn.check();
           const signal = readSignal(callCtx);
           throwIfAborted(signal);
           const principal = readPrincipal(callCtx);
+          const person = readPerson(callCtx);
           if (operation === 'pick') {
             const v = readInput(input, 'pick', ['accept', 'multiple']);
             const accept = readAccept(v['accept']);
             const multiple = readBoolean(v['multiple'], 'multiple', false);
-            const picker = options.pick ?? defaultPick;
-            const chosen = await hostCallback(() => picker({ accept: [...accept], multiple, app: { ...app }, alias, principal, signal }), signal, 'the files could not be chosen');
-            if (chosen === null || chosen === undefined) return [];
-            if (!Array.isArray(chosen)) fail('the files could not be chosen');
+            const result = await askPerson(interactions, { kind: 'pickFiles', accept: [...accept], multiple }, at, principal, person, signal);
             conn.check();
-            // Whatever the picker returned, only files of an accepted kind, and one unless several were asked for, reach the app.
-            const usable = chosen.filter((f) => isObject(f) && typeof f.mediaType === 'string' && accept.some((k) => isKind(f.mediaType, k)));
-            return (multiple ? usable : usable.slice(0, 1)).map((f) => store.add(f, app));
+            if (!result.done || result.files === undefined) return [];
+            // Whatever the host returned, only files of an accepted kind, and one unless several were asked for, reach the app.
+            const usable = result.files.filter((f) => isObject(f) && typeof f.mediaType === 'string' && accept.some((k) => isKind(f.mediaType, k)));
+            return (multiple ? usable : usable.slice(0, 1)).map((f) => store.add(f, app, { person, via: 'pick' }));
           }
           if (operation === 'read') {
             const v = readInput(input, 'read', ['file', 'as']);
@@ -514,23 +643,31 @@ export function filesProvider(options: FilesOptions = {}): FilesProvider {
             const v = readInput(input, 'save', ['name', 'content', 'as', 'mediaType']);
             const suggested = checkFileName(v['name']);
             const as = readEnum(v['as'], 'as', AS, 'text');
-            const encoded = encodeAs(v['content'], as, suggested, guard);
-            const mediaType = v['mediaType'] === undefined ? encoded.mediaType : checkMediaType(v['mediaType']);
+            const given = v['mediaType'] === undefined ? undefined : checkMediaType(v['mediaType']);
+            const encoded = encodeAs(v['content'], as, suggested, guard, given);
+            const mediaType = given ?? encoded.mediaType;
             if (encoded.bytes.byteLength > store.maxFileBytes) fail(`the file is larger than ${store.maxFileBytes} bytes`);
-            let name = suggested;
-            if (options.save !== undefined) {
-              const saver = options.save;
-              const answer = await hostCallback(() => saver({ name: suggested, mediaType, size: encoded.bytes.byteLength, app: { ...app }, alias, principal, signal }), signal, 'the file could not be saved');
-              if (answer === false || answer === null || answer === undefined) return null;
-              if (isObject(answer) && answer.name !== undefined) name = checkFileName(answer.name);
-            }
+            const result = await askPerson(interactions, { kind: 'saveFile', name: suggested, mediaType, size: encoded.bytes.byteLength }, at, principal, person, signal);
             conn.check();
-            return store.add({ name, mediaType, bytes: encoded.bytes }, app);
+            if (!result.done) return null;
+            const name = result.name === undefined ? suggested : checkFileName(result.name);
+            return store.add({ name, mediaType, bytes: encoded.bytes }, app, { person, via: 'save' });
           }
           return fail(`files has no operation ${JSON.stringify(String(operation).slice(0, 64))}`);
         },
         dispose: () => conn.dispose(),
-      };
+      });
     },
   };
+}
+
+/** An app's name from a host's lookup, or undefined when it has none or the lookup fails. */
+export function nameOf(lookup: ((app: AppRef) => string | undefined) | undefined, app: AppRef): string | undefined {
+  if (lookup === undefined) return undefined;
+  try {
+    const n = lookup({ ...app });
+    return typeof n === 'string' && n.length > 0 && n.length <= 200 ? n : undefined;
+  } catch {
+    return undefined;
+  }
 }

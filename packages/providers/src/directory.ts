@@ -4,24 +4,27 @@
  * the organization's, so every app instance connected to one provider sees
  * the same people.
  *
- * Who `me` is: the person the caller acts for. A person calling is
- * themselves; an agent or an app (including rules, which act as the app on
- * behalf of the session's person) is followed along its `onBehalfOf` chain
- * to the first person. Agents and apps are never `me`. A caller that acts
- * for no person, or whose person is not in the directory, gets an error
- * from `me` and from `manager` without `of`.
+ * Who `me` is: the person the call is made for (`CallContext.person`, the
+ * person of the acting principal). Agents and the app are never `me`. A
+ * call made for no person, or for a person who is not in the directory,
+ * fails from `me` and from `manager` without `of`.
+ *
+ * The contract has the `multiUser` trait: the directory supplies identity
+ * and roles for every person it lists, and a host that takes an app's roles
+ * from it reads them with `rolesOf` and decides how they map onto the app's
+ * roles (core section 6.4.3).
  */
-import type { CapabilityProvider, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import type { CapabilityProvider, PersonRef, Principal, ProviderInstance } from '@openappdefinition/runtime';
 import {
+  guarded,
   CORE_CATALOG,
   CORE_VERSION,
   Connection,
-  actingPerson,
   fail,
   readConnect,
   readInput,
   readInteger,
-  readPrincipal,
+  readPerson,
   readSignal,
   readString,
   throwIfAborted,
@@ -42,8 +45,10 @@ export interface DirectoryOptions {
 }
 
 export interface DirectoryProvider extends CapabilityProvider {
-  /** Who `me` is for a caller, or undefined. */
-  whoIs(principal: Principal): Principal | undefined;
+  /** The directory's entry for a person (by id), as `me` gives it, or undefined when they are not listed. */
+  whoIs(person: PersonRef | string): Principal | undefined;
+  /** The roles the directory assigns a person, or undefined when they are not listed. */
+  rolesOf(person: string): string[] | undefined;
 }
 
 const ID = { min: 1, max: 256, singleLine: true };
@@ -73,16 +78,14 @@ export function directoryProvider(options: DirectoryOptions = {}): DirectoryProv
   }
   const ordered = [...people.values()];
 
-  const whoIs = (principal: Principal): Principal | undefined => {
-    const person = actingPerson(principal);
-    if (person === undefined) return undefined;
-    const p = people.get(person.id);
+  const whoIs = (person: PersonRef | string): Principal | undefined => {
+    const id = typeof person === 'string' ? person : person !== null && typeof person === 'object' ? person.id : undefined;
+    const p = typeof id === 'string' ? people.get(id) : undefined;
     return p === undefined ? undefined : principalOf(p);
   };
 
-  const me = (principal: Principal): Person => {
-    const person = actingPerson(principal);
-    if (person === undefined) fail('the caller does not act for a person');
+  const me = (person: PersonRef | null): Person => {
+    if (person === null) fail('this work acts for no person, so there is no current user');
     const p = people.get(person.id);
     if (p === undefined) fail('you are not in the directory');
     return p;
@@ -94,18 +97,22 @@ export function directoryProvider(options: DirectoryOptions = {}): DirectoryProv
     version: CORE_VERSION,
     pricing: { model: 'free' },
     whoIs,
+    rolesOf: (person) => {
+      const p = typeof person === 'string' ? people.get(person) : undefined;
+      return p === undefined ? undefined : [...(p.roles ?? [])];
+    },
     connect(_config: unknown, ctx: unknown): ProviderInstance {
       readConnect(ctx);
       const conn = new Connection();
-      return {
+      return guarded({
         async call(operation, input, callCtx) {
           conn.check();
           throwIfAborted(readSignal(callCtx));
-          const principal = readPrincipal(callCtx);
+          const person = readPerson(callCtx);
           switch (operation) {
             case 'me': {
               readInput(input, 'me', []);
-              return principalOf(me(principal));
+              return principalOf(me(person));
             }
             case 'get': {
               const v = readInput(input, 'get', ['id']);
@@ -114,7 +121,7 @@ export function directoryProvider(options: DirectoryOptions = {}): DirectoryProv
             }
             case 'manager': {
               const v = readInput(input, 'manager', ['of']);
-              const subject = v['of'] === undefined ? me(principal) : people.get(readString(v['of'], 'of', ID));
+              const subject = v['of'] === undefined ? me(person) : people.get(readString(v['of'], 'of', ID));
               if (subject?.manager === undefined) return null;
               const m = people.get(subject.manager);
               return m === undefined ? null : principalOf(m);
@@ -141,7 +148,7 @@ export function directoryProvider(options: DirectoryOptions = {}): DirectoryProv
           }
         },
         dispose: () => conn.dispose(),
-      };
+      });
     },
   };
 }

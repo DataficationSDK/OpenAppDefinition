@@ -9,10 +9,14 @@
  * reference implementation by the alias it is connected under, and by its
  * part path when the host gives one. The scripted providers issue file
  * references from the same file store the reference providers use.
+ *
+ * Interactive operations, scripted or not, are put to the person through
+ * the `interactions` option; without it they fail with
+ * `capability.unavailable`.
  */
 import type { Linked } from '@openappdefinition/core';
 import { SystemClock } from '@openappdefinition/runtime';
-import type { CapabilityProvider, Clock } from '@openappdefinition/runtime';
+import type { AppRef, CapabilityProvider, Clock } from '@openappdefinition/runtime';
 import { clipboardProvider, shareProvider } from './share.ts';
 import type { ClipboardOptions, ClipboardProvider, ShareOptions, ShareProvider } from './share.ts';
 import { directoryProvider } from './directory.ts';
@@ -21,8 +25,9 @@ import { FileStore, filesProvider } from './files.ts';
 import type { FilesOptions, FilesProvider } from './files.ts';
 import { httpProvider } from './http.ts';
 import type { HttpOptions, HttpProvider } from './http.ts';
+import type { InteractionHost } from './interactions.ts';
 import { locationProvider } from './location.ts';
-import type { LocationOptions } from './location.ts';
+import type { LocationOptions, LocationProvider } from './location.ts';
 import { mediaProvider } from './media.ts';
 import type { MediaOptions, MediaProvider } from './media.ts';
 import { notifyProvider } from './notify.ts';
@@ -41,21 +46,29 @@ export interface ProvidersForOptions {
   newId?: IdSource;
   /** Sample outputs by alias and operation, as in an example's `sample-data.json`. */
   sample?: unknown;
+  /**
+   * The host's interface in which a person completes an interactive
+   * operation (picking or saving a file, taking a photo, recording, sharing,
+   * and interactive operations of scripted contracts). Every provider that
+   * has interactive operations uses it. Without it, those operations fail
+   * with `capability.unavailable`.
+   */
+  interactions?: InteractionHost;
   /** Handlers, limits and file content for the scripted providers. They issue file references from `files`. */
-  scripted?: Omit<ScriptedOptions, 'store' | 'newId'>;
+  scripted?: Omit<ScriptedOptions, 'store' | 'interactions'>;
   /** The file store the files, media and share providers use. Default: a new one. */
   files?: FileStore;
   /** The record store the records provider uses. Default: a new one. */
   records?: RecordStore;
   notify?: Omit<NotifyOptions, 'clock' | 'newId'>;
   scheduler?: Omit<SchedulerOptions, 'clock'>;
-  http?: HttpOptions;
-  fileOptions?: Omit<FilesOptions, 'store' | 'newId' | 'clock'>;
-  media?: Omit<MediaOptions, 'store'>;
+  http?: Omit<HttpOptions, 'clock'>;
+  fileOptions?: Omit<FilesOptions, 'store' | 'clock' | 'interactions'>;
+  media?: Omit<MediaOptions, 'store' | 'interactions'>;
   location?: Omit<LocationOptions, 'clock'>;
   directory?: DirectoryOptions;
-  recordOptions?: Omit<RecordsOptions, 'store' | 'newId'>;
-  share?: Omit<ShareOptions, 'store'>;
+  recordOptions?: Omit<RecordsOptions, 'store' | 'newId' | 'clock'>;
+  share?: Omit<ShareOptions, 'store' | 'interactions' | 'clock'>;
   clipboard?: ClipboardOptions;
 }
 
@@ -66,7 +79,7 @@ export interface ReferenceProviders {
   http?: HttpProvider;
   files?: FilesProvider;
   media?: MediaProvider;
-  location?: CapabilityProvider;
+  location?: LocationProvider;
   directory?: DirectoryProvider;
   records?: RecordsProvider;
   share?: ShareProvider;
@@ -82,8 +95,8 @@ export interface ProviderSet {
   reference: ReferenceProviders;
   files: FileStore;
   records: RecordStore;
-  /** For `HostConfig.isHostReference`: whether a value is a `uri` the file store issued. */
-  isHostReference: (value: string) => boolean;
+  /** For `HostConfig.isHostReference`: whether a value is a `uri` the file store issued to the app instance asking. */
+  isHostReference: (value: string, ctx?: { app?: AppRef }) => boolean;
 }
 
 /** Names of the core contracts this package implements. */
@@ -94,31 +107,45 @@ export function providersFor(linked: Linked, options: ProvidersForOptions = {}):
   const clock = options.clock ?? new SystemClock();
   const newId = options.newId ?? randomIds();
   // File ids are unguessable by default (128 random bits); an id source given here is used for them too.
-  const files = options.files ?? new FileStore({ ...(options.newId === undefined ? {} : { newId: options.newId }), clock });
+  // File ids are always 128 random bits from the store's own source, never from `newId`.
+  const files = options.files ?? new FileStore({ clock });
   const records = options.records ?? new RecordStore({ newId });
-  const scripted = scriptedProviders(linked, options.sample ?? {}, { ...options.scripted, store: files });
+  const interactions = options.interactions;
+  const withInteractions = interactions === undefined ? {} : { interactions };
+  const scripted = scriptedProviders(linked, options.sample ?? {}, { ...options.scripted, store: files, ...withInteractions });
   const reference: ReferenceProviders = {};
+  // The name a person is shown when asked: the root definition's, as every connection is made for an instance of it.
+  const rootName = typeof linked.definition.meta?.name === 'string' ? linked.definition.meta.name : undefined;
+  const appName = (): string | undefined => rootName;
+
+  /** With a directory, `sendTo` may reach its people (and the sender); without one, only the sender. */
+  const directoryRecipients = (): { canNotify?: NonNullable<NotifyOptions['canNotify']> } => {
+    const people = options.directory?.people;
+    if (!Array.isArray(people)) return {};
+    const ids = new Set(people.map((p) => p.id));
+    return { canNotify: (to, from) => to === from.id || ids.has(to) };
+  };
 
   const make = (name: CoreContract): CapabilityProvider => {
     switch (name) {
       case 'notify':
-        return (reference.notify ??= notifyProvider({ ...options.notify, clock, newId }));
+        return (reference.notify ??= notifyProvider({ ...directoryRecipients(), ...options.notify, clock, newId }));
       case 'scheduler':
         return (reference.scheduler ??= schedulerProvider({ ...options.scheduler, clock }));
       case 'http':
-        return (reference.http ??= httpProvider({ ...options.http }));
+        return (reference.http ??= httpProvider({ ...options.http, clock }));
       case 'files':
-        return (reference.files ??= filesProvider({ ...options.fileOptions, store: files, newId, clock }));
+        return (reference.files ??= filesProvider({ appName, ...options.fileOptions, store: files, clock, ...withInteractions }));
       case 'media':
-        return (reference.media ??= mediaProvider({ ...options.media, store: files }));
+        return (reference.media ??= mediaProvider({ appName, ...options.media, store: files, ...withInteractions }));
       case 'location':
         return (reference.location ??= locationProvider({ ...options.location, clock }));
       case 'directory':
         return (reference.directory ??= directoryProvider({ ...options.directory }));
       case 'records':
-        return (reference.records ??= recordsProvider({ ...options.recordOptions, store: records }));
+        return (reference.records ??= recordsProvider({ ...options.recordOptions, store: records, clock }));
       case 'share':
-        return (reference.share ??= shareProvider({ ...options.share, store: files }));
+        return (reference.share ??= shareProvider({ appName, ...options.share, store: files, clock, ...withInteractions }));
       case 'clipboard':
         return (reference.clipboard ??= clipboardProvider({ ...options.clipboard }));
     }
