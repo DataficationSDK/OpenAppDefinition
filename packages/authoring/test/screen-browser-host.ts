@@ -1,0 +1,543 @@
+/**
+ * Plays a chat product's part for the screen in headless Chrome: a host page
+ * on 127.0.0.1 that puts the screen into a `sandbox="allow-scripts"` frame by
+ * `srcdoc`, with the extension's default policy as a `meta` element first in
+ * its head; answers the handshake; sends a tool result; records every message
+ * the frame sends; and looks inside the frame through the DevTools protocol.
+ */
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+/** The policy the extension gives a page that declares none. */
+export const POLICY = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none';";
+
+/** A host context like the one a chat product gives. */
+export function hostContext(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    theme: 'dark',
+    styles: { variables: { '--color-background-primary': '#262624', '--color-text-primary': '#f5f4ee', '--font-sans': 'system-ui' } },
+    displayMode: 'inline',
+    availableDisplayModes: ['inline', 'fullscreen'],
+    containerDimensions: { width: 735, maxHeight: 5000 },
+    locale: 'en-US',
+    timeZone: 'America/New_York',
+    platform: 'desktop',
+    userAgent: 'test-host/1.0.0',
+    safeAreaInsets: { top: 12, right: 12, bottom: 12, left: 12 },
+    deviceCapabilities: { touch: false, hover: true },
+    toolInfo: { id: 7, tool: { name: 'write_app', inputSchema: { type: 'object' } } },
+    ...extra,
+  };
+}
+
+export const HOST_CAPABILITIES = { openLinks: {}, downloadFile: {}, updateModelContext: { text: {} }, message: { text: {} }, serverTools: {}, serverResources: {}, logging: {}, sandbox: {} };
+
+/** The screen's document with the policy first in its head and a recorder of policy violations after it. */
+export function framedDocument(html: string): string {
+  const watcher = "<script>window.__violations=[];document.addEventListener('securitypolicyviolation',function(e){window.__violations.push(e.effectiveDirective+' '+(e.blockedURI||'inline'))});</script>";
+  const head = `<meta http-equiv="Content-Security-Policy" content="${POLICY}">${watcher}`;
+  const m = /<head[^>]*>/i.exec(html);
+  if (m === null) throw new Error('the screen page has no head');
+  return html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length);
+}
+
+export interface HostConfig {
+  capabilities?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+  /** False: the host never answers `ui/initialize`. */
+  answerInitialize?: boolean;
+  /** The tool result sent once the page is initialized; 'cancel' sends tool-cancelled instead. */
+  result?: Record<string, unknown> | 'cancel';
+  /** The answer the host gives to `tools/call`. */
+  openAppAnswer?: Record<string, unknown>;
+}
+
+const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>host</title>
+<style>html,body{margin:0;background:#30302e}iframe{display:block;width:735px;height:150px;border:0}iframe.full{position:fixed;left:0;top:0;width:100%;height:100%}</style></head>
+<body><script>
+window.__log = []; window.__opened = []; window.__mode = 'inline';
+var frame = null, cfg = null, nextId = 1000;
+function post(msg) { window.__log.push({ from: 'host', at: performance.now(), msg: msg }); frame.contentWindow.postMessage(msg, '*'); }
+window.__send = post;
+window.__teardown = function () { var id = 'teardown-' + (nextId++); post({ jsonrpc: '2.0', id: id, method: 'ui/resource-teardown', params: {} }); return id; };
+window.__start = function (c) {
+  cfg = c;
+  return fetch('/page').then(function (r) { return r.text(); }).then(function (html) {
+    frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.title = 'app';
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+    return true;
+  });
+};
+function apply(mode) {
+  window.__mode = mode;
+  frame.className = mode === 'fullscreen' ? 'full' : '';
+}
+window.addEventListener('message', function (e) {
+  if (frame === null || e.source !== frame.contentWindow) return;
+  var m = e.data;
+  window.__log.push({ from: 'page', at: performance.now(), msg: m });
+  if (!m || typeof m !== 'object') return;
+  var max = cfg.context.containerDimensions && cfg.context.containerDimensions.maxHeight || 5000;
+  if (m.method === 'ui/initialize' && cfg.answerInitialize !== false) {
+    post({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test-host', version: '1.0.0' }, hostCapabilities: cfg.capabilities, hostContext: cfg.context } });
+  } else if (m.method === 'ui/notifications/initialized') {
+    setTimeout(function () {
+      post({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: { name: 'tasks' } } });
+      if (cfg.result === 'cancel') post({ jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled', params: { reason: 'user action' } });
+      else post({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: cfg.result });
+    }, 50);
+  } else if (m.method === 'ui/notifications/size-changed') {
+    if (window.__mode === 'inline' && m.params && typeof m.params.height === 'number') frame.style.height = Math.min(m.params.height, max) + 'px';
+  } else if (m.method === 'ui/request-display-mode') {
+    apply(m.params.mode);
+    post({ jsonrpc: '2.0', id: m.id, result: { mode: m.params.mode } });
+    post({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { displayMode: m.params.mode } });
+  } else if (m.method === 'tools/call') {
+    post({ jsonrpc: '2.0', id: m.id, result: cfg.openAppAnswer || { content: [{ type: 'text', text: 'no answer set' }], isError: true } });
+  } else if (m.method === 'ui/open-link') {
+    window.__opened.push(m.params.url);
+    post({ jsonrpc: '2.0', id: m.id, result: {} });
+  } else if (m.id !== undefined && m.method !== undefined) {
+    post({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
+  }
+});
+</script></body></html>`;
+
+/** What a message the host page recorded looks like. */
+export interface Logged {
+  from: 'host' | 'page';
+  at: number;
+  msg: { jsonrpc?: string; id?: string | number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: unknown };
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export async function until<T>(what: string, cond: () => Promise<T | null | undefined | false> | T | null | undefined | false, limitMs = 15_000): Promise<T> {
+  const end = Date.now() + limitMs;
+  for (;;) {
+    const v = await cond();
+    if (v !== null && v !== undefined && v !== false) return v as T;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+
+// Text of the frame as a person sees it: text nodes outside script and style, shadow roots included, hidden parts left out.
+const TEXT = `(() => { const out = []; const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) out.push(c.nodeValue); else if (c.nodeType === 1 && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && !c.hidden && getComputedStyle(c).display !== 'none') { if (c.shadowRoot) walk(c.shadowRoot); walk(c); } } }; walk(document.body); return out.join(' ').replace(/\\s+/g, ' ').trim(); })()`;
+const FIND = (label: string) =>
+  `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(label)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const b = all.find((b) => b.matches('button, [role=button]') && !b.disabled && t(b) === want && b.getClientRects().length > 0); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+const STATE = `(() => { const root = document.querySelector('.oad-screen'); const cap = document.querySelector('.oad-screen-caption'); const region = document.querySelector('.oad-screen-app'); let stripOnTop = null; if (cap && !cap.hidden) { const r = cap.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2); stripOnTop = hit !== null && cap.contains(hit); } return { rootHeight: root ? root.getBoundingClientRect().height : null, mode: root ? root.getAttribute('data-mode') : null, display: root ? root.getAttribute('data-display') : null, caption: cap && !cap.hidden ? cap.textContent : null, stripOnTop, regionScrolls: region ? region.scrollHeight > region.clientHeight + 1 : null, innerHeight: window.innerHeight, violations: window.__violations || [], scriptsByAddress: [...document.querySelectorAll('script')].filter((e) => e.hasAttribute('src')).map((e) => e.getAttribute('src')), loaded: performance.getEntriesByType('resource').map((e) => e.name) }; })()`;
+
+export interface FrameState {
+  rootHeight: number | null;
+  mode: string | null;
+  display: string | null;
+  caption: string | null;
+  stripOnTop: boolean | null;
+  regionScrolls: boolean | null;
+  innerHeight: number;
+  /** Every refusal the frame's policy reported, as directive and blocked address. */
+  violations: string[];
+  /** The address of every script element in the frame that names one. */
+  scriptsByAddress: string[];
+  /** Every resource the frame fetched. */
+  loaded: string[];
+}
+
+export interface HostPage {
+  /** Text of the frame. */
+  text(): Promise<string>;
+  /** Waits until the frame's text holds `part`. */
+  waitText(part: string, limitMs?: number): Promise<string>;
+  /** A real mouse press on the visible button with this label inside the frame. */
+  press(label: string): Promise<void>;
+  /** Every message recorded so far. */
+  log(): Promise<Logged[]>;
+  /** Messages the page sent. */
+  fromPage(): Promise<Logged['msg'][]>;
+  /** Addresses the host was asked to open. */
+  opened(): Promise<string[]>;
+  /** Sends a message to the frame as the host. */
+  send(msg: Record<string, unknown>): Promise<void>;
+  /** Asks the frame to tear down; resolves with the answer. */
+  teardown(): Promise<Logged['msg']>;
+  /** The chrome's state inside the frame. */
+  state(): Promise<FrameState>;
+  /** The frame element's height in the host page. */
+  frameHeight(): Promise<number>;
+  /** Evaluates in the frame. */
+  inFrame<T>(expression: string): Promise<T>;
+  /** Evaluates in the host page. */
+  onHost<T>(expression: string): Promise<T>;
+  /** Page errors seen in the frame. */
+  errors(): string[];
+}
+
+export interface Browser {
+  /** Serves `html` and opens a fresh host page that frames it. */
+  open(html: string, config: HostConfig): Promise<HostPage>;
+}
+
+interface CdpMessage {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: { message: string };
+  sessionId?: string;
+}
+
+/** Starts headless Chrome with a profile in the system's temporary folder, runs `fn`, and always ends Chrome and removes the profile. */
+export async function withChrome(chromePath: string, fn: (browser: Browser) => Promise<void>): Promise<void> {
+  const profile = mkdtempSync(join(tmpdir(), 'oad-screen-chrome-'));
+  let chrome: ChildProcess | undefined;
+  let server: Server | undefined;
+  let ws: WebSocket | undefined;
+  let page = '';
+  try {
+    server = createServer((req, res) => {
+      if (req.url === '/' || req.url?.startsWith('/?') === true) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(HOST_PAGE);
+      } else if (req.url === '/page') {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(page);
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('the host page has no port');
+    const url = `http://127.0.0.1:${address.port}/`;
+    chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
+    const portFile = join(profile, 'DevToolsActivePort');
+    const cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 20_000);
+    const tab = await until('a tab', async () => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${cdpPort}/json/new?about:blank`, { method: 'PUT' });
+        return r.ok ? ((await r.json()) as { webSocketDebuggerUrl: string }) : null;
+      } catch {
+        return null;
+      }
+    });
+    const socket = new WebSocket(tab.webSocketDebuggerUrl);
+    ws = socket;
+    await new Promise<void>((resolve, reject) => {
+      socket.onopen = () => resolve();
+      socket.onerror = () => reject(new Error('could not reach Chrome'));
+    });
+    let nextId = 1;
+    const waiting = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    const contexts = new Map<string, { id: number; session: string | undefined }>();
+    const errors: string[] = [];
+    let visits = 0;
+    const framesSeen = new Set<string>();
+    const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        waiting.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params, ...(sessionId !== undefined ? { sessionId } : {}) }));
+      });
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(String(event.data)) as CdpMessage;
+      if (msg.id !== undefined) {
+        const w = waiting.get(msg.id);
+        waiting.delete(msg.id);
+        if (w !== undefined) {
+          if (msg.error !== undefined) w.reject(new Error(msg.error.message));
+          else w.resolve(msg.result ?? {});
+        }
+        return;
+      }
+      const p = msg.params ?? {};
+      if (msg.method === 'Runtime.executionContextCreated') {
+        const c = p['context'] as { id: number; auxData?: { isDefault?: boolean; frameId?: string } };
+        if (c.auxData?.isDefault === true && c.auxData.frameId !== undefined) contexts.set(c.auxData.frameId, { id: c.id, session: msg.sessionId });
+      } else if (msg.method === 'Target.attachedToTarget') {
+        // A frame with an opaque origin may run in a process of its own: its runtime is enabled on its own session.
+        const sid = p['sessionId'] as string;
+        void send('Runtime.enable', {}, sid).catch(() => {});
+        void send('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => {});
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        // From the frame, whether it runs in the page's process or in one of its own; the host page throws nothing either.
+        const d = p['exceptionDetails'] as { text?: string; exception?: { description?: string } };
+        errors.push(String(d.exception?.description ?? d.text ?? 'an exception').slice(0, 500));
+      }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
+    const onTop = async <T>(expression: string): Promise<T> => {
+      const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (r['exceptionDetails'] !== undefined) throw new Error(`the host page threw: ${JSON.stringify(r['exceptionDetails']).slice(0, 300)}`);
+      return (r['result'] as { value: T }).value;
+    };
+
+    await fn({
+      async open(html, config) {
+        page = html;
+        errors.length = 0;
+        // Each page is a navigation of its own, told apart by its query, so nothing of the page before is taken for it.
+        const visit = `?visit=${++visits}`;
+        await send('Page.navigate', { url: url + visit });
+        await until('the host page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__start === "function"`).catch(() => false));
+        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null };
+        await onTop(`window.__start(${JSON.stringify(cfg)})`);
+        const frameId = await until(`the frame of page ${visits}`, async () => {
+          const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };
+          const inTree = tree.frameTree.childFrames?.[0]?.frame.id;
+          if (inTree !== undefined && !framesSeen.has(inTree)) return inTree;
+          // A frame with an opaque origin may run in a process of its own: it is then a target of its own, not in the page's tree, and its target id is its frame's id.
+          const targets = (await send('Target.getTargets')) as { targetInfos: { targetId: string; type: string; attached: boolean }[] };
+          return targets.targetInfos.find((x) => x.type === 'iframe' && x.attached && !framesSeen.has(x.targetId))?.targetId;
+        });
+        framesSeen.add(frameId);
+        const ctx = await until('the frame to run script', () => contexts.get(frameId));
+        const inFrame = async <T>(expression: string): Promise<T> => {
+          const r = await send('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true }, ctx.session);
+          if (r['exceptionDetails'] !== undefined) throw new Error(`the frame threw: ${JSON.stringify(r['exceptionDetails']).slice(0, 300)}`);
+          return (r['result'] as { value: T }).value;
+        };
+        const text = () => inFrame<string>(TEXT);
+        const log = () => onTop<Logged[]>('window.__log');
+        return {
+          text,
+          waitText: (part, limitMs = 15_000) => until(`the frame to show ${JSON.stringify(part)}`, async () => ((await text()).includes(part) ? text() : null), limitMs),
+          async press(label) {
+            const at = await until(`a button "${label}"`, () => inFrame<{ x: number; y: number } | null>(FIND(label)), 5000);
+            const box = await onTop<{ x: number; y: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+            for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+              await send('Input.dispatchMouseEvent', { type, x: box.x + at.x, y: box.y + at.y, button: 'left', clickCount: 1 });
+            }
+          },
+          log,
+          fromPage: async () => (await log()).filter((l) => l.from === 'page').map((l) => l.msg),
+          opened: () => onTop<string[]>('window.__opened'),
+          send: async (msg) => {
+            await onTop(`window.__send(${JSON.stringify(msg)})`);
+          },
+          async teardown() {
+            const id = await onTop<string>('window.__teardown()');
+            return until('the answer to teardown', async () => (await log()).find((l) => l.from === 'page' && l.msg.id === id && l.msg.method === undefined)?.msg);
+          },
+          state: () => inFrame<FrameState>(STATE),
+          frameHeight: () => onTop<number>(`document.querySelector('iframe').getBoundingClientRect().height`),
+          inFrame,
+          onHost: onTop,
+          errors: () => [...errors],
+        };
+      },
+    });
+  } finally {
+    try {
+      ws?.close();
+    } catch {
+      // Already closed.
+    }
+    if (chrome !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
+      chrome.kill('SIGTERM');
+      await until('Chrome to end', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 3000).catch(() => {
+        chrome!.kill('SIGKILL');
+      });
+    }
+    if (server !== undefined) {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server!.close(() => r()));
+    }
+    await sleep(200);
+    rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+/** Methods the screen may send. */
+export const ALLOWED_METHODS = ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'ui/request-display-mode', 'ui/open-link', 'tools/call'];
+
+/** The address the fake `open_app` answers with. */
+export const FAKE_ADDRESS = 'http://127.0.0.1:4100/tasks/';
+
+export interface AppCase {
+  /** What the case is called in messages. */
+  name: string;
+  /** The screen's data the tool result carries. */
+  data: Record<string, unknown>;
+  /** Text the app draws at first. */
+  expect: string;
+  /** A button of the app to press. */
+  press: string;
+  /** Text the app draws after the press. */
+  after: string;
+  /** Whether the app is taller than the cap. */
+  tall: boolean;
+}
+
+/** Every message the page sent is on the list, the only tool it called is open_app, and the policy saw nothing to refuse. */
+async function checkSent(host: HostPage, name: string): Promise<void> {
+  const sent = await host.fromPage();
+  for (const m of sent) {
+    if (m.method === undefined) {
+      assert.ok(m.id !== undefined && (m.result !== undefined || m.error !== undefined), `${name}: the page sent something that is neither a message on the list nor an answer: ${JSON.stringify(m).slice(0, 200)}`);
+    } else assert.ok(ALLOWED_METHODS.includes(m.method), `${name}: the page sent ${m.method}`);
+    if (m.method === 'tools/call') assert.equal((m.params as { name?: string }).name, 'open_app', `${name}: the page called another tool`);
+  }
+  const state = await host.state();
+  // The apps run here name no image or other address, so every refusal would be the page's own.
+  assert.deepEqual(state.violations, [], `${name}: the policy refused something the page did`);
+  assert.deepEqual(state.scriptsByAddress, [], `${name}: a script came from an address`);
+  assert.deepEqual(state.loaded, [], `${name}: the page loaded something by address`);
+  assert.deepEqual(host.errors(), [], `${name}: the page threw`);
+}
+
+function heightsOf(sent: Logged['msg'][]): number[] {
+  return sent.filter((m) => m.method === 'ui/notifications/size-changed').map((m) => (m.params as { height: number }).height);
+}
+
+/** Waits until the page has sent no height for a second, and gives every height it sent. */
+async function settledHeights(host: HostPage, name: string): Promise<number[]> {
+  let count = -1;
+  let since = Date.now();
+  for (;;) {
+    const now = heightsOf(await host.fromPage()).length;
+    if (now !== count) {
+      count = now;
+      since = Date.now();
+    } else if (Date.now() - since >= 1000) break;
+    if (Date.now() - since > 10_000) throw new Error(`${name}: the heights never settle`);
+    await sleep(100);
+  }
+  return heightsOf(await host.fromPage());
+}
+
+/** Runs one app through the screen: draw, press, heights, full screen, colour mode, Open the app, teardown. */
+export async function checkApp(browser: Browser, html: string, c: AppCase): Promise<string> {
+  const host = await browser.open(html, {
+    result: { content: [{ type: 'text', text: 'Saved the app.' }], structuredContent: c.data },
+    openAppAnswer: { content: [{ type: 'text', text: `The app runs at ${FAKE_ADDRESS}` }], structuredContent: { address: FAKE_ADDRESS } },
+  });
+  await host.waitText(c.expect, 20_000);
+  const first = await host.state();
+  assert.ok(first.caption?.startsWith('Preview.'), `${c.name}: the caption is missing: ${first.caption}`);
+  assert.equal(first.mode, 'dark', `${c.name}: the dark mode of the host is not followed`);
+  // The frame takes its height before a person can aim at anything in it.
+  await settledHeights(host, c.name);
+  await host.press(c.press);
+  await host.waitText(c.after, 5000);
+
+  const heights = await settledHeights(host, c.name);
+  assert.ok(heights.length > 0, `${c.name}: no height was sent`);
+  assert.ok(heights.length <= 12, `${c.name}: ${heights.length} heights were sent: ${heights.join(', ')}`);
+  for (const h of heights) assert.ok(h > 0 && h <= 640, `${c.name}: a height of ${h} is outside the cap`);
+  const settled = await host.state();
+  assert.ok(Math.abs((await host.frameHeight()) - heights.at(-1)!) < 1, `${c.name}: the frame is not as tall as the last height sent`);
+  assert.ok(settled.rootHeight !== null && settled.rootHeight <= 640.5, `${c.name}: the page is ${settled.rootHeight} px tall`);
+  assert.equal(settled.stripOnTop, true, `${c.name}: something covers the caption strip`);
+  if (c.tall) {
+    assert.equal(heights.at(-1), 640, `${c.name}: a tall app does not reach the cap`);
+    assert.equal(settled.regionScrolls, true, `${c.name}: a tall app does not scroll inside the frame`);
+  }
+
+  await host.press('Expand');
+  await until(`${c.name}: full screen`, async () => (await host.state()).display === 'fullscreen', 5000);
+  const inFull = heightsOf(await host.fromPage()).length;
+  await sleep(600);
+  assert.equal(heightsOf(await host.fromPage()).length, inFull, `${c.name}: heights were sent in full screen`);
+  assert.ok((await host.fromPage()).some((m) => m.method === 'ui/request-display-mode' && (m.params as { mode: string }).mode === 'fullscreen'));
+  assert.equal((await host.state()).stripOnTop, true, `${c.name}: something covers the caption strip in full screen`);
+  await host.press('Shrink');
+  await until(`${c.name}: inline again`, async () => (await host.state()).display === 'inline', 5000);
+  await until(`${c.name}: a height after full screen`, async () => heightsOf(await host.fromPage()).length > inFull, 5000);
+
+  await host.send({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } });
+  await until(`${c.name}: the light mode`, async () => (await host.state()).mode === 'light', 5000);
+
+  await host.press('Open the app');
+  await until(`${c.name}: the address opened`, async () => (await host.opened()).includes(FAKE_ADDRESS), 5000);
+  const call = (await host.fromPage()).find((m) => m.method === 'tools/call');
+  assert.deepEqual(call?.params, { name: 'open_app', arguments: { name: c.data['app'] } });
+
+  const answer = await host.teardown();
+  assert.deepEqual(answer.result, {}, `${c.name}: teardown was not answered`);
+  await checkSent(host, c.name);
+  const methods = [...new Set((await host.fromPage()).map((m) => m.method ?? 'answer'))].sort();
+  return `${c.name}: ${heights.length} heights (${heights.join(', ')}), methods ${methods.join(', ')}`;
+}
+
+/** The four quiet lines, each in a frame of its own. */
+export async function checkQuiet(browser: Browser, html: string): Promise<string> {
+  const data = (extra: Record<string, unknown>) => ({ content: [{ type: 'text', text: 'Saved the app.' }], ...extra });
+  const cases: [string, HostConfig, string][] = [
+    ['an error result', { result: data({ isError: true }) }, 'This call changed nothing, so there is nothing new to show.'],
+    ['a cancelled call', { result: 'cancel' }, 'The call was cancelled.'],
+    ['a result without screen data', { result: data({ structuredContent: { other: true } }) }, 'Nothing to show for this call.'],
+    ['no host', { answerInitialize: false }, 'This page shows an app inside a chat. On its own it has nothing to show.'],
+  ];
+  const notes: string[] = [];
+  for (const [name, config, line] of cases) {
+    const host = await browser.open(html, config);
+    const text = await host.waitText(line, 10_000);
+    assert.equal(text, line, `${name}: the page shows more than the quiet line`);
+    const st = await host.state();
+    assert.equal(st.caption, null, `${name}: the strip is shown`);
+    assert.ok(st.rootHeight !== null && st.rootHeight < 80, `${name}: the quiet page is ${st.rootHeight} px tall`);
+    const sent = await host.fromPage();
+    if (name === 'no host') {
+      await sleep(500);
+      assert.deepEqual((await host.fromPage()).map((m) => m.method), ['ui/initialize'], 'without a host the page says nothing more');
+    } else {
+      await until(`${name}: a height`, async () => heightsOf(await host.fromPage()).length > 0, 5000);
+      assert.ok((await host.frameHeight()) < 80, `${name}: the frame is not small`);
+    }
+    await checkSent(host, name);
+    notes.push(`${name}: "${line}", ${Math.round(st.rootHeight ?? 0)} px, ${sent.length} messages`);
+  }
+  return notes.join('; ');
+}
+
+/** Pages that cannot start, each in a frame of its own: each shows only the line, throws nothing, sends nothing and loads nothing. */
+export async function checkCannot(browser: Browser, pages: [string, string][], line: string): Promise<string> {
+  const notes: string[] = [];
+  for (const [name, html] of pages) {
+    const host = await browser.open(html, {});
+    const text = await host.waitText(line, 10_000);
+    assert.equal(text, line, `${name}: the page shows more than the line`);
+    await sleep(300);
+    // The line is the body's one element; the markup's own line breaks after the script may follow it.
+    assert.deepEqual(await host.inFrame<[number, string]>(`[document.body.children.length, document.body.textContent.trim()]`), [1, line], `${name}: something else is in the page`);
+    assert.equal(await host.inFrame<string>(`getComputedStyle(document.querySelector('.oad-screen-cannot')).fontFamily`), 'system-ui, -apple-system, "Segoe UI", sans-serif', `${name}: the line is not in the page's typeface`);
+    assert.deepEqual(await host.fromPage(), [], `${name}: the page sent a message`);
+    const st = await host.state();
+    assert.deepEqual(st.violations, [], `${name}: the policy refused something the page did`);
+    assert.deepEqual(st.scriptsByAddress, [], `${name}: a script came from an address`);
+    assert.deepEqual(st.loaded, [], `${name}: the page loaded something by address`);
+    assert.deepEqual(host.errors(), [], `${name}: the page threw`);
+    notes.push(`${name}: "${text}"`);
+  }
+  return notes.join('; ');
+}
+
+/**
+ * A page whose packed text is a probe in the place of the bundle: the probe
+ * runs as the bundle runs, from the script element the page adds, and tries
+ * eval. The eval must be refused, as the policy says, while the probe itself ran.
+ */
+export async function checkPolicy(browser: Browser, html: string): Promise<string> {
+  const host = await browser.open(html, {});
+  const probe = await until('the probe to run', () => host.inFrame<string | null>('window.__probe || null'), 10_000);
+  assert.equal(probe, 'EvalError', 'eval was not refused: the policy is not in force');
+  const st = await host.state();
+  assert.deepEqual(st.violations, ['script-src eval'], 'the policy saw something other than the eval');
+  assert.deepEqual(host.errors(), [], 'the page threw');
+  assert.equal(await host.text(), 'the probe ran', 'the probe did not run to its end');
+  return `an added script ran and its eval was refused (${probe}; ${st.violations.join(', ')})`;
+}

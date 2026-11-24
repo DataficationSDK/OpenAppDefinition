@@ -19,6 +19,7 @@
     "@openappdefinition/providers": "0.2.0",
     "@openappdefinition/runtime": "0.2.0",
     "@openappdefinition/schema": "0.2.0",
-    "@openappdefinition/view": "0.2.0"
+    "@openappdefinition/view": "0.2.0",
+    "@openappdefinition/web": "0.2.0"
   }
 }

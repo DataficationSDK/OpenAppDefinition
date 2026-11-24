@@ -1,0 +1,390 @@
+/**
+ * The part of the screen that runs the app: the runtime, the presenter and
+ * the painter in the page, with nothing behind them.
+ *
+ * The app runs on the memory host (`memory-host.ts`), as a look runs: one
+ * person, the owner of the instance (`OWNER` below), who holds every role
+ * the app declares; services answered from the sample document, and every
+ * other operation that would reach a network or a service failing as
+ * unreachable; every permission request allowed; the person's own steps
+ * answered as cancelled; code modules refused. Its clock is the page's time.
+ *
+ * The page is drawn with the browser version's shell, presenter and painter,
+ * unchanged, through a session in the page (`createSession`) handed to
+ * `createShell`: the shell shows neither App info nor, for an app without
+ * main sections, a frame bar, and images of the app's files are `data:`
+ * addresses. What the page says in its own words goes to `say`, never into
+ * the app's region. Nothing here talks to anything outside the page.
+ */
+import { MemoryRegistry, check } from '@openappdefinition/core';
+import type { Definition, Diagnostic } from '@openappdefinition/core';
+import type { InteractionHost, SampleDocument } from '@openappdefinition/providers';
+import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
+import { createSession } from '@openappdefinition/view';
+import type { ResolvedSurface, SessionResult, ViewSession } from '@openappdefinition/view';
+import { createShell, fileAccessFor, quotedName, sectionsOf, webControls } from '@openappdefinition/web';
+import type { Shell } from '@openappdefinition/web';
+import coreCatalog from '../../../../catalogs/core/core.oadcatalog.json' with { type: 'json' };
+import defaultDesign from '../../../../catalogs/core/default.oaddesign.json' with { type: 'json' };
+import { clean } from '../look-clean-text.ts';
+import { memoryHost, refusingCodeRunner } from '../memory-host.ts';
+import type { MemoryHost } from '../memory-host.ts';
+import type { RunningApp, ScreenData, ScreenLine, StartApp, StartOptions } from './types.ts';
+
+/** The one person of the screen, as the reference host and a look name the owner by default. Holding no named roles, the owner holds every role the app declares. */
+export const OWNER: Principal = Object.freeze({ id: 'local-user', kind: 'person', name: 'You', roles: [], onBehalfOf: null }) as Principal;
+
+/** Timers fired in one turn of the page, at most; the rest fire in the next turns, so that many due timers cannot freeze the page. */
+export const TIMERS_PER_TURN = 64;
+
+/** Lines said through `say` in any one second, at most; more are dropped. */
+export const LINES_PER_SECOND = 3;
+
+/** Problems named when a definition does not pass its checks, at most. */
+export const PROBLEMS_SHOWN = 3;
+
+/** How often the app's `now` moves while it runs and nothing else falls due, in ms. */
+const TICK_MS = 1000;
+
+/** Whether the page has said that a code module was called. Once in the life of the page. */
+let codeSaid = false;
+
+/** The page's own time zone and locale, read defensively. */
+function pageTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' && zone !== '' ? zone : 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+function pageLocale(): string {
+  try {
+    const language = (globalThis as { navigator?: { language?: unknown } }).navigator?.language;
+    return typeof language === 'string' && language !== '' ? language : 'en-US';
+  } catch {
+    return 'en-US';
+  }
+}
+
+function isoNow(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+/** Calls `say` for the page, never more than `LINES_PER_SECOND` lines in a second, and never letting it throw. */
+export function boundedSay(say: StartOptions['say']): (line: ScreenLine) => void {
+  const recent: number[] = [];
+  return (line) => {
+    if (typeof say !== 'function') return;
+    const at = Date.now();
+    while (recent.length > 0 && at - recent[0]! >= 1000) recent.shift();
+    if (recent.length >= LINES_PER_SECOND) return;
+    recent.push(at);
+    try {
+      say(line);
+    } catch {
+      // What the page says is its caller's business; a failure there changes nothing here.
+    }
+  };
+}
+
+/** The first few problems of a failed check, each cleaned and cut, for one line of the page. */
+function problems(list: readonly Diagnostic[]): string {
+  const errors = list.filter((d) => d.severity === 'error');
+  const shown = errors.slice(0, PROBLEMS_SHOWN).map((d) => {
+    const at = typeof d.pointer === 'string' && d.pointer !== '' ? `${clean(d.pointer, 80)}: ` : '';
+    return `${at}${clean(d.message, 160)}`;
+  });
+  const more = errors.length > shown.length ? ` (and ${errors.length - shown.length} more)` : '';
+  return shown.length === 0 ? '' : ` ${shown.join('; ')}${more}.`;
+}
+
+/**
+ * Drives the memory host's clock from the page's time. A timer falls due
+ * when it is due: the page sets one timer of its own for the earliest, and
+ * sets it again whenever the app sets an earlier one. `now` moves once a
+ * second besides. Each turn fires at most `TIMERS_PER_TURN` timers, in the
+ * order they fall due, and leaves the rest for the next turn. While paused,
+ * nothing moves; running again moves the clock to the present.
+ */
+export class PageTime {
+  private wake: ReturnType<typeof setTimeout> | undefined;
+  private wakeAt = Infinity;
+  private tick: ReturnType<typeof setInterval> | undefined;
+  private paused = false;
+  private stopped = false;
+  private readonly unlisten: () => void;
+  private readonly memory: Pick<MemoryHost, 'clock'>;
+
+  constructor(memory: Pick<MemoryHost, 'clock'>) {
+    this.memory = memory;
+    this.unlisten = memory.clock.listen((due) => {
+      if (due < this.wakeAt) this.plan();
+    });
+  }
+
+  start(): void {
+    if (this.stopped) return;
+    this.tick ??= setInterval(() => this.step(), TICK_MS);
+    this.step();
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.stopped || paused === this.paused) return;
+    this.paused = paused;
+    if (paused) this.clear();
+    else this.start();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.clear();
+    this.unlisten();
+  }
+
+  private clear(): void {
+    if (this.tick !== undefined) clearInterval(this.tick);
+    this.tick = undefined;
+    if (this.wake !== undefined) clearTimeout(this.wake);
+    this.wake = undefined;
+    this.wakeAt = Infinity;
+  }
+
+  /** Sets the page's timer for the earliest thing that falls due. */
+  private plan(): void {
+    if (this.stopped || this.paused) return;
+    const next = this.memory.clock.nextThing();
+    if (this.wake !== undefined) clearTimeout(this.wake);
+    this.wake = undefined;
+    this.wakeAt = Infinity;
+    if (next === undefined) return;
+    this.wakeAt = next;
+    this.wake = setTimeout(() => {
+      this.wake = undefined;
+      this.wakeAt = Infinity;
+      this.step();
+    }, Math.max(0, next - Date.now()));
+  }
+
+  /** Moves the clock to the present, firing what fell due on the way, a bounded number in this turn. */
+  step(): void {
+    if (this.stopped || this.paused) return;
+    const clock = this.memory.clock;
+    const target = Date.now();
+    let fired = 0;
+    while (fired < TIMERS_PER_TURN) {
+      const next = clock.nextThing();
+      if (next === undefined || next > target) break;
+      clock.moveTo(next);
+      const n = clock.fireDue(TIMERS_PER_TURN - fired);
+      fired += n;
+      if (n === 0) break;
+    }
+    const more = clock.nextThing();
+    if (fired >= TIMERS_PER_TURN && more !== undefined && more <= target) {
+      // More fell due than one turn fires: the clock stays where it is, so the rest fire in order, in the next turn.
+      if (this.wake !== undefined) clearTimeout(this.wake);
+      this.wakeAt = clock.time;
+      this.wake = setTimeout(() => {
+        this.wake = undefined;
+        this.wakeAt = Infinity;
+        this.step();
+      }, 0);
+      return;
+    }
+    clock.moveTo(target);
+    this.plan();
+  }
+}
+
+const ENDED: SessionResult = { ok: false, error: { code: 'session.ended', message: 'The app was stopped.' } };
+
+/** The session as the painter sees it, which can be cut: after `cut` it draws nothing new and passes nothing on. */
+function cuttable(inner: ViewSession): ViewSession & { cut(): void } {
+  let cut = false;
+  const pass = (run: () => Promise<SessionResult>): Promise<SessionResult> => (cut ? Promise.resolve(ENDED) : run());
+  return {
+    current: () => inner.current(),
+    subscribe(listener: (surface: ResolvedSurface) => void) {
+      return inner.subscribe((surface) => {
+        if (!cut) listener(surface);
+      });
+    },
+    event: (key, name, payload) => pass(() => inner.event(key, name, payload)),
+    input: (key, prop, value) => pass(() => inner.input(key, prop, value)),
+    back: () => pass(() => inner.back()),
+    chooseSection: (view) => pass(() => inner.chooseSection(view)),
+    answer: (question, yes) => pass(() => inner.answer(question, yes)),
+    setShown: (count) => pass(() => inner.setShown(count)),
+    setMode: (mode) => pass(() => inner.setMode(mode)),
+    dispose: () => inner.dispose(),
+    cut() {
+      cut = true;
+    },
+  };
+}
+
+/** A running app that did not open. */
+function closed(name: string, sampled: boolean, shell: Shell | undefined, stopped: () => void = () => {}): RunningApp {
+  let done = false;
+  return {
+    open: false,
+    name,
+    sampled,
+    setMode(mode) {
+      if (!done && (mode === 'light' || mode === 'dark')) shell?.root.setMode(mode);
+    },
+    setPaused() {},
+    async stop() {
+      if (done) return;
+      done = true;
+      stopped();
+      shell?.root.holdApp(true);
+    },
+  };
+}
+
+function nameOf(definition: unknown): { name: string; icon: string | null } {
+  const meta = (definition as { meta?: { name?: unknown; icon?: unknown } } | null)?.meta;
+  const name = typeof meta?.name === 'string' ? clean(meta.name, 120).trim() : '';
+  return { name: name === '' ? 'App' : name, icon: typeof meta?.icon === 'string' ? clean(meta.icon, 60) : null };
+}
+
+/** Starts the app that `data` holds in `root`. Never throws: an app that cannot open is said so in `root`. */
+export const startApp: StartApp = async (root: Element, data: ScreenData, options: StartOptions = {}): Promise<RunningApp> => {
+  const definition = (data as { definition?: unknown } | null)?.definition;
+  const { name, icon } = nameOf(definition);
+  const sample = (data as { sample?: unknown } | null)?.sample;
+  const sampled = sample !== null && typeof sample === 'object' && !Array.isArray(sample);
+  const say = boundedSay(options.say);
+  const timeZone = typeof options.timeZone === 'string' && options.timeZone !== '' ? options.timeZone : pageTimeZone();
+  const locale = typeof options.locale === 'string' && options.locale !== '' ? options.locale : pageLocale();
+
+  let shell: Shell;
+  try {
+    shell = createShell(root, {
+      app: { name, icon },
+      sections: sectionsOf(definition),
+      // The page's region is the frame's; dialogs stay inside it.
+      dialogs: 'contained',
+      appInfo: false,
+      bar: 'sections',
+      ...(options.mode === 'light' || options.mode === 'dark' ? { mode: options.mode } : {}),
+    });
+  } catch {
+    return closed(name, sampled, undefined);
+  }
+  const quoted = quotedName(name);
+
+  let memory: MemoryHost | undefined;
+  let app: App | undefined;
+  try {
+    // The registry: the core catalog and the default design system, and nothing else.
+    const registry = new MemoryRegistry();
+    registry.tryAdd(coreCatalog);
+    registry.tryAdd(defaultDesign);
+    const checked = check(definition, registry);
+    if (!checked.ok || checked.linked === undefined) {
+      shell.showClosed(`${quoted} did not open: it does not pass its checks.${problems(checked.diagnostics)}`);
+      return closed(name, sampled, shell);
+    }
+    const linked = checked.linked;
+
+    // The first call of a code module in the life of the page is said once; every call is refused.
+    const refusing = refusingCodeRunner();
+    const codeRunner: CodeRunner = {
+      run(module, input, limits) {
+        if (!codeSaid) {
+          codeSaid = true;
+          say({ kind: 'code' });
+        }
+        return refusing.run(module, input, limits);
+      },
+    };
+    // A step that needs the person is said each time, and answered as cancelled.
+    const steps: InteractionHost = {
+      ask(request) {
+        const kind = (request as { interaction?: { kind?: unknown } } | null)?.interaction?.kind;
+        if (typeof kind === 'string') say({ kind: 'step', step: clean(kind, 40) });
+        return { done: false };
+      },
+    };
+    const host = memoryHost(
+      { linked, registry, sample: sampled ? (sample as SampleDocument) : undefined, people: [{ id: OWNER.id, name: OWNER.name!, roles: undefined, owner: true }] },
+      { now: isoNow(Date.now()), decline: new Set(), askOptional: 'later', codeRunner, interactions: steps, env: { timeZone, locale, hostName: 'oad-screen' } },
+    );
+    memory = host;
+    // A notification the app sends reaches nobody; the page says it, cleaned and cut as a look's notes cut it.
+    host.providers.reference.notify?.onNotification((n) => {
+      const body = typeof n.body === 'string' && n.body !== '' ? clean(n.body, 200) : undefined;
+      say({ kind: 'notification', title: clean(n.title, 200), ...(body === undefined ? {} : { body }) });
+    });
+
+    const loaded = await host.host.load(linked.definition as Definition, { principal: OWNER, instance: 'screen', device: 'browser' });
+    if (!loaded.ok) {
+      host.dispose();
+      shell.showClosed(`${quoted} did not open: ${clean(loaded.error.message, 300)}`);
+      return closed(name, sampled, shell);
+    }
+    app = loaded.app;
+    await app.open('visual');
+    const opened = app;
+    const files = host.providers.files;
+    const session = cuttable(
+      createSession(opened, {
+        controls: webControls,
+        registry,
+        acceptFiles: (refs) => Array.isArray(refs) && refs.every((r) => files.owns(r as never, opened.ref)),
+      }),
+    );
+    const access = fileAccessFor(files, opened, { addresses: 'data' });
+    const time = new PageTime(host);
+    shell.connect(session, undefined, { files: access, locale, timeZone });
+    time.start();
+
+    let stopped = false;
+    opened.onEnd(() => time.stop());
+    return {
+      open: true,
+      name,
+      sampled,
+      setMode(mode) {
+        if (!stopped && (mode === 'light' || mode === 'dark')) shell.root.setMode(mode);
+      },
+      setPaused(paused) {
+        if (!stopped) time.setPaused(paused === true);
+      },
+      async stop() {
+        if (stopped) return;
+        stopped = true;
+        // The region keeps what it shows and takes no more input; nothing of the app runs after this.
+        session.cut();
+        shell.root.holdApp(true);
+        time.stop();
+        host.clock.stop();
+        try {
+          await session.dispose();
+        } catch {
+          // Ending is best effort; the clock and the session are stopped whatever happens.
+        }
+        try {
+          await opened.dispose();
+        } catch {
+          // As above.
+        }
+        host.dispose();
+        access.dispose();
+      },
+    };
+  } catch (e) {
+    try {
+      await app?.dispose();
+    } catch {
+      // Nothing more can be done for an app that failed to start.
+    }
+    memory?.dispose();
+    shell.showClosed(`${quoted} did not open: ${clean(e instanceof Error ? e.message : String(e), 300)}`);
+    return closed(name, sampled, shell);
+  }
+};

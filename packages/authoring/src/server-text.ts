@@ -184,3 +184,6 @@ export function cut(text: string, max: number, how: string): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n[cut at ${max} characters; ${how}]`;
 }
+
+/** The sentence that ends a created or opened app's text for a client that draws the app's screen under the call. */
+export const SCREEN_SENTENCE = 'The chat shows this app\'s screen under this call: a preview on sample data. Do not describe the screen; say in a sentence what the app does and give the address for the real one.';

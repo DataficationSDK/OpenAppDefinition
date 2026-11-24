@@ -1,38 +1,14 @@
 /**
  * Text that came from a definition or a sample, cleaned as the host cleans
- * text for a terminal (`terminalText`): escape sequences removed whole,
- * other control characters turned into spaces, invisible and
- * direction-changing characters removed. Lines keep their indentation.
+ * text for a terminal, and file names for a reader. The cleaning itself is
+ * in `look-clean-text.ts`, which reaches nothing of Node; it is exported
+ * here too under the same names.
  */
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { terminalText } from '@openappdefinition/host';
 
-/** The longest line kept; a longer one is cut with `...`. */
-export const MAX_LINE = 4000;
-
-/** One line, cleaned, keeping its leading spaces. */
-export function cleanLine(line: string, max = MAX_LINE): string {
-  const lead = /^ */.exec(line)?.[0] ?? '';
-  return lead + terminalText(line.slice(lead.length), max);
-}
-
-/** Several lines, each cleaned. */
-export function cleanText(text: string, max = MAX_LINE): string {
-  return text
-    .split(/\r\n|\n|\r/)
-    .map((l) => cleanLine(l, max))
-    .join('\n');
-}
-
-/** The time zone a look's host gives every person, so that the same look gives the same text on every machine. */
-export const LOOK_TIME_ZONE = 'UTC';
-
-/** A short text for one line, cleaned. */
-export function clean(value: unknown, max = 300): string {
-  return terminalText(value, max);
-}
+export { LOOK_TIME_ZONE, MAX_LINE, clean, cleanLine, cleanText } from './look-clean-text.ts';
 
 /** A file named for a reader: by its path relative to `folder` when it lies under it, otherwise by its base name. Never an absolute path. */
 export function fileName(path: string, folder: string): string {

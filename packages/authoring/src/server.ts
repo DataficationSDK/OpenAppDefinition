@@ -27,9 +27,13 @@ import type { LookResult } from './look.ts';
 import { INPUT_SCHEMAS, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
 import type { ToolName } from './server-input.ts';
 import { CallJournal, callRecord } from './server-journal.ts';
-import { DraftRuns, stoppedWords } from './server-runs.ts';
+import { DraftRuns, MAX_START_CHECK_MS, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
+import { SCREEN_SENTENCE } from './server-text.ts';
+import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
+import { wireScreen } from './server-screen.ts';
+import type { ScreenBuilder } from './server-screen.ts';
 
 export { DESCRIPTIONS, INSTRUCTIONS } from './server-text.ts';
 
@@ -69,6 +73,19 @@ export interface AuthoringServerOptions {
   maxCallsFileBytes?: number;
   /** The clock the record times calls by, in milliseconds since 1970. Default `Date.now`. */
   clock?: () => number;
+  /**
+   * Whether the server carries the app's screen for a client that draws
+   * pages under tool calls: a preview of the app on its sample data, shown
+   * in the chat. A client that does not say it draws them sees no
+   * difference. Default true.
+   */
+  screen?: boolean;
+  /** The server's own lines, such as why the screen's page could not be built. Never written to the protocol stream. Default: standard error. */
+  log?: (line: string) => void;
+  /** Builds the screen's page in place of the package's own; for a test. */
+  screenBuilder?: ScreenBuilder;
+  /** How long a request waits for the screen's page to be built, in milliseconds; for a test. Default 15000. */
+  screenWaitMs?: number;
 }
 
 export interface AuthoringServer {
@@ -118,11 +135,36 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   });
   const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
   const serverVersion = version();
-  const server = new Server({ name: 'oad-author', version: serverVersion }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+  const screenOn = options.screen !== false;
+  const server = new Server({ name: 'oad-author', version: serverVersion }, { capabilities: screenOn ? { tools: {}, resources: {}, ...SCREEN_SERVER_CAPABILITIES } : { tools: {} }, instructions: INSTRUCTIONS });
   const clock = options.clock ?? Date.now;
   const journal = options.recordCalls === true ? new CallJournal(drafts.folder, options.maxCallsFileBytes === undefined ? {} : { maxBytes: options.maxCallsFileBytes }) : undefined;
   let inFlight = 0;
   let stopping = false;
+  const log = options.log ?? ((line: string): void => void process.stderr.write(`${line}\n`));
+  const screen = screenOn ? wireScreen(server, drafts, { log, ...(options.screenBuilder === undefined ? {} : { builder: options.screenBuilder }), ...(options.screenWaitMs === undefined ? {} : { waitMs: options.screenWaitMs }) }) : undefined;
+  // The address of each draft this server started, for the screen's data; only drafts that run are kept.
+  const addresses = new Map<string, string>();
+  const started = (name: string, url: string): void => {
+    for (const known of [...addresses.keys()]) if (!runs.isRunning(known)) addresses.delete(known);
+    addresses.set(name, url);
+  };
+  const runningAt = (name: string): string | undefined => (runs.isRunning(name) ? addresses.get(name) : undefined);
+  /**
+   * Whether a changed draft's screen may be carried: the changed version runs here now, or the draft does not
+   * run and its checks were timed and were quick enough for a start. A version this server would not start is
+   * not given to a page to run either.
+   */
+  const drawable = async (name: string, replaced: Replaced): Promise<boolean> => {
+    if (replaced.state === 'replaced') return true;
+    if (replaced.state !== 'not-running') return false;
+    const looked = await drafts.ensureLooked(name);
+    if (!looked.ok) return false;
+    const ms = drafts.checkTime(name, looked.digest);
+    return typeof ms === 'number' && ms <= (options.maxStartCheckMs ?? MAX_START_CHECK_MS);
+  };
+  /** The result of a tool that carries the screen, with the screen's data for a client that draws screens. */
+  const withScreen = async (result: CallToolResult, name: string, address: string | undefined, sentence?: string): Promise<CallToolResult> => (screen?.draws() === true ? screen.carry(result, name, address, sentence) : result);
 
   const author = (): HistoryAuthor => {
     const name = server.getClientVersion()?.name;
@@ -131,7 +173,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   };
 
   const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: INPUT_SCHEMAS[name] as unknown as Tool['inputSchema'] }));
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(tools) } : { tools }));
 
   const nameOf = (tool: string, args: Record<string, unknown>): { ok: true; name: string } | { ok: false; result: CallToolResult } => {
     const problem = draftNameProblem(args['name']);
@@ -176,6 +218,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const created = await drafts.createDraft({ name, definition: args['definition'], ...(args['sample'] === undefined ? {} : { sample: args['sample'] }), intent: args['intent'] as string, by: author() });
       if (!created.ok) return fromRefusal(created);
       const opened = await runs.open(name);
+      if (opened.ok) started(name, opened.url);
       const look = created.look;
       const lines = [`Created "${name}": ${created.app.name}, version ${created.app.version}.`];
       if (opened.ok) {
@@ -187,7 +230,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (first !== undefined) lines.push('First screen:', ...indented(first.text));
       const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
       if (tail.length > 0) lines.push('', ...tail);
-      return text(lines);
+      // Only an app that was started shows its screen.
+      return opened.ok ? withScreen(text(lines), name, opened.url, SCREEN_SENTENCE) : text(lines);
     });
   };
 
@@ -231,7 +275,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       lines.push('', ...pageLines(replaced, changed.version));
       const tail = [...warningLines(changed.look), ...problemLines(changed.look)];
       if (tail.length > 0) lines.push('', ...tail);
-      return text(lines);
+      return (await drawable(name, replaced)) ? withScreen(text(lines), name, runningAt(name)) : text(lines);
     });
   };
 
@@ -254,7 +298,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       lines.push('', ...toldLines(undone.told, undone.toldUnknown), '', ...pageLines(replaced, undone.version));
       const tail = [...warningLines(undone.look), ...problemLines(undone.look)];
       if (tail.length > 0) lines.push('', ...tail);
-      return text(lines);
+      return (await drawable(name, replaced)) ? withScreen(text(lines), name, runningAt(name)) : text(lines);
     });
   };
 
@@ -304,10 +348,11 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return drafts.exclusive(name, async () => {
       const opened = await runs.open(name);
       if (!opened.ok) return fromRefusal(opened);
+      started(name, opened.url);
       const lines = [`"${name}" ${opened.started ? 'was started and runs' : 'runs'} at ${opened.url}`, 'Give the person this address to open in their browser. It works while this server runs; after the server starts again, open_app gives a new one.'];
       if (opened.note !== undefined) lines.push(opened.note);
       if (opened.stopped.length > 0) lines.push(stoppedWords(opened.stopped, runs.maxRunning));
-      return text(lines);
+      return withScreen(text(lines), name, opened.url, SCREEN_SENTENCE);
     });
   };
 

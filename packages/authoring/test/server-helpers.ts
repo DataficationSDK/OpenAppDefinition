@@ -111,3 +111,40 @@ export function named(id: string, extra: Record<string, unknown> = {}): Record<s
     ...extra,
   };
 }
+
+/** What a client declares to say it draws the app's screen under tool calls. */
+export const DRAWS_SCREENS = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
+
+/**
+ * As `connected`, with a client that declares `capabilities`, such as
+ * `DRAWS_SCREENS`. `sent` holds every message the server sent, as the JSON
+ * it was sent as.
+ */
+export async function connectedWith(t: { after(fn: () => void | Promise<void>): void }, capabilities: Record<string, unknown>, options: Partial<AuthoringServerOptions> = {}, clientName = 'test-client'): Promise<Connected & { sent: string[] }> {
+  const { root, drafts } = tempRoot(t);
+  const served = await createAuthoringServer({ drafts, host: { timeouts: { approvalMs: 20_000, closeMs: 2000 } }, ...options });
+  const client = new Client({ name: clientName, version: '1.0.0' }, { capabilities });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const sent: string[] = [];
+  const send = serverSide.send.bind(serverSide);
+  serverSide.send = (message, sendOptions) => {
+    sent.push(JSON.stringify(message));
+    return send(message, sendOptions);
+  };
+  await Promise.all([client.connect(clientSide), served.server.connect(serverSide)]);
+  t.after(async () => {
+    await client.close().catch(() => {});
+    await served.close();
+  });
+  return {
+    root,
+    folder: served.drafts.folder,
+    served,
+    client,
+    sent,
+    call: async (tool, args = {}) => {
+      const r = (await client.callTool({ name: tool, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+      return { text: r.content.map((c) => c.text).join('\n'), isError: r.isError === true };
+    },
+  };
+}
