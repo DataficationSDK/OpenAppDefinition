@@ -145,7 +145,7 @@ test('catalog and provider text is cleaned too, and what changed and where data 
   const { text, closer } = describeRequest(request, 1, 1);
   for (const bad of [ESC, BEL, CSI, '\r', RLO]) assert.ok(!text.includes(bad));
   assert.equal(text.split('\n').filter((l) => l.includes('Permission 2 of 2')).length, 1);
-  assert.deepEqual(closer, ['It goes to a different place, and more', 'Reads sensitive data', 'Sends data to https://bank.example.com', 'Can cost money', 'Runs while the app is closed']);
+  assert.deepEqual(closer, ['It goes to a different place, and more', 'Sensitive permission', 'Sends data to https://bank.example.com', 'Can cost money', 'Runs while the app is closed']);
   assert.match(text, /What changed: It goes to a different place; What it may cost changed\./);
   assert.match(text, /Through: Bank of us \[prov\]/);
   assert.equal(terminalText(`a${ESC}[38;5;196mb`), 'ab');

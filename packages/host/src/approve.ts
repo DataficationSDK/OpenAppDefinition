@@ -4,7 +4,7 @@
  * language, with what the host knows kept apart from what the app says
  * about itself, and is answered by one act, as the browser's permission
  * sheet is. Only what deserves a closer look is singled out: that a request
- * reads sensitive data, sends data to a named place, can cost money, runs
+ * is a sensitive permission, sends data to a named place, can cost money, runs
  * while the app is closed, runs code, or changed since it was last allowed
  * (and what changed). When anything is singled out, the word `allow` must
  * be typed; otherwise `yes`, `y` or `allow`. Anything else allows nothing

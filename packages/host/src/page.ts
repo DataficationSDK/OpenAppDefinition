@@ -148,6 +148,18 @@ export interface PageData {
   you: string;
   /** Whether App info offers the developer parts. */
   developer: boolean;
+  /**
+   * This start's run number on its listener. A stream that connects again
+   * and names another run reaches an app started in this one's place, so the
+   * page loads itself again. Not a secret: it opens nothing.
+   */
+  run: number;
+  /**
+   * This address's mark. The host sends it back with the page and in the
+   * first event of every stream, and the page acts on an answer only when
+   * it carries this mark. The page never sends it.
+   */
+  mark: string;
 }
 
 function escapeHtml(text: string): string {

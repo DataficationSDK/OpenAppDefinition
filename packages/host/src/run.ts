@@ -23,6 +23,12 @@
  *   GET  /<token>/files/<uri>               a stored file this instance was given
  *   POST /<token>/upload                    `{ name, mediaType, data }`, data in base64
  *   *    /mcp                               the agent endpoint, with its own bearer token
+ *
+ * An app can be started in place of a running one (`replaces`): the new one
+ * serves on the same listener, which is never released, so a page that asks
+ * its own address again only ever reaches this process. Between the old
+ * app's last request and the new one's first, the listener answers every
+ * request with 503 and reads nothing.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -47,6 +53,7 @@ import { SECURITY_HEADERS, Secret, discardBody, headerChecks, isJsonContentType,
 import type { Listening } from './http.ts';
 import { answerInfo } from './info.ts';
 import { pageInteractions } from './interactions.ts';
+import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
 import { FILE_CSP, PAGE_CSS, fontFiles, iconSvg, manifestJson, pageBundle, pageCsp, pageHtml } from './page.ts';
 import type { PageData } from './page.ts';
 import { painterControls } from './painter.ts';
@@ -163,12 +170,24 @@ export interface RunOptions extends AppSource {
    * Whether the host starts with a network connection (`env.online`).
    * Default true. While offline, the providers that reach a network or a
    * service fail as an unreachable service would; `setOnline` changes it.
+   * Left out on a start in place of another app (`replaces`), the new app
+   * takes the state of the app it replaces, as it is once that app closed.
    */
   online?: boolean;
   /** Offers the developer part of App info: the resolution report as it stands and the log as each person's session reads it. Default false. */
   developer?: boolean;
   /** Bounds the runtime leaves to a host (see "Bounds" in the README). Default: the runtime's own. */
   bounds?: HostBounds;
+  /**
+   * A running app of this process to start this one in place of, on the
+   * same listener: the same app (`id`) on the same data directory, with
+   * `port` left out or the port it listens on. Everything that can refuse
+   * the start is checked first, and a refusal leaves the running app as it
+   * was. Then the running app closes and this one serves at once, with the
+   * same address for every person and device in both and the same bearer
+   * token for the same agent acting for the same person.
+   */
+  replaces?: RunningApp;
 }
 
 export type ReadyResult = { ok: true } | { ok: false; error: HostError };
@@ -191,6 +210,10 @@ export interface PersonAddresses {
 export interface RunningApp {
   /** The app's name as the definition gives it (`meta.name`), not cleaned: a caller that prints it cleans it. */
   name: string;
+  /** The definition's `id`. */
+  readonly id: string;
+  /** The definition's `version`. */
+  readonly version: string;
   /** The owner's address on their first device. It carries the access token. */
   url: string;
   /** Every person's addresses, the owner first. */
@@ -204,8 +227,15 @@ export interface RunningApp {
    */
   ready: Promise<ReadyResult>;
   close(): Promise<void>;
-  /** Resolves when the server has stopped. */
+  /** Resolves when the server has stopped serving this app: closed, or replaced by an app started in its place. */
   closed: Promise<void>;
+  /**
+   * Whether this app serves: true from the moment it serves until it stops
+   * serving, by a close or by an app started in its place. After a start in
+   * its place was refused it still serves; after one that failed once this
+   * app had closed, it does not, and nothing serves.
+   */
+  readonly serving: boolean;
   /**
    * Goes offline or back online: the providers that reach a network or a
    * service fail as unreachable (or work again), their events stop (or
@@ -235,6 +265,10 @@ export interface RunningApp {
    * an address nobody has, whether a page was open there or not. Throws a `HostError` (`host.options`) for the owner
    * and for an id that is not one of the people. A person still listed at
    * the next start is admitted again then.
+   *
+   * Once an app is started in this one's place, `setOnline`, `deliver`,
+   * `answer` and `dismiss` throw a `HostError` (`host.replaced`) and do
+   * nothing; `close` resolves and does nothing.
    */
   dismiss(personId: string): void;
 }
@@ -373,6 +407,13 @@ interface Seat {
   person: Person;
   device: string;
   token: string;
+  /**
+   * What the host proves itself with to the page at this address: made with
+   * the token, as hard to guess and independent of it, kept in memory only
+   * and never written, logged or put in an error. The page is given it in
+   * its data and never sends it.
+   */
+  mark: string;
   secret: Secret;
   page: Buffer;
   pages: Map<string, Connection>;
@@ -399,6 +440,107 @@ interface AgentSession {
   app: App;
   /** When the session was last used, for closing the least recently used one when all are taken. */
   used: number;
+}
+
+/** The settings of a listener that cannot change while it listens. */
+interface ListenerSettings {
+  connections: number;
+  headersMs: number;
+  headersCheckMs: number;
+}
+
+/**
+ * The socket the app servers of one `runApp` and the apps started in its
+ * place serve on, one after another. It is bound once and never released
+ * while an app serves on it, so nothing else on the machine can answer at
+ * its port in between.
+ */
+class Listener {
+  /** The app server that answers now; none from the moment one app stops serving until the next serves. */
+  serving: AppServer | undefined;
+  /** Set while an app is being started in place of the one that serves, so a second one is refused. */
+  replacing = false;
+  /** The run number of the latest app server on this listener, the first being 1. Not a secret: it opens nothing. */
+  private runs = 1;
+  private stopped: Promise<void> | undefined;
+
+  readonly listening: Listening;
+  readonly settings: ListenerSettings;
+
+  constructor(listening: Listening, settings: ListenerSettings) {
+    this.listening = listening;
+    this.settings = settings;
+  }
+
+  static async open(port: number, settings: ListenerSettings): Promise<Listener> {
+    let listener: Listener | undefined;
+    let listening: Listening;
+    try {
+      listening = await listen((req, res) => listener!.handle(req, res), { port, maxConnections: settings.connections, headersTimeoutMs: settings.headersMs, checkIntervalMs: settings.headersCheckMs });
+    } catch (e) {
+      throw new HostError('host.listen', `The server could not listen on 127.0.0.1:${port}: ${messageOf(e)}`, { cause: e });
+    }
+    listener = new Listener(listening, settings);
+    return listener;
+  }
+
+  get port(): number {
+    return this.listening.port;
+  }
+
+  /** A run number that differs from the one before on this listener. */
+  nextRun(): number {
+    this.runs += 1;
+    return this.runs;
+  }
+
+  handle(req: IncomingMessage, res: ServerResponse): void {
+    const server = this.serving;
+    // Between two apps: one answer for every request at every path, with no token compared and no body read.
+    // Nothing in it makes a browser load anything: the listener may close before another app serves, and neither the host
+    // nor its page ever makes a browser load the next program on the port. The words promise no more than that.
+    if (server === undefined) return plain(res, 503, 'The app is being updated. Reload this page in a moment. If it then shows an error, close this tab and open the app again from where you started it.', { 'Retry-After': '1' });
+    server.handle(req, res);
+  }
+
+  /** Stops listening and ends every connection. */
+  close(): Promise<void> {
+    this.serving = undefined;
+    this.stopped ??= new Promise<void>((resolve) => {
+      this.listening.server.close(() => resolve());
+      this.listening.server.closeAllConnections();
+    });
+    return this.stopped;
+  }
+}
+
+/** What an app started in place of another takes over from it, in memory only. */
+interface Takeover {
+  listener: Listener;
+  /** Each seat's token and mark, by person and device. */
+  tokens: Map<string, SeatKeys>;
+  /** The agent's bearer token, for the same agent acting for the same person. */
+  agentToken: string | undefined;
+  /** The people whose access ended while the app ran: they are not admitted again by this start. */
+  withoutAccess: ReadonlySet<string>;
+  /** Whether the app replaced was online when this was taken: the new app takes it when its options do not give `online`. */
+  online: boolean;
+}
+
+/** What opens a seat and what the host proves itself with there, handed over together. */
+interface SeatKeys {
+  token: string;
+  mark: string;
+}
+
+/** A new secret for a seat: 32 random bytes, in the characters of a URL. */
+function newSecret(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** The key of a seat among the tokens handed over. */
+function seatKey(person: string, device: string): string {
+  return `${person}\u0000${device}`;
 }
 
 class AppServer {
@@ -429,6 +571,25 @@ class AppServer {
   private readonly developer: boolean;
   private readonly appName: string;
   private listening: Listening | undefined;
+  /** The listener this app serves on, once it listens or was handed one. */
+  listener: Listener | undefined;
+  /** This start's run number on its listener, in the page's data and the first event of every stream. */
+  private readonly run: number;
+  /** Responses this app server is answering now, ended when it closes in place. */
+  private readonly answering = new Set<ServerResponse>();
+  /** Set when the app closes in order that another serves in its place. */
+  private inPlace = false;
+  /** Set when `close` was called while another app was being started in this one's place. */
+  stopAsked = false;
+  /** Set once an app started in this one's place serves: closing this one then changes nothing. */
+  handedOver = false;
+  /**
+   * Set once what an app started in this one's place takes over was taken:
+   * from then on nothing acts on this app, since an access ended now would
+   * not hold in the app that serves in its place. `'failed'` once that start
+   * failed.
+   */
+  private replacement: 'starting' | 'failed' | undefined;
   private checks: ReturnType<typeof headerChecks> | undefined;
   /** Whether the instance is set up: the owner's load succeeded, or it resumed with no session. */
   private setUp = false;
@@ -466,8 +627,19 @@ class AppServer {
     closeMs?: number;
     headersMs?: number;
     headersCheckMs?: number;
+    takeover?: Takeover;
   }) {
+    const takeover = parts.takeover;
     this.source = parts.source;
+    if (takeover !== undefined) {
+      const l = takeover.listener.listening;
+      this.listener = takeover.listener;
+      this.listening = l;
+      this.checks = headerChecks(() => l.host, () => l.origin);
+      // The owner's access cannot be taken away, so the owner is always admitted.
+      for (const id of takeover.withoutAccess) if (id !== this.source.people[0]?.id) this.withoutAccess.add(id);
+    }
+    this.run = takeover?.listener.nextRun() ?? 1;
     this.data = parts.data;
     this.limits = parts.limits;
     this.log = parts.log;
@@ -482,7 +654,7 @@ class AppServer {
     this.headersCheckMs = parts.headersCheckMs ?? DEFAULT_HEADERS_CHECK_MS;
     this.serves = servedSurfaces(this.source, { visual: true, agent: this.agent !== undefined });
     if (this.agent !== undefined) {
-      this.agentToken = randomBytes(32).toString('base64url');
+      this.agentToken = takeover?.agentToken ?? randomBytes(32).toString('base64url');
       this.agentSecret = new Secret(this.agentToken);
     }
     const meta = (this.source.definition as { meta?: { name?: unknown; icon?: unknown } }).meta ?? {};
@@ -499,13 +671,18 @@ class AppServer {
     ]);
     const sections = sectionsOf(this.source.definition);
     for (const person of this.source.people) {
+      // A person whose access ended while the app ran has no address in an app started in its place.
+      if (!person.owner && this.withoutAccess.has(person.id)) continue;
       for (const device of person.devices) {
-        const token = randomBytes(32).toString('base64url');
-        const data: PageData = { name: typeof meta.name === 'string' ? meta.name : '', icon, sections, you: person.id, developer: this.developer };
+        // A seat's token and mark are made together, each from its own random bytes, and travel together.
+        const keys = takeover?.tokens.get(seatKey(person.id, device)) ?? { token: newSecret(), mark: newSecret() };
+        const token = keys.token;
+        const data: PageData = { name: typeof meta.name === 'string' ? meta.name : '', icon, sections, you: person.id, developer: this.developer, run: this.run, mark: keys.mark };
         this.seats.push({
           person,
           device,
           token,
+          mark: keys.mark,
           secret: new Secret(token),
           page: Buffer.from(pageHtml(this.appName, data), 'utf8'),
           pages: new Map(),
@@ -588,7 +765,21 @@ class AppServer {
     return this.source.people[0]!;
   }
 
+  /** Throws when an app was started in this one's place: nothing acts on this one any more. */
+  private stillServed(): void {
+    if (this.replacement === undefined) return;
+    if (this.handedOver) throw new HostError('host.replaced', 'This app was replaced by an app started in its place, so nothing was done. Use the app that serves in its place.');
+    if (this.replacement === 'failed') throw new HostError('host.replaced', 'This app was closed for an app to start in its place, and that start failed, so nothing was done and no app serves. Start the app anew.');
+    throw new HostError('host.replaced', 'This app is being replaced by an app started in its place, so nothing was done. Use the app that serves in its place once it has started.');
+  }
+
+  /** The start of an app in this one's place failed after this one was handed over: nothing serves. */
+  replacementFailed(): void {
+    if (this.replacement !== undefined) this.replacement = 'failed';
+  }
+
   setOnline(online: boolean): void {
+    this.stillServed();
     if (typeof online !== 'boolean') throw new HostError('host.options', 'setOnline takes true or false.');
     if (online === this.assembled.online) return;
     this.assembled.setOnline(online);
@@ -596,14 +787,17 @@ class AppServer {
   }
 
   deliver(alias: string, event: string, payload: unknown): number {
+    this.stillServed();
     return this.assembled.deliver(alias, event, payload);
   }
 
   answer(alias: string, operation: string, answer: ProviderAnswer | undefined): void {
+    this.stillServed();
     this.assembled.answer(alias, operation, answer);
   }
 
   dismiss(personId: string): void {
+    this.stillServed();
     const person = typeof personId === 'string' ? this.source.people.find((p) => p.id === personId) : undefined;
     if (person === undefined) throw new HostError('host.options', 'Only one of the people of this app can be dismissed.');
     if (person.owner) throw new HostError('host.options', `The owner, ${terminalText(person.name, 80)}, set the app up and owns it, so their access cannot be taken away.`);
@@ -643,13 +837,45 @@ class AppServer {
   }
 
   async listen(port: number): Promise<void> {
-    try {
-      this.listening = await listen((req, res) => this.handle(req, res), { port, maxConnections: this.limits.connections, headersTimeoutMs: this.headersMs, checkIntervalMs: this.headersCheckMs });
-    } catch (e) {
-      throw new HostError('host.listen', `The server could not listen on 127.0.0.1:${port}: ${messageOf(e)}`, { cause: e });
-    }
-    const l = this.listening;
+    const listener = await Listener.open(port, { connections: this.limits.connections, headersMs: this.headersMs, headersCheckMs: this.headersCheckMs });
+    this.listener = listener;
+    this.serveOn(listener);
+  }
+
+  /** Serves on `listener` from now on: every request it receives is this app server's. */
+  serveOn(listener: Listener): void {
+    const l = listener.listening;
+    this.listening = l;
     this.checks = headerChecks(() => l.host, () => l.origin);
+    listener.serving = this;
+  }
+
+  /** The app's data as this app server holds it open, for checking an app started in its place. */
+  get openData(): AppData {
+    return this.data;
+  }
+
+  /** The source this app server serves. */
+  get served(): LoadedSource {
+    return this.source;
+  }
+
+  /** The agent principal served, if any. */
+  get agentPrincipal(): Principal | undefined {
+    return this.agent;
+  }
+
+  /** Whether this app server still serves: it was neither closed nor replaced. */
+  get serving(): boolean {
+    return this.closing === undefined && this.listener !== undefined && this.listener.serving === this;
+  }
+
+  /** What an app started in this one's place takes over: the tokens and marks, by person and device, who lost access, and whether it is online. */
+  handover(): { tokens: Map<string, SeatKeys>; withoutAccess: ReadonlySet<string>; online: boolean } {
+    this.replacement = 'starting';
+    const tokens = new Map<string, SeatKeys>();
+    for (const seat of this.seats) if (!this.withoutAccess.has(seat.person.id)) tokens.set(seatKey(seat.person.id, seat.device), { token: seat.token, mark: seat.mark });
+    return { tokens, withoutAccess: new Set(this.withoutAccess), online: this.assembled.online };
   }
 
   start(): void {
@@ -1092,7 +1318,8 @@ class AppServer {
     seat.pages.set(conn.id, conn);
     req.on('close', () => this.drop(conn));
     res.on('error', () => this.drop(conn));
-    this.send(conn, 'connection', JSON.stringify({ id: conn.id }));
+    // The mark proves the stream the host's; the run number tells a page that connects again whether the app it loaded is the one that serves now.
+    this.send(conn, 'connection', JSON.stringify({ id: conn.id, run: this.run, mark: seat.mark }));
     this.send(conn, 'host', JSON.stringify(seat.status));
     if (seat.state !== 'ended') for (const m of this.requests.waiting(seat.person.id)) this.send(conn, 'host', JSON.stringify(m));
     this.log(`a page connected for ${seat.person.name} (${seat.pages.size} open)`);
@@ -1108,7 +1335,10 @@ class AppServer {
     return found;
   }
 
-  private handle(req: IncomingMessage, res: ServerResponse): void {
+  handle(req: IncomingMessage, res: ServerResponse): void {
+    // Counted while it is answered, so that closing in place ends every one of them before another app serves.
+    this.answering.add(res);
+    res.once('close', () => this.answering.delete(res));
     if (this.closing !== undefined || this.checks === undefined || !this.checks(req)) return notFound(res);
     const target = req.url ?? '';
     if (!target.startsWith('/') || target.length > 4096 || target.includes('?') || target.includes('#')) return notFound(res);
@@ -1161,7 +1391,8 @@ class AppServer {
     const origins = egressOrigins(this.source.linked)
       .map((o) => o.origin)
       .filter((o): o is string => typeof o === 'string');
-    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(seat.page.byteLength), 'Content-Security-Policy': pageCsp(origins) });
+    // The mark and the run prove the page the host's to a page that looks for its app at this address.
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(seat.page.byteLength), 'Content-Security-Policy': pageCsp(origins), [MARK_HEADER]: seat.mark, [RUN_HEADER]: String(this.run) });
     res.end(seat.page);
   }
 
@@ -1441,12 +1672,65 @@ class AppServer {
   // Closing
 
   close(): Promise<void> {
-    this.closing ??= this.shutdown();
+    if (this.inPlace) {
+      if (this.handedOver) return this.closing!;
+      // Another app was to start in this one's place: nothing starts, and the listener is closed once this app has stopped.
+      this.stopAsked = true;
+      return this.closing!.catch(() => {}).then(() => this.listener?.close());
+    }
+    this.closing ??= this.shutdown(false);
     return this.closing;
   }
 
-  private async shutdown(): Promise<void> {
-    const server = this.listening?.server;
+  /**
+   * Closes as `close` does, with two differences: the pages are told that
+   * the app stops in order to return, and the listener stays bound. Every
+   * request this app server is still answering is ended before it resolves,
+   * so that it holds nothing once another app serves.
+   */
+  closeInPlace(): Promise<void> {
+    if (this.closing !== undefined) return this.closing;
+    this.inPlace = true;
+    this.closing = this.shutdown(true);
+    return this.closing;
+  }
+
+  /**
+   * After a close in place that failed: whatever the close left open is
+   * released as far as it can be (pages, requests, agent sessions, sessions,
+   * the clock and the code worker, the data directory), and the app counts
+   * as closed.
+   */
+  async abandon(): Promise<void> {
+    this.replacement = 'failed';
+    for (const conn of [...this.connections.values()]) this.drop(conn);
+    for (const res of [...this.answering]) res.destroy();
+    for (const s of [...this.agentSessions.values()]) {
+      await s.transport.close().catch(() => {});
+      await s.served.close().catch(() => {});
+      await s.app.dispose().catch(() => {});
+    }
+    this.agentSessions.clear();
+    for (const seat of this.seats) {
+      await seat.presenter?.dispose().catch(() => {});
+      seat.presenter = undefined;
+      seat.disposing = true;
+      await seat.app?.dispose().catch(() => {});
+      seat.app = undefined;
+    }
+    try {
+      this.assembled.dispose();
+    } catch {
+      // Already disposed of.
+    }
+    await this.data.close().catch(() => {});
+    this.closing = Promise.resolve();
+    this.resolveReady({ ok: false, error: new HostError('host.load', 'The app was closed before it opened.') });
+    this.resolveClosed();
+  }
+
+  private async shutdown(inPlace: boolean): Promise<void> {
+    const server = inPlace ? undefined : this.listener?.listening.server;
     const stopped = new Promise<void>((resolve) => {
       if (server === undefined) resolve();
       else server.close(() => resolve());
@@ -1457,7 +1741,8 @@ class AppServer {
         clearTimeout(seat.graceTimer);
         seat.graceTimer = undefined;
       }
-      this.setStatus(seat, { state: 'closed' });
+      // Pages are told whether the app stops in order to return at the same address.
+      this.setStatus(seat, inPlace ? { state: 'closed', returning: true } : { state: 'closed' });
     }
     for (const conn of [...this.connections.values()]) this.drop(conn);
     for (const s of [...this.agentSessions.values()]) {
@@ -1467,6 +1752,8 @@ class AppServer {
     }
     this.agentSessions.clear();
     server?.closeAllConnections();
+    // Closing in place, the listener stays, so what this app server still answers is ended here instead.
+    if (inPlace) for (const res of [...this.answering]) res.destroy();
     await this.started?.catch(() => {});
     for (const seat of this.seats) {
       await seat.chain;
@@ -1480,23 +1767,67 @@ class AppServer {
       await app.dispose().catch(() => {});
       seat.app = undefined;
     }
+    if (inPlace) await inPlaceHooks.closing?.();
     // Work still running (a rule a wake set off, say) finishes before the clock stops and the code worker ends.
     await settleWork(this.assembled, this.data, this.closeMs, this.log);
     this.assembled.dispose();
     await this.data.close();
     await stopped;
     this.resolveReady({ ok: false, error: new HostError('host.load', 'The app was closed before it opened.') });
-    this.log('stopped');
+    this.log(inPlace ? 'stopped, for the app to start again in its place' : 'stopped');
     this.resolveClosed();
   }
+}
+
+/**
+ * For tests: `gap` is awaited while an app is started in place of another,
+ * after the old one has closed and before the new one opens its data, so a
+ * test can act while the listener answers every request with 503.
+ * `closing` is awaited while the old app closes in place, after its
+ * sessions have closed and before its work is settled and its data
+ * released, so a test can act during the close or make it fail.
+ */
+export const inPlaceHooks: { gap?: () => void | Promise<void>; closing?: () => void | Promise<void> } = {};
+
+/** The app servers behind the apps `runApp` returned in this process, for starting another in place of one. */
+const serversOf = new WeakMap<object, AppServer>();
+
+/**
+ * The running app an app is to start in place of, checked before anything
+ * else: one of this process that still serves, not being replaced already,
+ * with `port` left out or its own.
+ */
+function replacedServer(replaces: unknown, port: number | undefined): AppServer {
+  const old = typeof replaces === 'object' && replaces !== null ? serversOf.get(replaces) : undefined;
+  if (old === undefined) throw new HostError('host.options', 'replaces must be an app that runApp started in this process.');
+  if (!old.serving) throw new HostError('host.options', 'The app to start in place of has stopped serving, so nothing can start in its place. Start the app anew.');
+  if (old.listener!.replacing) throw new HostError('host.options', 'Another app is being started in place of this one already. Wait until that start has finished.');
+  if (port !== undefined && port !== old.listener!.port) throw new HostError('host.options', `port must be left out or be ${old.listener!.port}, the port the app to start in place of listens on: an app started in its place serves on the same listener.`);
+  return old;
 }
 
 /** Loads an app from disk and serves it to its people in a browser and, optionally, an agent. */
 export async function runApp(options: RunOptions): Promise<RunningApp> {
   if (options === null || typeof options !== 'object') throw new HostError('host.options', 'runApp needs options.');
+  if (options.port !== undefined && (typeof options.port !== 'number' || !Number.isSafeInteger(options.port) || options.port < 0 || options.port > 65535)) throw new HostError('host.options', 'port must be a whole number from 0 to 65535.');
+  if (options.replaces === undefined) return startApp(options, undefined);
+  const old = replacedServer(options.replaces, options.port);
+  const listener = old.listener!;
+  // Claimed at once, so that a second start in the same place is refused while this one is checked.
+  listener.replacing = true;
+  try {
+    return await startApp(options, old);
+  } finally {
+    listener.replacing = false;
+  }
+}
+
+async function startApp(options: RunOptions, old: AppServer | undefined): Promise<RunningApp> {
   const port = options.port ?? 0;
-  if (typeof port !== 'number' || !Number.isSafeInteger(port) || port < 0 || port > 65535) throw new HostError('host.options', 'port must be a whole number from 0 to 65535.');
-  const limits = readLimits(options.limits);
+  const listener = old?.listener;
+  // A listener's own settings stay as they were while it listens.
+  const kept = listener?.settings;
+  const limits = readLimits(kept === undefined ? options.limits : { ...(options.limits ?? {}), connections: kept.connections });
   const approvalMs = positiveInt(options.timeouts?.approvalMs, 600_000, 'timeouts.approvalMs');
   const interactionMs = positiveInt(options.timeouts?.interactionMs, 600_000, 'timeouts.interactionMs');
   const pageGraceMs = wholeMs(options.timeouts?.pageGraceMs, DEFAULT_PAGE_GRACE_MS, 'timeouts.pageGraceMs');
@@ -1508,8 +1839,16 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   if (options.online !== undefined && typeof options.online !== 'boolean') throw new HostError('host.options', 'online must be true or false.');
   if (options.developer !== undefined && typeof options.developer !== 'boolean') throw new HostError('host.options', 'developer must be true or false.');
   const log = safeLog(options.log);
-  const source = await loadSource(options);
-  for (const w of source.warnings) log(`warning: ${w}`);
+  const loaded = await loadSource(options);
+  if (old !== undefined) {
+    const was = old.served;
+    if (loaded.linked.definition.id !== was.linked.definition.id) {
+      throw new HostError('host.options', `The definition describes the app ${terminalText(loaded.linked.definition.id, 200)}, not ${terminalText(was.linked.definition.id, 200)}, which runs: an app started in place of another must be the same app.`);
+    }
+    if (loaded.dataDir !== was.dataDir) throw new HostError('host.options', 'An app started in place of another must use the same data directory.');
+  }
+  for (const w of loaded.warnings) log(`warning: ${w}`);
+  const source = loaded;
   let agent: Principal | undefined;
   let agentFor: Person | undefined;
   const agentOptions = typeof options.agent === 'object' && options.agent !== null ? options.agent : undefined;
@@ -1532,22 +1871,103 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
     throw new HostError('host.options', 'clock must have now, setTimer and clearTimer.');
   }
   checkPeople(source);
-  const data = await openAppData(source.dataDir, source.linked.definition.id, { log, ...(clock === undefined ? {} : { clock }) });
+  let takeover: Takeover | undefined;
+  let data: AppData;
+  if (old === undefined || listener === undefined) {
+    data = await openAppData(source.dataDir, source.linked.definition.id, { log, ...(clock === undefined ? {} : { clock }) });
+  } else {
+    // What the instance admits is checked against the data the running app holds open, before it is touched.
+    checkInstance(source, old.openData);
+    if (!old.serving) throw new HostError('host.options', 'The app to start in place of stopped while this start was checked, so nothing started in its place.');
+    if (headersMs !== kept!.headersMs || headersCheckMs !== kept!.headersCheckMs || (options.limits?.connections !== undefined && options.limits.connections !== kept!.connections)) {
+      log('limits.connections, timeouts.headersMs and timeouts.headersCheckMs stay as they were, since the listener keeps listening; a new start of the host changes them');
+    }
+    // From here the running app is touched: it stops serving, and the listener answers 503 until this one serves.
+    listener.serving = undefined;
+    try {
+      await old.closeInPlace();
+    } catch (e) {
+      // A close that failed is a failure after the close: whatever it left is released, and nothing is left answering.
+      await old.abandon();
+      await listener.close();
+      throw e;
+    }
+    if (old.stopAsked) {
+      await listener.close();
+      throw new HostError('host.options', 'The app was stopped while another was starting in its place, so nothing started in its place.');
+    }
+    // Taken once the old app has closed, so that an access that ended while it closed holds here too. A person whose
+    // access ended while the app ran stays without it until the next start in a new process.
+    const handed = old.handover();
+    const left = source.people.filter((p) => !p.owner && handed.withoutAccess.has(p.id));
+    const was = old.agentPrincipal;
+    const sameAgent = agent !== undefined && was !== undefined && was.id === agent.id && old.agentFor?.id === agentFor?.id;
+    for (const p of left) log(`${p.name} is not given access by this start: their access ended while the app ran, and a start of the host in a new process admits them again`);
+    if (agentFor !== undefined && handed.withoutAccess.has(agentFor.id) && !agentFor.owner) {
+      log(`no agent is served for ${terminalText(agentFor.name, 80)}: their access ended while the app ran`);
+      agent = undefined;
+      agentFor = undefined;
+    }
+    takeover = { listener, tokens: handed.tokens, agentToken: sameAgent && agent !== undefined ? old.agentToken : undefined, withoutAccess: handed.withoutAccess, online: handed.online };
+    try {
+      await inPlaceHooks.gap?.();
+      data = await openAppData(source.dataDir, source.linked.definition.id, { log, ...(clock === undefined ? {} : { clock }) });
+    } catch (e) {
+      old.replacementFailed();
+      await listener.close();
+      throw e;
+    }
+    if (old.stopAsked) {
+      old.replacementFailed();
+      await data.close();
+      await listener.close();
+      throw new HostError('host.options', 'The app was stopped while another was starting in its place, so nothing started in its place.');
+    }
+  }
+  // Online as the options say; when they do not say, as the app replaced was when its handover was taken.
+  const online = options.online ?? takeover?.online ?? true;
   let server: AppServer;
   try {
     checkInstance(source, data);
-    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, interactionMs, agent, agentFor, agentOptions, clock, online: options.online !== false, pageGraceMs, developer: options.developer === true, bounds: options.bounds, closeMs, headersMs, headersCheckMs });
-    await server.listen(port);
+    server = new AppServer({
+      source,
+      data,
+      script: page.script,
+      limits,
+      log,
+      approvalMs,
+      interactionMs,
+      agent,
+      agentFor,
+      agentOptions,
+      clock,
+      online,
+      pageGraceMs,
+      developer: options.developer === true,
+      bounds: options.bounds,
+      closeMs,
+      headersMs: kept?.headersMs ?? headersMs,
+      headersCheckMs: kept?.headersCheckMs ?? headersCheckMs,
+      ...(takeover === undefined ? {} : { takeover }),
+    });
+    if (takeover === undefined) await server.listen(port);
   } catch (e) {
     await data.close();
+    // An app that could not start after the one it replaces closed leaves nothing listening: its addresses are dead.
+    if (takeover !== undefined) {
+      old?.replacementFailed();
+      await takeover.listener.close();
+    }
     throw e;
   }
-  const people: PersonAddresses[] = source.people.map((p) => ({
-    id: p.id,
-    name: p.name,
-    owner: p.owner,
-    urls: Object.fromEntries(server.seats.filter((s) => s.person === p).map((s) => [s.device, server.urlOf(s)])),
-  }));
+  const people: PersonAddresses[] = source.people
+    .filter((p) => server.seats.some((s) => s.person === p))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      owner: p.owner,
+      urls: Object.fromEntries(server.seats.filter((s) => s.person === p).map((s) => [s.device, server.urlOf(s)])),
+    }));
   for (const p of people) {
     for (const [device, url] of Object.entries(p.urls)) {
       const whose = `${terminalText(p.name, 80)}${p.owner ? ' (owner)' : ''}${Object.keys(p.urls).length > 1 ? ` on ${device}` : ''}`;
@@ -1555,15 +1975,23 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
     }
   }
   if (agent !== undefined) log(`serving an agent for ${terminalText(agentFor!.name, 80)} at ${server.agentUrl}`, 'agent');
-  if (options.online === false) log('the host starts offline: services cannot be reached');
+  if (!online) log('the host starts offline: services cannot be reached');
   if (source.without.length > 0) log(`left unbound: ${source.without.join(', ')}`);
+  if (takeover !== undefined) {
+    old!.handedOver = true;
+    server.serveOn(takeover.listener);
+  }
   server.start();
-  return new Running(server, people, agent !== undefined && server.agentToken !== undefined ? { url: server.agentUrl, token: server.agentToken, for: agentFor!.id } : undefined);
+  const running = new Running(server, people, agent !== undefined && server.agentToken !== undefined ? { url: server.agentUrl, token: server.agentToken, for: agentFor!.id } : undefined);
+  serversOf.set(running, server);
+  return running;
 }
 
 /** What `runApp` returns. The addresses, `ready`, `close` and `closed` are its own fields; the controls are methods. */
 class Running implements RunningApp {
   readonly name: string;
+  readonly id: string;
+  readonly version: string;
   readonly url: string;
   readonly people: PersonAddresses[];
   declare readonly agent?: { url: string; token: string; for: string };
@@ -1575,12 +2003,19 @@ class Running implements RunningApp {
   constructor(server: AppServer, people: PersonAddresses[], agent: { url: string; token: string; for: string } | undefined) {
     this.#server = server;
     this.name = server.definitionName;
+    const definition = server.served.linked.definition as { id: string; version?: unknown };
+    this.id = definition.id;
+    this.version = typeof definition.version === 'string' ? definition.version : '';
     this.people = people;
     this.url = Object.values(people[0]!.urls)[0]!;
     if (agent !== undefined) this.agent = agent;
     this.ready = server.ready;
     this.close = () => server.close();
     this.closed = server.closed;
+  }
+
+  get serving(): boolean {
+    return this.#server.serving;
   }
 
   setOnline(online: boolean): void {

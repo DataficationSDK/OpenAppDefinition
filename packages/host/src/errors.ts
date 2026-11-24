@@ -16,7 +16,8 @@ export type HostErrorCode =
   | 'host.approval'
   | 'host.agent'
   | 'host.build'
-  | 'host.listen';
+  | 'host.listen'
+  | 'host.replaced';
 
 export class HostError extends Error {
   readonly code: string;

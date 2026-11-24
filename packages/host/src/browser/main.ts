@@ -11,13 +11,18 @@
  * Every address is relative to the page, whose path carries this person's
  * token, so no request leaves without it and none can name another origin
  * or another person.
+ *
+ * What the page does when the host stops, a stream connects again or a
+ * stream gives up, and whether an event on a stream is acted on at all, is
+ * decided in `rejoin.ts` (`pageLife`); this script only wires it.
  */
 import { connectSession } from '@openappdefinition/view';
 import type { FileRefLike, RemoteSession, ViewTransport } from '@openappdefinition/view';
-import { createShell, declinedPermissions, quotedName } from '@openappdefinition/web';
+import { FONT_FILES, createShell, declinedPermissions, quotedName } from '@openappdefinition/web';
 import type { AppInfoSource, Shell } from '@openappdefinition/web';
 import type { DeclinedAtLoad } from '@openappdefinition/runtime';
 import { refusalText, refusalWords } from './refusal.ts';
+import { askPage, pageLife, pageSender, reopenAllowing } from './rejoin.ts';
 
 interface PageData {
   name: string;
@@ -25,6 +30,10 @@ interface PageData {
   sections: { view: string; label?: string | null; icon?: string | null }[];
   you: string;
   developer: boolean;
+  /** The run of the host that served this page; not a secret. */
+  run: number | null;
+  /** The mark the host proves itself with to this page. It is compared, never sent. */
+  mark: string | null;
 }
 
 const base = new URL('./', location.href);
@@ -34,14 +43,20 @@ const doc = document;
 function readData(): PageData {
   try {
     const v = JSON.parse(doc.getElementById('oad-app')?.textContent ?? '{}') as Partial<PageData>;
-    return { name: String(v.name ?? ''), icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], you: String(v.you ?? ''), developer: v.developer === true };
+    return { name: String(v.name ?? ''), icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], you: String(v.you ?? ''), developer: v.developer === true, run: typeof v.run === 'number' ? v.run : null, mark: typeof v.mark === 'string' ? v.mark : null };
   } catch {
-    return { name: '', icon: null, sections: [], you: '', developer: false };
+    return { name: '', icon: null, sections: [], you: '', developer: false, run: null, mark: null };
   }
 }
 
+/**
+ * Every request this script sends to its origin, apart from the event stream
+ * and the looking's GET of the page's address, goes through here: through
+ * `pageSender`, which sends nothing unless the stream open now proved itself
+ * the app's, and rejects instead.
+ */
 function post(path: string, body: string): Promise<Response> {
-  return fetch(at(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+  return send(at(path), body);
 }
 
 async function postJson(path: string, value: unknown): Promise<unknown> {
@@ -98,7 +113,8 @@ const shell: Shell = createShell(container, {
   developer: data.developer,
   paint: {
     assets: './oad/',
-    files: { url: (uri) => at(`files/${encodeURIComponent(uri)}`), add: upload },
+    // A stored file is asked for only while the stream is proved, like every other request; otherwise the view shows its alternative.
+    files: { url: (uri) => (life.proved ? at(`files/${encodeURIComponent(uri)}`) : undefined), add: upload },
     locale: navigator.language,
     ...(timeZone === undefined ? {} : { timeZone }),
   },
@@ -106,6 +122,10 @@ const shell: Shell = createShell(container, {
     if (identity.name.trim() !== '') doc.title = identity.name;
   },
 });
+
+// Every face the page declares is loaded now, from the host that just served the page, so that none is first asked
+// for later, when whatever then holds the port could answer.
+for (const face of FONT_FILES) void doc.fonts?.load(`1em "${face.family}"`).catch(() => undefined);
 
 /** App info, read through this person's own session on the host. */
 const info: AppInfoSource = {
@@ -166,9 +186,8 @@ function showDeclined(declined: DeclinedAtLoad): void {
 }
 
 async function reopen(keys: string[]): Promise<void> {
-  tried.push(...keys);
   try {
-    onStatus((await postJson('reopen', { allow: keys })) as Record<string, unknown>);
+    onStatus((await reopenAllowing(keys, tried, (body) => post('reopen', body))) as Record<string, unknown>);
   } catch {
     shell.showClosed(`${quotedName(data.name)} did not open.`);
   }
@@ -204,6 +223,40 @@ function offerSheet(): void {
 
 let lastState: unknown;
 
+/**
+ * The page's manifest is the one address left in it that the browser may
+ * fetch later by itself (to offer installing the app). Once the page is no
+ * longer connected to its app it goes, so that nothing answering at the port
+ * then can be fetched as the app's; the shell does the same for the view.
+ */
+function letGoOfManifest(): void {
+  doc.querySelector('link[rel="manifest"]')?.remove();
+}
+
+const life = pageLife({
+  run: data.run,
+  mark: data.mark,
+  ask: (signal) => askPage(base.href, signal),
+  reload: () => location.reload(),
+  closeStream: () => events.close(),
+  showEnded: (reason) => {
+    letGoOfManifest();
+    shell.showEnded(reason);
+  },
+  showReturning: () => {
+    letGoOfManifest();
+    shell.showReturning();
+  },
+  showStoppedLooking: () => {
+    letGoOfManifest();
+    shell.showStoppedLooking();
+  },
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+const send = pageSender(life);
+
 function onStatus(msg: Record<string, unknown>): void {
   const state = msg['state'];
   if (state === lastState && state !== 'declined') return;
@@ -231,10 +284,10 @@ function onStatus(msg: Record<string, unknown>): void {
       shell.showClosed(typeof msg['message'] === 'string' ? msg['message'] : 'The app did not open.');
       return;
     case 'ended':
-      shell.showEnded(typeof msg['reason'] === 'string' ? msg['reason'] : null);
+      life.ended(msg);
       return;
     case 'closed':
-      shell.showEnded('stopped');
+      life.closed(msg);
       return;
     default:
       // Loading: the shell shows its quiet placeholder of a view.
@@ -309,14 +362,23 @@ function onHost(text: string): void {
 }
 
 const events = new EventSource(at('events'));
-events.addEventListener('open', () => shell.setConnection(true));
+events.addEventListener('open', () => {
+  // Nothing on a stream is acted on, and nothing is sent, until its first event proved it the host's; the connection
+  // is shown as back only then.
+  life.opened();
+});
 events.addEventListener('connection', (event) => {
-  let id: unknown;
+  const text = (event as MessageEvent<string>).data;
+  // Not the app's stream, or one that reached an app started in place of the one that served this page: `life` acts on it.
+  if (!life.event('connection', text)) return;
+  let first: Record<string, unknown>;
   try {
-    id = (JSON.parse((event as MessageEvent<string>).data) as { id?: unknown }).id;
+    first = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return;
   }
+  if (first === null || typeof first !== 'object') return;
+  const id = first['id'];
   if (typeof id !== 'string') return;
   // A new stream is a new connection: the session starts again over it once the host says the app is open.
   stopSession();
@@ -324,9 +386,26 @@ events.addEventListener('connection', (event) => {
   lastState = undefined;
   shell.setConnection(true);
 });
-events.addEventListener('view', (event) => deliver?.((event as MessageEvent<string>).data));
-events.addEventListener('host', (event) => onHost((event as MessageEvent<string>).data));
+events.addEventListener('view', (event) => {
+  const text = (event as MessageEvent<string>).data;
+  if (life.event('view', text)) deliver?.(text);
+});
+events.addEventListener('host', (event) => {
+  const text = (event as MessageEvent<string>).data;
+  if (life.event('host', text)) onHost(text);
+});
+// The host names every event it sends; an unnamed one first on a stream is not the host's.
+events.addEventListener('message', (event) => void life.event('message', (event as MessageEvent<string>).data));
 events.addEventListener('error', () => {
-  // Nothing is shown about the connection until it is lost.
+  // A stream the browser gave up for good (it was answered with something other than a stream) is decided in `life`,
+  // which first stops the page sending anything.
+  life.streamFailed(events.readyState === EventSource.CLOSED);
+  // The session over that stream is over: a new one starts once another stream's first event proved it and the host
+  // says the app is open.
+  stopSession();
+  connection = undefined;
+  // Nothing is shown about the connection until it is lost. From now on the view that stays is inert and loads nothing
+  // more, until a view is drawn again over a stream that proved itself.
+  letGoOfManifest();
   shell.setConnection(false);
 });

@@ -7,6 +7,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectSession } from '@openappdefinition/view';
 import type { RemoteSession, ResolvedSurface, ViewNode, ViewTransport } from '@openappdefinition/view';
+import { askPage, pageLife, pageSender } from '../src/browser/rejoin.ts';
+import type { PageLife } from '../src/browser/rejoin.ts';
 
 type ResolvedView = ResolvedSurface;
 
@@ -102,19 +104,33 @@ export interface RawResponse {
  * A request with exactly the headers given (plus `Host` unless it is given,
  * and, with a body, its `Content-Length` as a browser sends it unless a
  * length or `Transfer-Encoding` is given), through no client library.
+ *
+ * Once the whole answer has arrived it resolves with it, even when writing
+ * the rest of the body then fails: a host that refuses a body answers and
+ * closes the connection while the client is still sending (`EPIPE`,
+ * `ECONNRESET`).
  */
 export function raw(port: number, options: { method?: string; path: string; headers?: Record<string, string>; body?: string | Buffer }): Promise<RawResponse> {
   return new Promise((resolveResponse, reject) => {
     const headers: Record<string, string> = { host: `127.0.0.1:${port}`, ...(options.headers ?? {}) };
     const named = new Set(Object.keys(headers).map((k) => k.toLowerCase()));
     if (options.body !== undefined && !named.has('content-length') && !named.has('transfer-encoding')) headers['content-length'] = String(Buffer.byteLength(options.body));
+    let failure: Error | undefined;
+    let answered = false;
     const req = request({ host: '127.0.0.1', port, method: options.method ?? 'GET', path: options.path, headers, agent: false, setHost: false }, (res) => {
+      answered = true;
       const chunks: Buffer[] = [];
+      const done = (): void => resolveResponse({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') });
       res.on('data', (c: Buffer) => chunks.push(c));
-      res.on('end', () => resolveResponse({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
-      res.on('error', reject);
+      res.on('end', done);
+      res.on('error', (e) => (failure ??= e));
+      // The answer arrived whole although the connection then failed: it is the answer.
+      res.on('close', () => (res.complete ? done() : reject(failure ?? new Error('the answer was cut off'))));
     });
-    req.on('error', reject);
+    req.on('error', (e) => {
+      if (!answered) reject(e);
+      else failure ??= e;
+    });
     if (options.body !== undefined) req.write(options.body);
     req.end();
   });
@@ -140,6 +156,10 @@ export class HeadlessPage {
   readonly url: URL;
   readonly port: number;
   connection: string | undefined;
+  /** The run number the stream's first event named. */
+  run: unknown;
+  /** The mark the stream's first event carried. */
+  mark: unknown;
   status: HostMessage | undefined;
   readonly host: HostMessage[] = [];
   session: RemoteSession | undefined;
@@ -210,7 +230,12 @@ export class HeadlessPage {
   }
 
   private onEvent(event: string, data: string): void {
-    if (event === 'connection') this.connection = (JSON.parse(data) as { id: string }).id;
+    if (event === 'connection') {
+      const first = JSON.parse(data) as { id: string; run?: unknown; mark?: unknown };
+      this.connection = first.id;
+      this.run = first.run;
+      this.mark = first.mark;
+    }
     else if (event === 'view') this.handler?.(data);
     else if (event === 'host') {
       const msg = JSON.parse(data) as HostMessage;
@@ -417,4 +442,185 @@ export async function openAllowing(url: string, timeoutMs = 20_000): Promise<Hea
   }
   await page.ready(timeoutMs);
   return page;
+}
+
+/** A clock moved by hand. Timers fire in order as it moves. */
+export class HandClock {
+  t = 0;
+  private next = 1;
+  readonly timers = new Map<number, { at: number; fn: () => void }>();
+  now = (): number => this.t;
+  setTimer = (fn: () => void, ms: number): unknown => {
+    const id = this.next++;
+    this.timers.set(id, { at: this.t + ms, fn });
+    return id;
+  };
+  clearTimer = (handle: unknown): void => {
+    this.timers.delete(handle as number);
+  };
+  /** Moves the clock on to the next timer and fires it. Returns the gap moved, or undefined when none is set. */
+  fireNext(): number | undefined {
+    let first: [number, { at: number; fn: () => void }] | undefined;
+    for (const entry of this.timers) if (first === undefined || entry[1].at < first[1].at) first = entry;
+    if (first === undefined) return undefined;
+    const moved = first[1].at - this.t;
+    this.t = first[1].at;
+    this.timers.delete(first[0]);
+    first[1].fn();
+    return moved;
+  }
+}
+
+/** The data block of the page at an address, as the page's script reads it. */
+export async function pageDataAt(url: string): Promise<Record<string, unknown> | undefined> {
+  const u = new URL(url);
+  const r = await raw(Number(u.port), { path: u.pathname });
+  const block = /<script type="application\/json" id="oad-app">([^<]*)<\/script>/.exec(r.body)?.[1];
+  return block === undefined ? undefined : (JSON.parse(block) as Record<string, unknown>);
+}
+
+/**
+ * The page's script without a browser: the real decisions of `pageLife`,
+ * wired as the page's script wires them, over a stream that behaves as a
+ * browser's event stream does. A stream that drops is connected again once
+ * `retry` resolves (the browser's own wait), unless the page closed it; a
+ * stream answered with anything but a stream is given up for good. The
+ * looking runs on a clock moved by hand, and every request it makes waits
+ * for `asking` first, so a test decides when each goes out. What the person
+ * would send (`send`) goes through the page script's own gate, `pageSender`.
+ */
+export class StandInPage {
+  readonly url: URL;
+  readonly done: string[] = [];
+  readonly life: PageLife;
+  readonly clock = new HandClock();
+  /** What the browser waits on before it connects a stream that dropped again. */
+  retry: Promise<void> = Promise.resolve();
+  /** What each request of the looking waits on before it goes out. */
+  asking: Promise<void> = Promise.resolve();
+  /** While asleep, the page acts on nothing that arrives: the stream still drops and connects again. */
+  asleep = false;
+  /** How many times the stream was connected. */
+  connects = 0;
+  /** How many times the stream dropped or was refused. */
+  drops = 0;
+  /** How many times a stream was answered as a stream (opened). */
+  opens = 0;
+  status: Record<string, unknown> | undefined;
+  private req: ClientRequest | undefined;
+  private closedByPage = false;
+  private readonly sender: (url: string, body: string) => Promise<Response>;
+
+  constructor(url: string, data: Record<string, unknown>) {
+    this.url = new URL(url);
+    this.life = pageLife({
+      run: data['run'],
+      mark: data['mark'],
+      ask: async (signal) => {
+        await this.asking;
+        return askPage(this.url.href, signal);
+      },
+      reload: () => this.done.push('reload'),
+      closeStream: () => {
+        this.done.push('closeStream');
+        this.closedByPage = true;
+        this.req?.destroy();
+      },
+      showEnded: (reason) => this.done.push(`ended:${String(reason)}`),
+      showReturning: () => this.done.push('returning'),
+      showStoppedLooking: () => this.done.push('stoppedLooking'),
+      now: this.clock.now,
+      setTimer: this.clock.setTimer,
+      clearTimer: this.clock.clearTimer,
+    });
+    this.sender = pageSender(this.life);
+  }
+
+  /** Sends `value` as JSON to `path` under the page's address, as the page's script sends anything: through its gate. */
+  send(path: string, value: unknown): Promise<Response> {
+    return this.sender(new URL(path, this.url).href, JSON.stringify(value));
+  }
+
+  /** The stream drops (the network went away, the computer slept) without the page or the host closing it: the browser connects it again once `retry` resolves. */
+  drop(): void {
+    this.req?.destroy();
+  }
+
+  /** Reads the page's data at its address, as a browser loading it would, and connects its stream. */
+  static async open(url: string): Promise<StandInPage> {
+    const data = await pageDataAt(url);
+    if (data === undefined) throw new Error('the address did not answer with a page');
+    const page = new StandInPage(url, data);
+    page.connect();
+    await page.waitFor(() => page.status !== undefined, 10_000, 'the first status');
+    return page;
+  }
+
+  /** Resolves once `test` holds, checking as things arrive and every few milliseconds; rejects after `timeoutMs`. */
+  waitFor(test: () => boolean, timeoutMs: number, what: string): Promise<void> {
+    return eventually(() => test(), (v) => v, what, timeoutMs).then(() => undefined);
+  }
+
+  /** Connects the page's stream, as the browser does when the page's script starts. */
+  connect(): void {
+    if (this.closedByPage) return;
+    this.connects++;
+    let over = false;
+    const dropped = (gaveUp: boolean): void => {
+      if (over) return;
+      over = true;
+      this.drops++;
+      if (this.closedByPage) return;
+      this.life.streamFailed(gaveUp);
+      if (!gaveUp) void this.retry.then(() => this.connect());
+    };
+    const req = request({ host: '127.0.0.1', port: Number(this.url.port), method: 'GET', path: `${this.url.pathname}events`, headers: { host: this.url.host, accept: 'text/event-stream' }, agent: false, setHost: false }, (res) => {
+      if (res.statusCode !== 200 || !String(res.headers['content-type'] ?? '').startsWith('text/event-stream')) {
+        res.resume();
+        return dropped(true);
+      }
+      this.opens++;
+      this.life.opened();
+      let buffer = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        buffer += chunk;
+        let i: number;
+        while ((i = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, i);
+          buffer = buffer.slice(i + 2);
+          let event = 'message';
+          const data: string[] = [];
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event: ')) event = line.slice(7);
+            else if (line.startsWith('data: ')) data.push(line.slice(6));
+          }
+          if (data.length === 0 || this.asleep) continue;
+          this.onEvent(event, data.join('\n'));
+        }
+      });
+      res.on('end', () => dropped(false));
+      res.on('error', () => dropped(false));
+      res.on('close', () => dropped(false));
+    });
+    req.on('error', () => dropped(false));
+    req.end();
+    this.req = req;
+  }
+
+  private onEvent(type: string, text: string): void {
+    if (!this.life.event(type, text)) return;
+    if (type !== 'host') return;
+    const msg = JSON.parse(text) as Record<string, unknown>;
+    if (msg['type'] !== 'status') return;
+    this.status = msg;
+    if (msg['state'] === 'ended') this.life.ended(msg);
+    else if (msg['state'] === 'closed') this.life.closed(msg);
+  }
+
+  /** Closes the stream for good, as leaving the page does. */
+  close(): void {
+    this.closedByPage = true;
+    this.req?.destroy();
+  }
 }
