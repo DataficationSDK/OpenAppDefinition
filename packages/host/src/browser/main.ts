@@ -223,6 +223,9 @@ function offerSheet(): void {
 
 let lastState: unknown;
 
+/** The manifest link, while it is taken out of the page. */
+let manifestLink: Element | undefined;
+
 /**
  * The page's manifest is the one address left in it that the browser may
  * fetch later by itself (to offer installing the app). Once the page is no
@@ -230,7 +233,17 @@ let lastState: unknown;
  * then can be fetched as the app's; the shell does the same for the view.
  */
 function letGoOfManifest(): void {
-  doc.querySelector('link[rel="manifest"]')?.remove();
+  const link = doc.querySelector('link[rel="manifest"]');
+  if (link === null) return;
+  manifestLink = link;
+  link.remove();
+}
+
+/** The link goes back once a stream proved itself the host's, so the app can be installed from the page as before. */
+function putBackManifest(): void {
+  if (manifestLink === undefined) return;
+  doc.head.append(manifestLink);
+  manifestLink = undefined;
 }
 
 const life = pageLife({
@@ -384,6 +397,7 @@ events.addEventListener('connection', (event) => {
   stopSession();
   connection = id;
   lastState = undefined;
+  putBackManifest();
   shell.setConnection(true);
 });
 events.addEventListener('view', (event) => {
