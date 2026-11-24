@@ -98,19 +98,26 @@ export async function entryKind(path: string): Promise<'missing' | 'link' | 'fol
   }
 }
 
+/** What a member adds to the floor of its parent besides its value: its key, quotes, colon and comma in an object; its comma in a list. */
+export function memberFloor(key: string, inList: boolean): number {
+  return inList ? 1 : key.length + 4;
+}
+
 /**
- * Whether `value` is JSON data of at most `limit` bytes, nested at most
- * `maxDepth` deep: 'ok', 'large', 'deep' or 'not-json'. A walk counts a
- * lower bound of the size first and stops as soon as it passes the limit, so
- * its steps are bounded by the limit and not by the value; only a value
- * within that bound is written out to be measured exactly.
+ * A lower bound of the size of `value` as compact JSON, and how deep it
+ * nests (a value inside nothing is at depth 0), found by a walk that stops as
+ * soon as the bound passes `limit`, so its steps are bounded by the limit and
+ * not by the value. The bound is the sum over the value's parts, so the
+ * floor of a document changes by the floor of what an operation puts in or
+ * takes out, together with `memberFloor`.
  */
-export function measureJson(value: unknown, limit: number, maxDepth: number): { fit: 'ok'; text: string } | { fit: 'large' | 'deep' | 'not-json' } {
+export function jsonFloor(value: unknown, limit: number): { fit: 'ok'; size: number; depth: number } | { fit: 'large' | 'not-json' } {
   let size = 0;
+  let deepest = 0;
   const stack: [unknown, number][] = [[value, 0]];
   while (stack.length > 0) {
     const [v, depth] = stack.pop()!;
-    if (depth > maxDepth) return { fit: 'deep' };
+    if (depth > deepest) deepest = depth;
     if (typeof v === 'string') size += v.length + 2;
     else if (typeof v === 'number') {
       if (!Number.isFinite(v)) return { fit: 'not-json' };
@@ -126,10 +133,10 @@ export function measureJson(value: unknown, limit: number, maxDepth: number): { 
         const proto = Object.getPrototypeOf(v) as unknown;
         if (proto !== Object.prototype && proto !== null) return { fit: 'not-json' };
         const keys = Object.keys(v);
-        size += 2 + keys.length;
+        size += 2;
         if (size > limit) return { fit: 'large' };
         for (const k of keys) {
-          size += k.length + 3;
+          size += memberFloor(k, false);
           if (size > limit) return { fit: 'large' };
           stack.push([(v as Record<string, unknown>)[k], depth + 1]);
         }
@@ -137,6 +144,19 @@ export function measureJson(value: unknown, limit: number, maxDepth: number): { 
     } else return { fit: 'not-json' };
     if (size > limit) return { fit: 'large' };
   }
+  return { fit: 'ok', size, depth: deepest };
+}
+
+/**
+ * Whether `value` is JSON data of at most `limit` bytes, nested at most
+ * `maxDepth` deep: 'ok', 'large', 'deep' or 'not-json'. `jsonFloor` walks it
+ * first, within the limit; only a value within that bound is written out to
+ * be measured exactly.
+ */
+export function measureJson(value: unknown, limit: number, maxDepth: number): { fit: 'ok'; text: string } | { fit: 'large' | 'deep' | 'not-json' } {
+  const floor = jsonFloor(value, limit);
+  if (floor.fit !== 'ok') return floor;
+  if (floor.depth > maxDepth) return { fit: 'deep' };
   let text: string;
   try {
     text = JSON.stringify(value);

@@ -135,7 +135,7 @@ test('a file changed by hand is recorded as the person\'s change before the next
   const entries = readHistoryFile(folder, 'counter').entries;
   assert.equal(entries.length, 3);
   assert.deepEqual(entries[1]!.by, { kind: 'person', id: 'local-user' });
-  assert.equal(entries[1]!.intent, 'Changed outside the tool');
+  assert.equal(entries[1]!.intent, 'The file differed from the end of its history: changed outside these tools, or by a change that was not finished. Recorded so that the history is whole');
   assert.deepEqual(entries[1]!.patch, [{ op: 'replace', path: '', value: edited }]);
   assert.deepEqual(entries[2]!.by, AGENT);
   assert.equal((readDefinition(folder, 'counter')['meta'] as { name: string }).name, 'Tally');
@@ -217,9 +217,12 @@ test('every input is bounded before it is used, and nothing is written past a bo
   assert.ok((await drafts.createDraft({ name: 'counter', definition: counter({ meta: { name: 'Counter', description: 'y'.repeat(400 * 1024) } }), intent: 'x', by: AGENT })).ok);
   const ops = Array.from({ length: MAX_PATCH_OPERATIONS + 1 }, () => ({ op: 'test', path: '/oad', value: '0.2' }));
   assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: ops, intent: 'x', by: AGENT })).message, /has 201 operations/);
-  // Each copy doubles the description; the copies are measured before they are made.
+  // Each copy adds the description again: the size is held after every operation, so the second copy is refused.
   const bomb = Array.from({ length: 40 }, (_, i) => ({ op: 'copy', from: '/meta', path: `/m${i}` }));
-  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: bomb, intent: 'x', by: AGENT })).message, /copy more than 1048576 bytes/);
+  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: bomb, intent: 'x', by: AGENT })).message, /operation 1 \(copy \/m1\) would make the definition larger than 1048576 bytes/);
+  // Copies taken out again keep the document small, and what they copy is still bounded in all, measured before each is made.
+  const copies = Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? { op: 'copy', from: '/meta', path: '/m' } : { op: 'remove', path: '/m' }));
+  assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: copies, intent: 'x', by: AGENT })).message, /operation 4 \(copy \/m\) would copy more than 1048576 bytes/);
   const grow = [{ op: 'add', path: '/extra', value: 'z'.repeat(700 * 1024) }];
   assert.match(refused(await drafts.changeDraft({ name: 'counter', patch: grow, intent: 'x', by: AGENT })).message, /larger than 1048576 bytes/);
   assert.equal(readHistoryFile(folder, 'counter').entries.length, 1);

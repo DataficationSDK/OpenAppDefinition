@@ -6,6 +6,7 @@
 import { terminalText } from '@openappdefinition/host';
 import type { ToldChange } from './drafts.ts';
 import type { LookResult } from './look.ts';
+import { slowWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 
 export const INSTRUCTIONS = [
@@ -29,28 +30,31 @@ export const DESCRIPTIONS = {
     'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
     'On success the result gives the address to give the person (it works while this server runs), what the person will be asked to allow in the app\'s page, the first screen, and the problems the look found, which you fix next with change_app.',
     'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
+    'The definition and the sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
     'The name must be new; list_apps lists the names in use.',
+    'At most three apps run at once: starting a fourth stops the one used least recently, and the result names it; open_app starts it again.',
   ].join(' '),
   change_app: [
     'Change an app with a JSON Patch (RFC 6902), applied in order to its definition as it is now; read_app shows it, so read first and keep the patch small.',
     'The patch is all or nothing: one that does not apply says which operation failed and why, and changes nothing.',
-    'When the patch leaves version as it was, its last number is raised by one.',
+    'When the patch leaves version as it was, it is raised by itself: its last number, above every version the app\'s history holds; or its major number when the change removes or renames an action, an input of an action, an export or a value agents can read, since the standard asks for a new major version then. When you set version yourself, raise its major number for such a change.',
     'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes.',
     'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app\'s page, never by you), whether the open page is updating to the new version, and the problems the look found.',
     'sample replaces the sample document and null removes it; a change of the sample alone takes the patch [].',
+    'A patch has at most 200 operations, the definition it makes and a sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
   ].join(' '),
   look_at_app: [
     'See an app as a person would see it, as text, and use it: this is how you check that what you wrote works.',
-    'With no acts, each main section is shown once. With acts, they run in order (at most 40), and the screen is shown after each:',
+    'With no acts, each main section is shown once. With acts, they run in order (at most 40), and the screen is shown after each. The walk ends at the first act that cannot be done: that screen gives a problem line that says why, and another that says how many acts were not tried.',
     '{ "section": "Plants" } goes to a main section, by its id or its label.',
-    '{ "press": "Add" } presses a button, a link, a tab or a form\'s submit, by its label. When the control is in a list or a table, name the row, item, card or group it is in with "in", by the whole of one text that place shows, exactly as the look prints it and not a part of that text: { "press": "Remove", "in": "Buy milk" }. "nth" picks among controls of the same name, from 1 in the order the look prints them: { "press": "Remove", "nth": 2 }.',
+    '{ "press": "Add" } presses a button, a link, a tab or a form\'s submit, by its label; a table row opens by pressing its text as the look prints it. When the control is in a list or a table, name the row, item, card or group it is in with "in": by the whole of one text that place shows, or by a part of it (at least 3 characters) that only one place shows, and the screen\'s line then gives the whole text: { "press": "Remove", "in": "Buy milk" }. "nth" picks among controls of the same name, from 1 in the order the look prints them: { "press": "Remove", "nth": 2 }.',
     '{ "set": "Amount", "value": 25 } writes a value to the input with that label; a choice takes an option\'s value or its label. "in" and "nth" work as for press: { "set": "Done", "value": true, "in": "Buy milk" }.',
     '{ "back": true } leaves the view on top.',
     '{ "answer": "yes" } answers the confirmation the app asks for, with "yes" or "no".',
     '{ "as": "ana" } goes on as another of the look\'s people: the same app, with what the others did to it, on that person\'s screen. Use it to see whether what one person adds reaches another. Name the people with people, the owner first; the owner holds every role the app declares, and roles may name only roles the app declares, so { "people": [{ "id": "olu", "name": "Olu" }, { "id": "ana", "name": "Ana", "roles": [] }] } shares the app between an owner and a member with no roles.',
     '{ "wait": "P1D" } moves the clock forward by an ISO 8601 duration (PT2H, P1D, P1W) with nobody at a screen, letting what falls due in between happen; then the screen is read.',
-    'as opens the look on the screen of one of people, by id. decline lists permission requests to decline, by their key, to see the app without them; every other request is allowed in a look, which reaches nothing real (services answer from the sample document only).',
-    'The text holds: the app\'s id, name and version; looking as: whose screen it is and their roles; warnings: of the checks; asked: each permission request and how the look answered it; sections: the main sections; keeps: each stored value and whose each stored entry is (one for everyone, one for each person, one for each person on each device, or for the session only); each screen after what led to it, with a problem line for anything that draws as an error and for an act that could not be done; and notes: notifications the app sent, what still waits on the clock, and any limit the look reached.',
+    'as opens the look on the screen of one of people, by id. decline lists permission requests to decline, by their key, to see the app without them; every other request is allowed in a look, which reaches nothing real (services answer from the sample document only). show: "last" prints only the last screen whole and each one before it as a line: use it for a long walk.',
+    'The text holds: the app\'s id, name and version; checks: whether they passed and with how many warnings; looking as: whose screen it is and their roles; clock: the time the app\'s clock shows at the start; warnings: of the checks; asked: each permission request and how the look answered it; sections: the main sections; keeps: each stored value and whose each stored entry is (one for everyone, one for each person, one for each person on each device, or for the session only); each screen after what led to it, with a problem line for anything that draws as an error and for an act that could not be done, and a value the page formats with its format beside it, such as (currency EUR) or (date); and notes: notifications the app sent, what still waits on the clock, and any limit the look reached.',
     'A problem line that says a name fits several things gives a ready act for each.',
   ].join('\n'),
   read_app: [
@@ -61,12 +65,12 @@ export const DESCRIPTIONS = {
   open_app: [
     'Start an app when it is not running, and give its address for the person to open in their browser.',
     'An address works while this server runs; after the server starts again, call open_app for the new one.',
-    'At most three apps run at once: opening a fourth stops the one used least recently.',
+    'At most three apps run at once: opening a fourth stops the one used least recently, and the result names it.',
   ].join(' '),
-  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running.',
+  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running in this server. An app another server runs from the same folder is not running in this one; open_app starts it here.',
   undo_change: [
     'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
-    'It never takes back the creation of the app. A change the person made by hand in the file since the last change counts as the last change.',
+    'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
     'When taking back widens what the app may do, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
   ].join(' '),
 } as const;
@@ -124,10 +128,14 @@ export function problemLines(result: LookResult): string[] {
   return lines;
 }
 
+/** The warnings of the checks, with how many there are, at most 20 listed: a model fixes what it is told. */
 export function warningLines(result: LookResult): string[] {
-  const w = result.warnings ?? [];
-  if (w.length === 0) return [];
-  return ['Warnings of the checks:', ...w.map((d) => `- ${terminalText(d.code, 120)} at ${terminalText(d.pointer === '' ? '(the whole document)' : d.pointer, 300)}: ${terminalText(d.message, 600)}`)];
+  const w = (result.warnings ?? []).slice(0, 20);
+  const count = Math.max(result.checks?.warnings ?? 0, result.warnings?.length ?? 0);
+  if (count === 0) return [];
+  const lines = [`The checks gave ${count === 1 ? '1 warning' : `${count} warnings`} (fix them with change_app):`, ...w.map((d) => `- ${terminalText(d.code, 120)} at ${terminalText(d.pointer === '' ? '(the whole document)' : d.pointer, 300)}: ${terminalText(d.message, 600)}`)];
+  if (count > w.length) lines.push(`- and ${count - w.length} more, not listed; fix these first and the next result lists the rest`);
+  return lines;
 }
 
 export function noteLines(result: LookResult): string[] {
@@ -156,14 +164,16 @@ export function pageLines(replaced: Replaced, version: string): string[] {
     case 'replaced':
       return [`The open page: the app now runs version ${terminalText(version, 40)}, and a page that is open loads it by itself, at the same address.`];
     case 'not-running':
-      return ['The open page: the app is not running now; open_app starts it and gives the address.'];
+      return ['The open page: the app is not running in this server; open_app starts it here and gives the address.'];
     case 'refused':
       return [
         `The open page: the host did not start the new version, in its words: ${replaced.words}`,
         'The version before keeps running at the same address, and the app\'s files keep the change. Fix what the host says with change_app.',
       ];
     case 'stopped':
-      return [`The open page: the new version could not start after the version before had stopped, in the host's words: ${replaced.words}`, 'The app is not running now; open_app starts it.'];
+      return [`The open page: the new version could not start after the version before had stopped, in the host's words: ${replaced.words}`, 'The app is not running in this server now; open_app starts it here.'];
+    case 'too-slow':
+      return [`The open page: the new version was not started, since ${slowWords(replaced.ms, replaced.max)}.`, 'The version before keeps running at the same address, and the app\'s files keep the change.'];
   }
 }
 

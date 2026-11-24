@@ -18,16 +18,17 @@
  * leaves the draft as it was, and operations on one draft run one at a time.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
-import { PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, parsePointer, undoLast } from '@openappdefinition/core';
+import { PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, parsePointer } from '@openappdefinition/core';
 import type { History, HistoryAuthor, PatchOperation } from '@openappdefinition/core';
-import { DEFAULT_PERSON, loadSource, terminalText } from '@openappdefinition/host';
-import { explainChange, renderChange, renderText } from '@openappdefinition/inspect';
-import type { Change, ChangeExplanation, Line } from '@openappdefinition/inspect';
-import { DraftFileError, documentText, entryKind, measureJson, moveFile, readBounded, readJsonBounded, removeFile, removeFolder, writeAtomic } from './drafts-files.ts';
+import { DEFAULT_PERSON, terminalText } from '@openappdefinition/host';
+import { lockPath, takeLock } from './drafts-lock.ts';
+import { explainInThread, undoInThread } from './drafts-explain.ts';
+import type { Explained, ToldChange } from './drafts-explain.ts';
+import { DraftFileError, documentText, entryKind, jsonFloor, measureJson, memberFloor, moveFile, readBounded, readJsonBounded, removeFile, removeFolder, writeAtomic } from './drafts-files.ts';
 import {
   BASE_FILE,
   HISTORY_FILE,
@@ -35,6 +36,8 @@ import {
   MAX_HISTORY_ENTRIES,
   MAX_ROLLED_OVER,
   OUTSIDE_INTENT,
+  RESTARTED_INTENT,
+  STARTED_INTENT,
   asideName,
   headDigest,
   historyBytes,
@@ -43,10 +46,12 @@ import {
   rolledOver,
   wholeEntry,
 } from './drafts-history.ts';
-import { MAX_LOOK_FILE_BYTES, look } from './look.ts';
+import { DEFAULT_TIMEOUT_MS, MAX_LOOK_FILE_BYTES, look } from './look.ts';
 import type { LookOptions, LookResult } from './look.ts';
 
-export { MAX_HISTORY_BYTES, MAX_HISTORY_ENTRIES, MAX_ROLLED_OVER, OUTSIDE_INTENT } from './drafts-history.ts';
+export { EXPLAIN_HEAP_MB, MAX_EXPLAINING, cleanIndented, cleanLines } from './drafts-explain.ts';
+export type { Explained, ToldChange } from './drafts-explain.ts';
+export { MAX_HISTORY_BYTES, MAX_HISTORY_ENTRIES, MAX_ROLLED_OVER, OUTSIDE_INTENT, RESTARTED_INTENT, STARTED_INTENT } from './drafts-history.ts';
 
 /** Drafts a folder holds at most. */
 export const MAX_DRAFTS = 200;
@@ -102,16 +107,6 @@ export interface DraftRefusal {
   look?: LookResult;
 }
 
-/** A change the person must be told about: it widens what the app may do, or adds or alters what it does outside itself. */
-export interface ToldChange {
-  text: string;
-  details: string[];
-  /** It concerns a permission, which the person allows or declines in the app's page. */
-  permission: boolean;
-  widens: boolean;
-  outside: boolean;
-}
-
 export interface CreateResult {
   ok: true;
   name: string;
@@ -128,13 +123,17 @@ export interface ChangeResult {
   definitionChanged: boolean;
   /** The version was left as it was by the patch and raised by the tools. */
   versionRaised: boolean;
+  /** The version the tools raised is a new major one, since the change removes something others may rely on. */
+  majorRaised?: boolean;
+  /** The change removes something others may rely on, and the version the patch set does not raise the major number. */
+  breaking?: boolean;
   sample: 'kept' | 'replaced' | 'removed' | 'added';
   /** The change in plain words, as `renderChange` gives it, cleaned. */
   explanation?: string;
   told: ToldChange[];
   /** Why what the change widens could not be worked out; the person must then be told to review the app. */
   toldUnknown?: string;
-  /** The file had been changed by hand, and that change was recorded first, as the person's. */
+  /** The file differed from the end of its history (changed outside these tools, or a change not finished), and the difference was recorded first. */
   recordedOutside: boolean;
   /** The history was started again before this change: rolled over at its bounds, or because it could not be read or was missing. */
   historyStarted?: { why: 'rolled-over' | 'unreadable' | 'missing'; aside?: string; detail?: string };
@@ -169,12 +168,39 @@ export interface DraftsOptions {
   owner?: string;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
   lookTimeoutMs?: number;
+  /**
+   * The time limit for working out what a change does, in milliseconds, in
+   * the thread that does it. Default: the time limit of a look. When it is
+   * reached, the change is still made, and its result says that what it
+   * widens could not be worked out.
+   */
+  explainTimeoutMs?: number;
+  /** How long an operation waits for a draft another live process holds, in milliseconds, before it is refused. Default 2000. */
+  lockWaitMs?: number;
+  /** How old a draft's lock file must be, in milliseconds, to be taken over whoever holds it. Default ten minutes. */
+  lockStaleMs?: number;
 }
 
 type Refusable<T> = T | DraftRefusal;
 
 function refusal(message: string, extra: Partial<DraftRefusal> = {}): DraftRefusal {
   return { ok: false, message, ...extra };
+}
+
+/** Whether a write was made; a write the folder refuses is false, never thrown. */
+async function written(write: () => Promise<void>): Promise<boolean> {
+  try {
+    await write();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The refusal for a write the folder did not take: nothing of the change was kept. */
+function unwritable(folder: string, creating = false): DraftRefusal {
+  if (creating) return refusal(`The app could not be written to the drafts folder (${terminalText(folder, 300)}), so nothing was made. The person can check that the folder can be written to.`);
+  return refusal(`The change could not be written to the drafts folder (${terminalText(folder, 300)}), so the app was left as it was. The person can check that the folder can be written to.`);
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -262,37 +288,137 @@ function valueAt(doc: unknown, tokens: readonly string[]): unknown {
   return cur;
 }
 
+function pointerTokens(pointer: string): string[] | undefined {
+  try {
+    return parsePointer(pointer);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Applies a checked patch one operation at a time. What its copy operations
- * copy is measured first and bounded in all, so a patch cannot make a
- * document grow beyond what its own text and that bound allow.
+ * The work a patch may cost to keep its bounds, in the units of `jsonFloor`:
+ * the parts it puts in, takes out or moves are walked to measure them, and a
+ * patch that would walk more than this is refused.
+ */
+const MAX_PATCH_WORK = 16 * MAX_DEFINITION_BYTES;
+
+/**
+ * The most work a history entry's diff may take, as the size of a version
+ * times how deep it nests (core's diff compares each part again at every
+ * level above it). A change past it is recorded as the whole document.
+ */
+const MAX_DIFF_WORK = 32 * MAX_DEFINITION_BYTES;
+
+/**
+ * Applies a checked patch one operation at a time, holding the document to
+ * the bounds of a definition after every operation, so that no sequence of
+ * operations makes it grow past them. The value a copy or a move takes is
+ * measured before the operation is made, and refused unless it fits; what
+ * copy operations copy is also bounded in all. The size is followed as the
+ * floor `jsonFloor` gives, changed by the floor of what each operation puts
+ * in and takes out, so each operation costs the size of the parts it
+ * touches and not of the whole document; how deep the document nests is the
+ * depth at which each operation puts its value plus the value's own depth.
  */
 function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Refusable<{ ok: true; document: unknown }> {
   let cur = doc;
   let copied = 0;
+  let work = 0;
+  const start = jsonFloor(doc, MAX_DEFINITION_BYTES);
+  if (start.fit !== 'ok') return refusal(`The definition is larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds, so no patch is applied to it.`);
+  let size = start.size;
   for (let i = 0; i < patch.length; i++) {
     const op = patch[i]!;
     const where = terminalText('path' in op ? op.path : '', 200) || '(the whole document)';
-    if (op.op === 'copy') {
-      let tokens: string[] | undefined;
-      try {
-        tokens = parsePointer(op.from);
-      } catch {
-        tokens = undefined;
+    const named = `operation ${i} (${op.op} ${where})`;
+    const no = (why: string): DraftRefusal => refusal(`The patch was not applied: ${named} ${why} Nothing was written.`);
+    /** The floor and depth of a part, its walk counted as work; a part that does not fit refuses the patch. */
+    const measure = (value: unknown, limit = MAX_DEFINITION_BYTES): { size: number; depth: number } | DraftRefusal => {
+      const f = jsonFloor(value, Math.min(limit, MAX_PATCH_WORK - work));
+      if (f.fit === 'not-json') return no('takes a value that is not JSON data.');
+      if (f.fit !== 'ok') return work + limit > MAX_PATCH_WORK ? no('would take more work to check than one patch may: it puts in, takes out or moves large parts again and again. Make the change in smaller steps.') : no(`would make the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds.`);
+      work += f.size;
+      return { size: f.size, depth: f.depth };
+    };
+    const tokens = pointerTokens(op.path);
+    const fromTokens = op.op === 'copy' || op.op === 'move' ? pointerTokens(op.from) : [];
+    if (tokens === undefined || fromTokens === undefined) return no(`has ${tokens === undefined ? 'a path' : 'a from'} that is not a JSON pointer; a pointer starts with a slash, such as "/state/goal".`);
+    // A copy or a move: the value it takes is measured before anything of it is made.
+    let taken: { size: number; depth: number } | undefined;
+    if (op.op === 'copy' || op.op === 'move') {
+      const value = valueAt(cur, fromTokens);
+      if (value !== undefined) {
+        if (op.op === 'copy') {
+          const m = measureJson(value, Math.min(MAX_PATCH_COPY_BYTES - copied, MAX_DEFINITION_BYTES), MAX_JSON_DEPTH);
+          if (m.fit === 'large') return no(`would copy more than ${MAX_PATCH_COPY_BYTES} bytes, with the copies before it, the most one patch copies.`);
+          if (m.fit === 'deep') return no(`copies a value nested more than ${MAX_JSON_DEPTH} levels deep.`);
+          if (m.fit !== 'ok') return no('copies a value that is not JSON data.');
+          copied += Buffer.byteLength(m.text, 'utf8');
+        }
+        const t = measure(value);
+        if ('ok' in t) return t;
+        if (tokens.length + t.depth > MAX_JSON_DEPTH) return no(`would nest the definition more than ${MAX_JSON_DEPTH} levels deep, more than a draft holds.`);
+        taken = t;
       }
-      if (tokens === undefined) {
-        return refusal(`The patch was not applied: operation ${i} (copy to ${where}): from is not a JSON pointer. Nothing was written.`);
-      }
-      const m = measureJson(valueAt(cur, tokens), MAX_PATCH_COPY_BYTES - copied, MAX_JSON_DEPTH);
-      if (m.fit === 'large') return refusal(`The patch was not applied: its copy operations copy more than ${MAX_PATCH_COPY_BYTES} bytes in all. Nothing was written.`);
-      if (m.fit === 'ok') copied += Buffer.byteLength(m.text, 'utf8');
     }
+    // The parts the operation takes out, as they are before it is made.
+    const parentOf = (d: unknown, t: readonly string[]): unknown => valueAt(d, t.slice(0, -1));
+    const key = tokens[tokens.length - 1] ?? '';
+    let next: unknown;
     try {
-      cur = applyPatch(cur, [op]);
+      next = applyPatch(cur, [op]);
     } catch (e) {
       const why = e instanceof PatchError ? e.message.replace(/^operation 0: /, '') : 'it could not be applied';
-      return refusal(`The patch was not applied: operation ${i} (${op.op} ${where}) failed: ${terminalText(why, 400)}. Nothing was written. Read the app with read_app to see the paths as they are now.`);
+      return refusal(`The patch was not applied: ${named} failed: ${terminalText(why, 400)}. Nothing was written. Read the app with read_app to see the paths as they are now.`);
     }
+    /** How the floor changes when `value` (of floor `put`) is put at `tokens` of `into`. */
+    const putDelta = (into: unknown, put: number): number | DraftRefusal => {
+      const parent = parentOf(into, tokens);
+      if (Array.isArray(parent)) return put + memberFloor(key, true);
+      if (isObj(parent) && Object.hasOwn(parent, key)) {
+        const old = measure(parent[key]);
+        return 'ok' in old ? old : put - old.size;
+      }
+      return put + memberFloor(key, false);
+    };
+    let placed: number | undefined;
+    if (op.op === 'add' || op.op === 'replace' || op.op === 'copy') {
+      const put = op.op === 'copy' ? taken : measure(op.value);
+      if (put === undefined) return no('takes a value that is not there.');
+      if ('ok' in put) return put;
+      if (tokens.length === 0) size = put.size;
+      else if (op.op === 'replace') {
+        const old = measure(valueAt(cur, tokens));
+        if ('ok' in old) return old;
+        size += put.size - old.size;
+      } else {
+        const d = putDelta(cur, put.size);
+        if (typeof d !== 'number') return d;
+        size += d;
+      }
+      placed = tokens.length + put.depth;
+    } else if (op.op === 'remove') {
+      if (tokens.length === 0) return no('removes the whole definition.');
+      const old = measure(valueAt(cur, tokens));
+      if ('ok' in old) return old;
+      size -= old.size + memberFloor(key, Array.isArray(parentOf(cur, tokens)));
+    } else if (op.op === 'move' && taken !== undefined && JSON.stringify(fromTokens) !== JSON.stringify(tokens)) {
+      // A move takes the value out at from and puts it in at path of what is left: the value's own floor cancels.
+      const fromKey = fromTokens[fromTokens.length - 1] ?? '';
+      const left = applyPatch(cur, [{ op: 'remove', path: op.from }]);
+      size -= memberFloor(fromKey, Array.isArray(parentOf(cur, fromTokens)));
+      if (tokens.length === 0) size = taken.size;
+      else {
+        const d = putDelta(left, 0);
+        if (typeof d !== 'number') return d;
+        size += d;
+      }
+      placed = tokens.length + taken.depth;
+    }
+    if (size > MAX_DEFINITION_BYTES) return no(`would make the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds.`);
+    if (placed !== undefined && placed > MAX_JSON_DEPTH) return no(`would nest the definition more than ${MAX_JSON_DEPTH} levels deep, more than a draft holds.`);
+    cur = next;
   }
   return { ok: true, document: cur };
 }
@@ -305,46 +431,47 @@ export function raiseVersion(version: string): string | undefined {
   return `${version.slice(0, m.index)}${next}${m[2]!}`;
 }
 
-/** One line cleaned for a terminal, its leading indentation kept. */
-export function cleanIndented(line: string, max = 1000): string {
-  const indent = /^ {0,40}/.exec(line)![0];
-  return `${indent}${terminalText(line.slice(indent.length), max)}`;
+const SEMVER = /^(0|[1-9]\d{0,15})\.(0|[1-9]\d{0,15})\.(0|[1-9]\d{0,15})(?:-([0-9A-Za-z.-]{1,100}))?(?:\+[0-9A-Za-z.-]{1,100})?$/;
+
+/** Semver order of two versions: negative, zero or positive; undefined when either is not a semantic version. */
+export function compareVersions(a: string, b: string): number | undefined {
+  const x = SEMVER.exec(a);
+  const y = SEMVER.exec(b);
+  if (x === null || y === null) return undefined;
+  for (let i = 1; i <= 3; i++) {
+    const d = Number(x[i]) - Number(y[i]);
+    if (d !== 0) return d;
+  }
+  const [p, q] = [x[4], y[4]];
+  if (p === q) return 0;
+  if (p === undefined) return 1;
+  if (q === undefined) return -1;
+  const ps = p.split('.');
+  const qs = q.split('.');
+  for (let i = 0; i < Math.max(ps.length, qs.length); i++) {
+    const [u, v] = [ps[i], qs[i]];
+    if (u === undefined) return -1;
+    if (v === undefined) return 1;
+    const [nu, nv] = [/^\d+$/.test(u), /^\d+$/.test(v)];
+    if (nu && nv && Number(u) !== Number(v)) return Number(u) - Number(v);
+    if (nu !== nv) return nu ? -1 : 1;
+    if (u !== v) return u < v ? -1 : 1;
+  }
+  return 0;
 }
 
-/** Text of several lines, each cleaned with its indentation kept, cut to `maxLines` lines and `maxChars` characters. */
-export function cleanLines(text: string, maxLines: number, maxChars: number): string {
-  const lines = text.split('\n').map((l) => cleanIndented(l));
-  let out = lines.slice(0, maxLines).join('\n');
-  if (out.length > maxChars) out = `${out.slice(0, maxChars)}\n[the rest of the explanation was cut]`;
-  else if (lines.length > maxLines) out += `\n[${lines.length - maxLines} more lines were cut]`;
-  return out;
+/** The highest of `current` and the semantic versions in `others`; `current` itself when it is not a semantic version. */
+export function highestVersion(current: string, others: readonly string[]): string {
+  let best = current;
+  if (compareVersions(current, current) === undefined) return current;
+  for (const v of others) if ((compareVersions(v, best) ?? 0) > 0) best = v;
+  return best;
 }
 
-/** The details of a change as lines, a nested one indented under its parent, at most 16. */
-function detailLines(details: readonly Line[]): string[] {
-  const out: string[] = [];
-  const walk = (lines: readonly Line[], depth: number): void => {
-    for (const d of lines) {
-      if (out.length >= 16) return;
-      out.push(`${'  '.repeat(depth)}${terminalText(renderText(d.text), 400)}`);
-      if (depth < 2 && d.children !== undefined) walk(d.children, depth + 1);
-    }
-  };
-  walk(details, 0);
-  return out;
-}
-
-function toldOf(change: ChangeExplanation): ToldChange[] {
-  return [...change.permissions, ...change.changes]
-    .filter((c: Change) => c.widens || c.outside)
-    .slice(0, 50)
-    .map((c) => ({
-      text: terminalText(renderText(c.text), 600),
-      details: detailLines(c.details),
-      permission: c.permission,
-      widens: c.widens,
-      outside: c.outside,
-    }));
+/** The next major version of a semantic version: 1.4.2 becomes 2.0.0. Undefined for a version that is not one. */
+export function raiseMajor(version: string): string | undefined {
+  const m = SEMVER.exec(version);
+  return m === null ? undefined : `${BigInt(m[1]!) + 1n}.0.0`;
 }
 
 interface DraftFiles {
@@ -374,11 +501,38 @@ export class Drafts {
   private readonly tails = new Map<string, Promise<void>>();
   private readonly held = new AsyncLocalStorage<ReadonlySet<string>>();
   private listCache = new Map<string, { key: string; summary: DraftSummary }>();
+  private readonly explainTimeoutMs: number;
+  private explainsRunning = 0;
+  /** For each draft whose lock file this store holds, whether it still does. */
+  private readonly locks = new Map<string, () => Promise<boolean>>();
+  private readonly lockWaitMs: number | undefined;
+  private readonly lockStaleMs: number | undefined;
+  /** How long the checks of the last version worked out took in their thread, for each draft, by digest. */
+  private readonly checkTimes = new Map<string, { digest: string; ms: number }>();
 
   constructor(folder: string, options: DraftsOptions) {
     this.folder = folder;
     this.owner = options.owner ?? DEFAULT_PERSON.id;
     this.lookTimeoutMs = options.lookTimeoutMs;
+    this.explainTimeoutMs = options.explainTimeoutMs ?? options.lookTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.lockWaitMs = options.lockWaitMs;
+    this.lockStaleMs = options.lockStaleMs;
+  }
+
+  /**
+   * How long the checks of the definition with `digest` took, in
+   * milliseconds, when a change to it was worked out in its thread in this
+   * process; undefined when that is not known. The host checks a definition
+   * again on the caller's thread as it starts it, for about as long.
+   */
+  checkTime(name: string, digest: string): number | undefined {
+    const known = this.checkTimes.get(name);
+    return known !== undefined && known.digest === digest ? known.ms : undefined;
+  }
+
+  /** How many threads of this store are working out what a change does, now. */
+  get explaining(): number {
+    return this.explainsRunning;
   }
 
   /**
@@ -427,7 +581,7 @@ export class Drafts {
   }
 
   /** The definition of a draft as it is on disk, with its bounds checked. */
-  private async current(files: DraftFiles, name: string): Promise<Refusable<{ ok: true; current: Current }>> {
+  private async current(files: DraftFiles, name: string, withDigest = true): Promise<Refusable<{ ok: true; current: Current }>> {
     let read;
     try {
       read = await readJsonBounded(files.definition, MAX_LOOK_FILE_BYTES, `${DEFINITION_FILE} of "${name}"`);
@@ -439,7 +593,7 @@ export class Drafts {
     const m = measureJson(read.value, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
     if (m.fit !== 'ok') return refusal(`${DEFINITION_FILE} of "${name}" is larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds.`);
     const value = read.value;
-    return { ok: true, current: { value, digest: await digest(value), version: typeof value['version'] === 'string' ? value['version'] : '' } };
+    return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '' } };
   }
 
   private async hasSample(files: DraftFiles): Promise<boolean> {
@@ -483,7 +637,52 @@ export class Drafts {
     const problem = draftNameProblem(input?.name);
     if (problem !== undefined) return refusal(problem);
     const name = input.name;
-    return this.exclusive(name, () => this.exclusive('\0create', () => this.create(name, input)));
+    return this.exclusive(name, () => this.exclusive('\0create', () => this.withLock(name, () => this.create(name, input), true)));
+  }
+
+  /**
+   * Runs `fn` holding the draft's lock file, which holds across processes,
+   * and releases it however `fn` ends. A lock another live process holds is
+   * waited for a short while, then refused.
+   */
+  private async withLock<T>(name: string, fn: () => Promise<T | DraftRefusal>, creating = false): Promise<T | DraftRefusal> {
+    const lock = await takeLock(lockPath(this.folder, name), { waitMs: this.lockWaitMs, staleMs: this.lockStaleMs });
+    if (!lock.ok) {
+      if (lock.why === 'unwritable') return unwritable(this.folder, creating);
+      const who = lock.holder.pid === undefined ? 'another process' : `another process (${lock.holder.pid})`;
+      return refusal(`"${name}" is being changed right now by ${who} on the same drafts folder, such as a second chat app with these tools. Nothing was done; try again in a moment.`);
+    }
+    this.locks.set(name, lock.held);
+    try {
+      return await fn();
+    } finally {
+      this.locks.delete(name);
+      await lock.release();
+    }
+  }
+
+  /** What a draft's definition and history files hold now, to tell later whether either changed. */
+  private async snapshot(files: DraftFiles): Promise<string> {
+    const one = async (path: string, max: number): Promise<string> => {
+      try {
+        const text = await readBounded(path, max, path);
+        return text === undefined ? 'missing' : createHash('sha256').update(text).digest('hex');
+      } catch (e) {
+        return `unreadable ${e instanceof DraftFileError ? e.code : ''}`;
+      }
+    };
+    return `${await one(files.definition, MAX_LOOK_FILE_BYTES)} ${await one(files.history, MAX_HISTORY_BYTES)}`;
+  }
+
+  /**
+   * Checked right before the first write of an operation: the draft's lock
+   * is still this one, and its definition and history are what the operation
+   * started from. Otherwise nothing is written.
+   */
+  private async stillAsRead(name: string, files: DraftFiles, start: string): Promise<DraftRefusal | undefined> {
+    const held = this.locks.get(name);
+    if ((held === undefined || (await held())) && (await this.snapshot(files)) === start) return undefined;
+    return refusal(`"${name}" changed while this change was made, by another process on the same drafts folder or in its files, so nothing was written. Read it with read_app and try again.`);
   }
 
   private async create(name: string, input: { definition: unknown; sample?: unknown; intent: string; by: HistoryAuthor }): Promise<CreateResult | DraftRefusal> {
@@ -505,18 +704,22 @@ export class Drafts {
     if (count >= MAX_DRAFTS) return refusal(`The drafts folder holds ${count} apps, the most it keeps. The person can remove apps they no longer want from ${terminalText(this.folder, 300)}.`);
 
     const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
-    await mkdir(staging, { mode: 0o700 });
+    try {
+      await mkdir(staging, { mode: 0o700 });
+    } catch {
+      return unwritable(this.folder, true);
+    }
     try {
       const definition = input.definition as Record<string, unknown>;
-      await writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, MAX_LOOK_FILE_BYTES));
-      if (sampleText !== undefined) await writeAtomic(join(staging, SAMPLE_FILE), sampleText);
+      if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(this.folder, true);
+      if (sampleText !== undefined && !(await written(() => writeAtomic(join(staging, SAMPLE_FILE), sampleText)))) return unwritable(this.folder, true);
       const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE));
       if (!result.ok) return lookRefusal(result, 'The definition');
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.intent, nowUtc(), 'add'));
-      await writeAtomic(join(staging, HISTORY_FILE), documentText(history, MAX_HISTORY_BYTES));
+      if (!(await written(() => writeAtomic(join(staging, HISTORY_FILE), documentText(history, MAX_HISTORY_BYTES))))) return unwritable(this.folder, true);
       if ((await entryKind(files.folder)) !== 'missing') return refusal(`An app named "${name}" appeared while this one was checked. Choose another name.`);
-      await rename(staging, files.folder);
+      if (!(await written(() => rename(staging, files.folder)))) return unwritable(this.folder, true);
       this.looked.set(name, await digest(definition));
       return {
         ok: true,
@@ -539,13 +742,13 @@ export class Drafts {
     const owner: HistoryAuthor = { kind: 'person', id: this.owner };
     if (read.state !== 'ok') {
       const history = createHistory(String(current.value['id']));
-      const intent = read.state === 'missing' ? 'Started the history from the file as it stood, which had none' : 'Started the history again from the file as it stood, because the earlier one could not be read; it is kept beside it';
+      const intent = read.state === 'missing' ? STARTED_INTENT : RESTARTED_INTENT;
       history.entries.push(await wholeEntry(current.value, owner, intent, nowUtc(), 'add'));
       return read.state === 'missing' ? { history, recordedOutside: false, started: { why: 'missing' } } : { history, recordedOutside: false, started: { why: 'unreadable', detail: read.why }, aside: 'unreadable' };
     }
     const history = read.history;
     if ((await headDigest(history)) === current.digest) return { history, recordedOutside: false };
-    // The person changed the file by hand: their change is recorded first, as a patch that replaces the whole document.
+    // The file was changed outside these tools, or a change was not finished: the difference is recorded first, as a patch that replaces the whole document.
     const entry = await wholeEntry(current.value, owner, OUTSIDE_INTENT, nowUtc(), 'replace');
     return { history: { ...history, entries: [...history.entries, entry] }, recordedOutside: true };
   }
@@ -556,10 +759,18 @@ export class Drafts {
    * `before` becomes the base document, and a new history starts from it.
    */
   private async extend(history: History, before: Current, after: Record<string, unknown>, meta: { by: HistoryAuthor; intent: string }): Promise<{ history: History; rolled: boolean }> {
-    const appended = await appendHistory(history, before.value, after, { by: meta.by, intent: meta.intent, at: nowUtc() });
+    const at = nowUtc();
+    // Core's diff compares each part again at every level above it: for a document both large and deep, the entry records the whole document instead.
+    const cost = (v: unknown): number => {
+      const f = jsonFloor(v, 2 * MAX_DEFINITION_BYTES);
+      return f.fit === 'ok' ? f.size * Math.max(1, f.depth) : Infinity;
+    };
+    const whole = Math.max(cost(before.value), cost(after)) > MAX_DIFF_WORK;
+    const append = async (h: History): Promise<History> => (whole ? { ...h, entries: [...h.entries, await wholeEntry(after, meta.by, meta.intent, at, 'replace')] } : appendHistory(h, before.value, after, { by: meta.by, intent: meta.intent, at }));
+    const appended = await append(history);
     if (appended.entries.length <= MAX_HISTORY_ENTRIES && historyBytes(appended) <= MAX_HISTORY_BYTES) return { history: appended, rolled: false };
     const base = createHistory(String(before.value['id']), { version: before.version, digest: before.digest });
-    return { history: await appendHistory(base, before.value, after, { by: meta.by, intent: meta.intent, at: nowUtc() }), rolled: true };
+    return { history: await append(base), rolled: true };
   }
 
   /** Writes the files of a change in order, putting back what was written when a later step fails. */
@@ -571,7 +782,7 @@ export class Drafts {
         done.push(step.undo);
       } catch {
         for (const undo of done.reverse()) await undo().catch(() => {});
-        return refusal(`The change could not be written to the drafts folder (${terminalText(files.folder, 300)}), so the app was left as it was. The person can check that the folder can be written to.`);
+        return unwritable(files.folder);
       }
     }
     return undefined;
@@ -623,25 +834,20 @@ export class Drafts {
   /**
    * What a change from `before` to the candidate file does, in plain words,
    * and what of it the person must be told. Both definitions are loaded only
-   * after a look opened each in this process.
+   * after a look opened each in this process, and the work is done in a
+   * thread of its own, ended at its time limit; this thread only waits.
    */
-  private async explain(name: string, files: DraftFiles, before: Current, candidate: string, afterDigest: string): Promise<{ explanation?: string; told: ToldChange[]; toldUnknown?: string }> {
+  private async explain(name: string, files: DraftFiles, before: Current, candidate: string, afterDigest: string, majorIfBreaking = false): Promise<Explained> {
     if (this.looked.get(name) !== before.digest) {
       const seen = await this.lookAt(files.definition, (await this.hasSample(files)) ? files.sample : false, { acts: [] });
       if (!seen.ok) return { told: [], toldUnknown: 'the definition as it was before this change did not pass its checks, so what the change widens could not be worked out' };
       this.looked.set(name, before.digest);
     }
+    this.explainsRunning++;
     try {
-      const source = (definition: string) => ({ definition, sample: false as const, confined: true, within: this.folder, data: files.data });
-      const was = await loadSource(source(files.definition));
-      const now = await loadSource(source(candidate));
-      if ((await digest(was.definition)) !== before.digest || (await digest(now.definition)) !== afterDigest) {
-        return { told: [], toldUnknown: 'the files changed while the change was worked out, so what it widens could not be told' };
-      }
-      const change = explainChange(was.linked, now.linked);
-      return { explanation: cleanLines(renderChange(change), 120, 8000), told: toldOf(change) };
-    } catch {
-      return { told: [], toldUnknown: 'the change could not be compared with the definition before it' };
+      return await explainInThread({ before: files.definition, after: candidate, within: this.folder, data: files.data, beforeDigest: before.digest, afterDigest, majorIfBreaking }, this.explainTimeoutMs);
+    } finally {
+      this.explainsRunning--;
     }
   }
 
@@ -649,7 +855,7 @@ export class Drafts {
   async changeDraft(input: { name: string; patch: unknown; intent: string; by: HistoryAuthor; sample?: unknown }): Promise<ChangeResult | DraftRefusal> {
     const problem = draftNameProblem(input?.name);
     if (problem !== undefined) return refusal(problem);
-    return this.exclusive(input.name, () => this.change(input));
+    return this.exclusive(input.name, () => this.withLock(input.name, () => this.change(input)));
   }
 
   private async change(input: { name: string; patch: unknown; intent: string; by: HistoryAuthor; sample?: unknown }): Promise<ChangeResult | DraftRefusal> {
@@ -668,6 +874,7 @@ export class Drafts {
     const at = await this.existing(input.name);
     if (!at.ok) return at;
     const { files, name } = at;
+    const start = await this.snapshot(files);
     const cur = await this.current(files, name);
     if (!cur.ok) return cur;
     const before = cur.current;
@@ -680,25 +887,30 @@ export class Drafts {
     const hadSample = await this.hasSample(files);
     const definitionChanged = !deepEqualJson(before.value, after);
     if (!definitionChanged && (input.sample === undefined || (input.sample === null && !hadSample))) return refusal('The patch changes nothing in the definition, and the sample is left as it is, so there is nothing to change. Read the app with read_app to see it as it is.');
+    // The history is read first: a version the tools raise is above every version it holds.
+    const base = await this.historyFor(files, before);
     let versionRaised = false;
+    let major: string | undefined;
     if (definitionChanged && deepEqualJson(before.value['version'], after['version']) && typeof after['version'] === 'string') {
-      const raised = raiseVersion(after['version']);
+      const highest = highestVersion(after['version'], [...base.history.entries.map((e) => e.version), ...(base.history.base === undefined ? [] : [base.history.base.version])]);
+      const raised = raiseVersion(highest);
       if (raised !== undefined) {
         after = { ...after, version: raised };
         versionRaised = true;
+        major = raiseMajor(highest);
       }
     }
-    const definition = after as Record<string, unknown>;
+    let definition = after as Record<string, unknown>;
     const suffix = randomBytes(8).toString('hex');
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
     const sampleForLook: string | false = sampleText !== undefined ? candidateSample : input.sample === null ? false : hadSample ? files.sample : false;
     try {
-      if (definitionChanged) await writeAtomic(candidate, documentText(definition, MAX_LOOK_FILE_BYTES));
-      if (sampleText !== undefined) await writeAtomic(candidateSample, sampleText);
-      const result = await this.lookAt(definitionChanged ? candidate : files.definition, sampleForLook);
+      if (definitionChanged && !(await written(() => writeAtomic(candidate, documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
+      if (sampleText !== undefined && !(await written(() => writeAtomic(candidateSample, sampleText)))) return unwritable(files.folder);
+      let result = await this.lookAt(definitionChanged ? candidate : files.definition, sampleForLook);
       if (!result.ok) return lookRefusal(result, definitionChanged ? 'The changed definition' : 'The definition with the new sample');
-      const afterDigest = await digest(definition);
+      let afterDigest = await digest(definition);
       const sample: ChangeResult['sample'] = sampleText !== undefined ? (hadSample ? 'replaced' : 'added') : input.sample === null && hadSample ? 'removed' : 'kept';
       const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
       if (sample === 'replaced' || sample === 'added' || sample === 'removed') {
@@ -706,18 +918,32 @@ export class Drafts {
         steps.push({ write: () => (sampleText !== undefined ? moveFile(candidateSample, files.sample) : removeFile(files.sample)), undo: putSample });
       }
       if (!definitionChanged) {
+        const moved = await this.stillAsRead(name, files, start);
+        if (moved !== undefined) return moved;
         const failed = await this.commit(files, steps);
         if (failed !== undefined) return failed;
         this.looked.set(name, before.digest);
         return { ok: true, name, version: before.version, previousVersion: before.version, definitionChanged: false, versionRaised: false, sample, told: [], recordedOutside: false, look: result };
       }
-      const explained = await this.explain(name, files, before, candidate, afterDigest);
-      const base = await this.historyFor(files, before);
+      const explained = await this.explain(name, files, before, candidate, afterDigest, major !== undefined);
+      let majorRaised = false;
+      if (explained.breaking === true && major !== undefined) {
+        // The change removes what others may rely on: the major number goes up instead, and that version is looked at as every version is.
+        definition = { ...definition, version: major };
+        if (!(await written(() => writeAtomic(candidate, documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
+        result = await this.lookAt(candidate, sampleForLook);
+        if (!result.ok) return lookRefusal(result, 'The changed definition');
+        afterDigest = await digest(definition);
+        majorRaised = true;
+      }
+      if (explained.checkMs !== undefined) this.checkTimes.set(name, { digest: afterDigest, ms: explained.checkMs });
       const extended = await this.extend(base.history, before, definition, { by, intent: input.intent });
       const putDefinition = await this.restorer(files.definition, MAX_LOOK_FILE_BYTES);
       steps.push({ write: () => moveFile(candidate, files.definition), undo: putDefinition });
       const hist = await this.historySteps(files, extended.history, before, extended.rolled, base.aside);
       steps.push(...hist.steps);
+      const moved = await this.stillAsRead(name, files, start);
+      if (moved !== undefined) return moved;
       const failed = await this.commit(files, steps);
       if (failed !== undefined) return failed;
       this.looked.set(name, afterDigest);
@@ -733,6 +959,8 @@ export class Drafts {
         recordedOutside: base.recordedOutside && !extended.rolled,
         look: result,
       };
+      if (majorRaised) out.majorRaised = true;
+      else if (explained.breaking === true) out.breaking = true;
       if (explained.explanation !== undefined) out.explanation = explained.explanation;
       if (explained.toldUnknown !== undefined) out.toldUnknown = explained.toldUnknown;
       if (extended.rolled) out.historyStarted = { why: 'rolled-over', ...(hist.asideName === undefined ? {} : { aside: hist.asideName }) };
@@ -753,7 +981,7 @@ export class Drafts {
   async undoDraft(input: { name: string; by: HistoryAuthor }): Promise<UndoResult | DraftRefusal> {
     const problem = draftNameProblem(input?.name);
     if (problem !== undefined) return refusal(problem);
-    return this.exclusive(input.name, () => this.undo(input));
+    return this.exclusive(input.name, () => this.withLock(input.name, () => this.undo(input)));
   }
 
   private async undo(input: { name: string; by: HistoryAuthor }): Promise<UndoResult | DraftRefusal> {
@@ -762,6 +990,7 @@ export class Drafts {
     const at = await this.existing(input.name);
     if (!at.ok) return at;
     const { files, name } = at;
+    const start = await this.snapshot(files);
     const cur = await this.current(files, name);
     if (!cur.ok) return cur;
     const current = cur.current;
@@ -775,10 +1004,16 @@ export class Drafts {
       recordedOutside = true;
     }
     if (history.entries.length <= 1) {
+      const first = history.entries[0];
+      const restarted = first !== undefined && first.by.kind === 'person' && (first.intent === RESTARTED_INTENT || first.intent === STARTED_INTENT);
       return refusal(
         history.base !== undefined
           ? `There is nothing to take back: the history of "${name}" was started again from a saved copy of the app at its last change, because it had reached its bounds, and that change is where it starts. The earlier history is kept beside it.`
-          : `There is nothing to take back: "${name}" has not been changed since it was created.`,
+          : restarted && first.intent === RESTARTED_INTENT
+            ? `There is nothing to take back: the history of "${name}" was started again from the file as it stood, because the earlier history could not be read, and the file as it stood then is where it starts. The earlier history is kept beside it; a change made before then cannot be taken back with these tools.`
+            : restarted
+              ? `There is nothing to take back: "${name}" had no history, so one was started from the file as it stood, and that is where it starts. A change made before then cannot be taken back with these tools.`
+              : `There is nothing to take back: "${name}" has not been changed since it was created.`,
       );
     }
     let baseDoc: unknown;
@@ -791,21 +1026,23 @@ export class Drafts {
       if (baseDoc === undefined) return refusal(`The saved copy the history of "${name}" starts from (${BASE_FILE}) is missing or cannot be read, so the last change cannot be taken back.`);
     }
     const last = history.entries[history.entries.length - 1]!;
-    let undone;
-    try {
-      undone = await undoLast(history, current.value, baseDoc);
-    } catch {
-      return refusal(`The history of "${name}" does not rebuild the app as it was, so the last change cannot be taken back. Make the change you want with change_app instead.`);
+    // Replaying the history checks the digest after every entry, so it runs in a thread of its own, within its time limit.
+    const undone = await undoInThread({ history, current: current.value, ...(baseDoc === undefined ? {} : { base: baseDoc }) }, this.explainTimeoutMs);
+    if (!undone.ok) {
+      if (undone.why === 'replay') return refusal(`The history of "${name}" does not rebuild the app as it was, so the last change cannot be taken back. Make the change you want with change_app instead.`);
+      if (undone.why === 'limit') return refusal(`Taking back the last change of "${name}" replays its history, which did not finish within the time limit of ${this.explainTimeoutMs} ms, so nothing was taken back. Make the change you want with change_app instead.`);
+      return refusal(`Taking back the last change of "${name}" stopped before it was worked out${undone.why === 'memory' ? ', since it ran out of memory' : ''}, so nothing was taken back. Make the change you want with change_app instead.`);
     }
     const document = undone.document;
     if (!isObj(document) || measureJson(document, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH).fit !== 'ok') return refusal(`The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
     const candidate = join(files.folder, `.candidate-${randomBytes(8).toString('hex')}.oad.json`);
     try {
-      await writeAtomic(candidate, documentText(document, MAX_LOOK_FILE_BYTES));
+      if (!(await written(() => writeAtomic(candidate, documentText(document, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
       const result = await this.lookAt(candidate, (await this.hasSample(files)) ? files.sample : false);
       if (!result.ok) return lookRefusal(result, 'The app as it was before the last change');
       const afterDigest = await digest(document);
       const explained = await this.explain(name, files, current, candidate, afterDigest);
+      if (explained.checkMs !== undefined) this.checkTimes.set(name, { digest: afterDigest, ms: explained.checkMs });
       const widens = explained.told.length > 0 || explained.toldUnknown !== undefined;
       let next: History;
       let rolled = false;
@@ -819,6 +1056,8 @@ export class Drafts {
       const putDefinition = await this.restorer(files.definition, MAX_LOOK_FILE_BYTES);
       steps.push({ write: () => moveFile(candidate, files.definition), undo: putDefinition });
       steps.push(...(await this.historySteps(files, next, current, rolled, undefined)).steps);
+      const moved = await this.stillAsRead(name, files, start);
+      if (moved !== undefined) return moved;
       const failed = await this.commit(files, steps);
       if (failed !== undefined) return failed;
       this.looked.set(name, afterDigest);
@@ -908,7 +1147,8 @@ export class Drafts {
         out.push(cached.summary);
         continue;
       }
-      const cur = await this.current(files, name);
+      // A list needs no digest, which would take the longest of the work on each definition.
+      const cur = await this.current(files, name, false);
       const summary: DraftSummary = cur.ok
         ? { name, app: { name: terminalText(isObj(cur.current.value['meta']) ? cur.current.value['meta']['name'] : '', 120), version: terminalText(cur.current.version, 40) } }
         : { name, problem: terminalText(cur.message, 300) };

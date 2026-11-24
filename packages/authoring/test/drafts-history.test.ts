@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from '@openappdefinition/core';
 import type { History, HistoryEntry } from '@openappdefinition/core';
@@ -101,4 +101,24 @@ test('a history with an operation the tools do not write, or of another app, is 
   assert.match((await drafts.undoDraft({ name: 'counter', by: AGENT }) as { message: string }).message, /an operation the tools do not write/);
   writeFileSync(join(folder, 'counter', 'app.oad.history.json'), JSON.stringify({ ...history, id: 'com.example.other' }));
   assert.match((await drafts.undoDraft({ name: 'counter', by: AGENT }) as { message: string }).message, /belongs to an app with another id/);
+});
+
+test('after a history was started again, there is nothing to take back, and the words say why: not that the app was never changed', async (t) => {
+  const { folder, drafts } = await tempDrafts(t);
+  await created(drafts);
+  const file = join(folder, 'counter', 'app.oad.history.json');
+  for (const [how, words] of [
+    ['unreadable', /^There is nothing to take back: the history of "counter" was started again from the file as it stood, because the earlier history could not be read, and the file as it stood then is where it starts\. The earlier history is kept beside it; a change made before then cannot be taken back with these tools\.$/],
+    ['missing', /^There is nothing to take back: "counter" had no history, so one was started from the file as it stood, and that is where it starts\. A change made before then cannot be taken back with these tools\.$/],
+  ] as const) {
+    if (how === 'unreadable') writeFileSync(file, 'not a history');
+    else rmSync(file);
+    const changed = await drafts.changeDraft({ name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: how }], intent: how, by: AGENT });
+    assert.ok(changed.ok && changed.historyStarted?.why === how, JSON.stringify(changed).slice(0, 300));
+    assert.ok((await drafts.undoDraft({ name: 'counter', by: AGENT })).ok);
+    const r = await drafts.undoDraft({ name: 'counter', by: AGENT });
+    assert.ok(!r.ok);
+    assert.match(r.message, words);
+    assert.doesNotMatch(r.message, /has not been changed since it was created/);
+  }
 });

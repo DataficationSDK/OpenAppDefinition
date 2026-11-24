@@ -11,6 +11,12 @@ import type { DraftRefusal, Drafts } from './drafts.ts';
 
 /** Drafts that run at once, at most, by default. */
 export const MAX_RUNNING = 3;
+/**
+ * The longest the checks of a version may have taken, in milliseconds, in
+ * the thread where a change to it was worked out, for the server to start
+ * it: the host checks it again on the server's own thread as it starts it.
+ */
+export const MAX_START_CHECK_MS = 5000;
 /** Log lines kept in memory for each draft. */
 export const MAX_LOG_LINES = 200;
 
@@ -19,7 +25,9 @@ export type Replaced =
   | { state: 'not-running' }
   | { state: 'replaced'; version: string }
   | { state: 'refused'; words: string }
-  | { state: 'stopped'; words: string };
+  | { state: 'stopped'; words: string }
+  /** The version was not started, since its checks took `ms` milliseconds, more than `max`. */
+  | { state: 'too-slow'; ms: number; max: number };
 
 export interface DraftRunsOptions {
   drafts: Drafts;
@@ -27,6 +35,8 @@ export interface DraftRunsOptions {
   maxRunning?: number;
   /** Further options for the host: its timeouts and limits, for a caller that needs others. */
   host?: Pick<RunOptions, 'timeouts' | 'limits'>;
+  /** The longest the checks of a version may have taken for it to be started. Default `MAX_START_CHECK_MS`. */
+  maxStartCheckMs?: number;
 }
 
 interface Run {
@@ -34,6 +44,19 @@ interface Run {
   /** The digest of the definition this run was started with. */
   digest: string;
   used: number;
+}
+
+/** Why a version was not started because its checks are slow, in words for a model. */
+export function slowWords(ms: number, max: number): string {
+  return `checking it took ${ms} ms in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${max} ms; make the definition smaller or simpler with change_app`;
+}
+
+/** What a start stopped to make room, in words for a model. */
+export function stoppedWords(stopped: readonly string[], max: number): string {
+  const names = stopped.map((n) => `"${n}"`).join(', ');
+  return stopped.length === 1
+    ? `${names} was stopped to make room, since at most ${max} apps run at once: its page no longer answers, and open_app starts it again.`
+    : `${names} were stopped to make room, since at most ${max} apps run at once: their pages no longer answer, and open_app starts each again.`;
 }
 
 /** The host's words, cleaned, with every address of `running` taken out so that no token is repeated. */
@@ -52,6 +75,7 @@ export class DraftRuns {
   private readonly drafts: Drafts;
   private readonly max: number;
   private readonly host: Pick<RunOptions, 'timeouts' | 'limits'>;
+  private readonly maxCheck: number;
   private readonly runs = new Map<string, Run>();
   private readonly logs = new Map<string, string[]>();
   private uses = 0;
@@ -65,6 +89,12 @@ export class DraftRuns {
     this.drafts = options.drafts;
     this.max = options.maxRunning ?? MAX_RUNNING;
     this.host = options.host ?? {};
+    this.maxCheck = options.maxStartCheckMs ?? MAX_START_CHECK_MS;
+  }
+
+  /** Drafts that run at once, at most. */
+  get maxRunning(): number {
+    return this.max;
   }
 
   isRunning(name: string): boolean {
@@ -104,6 +134,12 @@ export class DraftRuns {
     };
   }
 
+  /** How long the checks of this version took, when that is known and more than a start allows. */
+  private tooSlow(name: string, digest: string): number | undefined {
+    const ms = this.drafts.checkTime(name, digest);
+    return ms !== undefined && ms > this.maxCheck ? ms : undefined;
+  }
+
   /** Runs `fn` when no other start runs. */
   private async oneStart<T>(fn: () => Promise<T>): Promise<T> {
     const previous = this.starts;
@@ -123,7 +159,7 @@ export class DraftRuns {
    * it as it is now: the host loads only a definition a look has opened.
    * Run it inside the draft's `exclusive`.
    */
-  async open(name: string): Promise<{ ok: true; url: string; started: boolean; note?: string } | DraftRefusal> {
+  async open(name: string): Promise<{ ok: true; url: string; started: boolean; note?: string; stopped: string[] } | DraftRefusal> {
     if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
     const checked = await this.drafts.check(name);
     if (!checked.ok) return checked;
@@ -132,15 +168,19 @@ export class DraftRuns {
     const run = this.runs.get(name);
     if (run !== undefined && run.running.serving !== false) {
       run.used = ++this.uses;
-      if (run.digest === looked.digest) return { ok: true, url: run.running.url, started: false };
+      if (run.digest === looked.digest) return { ok: true, url: run.running.url, started: false, stopped: [] };
       const replaced = await this.replace(name);
       const now = this.runs.get(name);
-      if (replaced.state === 'replaced' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: 'The app was started again with the definition as it is now; the open page follows by itself.' };
-      if (replaced.state === 'refused' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: `This address serves the version that ran before: the host did not start the definition as it is now, in its words: ${replaced.words}` };
+      if (replaced.state === 'replaced' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: 'The app was started again with the definition as it is now; the open page follows by itself.', stopped: [] };
+      if (replaced.state === 'refused' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: `This address serves the version that ran before: the host did not start the definition as it is now, in its words: ${replaced.words}`, stopped: [] };
+      if (replaced.state === 'too-slow' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: `This address serves the version that ran before: the definition as it is now was not started, since ${slowWords(replaced.ms, replaced.max)}.`, stopped: [] };
     }
+    const ms = this.tooSlow(name, looked.digest);
+    if (ms !== undefined) return { ok: false, message: `The app "${name}" was not started, since ${slowWords(ms, this.maxCheck)}.` };
     this.runs.delete(name);
     return this.oneStart(async () => {
       if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
+      const stopped: string[] = [];
       while (this.runs.size >= this.max) {
         let oldest: [string, Run] | undefined;
         for (const entry of this.runs) if (oldest === undefined || entry[1].used < oldest[1].used) oldest = entry;
@@ -148,15 +188,17 @@ export class DraftRuns {
         // Taken out of the list first, so that a change of it meanwhile finds it not running.
         this.runs.delete(oldest[0]);
         await oldest[1].running.close().catch(() => {});
+        stopped.push(oldest[0]);
       }
       let running: RunningApp;
       try {
         running = await runApp(this.options(name, await this.drafts.sampleOf(name)));
       } catch (e) {
-        return { ok: false, message: `The app "${name}" could not be started. The host's words: ${hostWords(e)}` };
+        const also = stopped.length === 0 ? '' : ` ${stoppedWords(stopped, this.max)}`;
+        return { ok: false, message: `The app "${name}" could not be started. The host's words: ${hostWords(e)}${also}` };
       }
       this.runs.set(name, { running, digest: looked.digest, used: ++this.uses });
-      return { ok: true, url: running.url, started: true };
+      return { ok: true, url: running.url, started: true, stopped };
     });
   }
 
@@ -178,6 +220,8 @@ export class DraftRuns {
     if (run === undefined || this.stopping) return { state: 'not-running' };
     const looked = await this.drafts.ensureLooked(name);
     if (!looked.ok) return { state: 'refused', words: looked.message };
+    const ms = this.tooSlow(name, looked.digest);
+    if (ms !== undefined) return { state: 'too-slow', ms, max: this.maxCheck };
     let next: RunningApp;
     try {
       next = await runApp({ ...this.options(name, await this.drafts.sampleOf(name)), replaces: run.running });

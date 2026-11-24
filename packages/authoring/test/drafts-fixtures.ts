@@ -54,6 +54,30 @@ export function counter(extra: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
+/**
+ * A counter with `n` actions that each send a notification: quick to check
+ * and to look at, but working out what a change of it does takes time that
+ * grows with the square of `n` (about a second at 2000 on a quiet machine).
+ */
+export function slow(n: number): Record<string, unknown> {
+  const actions: Record<string, unknown> = { add: { description: 'Count one more.', steps: [{ set: 'state.count', to: '=state.count + 1' }] } };
+  for (let i = 0; i < n; i++) actions[`tell${i}`] = { description: 'Tell.', steps: [{ call: 'notify.send', with: { title: 'x', body: 'y' }, onError: [] }] };
+  return counter({
+    capabilities: { notify: { contract: 'core:notify', description: 'Tells you.' } },
+    grants: { reminders: { capability: 'notify', scopes: ['notify.self'], reason: 'Tell you.', required: false } },
+    actions,
+  });
+}
+
+/** Waits until `ready` holds, checking every 10 ms, for at most `ms`; fails with `what` when it never does. */
+export async function until(ready: () => boolean, what: string, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ready()) {
+    if (Date.now() > end) throw new Error(`waited ${ms} ms for ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 /** A patch that adds a required permission to read a web service, which the person must allow in the app's page. */
 export const ADD_PERMISSION = [
   { op: 'add', path: '/capabilities', value: { weather: { contract: 'core:http', description: 'The weather service.', config: { origin: 'https://weather.example.com' } } } },

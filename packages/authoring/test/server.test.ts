@@ -141,17 +141,24 @@ test('a call waits while its draft is busy, the server answers others meanwhile,
 test('at most three drafts run: opening a fourth closes the one used least recently', async (t) => {
   const c = await connected(t);
   const urls: string[] = [];
+  const texts: string[] = [];
   for (const id of ['one', 'two', 'three', 'four']) {
     const r = await c.call('create_app', { name: id, definition: named(id), intent: 'x' });
     assert.equal(r.isError, false, r.text);
     urls.push(addressIn(r.text));
+    texts.push(r.text);
   }
+  // The fourth says which app it stopped, and how to start it again; the others stopped none.
+  assert.match(texts[3]!, /\n"one" was stopped to make room, since at most 3 apps run at once: its page no longer answers, and open_app starts it again\.\n/);
+  for (const earlier of texts.slice(0, 3)) assert.doesNotMatch(earlier, /stopped to make room/);
   assert.equal(await statusAt(urls[0]!), 0, 'the first is no longer listening');
   assert.equal(await statusAt(urls[3]!), 200);
-  assert.deepEqual((await c.call('list_apps')).text.split('\n'), ['four: "four", version 1.0.0, running', 'one: "one", version 1.0.0, not running', 'three: "three", version 1.0.0, running', 'two: "two", version 1.0.0, running']);
+  assert.deepEqual((await c.call('list_apps')).text.split('\n'), ['four: "four", version 1.0.0, running', 'one: "one", version 1.0.0, not running in this server', 'three: "three", version 1.0.0, running', 'two: "two", version 1.0.0, running']);
   // Opening the first again closes the second, now the one used least recently, and gives the first a new address.
   const again = await c.call('open_app', { name: 'one' });
   assert.match(again.text, /^"one" was started and runs at /);
+  assert.match(again.text, /\n"two" was stopped to make room, since at most 3 apps run at once: its page no longer answers, and open_app starts it again\.$/);
+  assert.match(DESCRIPTIONS.create_app, /At most three apps run at once: starting a fourth stops the one used least recently, and the result names it; open_app starts it again\./);
   assert.notEqual(addressIn(again.text), urls[0]);
   assert.equal(await statusAt(urls[1]!), 0);
 });
@@ -164,7 +171,7 @@ test('a file edited by hand between two changes, and a history that cannot be re
   writeFileSync(file, JSON.stringify(edited));
   const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 2 }], intent: 'Start at two' });
   assert.equal(changed.isError, false, changed.text);
-  assert.match(changed.text, /The file had been changed by hand since the last change; that change is recorded in the history as the person's, before this one\./);
+  assert.match(changed.text, /The file differed from the end of its history: it was changed outside these tools, or an earlier change was not finished\. The difference is recorded in the history before this change, so that the history is whole\./);
   assert.equal((JSON.parse(readFileSync(file, 'utf8')) as { meta: { name: string } }).meta.name, 'By hand');
   writeFileSync(join(c.folder, 'counter', 'app.oad.history.json'), '[]');
   const again = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 3 }], intent: 'Start at three' });

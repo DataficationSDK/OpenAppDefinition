@@ -19,18 +19,21 @@ import { parsePointer } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
-import { draftNameProblem, openDrafts } from './drafts.ts';
+import { draftNameProblem, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
 import type { DraftRefusal, Drafts } from './drafts.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
 import type { LookResult } from './look.ts';
 import { INPUT_SCHEMAS, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
 import type { ToolName } from './server-input.ts';
-import { DraftRuns } from './server-runs.ts';
+import { DraftRuns, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
 
 export { DESCRIPTIONS, INSTRUCTIONS } from './server-text.ts';
+
+/** What a change may remove only with a new major version, in words for a model. */
+const RELIED_ON = 'something other apps or agents may rely on (an action, an input of an action, an export or a value agents can read)';
 
 /** Calls under way at once across the server, at most. */
 export const MAX_CALLS = 8;
@@ -46,6 +49,10 @@ export interface AuthoringServerOptions {
   maxRunning?: number;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
   lookTimeoutMs?: number;
+  /** The time limit for working out what a change does, in milliseconds. Default: the time limit of a look. */
+  explainTimeoutMs?: number;
+  /** The longest the checks of a changed version may have taken, in its thread, for it to be started, in milliseconds. Default 5000. */
+  maxStartCheckMs?: number;
   /** Further options for the host that runs the drafts: its timeouts and limits. */
   host?: Pick<RunOptions, 'timeouts' | 'limits'>;
 }
@@ -89,8 +96,12 @@ function indented(screen: string): string[] {
 
 /** Creates the authoring tool server over a drafts folder, which is made (readable by its owner only) when it does not exist. */
 export async function createAuthoringServer(options: AuthoringServerOptions): Promise<AuthoringServer> {
-  const drafts = await openDrafts({ folder: options.drafts, ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }) });
-  const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }) });
+  const drafts = await openDrafts({
+    folder: options.drafts,
+    ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }),
+    ...(options.explainTimeoutMs === undefined ? {} : { explainTimeoutMs: options.explainTimeoutMs }),
+  });
+  const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
   const server = new Server({ name: 'oad-author', version: version() }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   let inFlight = 0;
   let stopping = false;
@@ -151,6 +162,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const lines = [`Created "${name}": ${created.app.name}, version ${created.app.version}.`];
       if (opened.ok) {
         lines.push(`Address for the person: ${opened.url}`, 'Give the person this address to open in their browser. The page updates by itself after each change. The address works while this server runs.');
+        if (opened.stopped.length > 0) lines.push(stoppedWords(opened.stopped, runs.maxRunning));
       } else lines.push(`The app could not be started: ${opened.message}`, 'Its files are kept; open_app tries again.');
       lines.push('', ...askedLines(look), '');
       const first = look.screens[0];
@@ -173,10 +185,21 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const replaced = await afterChange(name);
       const lines: string[] = [];
       if (changed.definitionChanged) {
-        lines.push(`Changed "${name}" to version ${terminalText(changed.version, 40)}${changed.versionRaised ? `, raised by itself from ${terminalText(changed.previousVersion, 40)} since the patch left the version as it was` : ''}.`);
+        const v = terminalText(changed.version, 40);
+        const from = terminalText(changed.previousVersion, 40);
+        if (changed.majorRaised === true) {
+          lines.push(`Changed "${name}" to version ${v}, a new major version raised by itself from ${from}: the change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does.`);
+        } else if (changed.versionRaised) {
+          const skipped = raiseVersion(changed.previousVersion) !== changed.version ? ', above every version its history holds,' : '';
+          lines.push(`Changed "${name}" to version ${v}, raised by itself from ${from}${skipped} since the patch left the version as it was.`);
+        } else lines.push(`Changed "${name}" to version ${v}.`);
+        if (changed.breaking === true) {
+          const next = raiseMajor(changed.previousVersion);
+          lines.push(`The change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does, but version ${v} does not raise the major number of ${from}.${next === undefined ? '' : ` Raise it with change_app: { "op": "replace", "path": "/version", "value": "${next}" }.`}`);
+        }
       } else lines.push(`Changed the sample document of "${name}"; the definition stays at version ${terminalText(changed.version, 40)}.`);
       if (changed.sample !== 'kept') lines.push(`The sample document was ${changed.sample}.`);
-      if (changed.recordedOutside) lines.push('The file had been changed by hand since the last change; that change is recorded in the history as the person\'s, before this one.');
+      if (changed.recordedOutside) lines.push('The file differed from the end of its history: it was changed outside these tools, or an earlier change was not finished. The difference is recorded in the history before this change, so that the history is whole.');
       if (changed.historyStarted?.why === 'rolled-over') lines.push('The history had reached its bounds, so it was kept aside and a new one started from the app as it was before this change.');
       if (changed.historyStarted?.why === 'unreadable') lines.push(`The history could not be read (${terminalText(changed.historyStarted.detail ?? '', 200)}); it is kept aside, and a new one started from the app as it was before this change.`);
       if (changed.historyStarted?.why === 'missing') lines.push('The app had no history; one was started from the app as it was before this change.');
@@ -199,7 +222,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const replaced = await afterChange(name);
       const by = `${undone.undone.by.kind} ${undone.undone.by.id}`;
       const lines = [`Took back "${undone.undone.intent}" (version ${undone.undone.version}, by ${by}). "${name}" is now at version ${terminalText(undone.version, 40)}.`];
-      if (undone.recordedOutside) lines.push('That was a change made by hand in the file since the last change of the tools.');
+      if (undone.recordedOutside) lines.push('That was the difference between the file and the end of its history (a change made outside these tools, or an earlier change that was not finished), recorded so that the history is whole.');
       if (undone.recorded) lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
       if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
       lines.push('', ...toldLines(undone.told, undone.toldUnknown), '', ...pageLines(replaced, undone.version));
@@ -257,6 +280,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (!opened.ok) return fromRefusal(opened);
       const lines = [`"${name}" ${opened.started ? 'was started and runs' : 'runs'} at ${opened.url}`, 'Give the person this address to open in their browser. It works while this server runs; after the server starts again, open_app gives a new one.'];
       if (opened.note !== undefined) lines.push(opened.note);
+      if (opened.stopped.length > 0) lines.push(stoppedWords(opened.stopped, runs.maxRunning));
       return text(lines);
     });
   };
@@ -265,7 +289,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     const all = await drafts.listDrafts();
     if (all.length === 0) return text(['There are no apps yet. create_app makes one.']);
     const lines = all.slice(0, 200).map((d) => {
-      const state = runs.isRunning(d.name) ? 'running' : 'not running';
+      const state = runs.isRunning(d.name) ? 'running' : 'not running in this server';
       return d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}, ${state}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'}), ${state}`;
     });
     if (all.length > 200) lines.push(`and ${all.length - 200} more`);

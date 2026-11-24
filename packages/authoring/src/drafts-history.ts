@@ -20,8 +20,16 @@ export const BASE_FILE = 'app.oad.base.json';
 const ROLLED_PREFIX = 'app.oad.history.rolled-over-';
 const UNREADABLE_PREFIX = 'app.oad.history.unreadable-';
 
-/** The intent of the entry recorded for a change the person made to the file by hand. */
-export const OUTSIDE_INTENT = 'Changed outside the tool';
+/** The intents of the first entry of a history the tools started again from the file as it stood: it had none, or it could not be read. */
+export const STARTED_INTENT = 'Started the history from the file as it stood, which had none';
+export const RESTARTED_INTENT = 'Started the history again from the file as it stood, because the earlier one could not be read; it is kept beside it';
+
+/**
+ * The intent of the entry recorded when the file differs from the end of its
+ * history: it was changed outside these tools, or a change of theirs was not
+ * finished. The entry says only that.
+ */
+export const OUTSIDE_INTENT = 'The file differed from the end of its history: changed outside these tools, or by a change that was not finished. Recorded so that the history is whole';
 
 /** Operations a history of the tools holds. A history with others was not written by them and is not replayed. */
 const REPLAYED_OPS = new Set(['add', 'remove', 'replace', 'test']);

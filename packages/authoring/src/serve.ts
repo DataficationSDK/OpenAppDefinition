@@ -7,10 +7,17 @@
  */
 import type { Readable, Writable } from 'node:stream';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { MAX_DEFINITION_BYTES } from './drafts.ts';
 import { createAuthoringServer } from './server.ts';
 import type { AuthoringServerOptions } from './server.ts';
+import { LineBound } from './server-lines.ts';
 
-/** The largest message the server reads, in bytes: a definition and a sample of 1 MiB each, written as JSON in a request. */
+/**
+ * The largest message the server reads, in bytes: a definition and a sample
+ * of 1 MiB each, written as JSON in a request. A longer line is refused with
+ * an error, and the server goes on.
+ */
 export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 export interface AuthoringStdioOptions extends AuthoringServerOptions {
@@ -32,7 +39,19 @@ export async function serveAuthoringStdio(options: AuthoringStdioOptions): Promi
   const served = await createAuthoringServer(options);
   const input = (options.stdin ?? process.stdin) as Readable;
   const output = (options.stdout ?? process.stdout) as Writable;
-  const transport = new StdioServerTransport(input, output, { maxBufferSize: MAX_MESSAGE_BYTES });
+  // A message longer than the bound is refused here, as it streams, and the server goes on; the transport sees only lines within it.
+  let transport: StdioServerTransport | undefined;
+  const lines = new LineBound(MAX_MESSAGE_BYTES, (long) => {
+    const error = {
+      jsonrpc: '2.0' as const,
+      id: long.id,
+      error: { code: -32600, message: `The message is ${long.bytes} bytes long, more than the ${MAX_MESSAGE_BYTES} bytes this server reads, so it was not read and nothing was done. A definition and a sample are each at most ${MAX_DEFINITION_BYTES} bytes as JSON; make the change in smaller steps with change_app.` },
+    };
+    void transport?.send(error as unknown as JSONRPCMessage).catch(() => {});
+  });
+  input.pipe(lines);
+  // The transport's own buffer holds one line at most, which the bound above keeps within it.
+  transport = new StdioServerTransport(lines, output, { maxBufferSize: 2 * MAX_MESSAGE_BYTES });
   try {
     await served.server.connect(transport);
   } catch (e) {

@@ -30,7 +30,7 @@ const INTENT_SCHEMA = { type: 'string', minLength: 1, maxLength: MAX_INTENT, des
 
 const TEXT = (max: number, description?: string) => ({ type: 'string', maxLength: max, ...(description === undefined ? {} : { description }) });
 const IN_NTH = {
-  in: TEXT(LOOK_BOUNDS.actText, 'The row, item, card or group the control is in, named by the whole of one text it shows, exactly as the look prints it.'),
+  in: TEXT(LOOK_BOUNDS.actText, 'The row, item, card or group the control is in, named by the whole of one text it shows, or by a part of it of at least 3 characters that only one place shows.'),
   nth: { type: 'integer', minimum: 1, maximum: LOOK_BOUNDS.nth, description: 'Which of several controls with this name, counted from 1 in the order the look prints them.' },
 };
 
@@ -113,6 +113,7 @@ export const INPUT_SCHEMAS = {
         },
       },
       decline: { type: 'array', maxItems: LOOK_BOUNDS.decline, items: TEXT(LOOK_BOUNDS.declineKey), description: 'Permission requests to decline, by their key in the definition, to see the app without them.' },
+      show: { enum: ['all', 'last'], description: 'Which screens are printed whole: "all" (the default), or "last" for a long walk, where each screen before the last is one line with its questions and problem lines.' },
     },
     required: ['name'],
     additionalProperties: false,
@@ -255,6 +256,11 @@ export function lookOptionsOf(args: Record<string, unknown>): Checked<LookOption
       return { ok: false, message: `look_at_app: decline is a list of at most ${LOOK_BOUNDS.decline} request keys of ${LOOK_BOUNDS.declineKey} characters.` };
     }
     out.decline = decline as string[];
+  }
+  if (args['show'] !== undefined) {
+    const show = args['show'];
+    if (show !== 'all' && show !== 'last') return { ok: false, message: 'look_at_app: show must be "all" or "last".' };
+    out.show = show;
   }
   return { ok: true, value: out };
 }
