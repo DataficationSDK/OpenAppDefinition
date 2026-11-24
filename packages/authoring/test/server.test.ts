@@ -182,6 +182,17 @@ test('a file edited by hand between two changes, and a history that cannot be re
   assert.match(again.text, /The history could not be read \(it is not an object\); it is kept aside, and a new one started/);
 });
 
+test('taking back a file edited by hand says the tools recorded the difference and who made it is not known, and never names the person', async (t) => {
+  const c = await connected(t);
+  assert.equal((await c.call('create_app', { name: 'counter', definition: counter(), intent: 'x' })).isError, false);
+  writeFileSync(join(c.folder, 'counter', 'app.oad.json'), JSON.stringify({ ...counter(), meta: { name: 'By hand', description: 'Counts presses.' } }));
+  const undone = await c.call('undo_change', { name: 'counter' });
+  assert.equal(undone.isError, false, undone.text);
+  assert.ok(undone.text.startsWith('Took back "The file differed from the end of its history, and these tools recorded the difference so that the history is whole. Who made it is not known: it was changed outside these tools, or by a change that was not finished" (version 1.0.0, recorded by these tools; who made it is not known). "counter" is now at version 1.0.0.\n'), undone.text);
+  assert.doesNotMatch(undone.text, /by person|local-user/);
+  assert.equal((JSON.parse(readFileSync(join(c.folder, 'counter', 'app.oad.json'), 'utf8')) as { meta: { name: string } }).meta.name, 'Counter');
+});
+
 test('closing the server closes every app it runs, and refuses what comes after', async (t) => {
   const c = await connected(t);
   const one = addressIn((await c.call('create_app', { name: 'one', definition: named('one'), intent: 'x' })).text);

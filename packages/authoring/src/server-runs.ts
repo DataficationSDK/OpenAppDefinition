@@ -26,8 +26,8 @@ export type Replaced =
   | { state: 'replaced'; version: string }
   | { state: 'refused'; words: string }
   | { state: 'stopped'; words: string }
-  /** The version was not started, since its checks took `ms` milliseconds, more than `max`. */
-  | { state: 'too-slow'; ms: number; max: number };
+  /** The version was not started, since its checks took `ms` milliseconds, more than `max`, or could not be timed in time. */
+  | { state: 'too-slow'; ms: number | 'not-in-time'; max: number };
 
 export interface DraftRunsOptions {
   drafts: Drafts;
@@ -46,9 +46,11 @@ interface Run {
   used: number;
 }
 
-/** Why a version was not started because its checks are slow, in words for a model. */
-export function slowWords(ms: number, max: number): string {
-  return `checking it took ${ms} ms in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${max} ms; make the definition smaller or simpler with change_app`;
+/** Why a version was not started because its checks are slow, or could not be timed in time, in words for a model. */
+export function slowWords(ms: number | 'not-in-time', max: number): string {
+  const took = ms === 'not-in-time' ? 'it could not be checked in time' : `checking it took ${ms} ms`;
+  const next = ms === 'not-in-time' ? 'open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app' : 'make the definition smaller or simpler with change_app';
+  return `${took} in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${max} ms; ${next}`;
 }
 
 /** What a start stopped to make room, in words for a model. */
@@ -134,10 +136,10 @@ export class DraftRuns {
     };
   }
 
-  /** How long the checks of this version took, when that is known and more than a start allows. */
-  private tooSlow(name: string, digest: string): number | undefined {
+  /** How long the checks of this version took, when that is more than a start allows, or that they could not be timed in time. */
+  private tooSlow(name: string, digest: string): number | 'not-in-time' | undefined {
     const ms = this.drafts.checkTime(name, digest);
-    return ms !== undefined && ms > this.maxCheck ? ms : undefined;
+    return ms === 'not-in-time' || (ms !== undefined && ms > this.maxCheck) ? ms : undefined;
   }
 
   /** Runs `fn` when no other start runs. */
@@ -165,6 +167,8 @@ export class DraftRuns {
     if (!checked.ok) return checked;
     const looked = await this.drafts.ensureLooked(name);
     if (!looked.ok) return looked;
+    // A version whose checks could not be timed in time is timed again here, in a thread: only then may it start.
+    if (this.drafts.checkTime(name, looked.digest) === 'not-in-time') await this.drafts.timeChecks(name, looked.digest);
     const run = this.runs.get(name);
     if (run !== undefined && run.running.serving !== false) {
       run.used = ++this.uses;

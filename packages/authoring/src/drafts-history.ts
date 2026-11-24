@@ -27,9 +27,12 @@ export const RESTARTED_INTENT = 'Started the history again from the file as it s
 /**
  * The intent of the entry recorded when the file differs from the end of its
  * history: it was changed outside these tools, or a change of theirs was not
- * finished. The entry says only that.
+ * finished. The entry says only that, and names who made the change nowhere.
  */
-export const OUTSIDE_INTENT = 'The file differed from the end of its history: changed outside these tools, or by a change that was not finished. Recorded so that the history is whole';
+export const OUTSIDE_INTENT = 'The file differed from the end of its history, and these tools recorded the difference so that the history is whole. Who made it is not known: it was changed outside these tools, or by a change that was not finished';
+
+/** The author of an entry the tools record of their own accord, such as the difference between the file and its history. */
+export const TOOLS_AUTHOR: HistoryAuthor = { kind: 'agent', id: 'authoring-tools' };
 
 /** Operations a history of the tools holds. A history with others was not written by them and is not replayed. */
 const REPLAYED_OPS = new Set(['add', 'remove', 'replace', 'test']);
@@ -112,6 +115,68 @@ export async function wholeEntry(document: Record<string, unknown>, by: HistoryA
 /** The size in bytes a history has as compact JSON, which bounds the file the tools write. */
 export function historyBytes(history: History): number {
   return Buffer.byteLength(JSON.stringify(history), 'utf8');
+}
+
+/** Whether a history is within its bounds: its entries and its size as compact JSON. */
+export function historyFits(history: History): boolean {
+  return history.entries.length <= MAX_HISTORY_ENTRIES && historyBytes(history) <= MAX_HISTORY_BYTES;
+}
+
+/** The text of a history file as the tools write it, or undefined when it would be larger than the bound: such a history is never written. */
+export function historyText(history: History): string | undefined {
+  if (history.entries.length > MAX_HISTORY_ENTRIES) return undefined;
+  const pretty = `${JSON.stringify(history, null, 2)}\n`;
+  if (Buffer.byteLength(pretty, 'utf8') <= MAX_HISTORY_BYTES) return pretty;
+  const compact = `${JSON.stringify(history)}\n`;
+  return Buffer.byteLength(compact, 'utf8') <= MAX_HISTORY_BYTES ? compact : undefined;
+}
+
+/** How deep core's diff writes pointers: a value that differs further down is replaced at that depth. */
+const DIFF_DEPTH = 64;
+
+/** The length of a key as a reference token of a JSON pointer, where `~` and `/` take two characters each. */
+function escapedLength(key: string): number {
+  let n = key.length;
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i);
+    if (c === 126 || c === 47) n++;
+  }
+  return n;
+}
+
+/**
+ * The most a diff of `a` and `b` could write as JSON pointers, in
+ * characters: for every part of either, down to the depth the diff goes,
+ * the length of its pointer, built from its parent's (the parent's length,
+ * one for the slash, and the escaped key). Core's diff writes the pointer of
+ * each part it visits, adds, removes or replaces, escaping every key above
+ * it again, so its work and its output grow with this sum and not with the
+ * size of the documents alone. The walk stops as soon as the sum passes
+ * `limit` and then gives Infinity; its own steps are one for each part.
+ */
+export function diffPointerWork(a: unknown, b: unknown, limit: number): number {
+  let sum = 0;
+  const stack: [unknown, number, number][] = [[a, 0, 0], [b, 0, 0]];
+  while (stack.length > 0) {
+    const [v, length, depth] = stack.pop()!;
+    if (depth >= DIFF_DEPTH || v === null || typeof v !== 'object') continue;
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        const own = length + 1 + String(i).length;
+        sum += own;
+        if (sum > limit) return Infinity;
+        stack.push([v[i], own, depth + 1]);
+      }
+    } else {
+      for (const k of Object.keys(v)) {
+        const own = length + 1 + escapedLength(k);
+        sum += own;
+        if (sum > limit) return Infinity;
+        stack.push([(v as Record<string, unknown>)[k], own, depth + 1]);
+      }
+    }
+  }
+  return sum;
 }
 
 /** A time stamp for a file name, sortable and free of characters a file system treats specially. */

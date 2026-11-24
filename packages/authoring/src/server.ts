@@ -19,7 +19,7 @@ import { parsePointer } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
-import { draftNameProblem, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
+import { OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
 import type { DraftRefusal, Drafts } from './drafts.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
@@ -54,6 +54,8 @@ export interface AuthoringServerOptions {
   explainTimeoutMs?: number;
   /** The longest the checks of a changed version may have taken, in its thread, for it to be started, in milliseconds. Default 5000. */
   maxStartCheckMs?: number;
+  /** The entry of the threads the drafts' work runs in; for a test that stands in for them. Default: the tools' own. */
+  threadEntry?: URL;
   /** Further options for the host that runs the drafts: its timeouts and limits. */
   host?: Pick<RunOptions, 'timeouts' | 'limits'>;
   /**
@@ -112,6 +114,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     folder: options.drafts,
     ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }),
     ...(options.explainTimeoutMs === undefined ? {} : { explainTimeoutMs: options.explainTimeoutMs }),
+    ...(options.threadEntry === undefined ? {} : { threadEntry: options.threadEntry }),
   });
   const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
   const serverVersion = version();
@@ -212,6 +215,11 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
           const next = raiseMajor(changed.previousVersion);
           lines.push(`The change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does, but version ${v} does not raise the major number of ${from}.${next === undefined ? '' : ` Raise it with change_app: { "op": "replace", "path": "/version", "value": "${next}" }.`}`);
         }
+        if (changed.toldUnknown !== undefined) {
+          // What the change does could not be worked out, so neither could whether it asks for a new major version.
+          const major = raiseMajor(changed.version);
+          lines.push(`If this change removed or renamed an action, an input of an action, an export or a value agents can read, raise the major number of the version yourself, since the tools could not work that out${major === undefined ? '' : `: change_app with { "op": "replace", "path": "/version", "value": "${major}" }`}.`);
+        }
       } else lines.push(`Changed the sample document of "${name}"; the definition stays at version ${terminalText(changed.version, 40)}.`);
       if (changed.sample !== 'kept') lines.push(`The sample document was ${changed.sample}.`);
       if (changed.recordedOutside) lines.push('The file differed from the end of its history: it was changed outside these tools, or an earlier change was not finished. The difference is recorded in the history before this change, so that the history is whole.');
@@ -235,10 +243,13 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const undone = await drafts.undoDraft({ name, by: author() });
       if (!undone.ok) return fromRefusal(undone);
       const replaced = await afterChange(name);
-      const by = `${undone.undone.by.kind} ${undone.undone.by.id}`;
-      const lines = [`Took back "${undone.undone.intent}" (version ${undone.undone.version}, by ${by}). "${name}" is now at version ${terminalText(undone.version, 40)}.`];
+      // The difference between the file and its history was recorded by the tools; who made it is not known.
+      const recordedByTools = undone.undone.by.kind === TOOLS_AUTHOR.kind && undone.undone.by.id === TOOLS_AUTHOR.id && undone.undone.intent === OUTSIDE_INTENT;
+      const by = recordedByTools ? 'recorded by these tools; who made it is not known' : `by ${undone.undone.by.kind} ${undone.undone.by.id}`;
+      const lines = [`Took back "${undone.undone.intent}" (version ${undone.undone.version}, ${by}). "${name}" is now at version ${terminalText(undone.version, 40)}.`];
       if (undone.recordedOutside) lines.push('That was the difference between the file and the end of its history (a change made outside these tools, or an earlier change that was not finished), recorded so that the history is whole.');
-      if (undone.recorded) lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
+      if (undone.recordedWhy === 'widens') lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
+      else if (undone.recorded) lines.push('Whether taking it back widens what the app may do could not be worked out, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back. Tell the person to look over the app before they use it.');
       if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
       lines.push('', ...toldLines(undone.told, undone.toldUnknown), '', ...pageLines(replaced, undone.version));
       const tail = [...warningLines(undone.look), ...problemLines(undone.look)];

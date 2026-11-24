@@ -35,8 +35,10 @@ export interface Explained {
   toldUnknown?: string;
   /**
    * How long loading the version after the change took in the thread, in
-   * milliseconds: its checks, which the host runs again as it starts it.
-   * Undefined when the thread was ended before.
+   * milliseconds: its checks and the check of its sample document against
+   * it, which the host runs again as it starts it. Undefined when the thread
+   * was ended before it could say, or never ran: the version could not be
+   * checked in time.
    */
   checkMs?: number;
   /**
@@ -57,6 +59,16 @@ export interface ExplainInput {
   afterDigest: string;
   /** The version will have its major number raised when the change is breaking: the plain words then leave out the lines on the version. */
   majorIfBreaking?: boolean;
+  /** The sample document the version after is started with, checked against it as the host does as it starts it; false for none. */
+  afterSample?: string | false;
+}
+
+/** What the thread that times a check is given: a definition file, its sample document or false, the folder every read must lie in, and the data folder. */
+export interface CheckInput {
+  definition: string;
+  sample: string | false;
+  within: string;
+  data: string;
 }
 
 /** Heap of the thread that works out a change, in megabytes: as much as a look's. */
@@ -113,13 +125,26 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
  * to `within`, makes sure each is the one the caller looked at, and compares
  * them. Never rejects.
  */
-export async function explainFiles(input: ExplainInput, loaded: (checkMs: number) => void = () => {}): Promise<Explained> {
+export async function explainFiles(input: ExplainInput, loaded: (checkMs: number) => void = () => {}, beforeLoaded: () => void = () => {}): Promise<Explained> {
   try {
-    const source = (definition: string) => ({ definition, sample: false as const, confined: true, within: input.within, data: input.data });
-    const was = await loadSource(source(input.before));
+    const source = (definition: string, sample: string | false = false) => ({ definition, sample, confined: true, within: input.within, data: input.data });
+    // The version after is loaded and timed even when the version before does not load: the time is what a start costs.
+    let was: Awaited<ReturnType<typeof loadSource>> | undefined;
+    try {
+      was = await loadSource(source(input.before));
+    } catch {
+      was = undefined;
+    }
+    beforeLoaded();
     const at = performance.now();
-    const now = await loadSource(source(input.after));
+    let now: Awaited<ReturnType<typeof loadSource>> | undefined;
+    try {
+      now = await loadSource(source(input.after, input.afterSample ?? false));
+    } catch {
+      now = undefined;
+    }
     loaded(Math.ceil(performance.now() - at));
+    if (was === undefined || now === undefined) return { told: [], toldUnknown: 'the change could not be compared with the definition before it' };
     if ((await digest(was.definition)) !== input.beforeDigest || (await digest(now.definition)) !== input.afterDigest) {
       return { told: [], toldUnknown: 'the files changed while the change was worked out, so what it widens could not be told' };
     }
@@ -255,6 +280,8 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
       { job: 'explain', input },
       endsAt,
       (m) => {
+        // The thread says when the version before has loaded, then how long the version after took to load and check.
+        if (m['kind'] === 'before-loaded') return undefined;
         if (m['kind'] === 'loaded') {
           const ms = m['checkMs'];
           if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) checkMs = Math.ceil(ms);
@@ -264,6 +291,38 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
       },
       (why) => withCheck(unknown(words[why])),
       options.started,
+    );
+  } finally {
+    done();
+  }
+}
+
+/** Loads a definition with its sample document, as the host does as it starts it, and gives how long that took in milliseconds. Throws what the load throws. */
+export async function checkFiles(input: CheckInput): Promise<number> {
+  const at = performance.now();
+  await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data });
+  return Math.ceil(performance.now() - at);
+}
+
+/**
+ * How long the checks a start runs take for a definition and its sample
+ * document, timed in a thread of its own ended at `timeoutMs`: a number of
+ * milliseconds, or undefined when the thread could not say in time. Never
+ * rejects.
+ */
+export async function checkInThread(input: CheckInput, timeoutMs: number, entry: URL = EXPLAIN_WORKER): Promise<number | undefined> {
+  const endsAt = Date.now() + timeoutMs;
+  if (!(await turn(endsAt))) return undefined;
+  try {
+    return await runWorker<number | undefined>(
+      entry,
+      { job: 'check', input },
+      endsAt,
+      (m) => {
+        const ms = m['checkMs'];
+        return m['kind'] === 'checked' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.ceil(ms) : undefined;
+      },
+      () => undefined,
     );
   } finally {
     done();

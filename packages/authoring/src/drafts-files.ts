@@ -98,18 +98,41 @@ export async function entryKind(path: string): Promise<'missing' | 'link' | 'fol
   }
 }
 
-/** What a member adds to the floor of its parent besides its value: its key, quotes, colon and comma in an object; its comma in a list. */
+/**
+ * What a member adds to the floor of its parent besides its value: its key,
+ * quotes, colon and comma in an object; its comma in a list. A container
+ * with members has one comma fewer than members, so the first member put in
+ * an empty container adds one less, and the last taken out takes one less.
+ */
 export function memberFloor(key: string, inList: boolean): number {
   return inList ? 1 : key.length + 4;
 }
 
+/** Whether a container has no members of its own. */
+export function emptyContainer(container: unknown): boolean {
+  if (Array.isArray(container)) return container.length === 0;
+  if (container === null || typeof container !== 'object') return false;
+  for (const k in container) if (Object.hasOwn(container, k)) return false;
+  return true;
+}
+
+/** Whether a container has exactly one member of its own. */
+export function oneMember(container: unknown): boolean {
+  if (Array.isArray(container)) return container.length === 1;
+  if (container === null || typeof container !== 'object') return false;
+  let n = 0;
+  for (const k in container) if (Object.hasOwn(container, k) && ++n > 1) return false;
+  return n === 1;
+}
+
 /**
- * A lower bound of the size of `value` as compact JSON, and how deep it
- * nests (a value inside nothing is at depth 0), found by a walk that stops as
- * soon as the bound passes `limit`, so its steps are bounded by the limit and
- * not by the value. The bound is the sum over the value's parts, so the
- * floor of a document changes by the floor of what an operation puts in or
- * takes out, together with `memberFloor`.
+ * A lower bound of the size of `value` as compact JSON, in bytes and in
+ * characters, and how deep it nests (a value inside nothing is at depth 0),
+ * found by a walk that stops as soon as the bound passes `limit`, so its
+ * steps are bounded by the limit and not by the value. The bound is the sum
+ * over the value's parts: each container counts its brackets and one comma
+ * fewer than its members, so the floor of a document changes by the floor of
+ * what an operation puts in or takes out, together with `memberFloor`.
  */
 export function jsonFloor(value: unknown, limit: number): { fit: 'ok'; size: number; depth: number } | { fit: 'large' | 'not-json' } {
   let size = 0;
@@ -126,14 +149,14 @@ export function jsonFloor(value: unknown, limit: number): { fit: 'ok'; size: num
     else if (v === null) size += 4;
     else if (typeof v === 'object') {
       if (Array.isArray(v)) {
-        size += 2 + v.length;
+        size += v.length === 0 ? 2 : 1 + v.length;
         if (size > limit) return { fit: 'large' };
         for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1]);
       } else {
         const proto = Object.getPrototypeOf(v) as unknown;
         if (proto !== Object.prototype && proto !== null) return { fit: 'not-json' };
         const keys = Object.keys(v);
-        size += 2;
+        size += keys.length === 0 ? 2 : 1;
         if (size > limit) return { fit: 'large' };
         for (const k of keys) {
           size += memberFloor(k, false);

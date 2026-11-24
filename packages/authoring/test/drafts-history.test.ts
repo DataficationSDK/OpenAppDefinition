@@ -92,6 +92,44 @@ test('a history file larger than 8 MiB is kept aside as one that cannot be read'
   assert.equal(readHistoryFile(folder, 'counter').entries.length, 2);
 });
 
+/** The store's steps that write a history, reached for the cases no change can make by itself now. */
+type Steps = { ok: true; steps: { write: () => Promise<void> }[]; asideName?: string } | { ok: false; message: string };
+function historySteps(drafts: Drafts, name: string, history: History, before: Record<string, unknown>, rolled: boolean, aside: 'unreadable' | undefined): Promise<Steps> {
+  const store = drafts as unknown as { historySteps(files: unknown, h: History, b: unknown, r: boolean, a: 'unreadable' | undefined): Promise<Steps> };
+  return store.historySteps(drafts.files(name), history, { value: before, digest: '', version: String(before['version']) }, rolled, aside);
+}
+
+test('a history set aside as unreadable is not moved again when the new one is also rolled over', async (t) => {
+  const { folder, drafts } = await tempDrafts(t);
+  await created(drafts);
+  writeFileSync(join(folder, 'counter', 'app.oad.history.json'), 'not a history');
+  const before = readDefinition(folder, 'counter');
+  const next: History = { oadHistory: '0.2', id: String(before['id']), base: { version: '1.0.0', digest: await digest(before) }, entries: [] };
+  const r = await historySteps(drafts, 'counter', next, before, true, 'unreadable');
+  assert.ok(r.ok);
+  for (const step of r.steps) await step.write();
+  const files = listing(join(folder, 'counter'));
+  assert.deepEqual(files.filter((f) => f.startsWith('app.oad.history.')).map((f) => f.replace(/[0-9TZ-]+\.json$/, '')), ['app.oad.history.json', 'app.oad.history.unreadable']);
+  assert.equal(r.asideName, files.find((f) => f.startsWith('app.oad.history.unreadable-')));
+  assert.equal(readFileSync(join(folder, 'counter', r.asideName!), 'utf8'), 'not a history');
+  assert.deepEqual(readHistoryFile(folder, 'counter'), next);
+});
+
+test('a history larger than its bound is never written, whatever made it', async (t) => {
+  const { folder, drafts } = await tempDrafts(t);
+  await created(drafts);
+  const before = readDefinition(folder, 'counter');
+  const file = readFileSync(join(folder, 'counter', 'app.oad.history.json'), 'utf8');
+  const entry: HistoryEntry = { version: '1.0.1', at: '2026-11-01T00:00:00Z', by: { kind: 'agent', id: 'x' }, intent: 'x'.repeat(MAX_HISTORY_BYTES), patch: [], digest: 'd' };
+  const big: History = { oadHistory: '0.2', id: String(before['id']), entries: [entry] };
+  for (const rolled of [false, true]) {
+    const r = await historySteps(drafts, 'counter', big, before, rolled, undefined);
+    assert.ok(!r.ok);
+    assert.equal(r.message, `The change was not made: the history would be larger than the ${MAX_HISTORY_BYTES} bytes it holds, so nothing was written. Make the definition smaller.`);
+  }
+  assert.equal(readFileSync(join(folder, 'counter', 'app.oad.history.json'), 'utf8'), file);
+});
+
 test('a history with an operation the tools do not write, or of another app, is not replayed', async (t) => {
   const { folder, drafts } = await tempDrafts(t);
   await created(drafts);

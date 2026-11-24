@@ -124,7 +124,7 @@ test('a change of the sample alone writes no history entry, and null removes the
   assert.equal(readHistoryFile(folder, 'counter').entries.length, 1);
 });
 
-test('a file changed by hand is recorded as the person\'s change before the next one', async (t) => {
+test('a file changed by hand is recorded by the tools before the next change, as a difference whose maker is not known', async (t) => {
   const { folder, drafts } = await tempDrafts(t);
   assert.ok((await drafts.createDraft({ name: 'counter', definition: counter(), intent: 'Count presses', by: AGENT })).ok);
   const edited = counter({ meta: { name: 'Tally', description: 'Counts presses.' } });
@@ -134,8 +134,8 @@ test('a file changed by hand is recorded as the person\'s change before the next
   assert.equal(changed.recordedOutside, true);
   const entries = readHistoryFile(folder, 'counter').entries;
   assert.equal(entries.length, 3);
-  assert.deepEqual(entries[1]!.by, { kind: 'person', id: 'local-user' });
-  assert.equal(entries[1]!.intent, 'The file differed from the end of its history: changed outside these tools, or by a change that was not finished. Recorded so that the history is whole');
+  assert.deepEqual(entries[1]!.by, { kind: 'agent', id: 'authoring-tools' });
+  assert.equal(entries[1]!.intent, 'The file differed from the end of its history, and these tools recorded the difference so that the history is whole. Who made it is not known: it was changed outside these tools, or by a change that was not finished');
   assert.deepEqual(entries[1]!.patch, [{ op: 'replace', path: '', value: edited }]);
   assert.deepEqual(entries[2]!.by, AGENT);
   assert.equal((readDefinition(folder, 'counter')['meta'] as { name: string }).name, 'Tally');
@@ -228,11 +228,32 @@ test('every input is bounded before it is used, and nothing is written past a bo
   assert.equal(readHistoryFile(folder, 'counter').entries.length, 1);
 });
 
-test('a drafts folder that holds as many drafts as it may refuses another', async (t) => {
+test('a drafts folder that holds as many drafts as it may refuses another, and its empty folders are not counted', async (t) => {
   const { folder, drafts } = await tempDrafts(t);
+  // 200 empty folders are not apps: another app is made beside them.
   for (let i = 0; i < MAX_DRAFTS; i++) mkdirSync(join(folder, `app-${i}`));
-  const r = refused(await drafts.createDraft({ name: 'one-more', definition: counter(), intent: 'x', by: AGENT }));
+  assert.ok((await drafts.createDraft({ name: 'one-more', definition: counter(), intent: 'x', by: AGENT })).ok);
+  // Folders that hold something are counted, whatever they hold.
+  for (let i = 0; i < MAX_DRAFTS - 1; i++) writeFileSync(join(folder, `app-${i}`, 'kept.txt'), 'x');
+  const r = refused(await drafts.createDraft({ name: 'two-more', definition: counter(), intent: 'x', by: AGENT }));
   assert.match(r.message, /holds 200 apps, the most it keeps/);
+});
+
+test('an empty folder is named as one create_app can use, and a file or a link in the way of a name is not called an app', async (t) => {
+  const { root, folder, drafts } = await tempDrafts(t);
+  mkdirSync(join(folder, 'empty'));
+  for (const r of [await drafts.readDraft('empty'), await drafts.lookDraft('empty'), await drafts.changeDraft({ name: 'empty', patch: [{ op: 'replace', path: '/version', value: '2.0.0' }], intent: 'x', by: AGENT }), await drafts.undoDraft({ name: 'empty', by: AGENT })]) {
+    assert.equal(refused(r).message, 'There is no app named "empty": its folder in the drafts folder is empty. create_app makes an app under this name.');
+  }
+  writeFileSync(join(folder, 'file'), 'not an app');
+  mkdirSync(join(root, 'elsewhere'));
+  symlinkSync(join(root, 'elsewhere'), join(folder, 'linked'));
+  for (const name of ['file', 'linked']) {
+    const r = refused(await drafts.createDraft({ name, definition: counter(), intent: 'x', by: AGENT }));
+    assert.equal(r.message, `Something that is not an app is in the way under the name "${name}" in the drafts folder, so nothing was made. Choose another name.`);
+    assert.doesNotMatch(r.message, /change_app/);
+  }
+  assert.deepEqual(listing(folder).sort(), ['empty', 'file', 'linked']);
 });
 
 test('a symbolic link in place of a draft, or of one of its files, is refused and never followed', async (t) => {

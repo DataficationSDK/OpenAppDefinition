@@ -72,7 +72,7 @@ export const DESCRIPTIONS = {
   undo_change: [
     'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
-    'When taking back widens what the app may do, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
+    'When taking back widens what the app may do, or whether it does could not be worked out, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
   ].join(' '),
 } as const;
 

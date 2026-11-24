@@ -7,7 +7,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { counter, readDefinition, readHistoryFile, slow, until } from './drafts-fixtures.ts';
+import { STALLS_TAKEN_BACK, STALLS_TIMED, STALLS_WORKED_OUT } from './drafts-thread-entry.ts';
 import { addressIn, connected, statusAt } from './server-helpers.ts';
+
+/** A stand-in for the thread a draft's work runs in, which stalls as a test asks. */
+const STAND_IN = new URL('./drafts-thread-entry.ts', import.meta.url);
+/** Why a version whose checks were never timed is not started, at the default bound of 5000 ms. */
+const UNTIMED = "it could not be checked in time in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most 5000 ms; open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app";
 
 test('while a change of a definition built to be slow is worked out, the server answers other calls', async (t) => {
   const c = await connected(t);
@@ -28,24 +34,52 @@ test('while a change of a definition built to be slow is worked out, the server 
   assert.equal(c.served.drafts.explaining, 0);
 });
 
-test('a change whose effect is not worked out within its time limit is still made, and the person is told to look the app over', async (t) => {
-  const c = await connected(t, { explainTimeoutMs: 300 });
-  assert.equal((await c.call('create_app', { name: 'slow', definition: slow(2000), intent: 'many reminders' })).isError, false);
-  const changed = await c.call('change_app', { name: 'slow', patch: [{ op: 'replace', path: '/meta/description', value: 'Changed.' }], intent: 'say what it does' });
+test('a change whose effect is not worked out within its time limit is still made, the person is told to look the app over, and the version is not started in place of the running one', async (t) => {
+  // The stand-in thread says the version before has loaded and then never says more, whatever the machine's speed:
+  // the limit of 3000 ms is reached by the stall, and is far from the time a thread takes to start.
+  const c = await connected(t, { explainTimeoutMs: 3000, threadEntry: STAND_IN });
+  const made = await c.call('create_app', { name: 'counter', definition: counter(), intent: 'count' });
+  const url = addressIn(made.text);
+  const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_WORKED_OUT }], intent: 'say what it does' });
   assert.equal(changed.isError, false, changed.text.slice(0, 400));
-  assert.match(changed.text, /^Changed "slow" to version 1\.0\.1/);
-  assert.match(changed.text, /\nTell the person:\n- What this change widens could not be worked out \(working out what the change does reached its time limit of 300 ms and was stopped\)\. Tell the person to look over the app before they use it\./);
+  assert.match(changed.text, /^Changed "counter" to version 1\.0\.1/);
+  assert.match(changed.text, /\nTell the person:\n- What this change widens could not be worked out \(working out what the change does reached its time limit of 3000 ms and was stopped\)\. Tell the person to look over the app before they use it\./);
   assert.doesNotMatch(changed.text, /The change in plain words:/);
-  assert.equal((readDefinition(c.folder, 'slow')['meta'] as { description: string }).description, 'Changed.');
-  assert.deepEqual(readHistoryFile(c.folder, 'slow').entries.map((e) => e.intent), ['many reminders', 'say what it does']);
-  assert.match(changed.text, /The open page: the app now runs version 1\.0\.1/);
+  assert.ok(changed.text.includes('\nIf this change removed or renamed an action, an input of an action, an export or a value agents can read, raise the major number of the version yourself, since the tools could not work that out: change_app with { "op": "replace", "path": "/version", "value": "2.0.0" }.\n'), changed.text);
+  // How long the checks of the new version take was never said: it is held as too slow to start on this thread.
+  assert.ok(changed.text.includes(`The open page: the new version was not started, since ${UNTIMED}.\nThe version before keeps running at the same address, and the app's files keep the change.`), changed.text);
+  assert.equal(await statusAt(url), 200);
+  assert.equal((readDefinition(c.folder, 'counter')['meta'] as { description: string }).description, STALLS_WORKED_OUT);
+  assert.deepEqual(readHistoryFile(c.folder, 'counter').entries.map((e) => e.intent), ['count', 'say what it does']);
 
-  // Taking it back replays the history in a thread held to the same limit, which a replay of this size does not meet: nothing is taken back.
-  const undone = await c.call('undo_change', { name: 'slow' });
+  // Taking a change back replays the history in a thread held to the same limit; the stand-in's replay never ends.
+  assert.equal((await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_TAKEN_BACK }], intent: 'stall' })).isError, false);
+  const undone = await c.call('undo_change', { name: 'counter' });
   assert.equal(undone.isError, true);
-  assert.equal(undone.text, 'Taking back the last change of "slow" replays its history, which did not finish within the time limit of 300 ms, so nothing was taken back. Make the change you want with change_app instead.');
-  assert.equal(readHistoryFile(c.folder, 'slow').entries.length, 2);
+  assert.equal(undone.text, 'Taking back the last change of "counter" replays its history, which did not finish within the time limit of 3000 ms, so nothing was taken back. Make the change you want with change_app instead.');
+  assert.equal(readHistoryFile(c.folder, 'counter').entries.length, 3);
   assert.equal(c.served.drafts.explaining, 0);
+});
+
+test('a version whose checks could not be timed is started by open_app once they are timed, and not while they cannot be', async (t) => {
+  // Timed in time: the stand-in stalls only on working out the change, and open_app times the checks with the tools' own thread.
+  // The limit is far above what that takes on a quiet machine (well under a second).
+  const c = await connected(t, { explainTimeoutMs: 15_000, threadEntry: STAND_IN });
+  const url = addressIn((await c.call('create_app', { name: 'counter', definition: counter(), intent: 'count' })).text);
+  const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_WORKED_OUT }], intent: 'stall' });
+  assert.ok(changed.text.includes(`The open page: the new version was not started, since ${UNTIMED}.`), changed.text);
+  const opened = await c.call('open_app', { name: 'counter' });
+  assert.equal(opened.isError, false, opened.text);
+  assert.match(opened.text, /The app was started again with the definition as it is now; the open page follows by itself\./);
+  assert.equal(addressIn(opened.text), url);
+
+  // Never timed: open_app tries, and the version before keeps running.
+  const d = await connected(t, { explainTimeoutMs: 3000, threadEntry: STAND_IN });
+  assert.equal((await d.call('create_app', { name: 'counter', definition: counter(), intent: 'count' })).isError, false);
+  assert.equal((await d.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_TIMED }], intent: 'stall' })).isError, false);
+  const tried = await d.call('open_app', { name: 'counter' });
+  assert.ok(tried.text.includes(`This address serves the version that ran before: the definition as it is now was not started, since ${UNTIMED}.`), tried.text);
+  assert.equal((readDefinition(d.folder, 'counter')['meta'] as { description: string }).description, STALLS_TIMED);
 });
 
 test('a changed version whose checks took longer in their thread than a start allows is not started on the server\'s thread', async (t) => {
@@ -60,4 +94,18 @@ test('a changed version whose checks took longer in their thread than a start al
   const opened = await c.call('open_app', { name: 'counter' });
   assert.match(opened.text, /This address serves the version that ran before: the definition as it is now was not started, since checking it took \d+ ms/);
   assert.equal((readDefinition(c.folder, 'counter')['state'] as { count: { initial: number } }).count.initial, 5);
+});
+
+test('a change taken back whose comparison could not be worked out is recorded for that reason, and never said to widen', async (t) => {
+  // The stand-in stalls on comparing with the version that had STALLS_WORKED_OUT as its description, which is what
+  // taking the change back gives; the replay runs as the tools' own does, far within the limit.
+  const c = await connected(t, { explainTimeoutMs: 15_000, threadEntry: STAND_IN });
+  assert.equal((await c.call('create_app', { name: 'counter', definition: counter({ meta: { name: 'Counter', description: STALLS_WORKED_OUT } }), intent: 'count' })).isError, false);
+  assert.equal((await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: 'Counts.' }], intent: 'describe' })).isError, false);
+  const undone = await c.call('undo_change', { name: 'counter' });
+  assert.equal(undone.isError, false, undone.text);
+  assert.ok(undone.text.includes('\nWhether taking it back widens what the app may do could not be worked out, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back. Tell the person to look over the app before they use it.\n'), undone.text);
+  assert.doesNotMatch(undone.text, /Taking it back widens what the app may do/);
+  assert.match(undone.text, /- What this change widens could not be worked out \(working out what the change does reached its time limit of 15000 ms and was stopped\)/);
+  assert.deepEqual(readHistoryFile(c.folder, 'counter').entries.map((e) => e.intent), ['count', 'describe', 'Took back: describe']);
 });

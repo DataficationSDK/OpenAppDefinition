@@ -61,6 +61,8 @@ export function idInHead(head: string): string | number | null {
       }
       const m = /^(-?(?:0|[1-9]\d{0,15})(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,}]/.exec(head.slice(i, i + 64));
       const num = m === null ? NaN : Number(m[1]);
+      // A plain integer too large to keep exactly as a number would be answered rounded, as another id: null instead.
+      if (m !== null && /^-?\d+$/.test(m[1]!) && !Number.isSafeInteger(num)) return null;
       return Number.isFinite(num) ? num : null;
     }
     if (c === '{' || c === '[') depth++;
@@ -81,9 +83,10 @@ export interface LongLine {
 
 /**
  * A stream that passes on each line of at most `max` bytes (its newline not
- * counted) as one chunk with its newline, and calls `refuse` for each longer
- * line instead, once the line has ended, holding at most `max` bytes of a
- * line at any time.
+ * counted, nor a carriage return right before it) as one chunk with its
+ * newline, and calls `refuse` for each longer line instead, once the line has
+ * ended, holding at most `max` bytes of a line and that carriage return at
+ * any time.
  */
 export class LineBound extends Transform {
   private readonly max: number;
@@ -101,7 +104,8 @@ export class LineBound extends Transform {
 
   private keep(segment: Buffer): void {
     if (segment.length === 0) return;
-    if (!this.over && this.length + segment.length > this.max) {
+    // One byte more than the bound is held, for a carriage return that may end the line.
+    if (!this.over && this.length + segment.length > this.max + 1) {
       this.over = true;
       this.head = Buffer.concat([...this.parts, segment.subarray(0, LINE_HEAD_BYTES)]).subarray(0, LINE_HEAD_BYTES);
       this.parts = [];
@@ -110,7 +114,16 @@ export class LineBound extends Transform {
     this.length += segment.length;
   }
 
+  /** Counts the line held so far as too long, keeping its head. */
+  private tooLong(): void {
+    this.over = true;
+    this.head = Buffer.concat(this.parts).subarray(0, LINE_HEAD_BYTES);
+    this.parts = [];
+  }
+
   private endLine(): void {
+    // A line of one byte more than the bound is taken only when that byte is a carriage return.
+    if (!this.over && this.length > this.max && this.parts[this.parts.length - 1]!.at(-1) !== 0x0d) this.tooLong();
     if (this.over) this.refuse({ bytes: this.length, id: idInHead(this.head.toString('utf8')) });
     else if (this.length > 0) this.push(Buffer.concat([...this.parts, Buffer.from('\n')]));
     this.parts = [];
@@ -133,6 +146,7 @@ export class LineBound extends Transform {
 
   override _flush(done: TransformCallback): void {
     // A last line without its newline is never a whole message; a long one is still answered.
+    if (!this.over && this.length > this.max) this.tooLong();
     if (this.over) this.endLine();
     done();
   }

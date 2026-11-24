@@ -11,7 +11,8 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_MESSAGE_BYTES } from '../src/serve.ts';
-import { idInHead } from '../src/server-lines.ts';
+import { LineBound, idInHead } from '../src/server-lines.ts';
+import type { LongLine } from '../src/server-lines.ts';
 import { counter, here, tempRoot } from './drafts-fixtures.ts';
 import { addressIn, statusAt } from './server-helpers.ts';
 
@@ -138,4 +139,30 @@ test('the id of a message too long to read is found in its head, at the top leve
   assert.equal(idInHead('{"id":"a\\"b","x":1'), null);
   assert.equal(idInHead('[{"id":3}'), null);
   assert.equal(idInHead('yyyyyy'), null);
+});
+
+test('a line of exactly the bound is taken with a carriage return before its newline as without one, and one byte more is not', async () => {
+  const run = (chunks: string[]): Promise<{ out: string[]; refused: LongLine[] }> =>
+    new Promise((resolve) => {
+      const out: string[] = [];
+      const refused: LongLine[] = [];
+      const lines = new LineBound(10, (l) => refused.push(l));
+      lines.on('data', (c: Buffer) => out.push(c.toString('utf8')));
+      lines.on('end', () => resolve({ out, refused }));
+      for (const c of chunks) lines.write(c);
+      lines.end();
+    });
+  assert.deepEqual(await run(['0123456789\n']), { out: ['0123456789\n'], refused: [] });
+  assert.deepEqual(await run(['0123456789\r\n']), { out: ['0123456789\r\n'], refused: [] });
+  assert.deepEqual(await run(['0123456789', '\r', '\n']), { out: ['0123456789\r\n'], refused: [] });
+  assert.deepEqual(await run(['{"id":4,"ab\n']), { out: [], refused: [{ bytes: 11, id: 4 }] });
+  assert.deepEqual(await run(['{"id":5,"a\r\r\n']), { out: [], refused: [{ bytes: 12, id: 5 }] });
+  assert.deepEqual(await run(['{"id":6,"ab']), { out: [], refused: [{ bytes: 11, id: 6 }] });
+});
+
+test('an id that is a whole number too large to keep exactly is answered as null, not rounded', () => {
+  assert.equal(idInHead('{"id":9007199254740991,"method":"x"'), 9007199254740991);
+  assert.equal(idInHead('{"id":9007199254740993,"method":"x"'), null);
+  assert.equal(idInHead('{"id":-9007199254740993,"method":"x"'), null);
+  assert.equal(idInHead('{"id":1234567890123456789,"method":"x"'), null);
 });
