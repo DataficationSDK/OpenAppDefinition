@@ -632,6 +632,32 @@ test('a system clock set back after a start in place does not stretch the wait: 
   assert.ok(s.err().endsWith('Now running Word builder 2.1.0 at the same addresses.\n'), s.err());
 });
 
+test('a clock set back during the wait brings no second wait: the change starts when the first wait is over', async (t) => {
+  // The time the clock tells can be moved apart from the time its timers run on, as a system clock that is corrected.
+  class SetBackClock extends HandClock {
+    back = 0;
+    override now = (): number => this.t - this.back;
+  }
+  const clock = new SetBackClock();
+  const s = await watched(t, undefined, true, clock);
+  clock.advance(10_000);
+  s.write({ ...s.doc, version: '2.0.0' });
+  assert.equal(await s.w.reload(), 'replaced');
+  s.write({ ...s.doc, version: '2.1.0' });
+  const next = s.w.reload();
+  await until(() => clock.timers.size > 0, 'the reload to wait');
+  // Set back during the wait, by nearly the whole of it.
+  clock.back = START_AGAIN_AFTER_MS - 100;
+  clock.advance(START_AGAIN_AFTER_MS);
+  await until(() => s.starts.length === 2 || clock.timers.size > 0, 'the reload to start or wait again');
+  const again = clock.timers.size;
+  if (again > 0) await s.w.close();
+  assert.equal(again, 0, 'it waited a second time');
+  assert.equal(await next, 'replaced');
+  assert.equal(s.starts.length, 2);
+  assert.ok(s.err().endsWith('Now running Word builder 2.1.0 at the same addresses.\n'), s.err());
+});
+
 test('nothing waits but a start in place soon after another: not a change that matters nothing, a file that fails its checks, a start after a failure or a stop', async (t) => {
   let fail = false;
   const clock = new HandClock();

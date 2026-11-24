@@ -136,7 +136,8 @@ export interface WatchClock {
 }
 
 const REAL_CLOCK: WatchClock = {
-  now: () => Date.now(),
+  // A clock that only runs forward: setting the system's time does not move it.
+  now: () => performance.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
@@ -264,7 +265,7 @@ export class WatchedRun {
     this.resolveClosed();
   }
 
-  private async once(): Promise<ReloadOutcome> {
+  private async once(waited = false): Promise<ReloadOutcome> {
     const { ctx, files } = this.parts;
     if (this.stopping) return 'stopped';
     const running = this.current !== undefined;
@@ -283,13 +284,14 @@ export class WatchedRun {
     const before = this.version;
     if (running && before !== undefined && before.digest === v.digest && before.sample === v.sample) return 'unchanged';
     // Soon after a start in place, the pages open at the app are still loading the new version: the next start waits,
-    // and then the files are read again, so the newest content is what starts, once. The wait is never longer than
-    // START_AGAIN_AFTER_MS, whatever the system clock does: one that went back since the start in place leaves no wait.
-    const since = running && this.replacedAt !== undefined ? this.clock.now() - this.replacedAt : Number.NaN;
+    // and then the files are read again, so the newest content is what starts, once. A change waits at most once, and
+    // never longer than START_AGAIN_AFTER_MS, whatever the clock does: one that went back since the start in place
+    // leaves no wait, and one set back during the wait brings no second wait.
+    const since = !waited && running && this.replacedAt !== undefined ? this.clock.now() - this.replacedAt : Number.NaN;
     const left = since >= 0 ? START_AGAIN_AFTER_MS - since : 0;
     if (left > 0) {
       await this.pause(left);
-      return this.once();
+      return this.once(true);
     }
     if (before === undefined) ctx.err(`${inline(files.label)} changed.\n`);
     else if (before.digest !== v.digest) {
