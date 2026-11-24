@@ -16,7 +16,11 @@ export type { FileRefLike } from '@openappdefinition/view';
 export interface FileAccess {
   /** An address the page may load for a host-issued reference, or undefined when there is none. */
   url(uri: string): string | undefined | Promise<string | undefined>;
-  /** Stores files a person chose and returns host-issued references for them. Without it a file input can only remove files. */
+  /**
+   * Stores files a person chose and returns host-issued references for them. Without it a file input can only remove files.
+   * When it rejects with an error that carries `words` (a string for the person, such as a host's reason for refusing a file),
+   * the file input shows those words as text; otherwise it says only that the files could not be added.
+   */
   add?(files: File[]): Promise<FileRefLike[]>;
 }
 

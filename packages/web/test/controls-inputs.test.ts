@@ -229,6 +229,28 @@ test('fileInput: chosen files become host references through files.add; files ca
   await q.close();
 });
 
+test("fileInput: a failed add shows the words for the person it carries, cleaned, as text; without any, one sentence", async () => {
+  const cases: [unknown, string][] = [
+    [Object.assign(new Error('x'), { words: 'The file could not be added: <b>files</b> you chose\u0007 earlier\u202e were not used yet (8 waiting).' }), 'The file could not be added: <b>files</b> you chose earlier were not used yet (8 waiting).'],
+    [new Error('Failed to fetch'), 'The chosen files could not be added.'],
+    [Object.assign(new Error('x'), { words: '  \u0000 ' }), 'The chosen files could not be added.'],
+    [{ words: 42 }, 'The chosen files could not be added.'],
+  ];
+  for (const [failure, shown] of cases) {
+    const files = { url: () => undefined, add: async () => Promise.reject(failure) };
+    const p = paint(view(input('fileInput', { label: 'Photos', value: [] })), { files });
+    const picker = p.el('/i').querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new p.window.File(['x'], 'b.png', { type: 'image/png' }) as unknown as File;
+    Object.defineProperty(picker, 'files', { value: [file], configurable: true });
+    fire(p.window, picker, 'change');
+    await settle();
+    const message = p.qa('.oad-surface-message').map((m) => m.textContent ?? '').join('|');
+    assert.ok(message.includes(shown), `${message} shows ${shown}`);
+    assert.equal(p.qa('.oad-surface-message b').length, 0, 'markup stays text');
+    await p.close();
+  }
+});
+
 test('form: submit and cancel; Enter submits after the waiting text; an invalid form shows why and keeps focus there', async () => {
   const field = node('textInput', { label: 'Name' }, { key: '/f/0', events: ['change'], writable, problems: [{ code: 'required', message: 'Enter a value.' }] });
   const form = (display: Record<string, unknown>) => view(node('form', { label: 'Profile', submitLabel: 'Save', cancelLabel: 'Back out' }, { key: '/f', events: ['submit', 'cancel'], display: display as never, children: [field] }));

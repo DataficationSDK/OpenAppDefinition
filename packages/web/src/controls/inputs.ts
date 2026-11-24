@@ -13,6 +13,14 @@ import { bool, fieldNum, fieldStr, int, isPlain, list, num, oneOf, str } from '.
 import { fromZoned, isIsoDate, isIsoStamp, isIsoTime, pad2, zonedParts } from '../paint/format.ts';
 import { Touched, describe, fieldShell, inHeadedCell, keyed, labelOf, sendValue, setText } from './common.ts';
 
+/** The words for the person a failed `files.add` carries in its `words`, cleaned and bounded, or undefined when it carries none. */
+function failureWords(err: unknown): string | undefined {
+  const words = err !== null && typeof err === 'object' ? (err as { words?: unknown }).words : undefined;
+  if (typeof words !== 'string') return undefined;
+  const text = clean(words, 600).replace(/\s+/g, ' ').trim();
+  return text === '' ? undefined : text;
+}
+
 /** Writes a field's value without moving the caret relative to the end of the text. */
 function writeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string, focused: boolean): void {
   if (el.value === value) return;
@@ -736,7 +744,8 @@ export const fileInput: ControlRenderer = (ctx) => {
           if (good.length === 0) return;
           send(multiple ? [...value(), ...good] : good.slice(0, 1));
         },
-        () => ctx.notify({ code: 'view.failed', message: 'The chosen files could not be added.' }),
+        // A failure that carries words for the person (`words`, a host's reason for refusing a file) shows them, cleaned as every text here; any other, one sentence.
+        (err: unknown) => ctx.notify({ code: 'view.failed', message: failureWords(err) ?? 'The chosen files could not be added.' }),
       )
       .finally(() => {
         busy = false;
