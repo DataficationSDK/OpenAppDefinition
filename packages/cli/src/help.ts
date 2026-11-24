@@ -349,7 +349,14 @@ shown once on standard output and never written to the log. Runs until
 interrupted (Ctrl+C): the app then closes, waiting up to 5 seconds for work
 it is doing to finish; a second Ctrl+C stops without waiting.
 
-An address is that person's key: whoever has it uses the app as them.
+An address is that person's key: whoever has it uses the app as them. Every
+run gives new addresses. With --watch, a change to the definition or the
+sample document is checked first and then starts the new version in place
+of the running one, in the same process and at the same addresses, and open
+pages load it by themselves. A change that fails its checks, that describes
+another app, or that the host refuses leaves the app running as it was. When
+the new version cannot start once the running app has closed, the next change
+starts it anew at new addresses: on the --port given, or on any free port.
 
 Whoever sets the app up in a data directory stays its owner there, so name
 them first on every later run. A member's roles are among the owner's: leave
@@ -377,6 +384,9 @@ ${APP_OPTIONS}
   --open                  open the owner's address in the default browser
   --offline               start with no network connection: services the
                           app reaches fail as unreachable
+  --watch                 watch the definition and the sample document and
+                          start the new version at the same addresses when
+                          they change
   -h, --help              show this help
 
 The colour mode follows the system's setting.

@@ -5,13 +5,15 @@
  */
 import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import { basename } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { UsageError, all, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { openInBrowser, openableUrl } from '../browser.ts';
 import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, shown } from '../context.ts';
 import type { Context } from '../context.ts';
 import { readJsonFile } from '../files.ts';
+import { WatchedRun, fingerprint, readVersion, watchFiles } from '../watch.ts';
+import type { AppFiles } from '../watch.ts';
 import { isHostError, loadHost } from '../host.ts';
 import { block, inline, json } from '../text.ts';
 import type { AgentOptions, AgentStdioOptions, AppSource, ApproveOptions, HostModule, LogKind, PersonSpec, RunOptions, RunningApp } from '../types.ts';
@@ -40,6 +42,7 @@ export const RUN_OPTIONS: OptionSpecs = {
   dev: {},
   open: {},
   offline: {},
+  watch: {},
 };
 
 export const SERVE_MCP_OPTIONS: OptionSpecs = {
@@ -342,6 +345,7 @@ export async function runCommand(argv: readonly string[], ctx: Context): Promise
   else if (agent) options.agent = filter ?? true;
   if (parsed.flags.has('dev')) options.developer = true;
   if (parsed.flags.has('offline')) options.online = false;
+  const watching = parsed.flags.has('watch');
 
   // What the host logs while it starts is held until the first lines are
   // printed. Once the app has started, its tokens are removed from anything
@@ -371,6 +375,10 @@ export async function runCommand(argv: readonly string[], ctx: Context): Promise
 
   const mod = await host(ctx);
   if (mod === undefined) return EXIT_PROBLEM;
+  // With --watch, the version that starts is read as the files are now, before the host reads them.
+  const files = watching ? appFiles(ctx, parsed, options) : undefined;
+  const first = files === undefined ? undefined : await readVersion(ctx, files, true);
+  const read = files === undefined ? undefined : await fingerprint(files);
   let app: RunningApp;
   try {
     app = await mod.runApp(options);
@@ -391,7 +399,53 @@ export async function runCommand(argv: readonly string[], ctx: Context): Promise
       }
     }
   }
-  return untilClosed(ctx, mod, app);
+  if (files === undefined) return untilClosed(ctx, mod, app);
+  const configName = serverName(options.definition);
+  const watched = new WatchedRun({
+    ctx,
+    mod,
+    files,
+    app,
+    version: first?.ok === true ? first.version : undefined,
+    start: (replaces) => mod.runApp(watchStart(options, replaces)),
+    nameOf: (running) => appName(running, options.definition),
+    onStarted: (running) => {
+      tokens = [...new Set([...tokens, ...tokensOf(running)])];
+    },
+    announce: (shown) => printStart(ctx, appName(shown, options.definition), shown, configName),
+  });
+  const reload = (): void =>
+    void watched.reload().catch((error: unknown) => ctx.err(`oad: the changed files could not be read: ${inline(error instanceof Error ? error.message : String(error), 2000)}\n`));
+  const watcher = watchFiles([files.definition, ...(files.sample === undefined ? [] : [files.sample])], reload, {
+    onError: (message) => ctx.err(`oad: the files can no longer be watched: ${inline(message, 500)}\n`),
+  });
+  ctx.err(`Watching ${files.label}${files.sample === undefined ? '' : ` and ${ctx.display(files.sample)}`}: a change starts the new version at the same addresses.\n`);
+  // A change made after the files were first read and before the watching began is not missed.
+  if ((await fingerprint(files)) !== read) reload();
+  try {
+    return await untilClosed(ctx, mod, watched);
+  } finally {
+    watcher.close();
+  }
+}
+
+/**
+ * The options of a start under `--watch`: in place of `replaces`, on its
+ * listener, when an app runs; when none runs (a start in place failed after
+ * the app closed), as a first start: on the port asked for with `--port`,
+ * or on any free port. A port that was free for a while is not returned to
+ * unless the person asked for it, since another program may hold it now.
+ */
+export function watchStart(options: RunOptions, replaces: RunningApp | undefined): RunOptions {
+  if (replaces === undefined) return { ...options };
+  return { ...options, port: Number(new URL(replaces.url).port), replaces };
+}
+
+/** The files `--watch` watches: the definition and the sample document the host uses, or would use once it is there. */
+function appFiles(ctx: Context, parsed: Parsed, options: RunOptions): AppFiles {
+  const definition = options.definition;
+  const sample = options.sample === false ? undefined : typeof options.sample === 'string' ? options.sample : join(dirname(definition), 'sample-data.json');
+  return { definition, label: shown(parsed.positionals[0]!), sample, sampleGiven: typeof options.sample === 'string', registry: options.registry ?? [] };
 }
 
 export async function serveMcpCommand(argv: readonly string[], ctx: Context): Promise<number> {

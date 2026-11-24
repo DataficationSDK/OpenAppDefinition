@@ -495,9 +495,89 @@ on standard error, one line each.
 | `--dev` | show the developer part of App info: the resolution report and the log |
 | `--open` | open the owner's address in the default browser |
 | `--offline` | start with no network connection: `env.online` is false and every service the app reaches fails as unreachable, while device capabilities keep working |
+| `--watch` | watch the definition and the sample document, and start the new version at the same addresses when they change (see below) |
 
 The colour mode follows the system's setting; `--mode` is no longer taken,
 and a command that gives it stops with a line that says so.
+
+#### Watching the files
+
+With `--watch` the command watches the definition file and the sample
+document in use (`sample-data.json` beside the definition unless `--sample`
+names another or `--no-sample` is given). Changes that come together count
+once, and an editor that saves by renaming a new file over the old one is
+seen too, also when the definition is given through a symbolic link: the
+folder the file really is in is watched, and so is the folder of the link,
+so that the link pointed at another file is seen as well. A change made
+while the
+command starts, after it first read the files and before it watches them,
+is not missed. The new version starts in place of the running one, in the
+same process and on the same listener (the host's `replaces`): the port is
+never free in between, the addresses and the agent's token stay as they
+are, and nothing about them is written anywhere. Each change is read and
+checked before the running app is touched:
+
+- It fails its checks: the diagnostics are printed as `oad validate` prints
+  them, then `The app keeps running the version it ran.` Nothing is stopped.
+- The definition's `id` changed: one line says that it now describes another
+  app and that the command must be started again to run it. Nothing is
+  stopped.
+- Nothing that matters changed (the same definition digest and the same
+  sample document): nothing happens.
+- Otherwise the summary of the change is printed as `oad diff` prints it
+  (when the definition changed), and the host is asked to start the new
+  version in place of the running app. It checks everything that could
+  refuse the start first (the files as it reads them, the people and their
+  roles, the agent, the limits, and what the instance in the data directory
+  admits). When it refuses, its words are printed, then `The app keeps
+  running the version it ran.` Nothing is stopped.
+- When it accepts, the running app closes as on Ctrl+C (work it is doing is
+  waited for and the last save is made) while the listener stays bound, the
+  new version serves at once, and one line says which version now runs:
+  `Now running <name> <version> at the same addresses.` A person whose
+  address is new (one added to the people, say) has it printed after
+  `These addresses are new:`, as at a first start. Every open page says
+  `Updating. This page opens again by itself.` and loads the new version
+  once it is served. A person dismissed during the run is not admitted
+  again until the command is started again.
+- A change that comes within 1.5 seconds after a new version started in
+  place waits until those 1.5 seconds have passed, so that the open pages
+  finish loading the new version before the listener pauses again; changes
+  that come meanwhile count once, and the files are read again when the wait
+  is over, so the newest content is what starts. A first start, a start after
+  a failure and Ctrl+C never wait.
+
+When the new version cannot start after the running app closed (the disk
+failed, say), the reason is printed (`oad: the new version could not start
+after the app closed: ...`), then `The app is not running; the next change to
+its files starts it again, at new addresses.` The command keeps watching, and
+the next change starts the app anew as a first start does: on the port given
+with `--port`, or otherwise on any free port, since a port that was free for
+a while may be held by another program by then. Every address is new then,
+since the old ones stopped working, so they are printed after
+`Now running <name> <version>. Its addresses are new, since the earlier ones
+stopped working:`. Everything the watching says goes to standard error, and
+the addresses to standard output. Ctrl+C stops the watching and closes the
+app as without it; during a replacement it lets the running app close and
+starts nothing in its place.
+
+What needs a person's consent is not decided here: the runtime withdraws a
+permission whose request changed, and the owner is asked again in the page.
+The summary in the terminal is for the person watching it. The new version is
+the owner's next load of the instance (see "Update" in the runtime's README):
+the host makes that load as the new version starts, so a changed permission waits
+for the owner's page, and members see that the app is not set up yet until
+the owner has answered; an app allowed to run with nobody present starts
+again with no session, and its owner is updated only when they open their
+page.
+
+```console
+$ oad run examples/word-game/word-game.oad.json --watch
+Running Word builder.
+Open http://127.0.0.1:<port>/<token>/
+Press Ctrl+C to stop.
+Watching examples/word-game/word-game.oad.json and examples/word-game/sample-data.json: a change starts the new version at the same addresses.
+```
 
 ### `oad serve-mcp <file>`
 
@@ -672,6 +752,6 @@ imported only when `run`, `serve-mcp` or `approve` needs it.
   when that definition is upgraded, since the catalogs it uses are its own.
 - `run` keeps the tokens out of log lines by removing the ones the host
   returns; the host is expected not to log them in any other form.
-- `run` tells the lines of the host's log it leaves out (the listening lines,
-  which its first lines restate) and the line that the app runs on with no
-  page open by their wording.
+- `--watch` watches the definition and the sample document only: a change
+  to a catalog, a design system or an included definition is read at the
+  next change of one of those two files, or the next run.

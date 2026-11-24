@@ -124,6 +124,8 @@ export interface RunOptions extends AppSource {
   developer?: boolean;
   timeouts?: RunTimeouts;
   limits?: Partial<RunLimits>;
+  /** A running app of this process to start this one in place of, on the same listener and at the same addresses. */
+  replaces?: RunningApp;
 }
 
 /** One person's addresses, by device. Each address carries that person's token. */
@@ -137,6 +139,9 @@ export interface PersonAddresses {
 export interface RunningApp {
   /** The app's name as the definition gives it, not cleaned: a caller that prints it cleans it. */
   name: string;
+  /** The definition's id and version, which the host gives. */
+  readonly id?: string;
+  readonly version?: string;
   /** The owner's address on their first device. */
   url: string;
   /** Every person's addresses, the owner first. */
@@ -147,6 +152,8 @@ export interface RunningApp {
   dismiss(personId: string): void;
   close(): Promise<void>;
   closed: Promise<void>;
+  /** Whether the app serves: false once it was closed or an app was started in its place. The host always gives it. */
+  readonly serving?: boolean;
 }
 
 export interface AgentStdioOptions extends AppSource {
