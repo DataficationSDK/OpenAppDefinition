@@ -70,11 +70,23 @@ An `every` rule runs only while someone has the app open, once per interval in e
 { "call": "clock.wakeAt", "with": { "key": "=event.key", "at": "=atTime(addDays(env.today, 1), '09:00')" }, "onError": [] }
 ```
 
+The first wake, when the record is added, is today at that time while it is still to come, else tomorrow. A datetime from `atTime` compares in time order with `env.now`, to the second; this is `true`:
+
+```expr true
+atTime('2026-11-24', '09:00', 'UTC') > '2026-11-24T08:59:59.500Z'
+```
+
+So the first wake is:
+
+```expr example=plants#/actions/addPlant/steps
+let(at, atTime(env.today, '09:00'), at > env.now ? at : atTime(addDays(env.today, 1), '09:00'))
+```
+
 ## Who a rule acts as
 
 A rule acts as the app, on behalf of the person whose work caused it: in a rule, `user.kind` is `app` and `user.roles` is empty, and `user.person` is that person. So record who did something in the action they ran (`user.person.name` in `askForTimeOff`), not in a rule it causes. A rule's writes are made for that person: a rule that one person's change fires does not write another person's `user` state.
 
-A rule may not run an action that has `confirm` (`action.confirmBypassed`): nobody is there to agree. Rules that trigger rules stop after 16 levels.
+A rule may not run an action that has `confirm` (`action.confirmBypassed`): nobody is there to agree.
 
 ## Next
 

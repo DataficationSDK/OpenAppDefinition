@@ -4,13 +4,13 @@ One installation of an app can be used by several people: a household's shopping
 
 ## Who sees what
 
-What each person sees follows from where each value lives (see `state`). A list that several people work on is written as the groceries list in `start` is, with `"scope": "shared"`, `"conflict": "merge"` and `"key": "id"`; without `"scope": "shared"` each person sees only their own list, and nothing reports it. A screen cannot write a shared entry; it runs an action that does.
+What each person sees follows from where each value lives (see `state`). A list that several people work on is written as the groceries list in `start` is, with `"scope": "shared"`, `"conflict": "merge"` and `"key": "id"`; without `"scope": "shared"` each person sees only their own list, and nothing reports it.
 
 ## Who is acting: `user`
 
 `user` is whoever is acting: `user.id`, `user.name`, `user.kind` (`person`, `agent` or `app`), `user.roles`, and `user.person`, the person behind the act. For a person, `user.person` is that person; for an agent working for someone, it is that someone.
 
-- **Record who did something with `user.person`**, in the action they ran: `askForTimeOff` stores `user.person.id` and `user.person.name` on the request. Then a request an agent files for Sam is Sam's.
+- **Record who did something with `user.person`**, in the action they ran: `askForTimeOff` stores `user.person.id` and `user.person.name` on the request, so a request an agent files for Sam is Sam's.
 - **Compare with `user.person.id`** to let a person, or an agent acting for them, act on their own records: `user.person.id == item.personId`.
 - **Require `user.kind == 'person'`** for an act a person must do themselves, not through an agent, and say so in the `require` message.
 
@@ -70,11 +70,9 @@ To give a record to someone, offer the joined people in a `core:choice` (each `v
 
 - Every member may run every action that is not `internal`, unless the host's policy narrows it. Guard each action that not everyone may run, with `allow` or `require`.
 - Guard actions, not screens. A section's `when` and a button's `when` decide what is shown; the guards decide what is allowed, for every surface.
-- Put the same conditions in the action's `require` (with words) as in the flow transition's `allow`, so that a refusal says why.
-
 ## Permissions with several people
 
-The owner answers most grant requests once, for everyone, and when several people share the app the reference host asks the owner as it opens. Each person answers requests on personal capabilities for themselves. See `capabilities`.
+The owner answers most grant requests once, for everyone; with several people, the reference host asks the owner as the app opens. Each person answers for personal capabilities (see `capabilities`).
 
 ## Trying it with several people
 
@@ -84,7 +82,7 @@ Look at the app as each kind of person: the tool you were given to look at an ap
 oad run timeoff.oad.json --person 'olga:Olga' --person 'sam:Sam' --person 'ana:Ana:approver'
 ```
 
-The owner holds every role the app declares; give a member only roles the app declares.
+Give a member only roles the app declares.
 
 ## Next
 

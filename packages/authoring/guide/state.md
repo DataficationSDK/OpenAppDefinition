@@ -49,12 +49,7 @@ A stored entry has a `scope`. Choose it first: it decides who sees the value.
 | `session` | One visit on one device; gone when it ends | Actions and screens | Something about this visit only |
 | `device` | Each person on each device | Actions and screens | A preference for one device |
 
-The mistake: forgetting `"scope": "shared"` on a team's list. Nothing reports it; every person simply gets a list of their own.
-
 `conflict` says what happens when two people change the value at once, or a device comes back online with changes. `lastWrite` (the default) keeps the later write. `merge` with `key` matches list elements by that field, so two people adding different requests both keep theirs. `reject` refuses a write based on a value that changed meanwhile (`state.conflict`). Use `merge` with `"key": "id"` for a shared list of records.
-
-A screen cannot write a `shared` entry (`write.sharedDirect`): it runs an action, which an agent can run too.
-
 ## Types
 
 Every entry states its `type`, a derived one too (`schema.invalid` without it). A `type` is a short name, or a JSON Schema object written in place.
@@ -111,11 +106,10 @@ A derived entry is a formula. Use one for anything you can work out from other v
 | `state.books.filter(b, b.status == 'read').map(b, b.title)` | The titles read. |
 | `size(state.books) == 0 ? 'Empty' : 'Has books'` | Text that depends on the list. |
 
-- A `derive` is an expression: no `=`.
 - Nothing writes a derived entry: a step that tries is `state.readonly`.
 - Derived entries must not read each other in a circle (`state.cycle`).
-- `uuid()` and `random()` are not allowed in a `derive`: a value worked out again must come out the same.
 - A `derive` that reads `user` has one value for each person: `state.requests.filter(r, r.personId == user.person.id)` is "my requests".
+- A `derive` that reads `env.now` or `env.today` is worked out again as time passes: while the app is open, the host moves `env.now` on at least once a minute, and `env.today` when the day changes.
 - A `derive` that fails, such as one reading a member of `null`, gives `null`. Guard it with `default` or a comparison with `null`.
 
 ## Sourced entries

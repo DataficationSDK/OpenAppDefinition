@@ -4,7 +4,7 @@ The check reports each problem as a severity, a code, a JSON Pointer to the plac
 
 ## Mistakes nothing reports
 
-A wrong name is reported at once. These are not: the app checks clean and looks right when you try it alone. Each block below checks with no diagnostic.
+These are not reported: the app checks clean and looks right when you try it alone. Each block below checks with no diagnostic.
 
 **A list for several people without `"scope": "shared"`.** Each person gets a list of their own, and nobody sees what the others add. Fix: give the entry `"scope": "shared"`, with `"conflict": "merge"` and `"key": "id"` for a list of records.
 
@@ -24,7 +24,7 @@ A wrong name is reported at once. These are not: the app checks clean and looks 
 { "control": "core:stat", "props": { "label": "Now", "value": "=`${state.forecast.body.now}°`" } }
 ```
 
-**An optional input field with no `default`.** A caller that leaves it out leaves it absent, not empty, and the first step that reads it fails the action with `expression.error`. Fix: give the field a `default`, or read it with `default(input.author, '')`.
+**An optional input field with no `default`.** A caller that leaves it out leaves it absent, not empty, and the first step that reads it fails the action with `expression.error`. Fix: give the field a plain `default`, or read it with `default(input.author, '')`.
 
 ```json quiet=reading#/actions/addBook/input/author
 { "type": "string", "description": "Who wrote it.", "required": false }
@@ -153,7 +153,7 @@ Fix: add `"foreground": true` beside `every` when that is what you mean, or ask 
 | Code | Cause | Fix |
 | --- | --- | --- |
 | `reference.unknownInput` | An `input` field the action does not declare. | Declare it, or fix the name. |
-| `value.typeMismatch` | A literal that does not fit its type, such as `"eight"` for an `integer`. | Write a value of the type. |
+| `value.typeMismatch` | A literal that does not fit its type, such as `"eight"` for an `integer`, or an expression as an input field's `default`. | Write a value of the type; a `default` is never an expression (see `expressions`). |
 | `type.unresolved` | A type name not declared under `types`, or a misspelt primitive. | Declare the type, or fix the name. |
 | `state.readonly` | A step or binding writes a derived or sourced entry. | Write the stored entries it reads. |
 | `action.unknown` | A `run` or `can` of an action that does not exist. | Fix the name. |

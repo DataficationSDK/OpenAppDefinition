@@ -60,7 +60,7 @@ An action is a named thing the app can do. It is the only way to change shared s
 }
 ```
 
-`confirm` asks a person before the steps run. When an agent calls the action, the person the agent works for is asked; an agent never confirms for itself. On a screen, the question comes at the button that was pressed. A declined question fails the call with `action.declined`.
+`confirm` asks a person before the steps run. When an agent calls the action, the person the agent works for is asked; an agent never confirms for itself. A declined question fails the call with `action.declined`.
 
 ## Steps
 
@@ -89,7 +89,14 @@ A write's path starts with `state` and names a stored entry, such as `state.book
 
 ## Changing one element of a list
 
-`patch` and `remove` act on every element for which `where` is true, with `item` the element. In the `with` of a `patch` that has `where`, `item` is the element too, so a field can be computed from its old value, as `tick` does in `start`.
+`patch` and `remove` act on every element for which `where` is true, with `item` the element. In the `with` of a `patch` that has `where`, `item` is the element too, so a field can be computed from its old value, as `tick` does in `start`. A list inside the element grows the same way: `+` joins the old list and a list of the new element. This patch adds a note to one book; `default` covers a book stored before notes:
+
+```json patch=reading consent=no
+[
+  { "op": "add", "path": "/types/Book/properties/notes", "value": { "type": "array", "items": { "type": "string" } } },
+  { "op": "add", "path": "/actions/addNote", "value": { "description": "Add a note to a book.", "input": { "id": { "type": "string", "description": "Which book." }, "note": { "type": "string", "description": "The note." } }, "steps": [ { "patch": "state.books", "where": "item.id == input.id", "with": { "notes": "=default(item.notes, []) + [input.note]" } } ] } }
+]
+```
 
 A path can also pick one element with a selector in square brackets, as in `state.books[id=input.id].status`. It picks the first element whose field (here `id`) equals the expression's value:
 

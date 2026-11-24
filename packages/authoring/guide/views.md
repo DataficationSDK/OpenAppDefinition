@@ -1,6 +1,6 @@
 # Views
 
-The visual surface is the app's screens. A view shows state through controls and starts actions from their events. It holds no logic of its own: what a button does is an action, which an agent can also call.
+The visual surface is the app's screens. A view shows state through controls and starts actions from their events; it holds no logic of its own.
 
 ## A view with a form
 
@@ -65,13 +65,13 @@ The `body` is a tree of nodes. A node names a `control` from the catalog (see `c
 | `id` | A name for the node, unique in the view. |
 | `fallback` | A node to draw instead when a host lacks the control. |
 
-Every control takes the props `hidden` and `disabled` besides its own. Use `when` to leave a node out; `hidden` keeps its place and what was typed in it; `disabled` shows it but takes no input.
+Use `when` to leave a node out; `hidden` keeps its place and what was typed in it; `disabled` shows it but takes no input.
 
 A prop the control requires must be set or bound (`prop.missing`); a prop it does not have is `prop.unknown`.
 
 ## Lists of things
 
-To show a list, give a `core:list` or `core:table` its `items`. A slot is the template for one element, with `item` the element, as in the groceries app in `start`. A button in a row keeps a short label, such as "Remove", since the row says which item it belongs to; the words of a `confirm` name the item, since a question is read on its own.
+To show a list, give a `core:list` or `core:table` its `items`. A slot is the template for one element, with `item` the element, as in the groceries app in `start`.
 
 A table shows `columns` of fields; a column with `"format": "custom"` is drawn by the table's `cell` slot, which reads `value` (the field's value), `item` and `column`.
 
@@ -104,9 +104,7 @@ Its form runs `editBook`, which patches the book, then goes back. A host may sho
 
 A handler is what an event does: one step, or a list. It may hold only steps that stay with the person and the view: `set`, `append`, `remove`, `patch`, `let`, `if`, `each`, `navigate`, `refresh` and `run`. Everything else (a `call`, `send`, `emit`, `code` or `return`) belongs in an action, which the handler runs (`view.handlerStep`).
 
-A handler writes view state and the person's own state directly, but never a `shared` entry: that is `write.sharedDirect`, and the fix is to run an action that writes it.
-
-Keep handlers short: usually a `run`, then perhaps a `navigate`. Pass the action what it needs in `with`; an action cannot read `view`.
+A handler writes view state and the person's own state directly, never a `shared` entry (`write.sharedDirect`). Pass the action what it needs in `with`: an action cannot read `view`.
 
 ## Bindings
 
@@ -116,7 +114,7 @@ Bind to view state for a form whose result goes through an action. Bind to the p
 
 ## Navigation
 
-`{ "navigate": "book", "with": { "id": "=event.item.id" } }` opens a view with its input; `{ "navigate": "back" }` closes the current one. Opening a view that is already open with the same input returns to it.
+`{ "navigate": "book", "with": { "id": "=event.item.id" } }` opens a view with its input; `{ "navigate": "back" }` closes the current one.
 
 ## Showing what can be done
 

@@ -40,17 +40,14 @@ A name in these lists must exist (`surface.unknownName`), and an `internal` entr
 
 ## What an agent may do
 
-An agent acts for a person, with the access that person gave it, and never with more. In expressions, `user` is the agent (`user.kind` is `agent`) and `user.person` is the person it acts for. So:
+An agent acts for a person, with the access that person gave it, and never with more. In expressions, `user` is the agent (`user.kind` is `agent`) and `user.person` is the person it acts for (see `people` for records and acts that belong to the person). So:
 
-- Records filed through an agent belong to the person when the action stores `user.person.id`.
-- An act the person must do themselves is guarded with `user.kind == 'person'` in a `require`, with a message that says so.
 - An action with `confirm` asks the person, never the agent. The agent's call waits for the answer, and fails with `action.declined` when the person says no.
 - An agent never runs a screen's handlers or writes a binding: only tools.
 
 ## Keeping things from agents
 
-- Mark an entry `"sensitive": true` to keep it off the agent surface (and out of the activity log) unless `resources.include` names it.
-- Mark a helper `"internal": true`, as the reading list does with its screen title, so it is never a resource.
+- Mark an entry `"sensitive": true` to keep it off the surface unless `resources.include` names it, or `"internal": true` so it is never a resource (see `state`).
 - Mark an action `"internal": true` for steps that only the app's own screens and steps should run.
 
 ## Trying it

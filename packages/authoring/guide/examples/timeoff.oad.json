@@ -125,11 +125,11 @@
                 "control": "core:table",
                 "props": {
                   "label": "My requests",
-                  "items": "=state.requests.filter(r, r.personId == user.person.id)",
+                  "items": "=state.requests.filter(r, r.personId == user.person.id).map(r, merge(r, {stage: {pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Taken back'}[r.status]}))",
                   "columns": [
                     { "field": "from", "label": "From", "format": "date", "sortable": true },
                     { "field": "to", "label": "To", "format": "date" },
-                    { "field": "status", "label": "Status" }
+                    { "field": "stage", "label": "Status" }
                   ],
                   "empty": "You have not asked for time off yet."
                 },
@@ -145,11 +145,7 @@
             "props": {
               "label": "Waiting for a decision",
               "items": "=state.requests.filter(r, r.status == 'pending' && r.personId != user.person.id)",
-              "columns": [
-                { "field": "personName", "label": "Who" },
-                { "field": "from", "label": "From", "format": "date", "sortable": true },
-                { "field": "to", "label": "To", "format": "date" }
-              ],
+              "columns": [ { "field": "personName", "label": "Who" }, { "field": "from", "label": "From", "format": "date", "sortable": true }, { "field": "to", "label": "To", "format": "date" } ],
               "empty": "Nothing is waiting for you."
             },
             "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
@@ -187,7 +183,7 @@
             "each": { "in": "state.requests.filter(r, r.id == view.id)", "as": "request", "key": "request.id" },
             "children": [
               { "control": "core:heading", "props": { "value": "=`${request.personName}: ${formatDate(request.from, 'long')} to ${formatDate(request.to, 'long')}`" } },
-              { "control": "core:badge", "props": { "label": "=request.status", "tone": "=request.status == 'approved' ? 'success' : (request.status == 'declined' ? 'danger' : 'neutral')" } },
+              { "control": "core:badge", "props": { "label": "={pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Taken back'}[request.status]", "tone": "=default({approved: 'success', declined: 'danger'}[request.status], 'neutral')" } },
               { "control": "core:text", "when": "request.note != ''", "props": { "value": "=request.note" } },
               { "control": "core:text", "when": "request.decidedBy != ''", "props": { "value": "=`Decided by ${request.decidedBy}`", "style": "caption" } },
               {

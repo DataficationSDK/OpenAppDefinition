@@ -13,6 +13,21 @@ There are two kinds of places, and the `=` is the difference:
 
 In a value, objects and lists are walked, so `{ "id": "=item.id", "status": "read" }` mixes an expression and a literal. A literal text that must start with `=` is written with two: `"==x"` is the text that starts with one `=`.
 
+An input field's `default` is in neither row: it is a plain value, never an expression.
+
+```json wrong=timeoff#/actions/askForTimeOff/input/from/default expect=value.typeMismatch
+"=env.today"
+```
+
+For "today when left out", let the field be `null` and read it in the step with `default`:
+
+```json patch=reading consent=no
+[
+  { "op": "add", "path": "/actions/addBook/input/addedOn", "value": { "type": "date?", "description": "The day it went on the list; today when left out.", "default": null } },
+  { "op": "replace", "path": "/actions/addBook/steps/1/value/addedOn", "value": "=default(input.addedOn, env.today)" }
+]
+```
+
 ## Values
 
 There are six kinds of value: `null`, booleans, numbers, strings, lists and maps (JSON objects). There is one number kind; an integer is a number with no fraction. Dates, datetimes and durations are strings (`"2026-11-13"`). Strings are written in single or double quotes; inside a JSON string, single quotes are easier: `"=state.city == 'Lisbon'"`.
@@ -117,7 +132,7 @@ daysBetween('2026-11-24', '2026-12-25') == 31
 atTime('2026-11-24', '09:00', 'UTC') == '2026-11-24T09:00:00Z'
 ```
 
-Dates in their usual form compare in time order with `<` and `>`. Apart from `atTime` and `dateIn`, these functions work in UTC. To do something at a later time, such as an hour from now, schedule a wake for `addDuration(env.now, 'PT1H')` (see `rules`); to do it again and again, have the rule that follows the wake schedule the next one.
+Dates in their usual form compare in time order with `<` and `>`. Apart from `atTime` and `dateIn`, these functions work in UTC. To act at a later time, schedule a wake (see `rules`).
 
 ## List macros
 
@@ -183,7 +198,7 @@ Write `size(state.books) > 0`, `state.city != null`, `state.city != ''`.
 
 **No methods of other languages.** A list has no members: `state.books.length` is an error (`expression.typeMismatch`). Use `size(state.books)`.
 
-**A missing member fails.** Reading a member that is not there, or a member of `null`, fails with `missing`. An action's optional input field that the caller left out is missing, not `null`. Read such a value with `default(input.author, '')` or test it with `has(input.author)`, or give the field a `default` in the action's input. A failure in a `derive` gives `null`; in a guard, `false`; in a step, it fails the action.
+**A missing member fails.** Reading a member that is not there, or a member of `null`, fails with `missing`. An action's optional input field that the caller left out is missing, not `null`. Read such a value with `default(input.author, '')` or test it with `has(input.author)`, or give the field a plain `default` in the action's input. A failure in a `derive` gives `null`; in a guard, `false`; in a step, it fails the action.
 
 **`uuid()` and `random()` only in steps.** A value worked out again must come out the same, so these are allowed only in a step, such as a `let` step whose result you store:
 

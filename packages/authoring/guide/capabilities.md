@@ -78,7 +78,7 @@ So:
 }
 ```
 
-When the point of the app is its reminders, say on the screen that they are off until the person turns them on. A rule that runs by itself asks nobody, so a person who never pressed the button is never reminded, and nothing else tells them:
+When the point of the app is its reminders, say on the screen that they are off until the person turns them on:
 
 ```json example=plants#/surfaces/visual/views/home/body/children/2
 { "control": "core:text", "when": "!grants.reminders.held", "props": { "value": "=grants.reminders.declined ? 'Reminders are off. You can turn them on in the permissions of the app.' : 'Reminders are off until you turn them on.'", "style": "caption" } }
@@ -86,8 +86,6 @@ When the point of the app is its reminders, say on the screen that they are off 
 
 - **A call can be refused.** When the person says no, the call fails with `grant.denied`. Give such a `call` an `onError` so the action still does the rest.
 - `grants.<name>.held` is `true` while the permission is in force; `grants.<name>.declined` while a no stands.
-- **Ask for few permissions, and say why.** One capability per request, the fewest scopes, `where` and `rate` to narrow it, and a `reason` the person reads before they answer.
-
 ## Who answers
 
 Most capabilities act for the app as a whole: the owner answers once, for everyone who uses it. Capabilities marked "personal" below (files, media, location, clipboard, share) act for one person, and each person answers for themselves.
@@ -96,7 +94,7 @@ Most capabilities act for the app as a whole: the owner answers once, for everyo
 
 `every` rules, flow timers (`after`) and timed refreshes run only while a person has the app open, unless the app holds a grant on a capability with the `background` trait: in the core catalog, `core:scheduler`. An `every` rule without one is warned about (`trigger.noBackground`) unless it says `"foreground": true`, meaning it is meant to run only while the app is open. The scheduler also lets the app wake itself at a time it chooses (`wakeAt`), and a rule follows the `wake` event: see the plant care example.
 
-The grant must be held before the app is closed. Make its request required, or have an act of the person's call the scheduler first, as adding a plant does. An optional scheduler request that nothing calls may never be asked, and then the work never runs while the app is closed.
+The grant must be held before the app is closed. Make its request required, or have an act of the person's call the scheduler first, as adding a plant does.
 
 ## Notifications
 
@@ -104,7 +102,7 @@ The grant must be held before the app is closed. Make its request required, or h
 
 ## Using an operation
 
-An operation is used by a `call` step (see `actions`) or, when it only reads, by a sourced state entry (see `state`). Its `with` must give the input the reference below lists: an unknown field is `field.unknown`, a missing required one `field.missing`, and an operation the contract lacks `operation.unknown`.
+An operation is used by a `call` step (see `actions`) or, when it only reads, by a sourced state entry (see `state`), with the input the reference below lists.
 
 ## Every core capability
 

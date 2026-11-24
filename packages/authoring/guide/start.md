@@ -68,7 +68,7 @@ What each part does:
 - `actions` holds what the app can do: `drink` has a `description` (required) and `steps` that write state.
 - `surfaces.visual` is the screen: `start` names the first view, whose `body` is a tree of nodes, each a `control` with `props`. The button's `on.press` runs the action.
 
-**The `=` rule.** In a prop, a step's `to`, a `with` or an `initial`, a string that starts with `=` is an expression and any other string is text: `"=state.today"` is a number, `"state.today"` is the words "state.today". Fields that are always expressions (`derive`, `when`, `if`, `allow`, `where`, `becomes`, a `require` entry's `that`) take no `=`.
+**The `=` rule.** In a prop, a step's `to`, a `with` or an `initial`, a string that starts with `=` is an expression and any other string is text: `"=state.today"` is a number, `"state.today"` is the words "state.today". Fields that are always expressions (`derive`, `when`, `if`, `allow`, `where`, `becomes`, a `require` entry's `that`) take no `=`. An input field's `default` is neither: a plain value, never an expression.
 
 ## A list you can add to and change
 
@@ -178,7 +178,7 @@ What is new here:
 - `"scope": "shared"` makes one list for everyone, and `conflict` with `key` keeps both of two things added at once. Without the three, each person keeps a list of their own.
 - `addItem` reads `input.name`; its `require` refuses an empty name, in words the person reads. `uuid()` gives the record an id.
 - `patch` and `remove` change every element for which `where` is true, with `item` the element: `tick` changes one row, `clearBought` removes all those ticked off.
-- `removeItem` asks first (`confirm`), in words that name the item, since a question is read on its own. The words may read the `input` and any state, as those of `clearBought` read the derived `bought`.
+- `removeItem` asks first (`confirm`), in words that name the item, since a question is read on its own. The words may read the `input` and any state.
 - What is typed lives in view state, `view.name`: `bind` ties the input to it, `required` keeps the form from sending it empty, and `submit` runs the action, then clears it.
 - A `core:list` draws its `item` slot for each element of `items`, with `item` that element. A button in a row keeps a short label, since the row says which item it is for, and passes `item.id` to its action.
 
@@ -200,7 +200,7 @@ A record type under `types` is JSON Schema, field by field. Everywhere else a `t
 }
 ```
 
-A derived entry's `type` is a short name: `Item?` when it may be missing, `string[]` for a list of text, `Item[]` for a list of records (see `state`).
+A derived entry's `type` is a short name too, such as `Item?` or `string[]` (see `state`).
 
 ## Controls
 
@@ -210,9 +210,9 @@ The controls a first app uses most; `controls` has every prop of each.
 
 - `core:choice`: `options` are maps with `value` and `label`, such as `state.items.map(i, {value: i.id, label: i.name})`; the bound value is the picked `value`.
 - `core:dateInput` gives `YYYY-MM-DD` (mode `date`), a UTC datetime such as `2026-11-24T09:00:00Z` (`datetime`) or `HH:MM` on a 24-hour clock (`time`).
-- `core:toggle` is an on or off setting, drawn as a switch.
 - A `core:list` draws its slot for each element, a few words and buttons; a `core:table` shows `columns`, sorts and pages, and picking a row raises `select` with `event.item`, to open it in a view of its own (see `views`). Both tell elements apart by `itemKey`: `id` unless you name another field.
 - In a `core:chart`, `category` and each series' `field` name fields of the elements of `items`; they are not labels.
+- Money: `"format": "currency"` on a `core:stat`, a table column or a `core:numberInput`; in text, `formatNumber(12.5, {style: 'currency'})`. Each uses the person's currency when the host knows it, a plain number when not (see `controls`).
 
 ## Working with lists
 
@@ -244,7 +244,7 @@ A time of day has no type: keep it as text `HH:MM`, as a `time` input gives it. 
 
 ## Keys and names
 
-`meta` may also hold `icon`, `tags`, `authors` and `license`. The keys `code`, `parts` and `exports` are covered by no topic yet; the others are in the topics named above.
+`meta` may also hold `icon`, `tags`, `authors` and `license`. The keys `code`, `parts` and `exports` are covered by no topic yet.
 
 Names of things (state entries, actions, views, fields) start with a lowercase letter and hold only letters and digits, such as `countedOn`: no spaces, dashes or underscores. Type names start with a capital letter. Unknown keys are an error everywhere.
 
@@ -269,7 +269,8 @@ Write the whole definition in one file, starting from the closest example. Check
 | A state entry that does not exist, often a typo | `reference.unknownState` | Use the name declared under `state`. |
 | Calling a capability with no grant request for its scope | `grant.uncovered` | Add a grant request (`capabilities`). |
 | Writing a shared list straight from a screen | `write.sharedDirect` | Run an action that writes it. |
-| Reading an optional input that was left out, such as `input.note` | `expression.error` when the action runs | Give the field a `default`, or read it with `default(input.note, '')`. |
+| Reading an optional input that was left out, such as `input.note` | `expression.error` when the action runs | Give the field a plain `default`, or read it with `default(input.note, '')`. |
+| An expression as an input field's `default`: `"=env.today"` | `value.typeMismatch` | Type `date?` with `"default": null`, and `default(input.day, env.today)` in the step. |
 | `uuid()` or `random()` in a `derive`, a guard or a prop | `expression.effectNotAllowed` | Call them in a step, and store the result. |
 
 ## Next

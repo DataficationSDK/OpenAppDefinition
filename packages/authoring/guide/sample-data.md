@@ -1,6 +1,6 @@
 # Sample data
 
-A sample document answers for a service, so that an app that reads from one can run without it: to try the app, to show it, and to test it. The host's scripted providers return the sample's answers as if the service had given them. The definition does not change: the same file runs against the real service when the host connects one.
+A sample document answers for a service, so that an app that reads from one can run without it. The host's scripted providers return the sample's answers as if the service had given them. The definition does not change: the same file runs against the real service when the host connects one.
 
 ## The shape
 
@@ -45,7 +45,6 @@ Write sample answers for capabilities that reach a service: `core:http` and cont
 
 - **Make the answer look like the real service.** The app's expressions read the answer's fields (`state.forecast.body.days` above), so name the fields as the service does.
 - **Use the dates the app expects.** An app that filters by date shows nothing if every sample date is in the past. Pick dates near the day you run it, or let the app's own logic cope.
-- **Keep it small.** Three rows show a list; twenty show paging.
 - **Answers per person.** Under the top-level key `$person`, each key is a person's id and holds answers for that person only, in the same shape as the whole document. Everyone else gets the answers at the top level.
 - **Errors.** A sample cannot make a call fail; an app's error handling is tried by leaving the operation out of the sample, which makes its calls fail.
 

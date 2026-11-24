@@ -35,6 +35,12 @@ A flow is a state machine: a process with named stages, where only some moves be
 - A transition has `to` (required), `if` (which transition), `allow` (who may take it) and `do` (steps). In them, `item` is the element and `event` the `with` of the `send`. Write to the element with `{ "patch": "item", "with": ... }`.
 - `"final": true` marks a stage with no moves out.
 
+A move may go back to an earlier stage. With this `declined` stage, the person who asked can hand a request in again, corrected by the `with` of the `send`:
+
+```json quiet=timeoff#/flows/approval/states/declined
+{ "on": { "handIn": { "to": "pending", "allow": "user.person.id == item.personId", "do": [ { "patch": "item", "with": { "note": "=event.note", "decidedBy": "" } } ] } } }
+```
+
 ## Moving a flow
 
 An action sends an event with a `send` step; for a flow over a list, `key` says which element:
@@ -63,7 +69,11 @@ When the transition's `allow` is not true, the event fails with `flow.forbidden`
 
 ## The stage field belongs to the flow
 
-Only the flow writes the element's stage. A step or binding that writes it is `flow.fieldWrite`, whether through the list or through `item`. Read it freely: `state.requests.filter(r, r.status == 'pending')`.
+Only the flow writes the element's stage. A step or binding that writes it is `flow.fieldWrite`, whether through the list or through `item`. Read it freely: `state.requests.filter(r, r.status == 'pending')`. To show it in words, read a map by it; the time off example's table gives each row its words in a field of its own:
+
+```json example=timeoff#/surfaces/visual/views/mine/body/children/1/props/items
+"=state.requests.filter(r, r.personId == user.person.id).map(r, merge(r, {stage: {pending: 'Waiting', approved: 'Approved', declined: 'Declined', cancelled: 'Taken back'}[r.status]}))"
+```
 
 ## Stages with steps and timers
 
