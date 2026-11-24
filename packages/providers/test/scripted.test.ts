@@ -419,3 +419,17 @@ test('scripted: answers for one person come first; an answer with no person appl
   );
   assert.deepEqual(validateSample(linked, { $person: [] }).map((p) => p.path), ['$person']);
 });
+
+test('validateSample: each key is found by its name, so the work is the bindings plus the keys, not their product', () => {
+  const capabilities: Record<string, unknown> = {};
+  for (let i = 0; i < 400; i++) capabilities[`c${i}`] = { contract: 'core:notify', description: 'T' };
+  const linked = linkedOf({ ...parent, capabilities: { ...parent.capabilities, ...capabilities } }, [child]);
+  const bindings = treeBindings(linked).length;
+  const sample: Record<string, unknown> = { 'kid.clip': { read: 'x' }, c7: { send: 'ntf-1' }, notify: { shout: 1 } };
+  for (let i = 0; i < 300; i++) sample[`s${i}`] = {};
+  const work = { steps: 0 };
+  const problems = validateSample(linked, sample, work);
+  assert.equal(work.steps, bindings + 303);
+  assert.deepEqual(problems.map((p) => p.path), ['notify.shout', ...Array.from({ length: 300 }, (_, i) => `s${i}`)]);
+  assert.match(problems[1]!.message, /declares no capability s0 that a provider is connected for/);
+});

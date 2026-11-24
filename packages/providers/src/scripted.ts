@@ -466,9 +466,12 @@ export interface SampleProblem {
  * operation must be in that capability's contract; and every output must
  * conform to the operation's output type. Answers for one person, under
  * `$person`, are checked the same way, and the document may hold no other
- * key that starts with `$`.
+ * key that starts with `$`. A key is matched by its name in a map built once
+ * from the bindings, so the work grows with the keys plus the bindings, not
+ * with their product; `work.steps` counts the bindings put in the map and
+ * the keys looked up in it.
  */
-export function validateSample(linked: Linked, sample: unknown): SampleProblem[] {
+export function validateSample(linked: Linked, sample: unknown, work?: { steps: number }): SampleProblem[] {
   if (!isObject(sample)) return [{ path: '', message: 'the sample document must be an object' }];
   // The same limits as scriptedProviders: a document it would refuse is reported here, and nothing deeper is walked.
   let doc: Record<string, unknown>;
@@ -478,7 +481,19 @@ export function validateSample(linked: Linked, sample: unknown): SampleProblem[]
     return [{ path: '', message: e instanceof ProviderError ? e.message : 'the sample document is not plain data' }];
   }
   const problems: SampleProblem[] = [];
-  const bindings = treeBindings(linked);
+  // Each binding under its alias, and a binding of a part also under its dotted key, in the order of the bindings.
+  const byAlias = new Map<string, TreeBinding[]>();
+  const byDotted = new Map<string, TreeBinding[]>();
+  const put = (map: Map<string, TreeBinding[]>, key: string, b: TreeBinding): void => {
+    const list = map.get(key);
+    if (list === undefined) map.set(key, [b]);
+    else list.push(b);
+  };
+  for (const b of treeBindings(linked)) {
+    if (work !== undefined) work.steps++;
+    put(byAlias, b.alias, b);
+    if (b.path.length > 0) put(byDotted, dotted(b.path, b.alias), b);
+  }
   const checkDocument = (doc: Record<string, unknown>, prefix: string): void => {
     for (const alias of Object.keys(doc)) {
       const path = `${prefix}${alias}`;
@@ -488,7 +503,8 @@ export function validateSample(linked: Linked, sample: unknown): SampleProblem[]
         continue;
       }
       const entry = doc[alias];
-      const matches = alias.includes('.') ? bindings.filter((b) => b.path.length > 0 && dotted(b.path, b.alias) === alias) : bindings.filter((b) => b.alias === alias);
+      if (work !== undefined) work.steps++;
+      const matches = (alias.includes('.') ? byDotted.get(alias) : byAlias.get(alias)) ?? [];
       if (matches.length === 0) {
         const hint = alias.includes('.') ? '; a dotted key names a part capability its parent does not map, as <part>.<alias>' : '';
         problems.push({ path, message: `the definition declares no capability ${alias} that a provider is connected for${hint}` });
