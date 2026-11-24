@@ -15,7 +15,8 @@ import type { Principal } from '@openappdefinition/grants';
 import { providersFor } from '@openappdefinition/providers';
 import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
 import type { NodeError, Question, ResolvedSurface, Section, ShownView, ViewNode } from '@openappdefinition/view';
-import { createInteractionHost, createShell, createShellRouter, leadingFigures, mountLocalApp, sectionsOf, summaryLayout, webControls } from '../src/index.ts';
+import { createInteractionHost, createShell, createShellRouter, fileAccessFor, leadingFigures, mountLocalApp, sectionsOf, summaryLayout, webControls } from '../src/index.ts';
+import { BASE_CSS } from '../src/styles.ts';
 import type { AppInfoSource, HostRoot, Shell } from '../src/index.ts';
 import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
 import { alice, readJson, registry, repo } from './helpers.ts';
@@ -716,4 +717,80 @@ test('a view’s leading figures are its summary: in the title’s band when the
   assert.equal(u.q('[data-oad-key="1:/f"]').getAttribute('data-oad-figures'), 'row', 'they still keep one row, never three and one');
   assert.equal(u.q('[data-oad-key="1:/f"]').style.getPropertyValue('--oad-summary-cols'), '4');
   u.shell.dispose();
+});
+
+// ---------------------------------------------------------------- a small frame
+
+function small(options: { appInfo?: boolean; bar?: 'always' | 'sections' }, surface: ResolvedSurface): { shell: Shell; session: ScriptedSession; q(sel: string): HTMLElement | null } {
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const doc = w.document as unknown as Document;
+  const container = doc.createElement('div');
+  doc.body.appendChild(container);
+  const shell = createShell(container, { mode: 'light', app: { name: 'Water', icon: 'drop' }, activationDelayMs: 0, ...options });
+  const session = new ScriptedSession(surface);
+  shell.connect(session, undefined, { inputDelayMs: 0, onRenderError: () => {} });
+  return { shell, session, q: (sel) => shell.root.element.querySelector<HTMLElement>(sel) };
+}
+
+test('without App info the frame has no host button, and the bar still names the app', async () => {
+  const t = small({ appInfo: false }, view(node('text', { value: 'Hi' }, { key: '1:/' })));
+  assert.equal(t.q('button[data-action="app-info"]'), null);
+  assert.equal(t.q('.oad-shell-name')?.textContent, 'Water');
+  assert.equal(t.q('.oad-shell-nav')?.hasAttribute('hidden'), false, 'the bar is drawn by default');
+  t.shell.dispose();
+  const d = small({}, view(node('text', { value: 'Hi' }, { key: '1:/' })));
+  assert.ok(d.q('button[data-action="app-info"]') !== null, 'App info is there by default');
+  d.shell.dispose();
+});
+
+test('a bar drawn only for sections: none without main sections, the usual frame with them, and it follows the surface', async () => {
+  const t = small({ appInfo: false, bar: 'sections' }, view(node('text', { value: 'Hi' }, { key: '1:/' })));
+  const nav = t.q('.oad-shell-nav')!;
+  assert.equal(nav.hasAttribute('hidden'), true, 'no frame bar: the view names the app');
+  assert.equal(t.q('.oad-shell')?.getAttribute('data-bar'), 'sections');
+  t.session.push(view(node('text', { value: 'Hi' }, { key: '1:/' }), { sections: SECTIONS }));
+  await settle();
+  assert.equal(nav.hasAttribute('hidden'), false, 'with sections the frame is as usual');
+  assert.equal(t.q('.oad-shell')?.getAttribute('data-nav'), 'side');
+  assert.equal(t.shell.root.element.querySelectorAll('.oad-shell-section').length, 2);
+  assert.equal(t.q('.oad-shell-name')?.textContent, 'Water');
+  assert.equal(t.q('button[data-action="app-info"]'), null);
+  t.session.push(view(node('text', { value: 'Hi' }, { key: '2:/' }), { visit: 2 }));
+  await settle();
+  assert.equal(nav.hasAttribute('hidden'), true);
+  t.shell.dispose();
+  // Sections known before the surface arrives draw the bar at once.
+  const w = new Window({ url: 'http://localhost/' });
+  windows.push(w);
+  const container = (w.document as unknown as Document).createElement('div');
+  const early = createShell(container, { mode: 'light', bar: 'sections', sections: [{ view: 'today', label: 'Today' }] });
+  assert.equal(early.root.element.querySelector('.oad-shell-nav')?.hasAttribute('hidden'), false);
+  early.dispose();
+});
+
+test('the styles hide a bar that is hidden, and let a sidebar drawn only for sections be as tall as its content', () => {
+  assert.match(BASE_CSS, /\.oad-root \.oad-shell-nav\[hidden\] \{ display: none; \}/);
+  assert.match(BASE_CSS, /\.oad-shell\[data-bar="sections"\]\[data-nav="side"\] \.oad-shell-nav \{ height: auto; \}/);
+  // The browser version keeps its sidebar as tall as the window.
+  assert.match(BASE_CSS, /\.oad-shell\[data-nav="side"\] \.oad-shell-nav \{[^}]*height: 100vh;/);
+});
+
+test('fileAccessFor gives data: addresses when asked, for the same files it would show as images', () => {
+  const bytes = new Uint8Array([137, 80, 78, 71, 0, 255, 10]);
+  const files: Record<string, { mediaType: string; bytes: Uint8Array }> = { 'oad-file:p': { mediaType: 'image/png', bytes }, 'oad-file:t': { mediaType: 'text/html', bytes } };
+  let asked = 0;
+  const store = { resolve: (uri: string) => (asked++, files[uri]) } as never;
+  const app = { ref: { app: 'a', instance: 'i' }, session: { person: null } } as never;
+  const access = fileAccessFor(store, app, { addresses: 'data' });
+  assert.equal(access.url!('oad-file:p'), `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`);
+  assert.equal(access.url!('oad-file:p'), `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`);
+  assert.equal(asked, 1, 'an address is worked out once');
+  assert.equal(access.url!('oad-file:t'), undefined, 'a file that is not an image has no address');
+  assert.equal(access.url!('oad-file:none'), undefined);
+  // A large image is encoded in pieces.
+  const big = new Uint8Array(200_000).map((_, i) => i % 251);
+  files['oad-file:big'] = { mediaType: 'image/jpeg', bytes: big };
+  assert.equal(access.url!('oad-file:big'), `data:image/jpeg;base64,${Buffer.from(big).toString('base64')}`);
+  access.dispose();
 });

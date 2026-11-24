@@ -63,6 +63,21 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
    * sections replace them once it is drawn.
    */
   sections?: readonly FrameSection[];
+  /**
+   * Whether the frame has the App info button. Default true. Without it,
+   * nothing of the host is in the frame: for a page with nothing behind it
+   * to tell about.
+   */
+  appInfo?: boolean;
+  /**
+   * When the frame bar (the app's icon, name and sections) is drawn:
+   * `always` (the default), or only while the app has main sections
+   * (`sections`), so that an app without them is named once, by its view's
+   * own title. With `sections` the sidebar is as tall as its content, at
+   * most the window, so that a page whose height follows its content can
+   * grow and shrink with it.
+   */
+  bar?: 'always' | 'sections';
 }
 
 /** One of the app's main sections, as the frame draws it before the app's surface arrives. */
@@ -175,9 +190,11 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const sections = h('ul', { class: 'oad-shell-sections', attrs: { hidden: true } });
   const infoMark = h('span', { class: 'oad-shell-info-mark', attrs: { hidden: true } }, h('span', { class: 'oad-visually-hidden' }, ', with notes about this computer'));
   const infoButton = h('button', { class: 'oad-shell-info oad-hosted', attrs: { type: 'button', 'data-action': 'app-info', 'aria-haspopup': 'dialog' } }, iconElement(e, 'shield', undefined, true) ?? '', h('span', null, 'App info'), infoMark) as HTMLButtonElement;
-  const nav = h('nav', { class: 'oad-shell-nav' }, brand, sections, infoButton);
+  const withInfo = options.appInfo !== false;
+  const barOnlyForSections = options.bar === 'sections';
+  const nav = h('nav', { class: 'oad-shell-nav' }, brand, sections, withInfo ? infoButton : null);
   const main = h('div', { class: 'oad-shell-main' });
-  const frame = h('div', { class: 'oad-shell', attrs: { 'data-nav': 'top', 'data-state': 'loading' } }, nav, main);
+  const frame = h('div', { class: 'oad-shell', attrs: { 'data-nav': 'top', 'data-state': 'loading', 'data-bar': barOnlyForSections ? 'sections' : null } }, nav, main);
   root.app.appendChild(frame);
   // While the sheet is up and while the app loads, a quiet placeholder of a view in the frame the app will have.
   main.append(
@@ -257,6 +274,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     const offered = Array.isArray(list) ? list.filter((x) => x !== null && typeof x === 'object' && typeof x.view === 'string').slice(0, 12) : [];
     frame.setAttribute('data-nav', offered.length > 0 ? 'side' : 'top');
     setAttr(sections, 'hidden', offered.length === 0);
+    if (barOnlyForSections) setAttr(nav, 'hidden', offered.length === 0);
     const key = JSON.stringify(offered);
     if (key === sectionKey) return;
     sectionKey = key;
@@ -742,26 +760,45 @@ export interface LocalApp {
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/svg+xml']);
 
+/** The bytes as base64, in pieces small enough for any engine's argument limit. */
+function base64(bytes: Uint8Array): string | undefined {
+  const encode = (globalThis as { btoa?: (text: string) => string }).btoa;
+  if (encode === undefined) return undefined;
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return encode(text);
+}
+
 /** The largest file a person's choice adds to the store, as the interaction host's own bound. */
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /**
  * File access for one app instance from the providers' file store: blob
- * addresses for images, and chosen files added as handed over by the
- * person. A file larger than `maxFileBytes` (default 25 MiB, the interaction
- * host's bound) is refused, and nothing of that choice is added.
+ * addresses for images (or `data:` addresses, with `addresses: 'data'`, for
+ * a page whose policy refuses `blob:`; the same files are shown as images
+ * either way), and chosen files added as handed over by the person. A file
+ * larger than `maxFileBytes` (default 25 MiB, the interaction host's bound)
+ * is refused, and nothing of that choice is added.
  */
-export function fileAccessFor(store: FileStore, app: App, options: { maxFileBytes?: number } = {}): FileAccess & { dispose(): void } {
+export function fileAccessFor(store: FileStore, app: App, options: { maxFileBytes?: number; addresses?: 'blob' | 'data' } = {}): FileAccess & { dispose(): void } {
   const urls = new Map<string, string>();
   const doc = globalThis as { URL?: typeof URL; Blob?: typeof Blob };
+  const dataAddresses = options.addresses === 'data';
   const maxBytes = typeof options.maxFileBytes === 'number' && Number.isFinite(options.maxFileBytes) && options.maxFileBytes > 0 ? Math.min(options.maxFileBytes, MAX_FILE_BYTES) : MAX_FILE_BYTES;
   return {
     url(uri) {
       const known = urls.get(uri);
       if (known !== undefined) return known;
       const f = store.resolve(uri, app.ref);
-      if (f === undefined || !IMAGE_TYPES.has(f.mediaType) || doc.URL?.createObjectURL === undefined || doc.Blob === undefined) return undefined;
-      const url = doc.URL.createObjectURL(new doc.Blob([f.bytes as BlobPart], { type: f.mediaType }));
+      if (f === undefined || !IMAGE_TYPES.has(f.mediaType)) return undefined;
+      let url: string | undefined;
+      if (dataAddresses) {
+        const text = base64(f.bytes);
+        url = text === undefined ? undefined : `data:${f.mediaType};base64,${text}`;
+      } else if (doc.URL?.createObjectURL !== undefined && doc.Blob !== undefined) {
+        url = doc.URL.createObjectURL(new doc.Blob([f.bytes as BlobPart], { type: f.mediaType }));
+      }
+      if (url === undefined) return undefined;
       urls.set(uri, url);
       return url;
     },
@@ -781,7 +818,7 @@ export function fileAccessFor(store: FileStore, app: App, options: { maxFileByte
       return out;
     },
     dispose() {
-      for (const u of urls.values()) doc.URL?.revokeObjectURL?.(u);
+      if (!dataAddresses) for (const u of urls.values()) doc.URL?.revokeObjectURL?.(u);
       urls.clear();
     },
   };

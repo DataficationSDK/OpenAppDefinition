@@ -770,6 +770,9 @@ const RULES = `
 .oad-root .oad-shell[data-nav="top"] { flex-direction: column; }
 .oad-root .oad-shell-nav { display: flex; gap: 20px; min-width: 0; }
 .oad-root .oad-shell[data-nav="side"] .oad-shell-nav { flex: 0 0 220px; flex-direction: column; padding: 20px 12px 16px; border-inline-end: 1px solid var(--oad-ui-hairline); background: color-mix(in srgb, var(--oad-ui-surface) 45%, var(--oad-ui-ground)); position: sticky; top: 0; align-self: flex-start; height: 100vh; max-height: 100vh; overflow: auto; }
+.oad-root .oad-shell-nav[hidden] { display: none; }
+/* A frame whose bar shows only with sections may be in a page as tall as its content: the sidebar is as tall as its own content, at most the window. */
+.oad-root .oad-shell[data-bar="sections"][data-nav="side"] .oad-shell-nav { height: auto; }
 .oad-root .oad-shell[data-nav="top"] .oad-shell-nav { width: 100%; max-width: 76rem; margin: 0 auto; padding: 20px 28px 0; flex-direction: row; align-items: center; justify-content: space-between; }
 .oad-root .oad-shell-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; min-width: 0; min-height: 44px; }
 .oad-root .oad-shell[data-nav="top"] .oad-shell-brand { padding: 0; }
