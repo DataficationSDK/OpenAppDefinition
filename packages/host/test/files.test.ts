@@ -9,7 +9,7 @@ import { FileStore } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
 import { AgentFileRefs, HostError, openAppData, runApp } from '../src/index.ts';
 import type { RunningApp } from '../src/index.ts';
-import { HeadlessPage, counterDefinition, examplePath, raw, tempDir, writeApp } from './helpers.ts';
+import { HeadlessPage, byId, counterDefinition, examplePath, raw, tempDir, writeApp } from './helpers.ts';
 
 const POSIX = process.platform !== 'win32';
 const APP_ID = 'com.example.hostcounter';
@@ -45,12 +45,28 @@ function filesDir(data: string): string {
   return join(data, 'apps', APP_ID, 'files');
 }
 
+/** The counter with a file input whose files the person keeps in their state. */
+function keepingDefinition(): Record<string, unknown> {
+  const def = counterDefinition();
+  (def['state'] as Record<string, unknown>)['docs'] = { type: 'core:FileRef[]', initial: [], scope: 'user', description: 'My documents.' };
+  (def['actions'] as Record<string, unknown>)['attach'] = { description: 'Keep my documents.', input: { files: { type: 'core:FileRef[]', description: 'All of them.' } }, steps: [{ set: 'state.docs', to: '=input.files' }] };
+  const home = (def['surfaces'] as { visual: { views: { home: { body: { children: unknown[] } } } } }).visual.views.home;
+  home.body.children.push({ control: 'core:fileInput', id: 'docs', props: { label: 'Docs', multiple: true, value: '=state.docs' }, on: { change: { run: 'attach', with: { files: '=event.value' } } } });
+  return def;
+}
+
+/** The person keeps uploaded files in their state, which takes them: they are kept from then on. */
+async function keep(page: HeadlessPage, refs: { id: string; uri: string; name: string }[]): Promise<void> {
+  assert.deepEqual(await page.session!.event(byId(page.tree(), 'docs').key, 'change', { value: refs }), { ok: true });
+}
+
 test('a file given to the app is kept in its data folder and opens after a restart', async (t) => {
   const dir = tempDir(t);
-  const definition = writeApp(dir, counterDefinition());
+  const definition = writeApp(dir, keepingDefinition());
   const data = join(dir, 'data');
   const first = await started(t, definition, data);
   const ref = await upload(first.page, 'my receipt (1).png', 'image/png', Buffer.from('not really a png'));
+  await keep(first.page, [ref]);
   assert.match(ref.id, /^[A-Za-z0-9_-]{22,}$/, 'an id of at least 128 random bits');
   assert.match(ref.uri, /^oad-file:[A-Za-z0-9_-]{22,}$/);
   await first.running.close();
@@ -74,11 +90,12 @@ test('a file given to the app is kept in its data folder and opens after a resta
 
 test('a kept file whose content changed is not restored, content nobody names is removed, and a damaged list fails the load', async (t) => {
   const dir = tempDir(t);
-  const definition = writeApp(dir, counterDefinition());
+  const definition = writeApp(dir, keepingDefinition());
   const data = join(dir, 'data');
   const first = await started(t, definition, data);
   const kept = await upload(first.page, 'kept.txt', 'text/plain', Buffer.from('kept'));
   const changed = await upload(first.page, 'changed.txt', 'text/plain', Buffer.from('changed'));
+  await keep(first.page, [kept, changed]);
   await first.running.close();
   const index = JSON.parse(readFileSync(join(filesDir(data), 'index.json'), 'utf8')) as { files: { id: string; sha256: string }[] };
   const { createHash } = await import('node:crypto');
@@ -103,27 +120,29 @@ test('a kept file whose content changed is not restored, content nobody names is
   assert.match(err.message, /kept files .* is damaged/);
 });
 
-test('an agent may pass only file references this instance gave it', () => {
+test('an agent may pass only file references it was given on that instance', () => {
   const store = new FileStore();
   const app = { id: 'com.example.a', instance: 'i-1' };
+  const twin = { id: 'com.example.a', instance: 'i-2' };
   const person: Principal = { id: 'p', kind: 'person', roles: [], onBehalfOf: null };
   const agent: Principal = { id: 'helper', kind: 'agent', roles: [], onBehalfOf: person };
   const other: Principal = { id: 'other', kind: 'agent', roles: [], onBehalfOf: person };
-  const refs = new AgentFileRefs(store, () => app);
+  const refs = new AgentFileRefs(store);
   const mine = store.add({ name: 'a.txt', mediaType: 'text/plain', bytes: 'a' }, app);
   const elsewhere = store.add({ name: 'b.txt', mediaType: 'text/plain', bytes: 'b' }, { id: 'com.example.b', instance: 'i-2' });
-  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, agent), false, 'not given yet');
-  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, person), true, 'a person: any file of the instance');
-  assert.equal(refs.give(agent, elsewhere), false, 'another instance\'s file is never given');
-  assert.equal(refs.give(person, mine), false, 'only agents are tracked');
-  assert.equal(refs.give(agent, { uri: mine.uri, id: mine.id }), true);
-  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, agent), true);
-  assert.equal(refs.accepts({ uri: mine.uri! }, agent), true);
-  assert.equal(refs.accepts({ uri: '', id: mine.id }, agent), true);
-  assert.equal(refs.accepts({ uri: mine.uri!, id: 'forged' }, agent), false, 'a forged id on a real uri');
-  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, other), false, 'given to one agent is not given to another');
-  assert.equal(refs.accepts({ uri: elsewhere.uri!, id: elsewhere.id }, agent), false);
-  assert.equal(refs.accepts({ uri: 'oad-file:guess' }, agent), false);
+  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, agent, app), false, 'not given yet');
+  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, person, app), true, 'a person: any file of the instance');
+  assert.equal(refs.give({ app, agent }, elsewhere), false, "another instance's file is never given");
+  assert.equal(refs.give({ app, agent: person }, mine), false, 'only agents are tracked');
+  assert.equal(refs.give({ app, agent }, { uri: mine.uri, id: mine.id }), true);
+  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, agent, app), true);
+  assert.equal(refs.accepts({ uri: mine.uri! }, agent, app), true);
+  assert.equal(refs.accepts({ uri: mine.uri!, id: 'forged' }, agent, app), false, 'a forged id on a real uri');
+  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, other, app), false, 'given to one agent is not given to another');
+  assert.equal(refs.accepts({ uri: mine.uri!, id: mine.id }, agent, twin), false, 'given on one instance is not given on another of the same app');
+  assert.equal(refs.accepts({ uri: elsewhere.uri!, id: elsewhere.id }, agent, app), false);
+  assert.equal(refs.accepts({ uri: 'oad-file:guess' }, agent, app), false);
+  assert.equal(refs.accepts({ uri: mine.uri! }, agent, undefined as never), false, 'no instance named, nothing accepted');
 });
 
 test('expense-agent: a forged file reference is refused, a file handed over or read back is accepted', async (t) => {
@@ -132,11 +151,14 @@ test('expense-agent: a forged file reference is refused, a file handed over or r
   t.after(() => running.close());
   const page = await HeadlessPage.open(running.url);
   t.after(() => page.close());
-  const req = await page.nextRequest('approve');
-  const answer: Record<string, unknown> = {};
-  for (const r of req['requests'] as { name: string; part: string[] }[]) answer[[...r.part, r.name].join('.')] = {};
-  await page.answer(req['id'], answer);
+  await page.waitFor(() => page.open('approve').length > 0 || page.status?.['state'] === 'ready', 10_000, 'the sheet or the app');
+  for (const req of page.open('approve')) {
+    const answer: Record<string, unknown> = {};
+    for (const r of req['requests'] as { key: string }[]) answer[r.key] = {};
+    await page.answer(req['id'], answer);
+  }
   assert.deepEqual(await running.ready, { ok: true });
+  await page.ready();
   const client = new Client({ name: 'test', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(running.agent!.url), { requestInit: { headers: { Authorization: `Bearer ${running.agent!.token}` } } }));
   t.after(() => client.close());

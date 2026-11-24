@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectSession } from '@openappdefinition/view';
-import type { RemoteSession, ResolvedView, ViewNode, ViewTransport } from '@openappdefinition/view';
+import type { RemoteSession, ResolvedSurface, ViewNode, ViewTransport } from '@openappdefinition/view';
+
+type ResolvedView = ResolvedSurface;
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = resolve(here, '../../..');
@@ -248,14 +250,32 @@ export class HeadlessPage {
     return raw(this.port, { method: 'POST', path: `${this.url.pathname}${path}`, headers: { 'content-type': 'application/json', ...headers }, body });
   }
 
+  /** App info, read through this page's address. */
+  async info(part: string, extra: Record<string, unknown> = {}): Promise<{ status: number; value: unknown }> {
+    const r = await this.post('info', JSON.stringify({ part, ...extra }));
+    let value: unknown;
+    try {
+      value = JSON.parse(r.body);
+    } catch {
+      value = r.body;
+    }
+    return { status: r.status, value };
+  }
+
   async answer(id: unknown, answer: unknown): Promise<number> {
     this.answered.add(id);
     return (await this.post('answer', JSON.stringify({ id, answer }))).status;
   }
 
+  /** Waits for the status to reach one of `states`. */
+  async state(states: string[], timeoutMs = 20_000): Promise<HostMessage> {
+    await this.waitFor(() => states.includes(String(this.status?.['state'])), timeoutMs, `the page to be ${states.join(' or ')}`);
+    return this.status!;
+  }
+
   /** Waits for the app to be open and connects the view session. */
   async ready(timeoutMs = 20_000): Promise<RemoteSession> {
-    await this.waitFor(() => this.status?.['state'] === 'ready' || this.status?.['state'] === 'failed', timeoutMs, 'the app to open');
+    await this.waitFor(() => ['ready', 'failed', 'declined', 'ended'].includes(String(this.status?.['state'])), timeoutMs, 'the app to open');
     if (this.status?.['state'] !== 'ready') throw new Error(`the app did not open: ${String(this.status?.['message'])}`);
     const connection = this.connection!;
     const transport: ViewTransport = {
@@ -304,7 +324,7 @@ export function nodes(tree: ResolvedView): ViewNode[] {
     for (const c of n.children) visit(c);
     for (const list of Object.values(n.slots)) for (const inst of list) for (const m of inst.nodes) visit(m);
   };
-  if (tree.root !== null) visit(tree.root);
+  for (const v of tree.views) if (v.root !== null) visit(v.root);
   return out;
 }
 
@@ -321,8 +341,61 @@ export function countText(tree: ResolvedView): string {
   return String(n?.props['value'] ?? '');
 }
 
+/** A person's address on a device, as `runApp` gives it. */
+export function addressOf(running: { people: { id: string; urls: Record<string, string> }[] }, person: string, device?: string): string {
+  const p = running.people.find((x) => x.id === person);
+  if (p === undefined) throw new Error(`no person ${person}`);
+  const url = device === undefined ? Object.values(p.urls)[0] : p.urls[device];
+  if (url === undefined) throw new Error(`no device ${String(device)} for ${person}`);
+  return url;
+}
+
 /** Collects log lines. */
 export function logger(): { lines: string[]; log: (line: string) => void } {
   const lines: string[] = [];
   return { lines, log: (line) => lines.push(line) };
+}
+
+/**
+ * Resolves with the first value `attempt` gives that `test` accepts, trying
+ * again every few milliseconds; rejects after `timeoutMs`. For a condition
+ * the server reaches on its own a moment after a test acts.
+ */
+export async function eventually<T>(attempt: () => T | Promise<T>, test: (value: T) => boolean, what: string, timeoutMs = 10_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await attempt();
+    if (test(value)) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/** Whether an event stream at an address is accepted: its status, without keeping the stream. */
+export async function streamStatus(url: string): Promise<number> {
+  try {
+    const page = await HeadlessPage.open(url);
+    page.close();
+    return 200;
+  } catch (e) {
+    const m = /answered (\d+)/.exec((e as Error).message);
+    return m === null ? 0 : Number(m[1]);
+  }
+}
+
+/**
+ * Opens a page and the app on it, allowing everything a sheet asks as it
+ * opens (an app shared among several people puts its optional instance
+ * requests to the owner then).
+ */
+export async function openAllowing(url: string, timeoutMs = 20_000): Promise<HeadlessPage> {
+  const page = await HeadlessPage.open(url);
+  await page.waitFor(() => page.open('approve').length > 0 || ['ready', 'failed', 'declined', 'unanswered'].includes(String(page.status?.['state'])), timeoutMs, 'the sheet or the app');
+  for (const req of page.open('approve')) {
+    const answer: Record<string, unknown> = {};
+    for (const r of req['requests'] as { key: string }[]) answer[r.key] = {};
+    await page.answer(req['id'], answer);
+  }
+  await page.ready(timeoutMs);
+  return page;
 }

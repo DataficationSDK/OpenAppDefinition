@@ -21,6 +21,7 @@ import { treeBindings, validateSample } from '@openappdefinition/providers';
 import type { SampleDocument } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
 import { HostError, messageOf } from './errors.ts';
+import { readConfig } from './assemble.ts';
 
 export interface AppSource {
   /** Path of the definition file. */
@@ -31,8 +32,23 @@ export interface AppSource {
   sample?: string | false;
   /** Directory for state, grants and the audit log. Default: `.oad` in the working directory. */
   data?: string;
-  /** Who is using the app. Default `{ id: 'local-user', name: 'You' }`. */
+  /**
+   * The people who share the instance. The first is its owner, who answers
+   * the app's requests; the others are admitted as members with the roles
+   * given. Each has one device unless `devices` names more. A person no
+   * longer listed is dismissed when the host starts. Default: `person`.
+   */
+  people?: PersonSpec[];
+  /** The short form for one owner. Default `{ id: 'local-user', name: 'You' }`. Not together with `people`. */
   person?: { id: string; name?: string };
+  /** The owner's roles, with `person` (with `people`, each person's own `roles`). Default: every role the definition declares. */
+  roles?: string[];
+  /**
+   * Values for capability configuration the definition leaves out, by alias
+   * and field (`http.baseUrl`; a part's `part.alias.field`). The runtime
+   * checks each against the contract and reports it as supplied by the host.
+   */
+  config?: Record<string, unknown>;
   /**
    * Capabilities to leave unbound, by alias (or `part.alias` for a part's own
    * capability), as on a device that lacks them: `capabilities.<alias>.available`
@@ -54,7 +70,12 @@ export interface LoadedSource {
   samplePath?: string;
   /** Absolute path of the data directory. */
   dataDir: string;
+  /** The owner. */
   person: Principal;
+  /** Everyone who shares the instance, the owner first, checked. */
+  people: Person[];
+  /** Capability configuration the host supplies, checked for shape. */
+  config: Record<string, unknown>;
   /** Capabilities left unbound, as `AppSource.without` named them. */
   without: string[];
   /** Problems that did not stop the load: unreadable registry files, sample entries that do not fit. */
@@ -68,6 +89,63 @@ const MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const MAX_SOURCE_HINTS = 32;
 
 export const DEFAULT_PERSON = Object.freeze({ id: 'local-user', name: 'You' });
+
+/** One person who shares the instance, as the caller names them. */
+export interface PersonSpec {
+  id: string;
+  name: string;
+  /** Roles of the definition the person holds. The owner's default is every declared role; a member's, none. */
+  roles?: string[];
+  /** The devices the person uses, each with an address of its own. Default one, `browser`. */
+  devices?: string[];
+}
+
+/** A person as the host keeps them: checked, with their principal. */
+export interface Person {
+  id: string;
+  name: string;
+  /** Undefined for the owner when no roles were named (every declared role). */
+  roles: string[] | undefined;
+  devices: string[];
+  owner: boolean;
+  principal: Principal;
+}
+
+/** Most people one host serves, and most devices per person. */
+export const MAX_PEOPLE = 64;
+export const MAX_DEVICES = 8;
+const NAME_PART = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const ROLE = /^[a-z][a-zA-Z0-9]{0,63}$/;
+
+function readRoles(value: unknown, who: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 64 || !value.every((r) => typeof r === 'string' && ROLE.test(r))) {
+    throw new HostError('host.options', `${who}'s roles must be a list of role names, such as manager.`);
+  }
+  return [...new Set(value as string[])];
+}
+
+/** The people of `AppSource`, checked: the owner first. */
+export function peopleOf(source: Pick<AppSource, 'people' | 'person' | 'roles'>): Person[] {
+  if (source.people !== undefined && source.person !== undefined) throw new HostError('host.options', 'Give either people or person, not both.');
+  if (source.people !== undefined && source.roles !== undefined) throw new HostError('host.options', "With people, give each person's roles in their entry.");
+  const list: unknown[] = source.people !== undefined ? (source.people as unknown[]) : [{ ...(source.person ?? DEFAULT_PERSON), ...(source.roles === undefined ? {} : { roles: source.roles }) }];
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_PEOPLE) throw new HostError('host.options', `people must list from 1 to ${MAX_PEOPLE} people, the owner first.`);
+  const out: Person[] = [];
+  for (const [i, raw] of list.entries()) {
+    const principal = personOf(raw as AppSource['person']);
+    const p = raw as { roles?: unknown; devices?: unknown; name?: unknown };
+    const who = principal.name ?? principal.id;
+    if (!NAME_PART.test(principal.id)) throw new HostError('host.options', 'A person id must be letters, digits, dots, hyphens or underscores, at most 64 characters, such as ana or ana.lima.');
+    if (out.some((o) => o.id === principal.id)) throw new HostError('host.options', `Two people have the id ${principal.id}.`);
+    const devices = p.devices === undefined ? ['browser'] : p.devices;
+    if (!Array.isArray(devices) || devices.length === 0 || devices.length > MAX_DEVICES || !devices.every((d) => typeof d === 'string' && NAME_PART.test(d)) || new Set(devices).size !== devices.length) {
+      throw new HostError('host.options', `${who}'s devices must be a list of 1 to ${MAX_DEVICES} different names, such as laptop or phone.`);
+    }
+    out.push({ id: principal.id, name: principal.name ?? principal.id, roles: readRoles(p.roles, who) ?? (i === 0 ? undefined : []), devices: [...(devices as string[])], owner: i === 0, principal });
+  }
+  return out;
+}
 
 /** The person principal for `AppSource.person`. */
 export function personOf(person: AppSource['person']): Principal {
@@ -224,7 +302,9 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
   }
   if (source.data !== undefined && (typeof source.data !== 'string' || source.data === '')) throw new HostError('host.options', 'data must be a directory path.');
   const without = readWithout(source.without);
-  const person = personOf(source.person);
+  const people = peopleOf(source);
+  const person = people[0]!.principal;
+  const config = readConfig(source.config);
   const path = resolve(source.definition);
   const definition = await readJsonFile(path, 'definition file', 'host.definition');
   if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
@@ -254,7 +334,22 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
     throw new HostError('host.definition', `The definition ${path} does not pass its checks:\n${describeDiagnostics(checked.diagnostics)}`, { diagnostics: checked.diagnostics });
   }
   const linked = checked.linked;
-  const declared = treeBindings(linked).map((b) => [...b.path, b.alias].join('.'));
+  const bindings = treeBindings(linked);
+  const declared = bindings.map((b) => [...b.path, b.alias].join('.'));
+  // Configuration only for a capability the app declares, and only for a field its contract has.
+  for (const key of Object.keys(config)) {
+    const at = key.lastIndexOf('.');
+    const capability = key.slice(0, at);
+    const field = key.slice(at + 1);
+    const binding = bindings.find((b) => [...b.path, b.alias].join('.') === capability);
+    if (binding === undefined) {
+      throw new HostError('host.options', `The configuration value ${key} is for ${capability}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
+    }
+    const fields = Object.keys((binding.contract.interface as { config?: Record<string, unknown> }).config ?? {}).sort();
+    if (!fields.includes(field)) {
+      throw new HostError('host.options', `The configuration value ${key} names ${field}, which the capability ${capability} has no setting for. Its settings are: ${fields.length === 0 ? 'none' : fields.join(', ')}.`);
+    }
+  }
   for (const name of without) {
     const known = name.includes('.') ? declared.includes(name) : declared.some((d) => d === name || d.endsWith(`.${name}`));
     if (!known) throw new HostError('host.options', `without names ${name}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
@@ -271,6 +366,8 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
     ...(samplePath === undefined ? {} : { samplePath }),
     dataDir: resolve(source.data ?? '.oad'),
     person,
+    people,
+    config,
     without,
     warnings,
     diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),

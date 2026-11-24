@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { ManualClock } from '@openappdefinition/runtime';
 import { HostError, approveInTerminal, openAppData, runApp, serveAgentStdio } from '../src/index.ts';
 import type { RunOptions, RunningApp } from '../src/index.ts';
-import { CORE, HeadlessPage, nodes, raw, tempDir, writeApp } from './helpers.ts';
+import { CORE, HeadlessPage, nodes, tempDir, writeApp } from './helpers.ts';
 
 /**
  * An app that counts how often it was opened and closed, the minutes it was
@@ -109,11 +109,34 @@ async function lineIs(p: HeadlessPage, expected: RegExp): Promise<void> {
   });
 }
 
-async function lifecycle(running: RunningApp): Promise<string[]> {
-  const url = new URL(running.url);
-  const r = await raw(Number(url.port), { path: `${url.pathname}info/audit` });
-  const records = (JSON.parse(r.body) as { records: { kind: string; data: { event?: string } | null }[] }).records.slice().reverse();
-  return records.filter((x) => x.kind === 'lifecycle' && (x.data?.event === 'open' || x.data?.event === 'close')).map((x) => x.data!.event!);
+interface Seen {
+  kind: string;
+  outcome?: string;
+  error?: { code: string };
+  data: { event?: string; rule?: string } | null;
+}
+
+/** The whole log as the owner's page reads it (newest first, a page at a time), put oldest first. */
+async function activity(p: HeadlessPage): Promise<Seen[]> {
+  const out: Seen[] = [];
+  let after: string | undefined;
+  for (let i = 0; i < 50; i++) {
+    const page = (await p.info('activity', after === undefined ? {} : { after })).value as { records: Seen[]; next: string | null };
+    out.push(...page.records);
+    if (page.next === null || page.records.length === 0) break;
+    after = page.next;
+  }
+  return out.reverse();
+}
+
+/** The visual surface opening and closing, as the log has them, through a page that reads it. */
+async function lifecycle(p: HeadlessPage): Promise<string[]> {
+  return (await activity(p)).filter((x) => x.kind === 'lifecycle' && (x.data?.event === 'open' || x.data?.event === 'close')).map((x) => x.data!.event!);
+}
+
+/** The resolution report as it stands, read through a page with the developer option. */
+async function report(p: HeadlessPage): Promise<{ kind: string; name: string; status: string; note?: string }[]> {
+  return ((await p.info('report')).value as { items: { kind: string; name: string; status: string; note?: string }[] }).items;
 }
 
 async function settle(ms = 50): Promise<void> {
@@ -132,19 +155,19 @@ test('the app is open while a page is: opened when the first connects, closed wh
   await second.ready();
   first.close();
   await settle();
-  assert.deepEqual(await lifecycle(running), ['open'], 'one page still open: the app stays open');
+  assert.deepEqual(await lifecycle(second), ['open'], 'one page still open: the app stays open');
   second.close();
   await settle();
-  assert.deepEqual(await lifecycle(running), ['open', 'close']);
   clock.advance(10 * 60_000);
   await settle();
   const back = await HeadlessPage.open(running.url);
   t.after(() => back.close());
   await back.ready();
   await lineIs(back, /^opens 2 closes 1 ticks 1 /);
-  assert.ok(lines.includes('a page connected (1 open)'));
-  assert.ok(lines.includes('a page disconnected (0 open)'));
-  assert.ok(lines.some((l) => l.startsWith('no page is connected')));
+  assert.deepEqual(await lifecycle(back), ['open', 'close', 'open']);
+  assert.ok(lines.includes('a page connected for You (1 open)'));
+  assert.ok(lines.includes('a page disconnected for You (0 open)'));
+  assert.ok(lines.some((l) => l.startsWith('no page is open for You on browser')));
 });
 
 test('a page reloaded within the grace period does not close and open the app', async (t) => {
@@ -156,7 +179,7 @@ test('a page reloaded within the grace period does not close and open the app', 
   t.after(() => again.close());
   await again.ready();
   await lineIs(again, /^opens 1 closes 0 /);
-  assert.deepEqual(await lifecycle(running), ['open']);
+  assert.deepEqual(await lifecycle(again), ['open']);
 });
 
 test('with no page the app loads and never opens on the page, so timed rules stay still', async (t) => {
@@ -172,10 +195,11 @@ test('with no page the app loads and never opens on the page, so timed rules sta
   assert.equal(ready.ok, true, ready.ok ? '' : ready.error.message);
   clock.advance(5 * 60_000);
   await settle();
-  assert.deepEqual(await lifecycle(running), ['open', 'close'], 'only those of the first run, which had a page');
   await running.close();
   const store = await openAppData(first.data, 'com.example.watched');
   try {
+    const events = store.audit.query({ kind: 'lifecycle' }).map((r) => (r.data as { event?: string }).event).filter((e) => e === 'open' || e === 'close');
+    assert.deepEqual(events, ['open', 'close'], 'only those of the first run, which had a page');
     assert.equal(store.audit.query({ kind: 'rule' }).filter((r) => (r.data as { rule?: string }).rule === 'tick').length, 0);
   } finally {
     await store.close();
@@ -219,18 +243,15 @@ test('an agent connected with no page open does not keep timed rules running', a
 
 test('the resolution report names the surfaces the host serves: visual from the page, agent only when offered, never voice', async (t) => {
   const voice = { surfaces: { ...(watched()['surfaces'] as object), voice: { intents: { list: { examples: ['list the tickets'], action: 'list' } } } } };
-  const report = async (running: RunningApp): Promise<Record<string, string>> => {
-    const url = new URL(running.url);
-    const r = await raw(Number(url.port), { path: `${url.pathname}info/report` });
-    const items = (JSON.parse(r.body) as { items: { kind: string; name: string; status: string }[] }).items;
-    return Object.fromEntries(items.filter((i) => i.kind === 'surface').map((i) => [i.name, i.status]));
+  const surfaces = async (running: RunningApp): Promise<Record<string, string>> => {
+    const p = await page(running);
+    t.after(() => p.close());
+    return Object.fromEntries((await report(p)).filter((i) => i.kind === 'surface').map((i) => [i.name, i.status]));
   };
-  const plain = await start(t, {}, watched(voice));
-  await page(plain.running);
-  assert.deepEqual(await report(plain.running), { visual: 'satisfied', agent: 'missing', voice: 'missing' });
-  const withAgent = await start(t, { agent: true }, watched(voice));
-  await page(withAgent.running);
-  assert.deepEqual(await report(withAgent.running), { visual: 'satisfied', agent: 'satisfied', voice: 'missing' });
+  const plain = await start(t, { developer: true }, watched(voice));
+  assert.deepEqual(await surfaces(plain.running), { visual: 'satisfied', agent: 'missing', voice: 'missing' });
+  const withAgent = await start(t, { agent: true, developer: true }, watched(voice));
+  assert.deepEqual(await surfaces(withAgent.running), { visual: 'satisfied', agent: 'satisfied', voice: 'missing' });
 });
 
 test('offline: services fail as unreachable, the page sees env.online, and going back online works again', async (t) => {
@@ -284,25 +305,20 @@ test('an event is not delivered without a grant that covers it', async (t) => {
   const { running } = await start(t, {}, definition);
   const p = await HeadlessPage.open(running.url);
   t.after(() => p.close());
-  const req = await p.nextRequest('approve');
-  assert.equal(await p.answer(req['id'], { readTickets: false, where: {} }), 204);
   await p.ready();
   assert.equal(running.deliver('tickets', 'changed', { id: 'T-1', change: 'deleted' }), 1, 'the subscription heard it');
   await settle();
   await lineIs(p, /changes 0 /);
-  const url = new URL(running.url);
-  const audit = JSON.parse((await raw(Number(url.port), { path: `${url.pathname}info/audit` })).body) as { records: { kind: string; outcome: string; error?: { code: string } }[] };
-  assert.ok(audit.records.some((r) => r.kind === 'operation' && r.outcome === 'error' && r.error?.code.startsWith('grant.')), 'the refusal is recorded');
+  const records = await activity(p);
+  assert.ok(records.some((r) => (r.kind === 'operation' || r.kind === 'event') && r.outcome === 'error' && r.error?.code.startsWith('grant.') === true), 'the refusal is recorded');
 });
 
 test('a capability left unbound is unavailable, a required one fails the load, and an unknown name is refused', async (t) => {
-  const { running, lines } = await start(t, { without: ['location'] });
+  const { running, lines } = await start(t, { without: ['location'], developer: true });
   const p = await page(running);
   await lineIs(p, /location false$/);
   assert.ok(lines.includes('left unbound: location'));
-  const url = new URL(running.url);
-  const report = JSON.parse((await raw(Number(url.port), { path: `${url.pathname}info/report` })).body) as { items: { kind: string; name: string; status: string; note?: string }[] };
-  const item = report.items.find((i) => i.kind === 'capability' && i.name === 'location')!;
+  const item = (await report(p)).find((i) => i.kind === 'capability' && i.name === 'location')!;
   assert.equal(item.status, 'missing');
   assert.match(item.note ?? '', /started without it/);
 

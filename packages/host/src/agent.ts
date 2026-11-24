@@ -1,9 +1,11 @@
 /**
- * The agent principal and what it is delegated. The agent acts for the
- * person, and the access it holds is derived from the person's own access
- * grant: by default exactly the tools and resources the app's agent surface
- * exposes, by name, or the narrower lists the host was given. It is never
- * given a name the agent surface does not offer, and never `'*'`.
+ * The agent principal and what it is delegated. The agent acts for one
+ * person (the owner unless the host names another), and the access it holds
+ * is delegated from that person's own access grant: by default exactly the
+ * tools and resources the app's agent surface exposes, by name (a part's
+ * exported action as `part.action`), or the narrower lists the host was
+ * given, as tool names (`budget-logDeposit`) or names (`budget.logDeposit`).
+ * It is never given a name the agent surface does not offer, and never `'*'`.
  *
  * A grant from an earlier run is reused when it covers exactly the same
  * names; otherwise earlier grants this agent holds on the instance are
@@ -14,9 +16,12 @@ import type { Linked } from '@openappdefinition/core';
 import type { GrantStore, IssuedGrant } from '@openappdefinition/grants';
 import { agentResources, agentTools } from '@openappdefinition/inspect';
 import type { AppRef, Principal } from '@openappdefinition/runtime';
+import { actionNameOf } from '@openappdefinition/mcp';
 import { HostError, messageOf } from './errors.ts';
 
 export interface AgentOptions {
+  /** The id of the person the agent acts for, one of the host's people. Default: the owner. */
+  for?: string;
   id?: string;
   name?: string;
   /** Tools to give the agent: a subset of what the agent surface exposes. Default: all of them. */
@@ -60,33 +65,37 @@ function sameList(a: unknown, b: readonly string[]): boolean {
 }
 
 /**
- * Gives `agent` access to the instance, derived from `person`'s own access.
- * Throws `host.agent` when the person holds no access that covers it.
+ * Gives `agent` access to the instance, delegated from `person`'s own access
+ * grant. Throws `host.agent` when the person holds no access to delegate.
  */
 export function delegateToAgent(grants: GrantStore, app: AppRef, linked: Linked, person: Principal, agent: Principal, options: AgentOptions | undefined): Delegation {
   const offeredTools = agentTools(linked);
   const offeredResources = agentResources(linked);
   const ignored: string[] = [];
-  const pick = (offered: string[], wanted: string[] | undefined): string[] => {
+  const pick = (offered: string[], wanted: string[] | undefined, tools: boolean): string[] => {
     if (wanted === undefined) return offered;
-    for (const w of wanted) if (!offered.includes(w)) ignored.push(w);
-    return offered.filter((name) => wanted.includes(name));
+    const names = wanted.map((w) => (tools ? (actionNameOf(w) ?? w) : w));
+    for (const [i, n] of names.entries()) if (!offered.includes(n)) ignored.push(wanted[i]!);
+    return offered.filter((name) => names.includes(name));
   };
-  const actions = pick(offeredTools, options?.tools);
-  const resources = pick(offeredResources, options?.resources);
+  const actions = pick(offeredTools, options?.tools, true);
+  const resources = pick(offeredResources, options?.resources, false);
+  const parent = grants.list({ kind: 'access', app, holder: person.id, valid: true }).find((g) => g.holder.kind === 'person');
+  if (parent === undefined) throw new HostError('host.agent', `The agent cannot be served: ${person.name ?? person.id} holds no access to this app to give it.`);
   const held = grants.list({ kind: 'access', app, holder: agent.id, valid: true }).filter((g) => g.holder.kind === 'agent');
-  const match = held.find((g) => g.issuer.id === person.id && sameList(g.actions, actions) && sameList(g.resources, resources) && g.expiresAt === undefined);
+  const match = held.find((g) => g.parent === parent.id && sameList(g.actions, actions) && sameList(g.resources, resources) && g.expiresAt === undefined);
   if (match !== undefined && held.length === 1) return { actions, resources, grant: match, ignored, reused: true };
+  // Withdrawn by whoever gave it, which may be another person than the one the agent acts for now.
   for (const g of held) {
     try {
-      grants.revoke(g.id, person);
+      grants.revoke(g.id, g.issuer);
     } catch (e) {
       throw new HostError('host.agent', `The agent's earlier access could not be withdrawn: ${messageOf(e)}`, { cause: e });
     }
   }
   let grant: IssuedGrant;
   try {
-    grant = grants.grantAccess(app, agent, { actions, resources }, person);
+    grant = grants.delegate(parent.id, agent, { actions, resources, roles: [] }, person);
   } catch (e) {
     throw new HostError('host.agent', `The agent could not be given access: ${messageOf(e)}`, { cause: e });
   }

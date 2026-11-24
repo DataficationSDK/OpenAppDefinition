@@ -6,6 +6,10 @@
  * approved as asked, which is for testing. Nothing but protocol messages is
  * written to the output stream: diagnostics go to `log`, and the code
  * worker's own output is dropped.
+ *
+ * The owner's session is loaded first, as the host's own, to answer what the
+ * app needs from what is stored; the agent acts for the owner, with its own
+ * session and access delegated from the owner's.
  */
 import process from 'node:process';
 import type { Readable, Writable } from 'node:stream';
@@ -15,7 +19,7 @@ import type { App, ApprovalRequest, Approver, Decision } from '@openappdefinitio
 import { requestKey } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions } from './agent.ts';
-import { agentFiles, assembleHost, loadFailure, loadInstance, missingRequired, servedSurfaces, shutDown } from './assemble.ts';
+import { agentFiles, assembleHost, loadFailure, loadInstance, missingRequired, servedSurfaces } from './assemble.ts';
 import type { Assembled } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -49,7 +53,7 @@ function unattended(approveAll: boolean, asked: string[], changed: string[]): Ap
       for (const r of Array.isArray(requests) ? requests : []) {
         const key = requestKey(r);
         asked.push(key);
-        if (r.changed === true) changed.push(key);
+        if (r.replaces === true) changed.push(key);
         out[key] = approveAll ? {} : false;
       }
       return out;
@@ -65,6 +69,7 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   const source = await loadSource(options);
   for (const w of source.warnings) log(`warning: ${w}`);
   if (!hasAgentSurface(source.linked)) throw new HostError('host.agent', 'The app has no agent surface, so there is nothing to serve to an agent.');
+  if (options.agent?.for !== undefined && options.agent.for !== source.person.id) throw new HostError('host.options', 'An agent served over standard input and output acts for the owner.');
   const agent = agentPrincipal(options.agent, source.person);
   const approveAll = options.approveAll === true;
   if (approveAll) log('warning: every permission the app asks for is approved without review; use this for testing only');
@@ -73,6 +78,7 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   const changed: string[] = [];
   let assembled: Assembled | undefined;
   let app: App | undefined;
+  let agentApp: App | undefined;
   try {
     // An agent alone: the agent surface is served, the visual one is not.
     assembled = assembleHost(source, data, { approver: unattended(approveAll, asked, changed), surfaces: servedSurfaces(source, { visual: false, agent: true }) });
@@ -91,28 +97,47 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
     }
     app = result.app;
     if (source.without.length > 0) log(`left unbound: ${source.without.join(', ')}`);
-    if (!approveAll && asked.length > 0) log(`${asked.length} optional permission${asked.length === 1 ? ' was' : 's were'} not approved earlier, so what needs ${asked.length === 1 ? 'it' : 'them'} is unavailable`);
-    await app.open('agent');
+    // Optional requests are not asked of anyone here: those not approved earlier leave what needs them unavailable.
+    const unapproved = result.report.items.filter((i) => i.kind === 'grant' && i.name !== 'access' && i.status === 'missing').length;
+    if (unapproved > 0) log(`${unapproved} optional permission${unapproved === 1 ? ' was' : 's were'} not approved earlier, so what needs ${unapproved === 1 ? 'it' : 'them'} is unavailable`);
     const delegation = delegateToAgent(data.grants, app.ref, source.linked, source.person, agent, options.agent);
     if (delegation.ignored.length > 0) log(`the agent surface does not offer ${delegation.ignored.length} of the names asked for; they were left out`);
     log(`the agent may use ${delegation.actions.length} tools and read ${delegation.resources.length} resources`);
+    const loaded = await assembled.host.load(source.definition, { principal: agent, instance: data.instance });
+    if (!loaded.ok) throw new HostError('host.agent', `The agent's session could not be opened: ${loaded.error.message}`);
+    agentApp = loaded.app;
   } catch (e) {
-    await shutDown(app, ['agent']);
+    await agentApp?.dispose().catch(() => {});
+    await app?.dispose().catch(() => {});
     assembled?.dispose();
     await data.close();
     throw e instanceof HostError ? e : new HostError('host.load', `The app could not be opened: ${messageOf(e)}`, { cause: e });
   }
 
-  const opened = app;
+  const owner = app;
+  const opened = agentApp;
   const host = assembled;
-  const served = createAgentServer({ host: host.host, app: opened, principal: agent, confirmation: options.confirm === 'elicit' ? 'elicit' : 'refuse', files: agentFiles(host, opened, agent, log) });
+  let finish: () => Promise<void> = async () => {};
+  const served = createAgentServer({
+    host: host.host,
+    app: opened,
+    confirmation: options.confirm === 'elicit' ? 'elicit' : 'refuse',
+    files: agentFiles(host, log),
+    onEnd: (reason) => {
+      if (reason === 'ended') log("the agent's session ended, so the connection is closed");
+      void finish();
+    },
+  });
+  // Under `elicit`, the runtime asks the owner through the MCP client, which is trusted to ask a person.
+  if (options.confirm === 'elicit') owner.onConfirm((prompt, signal) => served.confirm(prompt, signal));
   let finished: Promise<void> | undefined;
   let resolveClosed!: () => void;
   const closed = new Promise<void>((r) => (resolveClosed = r));
-  const finish = (): Promise<void> => {
+  finish = (): Promise<void> => {
     finished ??= (async () => {
       await served.close().catch(() => {});
-      await shutDown(opened, ['agent']);
+      await opened.dispose().catch(() => {});
+      await owner.dispose().catch(() => {});
       host.dispose();
       await data.close();
       log('stopped');

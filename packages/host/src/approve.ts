@@ -1,22 +1,25 @@
 /**
  * `approveInTerminal`: reviewing an app's permissions without a browser.
- * Each grant request is printed in plain language, with what the host knows
- * kept apart from what the app says about itself, and the person decides on
- * each one. A request of high sensitivity, one served by a provider that
- * may charge, or one that replaces a permission given before because what
- * the app asks for has changed, needs the word `allow` typed for it; any
- * other request needs
- * `yes`, `y` or `allow`. Anything else is a no, and the end of input declines every
- * request not yet decided. Text from the definition or a catalog is cleaned
- * of control characters and escape sequences before it is printed.
+ * Everything the app asks for is printed as one short summary, in plain
+ * language, with what the host knows kept apart from what the app says
+ * about itself, and is answered by one act, as the browser's permission
+ * sheet is. Only what deserves a closer look is singled out: that a request
+ * reads sensitive data, sends data to a named place, can cost money, runs
+ * while the app is closed, runs code, or changed since it was last allowed
+ * (and what changed). When anything is singled out, the word `allow` must
+ * be typed; otherwise `yes`, `y` or `allow`. Anything else allows nothing
+ * and remembers nothing, so the next review asks again. Text from the
+ * definition, a catalog or a provider is cleaned of control characters,
+ * escape sequences and characters that change direction before it is
+ * printed.
  */
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { phraseExpression } from '@openappdefinition/inspect';
 import type { ApprovalContext, ApprovalRequest, Approver, Decision } from '@openappdefinition/runtime';
-import { durationWords, pricingWords, rateWords, requestKey, segmentsText, sensitivityOf } from '@openappdefinition/web';
-import { assembleHost, loadInstance, servedSurfaces, shutDown } from './assemble.ts';
+import { changeWords, durationWords, pricingWords, rateWords, requestKey, requestTags, requestWords, segmentsText } from '@openappdefinition/web';
+import { assembleHost, loadInstance, servedSurfaces } from './assemble.ts';
 import { openAppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import { loadSource } from './source.ts';
@@ -76,92 +79,97 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function contractWords(contract: string): { catalog: string; name: string } {
-  const i = contract.lastIndexOf(':');
-  return i < 0 ? { catalog: '', name: contract } : { catalog: contract.slice(0, i), name: contract.slice(i + 1) };
+/** A copy of a request with every text in it cleaned for a terminal. */
+function cleaned(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return terminalText(value, 4000);
+  if (value === null || typeof value !== 'object' || depth > 16) return value;
+  if (Array.isArray(value)) return value.slice(0, 256).map((v) => cleaned(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) out[k] = cleaned(v, depth + 1);
+  return out;
 }
 
-/** The plain-language account of one request, every piece of app or catalog text cleaned. */
-export function describeRequest(r: ApprovalRequest, index: number, count: number): { text: string; deliberate: boolean } {
+/** The marks that ask for a closer look, cleaned, without the one that only says a condition narrows it. */
+function closerLook(r: ApprovalRequest): string[] {
+  return requestTags(r).map((t) => terminalText(t, 300));
+}
+
+/**
+ * The plain-language account of one request, every piece of app, catalog or
+ * provider text cleaned. `closer` holds what deserves a closer look.
+ */
+export function describeRequest(request: ApprovalRequest, index: number, count: number): { text: string; closer: string[] } {
   const t = (v: unknown, max = 400): string => terminalText(v, max);
+  // Every text of the request is cleaned for a terminal before anything is worded from it, so no escape sequence leaves a trace.
+  const r = cleaned(request) as ApprovalRequest;
+  const words = requestWords(r);
   const out: string[] = [];
-  let deliberate = false;
-  const pricing = r.provider?.pricing === undefined ? undefined : pricingWords(r.provider.pricing);
-  if (pricing !== undefined && pricing.model !== 'free') deliberate = true;
-  if ('code' in r.target) {
-    out.push(`Permission ${index} of ${count}: run its own code`);
-    out.push(`  What it does: the app wants to run its own code module [${t(r.target.code, 120)}] in a sandbox. The code has no network or file access, sees only what the app passes to it, and is stopped when it runs past its time limit.`);
-  } else {
-    const target = r.target;
-    const c = contractWords(t(target.contract, 200));
-    out.push(`Permission ${index} of ${count}: [${c.name}]`);
-    out.push('  Gives access to:');
-    for (const s of target.scopes) {
-      const level = sensitivityOf(s.sensitivity);
-      if (level === 'high') deliberate = true;
-      out.push(`    - ${t(s.description)} [${t(s.name, 80)}] (${level} sensitivity)`);
-    }
-    out.push(`  Capability: [${c.name}] from the catalog [${c.catalog}]. The app refers to it as [${t(target.capability, 80)}].`);
-  }
-  out.push(`  The app's reason, in its own words: "${t(r.reason, 1200)}"`);
+  const about = words.about === undefined ? '' : ` ("${t(words.about, 80)}", as the app calls it)`;
+  out.push(`${count > 1 ? `${index}. ` : ''}${t(words.title, 120)}${about}`);
+  // The terminal has no "one press further": every scope is printed, and the operations the request names, since the approver is shown the list.
+  for (const line of words.lines) out.push(`   ${t(line, 300)}`);
+  const listedOps = 'capability' in r.target && Array.isArray(r.target.operations) ? r.target.operations : (r as { operations?: unknown }).operations;
+  const operations = Array.isArray(listedOps) ? listedOps.filter((o): o is string => typeof o === 'string') : [];
+  if (operations.length > 0) out.push(`   Only these operations: ${operations.map((o) => t(o, 80)).join(', ')}.`);
+  const closer = closerLook(r);
+  if (closer.length > 0) out.push(`   Look closer: ${closer.join('; ')}.`);
+  const changed = changeWords(r);
+  if (changed.length > 1) out.push(`   What changed: ${changed.map((c) => t(c, 120)).join('; ')}.`);
+  out.push(`   The app's reason, in its own words: "${t(r.reason, 600)}"`);
   const limits: string[] = [];
-  if (r.where !== undefined) limits.push(`Only when ${t(segmentsText(phraseExpression(r.where, { input: 'grant', condition: true })), 600)}.`);
-  if (r.rate !== undefined) limits.push(`${capitalized(rateWords(r.rate))}.`);
+  if (r.where !== undefined) limits.push(`only when ${t(segmentsText(phraseExpression(r.where, { input: 'grant', condition: true })), 400)}`);
+  if (r.rate !== undefined) limits.push(rateWords(r.rate));
   const duration = r.duration === undefined ? undefined : durationWords(r.duration);
-  limits.push(duration === undefined ? 'Asked for with no end date.' : `Asked for ${duration}, then it ends.`);
-  out.push(`  Limits: ${limits.join(' ')}`);
-  out.push(`  Without it: ${r.required ? 'the app cannot open.' : 'the app still works; the parts that need it are unavailable.'}`);
-  if (r.provider !== undefined) out.push(`  Served by: [${t(r.provider.id, 160)}]${pricing === undefined ? '' : `. ${pricing.text}`}`);
-  if (r.part.length > 0) out.push(`  Asked by: the included app [${t(r.part.join(' > '), 200)}], on its own behalf.`);
-  if (r.changed === true) {
-    // The person approved an earlier form of this request; what is asked now has to be their own fresh choice.
-    deliberate = true;
-    out.push('  This replaces a permission you gave before: what the app asks for has changed.');
-  } else if (deliberate) {
-    out.push(`  This permission ${pricing !== undefined && pricing.model !== 'free' ? 'may cost money' : 'is of high sensitivity'}, so it needs its own typed answer.`);
+  if (duration !== undefined) limits.push(`for ${duration}`);
+  if (limits.length > 0) out.push(`   Limits: ${capitalized(limits.join(', '))}.`);
+  if (r.provider !== undefined) {
+    const name = typeof r.provider.name === 'string' ? t(r.provider.name, 80).replace(/\s+/g, ' ').trim() : '';
+    const pricing = r.provider.pricing === undefined ? undefined : pricingWords(r.provider.pricing);
+    out.push(`   Through: ${name === '' ? `[${t(r.provider.id, 160)}]` : `${name} [${t(r.provider.id, 160)}]`}${pricing === undefined ? '' : `. ${t(pricing.text, 300)}`}`);
   }
-  return { text: out.join('\n'), deliberate };
+  if (r.part.length > 0) out.push(`   Asked by the included app [${t(r.part.join(' > '), 200)}], on its own behalf.`);
+  out.push(`   ${r.required ? 'The app cannot open without it.' : 'The app works without it; what needs it is unavailable.'}`);
+  return { text: out.join('\n'), closer };
 }
 
-/** An approver that asks in the terminal, one request at a time. */
+/** An approver that asks in the terminal: one summary of everything asked at one moment, answered by one act. */
 function terminalApprover(read: Lines, write: (text: string) => void, approveAll: boolean, record: { asked: string[]; declined: string[] }): Approver {
+  let ended = false;
   return {
     async decide(requests: ApprovalRequest[], ctx: ApprovalContext) {
       const list = Array.isArray(requests) ? requests : [];
       const out: Record<string, Decision> = {};
       if (list.length === 0) return out;
-      write('\nReview what this app may do\n');
-      if (ctx.meta !== undefined) {
-        write(`The app calls itself: "${terminalText(ctx.meta.name, 120)}"\n`);
-        if (ctx.meta.description !== '') write(`The app describes itself: "${terminalText(ctx.meta.description, 600)}"\n`);
-        write('(What the app says about itself is written by its author and is not checked by this host.)\n');
-      }
-      if (approveAll) write('Every permission is being approved as asked, without review. This is for testing only.\n');
-      let ended = false;
+      const name = ctx.meta === undefined ? '' : terminalText(ctx.meta.name, 120);
+      write(`\nThis computer asks: allow "${name}" to do the following?\n`);
+      if (ctx.meta !== undefined && ctx.meta.description !== '') write(`The app describes itself: "${terminalText(ctx.meta.description, 600)}"\n(What the app says about itself is written by its author and is not checked by this host.)\n`);
+      let closer = false;
       for (const [i, r] of list.entries()) {
-        const key = requestKey(r);
-        record.asked.push(key);
-        const { text, deliberate } = describeRequest(r, i + 1, list.length);
-        write(`\n${text}\n`);
-        let yes = false;
-        if (approveAll) {
-          yes = true;
-          write('Approved as asked.\n');
-        } else if (!ended) {
-          write(deliberate ? 'To allow it, type allow. Anything else declines it: ' : 'Allow it? Type yes or no: ');
-          const answer = await read.next();
-          if (answer === undefined) {
-            ended = true;
-            write('\nNo more input, so this and every remaining permission are declined.\n');
-          } else {
-            const a = answer.trim().toLowerCase();
-            // The word asked for deliberate requests is a clear yes everywhere.
-            yes = deliberate ? a === 'allow' : a === 'yes' || a === 'y' || a === 'allow';
-            write(yes ? 'Allowed.\n' : 'Declined.\n');
-          }
+        record.asked.push(requestKey(r));
+        const d = describeRequest(r, i + 1, list.length);
+        if (d.closer.length > 0) closer = true;
+        write(`\n${d.text}\n`);
+      }
+      let yes = false;
+      if (approveAll) {
+        yes = true;
+        write('\nEverything is being allowed as asked, without review. This is for testing only.\n');
+      } else if (!ended) {
+        write(closer ? '\nSome of this deserves a closer look. To allow all of it, type allow. Anything else allows nothing: ' : '\nAllow all of it? Type yes or no: ');
+        const answer = await read.next();
+        if (answer === undefined) {
+          ended = true;
+          write('\nNo more input, so nothing was allowed.\n');
+        } else {
+          const a = answer.trim().toLowerCase();
+          yes = closer ? a === 'allow' : a === 'yes' || a === 'y' || a === 'allow';
+          write(yes ? 'Allowed.\n' : 'Nothing was allowed. You will be asked again next time.\n');
         }
-        if (!yes) record.declined.push(key);
-        out[key] = yes ? {} : false;
+      }
+      // Anything but a clear yes leaves every request unanswered: nothing is allowed and nothing is remembered.
+      for (const r of list) {
+        if (yes) out[requestKey(r)] = {};
+        else record.declined.push(requestKey(r));
       }
       return out;
     },
@@ -179,16 +187,18 @@ export async function approveInTerminal(options: ApproveOptions): Promise<Approv
   const data = await openAppData(source.dataDir, source.linked.definition.id);
   const read = options.approveAll === true ? { next: async () => undefined, close: () => {} } : lines((options.input ?? process.stdin) as Readable);
   const record = { asked: [] as string[], declined: [] as string[] };
-  const assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record), surfaces: servedSurfaces(source, { visual: true, agent: true }) });
+  // Optional requests are reviewed here too, so that an agent served alone later finds them decided.
+  const assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record), surfaces: servedSurfaces(source, { visual: true, agent: true }), askOptional: 'load' });
   try {
     const result = await loadInstance(assembled, source, data);
     const grants = result.report.items.filter((i) => i.kind === 'grant' && i.name !== 'access');
     // A load that fails withdraws the grants it issued, so only those that are still valid count.
-    const granted = grants.filter((i) => i.status !== 'missing' && (result.ok || i.note === 'already granted to this app instance')).map((i) => i.name);
-    const missing = grants.filter((i) => i.status === 'missing' && typeof i.note === 'string' && i.note.startsWith('not asked')).map((i) => i.name);
+    const granted = grants.filter((i) => i.status !== 'missing').map((i) => i.name);
+    // Requests that cannot be asked here (their capability is not available, their code cannot run) are missing; every other one not granted was declined or left unanswered.
+    const missing = grants.filter((i) => i.status === 'missing' && !record.asked.includes(i.name) && i.note !== 'declined' && i.note !== 'not asked yet').map((i) => i.name);
     const declined = grants.filter((i) => i.status === 'missing' && !missing.includes(i.name)).map((i) => i.name);
     if (record.asked.length === 0) write('Nothing new to review: every permission this app asks for was decided earlier or is not available here.\n');
-    if (result.ok) await shutDown(result.app, []);
+    if (result.ok) await result.app.dispose().catch(() => {});
     else write(`\nThe app cannot open with these decisions: ${terminalText(result.error.message, 600)}\n`);
     return { ok: result.ok, granted, declined, missing };
   } catch (e) {

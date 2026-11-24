@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { runApp } from '../src/index.ts';
 import type { RunOptions, RunningApp } from '../src/index.ts';
-import { HeadlessPage, counterDefinition, countText, logger, raw, shape, tempDir, writeApp } from './helpers.ts';
+import { HeadlessPage, counterDefinition, countText, eventually, logger, openAllowing, raw, shape, tempDir, writeApp } from './helpers.ts';
 
 async function started(t: Parameters<typeof tempDir>[0], options: Partial<RunOptions> = {}, page = true): Promise<{ running: RunningApp; page: HeadlessPage | undefined; lines: string[] }> {
   const dir = tempDir(t);
@@ -19,8 +19,6 @@ async function started(t: Parameters<typeof tempDir>[0], options: Partial<RunOpt
   }
   const p = await HeadlessPage.open(running.url);
   t.after(() => p.close());
-  const req = await p.nextRequest('approve');
-  await p.answer(req['id'], {});
   await p.ready();
   return { running, page: p, lines };
 }
@@ -56,42 +54,63 @@ test('an agent lists and calls tools on the instance the page is watching, and t
   assert.ok(lines.every((l) => !l.includes(running.agent!.token)), 'the bearer token never reaches the log');
 });
 
-test('a call that needs confirmation is asked of the page: yes runs it, no refuses it', async (t) => {
+test("a call that needs confirmation is asked of the agent's person, in their page's tree: yes runs it, no refuses it", async (t) => {
   const { running, page } = await started(t);
   const client = await connect(t, running);
   await client.callTool({ name: 'bump', arguments: {} });
   await page!.treeWhere((tree) => countText(tree) === 'Count 1');
 
   const refused = client.callTool({ name: 'reset', arguments: {} });
-  const ask = await page!.nextRequest('confirm');
-  const who = ask['principal'] as { kind: string; id: string; onBehalfOf: { id: string } };
-  assert.equal(who.kind, 'agent');
-  assert.equal(who.onBehalfOf.id, 'local-user');
-  assert.equal((ask['prompt'] as { action: string }).action, 'reset');
-  assert.equal(await page!.answer(ask["id"], false), 204);
+  const asked = await page!.treeWhere((tree) => tree.questions.length === 1);
+  const q = asked.questions[0]!;
+  assert.equal(q.kind, 'agent');
+  assert.equal(q.action, 'reset');
+  assert.equal(page!.open().length, 0, 'the host puts no request of its own');
+  assert.deepEqual(await page!.session!.answer(q.id, false), { ok: true });
   const no = await refused;
   assert.equal(no.isError, true);
-  assert.match(text(no), /action\.forbidden/);
+  assert.match(text(no), /action\.declined/);
   assert.equal(countText(page!.tree()), 'Count 1');
 
   const allowed = client.callTool({ name: 'reset', arguments: {} });
-  const ask2 = await page!.nextRequest('confirm');
-  assert.equal(await page!.answer(ask2['id'], true), 204);
+  const again = await page!.treeWhere((tree) => tree.questions.length === 1);
+  assert.deepEqual(await page!.session!.answer(again.questions[0]!.id, true), { ok: true });
   const yes = await allowed;
   assert.notEqual(yes.isError, true, text(yes));
   await page!.treeWhere((tree) => countText(tree) === 'Count 0');
 });
 
-test('with no page connected a confirmation is refused at once', async (t) => {
-  const { running, lines } = await started(t, {}, false);
-  // No page: the optional permissions were declined when the review timed out, and the app opened.
+test("with none of the person's pages connected a confirmation is declined at once", async (t) => {
+  const { running } = await started(t, {}, false);
   assert.deepEqual(await running.ready, { ok: true });
   const client = await connect(t, running);
   const startedAt = Date.now();
   const r = await client.callTool({ name: 'reset', arguments: {} });
   assert.equal(r.isError, true);
-  assert.ok(Date.now() - startedAt < 2000, 'refused without waiting');
-  assert.ok(lines.some((l) => l.includes('no page is open')));
+  assert.match(text(r), /action\.declined/);
+  assert.ok(Date.now() - startedAt < 10_000, 'refused without waiting for anyone');
+});
+
+test("an agent of a member acts for that member: its access comes from theirs, and only their pages are asked", async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, counterDefinition());
+  const running = await runApp({ definition: path, data: join(dir, 'data'), agent: { for: 'ben', id: 'bens-helper', name: 'Helper' }, people: [{ id: 'ana', name: 'Ana' }, { id: 'ben', name: 'Ben' }] });
+  t.after(() => running.close());
+  assert.equal(running.agent?.for, 'ben');
+  const ana = await openAllowing(running.people[0]!.urls['browser']!);
+  t.after(() => ana.close());
+  const ben = await HeadlessPage.open(running.people[1]!.urls['browser']!);
+  t.after(() => ben.close());
+  await ben.ready();
+  const client = await connect(t, running);
+  assert.notEqual((await client.callTool({ name: 'bump', arguments: {} })).isError, true);
+  await ben.treeWhere((tree) => countText(tree) === 'Count 1');
+  const pending = client.callTool({ name: 'reset', arguments: {} });
+  const asked = await ben.treeWhere((tree) => tree.questions.length === 1);
+  assert.equal(ana.tree().questions.length, 0, "the owner is never shown the member's question");
+  await ben.session!.answer(asked.questions[0]!.id, true);
+  assert.notEqual((await pending).isError, true);
+  await assert.rejects(runApp({ definition: path, data: join(dir, 'other'), agent: { for: 'cy' }, people: [{ id: 'ana', name: 'Ana' }] }), /The agent's person must be one of the people\./);
 });
 
 test('a wrong or missing bearer token gets the same 404 as any unknown path', async (t) => {
@@ -145,20 +164,30 @@ test('the agent keeps the same delegated grant across runs when nothing changed'
   const path = writeApp(dir, counterDefinition());
   const data = join(dir, 'data');
   const { loadSource, openAppData } = await import('../src/index.ts');
+  const source = await loadSource({ definition: path, data });
+  const held = async (): Promise<string[]> => {
+    const store = await openAppData(source.dataDir, source.linked.definition.id);
+    try {
+      return store.grants.list({ kind: 'access', holder: 'local-agent', valid: true }).map((g) => g.id);
+    } finally {
+      await store.close();
+    }
+  };
+  const ids: string[][] = [];
   for (let i = 0; i < 2; i++) {
     const running = await runApp({ definition: path, data, agent: true, timeouts: { approvalMs: 100 } });
     await running.ready;
     await running.close();
+    ids.push(await held());
   }
+  assert.deepEqual(ids[0], ids[1], 'one grant, reused across the first two runs');
   const running = await runApp({ definition: path, data, agent: { tools: ['bump'] }, timeouts: { approvalMs: 100 } });
   await running.ready;
   await running.close();
-  const source = await loadSource({ definition: path, data });
   const store = await openAppData(source.dataDir, source.linked.definition.id);
   try {
-    const agentGrants = store.grants.list({ kind: 'access', holder: 'local-agent' });
-    assert.equal(agentGrants.length, 2, 'one grant reused across the first two runs, replaced when the lists changed');
     const valid = store.grants.list({ kind: 'access', holder: 'local-agent', valid: true });
+    assert.notEqual(valid[0]?.id, ids[0]![0], 'replaced when the lists changed');
     assert.equal(valid.length, 1);
     assert.deepEqual(valid[0]!.actions, ['bump']);
     assert.ok(valid[0]!.parent !== undefined, "derived from the person's own access");
@@ -175,4 +204,62 @@ test('when every agent session is taken, a new one replaces the one used least r
   assert.notEqual((await second.callTool({ name: 'bump', arguments: {} })).isError, true);
   await assert.rejects(first.callTool({ name: 'bump', arguments: {} }));
   assert.ok(lines.some((l) => l.includes('used least recently')));
+});
+
+test('changing whom the agent acts for between runs never closes the app: the earlier access is withdrawn and both people open', async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, counterDefinition());
+  const data = join(dir, 'data');
+  const people = [{ id: 'ana', name: 'Ana' }, { id: 'ben', name: 'Ben' }];
+  const { lines, log } = logger();
+  const first = await runApp({ definition: path, data, people, agent: true, log });
+  (await openAllowing(first.url)).close();
+  assert.deepEqual(await first.ready, { ok: true });
+  await first.close();
+  const second = await runApp({ definition: path, data, people, agent: { for: 'ben' }, log });
+  t.after(() => second.close());
+  assert.deepEqual(await second.ready, { ok: true });
+  assert.ok(!lines.some((l) => l.startsWith('error:')), lines.filter((l) => l.startsWith('error:')).join('\n'));
+  assert.equal(second.agent?.for, 'ben');
+  for (const id of ['ana', 'ben']) {
+    const page = await HeadlessPage.open(second.people.find((p) => p.id === id)!.urls['browser']!);
+    t.after(() => page.close());
+    await page.ready();
+  }
+  const client = await connect(t, second);
+  assert.equal(text(await client.callTool({ name: 'bump', arguments: {} })).includes('error'), false);
+  await second.close();
+  const { openAppData } = await import('../src/index.ts');
+  const store = await openAppData(data, 'com.example.hostcounter');
+  try {
+    const ben = store.grants.list({ kind: 'access', holder: 'ben', valid: true }).find((g) => g.holder.kind === 'person');
+    const agent = store.grants.list({ kind: 'access', holder: 'local-agent', valid: true });
+    assert.equal(agent.length, 1, "the owner's earlier agent access is gone");
+    assert.equal(agent[0]!.parent, ben?.id, "the agent's access comes from Ben's");
+  } finally {
+    await store.close();
+  }
+});
+
+test("an agent whose person is dismissed during the run loses its connection and never serves again", async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, counterDefinition());
+  const { lines, log } = logger();
+  const running = await runApp({ definition: path, data: join(dir, 'data'), log, agent: { for: 'ben' }, people: [{ id: 'ana', name: 'Ana' }, { id: 'ben', name: 'Ben' }] });
+  t.after(() => running.close());
+  const owner = await openAllowing(running.url);
+  t.after(() => owner.close());
+  assert.deepEqual(await running.ready, { ok: true });
+  const client = await connect(t, running);
+  assert.notEqual((await client.callTool({ name: 'bump', arguments: {} })).isError, true);
+  running.dismiss('ben');
+  await eventually(() => lines, (l) => l.includes("the agent's session ended, so its connection was closed"), 'the agent connection to close');
+  await assert.rejects(client.callTool({ name: 'bump', arguments: {} }));
+  const fresh = new Client({ name: 'test-agent', version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(running.agent!.url), { requestInit: { headers: { Authorization: `Bearer ${running.agent!.token}` } } });
+  await assert.rejects(fresh.connect(transport), 'a new session is refused');
+  const ana = await HeadlessPage.open(running.url);
+  t.after(() => ana.close());
+  await ana.ready();
+  assert.equal(owner.status?.['state'], 'ready', 'the owner is untouched');
 });

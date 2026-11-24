@@ -13,22 +13,22 @@ export const STATE_FORMAT = 'oad-host-state';
 /** What `toJSON` returns and `FileStateStorage.fromJSON` reads. */
 export interface StateFile {
   format: typeof STATE_FORMAT;
-  version: 1;
+  version: 2;
   counter: number;
-  entries: { key: [string, string, string, string, string]; value: unknown; version: string }[];
+  entries: { key: [string, string, string, string, string, string]; value: unknown; version: string }[];
 }
 
 function keyString(key: StorageKey): string {
-  return JSON.stringify([key.app, key.instance, key.scope, key.owner, key.entry]);
+  return JSON.stringify([key.app, key.instance, key.scope, key.person, key.device, key.entry]);
 }
 
 function readKey(key: unknown): StorageKey | undefined {
   if (key === null || typeof key !== 'object') return undefined;
   const k = key as Record<string, unknown>;
-  const { app, instance, scope, owner, entry } = k;
-  if (typeof app !== 'string' || typeof instance !== 'string' || typeof scope !== 'string' || typeof owner !== 'string' || typeof entry !== 'string') return undefined;
+  const { app, instance, scope, person, device, entry } = k;
+  if (typeof app !== 'string' || typeof instance !== 'string' || typeof scope !== 'string' || typeof person !== 'string' || typeof device !== 'string' || typeof entry !== 'string') return undefined;
   if (!SCOPES.has(scope)) return undefined;
-  return { app, instance, scope: scope as StorageKey['scope'], owner, entry };
+  return { app, instance, scope: scope as StorageKey['scope'], person, device, entry };
 }
 
 function deepFreeze<T>(value: T): T {
@@ -51,10 +51,23 @@ export class FileStateStorage implements StateStorage {
   private counter = 0;
   private changeListener: (() => void) | undefined;
   private revision = 0;
+  private readonly saved = new Set<(text: string) => void>();
 
   /** Called after every successful save, so the owner can schedule a write. */
   onChange(listener: () => void): void {
     this.changeListener = listener;
+  }
+
+  /**
+   * Calls `listener` with the JSON text of every value saved, synchronously
+   * within the save, so the host can tell what the instance keeps (an upload
+   * a stored value names, for one). Returns a function that stops.
+   */
+  onSave(listener: (text: string) => void): () => void {
+    this.saved.add(listener);
+    return () => {
+      this.saved.delete(listener);
+    };
   }
 
   /** Increases with every save; lets the owner tell whether anything changed since it last wrote. */
@@ -70,13 +83,21 @@ export class FileStateStorage implements StateStorage {
 
   async save(key: StorageKey, value: unknown, expected: string | null): Promise<SaveResult> {
     const k = readKey(key);
-    if (k === undefined) throw new TypeError('a storage key needs an app, instance, scope, owner and entry');
+    if (k === undefined) throw new TypeError('a storage key needs an app, instance, scope, person, device and entry');
     const id = keyString(k);
     const current = this.records.get(id)?.record;
     if ((current?.version ?? null) !== expected) return { ok: false, current };
-    const record: StoredRecord = deepFreeze({ value: jsonCopy(value), version: String(++this.counter) });
+    const text = JSON.stringify(value === undefined ? null : value) ?? 'null';
+    const record: StoredRecord = deepFreeze({ value: JSON.parse(text) as unknown, version: String(++this.counter) });
     this.records.set(id, { key: { ...k }, record });
     this.revision++;
+    for (const l of [...this.saved]) {
+      try {
+        l(text);
+      } catch {
+        // What a listener does with a save never fails it.
+      }
+    }
     for (const l of [...(this.listeners.get(id) ?? [])]) {
       try {
         l(record);
@@ -90,6 +111,18 @@ export class FileStateStorage implements StateStorage {
       // Scheduling a write never fails a save.
     }
     return { ok: true, version: record.version };
+  }
+
+  async delete(key: StorageKey): Promise<void> {
+    const k = readKey(key);
+    if (k === undefined) return;
+    if (!this.records.delete(keyString(k))) return;
+    this.revision++;
+    try {
+      this.changeListener?.();
+    } catch {
+      // Scheduling a write never fails a delete.
+    }
   }
 
   subscribe(key: StorageKey, listener: (record: StoredRecord) => void): () => void {
@@ -115,10 +148,10 @@ export class FileStateStorage implements StateStorage {
   toJSON(): StateFile {
     return {
       format: STATE_FORMAT,
-      version: 1,
+      version: 2,
       counter: this.counter,
       entries: [...this.records.values()].map(({ key, record }) => ({
-        key: [key.app, key.instance, key.scope, key.owner, key.entry],
+        key: [key.app, key.instance, key.scope, key.person, key.device, key.entry],
         value: record.value,
         version: record.version,
       })),
@@ -129,7 +162,7 @@ export class FileStateStorage implements StateStorage {
   static fromJSON(value: unknown): FileStateStorage {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('the state file is not an object');
     const v = value as Record<string, unknown>;
-    if (v['format'] !== STATE_FORMAT || v['version'] !== 1) throw new TypeError('the state file is not in a format this host reads');
+    if (v['format'] !== STATE_FORMAT || v['version'] !== 2) throw new TypeError('the state file is not in a format this host reads');
     const counter = v['counter'];
     if (typeof counter !== 'number' || !Number.isSafeInteger(counter) || counter < 0) throw new TypeError('the state file has no usable version counter');
     const entries = v['entries'];
@@ -139,8 +172,8 @@ export class FileStateStorage implements StateStorage {
       if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError(`state entry ${i} is not an object`);
       const e = raw as Record<string, unknown>;
       const key = e['key'];
-      if (!Array.isArray(key) || key.length !== 5 || !key.every((x) => typeof x === 'string')) throw new TypeError(`state entry ${i} has no usable key`);
-      const k = readKey({ app: key[0], instance: key[1], scope: key[2], owner: key[3], entry: key[4] });
+      if (!Array.isArray(key) || key.length !== 6 || !key.every((x) => typeof x === 'string')) throw new TypeError(`state entry ${i} has no usable key`);
+      const k = readKey({ app: key[0], instance: key[1], scope: key[2], person: key[3], device: key[4], entry: key[5] });
       if (k === undefined) throw new TypeError(`state entry ${i} has no usable key`);
       const version = e['version'];
       if (typeof version !== 'string' || !/^\d{1,16}$/.test(version) || Number(version) > counter) throw new TypeError(`state entry ${i} has no usable version`);

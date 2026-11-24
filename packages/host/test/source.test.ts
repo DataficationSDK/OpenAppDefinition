@@ -132,3 +132,32 @@ test('bad options are host.options errors', async (t) => {
     assert.equal(err.code, 'host.options');
   }
 });
+
+test('configuration for a capability the app does not declare, or a setting its contract does not have, is refused and says what the app declares', async (t) => {
+  const dir = tempDir(t);
+  const def = counterDefinition();
+  (def['capabilities'] as Record<string, unknown>)['web'] = { contract: 'core:http', description: 'A weather service.', required: false };
+  const path = writeApp(dir, def);
+  const refusal = async (config: Record<string, unknown>): Promise<HostError> => {
+    const err = await loadSource({ definition: path, data: join(dir, 'data'), config }).catch((e: unknown) => e);
+    assert.ok(err instanceof HostError);
+    return err;
+  };
+  let err = await refusal({ 'nothere.field': 1 });
+  assert.equal(err.code, 'host.options');
+  assert.equal(err.message, 'The configuration value nothere.field is for nothere, which is not a capability of this app. It declares: notify, web.');
+  err = await refusal({ 'notify.x': 1 });
+  assert.equal(err.message, 'The configuration value notify.x names x, which the capability notify has no setting for. Its settings are: none.');
+  err = await refusal({ 'web.x': 1 });
+  assert.match(err.message, /^The configuration value web\.x names x, which the capability web has no setting for\. Its settings are: .*origin/);
+  const source = await loadSource({ definition: path, data: join(dir, 'data'), config: { 'web.origin': 'https://api.example.com' } });
+  assert.deepEqual(source.config, { 'web.origin': 'https://api.example.com' });
+});
+
+test('messages about people are true for someone who typed a command too', async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, counterDefinition());
+  const err = await loadSource({ definition: path, people: [{ id: 'ana', name: 'Ana' }, { id: 'ana', name: 'Ana again' }] }).catch((e: unknown) => e);
+  assert.ok(err instanceof HostError);
+  assert.equal(err.message, 'Two people have the id ana.');
+});

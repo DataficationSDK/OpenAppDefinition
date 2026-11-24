@@ -55,17 +55,20 @@ test('a changed definition is asked again in the page, and declining a required 
   const again = await HeadlessPage.open(second.url);
   t.after(() => again.close());
   const reask = await again.nextRequest('approve');
-  const requests = reask['requests'] as { name: string; part: string[]; changed?: boolean }[];
+  const requests = reask['requests'] as { name: string; part: string[]; replaces?: boolean; changes?: string[]; origin?: string }[];
   assert.deepEqual(requests.map(keyOf), ['weather'], 'only the changed request is asked');
-  assert.equal(requests[0]!.changed, true, 'the page is told the request changed');
+  // What changed and where data goes reach the page as the runtime gave them.
+  assert.equal(requests[0]!.replaces, true);
+  assert.deepEqual(requests[0]!.changes, ['origin', 'config']);
+  assert.equal(requests[0]!.origin, 'https://weather.example.org');
   await again.answer(reask['id'], { weather: false });
   const ready = await second.ready;
   assert.equal(ready.ok, false);
-  await again.waitFor(() => again.status?.['state'] === 'failed');
-  assert.match(String(again.status?.['message']), /weather/);
+  const status = await again.state(['declined']);
+  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['weather']);
 });
 
-test('terminal approval asks again for a changed request and needs the word allow, whatever its sensitivity', async (t) => {
+test('terminal approval asks again for a changed request, says what changed and needs the word allow', async (t) => {
   const dir = tempDir(t);
   const data = join(dir, 'data');
   const path = writeApp(dir, withWeb());
@@ -73,30 +76,29 @@ test('terminal approval asks again for a changed request and needs the word allo
 
   // Both the web service and the code module's limits change.
   writeApp(dir, withWeb('https://weather.example.org', 1000));
-  const declined = await review(path, data, ['yes', 'yes']);
-  const line = 'This replaces a permission you gave before: what the app asks for has changed.';
-  assert.equal(declined.printed.split('\n').filter((l) => l.trim() === line).length, 2, 'both changed requests say so');
-  assert.equal(declined.result.ok, false, 'the required web request was declined');
+  const declined = await review(path, data, ['yes']);
+  assert.match(declined.printed, /Look closer: It goes to a different place, and more;/);
+  assert.match(declined.printed, /Look closer: Its code changed;/);
+  assert.equal(declined.result.ok, false, 'the required web request was not allowed');
   assert.deepEqual(declined.result.granted, ['tellMe'], 'the unchanged grant still counts; the replaced ones do not');
   assert.deepEqual(declined.result.declined.sort(), ['spinning', 'weather']);
   assert.deepEqual(declined.result.missing, []);
 
-  const allowed = await review(path, data, ['allow', 'allow']);
+  const allowed = await review(path, data, ['allow']);
   assert.equal(allowed.result.ok, true);
   assert.deepEqual(allowed.result.granted.sort(), ['spinning', 'tellMe', 'weather']);
   assert.deepEqual(allowed.result.declined, []);
-  assert.doesNotMatch(allowed.printed, /This replaces/, 'once declined and asked again, a request is new rather than changed');
 });
 
-test('a changed request declined in the terminal leaves the lists right when the app still opens', async (t) => {
+test('a changed optional request left unanswered in the terminal leaves the lists right when the app still opens', async (t) => {
   const dir = tempDir(t);
   const data = join(dir, 'data');
   const path = writeApp(dir, withWeb());
   await approveFirst(path, data);
   // Only the optional code module changes.
   writeApp(dir, withWeb('https://api.example.com', 900));
-  const { result, printed } = await review(path, data, ['y']);
-  assert.match(printed, /This replaces a permission you gave before/);
+  const { result, printed } = await review(path, data, ['no']);
+  assert.match(printed, /Its code changed/);
   assert.equal(result.ok, true);
   assert.deepEqual(result.granted.sort(), ['tellMe', 'weather']);
   assert.deepEqual(result.declined, ['spinning']);
@@ -115,19 +117,14 @@ test('the agent alone is refused for a changed request, which it names', async (
   assert.match(err.message, /has changed since it was approved/);
 });
 
-test('a confirmation that times out is withdrawn from the page', async (t) => {
+test('a permission review that times out is withdrawn from the page, and a late answer is not read', async (t) => {
   const dir = tempDir(t);
-  const running = await runApp({ definition: writeApp(dir, counterDefinition()), data: join(dir, 'data'), timeouts: { confirmMs: 300 } });
+  const running = await runApp({ definition: writeApp(dir, withWeb()), data: join(dir, 'data'), timeouts: { approvalMs: 300 } });
   t.after(() => running.close());
   const page = await HeadlessPage.open(running.url);
   t.after(() => page.close());
   const ask = await page.nextRequest('approve');
-  await page.answer(ask['id'], {});
-  await page.ready();
-  const { byId } = await import('./helpers.ts');
-  const pressed = page.session!.event(byId(page.tree(), 'reset').key, 'press', {});
-  const confirm = await page.nextRequest('confirm');
-  await page.waitFor(() => page.host.some((m: HostMessage) => m.type === 'withdrawn' && m['id'] === confirm['id']), 5000, 'the withdrawal');
-  assert.equal((await pressed).ok, false);
-  assert.equal(await page.answer(confirm['id'], true), 409, 'an answer after the withdrawal is not read');
+  await page.waitFor(() => page.host.some((m: HostMessage) => m.type === 'withdrawn' && m['id'] === ask['id']), 5000, 'the withdrawal');
+  assert.equal((await running.ready).ok, false);
+  assert.equal(await page.answer(ask['id'], { weather: {} }), 409, 'an answer after the withdrawal is not read');
 });

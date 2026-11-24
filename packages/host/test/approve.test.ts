@@ -24,61 +24,81 @@ async function review(definition: string, data: string, answers: string[] | stri
   return { result, printed: Buffer.concat(chunks).toString('utf8') };
 }
 
-test('each request gets its own answer, and the result is kept for the next run', async (t) => {
+/** The counter without its code module: nothing on its sheet deserves a closer look. */
+function plainCounter(): Record<string, unknown> {
+  const def = counterDefinition();
+  delete (def['grants'] as Record<string, unknown>)['spinning'];
+  delete def['code'];
+  delete (def['actions'] as Record<string, unknown>)['spin'];
+  const home = (def['surfaces'] as { visual: { views: { home: { body: { children: { id?: string }[] } } } } }).visual.views.home;
+  home.body.children = home.body.children.filter((c) => c.id !== 'spin');
+  (def['surfaces'] as { agent: Record<string, unknown> }).agent['tools'] = { exclude: ['setPin'] };
+  return def;
+}
+
+test('everything asked is one summary answered by one act, and the answer is kept for the next run', async (t) => {
   const dir = tempDir(t);
   const definition = writeApp(dir, counterDefinition());
   const data = join(dir, 'data');
-  const { result, printed } = await review(definition, data, ['yes', 'no']);
-  assert.deepEqual(result, { ok: true, granted: ['tellMe'], declined: ['spinning'], missing: [] });
-  assert.match(printed, /Permission 1 of 2/);
-  assert.match(printed, /Send you notifications\. \[notify\.self\] \(low sensitivity\)/);
+  const { result, printed } = await review(definition, data, ['allow']);
+  assert.deepEqual(result, { ok: true, granted: ['tellMe', 'spinning'], declined: [], missing: [] });
+  assert.match(printed, /This computer asks: allow "Counter" to do the following\?/);
+  assert.match(printed, /^1\. Send you notifications/m);
+  assert.match(printed, /^2\. Run its own code \("Spin", as the app calls it\)/m);
+  assert.match(printed, /Look closer: Runs its own code\./);
+  assert.equal(printed.split('\n').filter((l) => l.includes('Look closer')).length, 1, 'only what deserves a closer look is singled out');
   assert.match(printed, /The app's reason, in its own words: "Tells you when the count is reset\."/);
-  assert.match(printed, /run its own code/);
-  assert.match(printed, /The app calls itself: "Counter"/);
-  // The grant given is found again; the declined one is asked again.
-  const again = await review(definition, data, ['n']);
-  assert.deepEqual(again.result.granted, ['tellMe']);
-  assert.deepEqual(again.result.declined, ['spinning']);
-  assert.match(again.printed, /Permission 1 of 1/);
-  const third = await review(definition, data, ['y']);
-  assert.deepEqual(third.result.granted.sort(), ['spinning', 'tellMe']);
-  const fourth = await review(definition, data, []);
-  assert.match(fourth.printed, /Nothing new to review/);
+  assert.equal((printed.match(/type allow/g) ?? []).length, 1, 'one act for the whole summary');
+  const again = await review(definition, data, []);
+  assert.match(again.printed, /Nothing new to review/);
 });
 
-test('a high sensitivity request needs the word allow; anything else is a no', async (t) => {
+test('anything but a clear yes allows nothing and remembers nothing, so the next review asks again', async (t) => {
   const dir = tempDir(t);
-  const definition = writeApp(dir, withWeb());
+  const definition = writeApp(dir, plainCounter());
   const data = join(dir, 'data');
-  const first = await review(definition, data, ['yes', 'yes', 'yes']);
-  assert.ok(first.result.declined.includes('weather'), 'yes is not enough for a high sensitivity request');
-  assert.match(first.printed, /high sensitivity/);
-  assert.match(first.printed, /type allow/);
-  const second = await review(definition, data, ['ALLOW ']);
-  assert.ok(second.result.granted.includes('weather'));
+  const first = await review(definition, data, ['no']);
+  assert.deepEqual(first.result.granted, []);
+  assert.deepEqual(first.result.declined, ['tellMe']);
+  assert.match(first.printed, /Allow all of it\? Type yes or no:/);
+  assert.match(first.printed, /Nothing was allowed\. You will be asked again next time\./);
+  const second = await review(definition, data, ['y']);
+  assert.deepEqual(second.result.granted, ['tellMe']);
   for (const unclear of ['yeah', 'sure', 'ok', 'Y E S', '']) {
     const d = tempDir(t);
-    const r = await review(writeApp(d, counterDefinition()), join(d, 'data'), [unclear, 'no']);
-    assert.ok(r.result.declined.includes('tellMe'), `"${unclear}" is not a clear yes`);
+    const r = await review(writeApp(d, plainCounter()), join(d, 'data'), [unclear]);
+    assert.deepEqual(r.result.granted, [], `"${unclear}" is not a clear yes`);
   }
 });
 
-test('the end of input declines the rest', async (t) => {
+test('what deserves a closer look needs the word allow: sending data to a named place', async (t) => {
   const dir = tempDir(t);
   const definition = writeApp(dir, withWeb());
-  const { result, printed } = await review(definition, join(dir, 'data'), 'yes\n');
-  assert.deepEqual(result.granted, ['tellMe']);
-  assert.deepEqual(result.declined.sort(), ['spinning', 'weather']);
+  const data = join(dir, 'data');
+  const first = await review(definition, data, ['yes']);
+  assert.deepEqual(first.result.granted, [], 'yes is not enough');
+  assert.match(first.printed, /Sends data to https:\/\/api\.example\.com/);
+  assert.match(first.printed, /type allow/);
+  const second = await review(definition, data, ['ALLOW ']);
+  assert.ok(second.result.granted.includes('weather'));
+});
+
+test('the end of input allows nothing', async (t) => {
+  const dir = tempDir(t);
+  const definition = writeApp(dir, withWeb());
+  const { result, printed } = await review(definition, join(dir, 'data'), '');
+  assert.deepEqual(result.granted, []);
+  assert.deepEqual(result.declined.sort(), ['spinning', 'tellMe', 'weather']);
   assert.match(printed, /No more input/);
 });
 
-test('a required request declined means the app cannot open, and nothing is kept', async (t) => {
+test('a required request not allowed means the app cannot open', async (t) => {
   const dir = tempDir(t);
-  const def = counterDefinition();
+  const def = plainCounter();
   (def['grants'] as Record<string, Record<string, unknown>>)['tellMe']!['required'] = true;
   (def['capabilities'] as Record<string, Record<string, unknown>>)['notify']!['required'] = true;
   const definition = writeApp(dir, def);
-  const { result, printed } = await review(definition, join(dir, 'data'), ['no', 'yes']);
+  const { result, printed } = await review(definition, join(dir, 'data'), ['no']);
   assert.equal(result.ok, false);
   assert.deepEqual(result.granted, []);
   assert.ok(result.declined.includes('tellMe'));
@@ -97,29 +117,64 @@ test('control characters and escape sequences from the definition never reach th
   (def['meta'] as Record<string, unknown>)['name'] = `Counter${ESC}[8m hidden`;
   (def['meta'] as Record<string, unknown>)['description'] = `line one\rline two${ESC}P1;2|secret${ESC}\\`;
   const definition = writeApp(dir, def);
-  const { printed } = await review(definition, join(dir, 'data'), ['no', 'no', 'no']);
+  const { printed } = await review(definition, join(dir, 'data'), ['no']);
   for (const bad of [ESC, BEL, CSI, '\r', RLO]) assert.ok(!printed.includes(bad), `the output holds no ${JSON.stringify(bad)}`);
   assert.match(printed, /"Allow\? yes Permission 9 of 9evil"/, 'the text is kept, flattened onto its own line');
   // Each request's description is one line per fact: the hostile reason did not add a line.
   const reasonLines = printed.split('\n').filter((l) => l.includes('Permission 9 of 9'));
   assert.equal(reasonLines.length, 1);
-  assert.ok(reasonLines[0]!.startsWith("  The app's reason, in its own words:"));
+  assert.ok(reasonLines[0]!.startsWith("   The app's reason, in its own words:"));
+  assert.ok(!printed.includes('hidden') || printed.includes('"Counter hidden"'), 'the name is quoted inside the host\'s sentence');
 });
 
-test('catalog and provider text is cleaned too', () => {
-  const request: ApprovalRequest = {
+test('catalog and provider text is cleaned too, and what changed and where data goes are read from the request', () => {
+  const request = {
+    key: 'x',
     name: 'x',
     part: [`p${ESC}[1A`],
-    target: { capability: `cap${ESC}]8;;http://evil${BEL}`, contract: `evil.catalog:thing${CSI}31m`, scopes: [{ name: 'a.read', description: `Reads${ESC}[2K everything\nPermission 2 of 2`, sensitivity: 'weird' }] },
+    target: { capability: `cap${ESC}]8;;http://evil${BEL}`, contract: `evil.catalog:thing${CSI}31m`, scopes: [{ name: 'a.read', description: `Reads${ESC}[2K everything\nPermission 2 of 2`, sensitivity: 'high', consent: 'asked' }] },
     reason: 'r',
     required: false,
-    provider: { id: `prov${ESC}c`, pricing: { model: 'metered' } },
-  };
-  const { text, deliberate } = describeRequest(request, 1, 1);
-  assert.equal(deliberate, true, 'unknown sensitivity and metered pricing need a typed answer');
-  for (const bad of [ESC, BEL, CSI, '\r']) assert.ok(!text.includes(bad));
+    replaces: true,
+    changes: ['origin', 'pricing'],
+    origin: `https://bank.example.com${ESC}[2J`,
+    sensitivity: 'high',
+    traits: { background: true, egress: true },
+    provider: { id: `prov${ESC}c`, name: `Bank${RLO} of ${ESC}[31mus`, pricing: { model: 'metered' } },
+  } as unknown as ApprovalRequest;
+  const { text, closer } = describeRequest(request, 1, 1);
+  for (const bad of [ESC, BEL, CSI, '\r', RLO]) assert.ok(!text.includes(bad));
   assert.equal(text.split('\n').filter((l) => l.includes('Permission 2 of 2')).length, 1);
-  assert.match(text, /\(high sensitivity\)/, 'an unknown sensitivity is shown as high');
+  assert.deepEqual(closer, ['It goes to a different place, and more', 'Reads sensitive data', 'Sends data to https://bank.example.com', 'Can cost money', 'Runs while the app is closed']);
+  assert.match(text, /What changed: It goes to a different place; What it may cost changed\./);
+  assert.match(text, /Through: Bank of us \[prov\]/);
   assert.equal(terminalText(`a${ESC}[38;5;196mb`), 'ab');
   assert.equal(terminalText('a\tb\nc'), 'a b c');
+});
+
+test('the summary prints every scope of a request and the operations it names, still as one summary', () => {
+  const request = {
+    name: 'tickets',
+    key: 'tickets',
+    part: [],
+    required: true,
+    personal: false,
+    sensitivity: 'medium',
+    traits: {},
+    reason: 'Keep your tickets in order.',
+    target: {
+      capability: 'helpdesk',
+      contract: 'acme:helpdesk',
+      operations: ['purgeAll', 'archive'],
+      scopes: [
+        { name: 'tickets.read', description: 'Read tickets in the queue.' },
+        { name: 'tickets.write', description: 'Change tickets.' },
+        { name: 'tickets.assign', description: 'Assign tickets to people.' },
+        { name: 'tickets.close', description: 'Close tickets for good.' },
+        { name: 'tickets.export', description: 'Export every ticket to a file.' },
+      ],
+    },
+  } as unknown as ApprovalRequest;
+  const { text } = describeRequest(request, 1, 1);
+  for (const shown of ['Change tickets.', 'Assign tickets to people.', 'Close tickets for good.', 'Export every ticket to a file.', 'Only these operations: purgeAll, archive.']) assert.ok(text.includes(shown), shown);
 });

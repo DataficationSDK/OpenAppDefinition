@@ -8,6 +8,8 @@
  *   <data>/apps/<app id>/grants.json sealed snapshot of the grant store
  *   <data>/apps/<app id>/audit.json  sealed snapshot of the audit log, with the kept records it evicted
  *   <data>/apps/<app id>/files/      files the app was given (see files.ts)
+ *   <data>/apps/<app id>/records.json the records provider's collections, versioned by the provider
+ *   <data>/apps/<app id>/wakes.json  the scheduler's pending wakes, versioned by the provider
  *   <data>/apps/<app id>/lock        the process using the instance
  *
  * Directories are private to their owner and files are readable by the
@@ -27,15 +29,30 @@ import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { AuditLog, GrantStore, openSnapshot, sealSnapshot } from '@openappdefinition/grants';
-import type { AuditEntry, AuditFilter, AuditInput, AuditLogOptions, AuditRecord, AuditSnapshot } from '@openappdefinition/grants';
+import type { AppendOptions, AuditInput, AuditRecord } from '@openappdefinition/grants';
 import { SystemClock } from '@openappdefinition/runtime';
 import type { Clock } from '@openappdefinition/runtime';
 import { HostError, messageOf } from './errors.ts';
 import { ensurePrivateDir, ensurePrivateFile, exists, readTextIfExists, removeStaleTemporaries, writeFileAtomic } from './fsutil.ts';
-import { FileFolder } from './files.ts';
+import { FileFolder, ofEarlierVersion, writtenEarlier } from './files.ts';
 import { FileStateStorage } from './storage.ts';
+import type { RecordStore, SchedulerProvider } from '@openappdefinition/providers';
+
+/** Largest records or wakes file read back. */
+const MAX_PROVIDER_FILE_BYTES = 256 * 1024 * 1024;
+
+/** A provider's own snapshot kept beside the instance: its store, and the text last written. */
+interface KeptSnapshot {
+  file: string;
+  snapshot(): unknown;
+  last: string;
+  /** Written last of all, after the state and the index (the wakes). */
+  late: boolean;
+}
 
 const INDEX_FORMAT = 'oad-host-index';
+/** The wrapper an earlier version of this host kept the audit log in. */
+const EARLIER_AUDIT_FORMAT = 'oad-host-audit';
 const KEY_FILE = 'seal.key';
 const MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024;
 const APP_ID = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
@@ -50,111 +67,18 @@ interface Index {
   state: boolean;
 }
 
-const KEPT_KINDS: ReadonlySet<string> = new Set(['grant.issue', 'grant.delegate', 'grant.revoke', 'access', 'update']);
-const HOST_AUDIT_FORMAT = 'oad-host-audit';
-/** Most records kept past the bound by default. */
-export const MAX_KEPT_RECORDS = 10_000;
-
 /**
- * Whether a record is kept for the life of the instance whatever the bound.
- * Only records of decisions are: grants issued, delegated and revoked,
- * access given, updates, a request declined or left unanswered (a
- * `grant.deny` whose data has `check: 'issue'`), and the lifecycle records
- * of a load and of an update, a load that failed included (the grant
- * records of a start name its load as their cause). A use refused under a
- * grant (a rate reached, a condition that does not hold) is an ordinary
- * record, as is any other lifecycle record.
- */
-export function isKeptRecord(record: AuditRecord): boolean {
-  if (KEPT_KINDS.has(record.kind)) return true;
-  if (record.kind === 'grant.deny') return (record.data as { check?: unknown } | null)?.check === 'issue';
-  if (record.kind !== 'lifecycle') return false;
-  const event = (record.data as { event?: unknown } | null)?.event;
-  return event === 'load' || event === 'update';
-}
-
-/** The audit log as the data directory keeps it: the bounded log, and the kept records it has evicted. */
-export interface PersistedAudit {
-  format: typeof HOST_AUDIT_FORMAT;
-  version: 1;
-  log: AuditSnapshot;
-  kept: AuditRecord[];
-}
-
-function matchesFilter(r: AuditRecord, filter: AuditFilter): boolean {
-  if (filter.app !== undefined) {
-    if (r.app === null) return false;
-    if (filter.app.id !== undefined && r.app.id !== filter.app.id) return false;
-    if (filter.app.instance !== undefined && r.app.instance !== filter.app.instance) return false;
-  }
-  if (filter.kind !== undefined && !(typeof filter.kind === 'string' ? [filter.kind] : filter.kind).includes(r.kind)) return false;
-  if (filter.principal !== undefined) {
-    let found = false;
-    for (let p = r.principal; p !== undefined; p = p.onBehalfOf) if (p.id === filter.principal) found = true;
-    if (!found) return false;
-  }
-  if (filter.outcome !== undefined && r.outcome !== filter.outcome) return false;
-  if (filter.cause !== undefined && r.cause !== filter.cause) return false;
-  const at = Date.parse(r.at);
-  if (filter.from !== undefined && at < Date.parse(filter.from)) return false;
-  if (filter.to !== undefined && at >= Date.parse(filter.to)) return false;
-  return true;
-}
-
-/** A kept record read back, or undefined for one of a kind no longer kept (an earlier version kept more). */
-function readKept(value: unknown): AuditRecord | undefined {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('a kept record is not an object');
-  const r = JSON.parse(JSON.stringify(value)) as AuditRecord;
-  if (typeof r.id !== 'string' || typeof r.at !== 'string' || !Number.isFinite(Date.parse(r.at)) || typeof r.kind !== 'string' || (r.outcome !== 'ok' && r.outcome !== 'error')) throw new TypeError('a kept record is incomplete');
-  return isKeptRecord(r) ? Object.freeze(r) : undefined;
-}
-
-export interface ObservedAuditLogOptions extends AuditLogOptions {
-  /** Most records kept past the bound; when there are more, the oldest kept ones go first. Default 10000. */
-  maxKeptRecords?: number;
-}
-
-/**
- * An audit log that tells its owner about every record appended, so changes
- * can be persisted, and that keeps the records of grants, updates and loads
- * for the life of the instance (see `isKeptRecord`): the bound evicts other
- * records only. Records it keeps past the bound are older than every record
- * the bound kept, and `query`, `get` and `why` return them in their place.
- * The kept records have a bound of their own (`maxKeptRecords`), far above
- * what decisions ever add up to; past it the oldest kept records go first.
+ * An audit log that tells its owner about every record appended, so that
+ * changes can be persisted. What is kept for the life of the instance, and
+ * what the bound evicts, is the grants package's `AuditLog` rule
+ * (`keptForLife`): records of grants, access, declines a person gave and
+ * updates are never evicted.
  */
 export class ObservedAuditLog extends AuditLog {
   private readonly appended = new Set<(record: AuditRecord) => void>();
-  /** Every kept record, in append order. */
-  private kept = new Map<string, AuditRecord>();
-  private readonly maxKept: number;
 
-  constructor(options: ObservedAuditLogOptions) {
-    const { maxKeptRecords, ...rest } = options;
-    super(rest);
-    const max = maxKeptRecords ?? MAX_KEPT_RECORDS;
-    if (!Number.isSafeInteger(max) || max < 1) throw new TypeError('maxKeptRecords must be a positive integer');
-    this.maxKept = max;
-  }
-
-  /** Records kept for the life of the instance, those the bound still holds included. */
-  get keptSize(): number {
-    return this.kept.size;
-  }
-
-  private trimKept(): void {
-    for (const id of this.kept.keys()) {
-      if (this.kept.size <= this.maxKept) break;
-      this.kept.delete(id);
-    }
-  }
-
-  override append(input: AuditInput): AuditRecord {
-    const record = super.append(input);
-    if (isKeptRecord(record)) {
-      this.kept.set(record.id, record);
-      this.trimKept();
-    }
+  override append(input: AuditInput, options?: AppendOptions): AuditRecord {
+    const record = super.append(input, options);
     for (const l of [...this.appended]) {
       try {
         l(record);
@@ -172,83 +96,6 @@ export class ObservedAuditLog extends AuditLog {
       this.appended.delete(listener);
     };
   }
-
-  /** Kept records the bound has evicted, oldest first. */
-  private evictedKept(): AuditRecord[] {
-    const out: AuditRecord[] = [];
-    for (const r of this.kept.values()) {
-      const e = super.get(r.id);
-      if (e === undefined || 'evicted' in e) out.push(r);
-    }
-    return out;
-  }
-
-  override query(filter: AuditFilter = {}): AuditRecord[] {
-    const retained = super.query(filter);
-    const old = this.evictedKept().filter((r) => matchesFilter(r, filter));
-    return old.length === 0 ? retained : [...old, ...retained];
-  }
-
-  override get(id: string): AuditEntry | undefined {
-    const e = super.get(id);
-    if ((e === undefined || 'evicted' in e) && this.kept.has(id)) return this.kept.get(id);
-    return e;
-  }
-
-  override why(id: string): AuditEntry[] {
-    const out: AuditEntry[] = [];
-    const seen = new Set<string>();
-    let cur: string | undefined = id;
-    while (cur !== undefined && !seen.has(cur)) {
-      seen.add(cur);
-      const e = this.get(cur);
-      if (e === undefined) break;
-      out.push(e);
-      cur = e.cause;
-    }
-    return out.reverse();
-  }
-
-  /** The log as the data directory keeps it. */
-  persisted(): PersistedAudit {
-    return { format: HOST_AUDIT_FORMAT, version: 1, log: this.snapshot(), kept: this.evictedKept().map((r) => JSON.parse(JSON.stringify(r)) as AuditRecord) };
-  }
-
-  /**
-   * Restores what `persisted` returned, or a plain snapshot of the audit log
-   * as earlier versions of this host kept it. Throws and leaves the log
-   * unchanged when it is not valid.
-   */
-  restorePersisted(value: unknown): void {
-    const v = value as Partial<PersistedAudit> | null;
-    const host = v !== null && typeof v === 'object' && v.format === HOST_AUDIT_FORMAT;
-    if (host && (v.version !== 1 || !Array.isArray(v.kept))) throw new TypeError('the audit log is not in a format this host reads');
-    const log = host ? v.log : value;
-    const kept = new Map<string, AuditRecord>();
-    for (const raw of host ? (v.kept as unknown[]) : []) {
-      const r = readKept(raw);
-      if (r === undefined) continue;
-      if (kept.has(r.id)) throw new TypeError('a kept record appears twice');
-      kept.set(r.id, r);
-    }
-    // Kept records inside the snapshot, read before the bound may evict them.
-    const entries = (log as { entries?: unknown } | null)?.entries;
-    const inLog: AuditRecord[] = [];
-    if (Array.isArray(entries)) {
-      for (const e of entries) {
-        if (e === null || typeof e !== 'object' || (e as { evicted?: unknown }).evicted === true) continue;
-        if (isKeptRecord(e as AuditRecord) && !kept.has((e as AuditRecord).id)) inLog.push(e as AuditRecord);
-      }
-    }
-    super.restore(log);
-    for (const r of inLog) {
-      const e = super.get(r.id);
-      const record = e !== undefined && !('evicted' in e) ? e : readKept(r);
-      if (record !== undefined) kept.set(r.id, record);
-    }
-    this.kept = kept;
-    this.trimKept();
-  }
 }
 
 export interface AppDataOptions {
@@ -258,13 +105,19 @@ export interface AppDataOptions {
   persistDelayMs?: number;
   /** Clock for the grant store and the audit log. Default: the system clock. */
   clock?: Clock;
-  /** Records the audit log keeps. Default 10000. */
+  /** Ordinary records the audit log keeps; records of decisions are kept for the life of the instance whatever this says. Default 10000. */
   maxAuditRecords?: number;
-  /** Records of decisions kept past that bound. Default 10000. */
-  maxKeptAuditRecords?: number;
 }
 
 const lockedHere = new Set<string>();
+
+function unreadable(path: string, detail: string): HostError {
+  return new HostError(
+    'host.data',
+    `The app's stored data in ${path} could not be read (${detail}). Nothing was changed. ` +
+      `To start over without it, move or delete ${path}; what it held is then gone.`,
+  );
+}
 
 function untrusted(appDir: string, what: string, detail: string): HostError {
   return new HostError(
@@ -308,6 +161,11 @@ export class AppData {
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
   private readonly lockPath: string;
+  private readonly kept: KeptSnapshot[] = [];
+  private readonly keptListeners = new Set<(text: string) => void>();
+  /** While this says work is running, the wakes file is not written (see `holdWakesWhile`). */
+  private wakesHeld: () => boolean = () => false;
+  private wakesFrozen = false;
 
   /** @internal Use `openAppData`. */
   constructor(parts: {
@@ -340,11 +198,99 @@ export class AppData {
     this.delayMs = parts.delayMs;
     this.lockPath = parts.lockPath;
     this.lastGrants = JSON.stringify(this.grants.snapshot());
-    this.lastAudit = JSON.stringify(this.audit.persisted());
+    this.lastAudit = JSON.stringify(this.audit.snapshot());
     this.lastState = this.storage.changes;
     this.storage.onChange(() => this.changed());
     // The grant store writes a record for everything it changes, and rate windows are used by operations that are recorded too.
     this.audit.onAppend(() => this.changed());
+  }
+
+  /**
+   * Reads a provider's snapshot from `name` in the app's folder; a missing
+   * file reads nothing. Throws `host.data` naming the file when it cannot be
+   * read back, with its own words when an earlier version of this host wrote
+   * it (the format of `current`, an earlier version).
+   */
+  private readKept(name: string, restore: (value: unknown) => void, current: unknown): boolean {
+    const path = join(this.appDir, name);
+    let text: string | undefined;
+    try {
+      text = readTextIfExists(path, MAX_PROVIDER_FILE_BYTES);
+    } catch (e) {
+      throw unreadable(path, messageOf(e));
+    }
+    if (text === undefined) return false;
+    let value: unknown;
+    try {
+      value = JSON.parse(text) as unknown;
+    } catch (e) {
+      throw unreadable(path, messageOf(e));
+    }
+    if (ofEarlierVersion(value, current)) throw writtenEarlier(path, this.appDir);
+    try {
+      restore(value);
+    } catch (e) {
+      throw unreadable(path, messageOf(e));
+    }
+    return true;
+  }
+
+  /**
+   * Keeps the records provider's collections in `records.json`: read back
+   * now, written with the other files when they change. A file the store
+   * refuses fails with `host.data` and is never replaced.
+   */
+  keepRecords(store: RecordStore): void {
+    this.readKept('records.json', (v) => store.restore(v), store.snapshot());
+    this.kept.push({ file: 'records.json', snapshot: () => store.snapshot(), last: JSON.stringify(store.snapshot()), late: false });
+  }
+
+  /**
+   * Keeps the scheduler's pending wakes in `wakes.json`: restored now (the
+   * wakes of any other instance of this app, one whose folder was removed,
+   * are dropped), saved shortly after they change, changes that arrive
+   * together written once. A file the scheduler refuses to restore fails
+   * with `host.data` and is never replaced.
+   */
+  keepWakes(scheduler: SchedulerProvider): void {
+    this.readKept('wakes.json', (v) => scheduler.restore(v), scheduler.snapshot());
+    for (const w of scheduler.pending()) {
+      if (w.app.id !== this.appId || w.app.instance !== this.instance) scheduler.clearPending(w.app);
+    }
+    this.kept.push({ file: 'wakes.json', snapshot: () => scheduler.snapshot(), last: JSON.stringify(scheduler.snapshot()), late: true });
+    scheduler.onChange(() => this.changed());
+  }
+
+  /**
+   * Calls `listener` with the text of a provider's snapshot (records or
+   * wakes) each time a save takes one that changed, before the save takes
+   * the files, so that the host can tell what the instance keeps. Returns a
+   * function that stops.
+   */
+  onKept(listener: (text: string) => void): () => void {
+    this.keptListeners.add(listener);
+    return () => {
+      this.keptListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Holds the wakes file while `busy` says the runtime has work running: a
+   * wake that fired is gone from the scheduler before its work is done, so
+   * the file keeps it until a save finds no work running, and a crash in
+   * between fires it again after the restart.
+   */
+  holdWakesWhile(busy: () => boolean): void {
+    this.wakesHeld = busy;
+  }
+
+  /**
+   * Leaves the wakes file as it was last saved from now on: for a host that
+   * stops while work is still running, so that a wake whose work did not
+   * finish fires again at the next start.
+   */
+  freezeWakes(): void {
+    this.wakesFrozen = true;
   }
 
   /** Schedules a write shortly. Changes that arrive meanwhile are written together. */
@@ -365,43 +311,82 @@ export class AppData {
     });
   }
 
+  /**
+   * One save, of one moment: every snapshot it writes (the files that
+   * changed, the records, the wakes, the state, the grants, the audit log)
+   * is taken here, synchronously, before the first `await`, so nothing a
+   * later change adds can enter a file written later in the same save; it
+   * is kept for the next one. Written in this order: file contents, the
+   * files index, records, state, the sealed snapshots, the index that names
+   * them, and the wakes last. A crash between two renames then leaves what
+   * the app counted never ahead of what was kept for it, and a wake that
+   * fired just before it in the wakes file, to fire again. The wakes are not
+   * written while work runs (`holdWakesWhile`) or once the host stopped with
+   * work still running (`freezeWakes`).
+   */
   private async write(): Promise<void> {
     if (this.timer !== undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;
     }
+    const kept: { k: KeptSnapshot; text: string }[] = [];
+    // Work running now may have taken a wake it has not finished: the wakes file waits for a save with none.
+    const holdLate = this.wakesFrozen || this.wakesHeld();
+    let heldLate = false;
+    for (const k of this.kept) {
+      const text = JSON.stringify(k.snapshot());
+      if (text === k.last) continue;
+      if (k.late && holdLate) heldLate = !this.wakesFrozen;
+      else kept.push({ k, text });
+    }
+    for (const { text } of kept) {
+      for (const l of [...this.keptListeners]) {
+        try {
+          l(text);
+        } catch {
+          // A listener's failure is its own.
+        }
+      }
+    }
+    const stateRevision = this.storage.changes;
+    const stateText = stateRevision === this.lastState ? undefined : JSON.stringify(this.storage.toJSON());
+    const grantsText = JSON.stringify(this.grants.snapshot());
+    const auditText = JSON.stringify(this.audit.snapshot());
+    // The files last of the snapshots, so an upload a record names is taken in this save.
+    const files = this.files.capture();
+
     const next: Index = { ...this.index };
     let dirty = false;
     // Files before the state, so the stored state never names a file the folder does not hold.
-    await this.files.write();
-    if (this.storage.changes !== this.lastState) {
-      const revision = this.storage.changes;
-      await writeFileAtomic(join(this.appDir, 'state.json'), `${JSON.stringify(this.storage.toJSON())}\n`);
-      this.lastState = revision;
+    if (files !== undefined) await this.files.save(files);
+    for (const { k, text } of kept) {
+      if (k.late) continue;
+      await writeFileAtomic(join(this.appDir, k.file), `${text}\n`);
+      k.last = text;
+    }
+    if (stateText !== undefined) {
+      await writeFileAtomic(join(this.appDir, 'state.json'), `${stateText}\n`);
+      this.lastState = stateRevision;
       if (!next.state) {
         next.state = true;
         dirty = true;
       }
     }
-    const grants = this.grants.snapshot();
-    const grantsText = JSON.stringify(grants);
     if (grantsText !== this.lastGrants) {
       next.grants = this.index.grants + 1;
-      const sealed = await sealSnapshot(grants, this.key, { sequence: next.grants });
+      const sealed = await sealSnapshot(JSON.parse(grantsText) as unknown, this.key, { sequence: next.grants });
       await writeFileAtomic(join(this.appDir, 'grants.json'), `${JSON.stringify(sealed)}\n`);
       this.lastGrants = grantsText;
       dirty = true;
     }
-    const audit = this.audit.persisted();
-    const auditText = JSON.stringify(audit);
     if (auditText !== this.lastAudit) {
       next.audit = this.index.audit + 1;
-      const sealed = await sealSnapshot(audit, this.key, { sequence: next.audit });
+      const sealed = await sealSnapshot(JSON.parse(auditText) as unknown, this.key, { sequence: next.audit });
       await writeFileAtomic(join(this.appDir, 'audit.json'), `${JSON.stringify(sealed)}\n`);
       this.lastAudit = auditText;
       dirty = true;
     }
-    // The index comes last, so it never names a sequence newer than the snapshot on disk.
+    // The index comes after the snapshots, so it never names a sequence newer than the snapshot on disk.
     if (dirty) {
       const sequence = this.indexSequence + 1;
       const sealed = await sealSnapshot(next, this.key, { sequence });
@@ -409,6 +394,14 @@ export class AppData {
       this.index = next;
       this.indexSequence = sequence;
     }
+    // The wakes last: a wake whose effect is not kept yet is still in the file, and fires again after a crash.
+    for (const { k, text } of kept) {
+      if (!k.late) continue;
+      await writeFileAtomic(join(this.appDir, k.file), `${text}\n`);
+      k.last = text;
+    }
+    // Tried again shortly, once the work has finished.
+    if (heldLate) this.changed();
   }
 
   /** Writes what changed and releases the instance for other processes. */
@@ -514,14 +507,14 @@ async function openSealed(path: string, key: Uint8Array, minSequence: number, ap
   try {
     sealed = JSON.parse(text);
   } catch (e) {
-    throw untrusted(appDir, `${what} is damaged`, messageOf(e));
+    throw untrusted(appDir, `${what} in ${path} is damaged`, messageOf(e));
   }
   try {
     const value = await openSnapshot(sealed, key, { minSequence });
     const sequence = (sealed as { sequence?: unknown }).sequence;
     return { value, sequence: typeof sequence === 'number' ? sequence : minSequence };
   } catch (e) {
-    throw untrusted(appDir, `${what} did not pass its check`, messageOf(e));
+    throw untrusted(appDir, `${what} in ${path} did not pass its check`, messageOf(e));
   }
 }
 
@@ -545,7 +538,7 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
     const hasIndex = await exists(indexPath);
     const key = await loadKey(dir, appDir, !hasIndex, log);
     const clock = options.clock ?? new SystemClock();
-    const audit = new ObservedAuditLog({ now: () => clock.now(), newId: () => randomUUID(), ...(options.maxAuditRecords === undefined ? {} : { maxRecords: options.maxAuditRecords }), ...(options.maxKeptAuditRecords === undefined ? {} : { maxKeptRecords: options.maxKeptAuditRecords }) });
+    const audit = new ObservedAuditLog({ now: () => clock.now(), newId: () => randomUUID(), ...(options.maxAuditRecords === undefined ? {} : { maxRecords: options.maxAuditRecords }) });
     const grants = new GrantStore({ now: () => clock.now(), newId: () => randomUUID(), audit });
     let storage = new FileStateStorage();
     let index: Index;
@@ -562,6 +555,7 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
       log(`created a new instance of ${appId}`);
     } else {
       const opened = await openSealed(indexPath, key, 0, appDir, 'the index');
+      if (ofEarlierVersion(opened.value, { format: INDEX_FORMAT, version: 1 })) throw writtenEarlier(indexPath, appDir);
       try {
         index = readIndex(opened.value, appId);
       } catch (e) {
@@ -570,19 +564,22 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
       indexSequence = opened.sequence;
       if (index.grants > 0) {
         const g = await openSealed(files.grants, key, index.grants, appDir, 'the stored grants');
+        if (ofEarlierVersion(g.value, grants.snapshot())) throw writtenEarlier(files.grants, appDir);
         try {
           grants.restore(g.value);
         } catch (e) {
-          throw untrusted(appDir, 'the stored grants are not consistent', messageOf(e));
+          throw untrusted(appDir, `the stored grants in ${files.grants} are not consistent`, messageOf(e));
         }
         index.grants = g.sequence;
       } else if (await exists(files.grants)) throw untrusted(appDir, 'grants.json is there but the index names none', files.grants);
       if (index.audit > 0) {
         const a = await openSealed(files.audit, key, index.audit, appDir, 'the stored audit log');
+        const format = a.value !== null && typeof a.value === 'object' ? (a.value as { format?: unknown }).format : undefined;
+        if (format === EARLIER_AUDIT_FORMAT || ofEarlierVersion(a.value, audit.snapshot())) throw writtenEarlier(files.audit, appDir);
         try {
-          audit.restorePersisted(a.value);
+          audit.restore(a.value);
         } catch (e) {
-          throw untrusted(appDir, 'the stored audit log is not consistent', messageOf(e));
+          throw untrusted(appDir, `the stored audit log in ${files.audit} is not consistent`, messageOf(e));
         }
         index.audit = a.sequence;
       } else if (await exists(files.audit)) throw untrusted(appDir, 'audit.json is there but the index names none', files.audit);
@@ -596,6 +593,13 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
         throw new HostError('host.data', `The stored state ${files.state} is missing. Nothing was changed. To start over, move or delete ${appDir}.`);
       }
       if (stateText !== undefined) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(stateText);
+        } catch {
+          parsed = undefined;
+        }
+        if (ofEarlierVersion(parsed, storage.toJSON())) throw writtenEarlier(files.state, appDir);
         try {
           storage = FileStateStorage.fromJSON(JSON.parse(stateText) as unknown);
         } catch (e) {

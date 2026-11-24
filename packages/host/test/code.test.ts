@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { createNodeCodeRunner, runApp } from '../src/index.ts';
-import { HeadlessPage, byId, counterDefinition, countText, raw, tempDir, writeApp } from './helpers.ts';
+import { HeadlessPage, byId, counterDefinition, countText, tempDir, writeApp } from './helpers.ts';
 
 test('a code module that never returns does not stop the server from answering', async (t) => {
   const dir = tempDir(t);
@@ -10,18 +10,20 @@ test('a code module that never returns does not stop the server from answering',
   t.after(() => running.close());
   const page = await HeadlessPage.open(running.url);
   t.after(() => page.close());
-  const req = await page.nextRequest('approve');
-  assert.equal(await page.answer(req['id'], { tellMe: {}, spinning: {} }), 204);
   await page.ready();
   const s = page.session!;
+  // The person turns running the module on in App info, which shows the sheet.
+  const turnedOn = page.info('setPermission', { key: 'spinning', on: true });
+  const req = await page.nextRequest('approve');
+  assert.equal(await page.answer(req['id'], { spinning: {} }), 204);
+  assert.deepEqual((await turnedOn).value, { ok: true });
   const startedAt = Date.now();
   const spinning = s.event(byId(page.tree(), 'spin').key, 'press', {});
   // While the module spins (its limit is 1500 ms), other requests are answered at once.
   await new Promise((r) => setTimeout(r, 100));
-  const url = new URL(running.url);
   for (let i = 0; i < 5; i++) {
     const before = Date.now();
-    const r = await raw(Number(url.port), { path: `${url.pathname}info/report` });
+    const r = await page.info('permissions');
     assert.equal(r.status, 200);
     assert.ok(Date.now() - before < 500, `answered in ${Date.now() - before} ms while the module runs`);
   }

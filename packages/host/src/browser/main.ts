@@ -1,101 +1,52 @@
 /**
- * The page's script. It connects to the host process that runs the app:
- * server-sent events from the host, POST requests back. Over that channel
- * it carries the view session protocol (the app's view is drawn by the web
- * package's painter in the host root's app region) and the host's own
- * requests to the person: the permission review and confirmations, shown
- * with the web package's permission sheet and confirmation dialog.
+ * The page's script. The page is the web package's shell and nothing else:
+ * the app owns the window, with its own name, icon and sections, and the
+ * host's one control, App info, is drawn by the shell. The script connects
+ * to the host process that runs the app (server-sent events from the host,
+ * POST requests back) and carries over that channel the view session
+ * protocol, App info as this person reads it, and what the host asks this
+ * person: the permission sheet and the person's own steps (choosing a file,
+ * saving one, a capture, sharing).
  *
- * Every address is relative to the page, whose path carries the access
- * token, so no request leaves without it and none can name another origin.
+ * Every address is relative to the page, whose path carries this person's
+ * token, so no request leaves without it and none can name another origin
+ * or another person.
  */
 import { connectSession } from '@openappdefinition/view';
 import type { FileRefLike, RemoteSession, ViewTransport } from '@openappdefinition/view';
-import { auditView, claimBlock, createApprover, createConfirm, createHostRoot, elements, explanationView, reportView } from '@openappdefinition/web';
-import type { HostRoot, WebApprover } from '@openappdefinition/web';
-import type { AuditEntry } from '@openappdefinition/grants';
-import { mountView } from '../painter.ts';
+import { createShell, declinedPermissions, quotedName } from '@openappdefinition/web';
+import type { AppInfoSource, Shell } from '@openappdefinition/web';
+import type { DeclinedAtLoad } from '@openappdefinition/runtime';
 
-interface AppInfo {
+interface PageData {
   name: string;
-  description: string;
-}
-
-interface StatusMessage {
-  type: 'status';
-  state: 'loading' | 'ready' | 'failed' | 'closed';
-  message?: string;
-  app?: AppInfo;
-  mode?: string | null;
+  icon: string | null;
+  sections: { view: string; label?: string | null; icon?: string | null }[];
+  you: string;
+  developer: boolean;
 }
 
 const base = new URL('./', location.href);
 const at = (path: string): string => new URL(path, base).href;
 const doc = document;
-const e = elements(doc);
-const { h } = e;
+
+function readData(): PageData {
+  try {
+    const v = JSON.parse(doc.getElementById('oad-app')?.textContent ?? '{}') as Partial<PageData>;
+    return { name: String(v.name ?? ''), icon: typeof v.icon === 'string' ? v.icon : null, sections: Array.isArray(v.sections) ? v.sections : [], you: String(v.you ?? ''), developer: v.developer === true };
+  } catch {
+    return { name: '', icon: null, sections: [], you: '', developer: false };
+  }
+}
 
 function post(path: string, body: string): Promise<Response> {
   return fetch(at(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
 }
 
-const container = doc.getElementById('oad-page');
-if (container === null) throw new Error('the page has no container');
-const root: HostRoot = createHostRoot(container, { label: 'The app' });
-
-// The host bar sits beside the app region, inside the host root, so the app cannot draw over it.
-const nameSlot = h('div', { class: 'oad-grow' });
-const status = h('p', { class: 'oad-small oad-muted', attrs: { role: 'status', 'aria-live': 'polite' } }, 'Connecting to the app…');
-const button = (label: string, action: () => void): HTMLButtonElement => h('button', { class: 'oad-btn oad-btn--small', attrs: { type: 'button' }, on: { click: action } }, label);
-const modeButton = button('Dark', () => toggleMode());
-const bar = h(
-  'header',
-  { class: 'oad-row oad-spread oad-pad', attrs: { 'aria-label': 'Host' } },
-  h('div', { class: 'oad-stack oad-stack--small oad-grow' }, h('span', { class: 'oad-host-mark' }, 'Running on this computer'), nameSlot, status),
-  h(
-    'nav',
-    { class: 'oad-row', attrs: { 'aria-label': 'About this app' } },
-    button('What it does', () => void showInfo('explanation')),
-    button('Resolution report', () => void showInfo('report')),
-    button('Activity', () => void showInfo('audit')),
-    modeButton,
-  ),
-);
-root.element.insertBefore(bar, root.app);
-
-// The root follows the person's colour scheme until a mode is chosen; the app's view follows the root.
-let mode: 'light' | 'dark' = root.mode === 'dark' ? 'dark' : 'light';
-let modeChosen = false;
-let connection: string | undefined;
-let ready = false;
-let session: RemoteSession | undefined;
-let mounted: { dispose(): void } | undefined;
-let deliver: ((text: string) => void) | undefined;
-let appInfo: AppInfo | undefined;
-
-function setStatus(text: string): void {
-  status.textContent = text;
-}
-
-function setMode(next: 'light' | 'dark'): void {
-  mode = next;
-  root.setMode(mode);
-  modeButton.textContent = mode === 'dark' ? 'Light' : 'Dark';
-  void session?.setMode(mode === 'dark' ? 'dark' : null);
-}
-
-function toggleMode(): void {
-  modeChosen = true;
-  setMode(mode === 'dark' ? 'light' : 'dark');
-}
-modeButton.textContent = mode === 'dark' ? 'Light' : 'Dark';
-
-function stopSession(): void {
-  mounted?.dispose();
-  mounted = undefined;
-  void session?.dispose();
-  session = undefined;
-  deliver = undefined;
+async function postJson(path: string, value: unknown): Promise<unknown> {
+  const res = await post(path, JSON.stringify(value));
+  if (!res.ok) throw new Error('not available');
+  return (await res.json()) as unknown;
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -104,15 +55,78 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(out);
 }
 
+function fromBase64(text: string): Uint8Array {
+  const raw = atob(text);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+/** Hands a file the person chose to the host, which keeps it for this instance as handed over by this person. */
+async function uploadOne(name: string, mediaType: string, bytes: Uint8Array): Promise<FileRefLike> {
+  const ref = await postJson('upload', { name, mediaType: mediaType === '' ? 'application/octet-stream' : mediaType, data: toBase64(bytes) });
+  return ref as FileRefLike;
+}
+
 async function upload(files: File[]): Promise<FileRefLike[]> {
   const out: FileRefLike[] = [];
-  for (const file of files) {
-    const data = toBase64(new Uint8Array(await file.arrayBuffer()));
-    const res = await post('upload', JSON.stringify({ name: file.name, mediaType: file.type === '' ? 'application/octet-stream' : file.type, data }));
-    if (!res.ok) throw new Error(`the file ${file.name} could not be added`);
-    out.push((await res.json()) as FileRefLike);
-  }
+  for (const file of files) out.push(await uploadOne(file.name, file.type, new Uint8Array(await file.arrayBuffer())));
   return out;
+}
+
+const data = readData();
+const container = doc.getElementById('oad-page');
+if (container === null) throw new Error('the page has no container');
+let timeZone: string | undefined;
+try {
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+} catch {
+  timeZone = undefined;
+}
+
+const shell: Shell = createShell(container, {
+  app: { name: data.name, icon: data.icon },
+  sections: data.sections,
+  developer: data.developer,
+  paint: {
+    assets: './oad/',
+    files: { url: (uri) => at(`files/${encodeURIComponent(uri)}`), add: upload },
+    locale: navigator.language,
+    ...(timeZone === undefined ? {} : { timeZone }),
+  },
+  onIdentity: (identity) => {
+    if (identity.name.trim() !== '') doc.title = identity.name;
+  },
+});
+
+/** App info, read through this person's own session on the host. */
+const info: AppInfoSource = {
+  you: data.you,
+  explanation: () => postJson('info', { part: 'explanation' }) as never,
+  permissions: () => postJson('info', { part: 'permissions' }) as never,
+  setPermission: async (key, on) => {
+    try {
+      return (await postJson('info', { part: 'setPermission', key, on })) as { ok: boolean; message?: string };
+    } catch {
+      return { ok: false };
+    }
+  },
+  people: (after) => postJson('info', { part: 'people', ...(after === undefined ? {} : { after }) }) as never,
+  activity: (after) => postJson('info', { part: 'activity', ...(after === undefined ? {} : { after }) }) as never,
+  ...(data.developer ? { report: () => postJson('info', { part: 'report' }) as never, records: () => postJson('info', { part: 'records' }) as never } : {}),
+};
+
+let connection: string | undefined;
+let ready = false;
+let session: RemoteSession | undefined;
+let deliver: ((text: string) => void) | undefined;
+/** Requests to turn on that the person already pressed for, so they are not offered again. */
+const tried: string[] = [];
+
+function stopSession(): void {
+  void session?.dispose();
+  session = undefined;
+  deliver = undefined;
 }
 
 function startSession(): void {
@@ -130,73 +144,138 @@ function startSession(): void {
     },
   };
   session = connectSession(transport);
-  let timeZone: string | undefined;
-  try {
-    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch {
-    timeZone = undefined;
-  }
-  mounted = mountView(session, root, {
-    files: { url: (uri) => at(`files/${encodeURIComponent(uri)}`), add: upload },
-    locale: navigator.language,
-    ...(timeZone === undefined ? {} : { timeZone }),
-    onError: () => setStatus('Something on this page did not work. Reload to try again.'),
-  });
-  if (mode === 'dark') void session.setMode('dark');
+  shell.connect(session, info);
 }
 
-function onStatus(msg: StatusMessage): void {
-  if (msg.app !== undefined && appInfo === undefined) {
-    appInfo = { name: String(msg.app.name), description: String(msg.app.description) };
-    nameSlot.replaceChildren(claimBlock(e, 'The app calls itself', appInfo.name, 120));
+function showDeclined(declined: DeclinedAtLoad): void {
+  const off = declinedPermissions(declined);
+  if (off === undefined) {
+    shell.showClosed(`${quotedName(data.name)} did not open.`);
+    return;
   }
-  // A mode the host was started with applies until the person chooses one here.
-  if (!modeChosen && (msg.mode === 'dark' || msg.mode === 'light') && msg.mode !== mode) setMode(msg.mode);
-  switch (msg.state) {
-    case 'loading':
-      setStatus(msg.message ?? 'Opening the app…');
-      return;
+  const again = off.needed.some((n) => tried.includes(n.key));
+  shell.showTurnedOff(off.needed, again || off.needed.length === 0 ? undefined : (keys) => reopen(keys), off.others);
+}
+
+async function reopen(keys: string[]): Promise<void> {
+  tried.push(...keys);
+  try {
+    onStatus((await postJson('reopen', { allow: keys })) as Record<string, unknown>);
+  } catch {
+    shell.showClosed(`${quotedName(data.name)} did not open.`);
+  }
+}
+
+/**
+ * The one control on the shell's notice for an app that stays closed because
+ * what it needs went unanswered: it asks the host to put the sheet to this
+ * person again.
+ */
+function offerSheet(): void {
+  const notice = container?.querySelector('.oad-shell-closed');
+  if (notice === null || notice === undefined) return;
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'oad-btn oad-btn--primary';
+  button.setAttribute('data-action', 'show-sheet');
+  button.textContent = 'Show what it needs';
+  button.addEventListener('click', () => {
+    button.disabled = true;
+    postJson('reopen', {}).then(
+      (status) => onStatus(status as Record<string, unknown>),
+      () => {
+        button.disabled = false;
+      },
+    );
+  });
+  const actions = doc.createElement('div');
+  actions.className = 'oad-shell-closed-actions';
+  actions.append(button);
+  notice.append(actions);
+}
+
+let lastState: unknown;
+
+function onStatus(msg: Record<string, unknown>): void {
+  const state = msg['state'];
+  if (state === lastState && state !== 'declined') return;
+  lastState = state;
+  if (state !== 'ready') {
+    ready = false;
+    stopSession();
+  }
+  switch (state) {
     case 'ready':
-      setStatus('');
       ready = true;
       startSession();
       return;
+    case 'waiting':
+      shell.showClosed(`${quotedName(data.name)} is not set up yet. ${String(msg['owner'] ?? 'Its owner')} sets it up, and this page opens by itself once that is done.`);
+      return;
+    case 'declined':
+      showDeclined(msg['declined'] as DeclinedAtLoad);
+      return;
+    case 'unanswered':
+      shell.showClosed(`${quotedName(data.name)} is not open because what it needs was not answered.`);
+      offerSheet();
+      return;
     case 'failed':
-      setStatus(msg.message ?? 'The app could not be opened.');
+      shell.showClosed(typeof msg['message'] === 'string' ? msg['message'] : 'The app did not open.');
+      return;
+    case 'ended':
+      shell.showEnded(typeof msg['reason'] === 'string' ? msg['reason'] : null);
       return;
     case 'closed':
-      setStatus('The app has stopped. You can close this page.');
-      stopSession();
-      ready = false;
+      shell.showEnded('stopped');
+      return;
+    default:
+      // Loading: the shell shows its quiet placeholder of a view.
       return;
   }
 }
 
 const shown = new Set<string>();
-const approvers = new Map<string, WebApprover>();
-const confirmations = new Map<string, AbortController>();
+const withdrawals = new Map<string, AbortController>();
+
+/** The person's own step, carried out in the shell; its result goes back to the host as it travels. */
+async function interaction(msg: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const request = (msg['request'] ?? {}) as Record<string, unknown>;
+  const raw = (request['interaction'] ?? {}) as Record<string, unknown>;
+  const interactionValue = raw['kind'] === 'saveFile' ? { ...raw, bytes: fromBase64(String(raw['data'] ?? '')) } : raw;
+  const result = (await shell.interactions.ask({ ...request, interaction: interactionValue, signal } as never)) as Record<string, unknown>;
+  if (result?.['done'] !== true) return { done: false };
+  const send = async (f: unknown): Promise<FileRefLike> => {
+    const c = f as { name: string; mediaType: string; bytes: Uint8Array | string };
+    const bytes = typeof c.bytes === 'string' ? new TextEncoder().encode(c.bytes) : c.bytes;
+    return uploadOne(c.name, c.mediaType, bytes);
+  };
+  const out: Record<string, unknown> = { done: true };
+  if (Array.isArray(result['files'])) out['files'] = await Promise.all(result['files'].map(send));
+  if (result['file'] !== undefined) out['file'] = await send(result['file']);
+  if (typeof result['name'] === 'string') out['name'] = result['name'];
+  return out;
+}
 
 async function onRequest(msg: Record<string, unknown>): Promise<void> {
   const id = msg['id'];
   if (typeof id !== 'string' || shown.has(id)) return;
   shown.add(id);
+  // The host withdraws a request that timed out or was cancelled; what shows it then closes as a refusal.
+  const controller = new AbortController();
+  withdrawals.set(id, controller);
   let answer: unknown;
-  if (msg['kind'] === 'approve') {
-    const meta = (msg['meta'] ?? {}) as AppInfo;
-    const approver = createApprover(root, { describeApp: () => ({ name: meta.name, description: meta.description }) });
-    approvers.set(id, approver);
-    setStatus('The app is waiting for your decision about its permissions.');
-    answer = await approver.decide(msg['requests'] as never, { app: msg['app'] as never, principal: msg['principal'] as never, meta });
-    approvers.delete(id);
-  } else if (msg['kind'] === 'confirm') {
-    // The host withdraws a request that timed out or was cancelled; the dialog then closes as a refusal.
-    const controller = new AbortController();
-    confirmations.set(id, controller);
-    const confirm = createConfirm(root, { principal: msg['principal'] as never, signal: controller.signal, ...(appInfo === undefined ? {} : { appName: appInfo.name }) });
-    answer = await confirm(msg['prompt'] as never);
-    confirmations.delete(id);
-  } else return;
-  if (!shown.has(id)) return;
+  try {
+    if (msg['kind'] === 'approve') {
+      const meta = (msg['meta'] ?? { name: '', description: '' }) as { name: string; description: string };
+      const decided = shell.approver.decide(msg['requests'] as never, { app: msg['app'] as never, principal: msg['principal'] as never, meta, ...(typeof msg['moment'] === 'string' ? { moment: msg['moment'] as never } : {}) });
+      answer = await Promise.race([decided, new Promise((resolve) => controller.signal.addEventListener('abort', () => resolve({}), { once: true }))]);
+    } else if (msg['kind'] === 'interaction') {
+      answer = await interaction(msg, controller.signal).catch(() => ({ done: false }));
+    } else return;
+  } finally {
+    withdrawals.delete(id);
+  }
+  if (!shown.has(id) || controller.signal.aborted) return;
   shown.delete(id);
   await post('answer', JSON.stringify({ id, answer })).catch(() => {});
 }
@@ -204,11 +283,8 @@ async function onRequest(msg: Record<string, unknown>): Promise<void> {
 function onWithdrawn(id: unknown): void {
   if (typeof id !== 'string') return;
   shown.delete(id);
-  // An open permission sheet declines when its approver is disposed, and a confirmation closes when its signal aborts.
-  approvers.get(id)?.dispose();
-  approvers.delete(id);
-  confirmations.get(id)?.abort();
-  confirmations.delete(id);
+  withdrawals.get(id)?.abort();
+  withdrawals.delete(id);
 }
 
 function onHost(text: string): void {
@@ -219,54 +295,13 @@ function onHost(text: string): void {
     return;
   }
   if (msg === null || typeof msg !== 'object') return;
-  if (msg['type'] === 'status') onStatus(msg as unknown as StatusMessage);
+  if (msg['type'] === 'status') onStatus(msg);
   else if (msg['type'] === 'request') void onRequest(msg);
   else if (msg['type'] === 'withdrawn') onWithdrawn(msg['id']);
 }
 
-function viewOf(kind: string, data: unknown): HTMLElement {
-  if (kind === 'explanation') return explanationView(data as never, { document: doc });
-  if (kind === 'report') return reportView(data as never, { document: doc });
-  const records = (Array.isArray((data as { records?: unknown }).records) ? (data as { records: AuditEntry[] }).records : []) as AuditEntry[];
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const why = (id: string): AuditEntry[] => {
-    const chain: AuditEntry[] = [];
-    let current = byId.get(id);
-    while (current !== undefined && chain.length < 64) {
-      chain.unshift(current);
-      current = current.cause === undefined ? undefined : byId.get(current.cause);
-    }
-    return chain;
-  };
-  return auditView(records, { document: doc, why, limit: 500 });
-}
-
-async function showInfo(kind: 'explanation' | 'report' | 'audit'): Promise<void> {
-  let data: unknown;
-  try {
-    const res = await fetch(at(`info/${kind}`), { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
-    if (!res.ok) {
-      setStatus('That is not available yet.');
-      return;
-    }
-    data = await res.json();
-  } catch {
-    setStatus('The host could not be reached.');
-    return;
-  }
-  const view = viewOf(kind, data);
-  await root.openDialog<undefined>({
-    dismissValue: undefined,
-    build: (control) => {
-      const close = h('button', { class: 'oad-btn', attrs: { type: 'button' }, on: { click: () => control.done(undefined) } }, 'Close');
-      const heading = view.querySelector('h1, h2, h3, h4');
-      const labelledBy = heading?.id !== undefined && heading.id !== '' ? heading.id : (view.getAttribute('aria-labelledby') ?? '');
-      return { content: e.fragment(h('div', { class: 'oad-dialog-body oad-stack' }, view), h('div', { class: 'oad-dialog-foot' }, close)), labelledBy, initialFocus: close };
-    },
-  }).result;
-}
-
 const events = new EventSource(at('events'));
+events.addEventListener('open', () => shell.setConnection(true));
 events.addEventListener('connection', (event) => {
   let id: unknown;
   try {
@@ -275,14 +310,15 @@ events.addEventListener('connection', (event) => {
     return;
   }
   if (typeof id !== 'string') return;
-  // A new stream is a new connection: the session starts again over it.
+  // A new stream is a new connection: the session starts again over it once the host says the app is open.
   stopSession();
   connection = id;
-  startSession();
+  lastState = undefined;
+  shell.setConnection(true);
 });
 events.addEventListener('view', (event) => deliver?.((event as MessageEvent<string>).data));
 events.addEventListener('host', (event) => onHost((event as MessageEvent<string>).data));
 events.addEventListener('error', () => {
-  if (events.readyState === EventSource.CLOSED) setStatus('The connection to the app has ended. Reload to try again.');
-  else setStatus('Reconnecting to the app…');
+  // Nothing is shown about the connection until it is lost.
+  shell.setConnection(false);
 });

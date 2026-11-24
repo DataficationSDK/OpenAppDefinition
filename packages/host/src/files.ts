@@ -18,7 +18,10 @@
  * A file stays as long as the app's folder does: a file the stored state no
  * longer names is kept, because whether anything still refers to it (a
  * value being edited, another instance it was given to, an audit record) is
- * not something the host can tell with certainty.
+ * not something the host can tell with certainty. The one exception is an
+ * upload that nothing took yet (see uploads.ts): the index marks it as
+ * waiting, and one still waiting when the process ended is removed at the
+ * next start. An index without the mark reads as nothing waiting.
  */
 import { createHash } from 'node:crypto';
 import { readdir, stat, unlink } from 'node:fs/promises';
@@ -42,6 +45,36 @@ interface IndexEntry {
   owners: { id: string; instance: string }[];
   size: number;
   sha256: string;
+  /** An upload nothing took yet. */
+  waiting?: true;
+}
+
+/** What one save of the folder writes, taken at one moment (see `FileFolder.capture`). */
+export interface FilePlan {
+  /** The changed files: each one's record as the store held it then, or undefined when it was gone. */
+  changed: { id: string; file: StoredFileRecord | undefined }[];
+  /** The uploads waiting then. */
+  waiting: Set<string>;
+}
+
+/**
+ * Whether `value` is a whole document in an earlier format of the kind
+ * `current` is: the same `format` with a lower `version`.
+ */
+export function ofEarlierVersion(value: unknown, current: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || current === null || typeof current !== 'object') return false;
+  const v = value as { format?: unknown; version?: unknown };
+  const c = current as { format?: unknown; version?: unknown };
+  return typeof c.format === 'string' && v.format === c.format && typeof v.version === 'number' && typeof c.version === 'number' && Number.isSafeInteger(v.version) && v.version >= 0 && v.version < c.version;
+}
+
+/** The refusal of a file of the data directory that an earlier version of this host wrote. */
+export function writtenEarlier(path: string, appDir: string): HostError {
+  return new HostError(
+    'host.data',
+    `${path} was written by an earlier version of this host, which this version does not read. Nothing was changed. ` +
+      `To go on, move the app's folder ${appDir} somewhere else; the app then starts empty and asks for its permissions again.`,
+  );
 }
 
 function blobName(id: string): string {
@@ -61,6 +94,7 @@ function readEntry(v: unknown): IndexEntry {
   if (!Array.isArray(e['owners']) || !e['owners'].every((o: unknown) => o !== null && typeof o === 'object' && typeof (o as { id?: unknown }).id === 'string' && typeof (o as { instance?: unknown }).instance === 'string')) {
     throw new TypeError('an entry has no owners');
   }
+  if (e['waiting'] !== undefined && e['waiting'] !== true) throw new TypeError('an entry says it is waiting in a form that is not usable');
   return {
     id: e['id'] as string,
     uri: e['uri'] as string,
@@ -70,6 +104,7 @@ function readEntry(v: unknown): IndexEntry {
     owners: (e['owners'] as { id: string; instance: string }[]).map((o) => ({ id: o.id, instance: o.instance })),
     size: e['size'],
     sha256: e['sha256'] as string,
+    ...(e['waiting'] === true ? { waiting: true as const } : {}),
   };
 }
 
@@ -84,12 +119,17 @@ export class FileFolder {
   private stop: (() => void) | undefined;
   private readonly dirty = new Set<string>();
   private onChange: () => void = () => {};
+  /** Uploads nothing took yet. */
+  private readonly waiting = new Set<string>();
+  /** Uploads that were still waiting when the process ended, not restored, removed with the next write after `removeStale`. */
+  private stale: string[];
 
-  private constructor(dir: string, log: (line: string) => void, entries: Map<string, IndexEntry>, restored: StoredFileRecord[]) {
+  private constructor(dir: string, log: (line: string) => void, entries: Map<string, IndexEntry>, restored: StoredFileRecord[], stale: string[] = []) {
     this.dir = dir;
     this.log = log;
     this.entries = entries;
     this.restored = restored;
+    this.stale = stale;
   }
 
   /**
@@ -113,6 +153,13 @@ export class FileFolder {
     }
     if (text !== undefined) {
       await ensurePrivateFile(indexPath, log);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = undefined;
+      }
+      if (ofEarlierVersion(parsed, { format: FORMAT, version: 1 })) throw writtenEarlier(indexPath, appDir);
       try {
         const value = JSON.parse(text) as { format?: unknown; version?: unknown; files?: unknown };
         if (value === null || typeof value !== 'object' || value.format !== FORMAT || value.version !== 1 || !Array.isArray(value.files)) throw new TypeError('it is not in a format this host reads');
@@ -126,7 +173,13 @@ export class FileFolder {
       }
     }
     let lost = 0;
+    const stale: string[] = [];
     for (const e of [...entries.values()]) {
+      // An upload nothing took before the process ended is not restored; `removeStale` removes it.
+      if (e.waiting === true) {
+        stale.push(e.id);
+        continue;
+      }
       const path = join(dir, blobName(e.id));
       try {
         const s = await stat(path).catch(() => undefined);
@@ -144,7 +197,7 @@ export class FileFolder {
     // Content no entry names was written by a run that stopped before its index; nothing refers to it.
     const named = new Set([...entries.values()].map((e) => blobName(e.id)));
     for (const name of await readdir(dir)) if (BLOB.test(name) && !named.has(name)) await unlink(join(dir, name)).catch(() => {});
-    return new FileFolder(dir, log, entries, restored);
+    return new FileFolder(dir, log, entries, restored, stale);
   }
 
   /** How many files are kept. */
@@ -186,17 +239,64 @@ export class FileFolder {
     this.stop = undefined;
   }
 
+  /** Marks a file as an upload nothing took yet, or as taken; the index says so with the next write. */
+  setWaiting(id: string, waiting: boolean): void {
+    if (waiting === this.waiting.has(id)) return;
+    if (waiting) this.waiting.add(id);
+    else this.waiting.delete(id);
+    this.dirty.add(id);
+    this.onChange();
+  }
+
+  /** Whether a file is an upload nothing took yet. */
+  isWaiting(id: string): boolean {
+    return this.waiting.has(id);
+  }
+
+  /**
+   * Removes, with the next write, the uploads that were still waiting when
+   * the process ended. Called once the instance's host is assembled, so a
+   * start that is refused changes nothing. Returns how many there were.
+   */
+  removeStale(): number {
+    const ids = this.stale;
+    this.stale = [];
+    for (const id of ids) this.dirty.add(id);
+    if (ids.length > 0) {
+      this.log(`${ids.length} file${ids.length === 1 ? '' : 's'} chosen before the app last stopped and never used ${ids.length === 1 ? 'was' : 'were'} removed`);
+      this.onChange();
+    }
+    return ids.length;
+  }
+
+  /**
+   * Takes what the next write holds, at this moment and synchronously: the
+   * record of every changed file as the store holds it now, and which
+   * uploads wait. Nothing that changes afterwards enters this plan; it is
+   * kept for the next one. Undefined when nothing changed.
+   */
+  capture(): FilePlan | undefined {
+    if (this.dirty.size === 0 || this.store === undefined) return undefined;
+    const store = this.store;
+    const changed = [...this.dirty].map((id) => ({ id, file: store.exportFile(id) }));
+    this.dirty.clear();
+    return { changed, waiting: new Set(this.waiting) };
+  }
+
   /** Writes what changed: new content first, then the index, then removes content the index no longer names. */
   async write(): Promise<void> {
-    if (this.dirty.size === 0 || this.store === undefined) return;
-    const ids = [...this.dirty];
-    this.dirty.clear();
+    const plan = this.capture();
+    if (plan !== undefined) await this.save(plan);
+  }
+
+  /** Writes a plan `capture` took: new content first, then the index, then removes content the index no longer names. */
+  async save(plan: FilePlan): Promise<void> {
+    const ids = plan.changed.map((c) => c.id);
     try {
       const next = new Map(this.entries);
       const gone: string[] = [];
       let created = false;
-      for (const id of ids) {
-        const f = this.store.exportFile(id);
+      for (const { id, file: f } of plan.changed) {
         if (f === undefined) {
           if (next.delete(id)) gone.push(id);
           continue;
@@ -209,7 +309,7 @@ export class FileFolder {
           }
           await writeFileAtomic(join(this.dir, blobName(id)), f.bytes);
         }
-        next.set(id, { id: f.id, uri: f.uri, name: f.name, mediaType: f.mediaType, created: f.created, owners: f.owners, size: f.bytes.byteLength, sha256: known?.sha256 ?? digest(f.bytes) });
+        next.set(id, { id: f.id, uri: f.uri, name: f.name, mediaType: f.mediaType, created: f.created, owners: f.owners, size: f.bytes.byteLength, sha256: known?.sha256 ?? digest(f.bytes), ...(plan.waiting.has(id) ? { waiting: true as const } : {}) });
       }
       if (!created && !(await exists(this.dir))) await ensurePrivateDir(this.dir, this.log);
       const index = { format: FORMAT, version: 1, files: [...next.values()] };

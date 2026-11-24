@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
+import type { Socket } from 'node:net';
 import { join } from 'node:path';
-import { runApp } from '../src/index.ts';
+import { DEFAULT_LIMITS, runApp } from '../src/index.ts';
 import type { RunOptions, RunningApp } from '../src/index.ts';
-import { HeadlessPage, byId, counterDefinition, countText, raw, shape, tempDir, writeApp } from './helpers.ts';
+import { HeadlessPage, byId, counterDefinition, countText, eventually, openAllowing, raw, shape, tempDir, writeApp } from './helpers.ts';
 import type { RawResponse } from './helpers.ts';
 
 async function started(t: Parameters<typeof tempDir>[0], options: Partial<RunOptions> = {}): Promise<{ running: RunningApp; page: HeadlessPage; port: number; token: string }> {
@@ -14,8 +15,6 @@ async function started(t: Parameters<typeof tempDir>[0], options: Partial<RunOpt
   t.after(() => running.close());
   const page = await HeadlessPage.open(running.url);
   t.after(() => page.close());
-  const req = await page.nextRequest('approve');
-  await page.answer(req['id'], {});
   await page.ready();
   const url = new URL(running.url);
   return { running, page, port: Number(url.port), token: url.pathname.split('/')[1]! };
@@ -49,6 +48,12 @@ test('without the token, with a wrong token, a wrong Host or a foreign Origin, e
     { name: 'cross-site fetch', path: good, headers: { 'sec-fetch-site': 'cross-site' } },
     { name: 'same-site fetch', path: good, headers: { 'sec-fetch-site': 'same-site' } },
     { name: 'foreign Origin POST', path: `${good}answer`, method: 'POST', headers: { origin: 'http://evil.example', 'content-type': 'application/json' }, body: '{}' },
+    { name: 'foreign Origin App info', path: `${good}info`, method: 'POST', headers: { origin: 'http://evil.example', 'content-type': 'application/json' }, body: '{"part":"people"}' },
+    { name: 'wrong token, App info', path: `${wrong}info`, method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"part":"people"}' },
+    { name: 'wrong token, reopen', path: `${wrong}reopen`, method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"allow":["tellMe"]}' },
+    { name: 'wrong token, manifest', path: `${wrong}manifest.webmanifest` },
+    { name: 'wrong token, font', path: `${wrong}oad/fonts/InterVariable.woff2` },
+    { name: 'wrong Host, font', path: `${good}oad/fonts/InterVariable.woff2`, headers: { host: `evil.example:${port}` } },
     { name: 'token as a cookie', path: '/', headers: { cookie: `token=${token}` } },
     { name: 'token as a bearer', path: '/', headers: { authorization: `Bearer ${token}` } },
     { name: 'agent path without an agent', path: '/mcp', method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
@@ -75,10 +80,18 @@ test('unknown paths and traversal attempts in every parameter answer the same 40
     `${p}/app.js?v=1`,
     `${p}/?x=../../etc/passwd`,
     `${p}/#frag`,
-    `${p}/info/other`,
-    `${p}/info/..%2fexplanation`,
-    `${p}/info/explanation/extra`,
+    `${p}/info`,
+    `${p}/info/explanation`,
     `${p}/info/__proto__`,
+    `${p}/reopen`,
+    `${p}/manifest.webmanifest/x`,
+    `${p}/icon.svg/x`,
+    `${p}/oad/fonts/../app.js`,
+    `${p}/oad/fonts/%2e%2e%2fapp.js`,
+    `${p}/oad/fonts/nope.woff2`,
+    `${p}/oad/fonts/`,
+    `${p}/oad/app.js`,
+    `${p}/oad/fonts/InterVariable.woff2/x`,
     `${p}/files/..%2F..%2F..%2Fetc%2Fpasswd`,
     `${p}/files/%2e%2e`,
     `${p}/files/%ZZ`,
@@ -94,7 +107,7 @@ test('unknown paths and traversal attempts in every parameter answer the same 40
     const r = await raw(port, { path });
     assert.deepEqual(shape(r), shape(reference), path);
   }
-  const posts = [`${p}/view/not-a-connection`, `${p}/view/../answer`, `${p}/view/${page.connection}/x`, `${p}/answer/x`, `${p}/upload/../answer`, `${p}/`, `${p}/app.js`, `${p}/events`];
+  const posts = [`${p}/view/not-a-connection`, `${p}/view/../answer`, `${p}/view/${page.connection}/x`, `${p}/answer/x`, `${p}/upload/../answer`, `${p}/info/x`, `${p}/reopen/x`, `${p}/manifest.webmanifest`, `${p}/oad/fonts/InterVariable.woff2`, `${p}/`, `${p}/app.js`, `${p}/events`];
   for (const path of posts) {
     const r = await raw(port, { method: 'POST', path, headers: { 'content-type': 'application/json' }, body: '{"v":1,"type":"hello"}' });
     assert.deepEqual(shape(r), shape(reference), `POST ${path}`);
@@ -108,9 +121,9 @@ test('unknown paths and traversal attempts in every parameter answer the same 40
 });
 
 test('state-changing requests need a JSON content type and stay within their size caps', async (t) => {
-  const { port, token, page } = await started(t, { limits: { bodyBytes: 2048, uploadBytes: 4096 } });
+  const { port, token, page } = await started(t, { limits: { bodyBytes: 4096, uploadBytes: 6000 } });
   const bump = byId(page.tree(), 'bump').key;
-  const message = JSON.stringify({ v: 1, type: 'event', id: 900, key: bump, name: 'press', payload: {} });
+  const message = JSON.stringify({ v: 2, type: 'event', id: 900, key: bump, name: 'press', payload: {} });
   const path = `/${token}/view/${page.connection}`;
   for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/json-patch+json', 'text/json', 'application/json; charset=latin1', '']) {
     const r = await raw(port, { method: 'POST', path, headers: type === '' ? {} : { 'content-type': type }, body: message });
@@ -125,6 +138,12 @@ test('state-changing requests need a JSON content type and stay within their siz
   assert.equal(upload.status, 413);
   const notJson = await raw(port, { method: 'POST', path: `/${token}/answer`, headers: { 'content-type': 'application/json' }, body: '{not json' });
   assert.equal(notJson.status, 400);
+  for (const route of ['info', 'reopen']) {
+    assert.equal((await raw(port, { method: 'POST', path: `/${token}/${route}`, headers: { 'content-type': 'text/plain' }, body: '{}' })).status, 415, route);
+    assert.equal((await raw(port, { method: 'POST', path: `/${token}/${route}`, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ part: 'people', after: 'x'.repeat(5000) }) })).status, 413, route);
+    assert.equal((await raw(port, { method: 'POST', path: `/${token}/${route}`, headers: { 'content-type': 'application/json' }, body: '[1]' })).status, 400, route);
+  }
+  assert.equal((await raw(port, { method: 'POST', path: `/${token}/info`, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ part: 'activity', after: 'x'.repeat(1500) }) })).status, 200, 'a long cursor within the cap is the runtime\'s to read');
   // Nothing reached the app.
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(countText(page.tree()), 'Count 0');
@@ -146,10 +165,13 @@ test('the page and its script carry a strict policy and no CORS headers', async 
   assert.equal(page.headers['referrer-policy'], 'no-referrer');
   assert.equal(page.headers['x-content-type-options'], 'nosniff');
   assert.equal(page.headers['cache-control'], 'no-store');
-  assert.doesNotMatch(page.body, /<script>|<script [^>]*>[^<]/, 'no inline script');
-  // An empty icon in the page itself, so the browser does not ask the server for one; the policy allows data: images.
-  assert.match(page.body, /<link rel="icon" href="data:,">/);
-  assert.match(csp, /img-src [^;]*\bdata:/);
+  // The app's icon comes from the page's own origin, and the manifest too.
+  assert.match(page.body, /<link rel="icon" href="icon.svg"/);
+  assert.match(csp, /img-src 'self'/);
+  assert.match(csp, /manifest-src 'self'/);
+  assert.match(csp, /font-src 'self'/);
+  // The only script element without a source holds JSON, which a browser never runs.
+  assert.equal([...page.body.matchAll(/<script(?: [^>]*)?>/g)].filter((m) => !m[0].includes('src=') && !m[0].includes('type="application/json"')).length, 0);
   noCors(page);
   const script = await raw(port, { path: `/${token}/app.js` });
   assert.equal(script.status, 200);
@@ -188,8 +210,8 @@ test('stored files are served only to their instance, with a policy that runs no
   assert.equal(badData.status, 400);
 });
 
-test('no more event streams than allowed, and the others keep working', async (t) => {
-  const { running, page, port, token } = await started(t, { limits: { streams: 2 } });
+test('no more event streams at one address than allowed, and the others keep working', async (t) => {
+  const { running, page, port, token } = await started(t, { limits: { streamsPerAddress: 2 } });
   const second = await HeadlessPage.open(running.url);
   t.after(() => second.close());
   const third = await raw(port, { path: `/${token}/events`, headers: { accept: 'text/event-stream' } });
@@ -197,11 +219,48 @@ test('no more event streams than allowed, and the others keep working', async (t
   await page.session!.event(byId(page.tree(), 'bump').key, 'press', {});
   await page.treeWhere((tree) => countText(tree) === 'Count 1');
   second.close();
-  await new Promise((r) => setTimeout(r, 100));
-  const fourth = await HeadlessPage.open(running.url);
-  t.after(() => fourth.close());
-  await fourth.ready();
-  assert.equal(countText(fourth.tree()), 'Count 1');
+  const fourth = await eventually(() => HeadlessPage.open(running.url).catch(() => undefined), (p) => p !== undefined, 'the slot to be free');
+  t.after(() => fourth!.close());
+  await fourth!.ready();
+  assert.equal(countText(fourth!.tree()), 'Count 1');
+});
+
+test('requests held open at one address are bounded there and across the members, and never keep the owner out', async (t) => {
+  assert.deepEqual([DEFAULT_LIMITS.streams, DEFAULT_LIMITS.streamsPerAddress, DEFAULT_LIMITS.requestsPerAddress, DEFAULT_LIMITS.requests, DEFAULT_LIMITS.connections], [16, 4, 8, 24, 64]);
+  const dir = tempDir(t);
+  const running = await runApp({
+    definition: writeApp(dir, counterDefinition()),
+    data: join(dir, 'data'),
+    people: [{ id: 'ana', name: 'Ana' }, { id: 'ben', name: 'Ben' }, { id: 'cy', name: 'Cy' }],
+    limits: { requestsPerAddress: 2, requests: 3 },
+  });
+  t.after(() => running.close());
+  const port = Number(new URL(running.url).port);
+  const tokenOf = (id: string): string => new URL(running.people.find((p) => p.id === id)!.urls['browser']!).pathname.split('/')[1]!;
+  const sockets: Socket[] = [];
+  t.after(() => sockets.forEach((s) => s.destroy()));
+  // A request whose body never arrives is held open until the request times out.
+  const hold = (token: string): void => {
+    const s = connect(port, '127.0.0.1');
+    s.on('error', () => {});
+    s.write(`POST /${token}/info HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{`);
+    sockets.push(s);
+  };
+  const info = (token: string): Promise<number> => raw(port, { method: 'POST', path: `/${token}/info`, headers: { 'content-type': 'application/json' }, body: '{"part":"people"}' }).then((r) => r.status);
+  hold(tokenOf('ben'));
+  hold(tokenOf('ben'));
+  const refused = await eventually(() => raw(port, { path: `/${tokenOf('ben')}/` }), (r) => r.status === 503, "Ben's address to be full");
+  assert.equal(refused.headers.connection, 'close');
+  // Cy holds the last request the members may hold together; her next is refused, the owner's are not.
+  hold(tokenOf('cy'));
+  await eventually(() => raw(port, { path: `/${tokenOf('cy')}/` }).then((r) => r.status), (s) => s === 503, 'the members to hold all they may');
+  assert.equal((await raw(port, { path: `/${tokenOf('ana')}/` })).status, 200);
+  const page = await openAllowing(running.url);
+  t.after(() => page.close());
+  assert.equal(await info(tokenOf('ana')), 200);
+  // Once the held requests go, the members' addresses answer again.
+  for (const s of sockets.splice(0)) s.destroy();
+  assert.equal(await eventually(() => raw(port, { path: `/${tokenOf('ben')}/` }).then((r) => r.status), (s) => s === 200, "Ben's address to be free"), 200);
 });
 
 test('the view protocol ignores what it does not define and cannot be used to name state', async (t) => {
@@ -220,7 +279,30 @@ test('the view protocol ignores what it does not define and cannot be used to na
   }
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(countText(page.tree()), 'Count 0');
-  assert.equal(page.open('confirm').length, 0);
+  assert.equal(page.tree().questions.length, 0);
+});
+
+test("another person's token opens nothing of the first's, and nothing a page sends can name another person", async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, counterDefinition());
+  const running = await runApp({ definition: path, data: join(dir, 'data'), people: [{ id: 'ana', name: 'Ana' }, { id: 'ben', name: 'Ben' }] });
+  t.after(() => running.close());
+  const ana = await openAllowing(running.people[0]!.urls['browser']!);
+  t.after(() => ana.close());
+  const ben = await HeadlessPage.open(running.people[1]!.urls['browser']!);
+  t.after(() => ben.close());
+  await ben.ready();
+  const reference = await raw(ana.port, { path: '/' });
+  // Ana's connection through Ben's address is unknown to it.
+  const crossed = await ben.post(`view/${ana.connection}`, JSON.stringify({ v: 2, type: 'event', id: 1, key: byId(ana.tree(), 'bump').key, name: 'press', payload: {} }));
+  assert.deepEqual(shape(crossed), shape(reference));
+  // A request that names a person or an instance is read as the reader's own: the extra names are not read.
+  const named = (await ben.info('people', { person: 'ana', principal: { id: 'ana', kind: 'person' }, app: { id: 'x', instance: 'y' } })).value as { people: { id: string }[] };
+  assert.deepEqual(named.people.map((p) => p.id), ['ana', 'ben']);
+  const upload = await ben.post('upload', JSON.stringify({ name: 'b.txt', mediaType: 'text/plain', data: Buffer.from('ben').toString('base64'), person: 'ana' }));
+  assert.equal(upload.status, 200);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(countText(ana.tree()), 'Count 0');
 });
 
 /** Sends request text as it is, over a plain socket, and returns the whole response. */
