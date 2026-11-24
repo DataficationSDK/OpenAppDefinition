@@ -1080,8 +1080,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
           if (to !== undefined) afterPaint.push(() => to.focus({ preventScroll: false }));
         }
       } else if (entry.element.parentElement !== entry.parent || entry.element.previousElementSibling !== entry.before) {
-        // Attached at another place: the delay before its approving button works starts again.
-        if (entry.parent !== null) entry.shown.restart();
+        // Placed in the page, or attached at another place: the delay before its approving button works starts from now.
+        entry.shown.restart();
         entry.parent = entry.element.parentElement;
         entry.before = entry.element.previousElementSibling;
       }

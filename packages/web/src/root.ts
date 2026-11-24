@@ -151,8 +151,11 @@ export interface HostRoot {
    * The one measure of how long something that approves has been there to
    * be seen: the time since it appeared, since the page last became visible
    * or the window last gained focus, or since its box (`box()`) last moved or
-   * changed size, whichever is latest. The box is measured each time
-   * `elapsed()` is asked, so a press on something that moved finds 0.
+   * changed size, whichever is latest. The box is measured when this is
+   * made or restarted, again once the work that made or restarted it is
+   * done (so a button made before it is placed in the page counts from when
+   * it was placed), and each time `elapsed()` is asked, so a press on
+   * something that moved finds 0.
    */
   activation(box: () => Element | null | undefined): Activation;
   /**
@@ -298,20 +301,31 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     };
     let start = clock();
     let at = look();
+    // A box that is not where it was last measured moved (or was placed) now: the delay starts again from now.
+    const moved = (): boolean => {
+      const now = look();
+      if (sameBox(now, at)) return false;
+      at = now;
+      start = clock();
+      return true;
+    };
+    // Measured again once the work that made or moved it is done: a button made before it was placed in the page,
+    // or moved again by the same work (focus that scrolls it into view, a layout that settles), is measured where
+    // the person will see it, and its delay counts from then. Without this the first press would find it moved.
+    const settled = (): void => {
+      void Promise.resolve().then(moved);
+    };
+    settled();
     return {
       elapsed() {
-        const now = look();
-        if (!sameBox(now, at)) {
-          at = now;
-          start = clock();
-          return 0;
-        }
+        if (moved()) return 0;
         if (doc.visibilityState === 'hidden') return 0;
         return Math.max(0, clock() - Math.max(start, seenAt));
       },
       restart() {
         start = clock();
         at = look();
+        settled();
       },
     };
   };
