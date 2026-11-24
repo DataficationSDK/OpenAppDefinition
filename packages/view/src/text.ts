@@ -15,6 +15,28 @@ function q(v: Json | undefined): string {
   return t.length > 200 ? `${t.slice(0, 200)}...` : t;
 }
 
+/**
+ * A word the outline prints without quoting it (an id, a code, a name from
+ * the definition): as it is when it is a plain word, else quoted as a text
+ * is, so that nothing the app holds can pose as the outline's own words.
+ */
+function word(v: Json | undefined): string {
+  const t = typeof v === 'string' ? v : String(v);
+  return /^[A-Za-z0-9_.:\-#@/+$~]{1,200}$/.test(t) ? t : q(t);
+}
+
+/** A slot instance's id: a key the presenter already wrote as JSON (such as `"flights"` or `3`), or a plain word, as it is; anything else quoted. */
+function instanceId(id: string): string {
+  if (id.startsWith('"')) {
+    try {
+      if (typeof JSON.parse(id) === 'string' && id.length <= 202) return id;
+    } catch {
+      // Not a key written as JSON.
+    }
+  }
+  return word(id);
+}
+
 function shortName(control: string | null): string {
   if (control === null) return 'placeholder';
   return control.startsWith(CORE) ? control.slice(CORE.length) : control;
@@ -78,6 +100,13 @@ function drawnSeries(p: Record<string, Json>): { [key: string]: Json }[] {
   return p['kind'] === 'pie' ? series.slice(0, 1) : series;
 }
 
+/**
+ * A progress's share as the page writes it, a whole percentage by `Intl`
+ * (so 11.5 of 20 is 58%), in one fixed locale so that the outline is the
+ * same on every machine.
+ */
+const SHARE = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 0 });
+
 /** Records of a chart printed, at most. */
 const MAX_RECORDS = 12;
 
@@ -108,7 +137,7 @@ function facts(node: ViewNode): string[] {
       break;
     case 'text':
       out.push(q(p['value']));
-      if (p['style'] !== undefined && p['style'] !== 'body') out.push(String(p['style']));
+      if (p['style'] !== undefined && p['style'] !== 'body') out.push(word(p['style']));
       break;
     case 'heading':
       out.push(`level ${q(p['level'])}`, q(p['value']));
@@ -125,25 +154,25 @@ function facts(node: ViewNode): string[] {
       // As the page shows it: the share of the most, which is 100 when none is given; only money is a format of its own.
       const v = typeof p['value'] === 'number' && Number.isFinite(p['value']) ? p['value'] : undefined;
       const max = typeof p['max'] === 'number' && Number.isFinite(p['max']) && p['max'] > 0 ? p['max'] : 100;
-      const share = v === undefined ? 0 : Math.round((Math.min(max, Math.max(0, v)) / max) * 100);
-      out.push(v === undefined ? 'in progress' : `${q(v)} of ${q(max)} (${share}%)${formatWords(p['format'], p['currency'], CURRENCY_ONLY)}`);
+      const share = v === undefined ? '' : SHARE.format(Math.min(max, Math.max(0, v)) / max);
+      out.push(v === undefined ? 'in progress' : `${q(v)} of ${q(max)} (${share})${formatWords(p['format'], p['currency'], CURRENCY_ONLY)}`);
       break;
     }
     case 'badge':
-      if (p['tone'] !== undefined && p['tone'] !== 'neutral') out.push(String(p['tone']));
+      if (p['tone'] !== undefined && p['tone'] !== 'neutral') out.push(word(p['tone']));
       break;
     case 'alert':
-      out.push(String(p['tone']));
+      out.push(word(p['tone']));
       if (typeof p['message'] === 'string') out.push(q(p['message']));
       if (p['dismissible'] === true) out.push('dismissible');
       break;
     case 'button':
-      if (p['emphasis'] !== undefined && p['emphasis'] !== 'medium') out.push(`${String(p['emphasis'])} emphasis`);
+      if (p['emphasis'] !== undefined && p['emphasis'] !== 'medium') out.push(`${word(p['emphasis'])} emphasis`);
       if (p['destructive'] === true) out.push('destructive');
-      if (typeof p['icon'] === 'string') out.push(`icon ${p['icon']}`);
+      if (typeof p['icon'] === 'string') out.push(`icon ${word(p['icon'])}`);
       break;
     case 'link':
-      if (typeof p['view'] === 'string') out.push(`to view ${p['view']}`);
+      if (typeof p['view'] === 'string') out.push(`to view ${word(p['view'])}`);
       else if (typeof p['url'] === 'string') out.push(`to ${q(p['url'])}`);
       else out.push('to nowhere');
       break;
@@ -151,7 +180,7 @@ function facts(node: ViewNode): string[] {
       out.push(p['source'] === null || p['source'] === undefined ? 'not loaded' : `source ${q(p['source'])}`);
       break;
     case 'icon':
-      out.push(String(p['name']));
+      out.push(word(p['name']));
       break;
     case 'textInput':
     case 'numberInput':
@@ -187,11 +216,11 @@ function facts(node: ViewNode): string[] {
     case 'table':
       out.push(`${q(d['count'] ?? 0)} row(s)`);
       if (d['pageCount'] !== 1) out.push(`page ${q(d['page'])} of ${d['pageCount'] === null ? `unknown${d['hasNext'] === true ? ', more' : ''}` : q(d['pageCount'])}`);
-      if (isObject(d['sort'])) out.push(`sorted by ${q(d['sort']['field'])} ${String(d['sort']['direction'])}`);
+      if (isObject(d['sort'])) out.push(`sorted by ${q(d['sort']['field'])} ${word(d['sort']['direction'])}`);
       if (d['count'] === 0 && typeof p['empty'] === 'string') out.push(`empty ${q(p['empty'])}`);
       break;
     case 'chart':
-      out.push(String(p['kind']), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
+      out.push(word(p['kind']), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
       out.push(`series ${drawnSeries(p).map((s) => `${q(seriesLabel(s))}${formatWords(s['format'] ?? p['format'], s['currency'] ?? p['currency'], NUMBER_FORMATS)}`).join(', ')}`);
       break;
     case 'canvas':
@@ -223,17 +252,17 @@ function labelPropOf(node: ViewNode): string | undefined {
 
 function flags(node: ViewNode): string[] {
   const out: string[] = [];
-  if (node.replaced !== null) out.push(`${node.replaced.by} for ${shortName(node.replaced.requested)}`);
-  if (node.variant !== null) out.push(`variant ${node.variant}`);
+  if (node.replaced !== null) out.push(`${word(node.replaced.by)} for ${word(shortName(node.replaced.requested))}`);
+  if (node.variant !== null) out.push(`variant ${word(node.variant)}`);
   if (node.hidden) out.push('hidden');
   if (node.disabled) out.push('disabled');
   for (const p of node.problems) out.push(`problem: ${p.message}`);
-  for (const b of node.blocked) out.push(`blocked ${b.prop}${b.path} (${b.code})`);
+  for (const b of node.blocked) out.push(`blocked ${word(`${b.prop}${b.path}`)} (${word(b.code)})`);
   for (const d of node.degraded) out.push(`degraded: ${d}`);
   if (node.error !== null) out.push(`error (${node.error.by === 'app' ? "app's words" : "host's words"}): ${node.error.message}`);
-  if (node.handled.length > 0) out.push(`on ${node.handled.join(', ')}`);
+  if (node.handled.length > 0) out.push(`on ${node.handled.map(word).join(', ')}`);
   const bound = Object.entries(node.writable).filter(([, m]) => m === 'bound').map(([k]) => k);
-  if (bound.length > 0) out.push(`bound ${bound.join(', ')}`);
+  if (bound.length > 0) out.push(`bound ${bound.map(word).join(', ')}`);
   return out;
 }
 
@@ -275,7 +304,7 @@ function rows(node: ViewNode, depth: number, out: string[]): void {
     });
     out.push(`${pad}row${row['selected'] === true ? ' [selected]' : ''}: ${parts.join(' | ')}`);
     for (const [field, found] of nested) {
-      out.push(`${pad}  cell ${field}:`);
+      out.push(`${pad}  cell ${word(field)}:`);
       for (const n of found) walk(n, depth + 3, out);
     }
   }
@@ -317,7 +346,7 @@ function walk(node: ViewNode, depth: number, out: string[]): void {
     for (const [slot, instances] of Object.entries(node.slots).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       for (const inst of instances) {
         if (inst.nodes.length === 0) continue;
-        out.push(`${'  '.repeat(depth + 1)}${slot} ${inst.id}:`);
+        out.push(`${'  '.repeat(depth + 1)}${word(slot)} ${instanceId(inst.id)}:`);
         for (const n of inst.nodes) walk(n, depth + 2, out);
       }
     }
@@ -330,10 +359,10 @@ function questionLine(question: Question, byKey: ReadonlyMap<string, ViewNode>):
   const at = question.key === null ? undefined : byKey.get(question.key);
   const where = question.kind === 'agent' ? `asked by agent ${q(question.agent?.name ?? question.agent?.id ?? '')}` : question.kind === 'person' ? 'asked by you from another session' : `at ${at === undefined ? 'a node no longer shown' : `${at.accessibility.role} (${shortName(at.control)})${at.accessibility.label === null ? '' : ` ${q(at.accessibility.label)}`}`}`;
   const message = question.message === null ? '' : ` ${q(question.message.text)} (${question.message.by === 'app' ? "app's words" : "host's words"})`;
-  const cut = Array.isArray(question.cut) && question.cut.length > 0 ? ` [cut: ${question.cut.map((c) => `${c.pointer === '' ? 'the whole input' : c.pointer} of ${c.length} characters`).join(', ')}]` : '';
+  const cut = Array.isArray(question.cut) && question.cut.length > 0 ? ` [cut: ${question.cut.map((c) => `${c.pointer === '' ? 'the whole input' : word(c.pointer)} of ${c.length} characters`).join(', ')}]` : '';
   // The input is printed whole: it is already bounded, and every field of it is part of what is confirmed.
   const input = ` input ${JSON.stringify(question.input)}${cut}`;
-  return `question ${question.id}: confirm ${question.part.length > 0 ? `${question.part.join('.')}.` : ''}${question.action} ${where}${message}${input}`;
+  return `question ${word(question.id)}: confirm ${word(`${question.part.length > 0 ? `${question.part.join('.')}.` : ''}${question.action}`)} ${where}${message}${input}`;
 }
 
 function index(node: ViewNode, byKey: Map<string, ViewNode>): void {
@@ -345,17 +374,17 @@ function index(node: ViewNode, byKey: Map<string, ViewNode>): void {
 /** Renders a resolved surface as an indented plain-text outline: the sections, every shown view, waiting questions and diagnostics. */
 export function renderText(surface: ResolvedSurface): string {
   const out: string[] = [];
-  if (surface.ended) out.push(surface.end === null ? 'session ended' : `session ended (${surface.end.reason})`);
-  if (surface.sections !== null) out.push(`sections: ${surface.sections.length === 0 ? '(none offered)' : surface.sections.map((s) => `${s.current ? '*' : ''}${q(s.label)} (${s.view}${s.icon === null ? '' : `, icon ${s.icon}`})`).join(', ')}`);
+  if (surface.ended) out.push(surface.end === null ? 'session ended' : `session ended (${word(surface.end.reason)})`);
+  if (surface.sections !== null) out.push(`sections: ${surface.sections.length === 0 ? '(none offered)' : surface.sections.map((s) => `${s.current ? '*' : ''}${q(s.label)} (${word(s.view)}${s.icon === null ? '' : `, icon ${word(s.icon)}`})`).join(', ')}`);
   const views = surface.views;
   const header = (i: number): string => {
     const v = views[i]!;
     const top = i === views.length - 1;
     const place = surface.depth > 1 ? ` [${v.position + 1} of ${surface.depth}]` : '';
-    return `view ${v.view}${v.title === null ? '' : ` ${q(v.title)}`}${place}${top && surface.canGoBack ? ' [can go back]' : ''}${v.modal === null ? '' : ' [dialog open]'}`;
+    return `view ${word(v.view)}${v.title === null ? '' : ` ${q(v.title)}`}${place}${top && surface.canGoBack ? ' [can go back]' : ''}${v.modal === null ? '' : ' [dialog open]'}`;
   };
   out.push(views.length === 0 ? 'view (none)' : header(0));
-  out.push(`design ${surface.design.id} ${surface.design.version}${surface.design.mode === null ? '' : ` mode ${surface.design.mode}`}`);
+  out.push(`design ${word(surface.design.id)} ${word(surface.design.version)}${surface.design.mode === null ? '' : ` mode ${word(surface.design.mode)}`}`);
   const byKey = new Map<string, ViewNode>();
   views.forEach((v, i) => {
     if (i > 0) out.push(header(i));
@@ -368,7 +397,7 @@ export function renderText(surface: ResolvedSurface): string {
   for (const question of surface.questions) out.push(questionLine(question, byKey));
   if (surface.diagnostics.length > 0) {
     out.push('diagnostics:');
-    for (const d of surface.diagnostics) out.push(`  ${d.code}: ${d.message}${d.pointer === undefined ? '' : ` at ${d.part !== undefined && d.part.length > 0 ? `${d.part.join('.')}:` : ''}${d.pointer}`}`);
+    for (const d of surface.diagnostics) out.push(`  ${word(d.code)}: ${d.message}${d.pointer === undefined ? '' : ` at ${word(`${d.part !== undefined && d.part.length > 0 ? `${d.part.join('.')}:` : ''}${d.pointer}`)}`}`);
   }
   return `${out.join('\n')}\n`;
 }

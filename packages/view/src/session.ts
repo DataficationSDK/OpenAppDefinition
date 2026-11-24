@@ -36,8 +36,13 @@ const MAX_KEY = 16384;
 const MAX_NAME = 128;
 const MAX_NOTES = 10;
 
+/** The refusals the session makes in its own words, never the app's, told apart by `LocalSession.refusedHere`. */
+const OWN_REFUSALS = new WeakSet<ViewError>();
+
 function refuse(message: string, code = 'action.forbidden'): SessionResult {
-  return { ok: false, error: { code, message } };
+  const error = { code, message };
+  OWN_REFUSALS.add(error);
+  return { ok: false, error };
 }
 
 const ENDED: SessionResult = refuse('the session has ended', 'action.failed');
@@ -189,6 +194,15 @@ export class LocalSession implements ViewSession {
   }
 
   // Reading
+
+  /**
+   * Whether a result this session gave is a refusal in its own words (a
+   * value an input does not take, a request it cannot serve now) and not
+   * the app's: an app may refuse in the same code and words.
+   */
+  refusedHere(result: SessionResult): boolean {
+    return !result.ok && OWN_REFUSALS.has(result.error);
+  }
 
   current(): ResolvedSurface {
     return this.tree;

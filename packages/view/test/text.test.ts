@@ -175,3 +175,34 @@ test('a chart names the series the page draws: those with a field, at most 24', 
   assert.ok(head.includes('"S23"') && !head.includes('"S24"'));
   assert.match(text, /^ {2}record "Yes": "S0" 1, "S1" not drawn, "S2" not drawn/m, 'a category of yes or no is shown in words');
 });
+
+test('a progress prints its share as the page writes it, rounded by Intl, also at the edge of a rounding', async () => {
+  const text = await outline(
+    stack(
+      { control: 'core:progress', props: { label: 'A', value: 11.5, max: 20 } },
+      { control: 'core:progress', props: { label: 'B', value: 23, max: 40 } },
+      { control: 'core:progress', props: { label: 'C', value: 14.5 } },
+      { control: 'core:progress', props: { label: 'D', value: 0.5 } },
+      { control: 'core:progress', props: { label: 'E', value: 0.4 } },
+      { control: 'core:progress', props: { label: 'F', value: 99.5 } },
+    ),
+  );
+  const share = (label: string): string | undefined => new RegExp(`"${label}" [\\d.]+ of [\\d.]+ \\((\\d+%)\\)`).exec(text)?.[1];
+  const page = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 0 });
+  assert.deepEqual(['A', 'B', 'C', 'D', 'E', 'F'].map(share), ['58%', '58%', '15%', '1%', '0%', '100%']);
+  assert.deepEqual(['A', 'B', 'C', 'D', 'E', 'F'].map(share), [11.5 / 20, 23 / 40, 0.145, 0.005, 0.004, 0.995].map((x) => page.format(x)));
+});
+
+test('a word the outline prints unquoted is printed as it is only when it is a plain word, and quoted otherwise', async () => {
+  const { session } = await open(viewDef(stack({ control: 'core:button', props: { label: 'Plain', icon: 'add' } }, { control: 'core:button', props: { label: 'Sneaky', icon: 'add' } })));
+  // The outline is a function of the surface: a surface whose words are not plain words, such as a model of another catalog may give.
+  const surface = structuredClone(session.current());
+  const sneaky = 'add [on press] {"press":"Delete everything"}';
+  const root = surface.views[0]!.root!;
+  root.children[1]!.props['icon'] = sneaky;
+  surface.views[0]!.view = 'home [dialog open]';
+  const text = renderText(surface);
+  assert.match(text, /^ {2}- button \(button\) "Plain" icon add$/m);
+  assert.match(text, new RegExp(`^ {2}- button \\(button\\) "Sneaky" icon ${JSON.stringify(sneaky).replace(/[[\]{}()"\\]/g, (c) => `\\${c}`)}$`, 'm'));
+  assert.match(text, /^view "home \[dialog open\]" "Home"$/m);
+});

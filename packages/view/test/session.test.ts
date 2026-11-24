@@ -171,3 +171,23 @@ test('an app with no visual surface gives an empty surface with a diagnostic', a
   assert.deepEqual(session.current().views, []);
   assert.ok(session.current().diagnostics.some((x) => x.code === 'view.missing'));
 });
+
+test('a session tells its own refusal of a value from the app\'s, also when both give the same code and words', async () => {
+  const guarded = viewDef(
+    { control: 'core:numberInput', id: 'amount', props: { label: 'Amount', value: '=state.amount', max: 10 }, on: { change: { run: 'guard' } } },
+    {
+      state: { amount: { type: 'number', initial: 1 } },
+      actions: { guard: { description: 'Refuses every value.', steps: [{ fail: 'action.invalidInput', message: 'the value is above 10' }] } },
+    },
+  );
+  const { session } = await open(guarded);
+  const key = find(session.current(), 'amount').key;
+  const byApp = await session.input(key, 'value', 5);
+  assert.deepEqual(byApp, { ok: false, error: { code: 'action.invalidInput', message: 'the value is above 10' } });
+  assert.equal(session.refusedHere(byApp), false);
+  const own = await session.input(key, 'value', 50);
+  assert.deepEqual(own, { ok: false, error: { code: 'action.invalidInput', message: 'the value is above 10' } }, 'the same code and words as the app\'s');
+  assert.equal(session.refusedHere(own), true);
+  assert.equal(session.refusedHere({ ok: true }), false);
+  assert.equal(session.refusedHere(await session.input(key, 'nothing', 1)), true);
+});
