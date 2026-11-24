@@ -9,7 +9,7 @@
 import { clean, setAttr } from '../dom.ts';
 import type { Json, SessionResult, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
-import { bool, fieldNum, fieldStr, int, isPlain, list, num, oneOf, str } from '../paint/tree.ts';
+import { bool, field, fieldNum, fieldStr, int, isPlain, list, num, oneOf, str } from '../paint/tree.ts';
 import { fromZoned, isIsoDate, isIsoStamp, isIsoTime, pad2, zonedParts } from '../paint/format.ts';
 import { Touched, describe, fieldShell, inHeadedCell, keyed, labelOf, sendValue, setText } from './common.ts';
 
@@ -443,21 +443,34 @@ export const toggle: ControlRenderer = (ctx) => {
   };
 };
 
+/** A choice option's value: text, a number or a boolean. */
+type ChoiceValue = string | number | boolean;
+
 interface Option {
-  value: string;
+  /** How the page names the option: text is its own name; a number or a boolean is marked, so that 3 and "3" stay two options. */
+  key: string;
+  value: ChoiceValue;
   label: string;
   description: string;
+}
+
+function keyOf(v: unknown): string | undefined {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return `\u0000n${v}`;
+  if (typeof v === 'boolean') return `\u0000b${v}`;
+  return undefined;
 }
 
 function optionsOf(node: ViewNode): Option[] {
   const out: Option[] = [];
   const seen = new Set<string>();
   for (const o of list(node.props, 'options')) {
-    const value = fieldStr(o, 'value');
+    const value = field(o, 'value');
+    const key = keyOf(value);
     const label = fieldStr(o, 'label');
-    if (value === undefined || seen.has(value)) continue;
-    seen.add(value);
-    out.push({ value, label: clean(label ?? value, 300), description: clean(fieldStr(o, 'description') ?? '', 500) });
+    if (key === undefined || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, value: value as ChoiceValue, label: clean(label ?? String(value), 300), description: clean(fieldStr(o, 'description') ?? '', 500) });
   }
   return out;
 }
@@ -478,7 +491,8 @@ export const choice: ControlRenderer = (ctx) => {
   const name = ctx.id('choice-group');
 
   const sync = (node: ViewNode): void => {
-    const value = str(node.props, 'value') ?? null;
+    // The picked option by its name in the page; the value itself is sent as the option gives it.
+    const value = keyOf(field(node.props, 'value')) ?? null;
     touch.observe(value, false);
     const options = optionsOf(node);
     const wanted: 'radio' | 'select' = options.length <= RADIO_LIMIT && options.length > 0 ? 'radio' : 'select';
@@ -492,7 +506,7 @@ export const choice: ControlRenderer = (ctx) => {
         shell = fieldShell(ctx, id, 'label');
         select = h('select', { class: 'oad-select', attrs: { id } });
         select.addEventListener('change', () => {
-          const v = select!.value === '' ? null : select!.value;
+          const v = select!.value === '' ? null : (optionsOf(ctx.node()).find((o) => o.key === select!.value)?.value ?? null);
           touch.touch();
           resyncOnRefusal(touch.send(ctx, v), () => sync(ctx.node()));
         });
@@ -512,18 +526,18 @@ export const choice: ControlRenderer = (ctx) => {
     if (mode === 'select' && select !== undefined) {
       const items: { id: string; item: Option | null }[] = [];
       if (value === null || !required) items.push({ id: '\u0000none', item: null });
-      for (const o of options) items.push({ id: o.value, item: o });
+      for (const o of options) items.push({ id: o.key, item: o });
       const map = new Map<string, HTMLElement>();
       for (const el of Array.from(select.children) as HTMLElement[]) map.set(el.getAttribute('data-id') ?? '', el);
       keyed(
         select,
         map,
         items,
-        (o, key) => h('option', { attrs: { value: o === null ? '' : o.value, 'data-id': key } }),
+        (o, key) => h('option', { attrs: { value: o === null ? '' : o.key, 'data-id': key } }),
         (el, o) => setText(el, o === null ? (required ? 'Choose one' : 'None') : o.label),
         () => {},
       );
-      if (!isFocused(select) || select.value !== (value ?? '')) select.value = value !== null && options.some((o) => o.value === value) ? value : '';
+      if (!isFocused(select) || select.value !== (value ?? '')) select.value = value !== null && options.some((o) => o.key === value) ? value : '';
       select.disabled = node.disabled;
       setAttr(select, 'aria-required', required ? 'true' : null);
       const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: touch.value, required });
@@ -533,15 +547,17 @@ export const choice: ControlRenderer = (ctx) => {
       keyed(
         box,
         radios,
-        options.map((o) => ({ id: o.value, item: o })),
+        options.map((o) => ({ id: o.key, item: o })),
         (o) => {
           const rid = ctx.id('radio');
           const descId = ctx.id('radio-desc');
-          const input = h('input', { attrs: { type: 'radio', name, id: rid, value: o.value } });
+          const input = h('input', { attrs: { type: 'radio', name, id: rid, value: o.key } });
           input.addEventListener('change', () => {
             if (!input.checked) return;
+            const picked = optionsOf(ctx.node()).find((x) => x.key === input.value);
+            if (picked === undefined) return;
             touch.touch();
-            resyncOnRefusal(touch.send(ctx, input.value), () => sync(ctx.node()));
+            resyncOnRefusal(touch.send(ctx, picked.value), () => sync(ctx.node()));
           });
           return h(
             'label',
@@ -558,7 +574,7 @@ export const choice: ControlRenderer = (ctx) => {
           setText(desc, o.description);
           setAttr(desc, 'hidden', o.description === '');
           setAttr(input, 'aria-describedby', o.description === '' ? null : desc.id);
-          input.checked = o.value === value;
+          input.checked = o.key === value;
           input.disabled = node.disabled;
         },
         () => {},
@@ -583,7 +599,7 @@ export const multiChoice: ControlRenderer = (ctx) => {
   const boxes = new Map<string, HTMLElement>();
   const touch = new Touched();
 
-  const current = (): string[] => {
+  const current = (): ChoiceValue[] => {
     const node = ctx.node();
     const options = optionsOf(node);
     const picked = new Set<string>();
@@ -591,19 +607,19 @@ export const multiChoice: ControlRenderer = (ctx) => {
       const input = el.querySelector('input') as HTMLInputElement;
       if (input.checked) picked.add(input.value);
     }
-    return options.filter((o) => picked.has(o.value)).map((o) => o.value);
+    return options.filter((o) => picked.has(o.key)).map((o) => o.value);
   };
   const sync = (node: ViewNode): void => {
     touch.observe(list(node.props, 'value'), false);
-    const values = new Set(list(node.props, 'value').filter((v): v is string => typeof v === 'string'));
+    const values = new Set(list(node.props, 'value').map(keyOf).filter((k): k is string => k !== undefined));
     const options = optionsOf(node);
     keyed(
       box,
       boxes,
-      options.map((o) => ({ id: o.value, item: o })),
+      options.map((o) => ({ id: o.key, item: o })),
       (o) => {
         const cid = ctx.id('check');
-        const input = h('input', { attrs: { type: 'checkbox', id: cid, value: o.value } });
+        const input = h('input', { attrs: { type: 'checkbox', id: cid, value: o.key } });
         input.addEventListener('change', () => {
           touch.touch();
           resyncOnRefusal(touch.send(ctx, current()), () => sync(ctx.node()));
@@ -622,7 +638,7 @@ export const multiChoice: ControlRenderer = (ctx) => {
         setText(desc, o.description);
         setAttr(desc, 'hidden', o.description === '');
         setAttr(input, 'aria-describedby', o.description === '' ? null : desc.id);
-        input.checked = values.has(o.value);
+        input.checked = values.has(o.key);
         input.disabled = node.disabled;
       },
       () => {},

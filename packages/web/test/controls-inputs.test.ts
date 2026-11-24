@@ -190,6 +190,43 @@ test('multiChoice: checkboxes; the picked values are sent in the order of the op
   await p.close();
 });
 
+test('choice and multiChoice: options whose values are numbers or yes and no are shown, marked as picked and sent as they are', async () => {
+  const periods = [{ value: 3, label: '3 months' }, { value: 6, label: '6 months' }, { value: 12, label: '12 months' }];
+  const p = paint(view(input('choice', { label: 'Period', options: periods, value: 6 })));
+  const radios = Array.from(p.el('/i').querySelectorAll('input[type="radio"]')) as HTMLInputElement[];
+  assert.deepEqual(radios.map((r) => r.checked), [false, true, false], 'every option is offered and the picked one is marked');
+  radios[2]!.checked = true;
+  fire(p.window, radios[2]!, 'change');
+  await settle();
+  assert.deepEqual(p.session.requests.at(-1), { kind: 'input', key: '/i', prop: 'value', value: 12 }, 'a number is sent as a number');
+
+  // Text "3" and the number 3 are two options; an option without a label shows its value.
+  const mixed = [{ value: '3', label: 'Text three' }, { value: 3, label: 'Number three' }, { value: true, label: 'Yes' }, { value: false, label: 'No' }, { value: 5 }];
+  p.session.push(view(input('choice', { label: 'Mixed', options: mixed, value: false })));
+  await settle();
+  const select = p.el('/i').querySelector('select') as HTMLSelectElement;
+  const offered = Array.from(select.options);
+  assert.deepEqual(offered.map((o) => o.textContent), ['None', 'Text three', 'Number three', 'Yes', 'No', '5']);
+  assert.equal(offered.find((o) => o.value === select.value)?.textContent, 'No', 'the picked option is shown, also when it is false');
+  for (const words of ['Number three', 'Text three', 'Yes', 'No', '5']) {
+    select.value = offered.find((o) => o.textContent === words)!.value;
+    fire(p.window, select, 'change');
+  }
+  await settle();
+  assert.deepEqual(p.session.requests.slice(-5).map((c) => c.value), [3, '3', true, false, 5]);
+  await p.close();
+
+  const days = [{ value: 1, label: 'Mon' }, { value: 2, label: 'Tue' }, { value: 3, label: 'Wed' }];
+  const q = paint(view(input('multiChoice', { label: 'Days', options: days, value: [3] })));
+  const boxes = Array.from(q.el('/i').querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+  assert.deepEqual(boxes.map((b) => b.checked), [false, false, true]);
+  boxes[0]!.checked = true;
+  fire(q.window, boxes[0]!, 'change');
+  await settle();
+  assert.deepEqual(q.session.requests, [{ kind: 'input', key: '/i', prop: 'value', value: [1, 3] }]);
+  await q.close();
+});
+
 test('slider: a native range with a formatted value; moving it is sent at a pace and at once on release', async () => {
   const p = paint(view(input('slider', { label: 'Seconds', min: 30, max: 180, step: 15, value: 90 })));
   const range = p.el('/i').querySelector('input[type="range"]') as HTMLInputElement;
