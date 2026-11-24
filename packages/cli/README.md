@@ -628,8 +628,10 @@ and by nobody else: no tool answers a permission or approves one in advance.
 
 For a client that draws pages under tool calls, the tools also carry the
 app's screen: a preview of the app on its sample data, shown in the chat.
-`--no-screen` turns that off for every client, and the tools then answer in
-text only.
+For such a client the app is shown there, and it is started in your browser
+only when you ask for it. `--no-screen` turns that off for every client, and
+the tools then answer in text only: each app they create is started and its
+address given, as for a client that draws nothing.
 
 `oad author --print-config [--drafts <dir>]` prints, instead of serving, the
 entry for an MCP client's configuration, with the absolute paths of this

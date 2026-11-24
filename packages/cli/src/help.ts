@@ -488,7 +488,8 @@ page, and by nobody else: no tool answers a permission.
 
 For a client that draws pages under tool calls, the tools that create,
 change, take back or open an app also show its screen in the chat: a
-preview of the app on its sample data that keeps nothing.
+preview of the app on its sample data that keeps nothing. For such a client
+an app is started in the browser only when the person asks for it.
 
 Options:
   --drafts <dir>          the drafts folder (default: oad-drafts in your home
