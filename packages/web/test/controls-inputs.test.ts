@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fire, node, paint, press, settle, type, view, wait } from './paint-helpers.ts';
+import { BASE_CSS } from '../src/index.ts';
 
 const writable = { value: 'bound' as const };
 const input = (name: string, props: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -89,6 +90,19 @@ test('numberInput: a spinbutton that reads the locale, formats with Intl, steps 
   await settle();
   assert.deepEqual(p.session.requests.at(-1), { kind: 'input', key: '/i', prop: 'value', value: 0.4 });
   await p.close();
+});
+
+test('dateInput: on an iPhone or iPad the page draws the field, so it keeps the width and height of the other fields', () => {
+  // Left to itself the browser there sizes a date field apart from the rules for fields: it sticks out of its place and is lower than its neighbours.
+  const block = /@supports \(-webkit-touch-callout: none\) \{([^@]*?)\n\}/.exec(BASE_CSS)?.[1] ?? '';
+  assert.match(block, /\.oad-root \.oad-c-date \{[^}]*-webkit-appearance: none; appearance: none;/);
+  assert.match(block, /\.oad-root \.oad-c-date::-webkit-date-and-time-value \{[^}]*text-align: start;/);
+  // The field itself carries the class those rules name, in each of its modes.
+  for (const mode of ['date', 'datetime', 'time']) {
+    const p = paint(view(input('dateInput', { label: 'When', mode })));
+    const field = p.el('/i').querySelector('input') as HTMLInputElement;
+    assert.ok(field.classList.contains('oad-input') && field.classList.contains('oad-c-date'), mode);
+  }
 });
 
 test('dateInput: native fields by mode; a date and time is shown in the person’s time zone and sent in UTC', async () => {

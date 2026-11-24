@@ -583,6 +583,11 @@ const RULES = `
 .oad-root .oad-c-choice-set[aria-invalid="true"] .oad-c-options { border-inline-start: 2px solid var(--oad-ui-danger); padding-inline-start: 12px; }
 .oad-root .oad-select { -webkit-appearance: none; appearance: none; padding-inline-end: 36px; cursor: pointer; background-image: linear-gradient(45deg, transparent 50%, var(--oad-ui-secondary) 50%), linear-gradient(135deg, var(--oad-ui-secondary) 50%, transparent 50%); background-position: calc(100% - 19px) 52%, calc(100% - 14px) 52%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
 .oad-root .oad-select:dir(rtl) { background-position: 14px 52%, 19px 52%; }
+/* An iPhone or iPad draws a date or time field at a size of its own: wider than its place, lower than the other fields, its text in the middle. There the page draws it, like every other field. */
+@supports (-webkit-touch-callout: none) {
+  .oad-root .oad-c-date { -webkit-appearance: none; appearance: none; line-height: 42px; text-align: start; }
+  .oad-root .oad-c-date::-webkit-date-and-time-value { text-align: start; margin: 0; }
+}
 .oad-root .oad-c-range-row { display: flex; align-items: center; gap: var(--oad-ui-m); min-width: 0; }
 .oad-root .oad-c-range { flex: 1 1 auto; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--oad-ui-accent); }
 .oad-root .oad-c-range-value { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; font-weight: var(--oad-ui-strong); }
