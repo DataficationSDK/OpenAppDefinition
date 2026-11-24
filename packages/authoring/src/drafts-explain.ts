@@ -160,8 +160,9 @@ export async function explainFiles(input: ExplainInput, loaded: (checkMs: number
 let running = 0;
 const waiting: (() => void)[] = [];
 
-/** Waits for a turn, until `endsAt` at most. True once the turn has come. */
-function turn(endsAt: number): Promise<boolean> | boolean {
+/** Waits for a turn, until `endsAt` at most, or until `signal` is aborted. True once the turn has come. */
+function turn(endsAt: number, signal?: AbortSignal): Promise<boolean> | boolean {
+  if (signal?.aborted === true) return false;
   if (running < MAX_EXPLAINING) {
     running++;
     return true;
@@ -169,14 +170,19 @@ function turn(endsAt: number): Promise<boolean> | boolean {
   return new Promise<boolean>((resolve) => {
     const go = (): void => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', leave);
       running++;
       resolve(true);
     };
-    const timer = setTimeout(() => {
+    const leave = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', leave);
       const at = waiting.indexOf(go);
       if (at >= 0) waiting.splice(at, 1);
       resolve(false);
-    }, Math.max(0, endsAt - Date.now()));
+    };
+    const timer = setTimeout(leave, Math.max(0, endsAt - Date.now()));
+    signal?.addEventListener('abort', leave, { once: true });
     waiting.push(go);
   });
 }
@@ -208,16 +214,24 @@ function fromThread(m: unknown): Explained | undefined {
   return out;
 }
 
-/** Why a thread gave no result. */
-type Ended = 'limit' | 'memory' | 'failed' | 'unreadable';
+/** Why a thread gave no result: 'closed' when the store that started it was closed. */
+type Ended = 'limit' | 'memory' | 'failed' | 'unreadable' | 'closed';
+
+/** Why the work of a change was not worked out when its store was closed. */
+const CLOSED_WORDS = 'working out what the change does was stopped because the server is closing';
 
 /**
  * Runs one job in a thread of its own, started from `entry`, with a bound
  * on its memory, and ends the thread at `endsAt` or once `handle` takes a
- * message as the result, whatever the thread is doing then. Never rejects.
+ * message as the result, whatever the thread is doing then, or at once
+ * when `signal` is aborted. Never rejects.
  */
-function runWorker<T>(entry: URL, data: unknown, endsAt: number, handle: (m: Record<string, unknown>) => T | undefined, ended: (why: Ended) => T, started?: () => void): Promise<T> {
+function runWorker<T>(entry: URL, data: unknown, endsAt: number, handle: (m: Record<string, unknown>) => T | undefined, ended: (why: Ended) => T, started?: () => void, signal?: AbortSignal): Promise<T> {
   return new Promise<T>((resolve) => {
+    if (signal?.aborted === true) {
+      resolve(ended('closed'));
+      return;
+    }
     let worker: Worker;
     try {
       worker = new Worker(entry, {
@@ -239,12 +253,15 @@ function runWorker<T>(entry: URL, data: unknown, endsAt: number, handle: (m: Rec
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', close);
       worker.terminate().then(
         () => resolve(r),
         () => resolve(r),
       );
     };
     const timer = setTimeout(() => finish(ended('limit')), Math.max(0, endsAt - Date.now()));
+    const close = (): void => finish(ended('closed'));
+    signal?.addEventListener('abort', close, { once: true });
     worker.on('online', () => started?.());
     worker.on('message', (m: unknown) => {
       const r = handle(m !== null && typeof m === 'object' ? (m as Record<string, unknown>) : {});
@@ -260,12 +277,13 @@ function runWorker<T>(entry: URL, data: unknown, endsAt: number, handle: (m: Rec
  * Works out what a change does in a thread of its own, started from
  * `entry`, and ends the thread at `timeoutMs`, counted from the call, or
  * when it fails. Never rejects: when no result comes, the result says why in
- * `toldUnknown`. `started` is told once the thread runs.
+ * `toldUnknown`. `started` is told once the thread runs. A thread still
+ * running when `signal` is aborted is ended at once.
  */
-export async function explainInThread(input: ExplainInput, timeoutMs: number, options: { entry?: URL; started?: () => void } = {}): Promise<Explained> {
+export async function explainInThread(input: ExplainInput, timeoutMs: number, options: { entry?: URL; started?: () => void; signal?: AbortSignal } = {}): Promise<Explained> {
   const endsAt = Date.now() + timeoutMs;
   const limit = `working out what the change does reached its time limit of ${timeoutMs} ms and was stopped`;
-  if (!(await turn(endsAt))) return unknown(`${limit} while it waited for its turn (at most ${MAX_EXPLAINING} changes are worked out at once)`);
+  if (!(await turn(endsAt, options.signal))) return unknown(options.signal?.aborted === true ? CLOSED_WORDS : `${limit} while it waited for its turn (at most ${MAX_EXPLAINING} changes are worked out at once)`);
   let checkMs: number | undefined;
   const withCheck = (r: Explained): Explained => (checkMs === undefined ? r : { ...r, checkMs });
   const words: Record<Ended, string> = {
@@ -273,6 +291,7 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
     memory: `working out what the change does ran out of memory (it may use ${EXPLAIN_HEAP_MB} MB) and was stopped`,
     failed: 'working out what the change does stopped because something went wrong inside it',
     unreadable: 'working out what the change does gave no result the tools could read',
+    closed: CLOSED_WORDS,
   };
   try {
     return await runWorker<Explained>(
@@ -291,6 +310,7 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
       },
       (why) => withCheck(unknown(words[why])),
       options.started,
+      options.signal,
     );
   } finally {
     done();
@@ -308,11 +328,11 @@ export async function checkFiles(input: CheckInput): Promise<number> {
  * How long the checks a start runs take for a definition and its sample
  * document, timed in a thread of its own ended at `timeoutMs`: a number of
  * milliseconds, or undefined when the thread could not say in time. Never
- * rejects.
+ * rejects. A thread still running when `signal` is aborted is ended at once.
  */
-export async function checkInThread(input: CheckInput, timeoutMs: number, entry: URL = EXPLAIN_WORKER): Promise<number | undefined> {
+export async function checkInThread(input: CheckInput, timeoutMs: number, entry: URL = EXPLAIN_WORKER, signal?: AbortSignal): Promise<number | undefined> {
   const endsAt = Date.now() + timeoutMs;
-  if (!(await turn(endsAt))) return undefined;
+  if (!(await turn(endsAt, signal))) return undefined;
   try {
     return await runWorker<number | undefined>(
       entry,
@@ -323,6 +343,8 @@ export async function checkInThread(input: CheckInput, timeoutMs: number, entry:
         return m['kind'] === 'checked' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.ceil(ms) : undefined;
       },
       () => undefined,
+      undefined,
+      signal,
     );
   } finally {
     done();
@@ -336,11 +358,12 @@ export type Undone = { ok: true; history: History; document: unknown } | { ok: f
  * Takes back the last entry of a history with core's `undoLast`, in a thread
  * of its own ended at `timeoutMs`: replaying a history checks the digest of
  * the document after every entry, which takes time that grows with the
- * entries and the size of the document. Never rejects.
+ * entries and the size of the document. Never rejects. A thread still
+ * running when `signal` is aborted is ended at once.
  */
-export async function undoInThread(input: { history: History; current: unknown; base?: unknown }, timeoutMs: number, entry: URL = EXPLAIN_WORKER): Promise<Undone> {
+export async function undoInThread(input: { history: History; current: unknown; base?: unknown }, timeoutMs: number, entry: URL = EXPLAIN_WORKER, signal?: AbortSignal): Promise<Undone> {
   const endsAt = Date.now() + timeoutMs;
-  if (!(await turn(endsAt))) return { ok: false, why: 'limit' };
+  if (!(await turn(endsAt, signal))) return { ok: false, why: signal?.aborted === true ? 'closed' : 'limit' };
   try {
     return await runWorker<Undone>(
       entry,
@@ -348,6 +371,8 @@ export async function undoInThread(input: { history: History; current: unknown; 
       endsAt,
       (m) => (m['kind'] === 'undone' && isHistory(m['history']) ? { ok: true, history: m['history'], document: m['document'] } : m['kind'] === 'not-undone' ? { ok: false, why: 'replay' } : { ok: false, why: 'unreadable' }),
       (why) => ({ ok: false, why }),
+      undefined,
+      signal,
     );
   } finally {
     done();

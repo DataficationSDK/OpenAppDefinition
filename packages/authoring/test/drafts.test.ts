@@ -160,7 +160,7 @@ test('a history that cannot be read is kept aside under a name that says so, and
   assert.equal(readFileSync(join(folder, 'counter', aside[0]!), 'utf8'), '{ not json');
   const entries = readHistoryFile(folder, 'counter').entries;
   assert.equal(entries.length, 2);
-  assert.deepEqual(entries[0]!.by, { kind: 'person', id: 'local-user' });
+  assert.deepEqual(entries[0]!.by, { kind: 'agent', id: 'authoring-tools' });
   assert.deepEqual(entries[0]!.patch, [{ op: 'add', path: '', value: counter() }]);
   // The change made after it can be taken back.
   const undone = await drafts.undoDraft({ name: 'counter', by: AGENT });

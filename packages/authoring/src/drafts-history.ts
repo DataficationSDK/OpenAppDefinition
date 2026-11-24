@@ -7,7 +7,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { digest } from '@openappdefinition/core';
 import type { History, HistoryAuthor, HistoryEntry } from '@openappdefinition/core';
-import { DraftFileError, readJsonBounded } from './drafts-files.ts';
+import { DraftFileError, indentedExtra, readJsonBounded } from './drafts-files.ts';
 
 /** Entries a history holds at most, and the largest history file, in bytes. */
 export const MAX_HISTORY_ENTRIES = 200;
@@ -125,10 +125,11 @@ export function historyFits(history: History): boolean {
 /** The text of a history file as the tools write it, or undefined when it would be larger than the bound: such a history is never written. */
 export function historyText(history: History): string | undefined {
   if (history.entries.length > MAX_HISTORY_ENTRIES) return undefined;
-  const pretty = `${JSON.stringify(history, null, 2)}\n`;
-  if (Buffer.byteLength(pretty, 'utf8') <= MAX_HISTORY_BYTES) return pretty;
   const compact = `${JSON.stringify(history)}\n`;
-  return Buffer.byteLength(compact, 'utf8') <= MAX_HISTORY_BYTES ? compact : undefined;
+  const bytes = Buffer.byteLength(compact, 'utf8');
+  if (bytes > MAX_HISTORY_BYTES) return undefined;
+  // The indented text is built only when it is known to fit.
+  return bytes + indentedExtra(history, MAX_HISTORY_BYTES - bytes) <= MAX_HISTORY_BYTES ? `${JSON.stringify(history, null, 2)}\n` : compact;
 }
 
 /** How deep core's diff writes pointers: a value that differs further down is replaced at that depth. */
@@ -194,8 +195,21 @@ export async function asideName(folder: string, why: 'rolled-over' | 'unreadable
   return name;
 }
 
-/** The histories a roll-over moved aside in a draft folder, oldest first. */
-export async function rolledOver(folder: string): Promise<string[]> {
+/**
+ * The histories moved aside in a draft folder for one reason, oldest first:
+ * by the time in the name, then by the number `asideName` adds to a second
+ * name of the same time.
+ */
+export async function setAside(folder: string, why: 'rolled-over' | 'unreadable'): Promise<string[]> {
+  const prefix = why === 'rolled-over' ? ROLLED_PREFIX : UNREADABLE_PREFIX;
   const names = await readdir(folder).catch(() => [] as string[]);
-  return names.filter((n) => n.startsWith(ROLLED_PREFIX) && n.endsWith('.json')).sort();
+  const order = (n: string): [string, number] => {
+    const m = /^(.*?)(?:-([0-9]+))?\.json$/.exec(n.slice(prefix.length))!;
+    return [m[1]!, m[2] === undefined ? 1 : Number(m[2])];
+  };
+  return names
+    .filter((n) => n.startsWith(prefix) && n.endsWith('.json'))
+    .map((n) => [n, ...order(n)] as const)
+    .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[2] - b[2]))
+    .map((e) => e[0]);
 }

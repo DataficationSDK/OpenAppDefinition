@@ -19,7 +19,7 @@ import { parsePointer } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
-import { OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
+import { OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, majorAbove, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
 import type { DraftRefusal, Drafts } from './drafts.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
@@ -44,8 +44,8 @@ const RELIED_ON = 'something other apps or agents may rely on (an action, an inp
 export const MAX_CALLS = 8;
 /** The longest text read_app returns. */
 export const MAX_READ_CHARS = 200_000;
-/** The author id recorded for a client that gives no name. */
-export const DEFAULT_AUTHOR_ID = 'authoring-tools';
+/** The author id recorded for a client that gives no name, or a blank one: never the tools' own id. */
+export const DEFAULT_AUTHOR_ID = 'unnamed-client';
 
 export interface AuthoringServerOptions {
   /** The drafts folder, an absolute path: the one folder every look and every run of this server reads from. */
@@ -169,7 +169,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const author = (): HistoryAuthor => {
     const name = server.getClientVersion()?.name;
     const id = typeof name === 'string' ? Array.from(terminalText(name.slice(0, 1000), 1000).trim()).slice(0, 64).join('').trim() : '';
-    return { kind: 'agent', id: id === '' ? DEFAULT_AUTHOR_ID : id };
+    if (id === '') return { kind: 'agent', id: DEFAULT_AUTHOR_ID };
+    // A client named as the tools or as an unnamed client is recorded under another id, so that an entry under either is true.
+    return { kind: 'agent', id: id === TOOLS_AUTHOR.id || id === DEFAULT_AUTHOR_ID ? `client-${id}` : id };
   };
 
   const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: INPUT_SCHEMAS[name] as unknown as Tool['inputSchema'] }));
@@ -224,7 +226,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (opened.ok) {
         lines.push(`Address for the person: ${opened.url}`, 'Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. It works while this server runs.');
         if (opened.stopped.length > 0) lines.push(stoppedWords(opened.stopped, runs.maxRunning));
-      } else lines.push(`The app could not be started: ${opened.message}`, 'Its files are kept; open_app tries again.');
+      } else lines.push(`The app could not be started: ${opened.message}`, opened.measured === true ? 'Its files are kept.' : 'Its files are kept; open_app tries again.');
       lines.push('', ...askedLines(look), '');
       const first = look.screens[0];
       if (first !== undefined) lines.push('First screen:', ...indented(first.text));
@@ -259,9 +261,9 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
           const next = raiseMajor(changed.previousVersion);
           lines.push(`The change removes or renames ${RELIED_ON}, and the standard asks for a new major version when a change does, but version ${v} does not raise the major number of ${from}.${next === undefined ? '' : ` Raise it with change_app: { "op": "replace", "path": "/version", "value": "${next}" }.`}`);
         }
-        if (changed.toldUnknown !== undefined) {
-          // What the change does could not be worked out, so neither could whether it asks for a new major version.
-          const major = raiseMajor(changed.version);
+        // What the change does could not be worked out, so neither could whether it asks for a new major version; a change that raised the major number itself needs no more.
+        if (changed.toldUnknown !== undefined && !majorAbove(changed.version, changed.previousVersion)) {
+          const major = raiseMajor(changed.previousVersion);
           lines.push(`If this change removed or renamed an action, an input of an action, an export or a value agents can read, raise the major number of the version yourself, since the tools could not work that out${major === undefined ? '' : `: change_app with { "op": "replace", "path": "/version", "value": "${major}" }`}.`);
         }
       } else lines.push(`Changed the sample document of "${name}"; the definition stays at version ${terminalText(changed.version, 40)}.`);
@@ -338,7 +340,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       }
     }
     const head = at === undefined || at === '' ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
-    return { content: [{ type: 'text', text: `${head}\n${cut(safeJson(value), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"')}` }] };
+    return { content: [{ type: 'text', text: `${head}\n${cut(safeJson(value, MAX_READ_CHARS), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"')}` }] };
   };
 
   const openApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
@@ -352,7 +354,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const lines = [`"${name}" ${opened.started ? 'was started and runs' : 'runs'} at ${opened.url}`, 'Give the person this address to open in their browser. It works while this server runs; after the server starts again, open_app gives a new one.'];
       if (opened.note !== undefined) lines.push(opened.note);
       if (opened.stopped.length > 0) lines.push(stoppedWords(opened.stopped, runs.maxRunning));
-      return withScreen(text(lines), name, opened.url, SCREEN_SENTENCE);
+      // An address that still serves the version before carries no screen: the screen would show the version that does not run.
+      return opened.current ? withScreen(text(lines), name, opened.url, SCREEN_SENTENCE) : text(lines);
     });
   };
 

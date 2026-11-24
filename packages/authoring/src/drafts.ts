@@ -24,7 +24,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, parsePointer } from '@openappdefinition/core';
 import type { History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
-import { DEFAULT_PERSON, terminalText } from '@openappdefinition/host';
+import { terminalText } from '@openappdefinition/host';
 import { lockPath, takeLock } from './drafts-lock.ts';
 import { checkInThread, explainInThread, undoInThread } from './drafts-explain.ts';
 import type { Explained, ToldChange } from './drafts-explain.ts';
@@ -45,7 +45,7 @@ import {
   historyText,
   nowUtc,
   readHistory,
-  rolledOver,
+  setAside,
   wholeEntry,
 } from './drafts-history.ts';
 import { DEFAULT_TIMEOUT_MS, MAX_LOOK_FILE_BYTES, look } from './look.ts';
@@ -71,6 +71,8 @@ export const MAX_DRAFT_NAME = 40;
 export const MAX_JSON_DEPTH = 256;
 /** The longest JSON pointer a patch operation or a read takes. */
 export const MAX_POINTER = 2000;
+/** Why a change that gives an app another id is refused, in words for a model. */
+export const ID_KEPT = "The change was not made: it gives the app another id, and nothing was written. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Leave id as it is. For an app with another id, create a new app under another name with create_app.";
 
 export const DEFINITION_FILE = 'app.oad.json';
 export const SAMPLE_FILE = 'sample-data.json';
@@ -171,8 +173,6 @@ export interface DraftSummary {
 export interface DraftsOptions {
   /** The drafts folder, an absolute path. It is made, readable by its owner only, when it does not exist. */
   folder: string;
-  /** The id of the person the drafts belong to, recorded as the author of a change made by hand. Default: the host's default owner. */
-  owner?: string;
   /** The time limit of each look, in milliseconds. Default: the look's own. */
   lookTimeoutMs?: number;
   /**
@@ -570,6 +570,13 @@ export function raiseMajor(version: string): string | undefined {
   return m === null ? undefined : `${BigInt(m[1]!) + 1n}.0.0`;
 }
 
+/** Whether the major number of `version` is above that of `previous`; false when either is not a version. */
+export function majorAbove(version: string, previous: string): boolean {
+  const a = SEMVER.exec(version);
+  const b = SEMVER.exec(previous);
+  return a !== null && b !== null && BigInt(a[1]!) > BigInt(b[1]!);
+}
+
 interface DraftFiles {
   folder: string;
   definition: string;
@@ -590,7 +597,6 @@ interface Current {
 export class Drafts {
   /** The drafts folder, by its real path. */
   readonly folder: string;
-  readonly owner: string;
   private readonly lookTimeoutMs: number | undefined;
   /** The digest of the last definition a look opened in this process, for each draft. */
   private readonly looked = new Map<string, string>();
@@ -606,10 +612,11 @@ export class Drafts {
   private readonly threadEntry: URL | undefined;
   /** How long the checks of the last version worked out took in their thread, for each draft, by digest; or that they could not be timed in time. */
   private readonly checkTimes = new Map<string, { digest: string; ms: number | 'not-in-time' }>();
+  /** Aborted once the store's threads are ended: each still running is ended at once, and none is started after. */
+  private readonly ending = new AbortController();
 
   constructor(folder: string, options: DraftsOptions) {
     this.folder = folder;
-    this.owner = options.owner ?? DEFAULT_PERSON.id;
     this.lookTimeoutMs = options.lookTimeoutMs;
     this.explainTimeoutMs = options.explainTimeoutMs ?? options.lookTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.lockWaitMs = options.lockWaitMs;
@@ -639,9 +646,19 @@ export class Drafts {
    */
   async timeChecks(name: string, digest: string): Promise<number | 'not-in-time'> {
     const files = this.files(name);
-    const ms = (await checkInThread({ definition: files.definition, sample: (await this.hasSample(files)) ? files.sample : false, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadEntry)) ?? 'not-in-time';
+    const ms = (await checkInThread({ definition: files.definition, sample: (await this.hasSample(files)) ? files.sample : false, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadEntry, this.ending.signal)) ?? 'not-in-time';
     this.checkTimes.set(name, { digest, ms });
     return ms;
+  }
+
+  /**
+   * Ends at once every thread this store runs to work out a change, time
+   * checks or take a change back, and starts none after: the work each did
+   * ends as not done. For a server that closes, so that the process does not
+   * stay alive for a thread until its time limit.
+   */
+  endThreads(): void {
+    this.ending.abort();
   }
 
   /** How many threads of this store are working out what a change does, now. */
@@ -873,11 +890,11 @@ export class Drafts {
    */
   private async historyFor(files: DraftFiles, current: Current): Promise<{ history: History; recordedOutside: boolean; started?: { why: 'unreadable' | 'missing'; detail?: string }; aside?: 'unreadable' }> {
     const read = await readHistory(files.folder, current.value['id']);
-    const owner: HistoryAuthor = { kind: 'person', id: this.owner };
     if (read.state !== 'ok') {
       const history = createHistory(String(current.value['id']));
       const intent = read.state === 'missing' ? STARTED_INTENT : RESTARTED_INTENT;
-      history.entries.push(await wholeEntry(current.value, owner, intent, nowUtc(), 'add'));
+      // The tools start the history of their own accord, so the entry is theirs, as the entry for a difference found on disk is.
+      history.entries.push(await wholeEntry(current.value, TOOLS_AUTHOR, intent, nowUtc(), 'add'));
       return read.state === 'missing' ? { history, recordedOutside: false, started: { why: 'missing' } } : { history, recordedOutside: false, started: { why: 'unreadable', detail: read.why }, aside: 'unreadable' };
     }
     const history = read.history;
@@ -953,6 +970,14 @@ export class Drafts {
     const text = historyText(history);
     if (text === undefined) return refusal(`The change was not made: the history would be larger than the ${MAX_HISTORY_BYTES} bytes it holds, so nothing was written. Make the definition smaller.`);
     const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
+    // At most MAX_ROLLED_OVER histories set aside for each reason are kept: the oldest go once the new history is in place.
+    const prune = (why: 'rolled-over' | 'unreadable'): { write: () => Promise<void>; undo: () => Promise<void> } => ({
+      write: async () => {
+        const kept = await setAside(files.folder, why);
+        for (const old of kept.slice(0, Math.max(0, kept.length - MAX_ROLLED_OVER))) await removeFile(join(files.folder, old)).catch(() => {});
+      },
+      undo: async () => {},
+    });
     let named: string | undefined;
     const now = new Date();
     if (aside !== undefined && (await entryKind(files.history)) !== 'missing') {
@@ -969,19 +994,14 @@ export class Drafts {
         steps.push({ write: () => moveFile(files.history, to), undo: () => moveFile(to, files.history) });
       }
       steps.push({ write: () => writeAtomic(files.base, documentText(before.value, MAX_LOOK_FILE_BYTES)), undo: putBase });
-      // At most MAX_ROLLED_OVER are kept: the oldest go once the new history is in place.
       steps.push({ write: () => writeAtomic(files.history, text), undo: async () => {} });
-      steps.push({
-        write: async () => {
-          const kept = await rolledOver(files.folder);
-          for (const old of kept.slice(0, Math.max(0, kept.length - MAX_ROLLED_OVER))) await removeFile(join(files.folder, old)).catch(() => {});
-        },
-        undo: async () => {},
-      });
+      steps.push(prune('rolled-over'));
+      if (aside !== undefined) steps.push(prune('unreadable'));
       return { ok: true, steps, asideName: named };
     }
     const putHistory = await this.restorer(files.history, MAX_HISTORY_BYTES);
     steps.push({ write: () => writeAtomic(files.history, text), undo: aside !== undefined ? () => removeFile(files.history) : putHistory });
+    if (named !== undefined) steps.push(prune('unreadable'));
     return named === undefined ? { ok: true, steps } : { ok: true, steps, asideName: named };
   }
 
@@ -996,14 +1016,14 @@ export class Drafts {
       const seen = await this.lookAt(files.definition, (await this.hasSample(files)) ? files.sample : false, { acts: [] });
       if (!seen.ok) {
         // Nothing is compared, but the version after is still timed: a start of it costs as much.
-        const checkMs = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadEntry);
+        const checkMs = await checkInThread({ definition: candidate, sample: afterSample, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadEntry, this.ending.signal);
         return { told: [], toldUnknown: 'the definition as it was before this change did not pass its checks, so what the change widens could not be worked out', ...(checkMs === undefined ? {} : { checkMs }) };
       }
       this.looked.set(name, before.digest);
     }
     this.explainsRunning++;
     try {
-      return await explainInThread({ before: files.definition, after: candidate, afterSample, within: this.folder, data: files.data, beforeDigest: before.digest, afterDigest, majorIfBreaking }, this.explainTimeoutMs, this.threadEntry === undefined ? {} : { entry: this.threadEntry });
+      return await explainInThread({ before: files.definition, after: candidate, afterSample, within: this.folder, data: files.data, beforeDigest: before.digest, afterDigest, majorIfBreaking }, this.explainTimeoutMs, { signal: this.ending.signal, ...(this.threadEntry === undefined ? {} : { entry: this.threadEntry }) });
     } finally {
       this.explainsRunning--;
     }
@@ -1040,6 +1060,8 @@ export class Drafts {
     if (!applied.ok) return applied;
     let after = applied.document;
     if (!isObj(after)) return refusal('The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
+    // The result is compared, not the patch's paths: a patch that replaces the whole document can change the id too.
+    if (!deepEqualJson(before.value['id'], after['id'])) return refusal(ID_KEPT);
     const size = measureJson(after, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
     if (size.fit !== 'ok') return refusal(`The patch makes the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds. Nothing was written.`);
     const hadSample = await this.hasSample(files);
@@ -1077,7 +1099,7 @@ export class Drafts {
       }
       if (!definitionChanged) {
         // A start checks the sample against the definition: with a new sample, that is timed anew.
-        const checkMs = await checkInThread({ definition: files.definition, sample: sampleForLook, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadEntry);
+        const checkMs = await checkInThread({ definition: files.definition, sample: sampleForLook, within: this.folder, data: files.data }, this.explainTimeoutMs, this.threadEntry, this.ending.signal);
         const moved = await this.stillAsRead(name, files, start);
         if (moved !== undefined) return moved;
         const failed = await this.commit(files, steps);
@@ -1170,7 +1192,9 @@ export class Drafts {
     }
     if (history.entries.length <= 1) {
       const first = history.entries[0];
-      const restarted = first !== undefined && first.by.kind === 'person' && (first.intent === RESTARTED_INTENT || first.intent === STARTED_INTENT);
+      // Started by the tools; a history written before they recorded such an entry as theirs names the person.
+      const startedBy = first !== undefined && ((first.by.kind === TOOLS_AUTHOR.kind && first.by.id === TOOLS_AUTHOR.id) || first.by.kind === 'person');
+      const restarted = first !== undefined && startedBy && (first.intent === RESTARTED_INTENT || first.intent === STARTED_INTENT);
       return refusal(
         history.base !== undefined
           ? `There is nothing to take back: the history of "${name}" was started again from a saved copy of the app at its last change, because it had reached its bounds, and that change is where it starts. The earlier history is kept beside it.`
@@ -1192,7 +1216,7 @@ export class Drafts {
     }
     const last = history.entries[history.entries.length - 1]!;
     // Replaying the history checks the digest after every entry, so it runs in a thread of its own, within its time limit.
-    const undone = await undoInThread({ history, current: current.value, ...(baseDoc === undefined ? {} : { base: baseDoc }) }, this.explainTimeoutMs, this.threadEntry);
+    const undone = await undoInThread({ history, current: current.value, ...(baseDoc === undefined ? {} : { base: baseDoc }) }, this.explainTimeoutMs, this.threadEntry, this.ending.signal);
     if (!undone.ok) {
       if (undone.why === 'replay') return refusal(`The history of "${name}" does not rebuild the app as it was, so the last change cannot be taken back. Make the change you want with change_app instead.`);
       if (undone.why === 'limit') return refusal(`Taking back the last change of "${name}" replays its history, which did not finish within the time limit of ${this.explainTimeoutMs} ms, so nothing was taken back. Make the change you want with change_app instead.`);
@@ -1200,6 +1224,7 @@ export class Drafts {
     }
     const document = undone.document;
     if (!isObj(document) || measureJson(document, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH).fit !== 'ok') return refusal(`The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
+    if (!deepEqualJson(current.value['id'], document['id'])) return refusal(`Taking back the last change of "${name}" would give the app another id, so nothing was taken back. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Make the change you want with change_app instead, leaving id as it is.`);
     const candidate = join(files.folder, `.candidate-${randomBytes(8).toString('hex')}.oad.json`);
     try {
       if (!(await written(() => writeAtomic(candidate, documentText(document, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);

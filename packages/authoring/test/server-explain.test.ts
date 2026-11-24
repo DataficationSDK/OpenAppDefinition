@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { counter, readDefinition, readHistoryFile, slow, until } from './drafts-fixtures.ts';
-import { STALLS_TAKEN_BACK, STALLS_TIMED, STALLS_WORKED_OUT } from './drafts-thread-entry.ts';
+import { REPORTS_SAMPLE, STALLS_TAKEN_BACK, STALLS_TIMED, STALLS_WORKED_OUT } from './drafts-thread-entry.ts';
 import { addressIn, connected, statusAt } from './server-helpers.ts';
 
 /** A stand-in for the thread a draft's work runs in, which stalls as a test asks. */
@@ -83,16 +83,16 @@ test('a version whose checks could not be timed is started by open_app once they
 });
 
 test('a changed version whose checks took longer in their thread than a start allows is not started on the server\'s thread', async (t) => {
-  // A bound of 0 ms: any check takes longer, so every changed version is held back.
-  const c = await connected(t, { maxStartCheckMs: 0 });
-  const made = await c.call('create_app', { name: 'counter', definition: counter(), intent: 'count' });
+  // The stand-in says the checks took 1111 ms without a sample document and 7777 ms with one: the first starts, the second is held back.
+  const c = await connected(t, { threadEntry: STAND_IN, maxStartCheckMs: 5000 });
+  const made = await c.call('create_app', { name: 'counter', definition: counter({ meta: { name: 'Counter', description: REPORTS_SAMPLE } }), intent: 'count' });
   const url = addressIn(made.text);
-  const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], intent: 'start at five' });
+  const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], sample: {}, intent: 'start at five' });
   assert.equal(changed.isError, false, changed.text.slice(0, 400));
-  assert.match(changed.text, /The open page: the new version was not started, since checking it took \d+ ms in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most 0 ms; make the definition smaller or simpler with change_app\.\nThe version before keeps running at the same address, and the app's files keep the change\./);
+  assert.match(changed.text, /The open page: the new version was not started, since checking it took 7777 ms in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most 5000 ms; make the definition smaller or simpler with change_app\.\nThe version before keeps running at the same address, and the app's files keep the change\./);
   assert.equal(await statusAt(url), 200);
   const opened = await c.call('open_app', { name: 'counter' });
-  assert.match(opened.text, /This address serves the version that ran before: the definition as it is now was not started, since checking it took \d+ ms/);
+  assert.match(opened.text, /This address serves the version that ran before: the definition as it is now was not started, since checking it took 7777 ms/);
   assert.equal((readDefinition(c.folder, 'counter')['state'] as { count: { initial: number } }).count.initial, 5);
 });
 

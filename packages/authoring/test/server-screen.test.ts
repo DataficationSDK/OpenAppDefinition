@@ -13,6 +13,7 @@ import { SCREEN_EXTENSION, SCREEN_MIME_TYPE, fallbackScreenHtml, screenResource 
 import { screenPage } from '../src/screen-page.ts';
 import { isScreenData } from '../src/screen/frame-run.ts';
 import { counter, tempRoot } from './drafts-fixtures.ts';
+import { REPORTS_SAMPLE } from './drafts-thread-entry.ts';
 import { DRAWS_SCREENS, addressIn, connectedWith, named } from './server-helpers.ts';
 
 const examples = new URL('../guide/examples/', import.meta.url);
@@ -28,6 +29,11 @@ function standIn(body: string): { html: string; hash: string } {
 const STAND_IN = standIn('the screen');
 const standInBuilder: ScreenBuilder = async () => STAND_IN;
 const STAND_IN_URI = screenResource(STAND_IN).uri;
+
+/** A stand-in for the thread a version's checks are timed in: it says they took 1111 ms without a sample document and 7777 ms with one. */
+const TIMED_STAND_IN = new URL('./drafts-thread-entry.ts', import.meta.url);
+/** A counter the stand-in thread times that way. */
+const timed = (id: string): Record<string, unknown> => named(id, { meta: { name: id, description: REPORTS_SAMPLE } });
 
 type Raw = { content: { type: string; text: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
 
@@ -161,28 +167,41 @@ test('the four tools carry the definition as read_app gives it, the sample, the 
 });
 
 test('a version the server would not start carries no screen, and an app that does not run carries its screen without an address', async (t) => {
-  // One app runs at a time, and every changed version is held back: a check takes longer than 0 ms.
-  const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, maxRunning: 1, maxStartCheckMs: 0 });
-  const one = await raw(c.client, 'create_app', { name: 'one', definition: named('one'), intent: 'x' });
+  // One app runs at a time. A version with a sample document is held back: its checks are said to take 7777 ms, and a start allows 5000 ms.
+  const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, maxRunning: 1, threadEntry: TIMED_STAND_IN, maxStartCheckMs: 5000 });
+  const one = await raw(c.client, 'create_app', { name: 'one', definition: timed('one'), intent: 'x' });
   assert.ok(isScreenData(one.structuredContent) && one.structuredContent.address !== undefined);
-  const two = await raw(c.client, 'create_app', { name: 'two', definition: named('two'), intent: 'x' });
+  const two = await raw(c.client, 'create_app', { name: 'two', definition: timed('two'), intent: 'x' });
   assert.ok(isScreenData(two.structuredContent) && two.structuredContent.address !== undefined);
   // "one" was stopped to start "two".
-  const changed = await raw(c.client, 'change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], intent: 'start at five' });
+  const changed = await raw(c.client, 'change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], sample: {}, intent: 'start at five' });
   assert.match(textOf(changed), /the app is not running in this server/);
   // Its changed version was checked too slowly to be started, so no page is given it to run either.
   assert.equal(changed.isError, undefined, textOf(changed));
   assert.equal('structuredContent' in changed, false);
   const opened = await raw(c.client, 'open_app', { name: 'one' });
   assert.equal(opened.isError, true);
-  assert.match(textOf(opened), /The app "one" was not started, since/);
+  assert.match(textOf(opened), /The app "one" was not started, since checking it took 7777 ms/);
   assert.equal('structuredContent' in opened, false);
   assert.doesNotMatch(textOf(opened), /The chat shows this app's screen/);
   // A changed version held back keeps the version before running, and carries no screen: the screen would show the version that does not run.
-  const held = await raw(c.client, 'change_app', { name: 'two', patch: [{ op: 'replace', path: '/state/count/initial', value: 7 }], intent: 'start at seven' });
+  const held = await raw(c.client, 'change_app', { name: 'two', patch: [{ op: 'replace', path: '/state/count/initial', value: 7 }], sample: {}, intent: 'start at seven' });
   assert.match(textOf(held), /The version before keeps running at the same address/);
   assert.equal(held.isError, undefined, textOf(held));
   assert.equal('structuredContent' in held, false);
+  // Opening it gives the address, which still serves the version before, and no screen either, nor the sentence about one.
+  const still = await raw(c.client, 'open_app', { name: 'two' });
+  assert.equal(still.isError, undefined, textOf(still));
+  assert.match(textOf(still), /This address serves the version that ran before: the definition as it is now was not started, since checking it took 7777 ms/);
+  assert.equal('structuredContent' in still, false);
+  assert.doesNotMatch(textOf(still), /The chat shows this app's screen/);
+  // A version created too slow to start is not started, carries no screen, and is not said to be tried again by open_app.
+  const slow = await raw(c.client, 'create_app', { name: 'three', definition: timed('three'), sample: {}, intent: 'x' });
+  assert.equal(slow.isError, undefined, textOf(slow));
+  assert.match(textOf(slow), /The app could not be started: The app "three" was not started, since checking it took 7777 ms/);
+  assert.match(textOf(slow), /\nIts files are kept\.\n/);
+  assert.doesNotMatch(textOf(slow), /open_app tries again/);
+  assert.equal('structuredContent' in slow, false);
 
   // With the start bound as it is, a changed app that does not run was checked quickly enough: its screen is carried, without an address.
   const d = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, maxRunning: 1 });

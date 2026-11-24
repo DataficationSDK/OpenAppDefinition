@@ -5,6 +5,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pageDataAt } from '../../host/test/helpers.ts';
 import { counter, readDefinition, readHistoryFile } from './drafts-fixtures.ts';
 import { addressIn, connected } from './server-helpers.ts';
@@ -12,8 +14,9 @@ import { addressIn, connected } from './server-helpers.ts';
 test('when the host refuses to start a change in place, the version before keeps running and the files keep the change', async (t) => {
   const c = await connected(t);
   const url = addressIn((await c.call('create_app', { name: 'counter', definition: counter(), intent: 'x' })).text);
-  // Another app id cannot be started in place of the running one.
-  const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/id', value: 'com.example.tally' }, { op: 'replace', path: '/meta/name', value: 'Tally' }], intent: 'A new id' });
+  // Another app id cannot be started in place of the running one. The tools never change an id, so the file is given one outside them.
+  writeFileSync(join(c.folder, 'counter', 'app.oad.json'), JSON.stringify(counter({ id: 'com.example.tally' }), null, 2));
+  const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/name', value: 'Tally' }], intent: 'A new name' });
   assert.equal(changed.isError, false, changed.text);
   assert.match(changed.text, /The open page: the host did not start the new version, in its words: /);
   assert.match(changed.text, /The version before keeps running at the same address, and the app's files keep the change\./);
@@ -25,7 +28,7 @@ test('when the host refuses to start a change in place, the version before keeps
   assert.match(opened.text, /This address serves the version that ran before: the host did not start the definition as it is now/);
 });
 
-test('the author recorded is the client\'s name, cleaned and cut to 64 characters, or authoring-tools when it gives none', async (t) => {
+test('the author recorded is the client\'s name, cleaned and cut to 64 characters, or unnamed-client when it gives none', async (t) => {
   const noisy = await connected(t, {}, `\u001b[31mclient\u0007${'x'.repeat(100)}`);
   assert.equal((await noisy.call('create_app', { name: 'counter', definition: counter(), intent: 'x' })).isError, false);
   const id = readHistoryFile(noisy.folder, 'counter').entries[0]!.by.id;
@@ -33,7 +36,7 @@ test('the author recorded is the client\'s name, cleaned and cut to 64 character
   assert.match(id, /^client x+/);
   const silent = await connected(t, {}, '');
   assert.equal((await silent.call('create_app', { name: 'counter', definition: counter(), intent: 'x' })).isError, false);
-  assert.deepEqual(readHistoryFile(silent.folder, 'counter').entries[0]!.by, { kind: 'agent', id: 'authoring-tools' });
+  assert.deepEqual(readHistoryFile(silent.folder, 'counter').entries[0]!.by, { kind: 'agent', id: 'unnamed-client' });
 });
 
 test('read_app cuts a long definition at 200000 characters and says how to read a part, and escapes what a terminal would act on', async (t) => {

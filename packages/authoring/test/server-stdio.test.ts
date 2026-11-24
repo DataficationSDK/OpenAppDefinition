@@ -166,3 +166,12 @@ test('an id that is a whole number too large to keep exactly is answered as null
   assert.equal(idInHead('{"id":-9007199254740993,"method":"x"'), null);
   assert.equal(idInHead('{"id":1234567890123456789,"method":"x"'), null);
 });
+
+test('an id that is an integer too large to keep exactly gives no id, however it is written', () => {
+  for (const id of ['9007199254740993.0', '9007199254740993e0', '-9007199254740993.00', '9007199254740.993e3', '1e300', '-1E17']) {
+    assert.equal(idInHead(`{"jsonrpc":"2.0","id":${id},"method":"tools/call"`), null, id);
+  }
+  assert.equal(idInHead('{"id":9007199254740991.0,"method":"x"'), 9007199254740991);
+  assert.equal(idInHead('{"id":12e0,"method":"x"'), 12);
+  assert.equal(idInHead('{"id":1.5,"method":"x"'), 1.5);
+});

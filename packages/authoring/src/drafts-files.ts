@@ -190,8 +190,57 @@ export function measureJson(value: unknown, limit: number, maxDepth: number): { 
   return { fit: 'ok', text };
 }
 
-/** JSON as the drafts keep it on disk: indented when that fits within `max` bytes, compact otherwise, with a final newline. */
+/**
+ * How many characters indenting by two spaces adds to the compact JSON text
+ * of `value`: what `JSON.stringify(value, null, 2)` writes besides what
+ * `JSON.stringify(value)` writes. Each member of a container adds a line
+ * break and two spaces for each level it is at (and a space after the colon
+ * in an object), and each container with members adds a line break and two
+ * spaces for each level of its closing bracket. All of it is ASCII, so it is
+ * the same in characters and in bytes. The walk stops as soon as the sum
+ * passes `limit` and then returns a number above it, so the indented text is
+ * never written out to be measured and the walk's steps are bounded by the
+ * size of the value. A value with its own `toJSON`, which the walk cannot
+ * see through, counts as above any limit. `work.steps` counts the values the
+ * walk visits.
+ */
+export function indentedExtra(value: unknown, limit: number, work?: { steps: number }): number {
+  let extra = 0;
+  if (extra > limit) return extra;
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, level] = stack.pop()!;
+    if (work !== undefined) work.steps++;
+    if (v === null || typeof v !== 'object') continue;
+    if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return Infinity;
+    let members = 0;
+    if (Array.isArray(v)) {
+      members = v.length;
+      for (let i = 0; i < v.length; i++) stack.push([v[i], level + 1]);
+    } else {
+      for (const k of Object.keys(v)) {
+        const m = (v as Record<string, unknown>)[k];
+        // A member JSON leaves out is left out of both texts.
+        if (m === undefined || typeof m === 'function' || typeof m === 'symbol') continue;
+        members++;
+        extra += 1;
+        stack.push([m, level + 1]);
+      }
+    }
+    if (members > 0) extra += members * (1 + 2 * (level + 1)) + 1 + 2 * level;
+    if (extra > limit) return extra;
+  }
+  return extra;
+}
+
+/**
+ * JSON as the drafts keep it on disk: indented when that fits within `max`
+ * bytes, compact otherwise, with a final newline. Whether the indented text
+ * fits is worked out from the compact text and `indentedExtra` before it is
+ * written, so it is built only when it fits.
+ */
 export function documentText(value: unknown, max: number): string {
-  const pretty = `${JSON.stringify(value, null, 2)}\n`;
-  return Buffer.byteLength(pretty, 'utf8') <= max ? pretty : `${JSON.stringify(value)}\n`;
+  const compact = `${JSON.stringify(value)}\n`;
+  const bytes = Buffer.byteLength(compact, 'utf8');
+  return bytes + indentedExtra(value, max - bytes) <= max ? `${JSON.stringify(value, null, 2)}\n` : compact;
 }

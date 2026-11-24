@@ -4,6 +4,7 @@
  * and nothing else, so each says what the tool does and what to do next.
  */
 import { terminalText } from '@openappdefinition/host';
+import { indentedExtra } from './drafts-files.ts';
 import type { ToldChange } from './drafts.ts';
 import type { LookResult } from './look.ts';
 import { slowWords } from './server-runs.ts';
@@ -105,9 +106,13 @@ const UNSAFE_IN_JSON = new RegExp(
   'gu',
 );
 
-/** JSON text with every character a terminal would act on, or that hides or turns text, written as an escape: the same JSON, safe to show. */
-export function safeJson(value: unknown): string {
-  return JSON.stringify(value, null, 2).replace(UNSAFE_IN_JSON, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/**
+ * JSON text with every character a terminal would act on, or that hides or turns text, written as an escape: the same JSON, safe to show.
+ * It is indented when the indented text is at most `within` characters, worked out before it is built, and compact otherwise.
+ */
+export function safeJson(value: unknown, within: number): string {
+  const compact = JSON.stringify(value);
+  return (compact.length + indentedExtra(value, within - compact.length) <= within ? JSON.stringify(value, null, 2) : compact).replace(UNSAFE_IN_JSON, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 /** The lines that say what the person will be asked to allow, from a look. */

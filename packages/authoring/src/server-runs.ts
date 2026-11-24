@@ -136,10 +136,12 @@ export class DraftRuns {
     };
   }
 
-  /** How long the checks of this version took, when that is more than a start allows, or that they could not be timed in time. */
+  /** How long the checks of this version took, when that is more than a start allows, or that they could not be timed in time, or were never timed. */
   private tooSlow(name: string, digest: string): number | 'not-in-time' | undefined {
     const ms = this.drafts.checkTime(name, digest);
-    return ms === 'not-in-time' || (ms !== undefined && ms > this.maxCheck) ? ms : undefined;
+    // A version never timed is not started: the host would check it on this thread for as long as it takes.
+    if (ms === undefined) return 'not-in-time';
+    return ms === 'not-in-time' || ms > this.maxCheck ? ms : undefined;
   }
 
   /** Runs `fn` when no other start runs. */
@@ -160,27 +162,33 @@ export class DraftRuns {
    * The draft's definition is looked at first unless a look already opened
    * it as it is now: the host loads only a definition a look has opened.
    * Run it inside the draft's `exclusive`.
+   *
+   * `current` says whether the address serves the definition as it is now:
+   * false when the version that ran before keeps running because the new
+   * one was not started. A refusal with `measured` is of a version whose
+   * checks were measured as too slow for a start, which opening again
+   * refuses the same way.
    */
-  async open(name: string): Promise<{ ok: true; url: string; started: boolean; note?: string; stopped: string[] } | DraftRefusal> {
+  async open(name: string): Promise<{ ok: true; url: string; started: boolean; current: boolean; note?: string; stopped: string[] } | (DraftRefusal & { measured?: true })> {
     if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
     const checked = await this.drafts.check(name);
     if (!checked.ok) return checked;
     const looked = await this.drafts.ensureLooked(name);
     if (!looked.ok) return looked;
-    // A version whose checks could not be timed in time is timed again here, in a thread: only then may it start.
-    if (this.drafts.checkTime(name, looked.digest) === 'not-in-time') await this.drafts.timeChecks(name, looked.digest);
+    // A version whose checks were never timed in this process, or could not be timed in time, is timed here, in a thread: only then may it start.
+    if (typeof this.drafts.checkTime(name, looked.digest) !== 'number') await this.drafts.timeChecks(name, looked.digest);
     const run = this.runs.get(name);
     if (run !== undefined && run.running.serving !== false) {
       run.used = ++this.uses;
-      if (run.digest === looked.digest) return { ok: true, url: run.running.url, started: false, stopped: [] };
+      if (run.digest === looked.digest) return { ok: true, url: run.running.url, started: false, current: true, stopped: [] };
       const replaced = await this.replace(name);
       const now = this.runs.get(name);
-      if (replaced.state === 'replaced' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: 'The app was started again with the definition as it is now; the open page follows by itself.', stopped: [] };
-      if (replaced.state === 'refused' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: `This address serves the version that ran before: the host did not start the definition as it is now, in its words: ${replaced.words}`, stopped: [] };
-      if (replaced.state === 'too-slow' && now !== undefined) return { ok: true, url: now.running.url, started: false, note: `This address serves the version that ran before: the definition as it is now was not started, since ${slowWords(replaced.ms, replaced.max)}.`, stopped: [] };
+      if (replaced.state === 'replaced' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: true, note: 'The app was started again with the definition as it is now; the open page follows by itself.', stopped: [] };
+      if (replaced.state === 'refused' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: false, note: `This address serves the version that ran before: the host did not start the definition as it is now, in its words: ${replaced.words}`, stopped: [] };
+      if (replaced.state === 'too-slow' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: false, note: `This address serves the version that ran before: the definition as it is now was not started, since ${slowWords(replaced.ms, replaced.max)}.`, stopped: [] };
     }
     const ms = this.tooSlow(name, looked.digest);
-    if (ms !== undefined) return { ok: false, message: `The app "${name}" was not started, since ${slowWords(ms, this.maxCheck)}.` };
+    if (ms !== undefined) return { ok: false, message: `The app "${name}" was not started, since ${slowWords(ms, this.maxCheck)}.`, ...(ms === 'not-in-time' ? {} : { measured: true as const }) };
     this.runs.delete(name);
     return this.oneStart(async () => {
       if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
@@ -202,7 +210,7 @@ export class DraftRuns {
         return { ok: false, message: `The app "${name}" could not be started. The host's words: ${hostWords(e)}${also}` };
       }
       this.runs.set(name, { running, digest: looked.digest, used: ++this.uses });
-      return { ok: true, url: running.url, started: true, stopped };
+      return { ok: true, url: running.url, started: true, current: true, stopped };
     });
   }
 
@@ -224,6 +232,7 @@ export class DraftRuns {
     if (run === undefined || this.stopping) return { state: 'not-running' };
     const looked = await this.drafts.ensureLooked(name);
     if (!looked.ok) return { state: 'refused', words: looked.message };
+    if (this.drafts.checkTime(name, looked.digest) === undefined) await this.drafts.timeChecks(name, looked.digest);
     const ms = this.tooSlow(name, looked.digest);
     if (ms !== undefined) return { state: 'too-slow', ms, max: this.maxCheck };
     let next: RunningApp;
@@ -246,6 +255,8 @@ export class DraftRuns {
   /** Closes every draft that runs; nothing is started after. */
   async closeAll(): Promise<void> {
     this.stopping = true;
+    // A thread still timing, working out or taking back a change is ended now, not at its time limit.
+    this.drafts.endThreads();
     await this.starts.catch(() => {});
     const all0 = [...this.runs.values()];
     this.runs.clear();

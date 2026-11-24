@@ -61,8 +61,8 @@ export function idInHead(head: string): string | number | null {
       }
       const m = /^(-?(?:0|[1-9]\d{0,15})(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,}]/.exec(head.slice(i, i + 64));
       const num = m === null ? NaN : Number(m[1]);
-      // A plain integer too large to keep exactly as a number would be answered rounded, as another id: null instead.
-      if (m !== null && /^-?\d+$/.test(m[1]!) && !Number.isSafeInteger(num)) return null;
+      // An integer too large to keep exactly as a number, however it is written, would be answered rounded, as another id: null instead.
+      if (Number.isInteger(num) && !Number.isSafeInteger(num)) return null;
       return Number.isFinite(num) ? num : null;
     }
     if (c === '{' || c === '[') depth++;
