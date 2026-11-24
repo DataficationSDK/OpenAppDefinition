@@ -18,7 +18,7 @@ function pickBranch(branches: unknown[], base: string, instance: unknown): numbe
   const location = locationOf(branches);
   if (location === undefined) return -1;
   for (let i = 0; i < branches.length; i++) {
-    if (validatorAt(location.base, `${location.pointer}/${i}`)(instance)) return i;
+    if (validatorAt(location.base, `${location.pointer}/${i}`)?.(instance) === true) return i;
   }
   return -1;
 }
@@ -49,8 +49,9 @@ function walk(schema: unknown, base: string, instance: unknown, pointer: string,
     }
   }
   if (isPlainObject(node['if'])) {
-    const passes = validatorFor(node['if'])(instance);
-    walk(passes ? node['then'] : node['else'], base, instance, pointer, out, depth + 1);
+    // Without a validator for the condition, neither branch is walked.
+    const condition = validatorFor(node['if']);
+    if (condition !== undefined) walk(condition(instance) ? node['then'] : node['else'], base, instance, pointer, out, depth + 1);
   }
   if (isPlainObject(instance)) {
     const dependent = node['dependentSchemas'];

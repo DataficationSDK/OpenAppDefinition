@@ -21,6 +21,9 @@ export const versionMarkers: Readonly<Record<DocumentKind, string>> = {
   signature: 'oadSignature',
 };
 
+/** The keyword the OAD schemas use to mark expressions, paths and dynamic values. */
+export const OAD_KIND_KEYWORD = 'x-oad-kind';
+
 /** A JSON Schema object as loaded from disk. */
 export type SchemaNode = { [key: string]: unknown };
 
@@ -77,6 +80,14 @@ for (const schema of Object.values(schemas)) {
 
 export function locationOf(node: object): NodeLocation | undefined {
   return locations.get(node);
+}
+
+/** The node at a JSON Pointer inside a loaded schema document, the very object `locationOf` knows. Throws when there is none. */
+export function nodeAt(base: string, pointer: string): unknown {
+  const doc = documents.get(base);
+  const node = doc === undefined ? undefined : valueAt(doc, pointer);
+  if (node === undefined) throw new Error(`No schema node at ${base}#${pointer}`);
+  return node;
 }
 
 /** Read the value at a JSON Pointer, or undefined when it does not exist. */

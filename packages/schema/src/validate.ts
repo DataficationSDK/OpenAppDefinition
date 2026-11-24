@@ -1,11 +1,11 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
+import { compileValidator } from './compile.ts';
 import {
+  OAD_KIND_KEYWORD,
   dereference,
   escapePointerToken,
   locationOf,
   schemaId,
-  schemas,
   specVersion,
   valueAt,
   versionMarkers,
@@ -18,34 +18,28 @@ export interface SchemaIssue {
   keyword: string;
 }
 
-export const OAD_KIND_KEYWORD = 'x-oad-kind';
+export { OAD_KIND_KEYWORD };
 
 /** The title the schemas give the version marker of each document kind (oad, oadCatalog, ...). */
 const VERSION_MARKER_TITLE = 'version marker';
 
-const ajv = new Ajv2020({ strict: true, allErrors: true, verbose: true });
-ajv.addKeyword({
-  keyword: OAD_KIND_KEYWORD,
-  schemaType: 'string',
-  metaSchema: { enum: ['expression', 'path', 'dynamic'] },
-});
-for (const schema of Object.values(schemas)) ajv.addSchema(schema);
+const validators = new Map<string, ValidateFunction | undefined>();
 
-const validators = new Map<string, ValidateFunction>();
-
-/** A validator for the schema node at base#pointer, compiled once. */
-export function validatorAt(base: string, pointer: string): ValidateFunction {
+/**
+ * A validator for the schema node at base#pointer, asked for once, or
+ * undefined when this build holds none for it (a page holds only the
+ * validators compiled ahead for it). Every caller copes with undefined.
+ */
+export function validatorAt(base: string, pointer: string): ValidateFunction | undefined {
   const key = `${base}#${pointer}`;
-  let validate = validators.get(key);
-  if (validate === undefined) {
-    validate = ajv.getSchema(pointer === '' ? base : key) ?? ajv.compile({ $ref: key });
-    validators.set(key, validate);
-  }
+  if (validators.has(key)) return validators.get(key);
+  const validate = compileValidator(base, pointer);
+  validators.set(key, validate);
   return validate;
 }
 
-/** A validator for any node of a loaded schema document. */
-export function validatorFor(node: object): ValidateFunction {
+/** A validator for any node of a loaded schema document, or undefined when this build holds none for it. */
+export function validatorFor(node: object): ValidateFunction | undefined {
   const location = locationOf(node);
   if (location === undefined) throw new Error('Schema node is not part of a loaded OAD schema');
   return validatorAt(location.base, location.pointer);
@@ -269,13 +263,15 @@ function collect(validate: ValidateFunction, data: unknown, prefix: string): Sch
       let fewest = Infinity;
       branches.forEach((_, i) => {
         const v = validatorAt(location.base, `${location.pointer}/${i}`);
+        if (v === undefined) return;
         const count = v(instance) ? 0 : (v.errors?.length ?? 0);
         if (count < fewest) { fewest = count; best = i; }
       });
       decision = best >= 0 ? { kind: 'branch', index: best } : decision;
     }
-    if (decision.kind === 'branch') {
-      const sub = collect(validatorAt(location.base, `${location.pointer}/${decision.index}`), instance, pointer);
+    const chosen = decision.kind === 'branch' ? validatorAt(location.base, `${location.pointer}/${decision.index}`) : undefined;
+    if (chosen !== undefined) {
+      const sub = collect(chosen, instance, pointer);
       issues.push(...(sub.length > 0 ? sub : [{ pointer, keyword: 'oneOf', message: 'matches more than one allowed shape' }]));
     } else if (decision.kind === 'issue') {
       const hint = decision.keyword === 'oneOf' && isPlainObject(instance) && Object.hasOwn(instance, 'navigate')
@@ -321,7 +317,10 @@ function dedupe(issues: SchemaIssue[]): SchemaIssue[] {
  * this implementation does not read, so only the marker is reported.
  */
 export function validateDocument(kind: DocumentKind, doc: unknown): { valid: boolean; issues: SchemaIssue[] } {
-  let issues = dedupe(collect(validatorAt(schemaId(kind), ''), doc, ''));
+  const root = validatorAt(schemaId(kind), '');
+  // A build that holds no validator for this kind of document cannot say it is valid.
+  if (root === undefined) return { valid: false, issues: [{ pointer: '', keyword: 'unavailable', message: `${kind} documents cannot be checked here` }] };
+  let issues = dedupe(collect(root, doc, ''));
   const marker = versionMarkers[kind];
   if (isPlainObject(doc) && Object.hasOwn(doc, marker) && doc[marker] !== specVersion) {
     const pointer = `/${escapePointerToken(marker)}`;
