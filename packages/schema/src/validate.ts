@@ -172,8 +172,18 @@ export function chooseBranch(branches: unknown[], base: string, instance: unknow
   return { kind: 'unknown' };
 }
 
-function within(path: string, root: string): boolean {
-  return path === root || path.startsWith(`${root}/`);
+/**
+ * Whether `path` is one of the claimed pointers or lies under one. It looks up
+ * the path and each of its ancestors, so the cost follows the depth of the
+ * path and not the number of claimed pointers: a document with thousands of
+ * faults is reported in time proportional to its size.
+ */
+function isClaimed(claimed: ReadonlySet<string>, path: string): boolean {
+  if (claimed.has(path) || claimed.has('')) return true;
+  for (let i = path.indexOf('/', 1); i !== -1; i = path.indexOf('/', i + 1)) {
+    if (claimed.has(path.slice(0, i))) return true;
+  }
+  return false;
 }
 
 function depth(path: string): number {
@@ -233,7 +243,7 @@ function collect(validate: ValidateFunction, data: unknown, prefix: string): Sch
   if (validate(data)) return [];
   const errors = [...(validate.errors ?? [])];
   const issues: SchemaIssue[] = [];
-  const claimed: string[] = [];
+  const claimed = new Set<string>();
   // Outermost first. At equal depth Ajv reports an inner oneOf before the one
   // that contains it, so later errors win ties.
   const oneOfs = errors
@@ -242,8 +252,8 @@ function collect(validate: ValidateFunction, data: unknown, prefix: string): Sch
     .sort((a, b) => depth(a.error.instancePath) - depth(b.error.instancePath) || b.order - a.order)
     .map(({ error }) => error);
   for (const error of oneOfs) {
-    if (claimed.some((root) => within(error.instancePath, root))) continue;
-    claimed.push(error.instancePath);
+    if (isClaimed(claimed, error.instancePath)) continue;
+    claimed.add(error.instancePath);
     const pointer = prefix + error.instancePath;
     const branches = error.schema as unknown[];
     const location = locationOf(branches);
@@ -278,7 +288,7 @@ function collect(validate: ValidateFunction, data: unknown, prefix: string): Sch
   }
   for (const error of errors) {
     if (error.keyword === 'oneOf') continue;
-    if (claimed.some((root) => within(error.instancePath, root))) continue;
+    if (isClaimed(claimed, error.instancePath)) continue;
     const issue = friendly(error, prefix);
     if (issue !== undefined) issues.push(issue);
   }

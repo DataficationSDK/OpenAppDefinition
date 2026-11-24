@@ -810,3 +810,32 @@ test('a fail code has the form area.problem', () => {
     assert.deepEqual(fail(bad), ['/actions/go/steps/0/fail'], bad);
   }
 });
+
+test('the time to report many faults follows the size of the document', () => {
+  // Each entry below fails a oneOf. Reporting used to compare every fault with
+  // every claimed pointer, so eight times the faults took about ninety times as
+  // long; now it takes about twenty. The band is wide because machines differ.
+  const broken = (count: number): Record<string, unknown> => {
+    const state: Record<string, unknown> = {};
+    for (let i = 0; i < count; i++) state[`s${i}`] = { type: 5, description: 'd' };
+    return minimal({ state });
+  };
+  const run = (count: number): { took: number; issues: number } => {
+    const doc = broken(count);
+    let best = Infinity;
+    let issues = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const started = performance.now();
+      issues = validateDocument('definition', doc).issues.length;
+      best = Math.min(best, performance.now() - started);
+    }
+    return { took: best, issues };
+  };
+  run(50);
+  const small = run(500);
+  const large = run(4000);
+  assert.ok(small.issues >= 500, `${small.issues} issues for 500 faults`);
+  assert.equal(large.issues, small.issues * 8);
+  const ratio = large.took / small.took;
+  assert.ok(ratio < 50, `8 times the faults took ${ratio.toFixed(1)} times as long (${Math.round(small.took)} ms, ${Math.round(large.took)} ms)`);
+});
