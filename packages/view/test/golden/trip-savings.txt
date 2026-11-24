@@ -2,20 +2,20 @@ view home "Your savings"
 design org.openappdefinition.design.default 0.2.0
 - generic (stack)
   - generic (grid) 4 columns
-    - group (stat) "Saved so far" value 2039.52 currency
-    - group (stat) "Still to save" value 2960.48 currency
-    - group (stat) "Put aside each week" value 93.77 currency trend "flat" "On track"
+    - group (stat) "Saved so far" value 2039.52 (currency USD)
+    - group (stat) "Still to save" value 2960.48 (currency USD)
+    - group (stat) "Put aside each week" value 93.77 (currency USD) trend "flat" "On track"
     - group (stat) "Days to go" value 221
   - paragraph (text) "Bank deposits checked now." caption
   - group (group) "Goal"
-    - progressbar (progress) "Saved toward your trip" 2039.52 of 5000
+    - progressbar (progress) "Saved toward your trip" 2039.52 of 5000 (currency USD)
     - paragraph (text) "$2,960.48 to go by June 21, 2027. Putting aside $93.77 a week gets you there."
     - generic (stack) horizontal [variant toolbar]
       - button (button) "Change goal" icon edit [on press]
       - button (button) "Add cash" icon add [on press]
   - group (group) "Deposits" "Money moved into your savings accounts shows up within a few hours. Cash is what you added yourself. Pick a deposit to see it."
     - grid (table) "Deposits" 16 row(s) page 1 of 2 [on select]
-      columns: "Date" | "Amount" | "Description" | "From"
+      columns: "Date" (date) | "Amount" (currency USD) | "Description" | "From"
       row: "2026-11-10" | 250 | "Payday transfer" | (note (badge) "Bank, pending" warning)
       row: "2026-11-06" | 24.05 | "Round-up savings" | (note (badge) "Bank")
       row: "2026-11-01" | 250 | "Payday transfer" | (note (badge) "Bank")

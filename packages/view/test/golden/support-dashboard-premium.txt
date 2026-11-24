@@ -14,7 +14,7 @@ design org.openappdefinition.design.default 0.2.0
     - form (form) "Search tickets" valid submit "Search" [on submit]
       - textbox (textInput) "Words in the subject" value null [bound value]
   - grid (table) "Support tickets" 60 row(s) page 1 of 57 sorted by "updatedAt" desc [on sort, page, select]
-    columns: "Subject" | "Priority" | "Status" | "Requester" | "Assignee" | "Last activity"
+    columns: "Subject" | "Priority" | "Status" | "Requester" | "Assignee" | "Last activity" (datetime)
     row: "Need to change account owner" | (note (badge) "Normal") | (note (badge) "Open") | "Chloe Martin" | "Jordan" | "2026-11-12T11:57:00Z"
     row: "Accessibility issue with date picker" | (note (badge) "Normal") | (note (badge) "Open") | "Gus Lindqvist" | null | "2026-11-12T10:50:00Z"
     row: "How do I export my data?" | (note (badge) "High" warning) | (note (badge) "New" info) | "Ivan Petrov" | null | "2026-11-12T10:18:00Z"

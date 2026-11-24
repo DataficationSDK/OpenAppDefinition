@@ -6,7 +6,7 @@ design org.openappdefinition.design.default 0.2.0
       - button (button) "Plan the trip" high emphasis [variant primary] [on press]
   - group (group) "Costs" "Nothing added yet."
     - grid (table) "Trip costs" 0 row(s) empty "No costs yet. Add flights, a place to stay and anything else the trip needs." [on select]
-      columns: "Cost" | "Amount" | "Category" | "Booked"
+      columns: "Cost" | "Amount" (currency USD) | "Category" | "Booked" (boolean)
     - generic (stack) horizontal [variant toolbar]
       - button (button) "Add a cost" icon add [on press]
   - generic (grid) 2 columns

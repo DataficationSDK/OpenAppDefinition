@@ -13,4 +13,4 @@ design org.openappdefinition.design.default 0.2.0
   - group (group) "In progress on this device" "Nothing in progress."
   - group (group) "Sent reports"
     - table (table) "Reports you have sent from any device" 0 row(s) empty "No reports sent yet."
-      columns: "Site" | "Problems found" | "Inspected" | "Report"
+      columns: "Site" | "Problems found" | "Inspected" (datetime) | "Report"

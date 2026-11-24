@@ -20,6 +20,29 @@ function shortName(control: string | null): string {
   return control.startsWith(CORE) ? control.slice(CORE.length) : control;
 }
 
+/** Formats of a number the page shows in the person's own notation, and of a table column besides; plain and text are shown as they are. */
+const NUMBER_FORMATS: ReadonlySet<string> = new Set(['currency', 'percent']);
+const COLUMN_FORMATS: ReadonlySet<string> = new Set(['number', 'currency', 'percent', 'date', 'datetime', 'boolean']);
+
+/**
+ * The format the definition gives a value, in its own words in brackets,
+ * such as ` (currency)` or ` (currency EUR)`: the page shows the value in
+ * the person's notation, and the outline names the format beside the value
+ * as it is stored. Empty for a format that shows the value as it is.
+ */
+function formatWords(format: Json | undefined, currency: Json | undefined, known: ReadonlySet<string>): string {
+  if (typeof format !== 'string' || !known.has(format)) return '';
+  const code = format === 'currency' && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? ` ${currency}` : '';
+  return ` (${format}${code})`;
+}
+
+/** Records of a chart printed, at most. */
+const MAX_RECORDS = 12;
+
+function own(record: Json | undefined, key: Json | undefined): Json | undefined {
+  return isObject(record) && typeof key === 'string' && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 function optionLabel(props: Record<string, Json>, value: Json | undefined): string {
   const options = Array.isArray(props['options']) ? props['options'] : [];
   const found = options.find((o) => isObject(o) && o['value'] === value);
@@ -49,12 +72,11 @@ function facts(node: ViewNode): string[] {
       out.push(`level ${q(p['level'])}`, q(p['value']));
       break;
     case 'stat':
-      out.push(`value ${q(p['value'])}`);
-      if (p['format'] !== undefined && p['format'] !== 'plain') out.push(String(p['format']));
+      out.push(`value ${q(p['value'])}${formatWords(p['format'], p['currency'], NUMBER_FORMATS)}`);
       if (isObject(p['trend'])) out.push(`trend ${q(p['trend']['direction'])}${typeof p['trend']['label'] === 'string' ? ` ${q(p['trend']['label'])}` : ''}`);
       break;
     case 'progress':
-      out.push(p['value'] === null || p['value'] === undefined ? 'in progress' : `${q(p['value'])} of ${q(p['max'])}`);
+      out.push(p['value'] === null || p['value'] === undefined ? 'in progress' : `${q(p['value'])} of ${q(p['max'])}${formatWords(p['format'], p['currency'], NUMBER_FORMATS)}`);
       break;
     case 'badge':
       if (p['tone'] !== undefined && p['tone'] !== 'neutral') out.push(String(p['tone']));
@@ -84,7 +106,7 @@ function facts(node: ViewNode): string[] {
     case 'numberInput':
     case 'dateInput':
     case 'slider':
-      out.push(`value ${q(p['value'] ?? null)}`);
+      out.push(`value ${q(p['value'] ?? null)}${shortName(node.control) === 'numberInput' || shortName(node.control) === 'slider' ? formatWords(p['format'], p['currency'], NUMBER_FORMATS) : ''}`);
       if (p['required'] === true) out.push('required');
       break;
     case 'toggle':
@@ -119,7 +141,7 @@ function facts(node: ViewNode): string[] {
       break;
     case 'chart':
       out.push(String(p['kind']), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
-      out.push(`series ${(Array.isArray(p['series']) ? p['series'] : []).map((s) => (isObject(s) ? q(s['label']) : '')).join(', ')}`);
+      out.push(`series ${(Array.isArray(p['series']) ? p['series'] : []).map((s) => (isObject(s) ? `${q(s['label'])}${formatWords(s['format'] ?? p['format'], p['currency'], NUMBER_FORMATS)}` : '')).join(', ')}`);
       break;
     case 'canvas':
       out.push(`${Array.isArray(p['scene']) ? p['scene'].length : 0} shape(s)`);
@@ -185,7 +207,7 @@ function rows(node: ViewNode, depth: number, out: string[]): void {
   const byId = new Map(cells.map((c) => [c.id, c.nodes]));
   const columns = Array.isArray(node.props['columns']) ? node.props['columns'] : [];
   const pad = '  '.repeat(depth + 1);
-  out.push(`${pad}columns: ${columns.map((c) => (isObject(c) ? q(c['label']) : '')).join(' | ')}`);
+  out.push(`${pad}columns: ${columns.map((c) => (isObject(c) ? `${q(c['label'])}${formatWords(c['format'], c['currency'], COLUMN_FORMATS)}` : '')).join(' | ')}`);
   for (const row of Array.isArray(d['rows']) ? d['rows'] : []) {
     if (!isObject(row)) continue;
     const nested: [string, ViewNode[]][] = [];
@@ -208,8 +230,25 @@ function rows(node: ViewNode, depth: number, out: string[]): void {
   }
 }
 
+/**
+ * A chart's records, at most `MAX_RECORDS`, one line each: the category and
+ * the value of each series it draws (a pie draws only the first), as stored.
+ */
+function records(node: ViewNode, depth: number, out: string[]): void {
+  const p = node.props;
+  const items = Array.isArray(p['items']) ? p['items'] : [];
+  const series = (Array.isArray(p['series']) ? p['series'] : []).filter((s): s is { [key: string]: Json } => isObject(s));
+  const drawn = p['kind'] === 'pie' ? series.slice(0, 1) : series;
+  const pad = '  '.repeat(depth + 1);
+  for (const item of items.slice(0, MAX_RECORDS)) {
+    out.push(`${pad}record ${q(own(item, p['category']))}: ${drawn.map((s) => `${q(s['label'])} ${q(own(item, s['field']))}`).join(', ')}`);
+  }
+  if (items.length > MAX_RECORDS) out.push(`${pad}and ${items.length - MAX_RECORDS} more`);
+}
+
 function walk(node: ViewNode, depth: number, out: string[]): void {
   out.push(line(node, depth));
+  if (node.control === `${CORE}chart`) records(node, depth, out);
   if (node.control === `${CORE}table`) {
     rows(node, depth, out);
   } else {
