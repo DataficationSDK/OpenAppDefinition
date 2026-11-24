@@ -36,7 +36,8 @@ test('a stat, a progress bar, a number input and a slider name the format beside
   assert.match(text, /^ {2}- group \(stat\) "Share" value 0\.25 \(percent\)$/m);
   assert.match(text, /^ {2}- group \(stat\) "Count" value 3$/m, 'plain is shown as it is');
   assert.match(text, /^ {2}- group \(stat\) "Plain" value 4$/m);
-  assert.match(text, /^ {2}- progressbar \(progress\) "Saved" 20 of 50 \(currency GBP\)$/m);
+  // A progress is shown as its share of the most, as the page shows it.
+  assert.match(text, /^ {2}- progressbar \(progress\) "Saved" 20 of 50 \(40%\) \(currency GBP\)$/m);
   assert.match(text, /^ {2}- spinbutton \(numberInput\) "Amount" value 12 \(currency USD\) /m);
   assert.match(text, /^ {2}- slider \(slider\) "Tip" value 0\.1 \(percent\) /m);
 });
@@ -95,9 +96,82 @@ test('a pie prints only the series it draws, and a record without a field, or wi
       },
     },
   );
-  assert.match(text, /^- figure \(chart\) "By category" pie 4 record\(s\) series "Spent" \(currency USD\), "Other"$/m);
+  // A pie draws only its first series, and the outline names only that one.
+  assert.match(text, /^- figure \(chart\) "By category" pie 4 record\(s\) series "Spent" \(currency USD\)$/m);
   assert.match(text, /^ {2}record "Food": "Spent" 12\.5$/m, 'a pie draws only the first series');
   assert.match(text, new RegExp(`^ {2}record "${'x'.repeat(200)}\\.\\.\\.": "Spent" 3$`, 'm'), 'a text is cut at 200 characters, as elsewhere');
-  assert.match(text, /^ {2}record none: "Spent" 4$/m);
-  assert.match(text, /^ {2}record none: "Spent" none$/m);
+  // A record with no category is shown by its place, as the page shows it, and a value that is not a number is not drawn.
+  assert.match(text, /^ {2}record "Item 3": "Spent" 4$/m);
+  assert.match(text, /^ {2}record "Item 4": "Spent" not drawn$/m);
+});
+
+test('a number format is named only beside a number, and a stat that holds a date or a date and time says so', async () => {
+  const text = await outline(
+    stack(
+      { control: 'core:stat', props: { label: 'Price', value: '$12.50', format: 'currency', currency: 'USD' } },
+      { control: 'core:stat', props: { label: 'Due', value: '2026-11-24' } },
+      { control: 'core:stat', props: { label: 'At', value: '2026-11-24T09:30:00Z' } },
+      { control: 'core:stat', props: { label: 'Not a date', value: '2026-02-30' } },
+      { control: 'core:progress', props: { label: 'Done', value: 0.3, max: 1, format: 'percent' } },
+      { control: 'core:progress', props: { label: 'Steps', value: 120 } },
+      { control: 'core:progress', props: { label: 'Waiting' } },
+    ),
+  );
+  assert.match(text, /^ {2}- group \(stat\) "Price" value "\$12\.50"$/m, 'a text is shown as it is');
+  assert.match(text, /^ {2}- group \(stat\) "Due" value "2026-11-24" \(date\)$/m);
+  assert.match(text, /^ {2}- group \(stat\) "At" value "2026-11-24T09:30:00Z" \(datetime\)$/m);
+  assert.match(text, /^ {2}- group \(stat\) "Not a date" value "2026-02-30"$/m);
+  // A progress names no number format but money: its share is a percentage whatever the format.
+  assert.match(text, /^ {2}- progressbar \(progress\) "Done" 0\.3 of 1 \(30%\)$/m);
+  assert.match(text, /^ {2}- progressbar \(progress\) "Steps" 120 of 100 \(100%\)$/m, 'with no most, it is 100, and the bar is full');
+  assert.match(text, /^ {2}- progressbar \(progress\) "Waiting" in progress$/m);
+});
+
+test('a currency format with no currency known is said in the same words wherever it is', async () => {
+  const words = '(currency format, shown as a plain number because the host knows no currency for this person)';
+  const { session } = await open(
+    viewDef(
+      stack(
+        { control: 'core:stat', props: { label: 'Spent', value: 15.5, format: 'currency' } },
+        { control: 'core:progress', props: { label: 'Saved', value: 20, max: 50, format: 'currency' } },
+        { control: 'core:numberInput', props: { label: 'Amount', format: 'currency' }, bind: { value: 'state.amount' } },
+        { control: 'core:table', props: { label: 'Spending', items: [{ owed: 12.5 }], columns: [{ field: 'owed', label: 'Owed', format: 'currency' }] } },
+        { control: 'core:chart', props: { label: 'By month', kind: 'bar', items: [{ m: 'May', v: 3 }], category: 'm', series: [{ field: 'v', label: 'Spent', format: 'currency' }] } },
+      ),
+      { state: { amount: { type: 'number?', initial: 12, description: 'An amount.' } } },
+    ),
+  );
+  // The presenter shows each as a plain number, and the outline names no money.
+  const plain = renderText(session.current());
+  assert.doesNotMatch(plain, /currency/);
+  // A reader that knows the definition asked for money gives it back with no currency, and the outline says so in one form of words.
+  const surface = JSON.parse(JSON.stringify(session.current())) as { views: { root: Node }[] };
+  type Node = { control: string; props: Record<string, unknown>; children: Node[] };
+  const marked = (n: Node): void => {
+    const c = n.control.split(':').pop();
+    if (c === 'stat' || c === 'progress' || c === 'numberInput') Object.assign(n.props, { format: 'currency', currency: null });
+    if (c === 'table') n.props['columns'] = (n.props['columns'] as Record<string, unknown>[]).map((x) => ({ ...x, format: 'currency', currency: null }));
+    if (c === 'chart') Object.assign(n.props, { currency: null, series: (n.props['series'] as Record<string, unknown>[]).map((x) => ({ ...x, format: 'currency' })) });
+    n.children.forEach(marked);
+  };
+  marked(surface.views[0]!.root);
+  const text = renderText(surface as unknown as Parameters<typeof renderText>[0]);
+  assert.match(text, new RegExp(`^ {2}- group \\(stat\\) "Spent" value 15\\.5 ${esc(words)}$`, 'm'));
+  assert.match(text, new RegExp(`^ {2}- progressbar \\(progress\\) "Saved" 20 of 50 \\(40%\\) ${esc(words)}$`, 'm'));
+  assert.match(text, new RegExp(`^ {2}- spinbutton \\(numberInput\\) "Amount" value 12 ${esc(words)} `, 'm'));
+  assert.match(text, new RegExp(`^ {4}columns: "Owed" ${esc(words)}$`, 'm'));
+  assert.match(text, new RegExp(`series "Spent" ${esc(words)}$`, 'm'));
+});
+
+function esc(t: string): string {
+  return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+test('a chart names the series the page draws: those with a field, at most 24', async () => {
+  const series = Array.from({ length: 30 }, (_, i) => ({ field: `f${i}`, label: `S${i}` }));
+  const text = await outline({ control: 'core:chart', props: { label: 'Many', kind: 'line', items: [{ c: true, f0: 1, f1: 'x' }], category: 'c', series } });
+  const head = text.split('\n').find((l) => l.startsWith('- figure (chart) "Many"'))!;
+  assert.equal((head.match(/"S\d+"/g) ?? []).length, 24);
+  assert.ok(head.includes('"S23"') && !head.includes('"S24"'));
+  assert.match(text, /^ {2}record "Yes": "S0" 1, "S1" not drawn, "S2" not drawn/m, 'a category of yes or no is shown in words');
 });

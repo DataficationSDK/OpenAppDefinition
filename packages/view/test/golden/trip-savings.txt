@@ -8,7 +8,7 @@ design org.openappdefinition.design.default 0.2.0
     - group (stat) "Days to go" value 221
   - paragraph (text) "Bank deposits checked now." caption
   - group (group) "Goal"
-    - progressbar (progress) "Saved toward your trip" 2039.52 of 5000 (currency USD)
+    - progressbar (progress) "Saved toward your trip" 2039.52 of 5000 (41%) (currency USD)
     - paragraph (text) "$2,960.48 to go by June 21, 2027. Putting aside $93.77 a week gets you there."
     - generic (stack) horizontal [variant toolbar]
       - button (button) "Change goal" icon edit [on press]

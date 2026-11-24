@@ -23,6 +23,17 @@ function shortName(control: string | null): string {
 /** Formats of a number the page shows in the person's own notation, and of a table column besides; plain and text are shown as they are. */
 const NUMBER_FORMATS: ReadonlySet<string> = new Set(['currency', 'percent']);
 const COLUMN_FORMATS: ReadonlySet<string> = new Set(['number', 'currency', 'percent', 'date', 'datetime', 'boolean']);
+/** The one format a progress shows in a notation of its own: its share is always a percentage. */
+const CURRENCY_ONLY: ReadonlySet<string> = new Set(['currency']);
+
+/**
+ * The words beside a value whose format is money where no currency is
+ * known for the person: the page shows it as a plain number. A currency
+ * format with `currency: null` is such a value: the presenter itself turns
+ * it into a plain number, and a reader that knows the definition asked for
+ * money (a look does) gives it back as `currency` with `currency: null`.
+ */
+export const NO_CURRENCY_WORDS = 'currency format, shown as a plain number because the host knows no currency for this person';
 
 /**
  * The format the definition gives a value, in its own words in brackets,
@@ -32,8 +43,39 @@ const COLUMN_FORMATS: ReadonlySet<string> = new Set(['number', 'currency', 'perc
  */
 function formatWords(format: Json | undefined, currency: Json | undefined, known: ReadonlySet<string>): string {
   if (typeof format !== 'string' || !known.has(format)) return '';
+  if (format === 'currency' && currency === null) return ` (${NO_CURRENCY_WORDS})`;
   const code = format === 'currency' && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? ` ${currency}` : '';
   return ` (${format}${code})`;
+}
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** Whether a text is a calendar date, which the page shows as a date. */
+function isDate(s: string): boolean {
+  const m = ISO_DATE.exec(s);
+  if (m === null) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/** Whether a text is a date and a time, which the page shows as one. */
+function isStamp(s: string): boolean {
+  return ISO_STAMP.test(s) && Number.isFinite(Date.parse(s));
+}
+
+/** Series of a chart the page draws, at most; a pie draws only the first. */
+const MAX_SERIES = 24;
+
+/** A series by the words the page gives it: its label, or else its field. */
+function seriesLabel(s: { [key: string]: Json }): string {
+  return typeof s['label'] === 'string' ? s['label'] : String(s['field']);
+}
+
+/** The series a chart draws: those that name a field, at most `MAX_SERIES`, and only the first of a pie. */
+function drawnSeries(p: Record<string, Json>): { [key: string]: Json }[] {
+  const series = (Array.isArray(p['series']) ? p['series'] : []).filter((s): s is { [key: string]: Json } => isObject(s) && typeof s['field'] === 'string').slice(0, MAX_SERIES);
+  return p['kind'] === 'pie' ? series.slice(0, 1) : series;
 }
 
 /** Records of a chart printed, at most. */
@@ -71,13 +113,22 @@ function facts(node: ViewNode): string[] {
     case 'heading':
       out.push(`level ${q(p['level'])}`, q(p['value']));
       break;
-    case 'stat':
-      out.push(`value ${q(p['value'])}${formatWords(p['format'], p['currency'], NUMBER_FORMATS)}`);
+    case 'stat': {
+      // A number is shown in its format; a date or a date and time as one; any other text as it is.
+      const v = p['value'];
+      const words = typeof v === 'number' ? formatWords(p['format'], p['currency'], NUMBER_FORMATS) : typeof v === 'string' ? (isDate(v) ? ' (date)' : isStamp(v) ? ' (datetime)' : '') : '';
+      out.push(`value ${q(v)}${words}`);
       if (isObject(p['trend'])) out.push(`trend ${q(p['trend']['direction'])}${typeof p['trend']['label'] === 'string' ? ` ${q(p['trend']['label'])}` : ''}`);
       break;
-    case 'progress':
-      out.push(p['value'] === null || p['value'] === undefined ? 'in progress' : `${q(p['value'])} of ${q(p['max'])}${formatWords(p['format'], p['currency'], NUMBER_FORMATS)}`);
+    }
+    case 'progress': {
+      // As the page shows it: the share of the most, which is 100 when none is given; only money is a format of its own.
+      const v = typeof p['value'] === 'number' && Number.isFinite(p['value']) ? p['value'] : undefined;
+      const max = typeof p['max'] === 'number' && Number.isFinite(p['max']) && p['max'] > 0 ? p['max'] : 100;
+      const share = v === undefined ? 0 : Math.round((Math.min(max, Math.max(0, v)) / max) * 100);
+      out.push(v === undefined ? 'in progress' : `${q(v)} of ${q(max)} (${share}%)${formatWords(p['format'], p['currency'], CURRENCY_ONLY)}`);
       break;
+    }
     case 'badge':
       if (p['tone'] !== undefined && p['tone'] !== 'neutral') out.push(String(p['tone']));
       break;
@@ -141,7 +192,7 @@ function facts(node: ViewNode): string[] {
       break;
     case 'chart':
       out.push(String(p['kind']), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
-      out.push(`series ${(Array.isArray(p['series']) ? p['series'] : []).map((s) => (isObject(s) ? `${q(s['label'])}${formatWords(s['format'] ?? p['format'], p['currency'], NUMBER_FORMATS)}` : '')).join(', ')}`);
+      out.push(`series ${drawnSeries(p).map((s) => `${q(seriesLabel(s))}${formatWords(s['format'] ?? p['format'], s['currency'] ?? p['currency'], NUMBER_FORMATS)}`).join(', ')}`);
       break;
     case 'canvas':
       out.push(`${Array.isArray(p['scene']) ? p['scene'].length : 0} shape(s)`);
@@ -230,19 +281,30 @@ function rows(node: ViewNode, depth: number, out: string[]): void {
   }
 }
 
+/** The category of a chart's record as the page shows it when it is not a text or a number: yes or no, or the record's place. */
+function categoryOf(item: Json | undefined, category: Json | undefined, i: number): string {
+  const v = own(item, category);
+  if ((typeof v === 'string' && v !== '') || (typeof v === 'number' && Number.isFinite(v))) return q(v);
+  if (typeof v === 'boolean') return q(v ? 'Yes' : 'No');
+  return q(`Item ${i + 1}`);
+}
+
 /**
  * A chart's records, at most `MAX_RECORDS`, one line each: the category and
  * the value of each series it draws (a pie draws only the first), as stored.
+ * A value that is not a number is not drawn, and the line says so.
  */
 function records(node: ViewNode, depth: number, out: string[]): void {
   const p = node.props;
   const items = Array.isArray(p['items']) ? p['items'] : [];
-  const series = (Array.isArray(p['series']) ? p['series'] : []).filter((s): s is { [key: string]: Json } => isObject(s));
-  const drawn = p['kind'] === 'pie' ? series.slice(0, 1) : series;
+  const drawn = drawnSeries(p);
   const pad = '  '.repeat(depth + 1);
-  for (const item of items.slice(0, MAX_RECORDS)) {
-    out.push(`${pad}record ${q(own(item, p['category']))}: ${drawn.map((s) => `${q(s['label'])} ${q(own(item, s['field']))}`).join(', ')}`);
-  }
+  items.slice(0, MAX_RECORDS).forEach((item, i) => {
+    out.push(`${pad}record ${categoryOf(item, p['category'], i)}: ${drawn.map((s) => {
+      const v = own(item, s['field']);
+      return `${q(seriesLabel(s))} ${typeof v === 'number' && Number.isFinite(v) ? q(v) : 'not drawn'}`;
+    }).join(', ')}`);
+  });
   if (items.length > MAX_RECORDS) out.push(`${pad}and ${items.length - MAX_RECORDS} more`);
 }
 
