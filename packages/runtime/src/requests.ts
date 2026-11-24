@@ -354,8 +354,8 @@ export function statusOf(store: GrantStore, app: AppRef, info: RequestInfo, prin
   return 'unanswered';
 }
 
-/** Whether a grant answering this request was in force before and is no longer: it expired. */
-function expiredBefore(store: GrantStore, app: AppRef, info: RequestInfo, person: PrincipalRef | null): boolean {
+/** Whether a grant answering this request was in force before and is no longer: it expired. The store may let such a grant go. */
+export function expiredBefore(store: GrantStore, app: AppRef, info: RequestInfo, person: PrincipalRef | null): boolean {
   try {
     return store
       .list({ app, request: info.name, part: info.part, person: info.personal ? (person?.id ?? null) : null, valid: false })
@@ -375,7 +375,11 @@ export function replacedKey(info: RequestInfo, person: PrincipalRef | null | und
  * owner). When it replaces an earlier answer, `changes` names what differs:
  * the members of the description that changed since the answer that was
  * withdrawn (`previous` holds what that answer was given for, when this host
- * still knows it), or `expired` when the grant that answered it ran out.
+ * still knows it). When the grant that answered it ran out (`ranOut` holds
+ * what the instance remembers ran out, with what that answer was given for,
+ * since the store lets a grant that ended go), `changes` holds `expired`
+ * after every member that differs from that answer; when what the answer
+ * was given for is not known, `changes` is absent.
  */
 export function approvalFor(
   store: GrantStore,
@@ -384,13 +388,19 @@ export function approvalFor(
   askedOf: PrincipalRef & { name?: string },
   replaced: { has(key: string): boolean },
   previous?: { get(key: string): RequestTerms | undefined },
+  ranOut?: { get(key: string): RequestTerms | null | undefined },
 ): ApprovalRequest {
   const key = replacedKey(info, askedOf);
   const withdrawn = replaced.has(key);
-  const expired = !withdrawn && expiredBefore(store, app, info, info.personal ? askedOf : null);
+  // What the instance remembers ran out, with what it was given for.
+  const noted = withdrawn ? undefined : ranOut?.get(key);
+  // Otherwise a grant the store still holds that ran out, given for the request as declared now.
+  const expired = !withdrawn && (noted !== undefined || expiredBefore(store, app, info, info.personal ? askedOf : null));
   const out: ApprovalRequest = { ...(info.shown as Omit<ApprovalRequest, 'askedOf' | 'replaces'>), askedOf: { ...askedOf }, replaces: withdrawn || expired };
-  if (expired) out.changes = ['expired'];
-  else if (withdrawn) {
+  if (expired) {
+    if (noted === undefined) out.changes = ['expired'];
+    else if (noted !== null && info.terms !== undefined) out.changes = [...termChanges(noted, info.terms), 'expired'];
+  } else if (withdrawn) {
     const before = previous?.get(key);
     if (before !== undefined && info.terms !== undefined) out.changes = termChanges(before, info.terms);
   }

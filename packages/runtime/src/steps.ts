@@ -86,9 +86,12 @@ export interface Runtime {
 export type Confirmer = (prompt: ConfirmPrompt, signal: AbortSignal) => Promise<boolean>;
 
 /**
- * A person's own surface that started a piece of work: the work may hold a
- * call for the answer to a request only while this surface is still active
- * (core section 6, "When a request is asked").
+ * A session's own surface that started a piece of work. For a person's
+ * visual or voice surface, the work may hold a call for the answer to a
+ * request only while this surface is still active (core section 6, "When a
+ * request is asked"). As the starter of a cascade (`UnitState.starter`) it
+ * may also be an agent's session, with `surface` `agent`: its person is
+ * asked, on a surface of their own.
  */
 export interface Origin {
   session: { readonly id: string; readonly principal: Principal; isActive(): boolean; live(): boolean; readonly disposed: boolean; readonly ended: AbortController };
@@ -128,6 +131,15 @@ export interface UnitState {
    * step asks for a read one level deeper.
    */
   depth: number;
+  /**
+   * The session whose own act started the cascade the unit belongs to: a
+   * person's active visual or voice surface, or an agent's call. Every call
+   * of the cascade, whatever step makes it and at any depth, may hold for
+   * the answer to an unanswered request as that act would (core section 6,
+   * "When a request is asked"). Nothing else follows from it: not the
+   * principal acting, not confirmation, not `env.surface`, not the cause.
+   */
+  starter?: Origin | undefined;
 }
 
 /** A fresh unit state. */
@@ -687,6 +699,7 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
         principal: frame.principal,
         place: frame.place,
         origin: frame.origin,
+        starter: frame.unit.starter ?? null,
         surface: frame.surface,
         cause: frame.cause,
         env: frame.env,

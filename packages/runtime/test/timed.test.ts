@@ -6,7 +6,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeProvider, advance, agentFor, alice, bob, def, loadOk, makeHost, state } from './helpers.ts';
-import { Host, ManualClock, MemoryStorage, SeededRandom } from '../src/index.ts';
+import { Host, ManualClock, MemoryStorage, SeededRandom, SystemClock } from '../src/index.ts';
+import type { SaveResult, StorageKey } from '../src/index.ts';
+import { Timers } from '../src/timers.ts';
 import type { App, Clock } from '../src/index.ts';
 import { testRegistry, approveAll } from './helpers.ts';
 
@@ -529,4 +531,433 @@ test('two hosts on one storage that resume an instance fire a schedule that fell
   for (const m of made) m.clock.advance(HOUR);
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
   assert.equal(made[0]!.p.count('ping') + made[1]!.p.count('ping'), 2);
+});
+
+test('resumed with no session past what fell due meanwhile, an instance takes a flow after, an every rule and a timed read at once, each once, before the clock moves', async () => {
+  const d = def({
+    capabilities: {
+      ticker: { contract: 't:ticker', description: 'Runs.' },
+      kv: { contract: 't:lookup', description: 'Store.' },
+    },
+    grants: {
+      bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' },
+      kv: { capability: 'kv', scopes: ['lookup.read'], reason: 'Read.' },
+    },
+    state: {
+      runs: { type: 'integer', scope: 'shared', initial: 0 },
+      n: { type: 'integer', source: { call: 'kv.count', refresh: { every: 'PT1H', on: [] } } },
+    },
+    actions: { start: { description: 'Start.', steps: [{ send: 'go', to: 'wait' }] } },
+    rules: { hourly: { description: 'Hourly.', when: { every: 'PT1H' }, do: [{ set: 'state.runs', to: '=state.runs + 1' }] } },
+    flows: { wait: { description: 'W.', initial: 'idle', states: { idle: { on: { go: { to: 'waiting' } } }, waiting: { after: { PT1H: { to: 'done' } } }, done: { final: true } } } },
+  });
+  const ticker = () => new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
+  const kv = () => new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { count: () => 7 });
+  const first = makeHost({ providers: [ticker(), kv()], maxUnattended: 0 });
+  const app = await loadOk(first.host, d, alice, 'w');
+  assert.ok((await app.invoke('start', {}, { surface: null })).ok);
+  assert.equal((app.snapshot().flows['wait'] as { state: string }).state, 'waiting');
+  await app.dispose();
+  // The host comes back five hours later, long past every moment that fell due.
+  const clock = new ManualClock(first.clock.time + 5 * HOUR);
+  const reads = kv();
+  const host = new Host({ registry: testRegistry(), providers: [ticker(), reads], approver: approveAll, random: new SeededRandom(3), clock, storage: first.storage, grants: first.host.grants, audit: first.host.audit });
+  assert.deepEqual(await host.resume(d, 'w'), { ok: true });
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(reads.count('count'), 1, 'the timed read that fell due is made once, at once');
+  const look = await loadOk(host, d, alice, 'w');
+  await look.settled();
+  assert.equal((look.snapshot().flows['wait'] as { state: string }).state, 'done', 'the after that fell due is taken at once');
+  assert.equal(state(look)['runs'], 1, 'the every rule fires once, not once per missed hour');
+});
+
+test('a schedule faster than a minute never fires twice for one interval across a restart, nor in a session opened again on the same values', async () => {
+  const d = def({
+    state: { left: { type: 'integer', initial: 90 } },
+    rules: { second: { description: 'Second.', when: { every: 'PT1S', foreground: true }, do: [{ set: 'state.left', to: '=state.left - 1' }] } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: '=string(state.left)' } } } } } },
+  });
+  const first = makeHost();
+  const a = await loadOk(first.host, d, alice, 'w');
+  await a.open('visual');
+  await advance(first.clock, a, 1000);
+  assert.equal(state(a)['left'], 89);
+  await a.dispose();
+  // The host stops and comes back on the same values at the same moment: one second later, one tick more.
+  const clock = new ManualClock(first.clock.time);
+  const host = new Host({ registry: testRegistry(), approver: approveAll, random: new SeededRandom(5), clock, storage: first.storage, grants: first.host.grants, audit: first.host.audit });
+  const b = await loadOk(host, d, alice, 'w');
+  await b.open('visual');
+  await b.settled();
+  assert.equal(state(b)['left'], 89, 'nothing fires for a moment that already fired');
+  await advance(clock, b, 1000);
+  assert.equal(state(b)['left'], 88);
+  await advance(clock, b, 1000);
+  assert.equal(state(b)['left'], 87);
+  // Away for longer than a minute, it fires once for what fell due meanwhile, then on schedule.
+  await b.dispose();
+  clock.advance(5 * MINUTE);
+  const c = await loadOk(host, d, alice, 'w');
+  await c.open('visual');
+  await c.settled();
+  assert.equal(state(c)['left'], 86, 'once for the time away');
+  await advance(clock, c, 1000);
+  assert.equal(state(c)['left'], 85);
+});
+
+test("what an agent reads follows the day, with no tool called and no surface opened, and a subscribed agent is told of the change", async () => {
+  const d = def({
+    state: {
+      opened: { type: 'datetime', initial: '2026-03-01T00:00:00Z' },
+      age: { type: 'integer', derive: 'daysBetween(state.opened, env.now)' },
+    },
+    surfaces: { agent: { tools: { include: [] }, resources: { include: ['age'] } } },
+  });
+  const { host, clock } = makeHost({}, '2026-03-02T23:58:30Z');
+  const app = await loadOk(host, d, alice, 'days');
+  const agent = agentFor(alice);
+  assert.ok(app.delegate(agent, { actions: [], resources: ['age'] }).ok);
+  const ag = await loadOk(host, d, agent, 'days');
+  const told: string[][] = [];
+  ag.subscribe((c) => told.push(c.changed));
+  assert.deepEqual(ag.read('age'), { ok: true, value: 1 });
+  // Past midnight: within the minute, a read already answers with the new day.
+  clock.advance(2 * MINUTE);
+  assert.deepEqual(ag.read('age'), { ok: true, value: 2 });
+  await app.settled();
+  assert.ok(told.some((c) => c.includes('state.age')), `told ${JSON.stringify(told)}`);
+});
+
+/** Two flow states that lead to each other after `after`, each counting the transition. */
+function pingPong(after = 'PT0.0001S') {
+  return def({
+    state: { n: { type: 'integer', scope: 'shared', initial: 0 } },
+    actions: { go: { description: 'Go.', steps: [{ send: 'start', to: 'ping' }] } },
+    flows: {
+      ping: {
+        description: 'Ping.',
+        initial: 'idle',
+        states: {
+          idle: { on: { start: { to: 'a' } } },
+          a: { after: { [after]: { to: 'b', do: [{ set: 'state.n', to: '=state.n + 1' }] } } },
+          b: { after: { [after]: { to: 'a', do: [{ set: 'state.n', to: '=state.n + 1' }] } } },
+        },
+      },
+    },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: '=string(state.n)' } } } } } },
+  });
+}
+
+const tickerProvider = () => new FakeProvider('com.example.ticker', 'org.openappdefinition.test:ticker', { ping: () => 'pong' });
+
+/** Turns of the event loop, with no timer of any clock involved. */
+async function turns(n = 20): Promise<void> {
+  for (let i = 0; i < n; i++) await new Promise<void>((r) => setImmediate(r));
+}
+
+test('a cycle of flow states with an after shorter than the host minimum moves only with the clock, once per minimum interval', async () => {
+  for (const min of [undefined, 1000]) {
+    const step = min ?? 16;
+    const { host, clock } = makeHost({ ...(min === undefined ? {} : { minIntervalMs: min }) });
+    const a = await loadOk(host, pingPong(), alice, 'w');
+    await a.open('visual');
+    assert.ok((await a.invoke('go', {}, { surface: 'visual' })).ok);
+    await a.settled();
+    await turns();
+    assert.equal(state(a)['n'], 0, `no transition until the clock moves (minimum ${step} ms)`);
+    await advance(clock, a, step - 1);
+    assert.equal(state(a)['n'], 0, `none before the minimum (${step} ms)`);
+    for (let k = 1; k <= 5; k++) {
+      await advance(clock, a, k === 1 ? 1 : step);
+      await turns();
+      assert.equal(state(a)['n'], k, `one transition for each step of ${step} ms`);
+    }
+    assert.equal((a.snapshot().flows['ping'] as { state: string }).state, 'b');
+    await a.dispose();
+  }
+});
+
+test('while such a cycle runs on the real clock, the event loop turns between any two transitions', async () => {
+  const { host } = makeHost({ clock: new SystemClock(), minIntervalMs: 1 });
+  const a = await loadOk(host, pingPong(), alice, 'w');
+  await a.open('visual');
+  assert.ok((await a.invoke('go', {}, { surface: 'visual' })).ok);
+  // A task this test queues itself, again and again: it sees every count, so it ran between each two transitions.
+  const seen: number[] = [];
+  let mine = 0;
+  while (seen.length === 0 || seen[seen.length - 1]! < 5) {
+    await new Promise<void>((r) => setImmediate(r));
+    mine++;
+    const n = state(a)['n'] as number;
+    if (seen[seen.length - 1] !== n) seen.push(n);
+    if (mine > 10_000_000) assert.fail(`the flow made ${n} transitions in ten million turns of the event loop`);
+  }
+  await a.dispose();
+  assert.ok(seen.length >= 2, `the test's own task ran before the cycle reached five: ${JSON.stringify(seen)}`);
+  for (let i = 1; i < seen.length; i++) assert.equal(seen[i], seen[i - 1]! + 1, `no two transitions without a turn of the event loop between them: ${JSON.stringify(seen)}`);
+});
+
+test('a flow after that fell due while the instance was stopped is taken once when it is loaded again, without the clock moving', async () => {
+  const d = def({
+    state: { runs: { type: 'integer', scope: 'shared', initial: 0 } },
+    actions: { start: { description: 'Start.', steps: [{ send: 'go', to: 'wait' }] } },
+    flows: { wait: { description: 'W.', initial: 'idle', states: { idle: { on: { go: { to: 'waiting' } } }, waiting: { after: { PT1M: { to: 'done', do: [{ set: 'state.runs', to: '=state.runs + 1' }] } } }, done: { final: true } } } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'x' } } } } } },
+  });
+  const { host, clock } = makeHost();
+  const a = await loadOk(host, d, alice, 'w');
+  await a.open('visual');
+  assert.ok((await a.invoke('start', {}, { surface: 'visual' })).ok);
+  await a.dispose();
+  // Nothing runs the instance while the clock moves past the moment.
+  clock.advance(5 * MINUTE);
+  const at = clock.time;
+  const b = await loadOk(host, d, alice, 'w');
+  await b.open('visual');
+  await b.settled();
+  await turns();
+  assert.equal(clock.time, at, 'the clock did not move');
+  assert.equal((b.snapshot().flows['wait'] as { state: string }).state, 'done', 'the after that fell due is taken at once');
+  assert.equal(state(b)['runs'], 1, 'once');
+});
+
+/** A storage that tells, in order, which entries were saved. */
+class LoggingStorage extends MemoryStorage {
+  readonly log: string[] = [];
+  override async save(key: StorageKey, value: unknown, expected: string | null): Promise<SaveResult> {
+    this.log.push(`save ${key.entry}`);
+    return super.save(key, value, expected);
+  }
+}
+
+test('no timer fires between the beginning and the end of a load or of an update of the definition', async () => {
+  const flowDef = (version: string) => {
+    const d = def({
+      capabilities: { ticker: { contract: 't:ticker', description: 'Runs.' } },
+      grants: { bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' } },
+      state: { runs: { type: 'integer', scope: 'shared', initial: 0 } },
+      actions: { start: { description: 'Start.', steps: [{ send: 'go', to: 'wait' }] } },
+      rules: { hourly: { description: 'Hourly.', when: { every: 'PT1H' }, do: [{ set: 'state.runs', to: '=state.runs + 10' }] } },
+      flows: { wait: { description: 'W.', initial: 'idle', states: { idle: { on: { go: { to: 'waiting' } } }, waiting: { after: { PT1M: { to: 'done', do: [{ set: 'state.runs', to: '=state.runs + 1' }] } } }, done: { final: true } } } },
+    });
+    (d as { version: string }).version = version;
+    return d;
+  };
+  for (const version of ['1.0.0', '2.0.0']) {
+    const storage = new LoggingStorage();
+    const first = makeHost({ providers: [tickerProvider()], storage, maxUnattended: 0 });
+    const a = await loadOk(first.host, flowDef('1.0.0'), alice, 'w');
+    assert.ok((await a.invoke('start', {}, { surface: null })).ok);
+    await a.dispose();
+    // The host comes back hours later, on the same storage, holding the background grant: the after and the rule fell due.
+    const clock = new ManualClock(first.clock.time + 5 * HOUR);
+    const host = new Host({ registry: testRegistry(), providers: [tickerProvider()], approver: approveAll, random: new SeededRandom(3), clock, storage, grants: first.host.grants, audit: first.host.audit });
+    storage.log.length = 0;
+    const r = await host.load(flowDef(version), { principal: alice, instance: 'w' });
+    storage.log.push('load ended');
+    assert.ok(r.ok);
+    await r.app.settled();
+    await turns();
+    const ended = storage.log.indexOf('load ended');
+    const firstRun = storage.log.findIndex((x) => x.endsWith('runs') || x.includes('$flow'));
+    assert.ok(firstRun > ended, `nothing the timers do happens before the ${version === '1.0.0' ? 'load' : 'update'} ends: ${JSON.stringify(storage.log)}`);
+    assert.equal(state(r.app)['runs'], 11, 'the after and the rule each fire once, after the load');
+    await r.app.dispose();
+  }
+});
+
+test('no timer fires after its instance stopped, after it was replaced by an update, or after the timer was removed', async () => {
+  // The timers on their own: a timer due when set waits a turn of the event loop, and is not fired once removed or disposed.
+  const clock = new ManualClock();
+  const fired: string[] = [];
+  const t = new Timers(clock, 16);
+  t.hold();
+  t.add({ id: 'gone', at: clock.now(), gated: false, fire: () => fired.push('gone') });
+  t.add({ id: 'kept', at: clock.now(), gated: false, fire: () => fired.push('kept') });
+  t.release();
+  assert.deepEqual([...fired], [], 'nothing fires before the event loop turns');
+  t.remove('gone');
+  await turns();
+  assert.deepEqual([...fired], ['kept'], 'a removed timer does not fire');
+  t.add({ id: 'late', at: clock.now(), gated: false, fire: () => fired.push('late') });
+  clock.advance(15);
+  await turns();
+  assert.deepEqual([...fired], ['kept'], 'one set while running waits the minimum interval');
+  t.hold();
+  t.add({ id: 'held', at: '2020-01-01T00:00:00Z', gated: false, fire: () => fired.push('held') });
+  t.release();
+  t.dispose();
+  clock.advance(HOUR);
+  await turns();
+  assert.deepEqual([...fired], ['kept'], 'nothing fires once disposed');
+
+  // An instance that stopped leaves no timer behind.
+  const d = pingPong('PT1M');
+  const w = makeHost();
+  const a = await loadOk(w.host, d, alice, 'w');
+  await a.open('visual');
+  assert.ok((await a.invoke('go', {}, { surface: 'visual' })).ok);
+  await a.dispose();
+  assert.equal(w.clock.pending, 0, 'the stopped instance left no timer');
+  w.clock.advance(HOUR);
+  await turns();
+  const again = await loadOk(w.host, d, alice, 'w');
+  assert.equal(state(again)['n'], 0, 'nothing ran while it was stopped');
+  await again.open('visual');
+  await again.settled();
+  await turns();
+  assert.equal(state(again)['n'], 1, 'the after that fell due is taken once when it runs again');
+
+  // An update replaces the instance: the timers of the one it replaced do not fire.
+  const v2 = pingPong('PT1M');
+  (v2 as { version: string }).version = '2.0.0';
+  const updated = await loadOk(w.host, v2, alice, 'w');
+  await updated.open('visual');
+  await advance(w.clock, updated, MINUTE);
+  await turns();
+  assert.equal(state(updated)['n'], 2, 'one transition for the minute, not one for each instance');
+  await updated.dispose();
+});
+
+/**
+ * An `every` rule run from the start of a schedule until `stopAt` ms, then
+ * stopped (cleanly: the session and the instance end; or not: the host is
+ * left as it is, as when its process ends), and started again at `backAt`
+ * ms: in a session with `foreground: true`, or with nobody present and a
+ * `background` grant. Tells how many ticks there were before the stop and
+ * at the start again, before the clock moves, and when the next ones come.
+ */
+async function restart(mode: 'session' | 'background', every: string, interval: number, stopAt: number, backAt: number, clean: boolean) {
+  const background = mode === 'background';
+  const d = def({
+    ...(background ? { capabilities: { ticker: { contract: 't:ticker', description: 'Runs.' } }, grants: { bg: { capability: 'ticker', scopes: ['ticker.run'], reason: 'Run in the background.' } } } : {}),
+    state: { ticks: { type: 'integer', initial: 0, scope: background ? 'shared' : 'user' } },
+    rules: { tick: { description: 'Tick.', when: { every, ...(background ? {} : { foreground: true }) }, do: [{ set: 'state.ticks', to: '=state.ticks + 1' }] } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'x' } } } } } },
+  });
+  const providers = () => (background ? [tickerProvider()] : []);
+  // With no room for an instance with nobody present, the instance stops with its session: a clean stop.
+  const w = makeHost({ providers: providers(), maxUnattended: 0 });
+  const a = await loadOk(w.host, d, alice, 'w');
+  if (!background) await a.open('visual');
+  const t0 = w.clock.time;
+  while (w.clock.time - t0 < stopAt) await advance(w.clock, a, Math.min(interval, stopAt - (w.clock.time - t0)));
+  const before = state(a)['ticks'] as number;
+  let clock: ManualClock;
+  if (clean) {
+    await a.dispose();
+    clock = w.clock;
+    clock.advance(backAt - stopAt);
+  } else {
+    clock = new ManualClock(t0 + backAt);
+  }
+  const host = new Host({ registry: testRegistry(), providers: providers(), approver: approveAll, random: new SeededRandom(9), clock, storage: w.storage, grants: w.host.grants, audit: w.host.audit });
+  if (background) assert.deepEqual(await host.resume(d, 'w'), { ok: true });
+  await turns();
+  const b = await loadOk(host, d, alice, 'w');
+  if (!background) await b.open('visual');
+  await b.settled();
+  await turns();
+  assert.equal(clock.time, t0 + backAt, 'the clock did not move');
+  const atResume = (state(b)['ticks'] as number) - before;
+  /** Moves the clock to `ms` from the start and tells the ticks since the stop. */
+  const at = async (ms: number): Promise<number> => {
+    await advance(clock, b, t0 + ms - clock.time);
+    await turns();
+    return (state(b)['ticks'] as number) - before;
+  };
+  return { before, atResume, at, done: () => b.dispose() };
+}
+
+const SCHEDULES: [string, number][] = [
+  ['PT1S', 1000],
+  ['PT30S', 30_000],
+  ['PT59S', 59_000],
+  ['PT1M', MINUTE],
+  ['PT5M', 5 * MINUTE],
+];
+
+test('after a clean stop a schedule fires once at the start again exactly when one of its moments passed meanwhile, and otherwise at the moment it had', async () => {
+  for (const mode of ['session', 'background'] as const) {
+    for (const [every, interval] of SCHEDULES) {
+      // The last firing before the stop comes after a fast schedule has written its moment more than once.
+      const last = Math.ceil(125_000 / interval) * interval;
+      const next = last + interval;
+      for (const [stopName, stopAt] of [['just after a firing', last + 1], ['in the middle of an interval', last + interval / 2], ['just before a firing', next - 1]] as const) {
+        for (const [backName, backAt] of [['before the next moment', next - 1], ['just after it', next + 1], ['many intervals later', next + 10 * interval + Math.floor(interval / 3)]] as const) {
+          const what = `${mode}, ${every}, stopped ${stopName}, back ${backName}`;
+          const r = await restart(mode, every, interval, stopAt, backAt, true);
+          assert.equal(r.before, last / interval, `${what}: every moment before the stop fired`);
+          const passed = next <= backAt;
+          assert.equal(r.atResume, passed ? 1 : 0, `${what}: ${passed ? 'once at the start again' : 'nothing at the start again'}`);
+          const following = passed ? backAt + interval : next;
+          assert.equal(await r.at(following - 1), r.atResume, `${what}: nothing before the next moment`);
+          assert.equal(await r.at(following), r.atResume + 1, `${what}: the next firing comes at ${passed ? 'one interval after the start again' : 'the moment it had'}`);
+          await r.done();
+        }
+      }
+    }
+  }
+});
+
+test('after an end that was not clean a schedule fires at most once at the start again, and once when one of its moments passed', async () => {
+  for (const mode of ['session', 'background'] as const) {
+    for (const [every, interval] of SCHEDULES) {
+      const last = Math.ceil(125_000 / interval) * interval;
+      const next = last + interval;
+      for (const backAt of [last + 1, next - 1, next + 1, next + 10 * interval]) {
+        const what = `${mode}, ${every}, back ${backAt - last} ms after the last firing`;
+        const r = await restart(mode, every, interval, last + 1, backAt, false);
+        assert.ok(r.atResume <= 1, `${what}: never more than once at the start again`);
+        if (next <= backAt) assert.equal(r.atResume, 1, `${what}: once for the moments that passed`);
+        await r.done();
+      }
+    }
+  }
+});
+
+test('a schedule faster than a minute that missed moments while stopped fires at the start again, and never twice for one moment', async () => {
+  // Stopped and back at moments counted from the start of the schedule, in seconds.
+  const rows: [string, number, number, number, number][] = [
+    // every, stopped at, back at, ticks at the start again, the next firing
+    ['PT30S', 61, 150, 1, 180],
+    ['PT59S', 60, 170, 1, 229],
+    ['PT1M', 61, 150, 1, 210],
+    ['PT1S', 1, 1, 0, 2],
+    ['PT30S', 31, 31, 0, 60],
+  ];
+  for (const [every, stop, back, atResume, following] of rows) {
+    const interval = every === 'PT1M' ? MINUTE : Number(every.slice(2, -1)) * 1000;
+    const r = await restart('session', every, interval, stop * 1000, back * 1000, true);
+    assert.equal(r.atResume, atResume, `${every} stopped at ${stop} s and back at ${back} s`);
+    assert.equal(await r.at(following * 1000 - 1), atResume, `${every}: nothing before ${following} s`);
+    assert.equal(await r.at(following * 1000), atResume + 1, `${every}: the next firing at ${following} s`);
+    await r.done();
+  }
+});
+
+test('a timed read that fell due while the app was stopped is not made again for a value read since, as when the page opens', async () => {
+  const d = def({
+    capabilities: { kv: { contract: 't:lookup', description: 'Store.' } },
+    grants: { kv: { capability: 'kv', scopes: ['lookup.read'], reason: 'Read.' } },
+    state: { n: { type: 'integer', source: { call: 'kv.count', refresh: { every: 'PT1H', on: ['open'] } } } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: '=string(state.n)' } } } } } },
+  });
+  const reads = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { count: () => 7 });
+  const { host, clock } = makeHost({ providers: [reads] });
+  const a = await loadOk(host, d, alice, 'w');
+  await a.open('visual');
+  await a.settled();
+  assert.equal(reads.count('count'), 1, 'read when the page opens');
+  await a.dispose();
+  clock.advance(5 * HOUR);
+  const b = await loadOk(host, d, alice, 'w');
+  await b.open('visual');
+  await b.settled();
+  await turns();
+  assert.equal(reads.count('count'), 2, 'one read when the page opens again: the hourly read that fell due meanwhile reads nothing more');
+  await advance(clock, b, HOUR);
+  await turns();
+  assert.equal(reads.count('count'), 3, 'then once an hour');
+  await b.dispose();
 });

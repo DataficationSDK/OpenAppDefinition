@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeProvider, advance, alice, bob, def, loadOk, makeHost, openSession, state } from './helpers.ts';
+import { FakeProvider, advance, alice, approver, bob, def, loadOk, makeHost, openSession, state } from './helpers.ts';
 import type { App } from '../src/index.ts';
 
 const KV = 'org.openappdefinition.test:lookup';
@@ -551,4 +551,37 @@ test('a read the rate put off goes on only while its person is active or a backg
   await a2.open('visual');
   await advance(clock, a2, 0);
   assert.equal(state(a2)['got'], 'two:alice');
+});
+
+test('a timed read refused under its grant, revoked or run out, fails as any failed read does: the status says why, the last value stays, and an allowed read recovers', async () => {
+  let n = 0;
+  const kv = new FakeProvider('com.example.kv', KV, { count: () => ++n });
+  const { host, clock } = makeHost({ providers: [kv], approver: approver({ kv: { duration: 'PT2H' } }) });
+  const d = def({
+    capabilities: { kv: { contract: 't:lookup', description: 'Store.' } },
+    grants: { kv: { capability: 'kv', scopes: ['lookup.read'], reason: 'Read.' } },
+    state: { n: { type: 'integer', source: { call: 'kv.count', refresh: { every: 'PT1H', on: ['open'] } } } },
+  });
+  const a = await loadOk(host, d, alice, 'refused');
+  await a.open('visual');
+  await a.settled();
+  assert.equal(state(a)['n'], 1);
+  assert.equal(status(a, 'n').status, 'ready');
+  // Revoked: the next timed read fails with grant.denied, and the value stays.
+  assert.ok(a.revoke('kv').ok);
+  await advance(clock, a, 60 * 60_000);
+  assert.equal(status(a, 'n').status, 'error');
+  assert.equal(status(a, 'n').error?.code, 'grant.denied');
+  assert.ok((status(a, 'n').error?.message ?? '').length > 0);
+  assert.equal(state(a)['n'], 1);
+  // Allowed again, for two hours: the next timed read recovers.
+  assert.ok(a.allow('kv', { duration: 'PT2H' }).ok);
+  await advance(clock, a, 60 * 60_000);
+  assert.equal(status(a, 'n').status, 'ready');
+  assert.equal(state(a)['n'], 2);
+  // Run out: the timed read after it fails, and the value stays.
+  await advance(clock, a, 2 * 60 * 60_000);
+  assert.equal(status(a, 'n').status, 'error');
+  assert.ok((state(a)['n'] as number) >= 2, 'the last value read stays');
+  assert.equal(status(a, 'n').error?.code, 'grant.expired');
 });

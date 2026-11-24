@@ -632,10 +632,9 @@ export async function loadApp(h: HostServices, definition: unknown, options: Loa
   const name = typeof options.instance === 'string' && options.instance !== '' ? options.instance : h.random.uuid();
   const key = JSON.stringify([linked.definition.id, name]);
   const previous = h.locks.get(key) ?? Promise.resolve();
-  const run = previous.then(
-    () => loadLocked(h, linked, checked.diagnostics, name, principal, options),
-    () => loadLocked(h, linked, checked.diagnostics, name, principal, options),
-  );
+  // The timers of an instance this load built start once the load ended.
+  const loadThen = (): Promise<LoadResult> => loadLocked(h, linked, checked.diagnostics, name, principal, options).finally(() => h.instances.get(key)?.releaseTimers());
+  const run = previous.then(loadThen, loadThen);
   const tail = run.then(
     () => undefined,
     () => undefined,
@@ -710,6 +709,8 @@ export async function resumeApp(h: HostServices, definition: unknown, name: unkn
       return await resumeReserved(h, linked, checked.diagnostics, app, key, record.owner.id, refuse);
     } finally {
       h.resuming.delete(key);
+      // The timers of the instance this resume built start once the resume ended.
+      h.instances.get(key)?.releaseTimers();
     }
   });
 }
@@ -770,6 +771,8 @@ async function resumeReserved(
  */
 async function declareRequests(h: HostServices, instance: Instance, options: { by: Principal; hostPolicy?: string; cause?: string }): Promise<void> {
   await instance.loadReplaced();
+  // A grant that ran out while the instance was not running is remembered before the store lets it go.
+  await instance.noteRanOut(true);
   const previous = await instance.loadTerms();
   const declared = h.grants.declareRequests(instance.app, declaration(instance.requests), options);
   for (const w of declared.withdrawn) {
@@ -1357,7 +1360,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
     }
     const who = entitled(info);
     if (who !== undefined && (info.required || policyLoad)) {
-      asks.push({ ...who, info, request: approvalFor(store, app, info, info.personal ? { id: person!.id, kind: 'person', ...(person!.name === undefined ? {} : { name: person!.name }) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms) });
+      asks.push({ ...who, info, request: approvalFor(store, app, info, info.personal ? { id: person!.id, kind: 'person', ...(person!.name === undefined ? {} : { name: person!.name }) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms, inst.ranOut) });
     } else if (info.required) {
       // Nobody entitled to answer is present: declined for this use only, and asked again later.
       const record = recordDecline(store, app, info, p, false, cause);
@@ -1411,7 +1414,7 @@ async function answerAtLoad(inst: Instance, session: Session, moment: 'load' | '
   const declined: DeclinedAtLoad | undefined =
     standing.length === 0
       ? undefined
-      : { requests: named.map((info) => approvalFor(store, app, info, info.personal ? { id: p.id, kind: 'person', ...(typeof p.name === 'string' ? { name: p.name } : {}) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms)), others: named.length < standing.length };
+      : { requests: named.map((info) => approvalFor(store, app, info, info.personal ? { id: p.id, kind: 'person', ...(typeof p.name === 'string' ? { name: p.name } : {}) } : { id: inst.owner.id, kind: inst.owner.kind, name: inst.ownerName }, inst.replaced, inst.replacedTerms, inst.ranOut)), others: named.length < standing.length };
   const message = mayAnswer(failedOn.info) || failedOn.why !== 'was declined' ? `the required grant ${failedOn.info.key} ${failedOn.why}` : 'something this app needs was declined by the person who answers for it';
   return { ok: false, message, cause: failedOn.record, ...(declined === undefined ? {} : { declined }) };
 }

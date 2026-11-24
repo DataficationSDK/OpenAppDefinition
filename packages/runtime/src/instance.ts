@@ -52,7 +52,7 @@ import type { AppNode, Binding } from './node.ts';
 import { SHARED, appPrincipal, behalfOf, deviceSlot, emptySlot, placeOfRef, refKey, sessionSlot, slotKey, slotPlace, userSlot } from './place.ts';
 import type { Place, Scope, Slot } from './place.ts';
 import type { RandomSource } from './random.ts';
-import { approvalFor, approves, issueAnswer, issueByUse, readTerms, recordDecline, statusOf } from './requests.ts';
+import { approvalFor, approves, issueAnswer, issueByUse, readTerms, recordDecline, replacedKey, statusOf, termChanges } from './requests.ts';
 import type { RequestInfo, RequestTerms } from './requests.ts';
 import { buildScope, capabilitiesRoot, evalExpr, evalGuard, evalValue, personJson, principalJson } from './scope.ts';
 import type { Session } from './session.ts';
@@ -423,6 +423,13 @@ export class Instance implements Runtime {
   readonly replaced = new Map<string, string>();
   /** For each entry of `replaced`, what the withdrawn answer was given for, when known: to say what changed. */
   readonly replacedTerms = new Map<string, RequestTerms>();
+  /**
+   * Requests whose grant ran out (`replacedKey`), remembered when the
+   * instance sees it, since the store lets a grant that ended go, to what
+   * the answer that ran out was given for (`null` when not known). Kept in
+   * storage with `replaced` until they are answered or no longer declared.
+   */
+  readonly ranOut = new Map<string, RequestTerms | null>();
   private readonly uncoveredEvents = new Set<string>();
   /** Sessions ended because their principal lost access (most recent, bounded), so work queued for them says why. */
   private readonly lostSessions = new Set<string>();
@@ -477,7 +484,9 @@ export class Instance implements Runtime {
     this.hostEnv = this.makeEnv(o.hostEnv);
     this.hostEnvSeen = this.hostEnv;
     this.gate = new Gate(this);
-    this.timers = new Timers(o.clock, o.minIntervalMs);
+    // Held until the load or resume that builds the instance ends: nothing fires while it is being set up.
+    this.timers = new Timers(o.clock, o.minIntervalMs, { track: (done) => void this.queue.track(done) });
+    this.timers.hold();
     for (const n of this.nodes) n.slots.set(SHARED, emptySlot('shared', null));
   }
 
@@ -949,6 +958,16 @@ export class Instance implements Runtime {
     });
   }
 
+  /**
+   * An agent's session reads with the present environment: when the clock
+   * moved since its environment was made, it is made again (what was last
+   * tested for triggers, `envSeen`, stays). Returns the environment.
+   */
+  presentEnv(session: Session): Record<string, unknown> {
+    if (!this.disposed && !session.disposed && session.env['now'] !== this.clock.now()) session.env = this.makeEnv(session.envConfig);
+    return session.env;
+  }
+
   /** The environment of a place: its session's, or the host's own with no session. */
   envOf(place: Place): Record<string, unknown> {
     if (place.session !== null) {
@@ -962,6 +981,13 @@ export class Instance implements Runtime {
 
   async loadReplaced(): Promise<void> {
     const rec = await this.load(this.storageKey(this.root, '$replacing', 'shared', null));
+    const out = own(rec?.value, 'ranOut');
+    if (Array.isArray(out)) {
+      for (const e of out.slice(0, 1000)) {
+        if (typeof e === 'string') this.ranOut.set(e, null);
+        else if (Array.isArray(e) && typeof e[0] === 'string') this.ranOut.set(e[0], readTerms(e[1]) ?? null);
+      }
+    }
     const list = own(rec?.value, 'entries');
     if (!Array.isArray(list)) return;
     for (const e of list) {
@@ -977,7 +1003,72 @@ export class Instance implements Runtime {
       const terms = this.replacedTerms.get(k);
       return terms === undefined ? [k, id] : [k, id, terms];
     });
-    await this.saveInternal(this.storageKey(this.root, '$replacing', 'shared', null), () => ({ entries }));
+    const ranOut = [...this.ranOut].slice(-1000).map(([k, terms]) => (terms === null ? [k] : [k, terms]));
+    await this.saveInternal(this.storageKey(this.root, '$replacing', 'shared', null), () => ({ entries, ...(ranOut.length === 0 ? {} : { ranOut }) }));
+  }
+
+  /**
+   * Remembers each declared request whose grant ran out and that nothing
+   * answers now, for its person (or the instance): asked again, it says it
+   * replaces an answer that expired. The store lets a grant that ended go,
+   * so the grants it still holds are looked at, and with `fromLog` also the
+   * `grant.issue` records of the audit log (which keeps them for the life
+   * of the instance): the latest answer of the request as it is declared
+   * now, for that person, ran out.
+   */
+  async noteRanOut(fromLog = false): Promise<void> {
+    const now = msFromIso(this.clock.now());
+    const found = new Map<string, { info: RequestInfo; person: string | null }>();
+    const consider = (info: RequestInfo, g: unknown): void => {
+      if (!isObject(g) || g['basis'] !== info.basis || g['revokedAt'] !== undefined || typeof g['expiresAt'] !== 'string') return;
+      if (!(msFromIso(g['expiresAt']) <= now)) return;
+      const who = own(g, 'person');
+      const person = info.personal ? (isObject(who) && typeof who['id'] === 'string' ? who['id'] : null) : null;
+      if (info.personal && person === null) return;
+      found.set(replacedKey(info, person === null ? null : { id: person, kind: 'person' }), { info, person });
+    };
+    const declared = this.requests.filter((i) => i.status === 'declared' && i.request !== undefined);
+    for (const info of declared) {
+      try {
+        for (const g of this.grants.list({ app: this.app, request: info.name, part: info.part, valid: false })) if (g.kind === info.kind) consider(info, g);
+      } catch {
+        // A store that cannot list says nothing ran out.
+      }
+    }
+    if (fromLog && declared.length > 0) {
+      // The latest answer recorded for each request and person, of the request as declared now.
+      const latest = new Map<string, { info: RequestInfo; grant: unknown }>();
+      let records: readonly { data?: unknown }[] = [];
+      try {
+        records = this.auditLog.query({ app: this.app, kind: 'grant.issue' });
+      } catch {
+        records = [];
+      }
+      for (const r of records) {
+        const d = r.data;
+        if (!isObject(d) || d['check'] !== 'issue' || typeof d['request'] !== 'string') continue;
+        const part = Array.isArray(d['part']) ? d['part'].join('.') : '';
+        const info = declared.find((i) => i.name === d['request'] && i.part.join('.') === part);
+        const g = own(d, 'grant');
+        if (info === undefined || !isObject(g) || g['basis'] !== info.basis) continue;
+        const who = own(g, 'person');
+        latest.set(JSON.stringify([info.key, info.personal && isObject(who) ? who['id'] : null]), { info, grant: g });
+      }
+      for (const { info, grant } of latest.values()) consider(info, grant);
+    }
+    let changed = false;
+    for (const [key, { info, person }] of found) {
+      if (this.replaced.has(key)) continue;
+      // The answer found was given for the request as declared now.
+      const terms = info.terms ?? null;
+      const known = this.ranOut.get(key);
+      if (known !== undefined && (known === null ? terms === null : terms !== null && termChanges(known, terms).length === 0)) continue;
+      const principal: Principal = person === null ? this.appPrincipalFor(this.ownerPlace) : { id: person, kind: 'person', roles: [], onBehalfOf: null };
+      if (this.statusFor(info, principal) !== 'unanswered') continue;
+      this.ranOut.set(key, terms);
+      changed = true;
+    }
+    if (changed) await this.saveReplaced();
   }
 
   /**
@@ -1002,34 +1093,42 @@ export class Instance implements Runtime {
     await this.saveInternal(this.storageKey(this.root, '$terms', 'shared', null), () => value);
   }
 
-  /** Forgets the requests answered since they were withdrawn. */
+  /** Whether the request a `replacedKey` names is no longer declared, or is answered (held or declined) now. */
+  private answeredSince(k: string): boolean {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(k);
+    } catch {
+      parsed = undefined;
+    }
+    const [key, who] = Array.isArray(parsed) ? parsed : [];
+    const info = this.requests.find((i) => i.key === key);
+    if (info === undefined || info.status !== 'declared') return true;
+    const colon = typeof who === 'string' ? who.indexOf(':') : -1;
+    const principal: Principal =
+      typeof who === 'string' && colon > 0
+        ? { id: who.slice(colon + 1), kind: who.slice(0, colon) as Principal['kind'], roles: [], onBehalfOf: null }
+        : this.appPrincipalFor(this.ownerPlace);
+    try {
+      return statusOf(this.grants, this.app, info, principal) !== 'unanswered';
+    } catch {
+      return false;
+    }
+  }
+
+  /** Forgets the requests answered since they were withdrawn or ran out. */
   async pruneReplaced(): Promise<void> {
     let changed = false;
     for (const k of [...this.replaced.keys()]) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(k);
-      } catch {
-        parsed = undefined;
-      }
-      const [key, who] = Array.isArray(parsed) ? parsed : [];
-      const info = this.requests.find((i) => i.key === key);
-      let gone = info === undefined || info.status !== 'declared';
-      if (!gone && info !== undefined) {
-        const colon = typeof who === 'string' ? who.indexOf(':') : -1;
-        const principal: Principal =
-          typeof who === 'string' && colon > 0
-            ? { id: who.slice(colon + 1), kind: who.slice(0, colon) as Principal['kind'], roles: [], onBehalfOf: null }
-            : this.appPrincipalFor(this.ownerPlace);
-        try {
-          gone = statusOf(this.grants, this.app, info, principal) !== 'unanswered';
-        } catch {
-          gone = false;
-        }
-      }
-      if (gone) {
+      if (this.answeredSince(k)) {
         this.replaced.delete(k);
         this.replacedTerms.delete(k);
+        changed = true;
+      }
+    }
+    for (const k of [...this.ranOut.keys()]) {
+      if (this.answeredSince(k)) {
+        this.ranOut.delete(k);
         changed = true;
       }
     }
@@ -1082,14 +1181,17 @@ export class Instance implements Runtime {
     this.expiryTimer = undefined;
     this.expiryAt = next;
     if (next === Number.POSITIVE_INFINITY) return;
-    const wait = next - msFromIso(this.clock.now());
+    // Set by work that runs: never sooner than the minimum interval from now.
+    const wait = Math.max(next - msFromIso(this.clock.now()), this.timers.minInterval, 1);
     this.expiryTimer = this.clock.setTimer(
       () => {
         this.expiryTimer = undefined;
         this.expiryAt = Number.POSITIVE_INFINITY;
+        // Something ran out: what answered a request is remembered, from the log too, should the store have let it go.
+        void this.noteRanOut(true);
         this.grantsChanged();
       },
-      wait > 0 ? wait : 1,
+      wait,
     );
   }
 
@@ -1506,7 +1608,7 @@ export class Instance implements Runtime {
    * rules it triggers there, then the flush. A place whose session has ended
    * runs nothing.
    */
-  serial(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, o: { origin?: Origin | null; cause?: () => string } = {}): Promise<UnitOutcome> {
+  serial(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, o: { origin?: Origin | null; starter?: Origin | null; cause?: () => string } = {}): Promise<UnitOutcome> {
     return this.queue.run(async () => {
       if (this.disposed) return { ok: false, error: { code: 'action.failed', message: 'the app has been disposed' } };
       // Nothing runs for a session that ended, or on behalf of someone who no longer holds access.
@@ -1516,7 +1618,7 @@ export class Instance implements Runtime {
       } catch (e) {
         return { ok: false, error: toAppError(e) };
       }
-      return this.cascade(place, body, o.origin ?? null, o.cause);
+      return this.cascade(place, body, o.origin ?? null, o.cause, o.starter ?? o.origin ?? null);
     });
   }
 
@@ -1558,7 +1660,7 @@ export class Instance implements Runtime {
     return out;
   }
 
-  async cascade(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, origin: Origin | null, cause?: () => string): Promise<UnitOutcome> {
+  async cascade(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, origin: Origin | null, cause?: () => string, starter: Origin | null = origin): Promise<UnitOutcome> {
     if (this.disposed) return { ok: false, error: { code: 'action.failed', message: 'the app has been disposed' } };
     const session = place.session === null ? null : (this.sessions.get(place.session) ?? null);
     // `env.now` is fixed for the duration of a unit.
@@ -1572,6 +1674,7 @@ export class Instance implements Runtime {
     }
     const actor = this.appActor(place, this.standingIn(place));
     const c = new Cascade(this.view(place, actor, env), env, place, session, actor, origin);
+    if (starter !== null) c.unit.starter = starter;
     c.view.layers.push(c.layer);
     const outer = this.workPlace;
     const outerCascade = this.workCascade;
@@ -2220,9 +2323,11 @@ export class Instance implements Runtime {
   /** What is granted changed: timed work that needs a background grant may start or stop, and sessions may see it. */
   grantsChanged(): void {
     if (this.disposed) return;
+    // What ran out is remembered before the store lets it go; what was answered is forgotten.
+    const noted = this.noteRanOut();
     this.checkSessions();
     if (this.disposed) return;
-    void this.pruneReplaced();
+    void noted.then(() => this.pruneReplaced());
     this.releasePeople();
     this.timers.resync();
     this.tellSessions();
@@ -2358,6 +2463,16 @@ export class Instance implements Runtime {
    * for. A read the rate puts off ends the run with the state kept: one
    * timer, at the moment the rate allows, goes on with it.
    */
+  /** When the last read of each sourced entry and person began, in ms, by `requestRefresh` key: at most one per entry and person. */
+  private readonly readStarted = new Map<string, number>();
+
+  /** Whether a read of a sourced entry for a person began at or after a moment, so that a timed read for that moment would read again what was just read. */
+  private readSince(node: AppNode, name: string, place: Place, moment: number | undefined): boolean {
+    if (moment === undefined) return false;
+    const at = this.readStarted.get(`${pathKey(node, name)}|${place.key}`);
+    return at !== undefined && at >= moment;
+  }
+
   private runRefresh(node: AppNode, name: string, key: string, st: RefreshState, resuming: boolean): void {
     const work = (async () => {
       let held = false;
@@ -2422,6 +2537,7 @@ export class Instance implements Runtime {
       const prep = await this.serial(place, async (c) => {
         // From here on, a new request needs a read of its own.
         st.started = true;
+        this.readStarted.set(key, msFromIso(this.clock.now()));
         cause = st.cause;
         c.chain = st.chain;
         const txn = new Layer();
@@ -2611,6 +2727,11 @@ export class Instance implements Runtime {
 
   // Timers
 
+  /** Lets the instance's timers fire: called once the load or resume that built it ended. */
+  releaseTimers(): void {
+    if (!this.disposed) this.timers.release();
+  }
+
   /**
    * Starts the instance's own timers: background `every` rules, timed
    * source reads and the environment of work with no session. Each
@@ -2673,18 +2794,22 @@ export class Instance implements Runtime {
           armed: (due, fired) => {
             if (!fired || ms < SCHEDULE_WRITE_MS) this.keep(book.arm(id, due, ms));
           },
-          fire: (firedFor) => {
+          fire: (firedFor, late) => {
+            const since = late ?? firedFor;
             // The value of each person with an active session; with none and a background grant, the owner's.
             const people = new Map<string, Session>();
             for (const s of this.sessions.values()) if (s.isActive() && !people.has(s.place.key)) people.set(s.place.key, s);
+            // A value read since the moment the timer fell due (a read when a page opened, at the same start) is not read again for it.
             if (people.size === 0) {
-              if (this.backgroundHeld()) this.claimThen(book, id, timerId, ms, firedFor, () => this.requestRefresh(node, e.name, this.ownerPlace, timer(this.ownerPlace)));
+              if (this.backgroundHeld()) this.claimThen(book, id, timerId, ms, firedFor, () => {
+                if (!this.readSince(node, e.name, this.ownerPlace, since)) this.requestRefresh(node, e.name, this.ownerPlace, timer(this.ownerPlace));
+              });
               return;
             }
             // Sessions are this host's own: each host reads for the people active on it, and only keeps the moment.
             const next = this.timers.dueOf(timerId);
             if (next !== undefined && ms >= SCHEDULE_WRITE_MS) this.keep(book.arm(id, next, ms));
-            for (const s of people.values()) this.requestRefresh(node, e.name, s.place, timer(s.place));
+            for (const s of people.values()) if (!this.readSince(node, e.name, s.place, since)) this.requestRefresh(node, e.name, s.place, timer(s.place));
           },
         });
       }
@@ -2731,8 +2856,8 @@ export class Instance implements Runtime {
         });
       }
     }
-    // While any surface of the session is open (an agent's included), its environment moves on each minute.
-    this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected(), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), () => this.queue.run(() => this.envTick(session))) });
+    // While any surface of the session is open, and for an agent's session while it lasts (its connection is the session), its environment moves on each minute.
+    this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected() || (session.principal.kind === 'agent' && session.live()), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), () => this.queue.run(() => this.envTick(session))) });
   }
 
   /**
@@ -3377,12 +3502,16 @@ export class Instance implements Runtime {
    * is asked"). A request given by use that would cover it is issued and the
    * call tried again. An unanswered request that would cover it is asked of
    * the person entitled to answer, while the call waits, only when that
-   * person started the work from a surface of theirs that is still active;
-   * for every other work nobody is asked. A request whose decline stands is
-   * never asked.
+   * person's own act started the cascade the call runs in, from a surface of
+   * theirs that is still active: whatever step makes the call (an action, a
+   * rule, a flow transition), at any depth. Work that time or a capability
+   * event started asks nobody. A request whose decline stands is never asked.
+   * The questions put for one call share one limit, `askTimeoutMs` from the
+   * moment the first is put: once it passed, the call goes on without, and
+   * no further question is put for it.
    */
   async seekGrant(seek: SeekGrant): Promise<boolean> {
-    const { node, alias, operation, scope, principal, origin, cause, stop } = seek;
+    const { node, alias, operation, scope, principal, starter, cause, stop } = seek;
     const candidates = this.requests.filter(
       (i) =>
         i.status === 'declared' &&
@@ -3392,6 +3521,8 @@ export class Instance implements Runtime {
         (i.request?.scopes ?? []).includes(scope) &&
         (i.operations === undefined || i.operations.includes(operation)),
     );
+    /** When this call stops waiting for answers, in ms: set when its first question is put. */
+    let deadline: number | undefined;
     for (const info of candidates) {
       let status;
       try {
@@ -3402,18 +3533,93 @@ export class Instance implements Runtime {
       if (status !== 'unanswered') continue;
       if (info.byUse) {
         const issuer = this.answererFor(info, principal);
-        if (issuer !== undefined && issueByUse(this.grants, this.app, info, issuer, cause) !== undefined) return true;
+        if (issuer !== undefined && issueByUse(this.grants, this.app, info, issuer, cause) !== undefined) {
+          this.grantsChanged();
+          return true;
+        }
         continue;
       }
-      // Only the person's own work from an active surface of theirs may wait for their answer.
-      if (origin === null || !origin.session.live() || !origin.session.isActive()) continue;
-      if (principal.kind !== 'person' || origin.session.principal.kind !== 'person' || origin.session.principal.id !== principal.id) continue;
-      const entitled = info.personal ? true : principal.id === this.owner.id && this.owner.kind === 'person';
-      if (!entitled) continue;
-      const granted = await this.askOne(info, principal, cause, origin, stop);
+      const now = msFromIso(this.clock.now());
+      // The call's limit passed: no further question is put for it.
+      if (deadline !== undefined && !(deadline - now > 0)) break;
+      const asked = this.askerOf(info, principal, starter);
+      if (asked === undefined) continue;
+      deadline ??= now + this.askTimeoutMs;
+      const unanswered = asked.agent ? () => this.unansweredForAgents.add(JSON.stringify([info.key, asked.person.id])) : undefined;
+      let granted: boolean;
+      try {
+        granted = await this.askOne(info, asked.person, cause, [...asked.ends, ...(stop === undefined ? [] : [stop])], deadline - now, unanswered);
+      } finally {
+        asked.done?.();
+      }
       if (granted) return true;
     }
     return false;
+  }
+
+  /**
+   * Who is asked a request for a call, and until when. The person whose own
+   * act, on an active visual or voice surface of theirs, started the
+   * cascade, when the call acts as them or on their behalf and they are
+   * entitled to answer (their own personal request, or any request of the
+   * instance when they own it). For a cascade an agent's call started, the
+   * person the agent acts for, on the same terms, only while a session of
+   * theirs is active, and never again for an agent's work once a question
+   * put for it ended without an answer. Nobody otherwise.
+   */
+  private askerOf(info: RequestInfo, principal: Principal, starter: Origin | null): { person: Principal; ends: AbortSignal[]; agent: boolean; done?: () => void } | undefined {
+    if (starter === null || !starter.session.live()) return undefined;
+    const by = starter.session.principal;
+    const person = by.kind === 'person' ? { id: by.id } : by.kind === 'agent' ? personJson(by) : null;
+    if (person === null) return undefined;
+    // The call acts as that person, or as the agent or the app on their behalf.
+    if (personJson(principal)?.id !== person.id) return undefined;
+    const entitled = info.personal || (person.id === this.owner.id && this.owner.kind === 'person');
+    if (!entitled) return undefined;
+    if (by.kind === 'person') return starter.session.isActive() ? { person: by, ends: [starter.session.ended.signal], agent: false } : undefined;
+    if (this.unansweredForAgents.has(JSON.stringify([info.key, person.id]))) return undefined;
+    const present = this.presentSession(person.id);
+    if (present === undefined) return undefined;
+    const gone = this.presenceEnds(person.id);
+    return { person: present.principal, ends: [starter.session.ended.signal, gone.signal], agent: true, done: gone.done };
+  }
+
+  /** A live, active session of a person's own, when there is one. */
+  private presentSession(person: string): Session | undefined {
+    for (const s of this.sessions.values()) if (s.principal.kind === 'person' && s.principal.id === person && s.live() && s.isActive()) return s;
+    return undefined;
+  }
+
+  /** Requests put to a person for an agent's work that ended without an answer, by request and person: not asked again for an agent's work while the instance runs. */
+  private readonly unansweredForAgents = new Set<string>();
+
+  /** Told whenever a session ends or a surface of one closes. */
+  private readonly presenceWatchers = new Set<() => void>();
+
+  /** A session ended or one of its surfaces closed: whoever waits on a person's presence looks again. */
+  presenceChanged(): void {
+    for (const f of [...this.presenceWatchers]) {
+      try {
+        f();
+      } catch {
+        // One watcher that throws does not stop the others.
+      }
+    }
+  }
+
+  /**
+   * A signal aborted when a person no longer has a live, active session of
+   * their own on the instance, and `done` to stop watching.
+   */
+  private presenceEnds(person: string): { signal: AbortSignal; done: () => void } {
+    const gone = new AbortController();
+    const look = (): void => {
+      if (this.presentSession(person) !== undefined) return;
+      this.presenceWatchers.delete(look);
+      gone.abort();
+    };
+    this.presenceWatchers.add(look);
+    return { signal: gone.signal, done: () => this.presenceWatchers.delete(look) };
   }
 
   /** Who issues a grant given by use: the owner for a request of the instance, the acting person for a personal one. */
@@ -3429,25 +3635,49 @@ export class Instance implements Runtime {
     return { id: person.id, kind: 'person', name: person.name, roles: [], onBehalfOf: null };
   }
 
-  /** Asks one request of the person entitled, with a bounded wait. True when a grant was issued. */
-  private async askOne(info: RequestInfo, person: Principal, cause: string, origin: Origin, stop?: AbortSignal): Promise<boolean> {
+  /**
+   * Asks one request of the person entitled, waiting at most `limitMs`. True
+   * when a grant was issued. The wait also ends when the instance stops or
+   * any of `ends` is aborted.
+   */
+  private async askOne(info: RequestInfo, person: Principal, cause: string, ends: AbortSignal[], limitMs: number, unanswered?: () => void): Promise<boolean> {
     // One question per request and answerer at a time: a call that needs the same answer waits for it.
     const key = JSON.stringify([info.key, person.kind, person.id]);
     const pending = this.asking.get(key);
-    const asked = pending === undefined ? this.askNow(info, person, cause) : pending.then(() => this.heldFor(info, person));
+    const asked = pending === undefined ? this.askNow(info, person, cause, limitMs) : pending.then(() => this.heldFor(info, person));
     if (pending === undefined) {
       this.asking.set(key, asked);
       void asked.finally(() => {
         if (this.asking.get(key) === asked) this.asking.delete(key);
       });
     }
-    // The wait ends when the session that started the work ends or the instance stops.
+    if (unanswered !== undefined) {
+      // A question that ends with neither a grant nor a decline is remembered, whenever it ends.
+      void asked.then((granted) => {
+        if (!granted && this.statusFor(info, person) === 'unanswered') unanswered();
+      });
+    }
+    let limit: unknown;
     const ended = new Promise<boolean>((resolve) => {
-      const signals = [this.stopped.signal, origin.session.ended.signal, ...(stop === undefined ? [] : [stop])];
+      const signals = [this.stopped.signal, ...ends];
       if (signals.some((s) => s.aborted)) resolve(false);
       for (const s of signals) s.addEventListener('abort', () => resolve(false), { once: true });
+      // A question already on its way for another call may outlast this call's limit.
+      limit = this.clock.setTimer(() => resolve(false), limitMs);
     });
-    return Promise.race([asked, ended]);
+    try {
+      return await Promise.race([asked, ended]);
+    } finally {
+      this.clock.clearTimer(limit);
+    }
+  }
+
+  private statusFor(info: RequestInfo, principal: Principal): string {
+    try {
+      return statusOf(this.grants, this.app, info, principal);
+    } catch {
+      return 'unknown';
+    }
   }
 
   private heldFor(info: RequestInfo, principal: Principal): boolean {
@@ -3476,16 +3706,16 @@ export class Instance implements Runtime {
     });
   }
 
-  private async askNow(info: RequestInfo, person: Principal, cause: string): Promise<boolean> {
+  private async askNow(info: RequestInfo, person: Principal, cause: string, limitMs: number): Promise<boolean> {
     const approver = this.approver;
     if (approver === undefined) return false;
     const askedOf = { id: person.id, kind: 'person' as const, ...(typeof person.name === 'string' ? { name: person.name } : {}) };
-    const request: ApprovalRequest = approvalFor(this.grants, this.app, info, askedOf, this.replaced, this.replacedTerms);
+    const request: ApprovalRequest = approvalFor(this.grants, this.app, info, askedOf, this.replaced, this.replacedTerms, this.ranOut);
     let decisions: unknown;
     try {
       const meta = { name: String(this.root.model.definition.meta?.name ?? ''), description: String(this.root.model.definition.meta?.description ?? '') };
       const answer = Promise.resolve().then(() => approver.decide([request], { app: { ...this.app }, principal: person, meta, moment: 'call' }));
-      decisions = await withTimeout(this.clock, this.askTimeoutMs, answer, () => new Error('no answer in time'));
+      decisions = await withTimeout(this.clock, limitMs, answer, () => new Error('no answer in time'));
     } catch {
       // No answer in time, or the approver failed: the request stays unanswered.
       return false;
@@ -3493,10 +3723,13 @@ export class Instance implements Runtime {
     const decision = own(decisions, info.key);
     if (decision === false) {
       recordDecline(this.grants, this.app, info, person, true, cause);
+      // Every grant and decline that comes to exist while the instance runs ends in the same bookkeeping.
+      this.grantsChanged();
       return false;
     }
     if (!approves(decision)) return false;
     const r = issueAnswer(this.grants, this.app, info, decision, person, undefined, cause);
+    this.grantsChanged();
     return 'grant' in r;
   }
 
@@ -3598,6 +3831,10 @@ export class Instance implements Runtime {
     this.sessions.delete(session.id);
     this.timers.removeAll(`session:${session.id}:`);
     this.timers.resync();
+    // The moments the session's schedules fall due are kept exact for the person's next session.
+    const book = this.personBooks.get(session.place.key);
+    if (book !== undefined) this.keep(book.flush());
+    this.presenceChanged();
     this.dropSlot(sessionSlot(session.id));
     const sameDevice = [...this.sessions.values()].some((s) => s.place.key === session.place.key && s.device === session.device);
     if (!sameDevice) this.dropSlot(deviceSlot(session.place.key, session.device), { person: session.place.key, device: session.device });
@@ -3725,6 +3962,8 @@ export class Instance implements Runtime {
       // Ignore failures while tearing down.
     }
     this.timers.dispose();
+    // The last save of the moments schedules fall due, exact, so that a restart neither fires twice nor misses one.
+    const books = [...(this.sharedBook === undefined ? [] : [this.sharedBook]), ...this.personBooks.values()].map((b) => b.flush());
     this.gate.abortAll('the app was disposed');
     // Records of effects that happen once whose save failed are saved again.
     void this.effects.flush();
@@ -3755,6 +3994,7 @@ export class Instance implements Runtime {
         }
       }
     }
+    await Promise.all(books);
   }
 
   // Initial state

@@ -286,6 +286,7 @@ export class AppImpl implements App {
       s.open.delete(surface);
       // Closing the last person's surface stops timed work even while an agent stays connected.
       k.timers.resync();
+      k.presenceChanged();
       if (s.open.size > 0) return;
       const rec = k.auditor.record({ kind: 'lifecycle', principal: s.principal, surface, cause: s.loadRecord, data: { event: 'close' } });
       await k.fireLifecycle('close', s, rec);
@@ -408,7 +409,8 @@ export class AppImpl implements App {
       // Access names a part's exported entry as `part.name`, the name the agent used.
       const auth = this.k.grants.authorizeResource({ app: this.k.app, principal, resource });
       if (!auth.allowed) return { ok: false, error: { ...AGENT_RESOURCE_REFUSAL } };
-      return { ok: true, value: own(this.k.committed(reach.node, this.s.place, this.k.reader(principal), this.s.env).values, reach.name) ?? null };
+      // A read answers with the present environment, not the one of the agent's last call.
+      return { ok: true, value: own(this.k.committed(reach.node, this.s.place, this.k.reader(principal), this.k.presentEnv(this.s)).values, reach.name) ?? null };
     }
     const entry = typeof resource === 'string' ? this.node.model.entries.get(resource) : undefined;
     if (entry === undefined) return refuse('action.forbidden', 'this resource is not available');
@@ -568,6 +570,16 @@ export class AppImpl implements App {
   }
 
   /**
+   * Whose own act starts the cascade of this session's work, for asking
+   * (`UnitState.starter`): the person on a visual or voice surface, or an
+   * agent's call, whose person may be asked on a surface of their own.
+   */
+  private starter(surface: Surface | null): Origin | null {
+    if (this.principal.kind === 'agent') return { session: this.s, surface: 'agent' };
+    return this.origin(surface);
+  }
+
+  /**
    * The visual surface is for a person at the device. A handler or binding
    * is reachable only from a person's session on the visual surface of an
    * app that declares one, on a host that serves it.
@@ -709,7 +721,7 @@ export class AppImpl implements App {
         k.commit(c, txn, 0, r.record);
         return { ok: true, output: r.output, label: r.label };
       },
-      { origin, cause: () => record },
+      { origin, starter: this.starter(surface), cause: () => record },
     );
     return this.finish(out, record, surface, recorded, admitted.input);
   }
@@ -1018,7 +1030,7 @@ export class AppImpl implements App {
         k.commit(c, txn, 0, record, { quiet: true });
         return { ok: true };
       },
-      { cause: () => record },
+      { starter: this.origin(surface), cause: () => record },
     );
     if (out.ok) return { ok: true, record };
     const failed = k.auditor.record({ kind: 'state', principal, surface, cause: record, data: { ...data, phase: 'result' }, error: recordable(out.error, label) });
@@ -1151,7 +1163,7 @@ export class AppImpl implements App {
       }
       const view: RequestView = { key: info.key, name: info.name, part: [...info.part], personal: info.personal, required: info.required, byUse: info.byUse, status, answerable: info.status === 'declared' && this.answers(info) };
       if (status === 'held') Object.assign(view, this.allowedOf(info));
-      if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms);
+      if (info.status === 'declared') view.request = approvalFor(this.k.grants, this.k.app, info, this.askedOf(info), this.k.replaced, this.k.replacedTerms, this.k.ranOut);
       return deepFreeze(view);
     });
   }
@@ -1207,7 +1219,7 @@ export class AppImpl implements App {
       }
     });
     if (infos.length === 0) return result;
-    const requests = infos.map((i) => approvalFor(this.k.grants, this.k.app, i, this.askedOf(i), this.k.replaced, this.k.replacedTerms));
+    const requests = infos.map((i) => approvalFor(this.k.grants, this.k.app, i, this.askedOf(i), this.k.replaced, this.k.replacedTerms, this.k.ranOut));
     result.asked = infos.map((i) => i.key);
     const work = (async (): Promise<void> => {
       let decisions: unknown;

@@ -42,7 +42,8 @@ export interface SeekGrant {
   operation: string;
   scope: string;
   principal: Principal;
-  origin: Origin | null;
+  /** The session whose own act started the cascade the call runs in, when one did (`UnitState.starter`). */
+  starter: Origin | null;
   cause: string;
   /** Aborted when the session whose handle started the work is ending. */
   stop?: AbortSignal;
@@ -84,6 +85,12 @@ export interface CallOptions {
   place: Place;
   /** The person's surface that started the work, when one did. */
   origin: Origin | null;
+  /**
+   * The session whose own act started the cascade the call runs in, when
+   * one did: who may be asked for an unanswered request that would cover
+   * the call. Nothing else follows from it.
+   */
+  starter?: Origin | null;
   surface: Surface | null;
   cause: string;
   env: Record<string, unknown>;
@@ -324,7 +331,7 @@ export class Gate {
     let auth = authorize();
     // No grant covers the call: a request given by use is issued, or the person entitled is asked while the call waits.
     if (!auth.allowed && auth.code !== 'grant.rateLimited') {
-      const issued = await this.host.seekGrant({ node, alias, operation: opName, scope: op.scope, principal: opts.principal, origin: opts.origin, cause: opts.cause, ...(opts.stop === undefined ? {} : { stop: opts.stop }) });
+      const issued = await this.host.seekGrant({ node, alias, operation: opName, scope: op.scope, principal: opts.principal, starter: opts.starter ?? null, cause: opts.cause, ...(opts.stop === undefined ? {} : { stop: opts.stop }) });
       // Nothing is called once the session that started the work ended, or the instance stopped, during the wait.
       if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
       if (issued) auth = authorize();

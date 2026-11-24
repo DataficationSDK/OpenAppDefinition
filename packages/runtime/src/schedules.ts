@@ -8,6 +8,15 @@
  * record maps a schedule's id to the ISO datetime it falls due next, and
  * holds only the schedules the definition has.
  *
+ * A schedule faster than `SCHEDULE_WRITE_MS` writes its moment at most that
+ * often while it runs; the moment it was last set to is kept here and
+ * written when the instance stops or the session ends (`flush`). So after a
+ * clean stop storage holds the exact moment: a restart fires once at once
+ * when it passed, never for a moment that already fired, and otherwise
+ * waits for it. After an end that was not clean, storage holds a moment at
+ * most `SCHEDULE_WRITE_MS` old, so a restart fires once at once for it,
+ * which may be a moment that already fired.
+ *
  * Every write is a versioned save, one at a time per book: a save that
  * finds another host's newer record is made again on top of it, so two
  * hosts on one storage never lose each other's schedules. A schedule that
@@ -49,6 +58,8 @@ export class ScheduleBook {
   private tail: Promise<unknown> = Promise.resolve();
   /** When each id was last written, on the clock, in ms. */
   private readonly written = new Map<string, number>();
+  /** The moment each fast schedule was last set to that is not written yet, by id, in ms. */
+  private readonly pending = new Map<string, number>();
 
   constructor(o: ScheduleBookOptions) {
     this.o = o;
@@ -67,21 +78,27 @@ export class ScheduleBook {
     if (rec !== undefined && raw.size !== this.stored.size) await this.write(() => true);
   }
 
-  /** When a schedule falls due next, in ms, as kept. */
+  /** When a schedule falls due next, in ms, as kept: the last moment it was set to here, or what storage holds. */
   dueOf(id: string): number | undefined {
-    return this.stored.get(id);
+    return this.pending.get(id) ?? this.stored.get(id);
   }
 
   /**
    * Keeps the moment a schedule was set to fall due at. A schedule faster
-   * than `SCHEDULE_WRITE_MS` is written at most that often.
+   * than `SCHEDULE_WRITE_MS` is written at most that often; the moment of a
+   * setting not written is kept for `flush`.
    */
   arm(id: string, due: number, intervalMs: number): Promise<void> {
     if (!this.o.known.has(id) || !Number.isFinite(due)) return Promise.resolve();
+    this.pending.delete(id);
     if (this.stored.get(id) === due) return Promise.resolve();
+    const fast = intervalMs < SCHEDULE_WRITE_MS;
     const now = msFromIso(this.o.clock.now());
     const last = this.written.get(id);
-    if (intervalMs < SCHEDULE_WRITE_MS && last !== undefined && now - last < SCHEDULE_WRITE_MS && now >= last) return Promise.resolve();
+    if (fast && last !== undefined && now - last < SCHEDULE_WRITE_MS && now >= last) {
+      this.pending.set(id, due);
+      return Promise.resolve();
+    }
     this.written.set(id, now);
     return this.queue(async () => {
       await this.write((m) => {
@@ -89,6 +106,30 @@ export class ScheduleBook {
         m.set(id, due);
         return true;
       });
+    });
+  }
+
+  /**
+   * Writes the moments of fast schedules not written yet: the last save of a
+   * book whose schedules stop (the instance stops, or a session ends). It is
+   * made also once the instance no longer runs.
+   */
+  flush(): Promise<void> {
+    if (this.pending.size === 0) return this.tail.then(() => undefined);
+    const moments = new Map(this.pending);
+    this.pending.clear();
+    const now = msFromIso(this.o.clock.now());
+    for (const id of moments.keys()) this.written.set(id, now);
+    return this.queue(async () => {
+      await this.write((m) => {
+        let changed = false;
+        for (const [id, due] of moments) {
+          if (m.get(id) === due) continue;
+          m.set(id, due);
+          changed = true;
+        }
+        return changed;
+      }, true);
     });
   }
 
@@ -110,6 +151,7 @@ export class ScheduleBook {
         m.set(id, next);
         return true;
       });
+      this.pending.delete(id);
       if (taken !== undefined) return { mine: false, due: taken };
       if (ok === 'conflict') {
         // Others kept writing: this host does not fire, and takes what is kept now, or one interval on.
@@ -169,11 +211,13 @@ export class ScheduleBook {
    * Saves the book with `change` applied to what storage holds, made again
    * on a newer record. `change` returns whether there is anything to save.
    * Returns `true` when saved or nothing needed saving, `'conflict'` after
-   * the last attempt found a newer record, `'failed'` when storage failed.
+   * the last attempt found a newer record, `'failed'` when storage failed
+   * or the instance stopped. `last` is the book's last save, made also once
+   * the instance stopped.
    */
-  private async write(change: (m: Map<string, number>) => boolean): Promise<true | 'conflict' | 'failed'> {
+  private async write(change: (m: Map<string, number>) => boolean, last = false): Promise<true | 'conflict' | 'failed'> {
     for (let attempt = 0; attempt < MAX_SAVES; attempt++) {
-      if (!this.o.alive()) return 'failed';
+      if (!last && !this.o.alive()) return 'failed';
       const m = new Map(this.stored);
       if (!change(m)) return true;
       const value: Record<string, string> = {};

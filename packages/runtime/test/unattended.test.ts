@@ -158,7 +158,8 @@ test('the host runs at most maxUnattended instances with no session; one more st
   await two.dispose();
   await advance(clock, one, 2 * MINUTE);
   assert.equal(state(await loadOk(host, unattendedDef(), alice, 'one'))['ticks'], 2);
-  assert.equal(state(await loadOk(host, unattendedDef(), alice, 'two'))['ticks'], 0);
+  // Two did not run meanwhile: its one tick is the schedule that fell due while it was stopped, fired once as it starts again.
+  assert.equal(state(await loadOk(host, unattendedDef(), alice, 'two'))['ticks'], 1);
 });
 
 test('an instance started by Host.resume stops when its background grant runs out, and gives its place back', async () => {

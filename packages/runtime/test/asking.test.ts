@@ -4,8 +4,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeProvider, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, state, ticks } from './helpers.ts';
-import { ManualClock, SeededRandom } from '../src/index.ts';
+import { CORE, FakeProvider, TEST, advance, agentFor, alice, bob, carol, def, loadOk, makeHost, openSession, state, testRegistry, ticks } from './helpers.ts';
+import { ManualClock, MemoryStorage, SeededRandom } from '../src/index.ts';
+import type { SaveResult, StorageKey } from '../src/index.ts';
 import type { ApprovalContext, ApprovalRequest, Approver, CodeRunner, Decision, HostConfig } from '../src/index.ts';
 import { AuditLog, GrantStore } from '@openappdefinition/grants';
 import type { IssuedGrant } from '@openappdefinition/grants';
@@ -32,7 +33,7 @@ class Recorder implements Approver {
   }
 }
 
-function app(extra: { grants?: Record<string, unknown>; capabilities?: Record<string, unknown>; actions?: Record<string, unknown>; state?: Record<string, unknown>; code?: Record<string, unknown> } = {}): ReturnType<typeof def> {
+function app(extra: { grants?: Record<string, unknown>; capabilities?: Record<string, unknown>; actions?: Record<string, unknown>; state?: Record<string, unknown>; code?: Record<string, unknown>; rules?: Record<string, unknown> } = {}): ReturnType<typeof def> {
   return def({
     capabilities: {
       vault: { contract: 't:vault', description: 'Your vault.' },
@@ -57,6 +58,7 @@ function app(extra: { grants?: Record<string, unknown>; capabilities?: Record<st
       ...(extra.actions ?? {}),
     },
     ...(extra.code === undefined ? {} : { code: extra.code }),
+    ...(extra.rules === undefined ? {} : { rules: extra.rules }),
     surfaces: { agent: {}, visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'Hello' } } } } } },
   });
 }
@@ -349,17 +351,184 @@ test('an optional request waits, and is asked when the person\'s own work from a
   assert.deepEqual(a.evaluate('=grants.stash'), { held: true, declined: false });
 });
 
-test('an agent\'s work never waits for an answer; it fails with grant.denied and asks nobody', async () => {
+/**
+ * A person's act changes `n`; a rule sets `mid` from it; a second rule, two
+ * levels down the cascade, calls the vault (a personal request, optional)
+ * and the desk (an instance request, made optional here). A timer sets
+ * `mid` too, so the same rule also runs in work that time started.
+ */
+function cascading(): ReturnType<typeof def> {
+  return app({
+    grants: { desk: { capability: 'desk', scopes: ['desk.read'], reason: 'Read the desk.', required: false } },
+    state: { n: { type: 'integer', initial: 0 }, mid: { type: 'integer', initial: 0 }, deskTold: { type: 'string', initial: '' } },
+    actions: {
+      bump: { description: 'Bump.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
+      ask: { description: 'Ask the desk.', steps: [{ set: 'state.deskTold', to: 'ask' }] },
+    },
+    rules: {
+      first: { description: 'First.', when: { changes: 'state.n' }, do: [{ set: 'state.mid', to: '=state.n' }] },
+      second: { description: 'Second.', when: { changes: 'state.mid' }, do: [{ call: 'vault.stash', with: { value: 'deep' } }, { append: 'state.log', value: '=user.person.id' }] },
+      desk: { description: 'Desk.', when: { changes: 'state.deskTold' }, do: [{ call: 'desk.status', as: 's' }, { set: 'state.deskTold', to: '=s' }] },
+      clock: { description: 'Clock.', when: { every: 'PT1M' }, do: [{ set: 'state.mid', to: '=state.mid + 100' }] },
+    },
+  });
+}
+
+test("a rule two levels down the cascade of a person's own act asks that person once, and its call goes on with the answer", async () => {
+  const w = world();
+  const a = await loadOk(w.host, cascading(), alice, 'x');
+  await a.open('visual');
+  const before = w.approver.calls.length;
+  const r = await a.invoke('bump', {}, VISUAL);
+  assert.ok(r.ok, !r.ok ? r.error.message : '');
+  assert.equal(w.approver.calls.length, before + 1, 'asked once');
+  const asked = w.approver.calls.at(-1)!;
+  assert.equal(asked.ctx.moment, 'call');
+  assert.equal(asked.ctx.principal.id, 'alice');
+  assert.deepEqual(asked.requests.map((q) => q.key), ['stash']);
+  // The call went on: the rule's steps after it ran, still as the app on Alice's behalf.
+  assert.deepEqual(state(a)['log'], ['alice']);
+  const call = w.vault.calls.find((c) => c.op === 'stash')!;
+  assert.equal(call.principal.kind, 'app');
+  assert.equal(call.person?.id, 'alice');
+  assert.deepEqual(a.evaluate('=grants.stash'), { held: true, declined: false });
+  // Held now: the next act asks nothing.
+  assert.ok((await a.invoke('bump', {}, VISUAL)).ok);
+  assert.equal(w.approver.calls.length, before + 1);
+  assert.deepEqual(state(a)['log'], ['alice', 'alice']);
+});
+
+test('the same rule run by time asks nobody; neither does work from no active surface, a member for a request of the instance, or a declined request', async () => {
+  const w = world();
+  const a = await loadOk(w.host, cascading(), alice, 'x');
+  await a.open('visual');
+  const loads = w.approver.calls.length;
+  // Time started the work: the rule's call fails with grant.denied and nobody is asked.
+  await advance(w.clock, a, 60_000);
+  assert.equal(state(a)['mid'], 100);
+  assert.equal(w.approver.calls.length, loads);
+  assert.equal(w.vault.count('stash'), 0);
+  assert.deepEqual(a.evaluate('=grants.stash'), { held: false, declined: false });
+  // The same act made from no active surface asks nobody either.
+  assert.ok((await a.invoke('bump', {})).ok);
+  assert.equal(w.approver.calls.length, loads);
+  // A member's act whose cascade needs the instance's request: only the owner may answer it, so nobody is asked.
+  const b = await openSession(w.host, a, bob);
+  await b.open('visual');
+  const members = w.approver.calls.length;
+  assert.ok((await b.invoke('ask', {}, VISUAL)).ok);
+  assert.equal(w.approver.calls.length, members, 'a member is never asked a request of the instance');
+  assert.deepEqual(a.evaluate('=grants.desk'), { held: false, declined: false });
+  // The owner's own act asks her.
+  assert.ok((await a.invoke('ask', {}, VISUAL)).ok);
+  assert.deepEqual(w.approver.calls.at(-1)!.requests.map((q) => q.key), ['desk']);
+  assert.equal(w.approver.calls.at(-1)!.ctx.principal.id, 'alice');
+  assert.equal(state(a)['deskTold'], 'open');
+  // A decline stands: the person's act deep in the cascade does not ask it again.
+  assert.ok(a.decline('stash').ok);
+  const declined = w.approver.calls.length;
+  assert.ok((await a.invoke('bump', {}, VISUAL)).ok);
+  assert.equal(w.approver.calls.length, declined);
+  assert.deepEqual(state(a)['log'], []);
+});
+
+test("an agent's call asks the person it acts for, on their own surface, only while a session of theirs is active and they may answer", async () => {
+  const w = world();
+  const a = await loadOk(w.host, cascading(), alice, 'x');
+  const b = await openSession(w.host, a, bob);
+  const ag = await openSession(w.host, a, agentFor(bob, 'helper'), { via: b });
+  const before = w.approver.calls.length;
+  // Bob has no active surface: nobody is asked, and the call fails at once.
+  const quiet = await ag.invoke('stashIt', {});
+  assert.equal(!quiet.ok && quiet.error.code, 'grant.denied');
+  assert.equal(w.approver.calls.length, before);
+  // Bob is present: he is asked, the agent is not, and its call goes on with his answer.
+  await b.open('visual');
+  const r = await ag.invoke('stashIt', {});
+  assert.ok(r.ok, !r.ok ? r.error.message : '');
+  assert.equal(w.approver.calls.length, before + 1);
+  const asked = w.approver.calls.at(-1)!;
+  assert.equal(asked.ctx.moment, 'call');
+  assert.equal(asked.ctx.principal.id, 'bob');
+  assert.deepEqual(asked.requests.map((q) => [q.key, q.askedOf.id]), [['stash', 'bob']]);
+  const call = w.vault.calls.find((c) => c.op === 'stash')!;
+  assert.equal(call.principal.id, 'helper', 'the call is still the agent\'s');
+  assert.deepEqual(b.evaluate('=grants.stash'), { held: true, declined: false });
+  // Deep in the cascade of the agent's call too.
+  const deeper = await ag.invoke('bump', {});
+  assert.ok(deeper.ok);
+  // A request of the instance is the owner's to answer: Bob's agent asks nobody.
+  const members = w.approver.calls.length;
+  assert.ok((await ag.invoke('ask', {})).ok);
+  assert.equal(w.approver.calls.length, members);
+  assert.deepEqual(a.evaluate('=grants.desk'), { held: false, declined: false });
+  // The owner's agent, with the owner present, asks her.
+  await a.open('visual');
+  const mine = await openSession(w.host, a, agentFor(alice, 'alice-ag'), { via: a });
+  assert.ok((await mine.invoke('ask', {})).ok);
+  assert.equal(w.approver.calls.at(-1)!.ctx.principal.id, 'alice');
+  assert.deepEqual(w.approver.calls.at(-1)!.requests.map((q) => q.key), ['desk']);
+  assert.equal(state(a)['deskTold'], 'open');
+});
+
+test("an agent causes at most one unanswered question per request and person; the person's own act still asks, and a decline stands for both", async () => {
   const w = world();
   const a = await loadOk(w.host, app(), alice, 'x');
   const b = await openSession(w.host, a, bob);
   await b.open('visual');
   const ag = await openSession(w.host, a, agentFor(bob, 'helper'), { via: b });
-  const before = w.approver.calls.length;
-  const r = await ag.invoke('stashIt', {});
+  // Bob closes the question without an answer.
+  w.approver.answers['bob/stash'] = undefined;
+  const start = w.approver.calls.length;
+  const first = await ag.invoke('stashIt', {});
+  assert.equal(!first.ok && first.error.code, 'grant.denied');
+  assert.equal(w.approver.calls.length, start + 1);
+  // The agent repeats the call: no second question.
+  for (let i = 0; i < 5; i++) assert.equal((await ag.invoke('stashIt', {})).ok, false);
+  assert.equal(w.approver.calls.length, start + 1, 'no second question for an agent');
+  const other = await openSession(w.host, a, agentFor(bob, 'other-helper'), { via: b });
+  assert.equal((await other.invoke('stashIt', {})).ok, false);
+  assert.equal(w.approver.calls.length, start + 1, 'nor for another agent of the same person');
+  // Bob's own act asks it again; he declines.
+  w.approver.answers['bob/stash'] = false;
+  assert.equal((await b.invoke('stashIt', {}, VISUAL)).ok, false);
+  assert.equal(w.approver.calls.length, start + 2);
+  assert.deepEqual(b.evaluate('=grants.stash'), { held: false, declined: true });
+  // A decline stands: neither route asks it.
+  assert.equal((await ag.invoke('stashIt', {})).ok, false);
+  assert.equal((await b.invoke('stashIt', {}, VISUAL)).ok, false);
+  assert.equal(w.approver.calls.length, start + 2);
+});
+
+test("the wait for an agent's call ends when the person's last active surface closes, or the agent's session ends; one with no answer in time is not asked again for an agent", async () => {
+  const w = world({ askTimeoutMs: 30_000 });
+  const a = await loadOk(w.host, app(), alice, 'x');
+  const b = await openSession(w.host, a, bob);
+  await b.open('visual');
+  const ag = await openSession(w.host, a, agentFor(bob, 'helper'), { via: b });
+  w.approver.hang = true;
+  const pending = ag.invoke('stashIt', {});
+  await ticks();
+  assert.equal(w.approver.calls.at(-1)!.ctx.principal.id, 'bob');
+  // Bob closes his page: the call stops waiting at once, with no time passing.
+  await b.close('visual');
+  const r = await pending;
   assert.equal(!r.ok && r.error.code, 'grant.denied');
-  assert.equal(w.approver.calls.length, before);
-  assert.deepEqual(b.evaluate('=grants.stash'), { held: false, declined: false });
+  // The question itself runs out unanswered: an agent's work does not bring it back.
+  await b.open('visual');
+  w.clock.advance(30_000);
+  await ticks();
+  const asked = w.approver.calls.length;
+  assert.equal((await ag.invoke('stashIt', {})).ok, false);
+  assert.equal(w.approver.calls.length, asked);
+  // Alice's agent waits on Alice; its session ends, and so does its wait.
+  await a.open('visual');
+  const mine = await openSession(w.host, a, agentFor(alice, 'alice-ag'), { via: a });
+  const waiting = mine.invoke('stashIt', {});
+  await ticks();
+  assert.equal(w.approver.calls.at(-1)!.ctx.principal.id, 'alice');
+  await mine.dispose();
+  assert.equal((await waiting).ok, false);
 });
 
 test('a call waiting for an answer is bounded: with none in time it fails with grant.denied and the request stays unanswered; reads go on meanwhile', async () => {
@@ -578,4 +747,269 @@ test('an instance with a required personal request does not load for a principal
   const r = await w.host.load(app(), { principal: robot, instance: 'x' });
   assert.equal(r.ok, false);
   assert.match(!r.ok ? r.error.message : '', /peek is personal, and this principal acts for no person/);
+});
+
+test('a request asked again because its grant ran out says it replaces an answer, also once the store has let the grant go', async () => {
+  // A grant given at a call, standing alone: no other grant of the instance runs out at the same moment.
+  const w = world();
+  w.approver.answers['alice/stash'] = { duration: 'PT1H' };
+  const a = await loadOk(w.host, app(), alice, 'x');
+  await a.open('visual');
+  assert.ok((await a.invoke('stashIt', {}, VISUAL)).ok);
+  assert.deepEqual(a.evaluate('=grants.stash'), { held: true, declined: false });
+  // It runs out while the instance runs; the store lets go of grants that ended.
+  await advance(w.clock, a, 2 * 60 * 60_000);
+  w.host.grants.snapshot();
+  const stash = a.grants().find((g) => g.key === 'stash')!;
+  assert.equal(stash.status, 'unanswered');
+  assert.equal(stash.request?.replaces, true);
+  assert.deepEqual(stash.request?.changes, ['expired']);
+  await a.dispose();
+  const back = await loadOk(w.host, app(), alice, 'x');
+  assert.equal(back.grants().find((g) => g.key === 'stash')!.request?.replaces, true, 'kept across a stop and a load until it is answered');
+  await back.dispose();
+
+  // A required request whose grant ran out while nothing ran is asked at the next load as one that replaces an answer.
+  const v = world();
+  v.approver.answers['alice/desk'] = { duration: 'PT1H' };
+  await (await loadOk(v.host, app(), alice, 'x')).dispose();
+  v.clock.advance(24 * 60 * 60_000);
+  v.host.grants.snapshot();
+  const again = await loadOk(v.host, app(), alice, 'x');
+  const desk = v.approver.calls.at(-1)!.requests.find((q) => q.key === 'desk')!;
+  assert.equal(desk.replaces, true);
+  assert.deepEqual(desk.changes, ['expired']);
+  // Answered: it replaces nothing any more.
+  assert.equal(again.grants().find((g) => g.key === 'desk')!.request?.replaces, false);
+  // This time it runs out while nothing runs, and the store lets it go before the next load.
+  await again.dispose();
+  v.clock.advance(2 * 60 * 60_000);
+  v.host.grants.snapshot();
+  v.approver.answers['alice/desk'] = {};
+  await loadOk(v.host, app(), alice, 'x');
+  const third = v.approver.calls.at(-1)!.requests.find((q) => q.key === 'desk')!;
+  assert.equal(third.replaces, true);
+  assert.deepEqual(third.changes, ['expired']);
+});
+
+/** A storage that keeps the last value saved under each entry. */
+class KeptStorage extends MemoryStorage {
+  readonly last = new Map<string, unknown>();
+  override async save(key: StorageKey, value: unknown, expected: string | null): Promise<SaveResult> {
+    this.last.set(key.entry, value);
+    return super.save(key, value, expected);
+  }
+}
+
+/** The test app with `stash` declared with `changes` over its first terms, at a version. */
+function stashed(changes: Record<string, unknown>, version: string): ReturnType<typeof def> {
+  const d = app({ grants: { stash: { capability: 'vault', scopes: ['vault.write'], reason: 'Keep notes for you.', required: false, ...changes } } });
+  (d as { version: string }).version = version;
+  return d;
+}
+
+test('a request whose grant ran out and that an update changed since is asked as changed: every member that differs, and expired', async () => {
+  const cases: [string, Record<string, unknown>, string[]][] = [
+    ['its scopes', { scopes: ['vault.write', 'vault.read'] }, ['scopes', 'expired']],
+    ['its reason', { reason: 'Keep notes and drafts for you.' }, ['reason', 'expired']],
+    ['nothing', {}, ['expired']],
+  ];
+  for (const via of ['App.ask', 'a call'] as const) {
+    for (const [what, change, expected] of cases) {
+      const label = `given through ${via}, then ${what} changed`;
+      const w = world();
+      w.approver.answers['alice/stash'] = { duration: 'PT1H' };
+      const a = await loadOk(w.host, stashed({}, '1.0.0'), alice, 'x');
+      await a.open('visual');
+      if (via === 'App.ask') await a.ask(['stash']);
+      else assert.ok((await a.invoke('stashIt', {}, VISUAL)).ok);
+      assert.deepEqual(a.evaluate('=grants.stash'), { held: true, declined: false }, label);
+      await advance(w.clock, a, 2 * 60 * 60_000);
+      w.host.grants.snapshot();
+      assert.deepEqual(a.grants().find((g) => g.key === 'stash')!.request?.changes, ['expired'], `${label}: before the update only the time ran out`);
+      await a.dispose();
+      // The owner updates; the request as declared now is compared with the one the answer that ran out was given for.
+      const b = await loadOk(w.host, stashed(change, Object.keys(change).length === 0 ? '1.0.0' : '2.0.0'), alice, 'x');
+      const view = b.grants().find((g) => g.key === 'stash')!.request!;
+      assert.equal(view.replaces, true, label);
+      assert.deepEqual(view.changes, expected, `${label}: App.grants`);
+      await b.dispose();
+      // Kept across a stop and a load, and told to the person when a call needs it.
+      const c = await loadOk(w.host, stashed(change, Object.keys(change).length === 0 ? '1.0.0' : '2.0.0'), alice, 'x');
+      await c.open('visual');
+      w.approver.answers['alice/stash'] = {};
+      assert.ok((await c.invoke('stashIt', {}, VISUAL)).ok);
+      const asked = w.approver.calls.at(-1)!.requests.find((q) => q.key === 'stash')!;
+      assert.equal(asked.replaces, true, label);
+      assert.deepEqual(asked.changes, expected, `${label}: at the call`);
+      assert.equal(c.grants().find((g) => g.key === 'stash')!.request?.replaces, false, `${label}: answered, it replaces nothing any more`);
+      await c.dispose();
+    }
+  }
+});
+
+test('what is kept of a grant that ran out goes with a request an update removed', async () => {
+  const storage = new KeptStorage();
+  const w = world({ storage });
+  w.approver.answers['alice/stash'] = { duration: 'PT1H' };
+  const a = await loadOk(w.host, stashed({}, '1.0.0'), alice, 'x');
+  await a.ask(['stash']);
+  await advance(w.clock, a, 2 * 60 * 60_000);
+  const kept = (): string => JSON.stringify([...storage.last].filter(([entry]) => entry.endsWith('$replacing')));
+  assert.match(kept(), /stash/, 'the grant that ran out is kept');
+  await a.dispose();
+  const d = stashed({}, '2.0.0') as unknown as { grants: Record<string, unknown>; actions: Record<string, unknown> };
+  delete d.grants['stash'];
+  delete d.actions['stashIt'];
+  const b = await loadOk(w.host, d, alice, 'x');
+  await b.settled();
+  assert.doesNotMatch(kept(), /stash/, 'nothing is kept for a request no longer declared');
+  await b.dispose();
+});
+
+/** An app with five optional requests that each cover `vault.stash`, and an action of the instance's own. */
+function fiveWays(): ReturnType<typeof def> {
+  const grants: Record<string, unknown> = { peek: { capability: 'vault', scopes: ['vault.read'], reason: 'Read.' } };
+  for (let i = 0; i < 5; i++) grants[`s${i}`] = { capability: 'vault', scopes: ['vault.write'], reason: `Keep notes ${i}.`, required: false };
+  return def({
+    capabilities: { vault: { contract: 't:vault', description: 'Your vault.' } },
+    grants,
+    state: { n: { type: 'integer', initial: 0, scope: 'shared' } },
+    actions: {
+      stashIt: { description: 'Stash.', steps: [{ call: 'vault.stash', with: { value: 'x' } }] },
+      bump: { description: 'Bump.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
+    },
+    surfaces: { agent: {}, visual: { start: 'home', views: { home: { body: { control: 'core:text', props: { value: 'x' } } } } } },
+  });
+}
+
+test('one call waits for answers no longer than one limit, however many requests could cover it, and so does the work queued behind it', async () => {
+  const LIMIT = 60_000;
+  for (const by of ['agent', 'person'] as const) {
+    const asked: string[][] = [];
+    const approver: Approver = {
+      decide(requests, ctx) {
+        if (ctx.moment === 'call') {
+          asked.push(requests.map((r) => r.key));
+          return new Promise(() => {});
+        }
+        return Promise.resolve(Object.fromEntries(requests.map((r) => [r.key, {}])));
+      },
+    };
+    const vault = new FakeProvider('test.vault', 'org.openappdefinition.test:vault', { peek: () => 'p', stash: () => true });
+    const { host, clock } = makeHost({ providers: [vault], approver, askTimeoutMs: LIMIT });
+    const a = await loadOk(host, fiveWays(), alice, 'x');
+    await a.open('visual');
+    const b = await openSession(host, a, bob);
+    await b.open('visual');
+    const caller = by === 'agent' ? await openSession(host, a, agentFor(bob, 'helper'), { via: b }) : b;
+    const t0 = clock.time;
+    let callEnded = -1;
+    let otherEnded = -1;
+    const call = (by === 'agent' ? caller.invoke('stashIt', {}) : caller.invoke('stashIt', {}, VISUAL)).then((r) => {
+      callEnded = clock.time - t0;
+      return r;
+    });
+    await ticks();
+    // Another person's unrelated act waits behind the held call.
+    const other = a.invoke('bump', {}, VISUAL).then((r) => {
+      otherEnded = clock.time - t0;
+      return r;
+    });
+    for (let ms = 0; ms < 5 * LIMIT && callEnded < 0; ms += 10_000) {
+      clock.advance(10_000);
+      await ticks();
+    }
+    const r = await call;
+    assert.ok((await other).ok);
+    assert.equal(r.ok, false, `${by}: with no answer the call goes on without`);
+    assert.equal(callEnded, LIMIT, `${by}: the call ends after one limit, not one for each request`);
+    assert.equal(otherEnded, LIMIT, `${by}: the work behind it is held no longer`);
+    assert.deepEqual(asked, [['s0']], `${by}: once the limit passed, no further question is put for that call`);
+    await a.dispose();
+  }
+});
+
+test('a first question declined quickly leaves the rest of the limit, not a new one, to the next', async () => {
+  const LIMIT = 60_000;
+  const asked: string[] = [];
+  let clockRef: ManualClock | undefined;
+  const approver: Approver = {
+    decide(requests, ctx) {
+      if (ctx.moment !== 'call') return Promise.resolve(Object.fromEntries(requests.map((r) => [r.key, {}])));
+      const key = requests[0]!.key;
+      asked.push(key);
+      // The first is declined ten seconds after it is put; the next is never answered.
+      if (key === 's0') return new Promise((resolve) => clockRef!.setTimer(() => resolve({ s0: false }), 10_000));
+      return new Promise(() => {});
+    },
+  };
+  const vault = new FakeProvider('test.vault', 'org.openappdefinition.test:vault', { peek: () => 'p', stash: () => true });
+  const { host, clock } = makeHost({ providers: [vault], approver, askTimeoutMs: LIMIT });
+  clockRef = clock;
+  const a = await loadOk(host, fiveWays(), alice, 'x');
+  await a.open('visual');
+  let ended = -1;
+  const t0 = clock.time;
+  const call = a.invoke('stashIt', {}, VISUAL).then((r) => {
+    ended = clock.time - t0;
+    return r;
+  });
+  await ticks();
+  clock.advance(10_000);
+  await ticks();
+  assert.deepEqual(asked, ['s0', 's1'], 'declined, the next request is asked');
+  clock.advance(LIMIT - 10_000 - 1);
+  await ticks();
+  assert.equal(ended, -1, 'still waiting just before the limit');
+  clock.advance(1);
+  await ticks();
+  assert.equal((await call).ok, false);
+  assert.equal(ended, LIMIT, 'the call ends one limit after its first question was put');
+  assert.deepEqual(asked, ['s0', 's1']);
+  assert.deepEqual(a.evaluate('=grants.s0'), { held: false, declined: true });
+  await a.dispose();
+});
+
+const notesPart = () =>
+  def(
+    {
+      capabilities: { vault: { contract: 't:vault', description: 'Your vault.' } },
+      grants: { keepNotes: { capability: 'vault', scopes: ['vault.write'], reason: 'Keep the part\'s notes.', required: false } },
+      state: { notes: { type: 'integer', scope: 'shared', initial: 0 } },
+      actions: { note: { description: 'Note.', steps: [{ set: 'state.notes', to: '=state.notes + 1' }] } },
+      rules: { keep: { description: 'Keep.', when: { changes: 'state.notes' }, do: [{ call: 'vault.stash', with: { value: 'n' } }] } },
+      exports: { actions: ['note'] },
+    },
+    'com.example.notes',
+  );
+
+test("a part's rule in the cascade of a person's act asks that person for the part's own request, not the including app's", async () => {
+  const w = world({ registry: testRegistry([notesPart()]) });
+  const d = def({
+    uses: { catalogs: { core: CORE, t: TEST }, definitions: { notes: { id: 'com.example.notes', version: '^1.0.0' } } },
+    capabilities: { vault: { contract: 't:vault', description: 'Your vault.' } },
+    grants: {
+      peek: { capability: 'vault', scopes: ['vault.read'], reason: 'Read what you keep.' },
+      stash: { capability: 'vault', scopes: ['vault.write'], reason: 'Keep notes for you.', required: false },
+    },
+    parts: { notes: { definition: 'notes', capabilities: { vault: 'vault' } } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:button', props: { label: 'Note' }, on: { press: { run: 'notes.note' } } } } } } },
+  });
+  const a = await loadOk(w.host, d, alice, 'x');
+  await a.open('visual');
+  const b = await openSession(w.host, a, bob);
+  await b.open('visual');
+  for (const [who, handle] of [['bob', b], ['alice', a]] as const) {
+    const before = w.approver.calls.length;
+    // The button of the including app's view runs the part's action.
+    const r = await handle.dispatch('/surfaces/visual/views/home/body/on/press', VISUAL);
+    assert.ok(r.ok, !r.ok ? r.error.message : '');
+    const calls = w.approver.calls.slice(before);
+    assert.equal(calls.length, 1, `${who} is asked once`);
+    assert.equal(calls[0]!.ctx.moment, 'call');
+    assert.equal(calls[0]!.ctx.principal.id, who, `the person whose act it was is asked: ${who}`);
+    assert.deepEqual(calls[0]!.requests.map((q) => [q.part.join('.'), q.key]), [['notes', 'notes.keepNotes']], "the part's own request, never the including app's");
+  }
+  assert.equal(w.vault.calls.filter((c) => c.op === 'stash').length, 2, 'each call went on with the answer');
 });
