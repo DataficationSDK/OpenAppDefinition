@@ -46,5 +46,5 @@ test('look_at_app takes show, and refuses any other value before the look runs',
     assert.equal(r.text, 'look_at_app: show must be "all" or "last".');
   }
   // The description names what the look now does and prints.
-  for (const words of ['"last"', 'at least 3 characters', 'checks:', 'clock:', 'how many acts were not tried', 'a table row is pressed by its whole text', 'the text of one of its cells', 'the walk goes on', '(40%)', 'shown as a plain number because the host knows no currency', 'always prints the last screen whole', '(currency EUR)']) assert.ok(DESCRIPTIONS.look_at_app.includes(words), words);
+  for (const words of ['"last"', 'at least 3 characters', 'checks:', 'clock:', 'how many acts were not tried', 'a table row is pressed by its whole text', 'the text of one of its cells', 'the walk goes on', '(40%)', 'shown as a plain number because the host knows no currency', 'always prints the last screen whole', '(currency EUR)', '"nth" counts rows', 'is printed as a JSON string', 'offered by their number', 'in quotes, and the walk goes on']) assert.ok(DESCRIPTIONS.look_at_app.includes(words), words);
 });

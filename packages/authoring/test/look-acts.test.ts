@@ -122,7 +122,7 @@ test('a question the app puts at a control is shown in the screen text, and answ
   const waiting = await look({ definition: path }, { now: NOW, acts: [{ press: 'Reset' }, { press: 'Go on' }, { answer: 'no' }] });
   assert.match(waiting.screens[2]!.problems[0]!, /^a question is waiting for an answer at button \(button\) "Reset"/);
   assert.equal(waiting.actsNotTried, 1);
-  assert.deepEqual(no!.problems, ['the act that asked was refused: reset was not confirmed', 'button (button) "Reset" shows an error: reset was not confirmed']);
+  assert.deepEqual(no!.problems, ['the act that asked was refused: "reset was not confirmed"', 'button (button) "Reset" shows an error: "reset was not confirmed"']);
   assert.match(no!.text, /"Count 3"/, 'no leaves the count');
   assert.doesNotMatch(no!.text, /question/i);
   assert.match(again!.text, /question/i);

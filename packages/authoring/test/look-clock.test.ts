@@ -96,8 +96,8 @@ test('the head names the time zone, and a screen after a wait says the next wake
   assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
   const pending = (i: number): string[] => r.screens[i]!.text.split('\n').filter((l) => l.startsWith('wakes pending: '));
   assert.deepEqual(pending(1), [], 'only a screen after a wait says it');
-  assert.deepEqual(pending(2), ['wakes pending: first at 2026-11-25T08:00:00Z, second at 2026-11-26T08:00:00Z, third at 2026-11-27T08:00:00Z, and 1 more']);
-  assert.deepEqual(pending(3), ['wakes pending: third at 2026-11-27T08:00:00Z, fourth at 2026-11-28T08:00:00Z']);
+  assert.deepEqual(pending(2), ['wakes pending: "first" at 2026-11-25T08:00:00Z, "second" at 2026-11-26T08:00:00Z, "third" at 2026-11-27T08:00:00Z, and 1 more']);
+  assert.deepEqual(pending(3), ['wakes pending: "third" at 2026-11-27T08:00:00Z, "fourth" at 2026-11-28T08:00:00Z']);
   assert.deepEqual(pending(4), ['wakes pending: none']);
   assert.match(lookText(r), /\nclock: 2026-11-24T09:00:00Z, time zone UTC, moved only by a wait act\n/);
 });

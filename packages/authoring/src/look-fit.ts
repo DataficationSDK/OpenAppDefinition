@@ -33,9 +33,29 @@ export function cutLine(value: unknown, max: number): string {
 }
 
 /** Whose screen this is, in words: the owner or a member, and the roles they hold (at most `MAX_ROLES_NAMED`, then how many more). */
+/**
+ * A text the app holds (or one an act or an option gives), inside the
+ * look's own words: cleaned and cut to `max`, then quoted as JSON, so that
+ * nothing in it can end its own quotation and go on in the look's voice.
+ */
+export function said(value: unknown, max: number): string {
+  return JSON.stringify(clean(value, max));
+}
+
+/**
+ * A word such as a key, an id or a code: as it is when it holds only
+ * letters, digits and `_ . : - # @ / + $ ~` (with the look's own ` [cut]`
+ * after it when it was cut), else quoted as `said` quotes it.
+ */
+export function token(value: unknown, max: number): string {
+  const t = clean(value, max);
+  const w = t.endsWith(MARK) ? t.slice(0, -MARK.length) : t;
+  return /^[A-Za-z0-9_.:\-#@/+$~]+$/.test(w) ? t : JSON.stringify(t);
+}
+
 export function personWords(p: NonNullable<LookResult['person']>): string {
   const beyond = typeof p.rolesBeyond === 'number' && Number.isSafeInteger(p.rolesBeyond) && p.rolesBeyond > 0 ? p.rolesBeyond : 0;
-  const roles = p.roles.length === 0 ? '' : `${p.roles.join(', ')}${beyond > 0 ? ` and ${beyond} more` : ''}`;
+  const roles = p.roles.length === 0 ? '' : `${p.roles.map((r) => token(r, MAX_ROLE_NAME + 4)).join(', ')}${beyond > 0 ? ` and ${beyond} more` : ''}`;
   if (p.owner && p.everyRole) return `the owner, who holds every role${roles === '' ? '' : `: ${roles}`}`;
   return `${p.owner ? 'the owner' : 'a member'} ${roles === '' ? 'with no roles' : `with the roles ${roles}`}`;
 }
@@ -112,10 +132,10 @@ function warningWords(n: number): string {
 
 function headLines(r: LookResult): string[] {
   const out: string[] = [];
-  if (r.app !== undefined) out.push(one(`app ${text(r.app.id)} ${text(r.app.version)} "${text(r.app.name)}"`));
+  if (r.app !== undefined) out.push(one(`app ${token(text(r.app.id), MAX_APP_ID + 4)} ${token(text(r.app.version), MAX_APP_VERSION + 4)} ${said(text(r.app.name), MAX_APP_NAME + 4)}`));
   if (r.checks !== undefined) out.push(`checks: passed, ${warningWords(r.checks.warnings)}`);
   if (!r.ok) out.push(one(`not opened: ${r.failure ?? 'the definition does not pass its checks'}`));
-  if (r.person !== undefined) out.push(one(`looking as: ${text(r.person.id)} "${text(r.person.name)}", ${personWords(r.person)}`));
+  if (r.person !== undefined) out.push(one(`looking as: ${token(text(r.person.id), MAX_PERSON_ID + 4)} ${said(text(r.person.name), MAX_PERSON_NAME + 4)}, ${personWords(r.person)}`));
   if (r.clock !== undefined) out.push(one(`clock: ${text(r.clock)}, time zone ${LOOK_TIME_ZONE}, moved only by a wait act`));
   return out;
 }
@@ -130,8 +150,21 @@ function warningLines(r: LookResult): string[] {
   return list.length === 0 ? [] : ['warnings:', ...list.map((d) => `  ${diagnosticLine(d)}`)];
 }
 
+/**
+ * A line of the host's account of a request, with the app's own words in it
+ * (its reason, and what it calls the request) quoted as `said` quotes them:
+ * the account puts them between plain quotation marks.
+ */
+function requoted(l: string): string {
+  const reason = /^(\s*The app's reason, in its own words: )"(.*)"$/.exec(l);
+  if (reason !== null) return `${reason[1]!}${JSON.stringify(reason[2]!)}`;
+  const about = /^(.*) \("(.*)", as the app calls it\)$/.exec(l);
+  if (about !== null && !about[1]!.includes('"')) return `${about[1]!} (${JSON.stringify(about[2]!)}, as the app calls it)`;
+  return l;
+}
+
 function askedLines(a: LookResult['asked'][number]): string[] {
-  return [`  ${one(a.key, 400)} (${a.required ? 'required' : 'optional'}): ${one(a.answer, 40)}`, ...lines(text(a.text)).map((l) => `    ${l}`)];
+  return [`  ${token(a.key, 400)} (${a.required ? 'required' : 'optional'}): ${one(a.answer, 40)}`, ...lines(text(a.text)).map((l) => `    ${requoted(l)}`)];
 }
 
 /** What was asked; for a look that did not open and lists nothing, no line, since what the app would ask may not be known. */
@@ -143,7 +176,7 @@ function allAskedLines(r: LookResult): string[] {
 function sectionLines(r: LookResult): string[] {
   if (!r.ok) return [];
   const beyond = typeof r.sectionsBeyond === 'number' && Number.isSafeInteger(r.sectionsBeyond) && r.sectionsBeyond > 0 ? r.sectionsBeyond : 0;
-  const listed = r.sections.map((s) => `${text(s.id)} "${text(s.label)}"`).join(', ');
+  const listed = r.sections.map((s) => `${token(text(s.id), 204)} ${said(text(s.label), 204)}`).join(', ');
   const words = r.sections.length === 0 ? (beyond === 0 ? 'none' : `${beyond} not listed`) : `${listed}${beyond > 0 ? ` and ${beyond} more` : ''}`;
   return [one(`sections: ${words}`, Number.MAX_SAFE_INTEGER)];
 }
@@ -166,7 +199,7 @@ function keepsLines(r: LookResult): string[] {
   const list = Array.isArray(r.keeps) ? r.keeps : [];
   const beyond = typeof r.keepsBeyond === 'number' && r.keepsBeyond > 0 ? r.keepsBeyond : 0;
   if (list.length === 0 && beyond === 0) return [];
-  return ['keeps:', ...list.map((k) => `  ${one(k.name, 200)}: ${keptWords(k)}`), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
+  return ['keeps:', ...list.map((k) => `  ${token(k.name, 200)}: ${keptWords(k)}`), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
 }
 
 /** A line of a screen's text, kept from reading as one of the look's problem lines. */

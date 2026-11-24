@@ -83,3 +83,30 @@ test('a currency format with no currency is said in the same words for a stat, a
   // A plain format, as the definition gave it, is not said to be money.
   assert.match(text, /\n {4}- group \(stat\) "Count" value 2\n/);
 });
+
+test('the money words are said for the column or the series that asked for money, by its place, and follow the format as the screen was drawn', async (t) => {
+  const definition = spendingApp();
+  const body = ((definition['surfaces'] as Record<string, Record<string, Record<string, Record<string, unknown>>>>)['visual']!['views']!['home']!['body'] as { children: unknown[] });
+  body.children = [
+    // Two columns and two series of one field: one asks for money, the other for a plain number.
+    { control: 'core:table', props: { label: 'All', items: '=state.spent', columns: [{ field: 'amount', label: 'Raw', format: 'number' }, { field: 'amount', label: 'Money', format: 'currency' }] } },
+    { control: 'core:chart', props: { label: 'Both', kind: 'bar', items: '=state.spent', category: 'category', series: [{ field: 'amount', label: 'Raw', format: 'plain' }, { field: 'amount', label: 'Money', format: 'currency' }] } },
+    // A currency given as an expression that comes out as none: the screen shows a plain number.
+    { control: 'core:stat', props: { label: 'No code', value: 4, format: 'currency', currency: '=null' } },
+    // A currency given as an expression that comes out as a code: the screen shows money.
+    { control: 'core:stat', props: { label: 'Euros', value: 4, format: 'currency', currency: "='EUR'" } },
+    // A format given as an expression leaves no trace of money once shown plain: no words rather than wrong ones.
+    { control: 'core:stat', props: { label: 'Either', value: 4, format: "='currency'" } },
+  ];
+  const r = await look({ definition: writeApp(t, definition) }, { now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
+  const text = lookText(r);
+  const words = '(currency format, shown as a plain number because the host knows no currency for this person)';
+  for (const line of [
+    `columns: "Raw" (number) | "Money" ${words}`,
+    `- figure (chart) "Both" bar 2 record(s) series "Raw", "Money" ${words}`,
+    `- group (stat) "No code" value 4 ${words}`,
+    '- group (stat) "Euros" value 4 (currency EUR)',
+    '- group (stat) "Either" value 4',
+  ]) assert.ok(text.split('\n').some((l) => l.trim() === line), `${line}\n${text}`);
+});

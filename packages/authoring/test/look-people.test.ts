@@ -41,8 +41,8 @@ test('chores: the text says who is looking; as a member the owner\'s button is a
   assert.match(member.text, /"Take out the bins"\n.*"Olu, due Nov 13, 2026" caption/, 'the chore the owner added is shared');
   assert.match(member.text, /button \(button\) "Join the house"/, 'the member has not joined: what they did is their own');
   assert.deepEqual(r.screens[8]!.problems, [
-    'pressing "Remove" was refused: Only the person who set up the chores can remove one.',
-    'button (button) "Remove" shows an error in the app\'s words: Only the person who set up the chores can remove one.',
+    'pressing "Remove" was refused: "Only the person who set up the chores can remove one."',
+    'button (button) "Remove" shows an error in the app\'s words: "Only the person who set up the chores can remove one."',
   ]);
   const back = r.screens[9]!;
   assert.equal(back.after, 'as olu "Olu", the owner, who holds every role: organizer');

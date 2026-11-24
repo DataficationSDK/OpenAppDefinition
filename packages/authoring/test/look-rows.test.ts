@@ -114,3 +114,46 @@ test('in by the text of one cell names its row, and several rows are offered as 
   const ready = [...r.problems[0]!.matchAll(/(\{"press":[^}]*\})/g)].map((m) => JSON.parse(m[1]!) as LookAct);
   assert.deepEqual(await Promise.all(ready.map(async (a) => (await picked(path, a)).picked)), ['c1', 'c2']);
 });
+
+/** A table of rows as given, each row picked by its id. */
+function tableApp(rows: Record<string, unknown>[], fields: string[]): Record<string, unknown> {
+  const app = claimsApp();
+  (app['state'] as Record<string, { initial: unknown }>)['claims']!.initial = rows;
+  const body = (app['surfaces'] as { visual: { views: { home: { body: { children: Record<string, unknown>[] } } } } }).visual.views.home.body;
+  body.children[1] = { control: 'core:table', props: { label: 'Waiting', items: '=state.claims', columns: fields.map((f) => ({ field: f, label: f.toUpperCase() })) }, on: { select: { run: 'pick', with: { id: '=event.item.id' } } } };
+  return app;
+}
+
+/** The ready acts of a problem line: each JSON object it writes outside its quoted texts. */
+function readyIn(line: string): LookAct[] {
+  return [...line.matchAll(/(\{"(?:press|set)":(?:"(?:[^"\\]|\\.)*"|[^{}"])*\}) for /g)].map((m) => JSON.parse(m[1]!) as LookAct);
+}
+
+test('rows that only a part of their long cells names are each offered by an act that was read back and presses that row, never by an act that does not work', async (t) => {
+  const long = 'L'.repeat(90);
+  const rows = [{ id: 'c1', a: `shared part one ${long}`, b: `${long}1` }, { id: 'c2', a: `shared part two ${long}`, b: `${long}2` }];
+  // With a key of its own, a row is offered by its key.
+  const keyed = writeApp(t, tableApp(rows, ['a', 'b']));
+  const r = await picked(keyed, { press: 'shared part' });
+  assert.match(r.problems[0]!, /^"shared part" is a part of the text of a cell in 2 rows on this screen, so it does not say which row is meant; nothing was pressed\. Say which: \{"press":"shared part","in":"c1"\} for the row "shared part one L+\.\.\.", \{"press":"shared part","in":"c2"\} for the row "shared part two L+\.\.\."$/, r.problems[0]);
+  assert.deepEqual(await Promise.all(readyIn(r.problems[0]!).map(async (a) => (await picked(keyed, a)).picked)), ['c1', 'c2']);
+  // A name so long that no act with in is short enough to offer: the line says so, and offers the rows by their number, as many as the line holds whole.
+  const shared = `shared part ${'S'.repeat(56)}`;
+  const many = writeApp(t, tableApp([{ id: 'c1', a: `${shared} one ${long}`, b: `${long}1` }, { id: 'c2', a: `${shared} two ${long}`, b: `${long}2` }], ['a', 'b']));
+  const n = await picked(many, { press: shared });
+  assert.match(n.problems[0]!, new RegExp(`nothing was pressed\\. The rows cannot be told apart by a text short enough to offer, so each is offered by its number\\. Say which: \\{"press":"${shared}","nth":1\\} for the row "${shared} one L+\\.\\.\\.", and 1 more rows$`), n.problems[0]);
+  assert.ok(n.problems[0]!.length <= 500);
+  assert.deepEqual(await Promise.all([...readyIn(n.problems[0]!), { press: shared, nth: 2 }].map(async (a) => (await picked(many, a)).picked)), ['c1', 'c2']);
+});
+
+test('nth counts rows where the name is the text of a cell, and says there is no such number when fewer rows show it', async (t) => {
+  const twins = writeApp(t, tableApp([{ id: 'c1', a: 'Open', b: 'OPEN' }, { id: 'c2', a: 'OPEN', b: 'x' }], ['a', 'b']));
+  const second = await picked(twins, { press: 'open', nth: 2 });
+  assert.deepEqual(second, { picked: 'c2', after: 'press "open" (the row "OPEN | x") number 2', problems: [] });
+  assert.equal((await picked(twins, { press: 'open', nth: 1 })).picked, 'c1');
+  const one = writeApp(t, tableApp([{ id: 'c1', a: 'Open', b: 'OPEN' }, { id: 'c2', a: 'z', b: 'x' }], ['a', 'b']));
+  assert.deepEqual(await picked(one, { press: 'open', nth: 2 }), { picked: 'none', after: 'press "open" number 2', problems: ['"open" is shown by a cell in 1 row on this screen, so there is no number 2; nothing was pressed'] });
+  // A part counts rows too.
+  const parts = writeApp(t, tableApp([{ id: 'c1', a: 'Balls one', b: 'balls two' }, { id: 'c2', a: 'Balls three', b: 'x' }], ['a', 'b']));
+  assert.equal((await picked(parts, { press: 'balls', nth: 2 })).picked, 'c2');
+});

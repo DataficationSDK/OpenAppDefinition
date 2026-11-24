@@ -109,3 +109,32 @@ test('an operation a part answers from the same alias as the app, by another con
   // An operation neither contract has is still named.
   assert.ok(r.notes.includes('the sample document answers svc.open, an operation the contract of svc does not have, so a look never asks it'), r.notes.join('\n'));
 });
+
+test('a part answers from its dotted entry only when that entry is an object, in the document or in any person\'s, as the host finds it', async (t) => {
+  // The part's own entry is not an object, so the part answers from the alias, as the host's sample provider decides.
+  const root = {
+    oad: '0.2',
+    id: 'com.example.look-sample-root',
+    version: '1.0.0',
+    meta: { name: 'Root', description: 'Uses a part.' },
+    uses: { catalogs: { core: CORE }, definitions: { inner: { id: 'com.example.look-sample-inner', version: '^1.0.0', source: './inner.oad.json' } } },
+    capabilities: { svc: { contract: 'core:location', description: 'Where you are.' } },
+    grants: { where: { capability: 'svc', scopes: ['location.current'], reason: 'Shows where you are.', required: false } },
+    parts: { inner: { definition: 'inner' } },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Root', body: { control: 'core:text', props: { value: 'Root' } } } } } },
+  };
+  const inner = {
+    oad: '0.2',
+    id: 'com.example.look-sample-inner',
+    version: '1.0.0',
+    meta: { name: 'Inner', description: 'A part.' },
+    uses: { catalogs: { core: CORE } },
+    capabilities: { svc: { contract: 'core:http', description: 'A web service.', config: { origin: 'https://api.example.com' } } },
+    grants: { web: { capability: 'svc', scopes: ['http.read'], reason: 'Reads the service.' } },
+  };
+  const path = writeApp(t, root, { 'inner.svc': 'not an object', svc: { get: { status: 200, headers: {}, body: {} }, current: { latitude: 0, longitude: 0 } } });
+  writeFileSync(join(dirname(path), 'inner.oad.json'), JSON.stringify(inner));
+  const r = await look({ definition: path }, { now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
+  assert.ok(!r.notes.some((n) => n.startsWith('the sample document answers svc.get')), r.notes.join('\n'));
+});

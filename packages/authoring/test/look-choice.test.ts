@@ -53,12 +53,12 @@ test('a choice takes an option by its value, then by the whole of one label, the
   const said = r.screens.map((s) => /"size is ([^"]*)"/.exec(s.text)?.[1]);
   assert.deepEqual(said, ['none', 's2', 'Large', 'Large', 'none', 'none']);
   assert.deepEqual(r.screens.slice(1, 5).map((s) => s.problems), [[], [], [], []], 'the whole label first; a value that is an option value is that option');
-  assert.equal(r.screens[5]!.problems[0], '"Size" did not take the value: "SMALL" is neither the value nor the label of one of its options; its options are Small (s1), small (s2), Medium (Large), Large (l); nothing was written');
+  assert.equal(r.screens[5]!.problems[0], '"Size" did not take the value: "SMALL" is neither the value nor the label of one of its options; its options are "Small" ("s1"), "small" ("s2"), "Medium" ("Large"), "Large" ("l"); nothing was written');
 });
 
 test('a value that fits no option lists at most 12 of them, and nothing is written', async (t) => {
   const r = await look({ definition: writeApp(t, sizesApp(15)) }, { now: NOW, acts: [{ set: 'Size', value: 'Huge' }] });
-  assert.match(r.screens[1]!.problems[0]!, /^"Size" did not take the value: "Huge" is neither the value nor the label of one of its options; its options are Small \(s1\), small \(s2\), Medium \(Large\), Large \(l\), Option 4 \(o4\), .*, Option 11 \(o11\) and 3 more; nothing was written$/);
+  assert.match(r.screens[1]!.problems[0]!, /^"Size" did not take the value: "Huge" is neither the value nor the label of one of its options; its options are "Small" \("s1"\), "small" \("s2"\), "Medium" \("Large"\), "Large" \("l"\), "Option 4" \("o4"\), .*, "Option 11" \("o11"\) and 3 more; nothing was written$/);
   const number = await look({ definition: writeApp(t, sizesApp(15)) }, { now: NOW, acts: [{ set: 'Size', value: 7 }] });
   assert.match(number.screens[1]!.problems[0]!, /^"Size" did not take the value: 7 is neither/);
   r.screens.push(...number.screens);
@@ -72,5 +72,5 @@ test('chores: the housemate is chosen by the name on the screen, and a name not 
   );
   assert.deepEqual(r.screens[3]!.problems, []);
   assert.match(r.screens[3]!.text, /listbox \(choice\) "Who does it" value "You"/);
-  assert.equal(r.screens[4]!.problems[0], '"Who does it" did not take the value: "Nobody" is neither the value nor the label of one of its options; its options are You (local-user); nothing was written');
+  assert.equal(r.screens[4]!.problems[0], '"Who does it" did not take the value: "Nobody" is neither the value nor the label of one of its options; its options are "You" ("local-user"); nothing was written');
 });

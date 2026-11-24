@@ -82,7 +82,7 @@ test('a node that draws as an error gives its problem line, and so does a handle
   const r = await look({ definition: writeApp(t, brokenApp()) }, { now: NOW, acts: [{ press: 'Refuse' }] });
   assert.equal(r.ok, true);
   assert.deepEqual(r.screens[0]!.problems, ['note (placeholder) stands in for org.openappdefinition.core:text, which could not be drawn: the required prop value has no value']);
-  assert.ok(r.screens[1]!.problems.includes('button (button) "Refuse" shows an error in the app\'s words: This always fails.'), r.screens[1]!.problems.join('\n'));
+  assert.ok(r.screens[1]!.problems.includes('button (button) "Refuse" shows an error in the app\'s words: "This always fails."'), r.screens[1]!.problems.join('\n'));
 });
 
 test('a definition that fails its checks is not run, and its diagnostics are given as oad validate gives them', async (t) => {

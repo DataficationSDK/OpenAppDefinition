@@ -119,9 +119,9 @@ test('a press and a value the app refuses in a require are the app\'s own refusa
   const r = await look({ definition: path }, { now: NOW, acts: [{ press: 'Bump' }, { set: 'Pick', value: 'b' }, { press: 'Add' }, { set: 'Pick', value: 'c' }] });
   assert.equal(r.actsNotTried, undefined);
   assert.equal(r.screens.length, 5);
-  assert.equal(r.screens[1]!.problems[0], 'pressing "Bump" was refused: Bumping is closed.');
-  assert.equal(r.screens[2]!.problems[0], 'setting "Pick" to "b" was refused: B is not allowed today.');
-  assert.ok(r.screens[2]!.problems.includes('listbox (choice) "Pick" shows an error in the app\'s words: B is not allowed today.'));
+  assert.equal(r.screens[1]!.problems[0], 'pressing "Bump" was refused: "Bumping is closed."');
+  assert.equal(r.screens[2]!.problems[0], 'setting "Pick" to "b" was refused: "B is not allowed today."');
+  assert.ok(r.screens[2]!.problems.includes('listbox (choice) "Pick" shows an error in the app\'s words: "B is not allowed today."'));
   assert.deepEqual(r.screens.map((s) => shown(s.text)), ['count 0 pick a cleared false', 'count 0 pick a cleared false', 'count 0 pick a cleared false', 'count 1 pick a cleared false', 'count 1 pick c cleared false']);
   assert.doesNotMatch(lookText(r), /not tried/);
 });
@@ -137,4 +137,29 @@ test('going on as the person already looking, and writing the value an input has
   // Someone who is not there still ends the walk.
   const other = await look({ definition: path }, { now: NOW, acts: [{ as: 'ana' }, { press: 'Add' }] });
   assert.equal(other.actsNotTried, 1);
+});
+
+test('a value the input\'s own limit refuses ends the walk, also after the app refused another value in the same code and words', async (t) => {
+  const app = {
+    oad: '0.2',
+    id: 'com.example.look-spoof',
+    version: '1.0.0',
+    meta: { name: 'Amount', description: 'An amount.' },
+    uses: { catalogs: { core: CORE } },
+    state: { amount: { type: 'number', initial: 1, description: 'The amount.' }, count: { type: 'integer', initial: 0, description: 'Adds.' } },
+    actions: {
+      guard: { description: 'Refuses every value.', steps: [{ fail: 'action.invalidInput', message: 'the value is above 10' }] },
+      add: { description: 'Adds one.', steps: [{ set: 'state.count', to: '=state.count + 1' }] },
+    },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Amount', body: { control: 'core:stack', children: [
+      { control: 'core:text', props: { value: '=`count ${state.count}`' } },
+      { control: 'core:numberInput', props: { label: 'Amount', value: '=state.amount', max: 10 }, on: { change: { run: 'guard' } } },
+      { control: 'core:button', props: { label: 'Add' }, on: { press: { run: 'add' } } },
+    ] } } } } },
+  };
+  const r = await look({ definition: writeApp(t, app) }, { now: NOW, acts: [{ set: 'Amount', value: 5 }, { set: 'Amount', value: 50 }, { press: 'Add' }] });
+  assert.equal(r.screens[1]!.problems[0], 'setting "Amount" to 5 was refused: "the value is above 10"', 'the app refused: the walk goes on');
+  assert.equal(r.actsNotTried, 1, 'the input refused: the walk ends there');
+  assert.equal(r.screens.length, 3);
+  assert.deepEqual(r.screens[2]!.problems.slice(0, 2), ['"Amount" did not take the value: "the value is above 10"; nothing was written', 'the 1 act after this one was not tried; correct this act and run again']);
 });
