@@ -79,7 +79,9 @@ export function sectionsOf(definition: unknown): FrameSection[] {
   const out: FrameSection[] = [];
   for (const item of nav.slice(0, 12)) {
     if (item === null || typeof item !== 'object' || typeof (item as { view?: unknown }).view !== 'string') continue;
-    const { view, label, icon } = item as { view: string; label?: unknown; icon?: unknown };
+    const { view, label, icon, when } = item as { view: string; label?: unknown; icon?: unknown; when?: unknown };
+    // A section shown only under a condition is only certain once the app runs, so the first frame leaves it out.
+    if (when !== undefined) continue;
     // A label written as an expression is only known once the app runs; until then the view's name stands in.
     out.push({ view, label: typeof label === 'string' && !label.startsWith('=') ? label : null, icon: typeof icon === 'string' ? icon : null });
   }

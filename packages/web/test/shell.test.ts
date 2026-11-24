@@ -540,6 +540,7 @@ test('sectionsOf reads the main sections a definition lists, leaving labels writ
   assert.deepEqual(sectionsOf(fixture).map((x) => x.view), ['tickets', 'overview']);
   assert.deepEqual(sectionsOf({ surfaces: { visual: { navigation: [{ view: 'a', label: '=state.name' }, { nope: 1 }, { view: 'b', label: 'B', icon: 'star' }] } } }), [{ view: 'a', label: null, icon: null }, { view: 'b', label: 'B', icon: 'star' }]);
   assert.deepEqual(sectionsOf(null), []);
+  assert.deepEqual(sectionsOf({ surfaces: { visual: { navigation: [{ view: 'a', label: 'A' }, { view: 'b', label: 'Finance', when: "='finance' in user.roles" }, { view: 'c', label: 'C', when: true }] } } }).map((x) => x.view), ['a'], 'a section with a when is left out of the first frame');
 });
 
 test('a view’s leading figures are its summary: in the title’s band when there is room, otherwise one row, never three and one', async () => {
