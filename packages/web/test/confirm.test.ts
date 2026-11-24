@@ -1,9 +1,14 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Host } from '@openappdefinition/runtime';
-import { createApprover, createConfirm, createHostRoot } from '../src/index.ts';
-import type { HostRoot } from '../src/index.ts';
+import type { Definition } from '@openappdefinition/core';
+import { Host, ManualClock, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
+import type { Approver, Decision } from '@openappdefinition/runtime';
+import { createSession } from '@openappdefinition/view';
+import type { ResolvedSurface } from '@openappdefinition/view';
+import { NOT_CONFIRMED_WORDS, createApprover, createConfirm, createHostRoot, createShell, mount, webControls } from '../src/index.ts';
+import type { HostRoot, Shell } from '../src/index.ts';
 import { alice, dom, example, helper, key, linked, registry, standIns, ticks } from './helpers.ts';
+import { ScriptedSession, node, question, settle, view } from './paint-helpers.ts';
 
 const d = dom();
 after(() => d.close());
@@ -263,4 +268,215 @@ test('a question about the person’s own work elsewhere says so and names no ag
   key(d.window, dialog, 'Escape');
   assert.equal(await pending, false);
   root.dispose();
+});
+
+// ---------------------------------------------------------------- a declined confirmation in the page
+
+/** An app with one button whose action asks first, and refuses once there is nothing left to clear. */
+const CLEARING = {
+  oad: '0.2',
+  id: 'com.example.clearing',
+  version: '1.0.0',
+  meta: { name: 'Clearing', description: 'Clears a board after asking.' },
+  uses: { catalogs: { core: { id: 'org.openappdefinition.core', version: '^0.2.0' } } },
+  state: { cleared: { type: 'boolean', initial: false } },
+  actions: {
+    clearLayer: {
+      description: 'Clears the board.',
+      require: [{ that: 'state.cleared == false', message: 'There is nothing left to clear.' }],
+      confirm: true,
+      steps: [{ set: 'state.cleared', to: true }],
+    },
+  },
+  surfaces: { visual: { start: 'home', views: { home: { title: 'Board', body: { control: 'core:stack', children: [{ control: 'core:button', id: 'clear', props: { label: 'Clear layer' }, on: { press: { run: 'clearLayer' } } }] } } } } },
+};
+
+const allowAll: Approver = {
+  async decide(requests) {
+    const out: Record<string, Decision> = {};
+    for (const r of requests) out[[...r.part, r.name].join('.')] = {};
+    return out;
+  },
+};
+
+interface Clearing {
+  shell: Shell;
+  clock: ManualClock;
+  errors: { code: string; message: string }[];
+  clear(): HTMLButtonElement;
+  cleared(): unknown;
+  until(what: () => boolean): Promise<void>;
+  /** Everything the page says: the app region, the host layer and what is announced. */
+  said(): string;
+  close(): Promise<void>;
+}
+
+async function clearing(opts: { dialog?: boolean; onError?: boolean; timeoutMs?: number } = {}): Promise<Clearing> {
+  const clock = new ManualClock('2026-11-12T09:00:00Z');
+  const host = new Host({ registry: registry(), approver: allowAll, clock, random: new SeededRandom(3), storage: new MemoryStorage(), controls: webControls, ...(opts.timeoutMs === undefined ? {} : { confirmTimeoutMs: opts.timeoutMs }) });
+  const loaded = await host.load(CLEARING as unknown as Definition, { principal: alice });
+  if (!loaded.ok) throw new Error(loaded.error.message);
+  const app = loaded.app;
+  await app.open('visual');
+  await app.settled();
+  const w = dom();
+  const shell = createShell(w.container, { mode: 'light', app: { name: 'Clearing' }, activationDelayMs: 0 });
+  const session = createSession(app, { controls: webControls, ...(opts.dialog === true ? { confirm: createConfirm(shell.root, { activationDelayMs: 0 }) } : {}) });
+  await session.settled();
+  const errors: { code: string; message: string }[] = [];
+  shell.connect(session, undefined, { inputDelayMs: 0, activationDelayMs: 0, onRenderError: () => {}, ...(opts.onError === true ? { onError: (e: { code: string; message: string }) => errors.push(e) } : {}) });
+  await settle();
+  const root = shell.root;
+  return {
+    shell,
+    clock,
+    errors,
+    clear: () => Array.from(root.element.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === 'Clear layer') as HTMLButtonElement,
+    cleared: () => (app.snapshot().state as Record<string, unknown>)["cleared"],
+    until: async (what) => {
+      for (let i = 0; i < 100 && !what(); i++) await settle(1);
+      assert.ok(what(), 'the page got there');
+    },
+    said: () => `${root.element.textContent ?? ''} ${root.layer.textContent ?? ''}`,
+    close: async () => {
+      shell.dispose();
+      await session.dispose();
+      await app.dispose();
+      await w.close();
+    },
+  };
+}
+
+const activeIn = (shell: Shell): Element | null => (shell.root.shadow as ShadowRoot).activeElement;
+
+test('a question in place the person answers no to: nothing is shown or passed on, and focus goes back to the control that asked', async () => {
+  for (const onError of [false, true]) {
+    const t = await clearing({ onError });
+    const root = t.shell.root;
+    t.clear().click();
+    await t.until(() => root.element.querySelector('.oad-ask') !== null);
+    (root.element.querySelector('.oad-ask [data-action="cancel"]') as HTMLButtonElement).click();
+    await t.until(() => root.element.querySelector('.oad-ask') === null);
+    await settle();
+    assert.equal(t.cleared(), false);
+    assert.equal(root.element.querySelectorAll('.oad-surface-message').length, 0, 'no message at the top');
+    assert.equal(root.element.querySelectorAll('.oad-node-error').length, 0, 'no note under the control');
+    assert.equal(root.element.querySelector('.oad-surface-live')?.textContent ?? '', '', 'nothing is announced');
+    assert.deepEqual(t.errors, [], 'nothing is passed to onError');
+    assert.doesNotMatch(t.said(), /clearLayer|not confirmed|did not work/i);
+    assert.equal(activeIn(t.shell), t.clear(), 'focus is back on the control that asked');
+    await t.close();
+  }
+});
+
+test('a confirmation dialog the person answers no to: nothing is shown or passed on, and focus goes back to the control that asked', async () => {
+  for (const onError of [false, true]) {
+    const t = await clearing({ dialog: true, onError });
+    const root = t.shell.root;
+    t.clear().focus();
+    t.clear().click();
+    await t.until(() => root.layer.querySelector('dialog [data-action="decline"]') !== null);
+    (root.layer.querySelector('dialog [data-action="decline"]') as HTMLButtonElement).click();
+    await t.until(() => root.layer.querySelector('dialog') === null || !(root.layer.querySelector('dialog') as HTMLDialogElement).open);
+    for (let i = 0; i < 10; i++) await settle(1);
+    assert.equal(t.cleared(), false);
+    assert.equal(root.element.querySelectorAll('.oad-surface-message').length, 0, 'no message at the top');
+    assert.equal(root.element.querySelectorAll('.oad-node-error').length, 0, 'no note under the control');
+    assert.equal(root.element.querySelector('.oad-surface-live')?.textContent ?? '', '', 'nothing is announced');
+    assert.deepEqual(t.errors, [], 'nothing is passed to onError');
+    assert.doesNotMatch(t.said(), /clearLayer|not confirmed|did not work/i);
+    assert.equal(activeIn(t.shell), t.clear(), 'focus is back on the control that asked');
+    await t.close();
+  }
+});
+
+test('a confirmation that ends unconfirmed without a no on this page is said once, quietly, in the page’s own words', async () => {
+  for (const onError of [false, true]) {
+    const t = await clearing({ onError, timeoutMs: 1000 });
+    const root = t.shell.root;
+    t.clear().click();
+    await t.until(() => root.element.querySelector('.oad-ask') !== null);
+    // Nobody answers: the runtime stops waiting.
+    t.clock.advance(1001);
+    await t.until(() => root.element.querySelector('.oad-surface-unconfirmed') !== null);
+    await settle();
+    assert.equal(root.element.querySelector('.oad-ask'), null, 'the question is gone');
+    const lines = Array.from(root.element.querySelectorAll('.oad-surface-message'));
+    assert.equal(lines.length, 1, 'said once');
+    const line = lines[0] as HTMLElement;
+    assert.equal(line.textContent?.replace('From this computer: ', '').trim(), NOT_CONFIRMED_WORDS);
+    assert.equal(line.classList.contains('oad-notice--danger'), false, 'not styled as a failure');
+    assert.equal(line.getAttribute('data-by'), 'host');
+    assert.equal(root.element.querySelectorAll('.oad-node-error').length, 0, 'not repeated under the control');
+    assert.deepEqual(t.errors, [], 'not passed on as a failure');
+    assert.doesNotMatch(t.said(), /clearLayer|did not work/);
+    await t.close();
+  }
+});
+
+test('another failure of the same action still shows as a failure, at the top and under the control', async () => {
+  for (const onError of [false, true]) {
+    const t = await clearing({ onError });
+    const root = t.shell.root;
+    t.clear().click();
+    await t.until(() => root.element.querySelector('.oad-ask [data-action="confirm"]') !== null);
+    (root.element.querySelector('.oad-ask [data-action="confirm"]') as HTMLButtonElement).click();
+    await t.until(() => t.cleared() === true);
+    await settle();
+    t.clear().click();
+    await t.until(() => root.element.querySelector('.oad-node-error') !== null);
+    await settle();
+    assert.match(root.element.querySelector('.oad-node-error')?.textContent ?? '', /There is nothing left to clear\./);
+    if (onError) {
+      assert.equal(t.errors.length, 1);
+      assert.match(t.errors[0]?.message ?? '', /There is nothing left to clear\./);
+      assert.equal(root.element.querySelectorAll('.oad-surface-message').length, 0);
+    } else {
+      const top = root.element.querySelector('.oad-surface-message') as HTMLElement;
+      assert.ok(top.classList.contains('oad-notice--danger'));
+      assert.match(top.textContent ?? '', /^!That did not work\. There is nothing left to clear\.$/);
+    }
+    await t.close();
+  }
+});
+
+test('the painter on its own: a no on this page clears the decline it ends in, by the code the result carries and only for the event that asked', async () => {
+  const errors: { code: string; message: string }[] = [];
+  const w = dom();
+  const root = createHostRoot(w.container, { mode: 'light' });
+  const tree = (extra: Partial<ResolvedSurface> = {}, error: unknown = null): ResolvedSurface =>
+    view(node('stack', {}, { key: '1:/', children: [node('button', { label: 'Clear layer' }, { key: '1:/b', events: ['press'], handled: ['press'], error: error as never }), node('button', { label: 'Other' }, { key: '1:/o', events: ['press'], handled: ['press'] })] }), extra);
+  const session = new ScriptedSession(tree());
+  const results: ((r: unknown) => void)[] = [];
+  session.reply = (c) => (c.kind === 'event' ? new Promise((resolve) => results.push(resolve as never)) : { ok: true });
+  const mounted = mount(session, root, { activationDelayMs: 0, inputDelayMs: 0, onRenderError: () => {}, onError: (e) => errors.push(e) });
+  const declined = { code: 'action.declined', message: 'clearLayer was not confirmed' };
+  const button = (key: string): HTMLButtonElement => root.app.querySelector(`[data-oad-key="${key}"]`) as HTMLButtonElement;
+  // Asked in place and answered no here.
+  button('1:/b').click();
+  session.push(tree({ questions: [question('q1', '1:/b', { action: 'clearLayer' })] }));
+  await settle();
+  (root.app.querySelector('.oad-ask [data-action="cancel"]') as HTMLButtonElement).click();
+  session.push(tree({}, { ...declined, by: 'host' }));
+  results.shift()?.({ ok: false, error: declined });
+  await settle();
+  assert.deepEqual(session.requests.map((c) => c.kind), ['event', 'answer']);
+  assert.deepEqual(errors, []);
+  assert.equal(root.app.querySelectorAll('.oad-node-error, .oad-surface-message').length, 0);
+  // The next event of the same control ends declined with no answer from this page: one quiet line, passed to nobody.
+  button('1:/b').click();
+  session.push(tree({}, { ...declined, by: 'host' }));
+  results.shift()?.({ ok: false, error: declined });
+  await settle();
+  assert.deepEqual(errors, []);
+  assert.equal(root.app.querySelectorAll('.oad-node-error').length, 0);
+  assert.deepEqual(Array.from(root.app.querySelectorAll('.oad-surface-message')).map((m) => m.getAttribute('data-message')), [NOT_CONFIRMED_WORDS]);
+  // Any other failure is passed on with its own words, as before.
+  button('1:/b').click();
+  results.shift()?.({ ok: false, error: { code: 'action.failed', message: 'The board is locked.' } });
+  await settle();
+  assert.deepEqual(errors, [{ code: 'action.failed', message: 'The board is locked.' }]);
+  mounted.dispose();
+  root.dispose();
+  await w.close();
 });

@@ -10,6 +10,9 @@
  * under the pointer, and keys only when they are listed in `keys` (never
  * Tab). Moves are reported only while pressed, one at a time: a move that
  * arrives while the previous one is unanswered replaces any move waiting.
+ * The move still waiting when the pointer is released is sent just before
+ * the release, so a gesture ends where the pointer was let go; after a
+ * cancel, or once the canvas is gone, it is dropped.
  *
  * Image shapes load only an `http` or `https` address the presenter let
  * through, or an address the host gives for its own reference, and never a
@@ -152,7 +155,7 @@ export const canvas: ControlRenderer = (ctx) => {
   const images = new Map<string, { img: HTMLImageElement | undefined; state: 'loading' | 'ready' | 'failed' }>();
   let disposed = false;
   let pressed: number | undefined;
-  let moveInFlight = false;
+  let movesOnTheWay = 0;
   let moveWaiting: Record<string, Json> | undefined;
   let frameRequested = false;
 
@@ -330,6 +333,17 @@ export const canvas: ControlRenderer = (ctx) => {
   };
   // Pointer and key events are sent only when the author handles them; otherwise the canvas is a picture.
   const wantsPointer = (): boolean => ctx.can('pointer') && ctx.handles('pointer');
+  // A move is sent once no move is on its way; while one is, the newest move waits in its place.
+  const sendMove = (p: Record<string, Json>): void => {
+    movesOnTheWay++;
+    void Promise.resolve(ctx.event('pointer', p)).finally(() => {
+      movesOnTheWay--;
+      if (movesOnTheWay > 0) return;
+      const w = moveWaiting;
+      moveWaiting = undefined;
+      if (w !== undefined && pressed !== undefined && !disposed) sendMove(w);
+    });
+  };
   const sendPointer = (phase: 'down' | 'move' | 'up' | 'cancel', event: PointerEvent): void => {
     if (!wantsPointer()) return;
     const { x, y } = position(event);
@@ -338,20 +352,11 @@ export const canvas: ControlRenderer = (ctx) => {
       void ctx.event('pointer', payload);
       return;
     }
-    if (moveInFlight) {
+    if (movesOnTheWay > 0) {
       moveWaiting = payload;
       return;
     }
-    const go = (p: Record<string, Json>): void => {
-      moveInFlight = true;
-      void ctx.event('pointer', p).finally(() => {
-        moveInFlight = false;
-        const w = moveWaiting;
-        moveWaiting = undefined;
-        if (w !== undefined && pressed !== undefined && !disposed) go(w);
-      });
-    };
-    go(payload);
+    sendMove(payload);
   };
 
   board.addEventListener('pointerdown', (event) => {
@@ -371,7 +376,10 @@ export const canvas: ControlRenderer = (ctx) => {
   board.addEventListener('pointerup', (event) => {
     if (pressed !== event.pointerId) return;
     pressed = undefined;
+    // The last move of the gesture is not lost: the one still waiting is sent first, so the release comes after it.
+    const last = moveWaiting;
     moveWaiting = undefined;
+    if (last !== undefined && wantsPointer()) sendMove(last);
     sendPointer('up', event);
   });
   board.addEventListener('pointercancel', (event) => {
@@ -425,6 +433,8 @@ export const canvas: ControlRenderer = (ctx) => {
     },
     dispose() {
       disposed = true;
+      pressed = undefined;
+      moveWaiting = undefined;
       observer?.disconnect();
       images.clear();
     },

@@ -177,6 +177,26 @@ export function valuesBox(e: Elements, value: unknown, cut?: CutValues): HTMLEle
   return e.h('div', { class: 'oad-values oad-values--single' }, node);
 }
 
+const answeredNo = new WeakMap<HostRoot, Set<() => void>>();
+
+/**
+ * Calls `listener` each time the person answers no in a dialog of this root
+ * that asks about their own work in this page (not one an agent asks, nor
+ * one about work started elsewhere). A dialog withdrawn by the host or
+ * closed with the root is not an answer. Returns a function that stops it.
+ */
+export function onAnsweredNo(root: HostRoot, listener: () => void): () => void {
+  let set = answeredNo.get(root);
+  if (set === undefined) {
+    set = new Set();
+    answeredNo.set(root, set);
+  }
+  set.add(listener);
+  return () => {
+    answeredNo.get(root)?.delete(listener);
+  };
+}
+
 /** Creates the confirmation function for one invocation context. */
 export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): ConfirmFunction {
   return async (prompt, given) => {
@@ -253,6 +273,17 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
       }
       try {
         const answer = await handle.result;
+        const withdrawn = (usable && signal.aborted) || root.disposed;
+        const own = !(prompt?.agent !== null && typeof prompt?.agent === 'object') && prompt?.elsewhere !== true;
+        if (answer !== true && !withdrawn && own) {
+          for (const listener of [...(answeredNo.get(root) ?? [])]) {
+            try {
+              listener();
+            } catch {
+              // A failing listener changes nothing here.
+            }
+          }
+        }
         return answer === true && !(usable && signal.aborted);
       } finally {
         if (usable) signal.removeEventListener('abort', onAbort);

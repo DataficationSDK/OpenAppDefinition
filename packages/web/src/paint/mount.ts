@@ -25,11 +25,11 @@ import { clean, elements, setAttr, uniqueId } from '../dom.ts';
 import { ACTIVATION_DELAY_MS } from '../root.ts';
 import type { Activation, HostRoot } from '../root.ts';
 import { idText } from '../approver.ts';
-import { endedWords } from '../words.ts';
+import { NOT_CONFIRMED_WORDS, endedWords } from '../words.ts';
 import type { Json, Question, ResolvedSurface, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
 import { coreRenderers } from '../controls/index.ts';
 import { iconElement } from '../controls/icons.ts';
-import { valuesBox } from '../confirm.ts';
+import { onAnsweredNo, valuesBox } from '../confirm.ts';
 import { createFormats } from './format.ts';
 import { MAX_DEPTH, isNode, isPlain } from './tree.ts';
 import { installFonts } from './fonts.ts';
@@ -38,6 +38,8 @@ import type { ControlRenderer, ControlView, Formats, MountOptions, Mounted, Pace
 const TOKEN_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 const HEX = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
 const MAX_MESSAGES = 3;
+/** The code the runtime gives a confirmation that ended unconfirmed. */
+const DECLINED = 'action.declined';
 /** The longest label of the control that asked that the approving button of a question in place repeats. */
 const MAX_ACT_LABEL = 32;
 
@@ -340,13 +342,41 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     while (messages.children.length > MAX_MESSAGES) messages.lastElementChild?.remove();
   };
 
+  /**
+   * Says once, quietly and in the host's words, that something the person did
+   * needed their confirmation and ended unconfirmed without their answering no
+   * here. It is not a failure: no "That did not work", and not passed to `onError`.
+   */
+  const showNotConfirmed = (): void => {
+    if (disposed) return;
+    for (const m of Array.from(messages.children)) if (m.getAttribute('data-message') === NOT_CONFIRMED_WORDS) m.remove();
+    const item = h('div', { class: 'oad-notice oad-notice--neutral oad-surface-message oad-surface-unconfirmed oad-hosted', attrs: { role: 'status', 'data-by': 'host', 'data-message': NOT_CONFIRMED_WORDS } }, ...hostWords(e, NOT_CONFIRMED_WORDS));
+    const dismiss = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Dismiss this message' }, on: { click: () => item.remove() } }, iconElement(e, 'close'));
+    item.append(dismiss);
+    messages.prepend(item);
+    while (messages.children.length > MAX_MESSAGES) messages.lastElementChild?.remove();
+  };
+
   const flushAll = (): void => {
     for (const p of [...pacers]) p.flush();
   };
 
-  const track = (v: NodeView | undefined, run: () => Promise<SessionResult>, opts: RequestOptions | undefined): Promise<SessionResult> => {
+  // The events this page sent that have no result yet, oldest first. A question one of them asked that the
+  // person answered no to on this page (in place or in a dialog of this page) marks it: its declined result is
+  // what the person chose, and nothing is said about it.
+  const eventsOnTheWay: { key: string; answeredNo: boolean }[] = [];
+  const markAnsweredNo = (key: string | undefined): void => {
+    const sent = eventsOnTheWay.find((s) => !s.answeredNo && (key === undefined || s.key === key));
+    if (sent !== undefined) sent.answeredNo = true;
+  };
+  // A dialog of this page carries no node: the oldest event still waiting is the one that asked, since the session runs them in turn.
+  const stopAnsweredNo = onAnsweredNo(root, () => markAnsweredNo(undefined));
+
+  const track = (v: NodeView | undefined, run: () => Promise<SessionResult>, opts: RequestOptions | undefined, event = false): Promise<SessionResult> => {
     // Nothing is sent once the session has ended.
     if (ended) return Promise.resolve({ ok: false, error: { code: 'action.failed', message: 'This app is no longer available to you.' } });
+    const sent = event && v !== undefined ? { key: v.node.key, answeredNo: false } : undefined;
+    if (sent !== undefined) eventsOnTheWay.push(sent);
     if (v !== undefined) {
       v.pending++;
       v.view.element.setAttribute('data-oad-pending', '');
@@ -362,10 +392,14 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         v.pending--;
         if (v.pending <= 0 && !v.disposed) v.view.element.removeAttribute('data-oad-pending');
       }
+      if (sent !== undefined) eventsOnTheWay.splice(eventsOnTheWay.indexOf(sent), 1);
       if (!r.ok && !disposed) {
         const report = opts?.report;
         const show = report === undefined ? true : typeof report === 'function' ? report(r.error) : report;
-        if (show) showMessage(r.error);
+        // A confirmation the person declined is not a failure: their own no here says nothing, any other says one quiet line.
+        if (r.error.code === DECLINED) {
+          if (show && sent?.answeredNo !== true) showNotConfirmed();
+        } else if (show) showMessage(r.error);
       }
       return r;
     });
@@ -452,7 +486,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     }
     // What is drawn right after the node: the failure of its last handler, and a question asked at it.
     const extras: HTMLElement[] = [];
-    const error = isPlain(node.error) && typeof node.error.message === 'string' ? node.error : null;
+    // A declined confirmation is never shown at the control as a failure: the person's own no here needs no word,
+    // and any other decline is said once, quietly, at the top when its result arrives.
+    const error = isPlain(node.error) && typeof node.error.message === 'string' && node.error.code !== DECLINED ? node.error : null;
     if (error !== null && !node.hidden) {
       const by = error.by === 'app' ? 'app' : 'host';
       const text = clean(error.message, 500);
@@ -507,6 +543,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     let entry: AskEntry;
     const answer = (yes: boolean): void => {
       if (yes && entry.shown.elapsed() < askDelay) return;
+      if (!yes && typeof q.key === 'string') markAnsweredNo(q.key);
       // An answer that arrives after the runtime stopped waiting is refused: the question has already gone, and that is no error.
       void track(undefined, () => session.answer(q.id, yes), { report: (err) => err.code !== 'action.forbidden' });
     };
@@ -591,7 +628,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         if (disposed || !ctx.can(name)) return Promise.resolve(undefined);
         flushAll();
         const body = isPlain(payload) ? payload : {};
-        return track(v, () => session.event(v.node.key, name, body), opts);
+        return track(v, () => session.event(v.node.key, name, body), opts, true);
       },
       input(prop, value, opts) {
         if (disposed || !ctx.canWrite(prop)) return Promise.resolve(undefined);
@@ -1214,6 +1251,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     dispose() {
       if (disposed) return;
       disposed = true;
+      stopAnsweredNo();
       try {
         unsubscribe();
       } catch {

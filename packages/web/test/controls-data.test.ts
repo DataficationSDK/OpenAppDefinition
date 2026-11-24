@@ -343,6 +343,76 @@ test('canvas: labelled and summarised, pointer positions as fractions with the t
   await p.close();
 });
 
+/** A canvas whose session holds back the answer to every move until the test lets it go, in order. */
+function heldCanvas(): { p: ReturnType<typeof paint>; pointer(type: string, x: number): void; release(): void; sent(): string[] } {
+  const p = paint(view(node('canvas', { label: 'Board', scene: scene as never }, { key: '/c', events: ['pointer'], handled: ['pointer'] })));
+  const held: (() => void)[] = [];
+  p.session.reply = (c) => (c.name === 'pointer' && (c.payload as { phase?: string }).phase === 'move' ? new Promise((resolve) => held.push(() => resolve({ ok: true }))) : { ok: true });
+  const board = p.el('/c').querySelector('canvas') as HTMLCanvasElement;
+  return {
+    p,
+    pointer: (type, x) => board.dispatchEvent(new p.window.PointerEvent(type, { bubbles: true, clientX: x, clientY: 0.5, pointerId: 1 }) as unknown as Event),
+    release: () => held.shift()?.(),
+    sent: () => p.session.requests.map((c) => `${(c.payload as { phase: string }).phase} ${(c.payload as { x: number }).x}`),
+  };
+}
+
+test('canvas: the move still waiting when the pointer is released is sent before the release, and only the newest waits', async () => {
+  const t = heldCanvas();
+  t.pointer('pointerdown', 0.1);
+  t.pointer('pointermove', 0.2);
+  t.pointer('pointermove', 0.3);
+  t.pointer('pointermove', 0.4);
+  await settle();
+  assert.deepEqual(t.sent(), ['down 0.1', 'move 0.2'], 'while the first move is on its way, the others wait');
+  t.pointer('pointerup', 0.4);
+  await settle();
+  assert.deepEqual(t.sent(), ['down 0.1', 'move 0.2', 'move 0.4', 'up 0.4'], 'the newest waiting move goes before the release; the one it replaced never goes');
+  t.release();
+  t.release();
+  await settle();
+  assert.equal(t.sent().length, 4, 'nothing more once the answers come');
+  // A move while the last one is still on its way waits, as any move does, and goes when the answers are in.
+  t.pointer('pointerdown', 0.5);
+  t.pointer('pointermove', 0.6);
+  t.pointer('pointermove', 0.7);
+  await settle();
+  assert.deepEqual(t.sent().slice(4), ['down 0.5', 'move 0.6']);
+  t.release();
+  await settle();
+  assert.deepEqual(t.sent().slice(4), ['down 0.5', 'move 0.6', 'move 0.7']);
+  t.release();
+  await t.p.close();
+});
+
+test('canvas: after a cancel the waiting move is dropped, and a canvas taken away in a drag sends nothing more', async () => {
+  const t = heldCanvas();
+  t.pointer('pointerdown', 0.1);
+  t.pointer('pointermove', 0.2);
+  t.pointer('pointermove', 0.3);
+  t.pointer('pointercancel', 0.3);
+  await settle();
+  t.release();
+  await settle();
+  assert.deepEqual(t.sent(), ['down 0.1', 'move 0.2', 'cancel 0.3']);
+  await t.p.close();
+
+  const r = heldCanvas();
+  r.pointer('pointerdown', 0.1);
+  r.pointer('pointermove', 0.2);
+  r.pointer('pointermove', 0.3);
+  await settle();
+  const board = r.p.el('/c').querySelector('canvas') as HTMLCanvasElement;
+  r.p.session.push(view(node('text', { text: 'Done' }, { key: '/t' })));
+  await settle();
+  assert.equal(board.isConnected, false, 'the canvas is gone');
+  board.dispatchEvent(new r.p.window.PointerEvent('pointerup', { bubbles: true, clientX: 0.3, clientY: 0.5, pointerId: 1 }) as unknown as Event);
+  r.release();
+  await settle();
+  assert.deepEqual(r.sent(), ['down 0.1', 'move 0.2'], 'neither the waiting move nor the release reaches a control that is gone');
+  await r.p.close();
+});
+
 test('canvas: hit testing follows drawing order, rotation and the aspect; blocked image sources are never kept', () => {
   const shapes = shapesOf(node('canvas', { scene: scene as never }, { blocked: [{ prop: 'scene', path: '/3/source', code: 'egress.denied' }] }));
   assert.equal(shapes[3]?.source, undefined);

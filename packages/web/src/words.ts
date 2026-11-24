@@ -172,6 +172,13 @@ export const RETURNING_WORDS = 'Updating. This page opens again by itself.';
  */
 export const STOPPED_LOOKING_WORDS = 'The app did not come back at this address. Open it again from where you started it.';
 
+/**
+ * The quiet line a page shows when something the person did needed their
+ * confirmation and ended unconfirmed without their answering no on this
+ * page: the question was withdrawn, answered elsewhere, or went unanswered.
+ */
+export const NOT_CONFIRMED_WORDS = 'Not confirmed, so nothing was done.';
+
 /** The line a page shows while the connection to its host is lost and it looks for the app again. */
 export const CONNECTION_LOST_WORDS = 'The connection to this app was lost. Trying again\u2026';
 

@@ -955,7 +955,8 @@ const RULES = `
 .oad-root .oad-info-row-ask { display: flex; flex-direction: column; gap: 6px; max-width: 18rem; }
 .oad-root .oad-info-row-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .oad-root .oad-ask-details { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--oad-ui-accent) 14%, var(--oad-ui-surface)); font-size: 14px; }
-.oad-root .oad-node-error[data-by="host"] > svg, .oad-root .oad-ask-message[data-by="host"] > svg, .oad-root .oad-surface-ended > svg { color: var(--oad-ui-accent); }
+.oad-root .oad-node-error[data-by="host"] > svg, .oad-root .oad-ask-message[data-by="host"] > svg, .oad-root .oad-surface-ended > svg, .oad-root .oad-surface-unconfirmed > svg { color: var(--oad-ui-accent); }
+.oad-root .oad-surface-unconfirmed > span { flex: 1 1 auto; min-width: 0; }
 `;
 
 /** Every custom property the rules read or declare that a design system's tokens reach. */

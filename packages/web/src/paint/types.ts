@@ -36,7 +36,11 @@ export interface MountOptions {
   files?: FileAccess;
   locale?: string;
   timeZone?: string;
-  /** Called when a request the person made was refused or failed. Default: shown in the view as a dismissible message. */
+  /**
+   * Called when a request the person made was refused or failed. Default: shown in the view as a dismissible message.
+   * A confirmation that ended unconfirmed (`action.declined`) is not a failure and never comes here: when the person
+   * answered no on this page nothing is said, and otherwise the painter says so itself, once, in one quiet line.
+   */
   onError?: (error: { code: string; message: string }) => void;
   /** Called once per node whose renderer failed; the node is drawn as a placeholder. Default: `console.warn`. */
   onRenderError?: (error: { key: string; control: string | null; message: string }) => void;
