@@ -355,9 +355,11 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     const anchored = p.spec.placement === 'anchor';
     if (anchored) dialog.setAttribute('data-placement', 'anchor');
     let finished = false;
+    let unplace: (() => void) | undefined;
     const finish = (value: unknown): void => {
       if (finished) return;
       finished = true;
+      unplace?.();
       dialog.removeEventListener('keydown', onKey);
       dialog.removeEventListener('cancel', onCancel);
       dialog.removeEventListener('close', onClose);
@@ -454,7 +456,22 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
         }
       } else dialog.setAttribute('open', '');
     }
-    if (anchored) place(dialog, p.spec.anchor);
+    if (anchored) {
+      place(dialog, p.spec.anchor);
+      // Its content may arrive or change after it opened (a panel that loads, a tab that is longer):
+      // it is placed again whenever its size or the window's changes, so it never runs off the window.
+      const again = (): void => {
+        if (!finished) place(dialog, p.spec.anchor);
+      };
+      const Observer = (win as unknown as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void; disconnect(): void } } | null)?.ResizeObserver;
+      const observer = typeof Observer === 'function' ? new Observer(again) : undefined;
+      observer?.observe(dialog);
+      win?.addEventListener('resize', again);
+      unplace = () => {
+        observer?.disconnect();
+        win?.removeEventListener('resize', again);
+      };
+    }
     // Measured once it is in place: a dialog that moves or changes size afterwards starts its delay again.
     const measured = content.activationBox;
     shown = activation(measured === undefined ? () => dialog : () => measured() ?? dialog);

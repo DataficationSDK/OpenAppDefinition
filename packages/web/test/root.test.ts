@@ -127,3 +127,81 @@ test('a dialog closed by the browser counts as dismissed, and disposing dismisse
   assert.equal(await late.result, 'dismissed');
   await ticks();
 });
+
+test('a dialog placed next to something is placed again when its size or the window changes, and stays inside the window', async () => {
+  const w = d.window as unknown as { ResizeObserver?: unknown; innerHeight: number; innerWidth: number; HTMLElement: { prototype: { getBoundingClientRect(): unknown } }; dispatchEvent(e: unknown): void; Event: new (type: string) => unknown };
+  const proto = w.HTMLElement.prototype;
+  const before = { observer: w.ResizeObserver, box: proto.getBoundingClientRect, height: w.innerHeight, width: w.innerWidth };
+  let height = 200;
+  const observers: { cb: () => void; watched: unknown[]; connected: boolean }[] = [];
+  w.ResizeObserver = class {
+    private readonly entry: { cb: () => void; watched: unknown[]; connected: boolean };
+    constructor(cb: () => void) {
+      this.entry = { cb, watched: [], connected: true };
+      observers.push(this.entry);
+    }
+    observe(el: unknown): void {
+      this.entry.watched.push(el);
+    }
+    disconnect(): void {
+      this.entry.connected = false;
+    }
+  };
+  proto.getBoundingClientRect = function (this: { tagName?: string }) {
+    return this.tagName === 'DIALOG' ? { top: 0, left: 0, width: 420, height, bottom: height, right: 420 } : { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 };
+  };
+  w.innerHeight = 600;
+  w.innerWidth = 1280;
+  try {
+    const root = createHostRoot(d.container);
+    const { h } = elements(root.document);
+    // Something near the foot of the window, as a button at the end of a side bar is.
+    const handle = root.openDialog<string>({
+      dismissValue: 'dismissed',
+      placement: 'anchor',
+      anchor: () => ({ top: 540, left: 12, bottom: 584, right: 200 }),
+      build() {
+        const title = h('h2', { attrs: { id: 't-placed', tabindex: -1 } }, 'Placed');
+        return { content: h('div', null, title), labelledBy: 't-placed', initialFocus: title };
+      },
+    });
+    const dialog = root.layer.querySelector('dialog') as HTMLElement;
+    const top = (): number => Number.parseFloat(dialog.style.getPropertyValue('top'));
+    assert.equal(top(), 332, 'while it is short it sits just above what it belongs to');
+    assert.equal(observers.length, 1);
+    assert.deepEqual(observers[0]?.watched, [dialog]);
+
+    // Its content arrives and it grows: it moves up by as much, so that its foot stays where it was.
+    height = 460;
+    observers[0]?.cb();
+    assert.equal(top(), 72);
+    assert.ok(top() + height <= 600 - 16, 'its foot is inside the window');
+
+    // Taller than the window allows: it starts at the top margin.
+    height = 900;
+    observers[0]?.cb();
+    assert.equal(top(), 16);
+
+    // The window becomes shorter: it is placed again.
+    height = 460;
+    w.innerHeight = 500;
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(top(), 24);
+    assert.ok(top() + height <= 500 - 16);
+
+    // Once it is closed nothing watches it any more.
+    handle.dismiss();
+    assert.equal(await handle.result, 'dismissed');
+    assert.equal(observers[0]?.connected, false);
+    w.innerHeight = 900;
+    w.dispatchEvent(new w.Event('resize'));
+    assert.equal(top(), 24, 'a closed dialog is not moved');
+    root.dispose();
+  } finally {
+    w.ResizeObserver = before.observer;
+    proto.getBoundingClientRect = before.box;
+    w.innerHeight = before.height;
+    w.innerWidth = before.width;
+  }
+  await ticks();
+});
