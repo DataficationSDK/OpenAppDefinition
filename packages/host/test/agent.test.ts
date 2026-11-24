@@ -263,3 +263,31 @@ test("an agent whose person is dismissed during the run loses its connection and
   await ana.ready();
   assert.equal(owner.status?.['state'], 'ready', 'the owner is untouched');
 });
+
+test('many initialize requests sent at once never make more agent sessions than the limit, at any moment', async (t) => {
+  const { running, page, lines } = await started(t, { limits: { agentSessions: 2 } });
+  const port = page!.port;
+  const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'burst', version: '1.0.0' } } });
+  const headers = { authorization: `Bearer ${running.agent!.token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  const answers = await Promise.all(Array.from({ length: 8 }, () => raw(port, { method: 'POST', path: '/mcp', headers, body: initialize })));
+  // Each line that says an agent connected says how many sessions were open then.
+  const open = lines.map((l) => /^an agent connected \((\d+) open\)$/.exec(l)).filter((m) => m !== null).map((m) => Number(m![1]));
+  assert.ok(open.length > 0, lines.join("\n"));
+  assert.ok(Math.max(...open) <= 2, `sessions open at once: ${open.join(', ')}`);
+  // Of the sessions handed out, at most two still answer.
+  const ids = answers.map((r) => r.headers['mcp-session-id']).filter((id): id is string => typeof id === 'string');
+  const listed = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  const notified = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  let alive = 0;
+  for (const id of ids) {
+    await raw(port, { method: 'POST', path: '/mcp', headers: { ...headers, 'mcp-session-id': id, 'mcp-protocol-version': '2025-03-26' }, body: notified });
+    const r = await raw(port, { method: 'POST', path: '/mcp', headers: { ...headers, 'mcp-session-id': id, 'mcp-protocol-version': '2025-03-26' }, body: listed });
+    if (r.status === 200) alive++;
+  }
+  assert.ok(alive <= 2, `${alive} sessions answer`);
+  // Everyone who was refused heard why.
+  for (const r of answers) assert.ok(r.status === 200 || r.status === 503, `${r.status} ${r.body}`);
+  // A client connects normally afterwards.
+  const client = await connect(t, running);
+  assert.ok((await client.listTools()).tools.length > 0);
+});

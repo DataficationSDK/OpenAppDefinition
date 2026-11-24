@@ -143,7 +143,7 @@ async function settle(ms = 50): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-test('the app is open while a page is: opened when the first connects, closed when the last goes, and timed rules stop meanwhile', async (t) => {
+test('the app is open while a page is: opened when the first connects, closed when the last goes; a timed rule stops meanwhile and fires once on return', async (t) => {
   const { running, lines, clock } = await start(t);
   const first = await page(running);
   // The open rule ran before the first tree was sent.
@@ -163,7 +163,10 @@ test('the app is open while a page is: opened when the first connects, closed wh
   const back = await HeadlessPage.open(running.url);
   t.after(() => back.close());
   await back.ready();
-  await lineIs(back, /^opens 2 closes 1 ticks 1 /);
+  // Ten minutes passed with no page open. The rule did not run once a minute meanwhile: it fell due, and fires once as the app opens again.
+  await lineIs(back, /^opens 2 closes 1 ticks 2 /);
+  clock.advance(60_000);
+  await lineIs(back, /^opens 2 closes 1 ticks 3 /);
   assert.deepEqual(await lifecycle(back), ['open', 'close', 'open']);
   assert.ok(lines.includes('a page connected for You (1 open)'));
   assert.ok(lines.includes('a page disconnected for You (0 open)'));

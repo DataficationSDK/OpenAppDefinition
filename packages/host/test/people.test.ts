@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HostError, openAppData, runApp } from '../src/index.ts';
+import { PassThrough } from 'node:stream';
+import { HostError, approveInTerminal, openAppData, runApp, serveAgentStdio } from '../src/index.ts';
 import type { RunOptions, RunningApp } from '../src/index.ts';
+import type { RawResponse } from './helpers.ts';
 import { HeadlessPage, addressOf, byId, counterDefinition, countText, eventually, examplePath, logger, nodes, openAllowing, raw, shape, streamStatus, tempDir, writeApp } from './helpers.ts';
 
 /** The counter with a value each person keeps for themselves, shown beside the shared count. */
@@ -307,7 +309,11 @@ test("the owner's roles are set when the app is set up: left out later they stay
   await setUp({ definition: path, data, log, people: [{ ...ANA, roles: ['audit'] }, BEN] });
   const e = await refused({ definition: path, data, log, people: [{ ...ANA, roles: ['audit', 'finance'] }, BEN] });
   assert.equal(e.code, 'host.options');
-  assert.equal(e.message, "Ana holds the roles audit. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.");
+  assert.equal(e.message, "The owner, Ana, holds the roles audit. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.");
+  // Given wrongly together with a member's role, the owner's roles are still the ones set at install, not ones to give now.
+  const fin = { id: 'fin', name: 'Fin', roles: ['finance'] };
+  const e3 = await refused({ definition: path, data, log, people: [{ ...ANA, roles: [] }, BEN, fin] });
+  assert.equal(e3.message, "The owner, Ana, holds the roles audit. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.");
   await setUp({ definition: path, data, log, people: [{ ...ANA, roles: ['audit'] }, BEN] });
   const lines0 = lines.length;
   const later = await runApp({ definition: path, data, log, people: [ANA, BEN] });
@@ -325,7 +331,107 @@ test("the owner's roles are set when the app is set up: left out later they stay
   await setUp({ definition: path2, data: join(dir2, 'data'), people: [ANA] });
   await setUp({ definition: path2, data: join(dir2, 'data'), people: [{ ...ANA, roles: ['finance', 'audit'] }] });
   const e2 = await refused({ definition: path2, data: join(dir2, 'data'), people: [{ ...ANA, roles: [] }] });
-  assert.match(e2.message, /^Ana holds every role the app declares\. An owner's roles were set when the app was first set up here/);
+  assert.match(e2.message, /^The owner, Ana, holds every role the app declares\. An owner's roles were set when the app was first set up here/);
+});
+
+test('an agent served alone and a review in a terminal refuse a different owner or different owner\'s roles in the same words, and change nothing', async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, withRoles());
+  const data = join(dir, 'data');
+  await setUp({ definition: path, data, people: [{ ...ANA, roles: ['audit'] }, BEN] });
+  const appDir = join(data, 'apps', 'com.example.hostcounter');
+  const files = ['grants.json', 'audit.json', 'index.json', 'state.json'];
+  const before = files.map((f) => readFileSync(join(appDir, f), 'utf8'));
+  const cases: [Pick<RunOptions, 'people' | 'person'>, string][] = [
+    [{ people: [BEN, ANA] }, 'This app was set up in this data directory by ana, who stays its owner: whoever set an app up here owns it for as long as its data is kept. Name ana first among the people, or use another data directory.'],
+    [{ person: { id: 'ben', name: 'Ben' } }, 'This app was set up in this data directory by ana, who stays its owner: whoever set an app up here owns it for as long as its data is kept. Name ana first among the people, or use another data directory.'],
+    [{ people: [{ ...ANA, roles: ['finance'] }] }, "The owner, Ana, holds the roles audit. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those."],
+  ];
+  for (const [given, words] of cases) {
+    const viaRun = await refused({ definition: path, data, ...given });
+    assert.equal(viaRun.message, words);
+    const output = new PassThrough();
+    let printed = '';
+    output.on('data', (c: Buffer) => (printed += c.toString('utf8')));
+    for (const attempt of [
+      () => serveAgentStdio({ definition: path, data, ...given, approveAll: true, stdin: new PassThrough(), stdout: new PassThrough() }),
+      () => approveInTerminal({ definition: path, data, ...given, approveAll: true, output }),
+    ]) {
+      const e = await attempt().catch((x: unknown) => x);
+      assert.ok(e instanceof HostError, String(e));
+      assert.equal(e.code, 'host.options');
+      assert.equal(e.message, words);
+    }
+    assert.equal(printed, '', 'nothing was reviewed');
+  }
+  assert.deepEqual(files.map((f) => readFileSync(join(appDir, f), 'utf8')), before, 'nothing was written');
+  assert.ok(!existsSync(join(appDir, 'lock')), 'the instance is free again');
+});
+
+test("a first run of an agent served alone or of a review in a terminal sets the owner's roles as runApp does, refuses an undeclared role, and later runs keep them", async (t) => {
+  const firstRuns: [string, (options: Pick<RunOptions, 'definition' | 'data' | 'people'>) => Promise<unknown>][] = [
+    ['a review in a terminal', (o) => approveInTerminal({ ...o, approveAll: true, output: new PassThrough() })],
+    [
+      'an agent served alone',
+      async (o) => {
+        const served = await serveAgentStdio({ ...o, approveAll: true, stdin: new PassThrough(), stdout: new PassThrough() });
+        await served.close();
+      },
+    ],
+  ];
+  for (const [what, first] of firstRuns) {
+    const dir = tempDir(t);
+    const path = writeApp(dir, withRoles());
+    const data = join(dir, 'data');
+    // An undeclared role is refused before anything is written.
+    const undeclared = await first({ definition: path, data, people: [{ ...ANA, roles: ['root'] }] }).catch((e: unknown) => e);
+    assert.ok(undeclared instanceof HostError && undeclared.code === 'host.options', `${what}: ${String(undeclared)}`);
+    assert.equal(undeclared.message, 'The role root, given to the owner, Ana, is not one this app declares. It declares: audit, finance.');
+    assert.ok(!existsSync(join(data, 'apps')), `${what}: nothing was written`);
+    // The roles given are the owner's from the first set up on.
+    await first({ definition: path, data, people: [{ ...ANA, roles: ['finance'] }] });
+    const running = await runApp({ definition: path, data, people: [{ ...ANA, roles: ['finance'] }] });
+    try {
+      assert.deepEqual(await running.ready, { ok: true }, what);
+      const ana = await HeadlessPage.open(running.url);
+      await ana.ready();
+      const people = (await ana.info('people')).value as { people: { id: string; roles: string[] }[] };
+      assert.deepEqual(people.people.find((p) => p.id === 'ana')?.roles, ['finance'], what);
+      ana.close();
+    } finally {
+      await running.close();
+    }
+    // A later run with other roles is refused in runApp's words, and nothing is changed.
+    const appDir = join(data, 'apps', 'com.example.hostcounter');
+    const before = ['grants.json', 'audit.json', 'index.json'].map((f) => readFileSync(join(appDir, f), 'utf8'));
+    const words = "The owner, Ana, holds the roles finance. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.";
+    const again = await first({ definition: path, data, people: [{ ...ANA, roles: ['audit'] }] }).catch((e: unknown) => e);
+    assert.ok(again instanceof HostError, what);
+    assert.equal(again.message, words);
+    assert.equal((await refused({ definition: path, data, people: [{ ...ANA, roles: ['audit'] }] })).message, words);
+    assert.deepEqual(['grants.json', 'audit.json', 'index.json'].map((f) => readFileSync(join(appDir, f), 'utf8')), before, `${what}: nothing was changed`);
+  }
+  // Left out on a first run, the owner holds every role the app declares.
+  const dir = tempDir(t);
+  const path = writeApp(dir, withRoles());
+  await approveInTerminal({ definition: path, data: join(dir, 'data'), people: [ANA], approveAll: true, output: new PassThrough() });
+  assert.match((await refused({ definition: path, data: join(dir, 'data'), people: [{ ...ANA, roles: ['finance'] }] })).message, /^The owner, Ana, holds every role the app declares\./);
+});
+
+test('the messages about the owner\'s roles read correctly for an owner called You', async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, withRoles());
+  const data = join(dir, 'data');
+  // The short form names the owner You.
+  const undeclared = await refused({ definition: path, data, roles: ['root'] });
+  assert.equal(undeclared.message, 'The role root, given to the owner, You, is not one this app declares. It declares: audit, finance.');
+  await setUp({ definition: path, data });
+  const differ = await refused({ definition: path, data, roles: ['finance'] });
+  assert.equal(differ.message, "The owner, You, holds every role the app declares. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.");
+  const running = await runApp({ definition: path, data, people: [{ id: 'local-user', name: 'You' }, BEN] });
+  t.after(() => running.close());
+  assert.throws(() => running.dismiss('local-user'), (e: unknown) => e instanceof HostError && e.message === 'The owner, You, set the app up and owns it, so their access cannot be taken away.');
+  for (const message of [undeclared.message, differ.message]) assert.ok(!/\bYou (holds|has|owns)\b|(^|\. )You is\b/.test(message), message);
 });
 
 test("a member's roles are among the owner's and declared by the app, or the host refuses before anything listens, is written or is asked", async (t) => {
@@ -370,7 +476,7 @@ test('a member dismissed while a page is open: the page is told once, its stream
   t.after(() => ben.close());
   await ben.ready();
   assert.equal(await streamStatus(addressOf(running, 'cy')), 503, "Ben's page holds the members' one place");
-  assert.throws(() => running.dismiss('ana'), (e: unknown) => e instanceof HostError && e.code === 'host.options' && e.message === 'Ana set the app up and owns it, so their access cannot be taken away.');
+  assert.throws(() => running.dismiss('ana'), (e: unknown) => e instanceof HostError && e.code === 'host.options' && e.message === 'The owner, Ana, set the app up and owns it, so their access cannot be taken away.');
   assert.throws(() => running.dismiss('zed'), (e: unknown) => e instanceof HostError && e.code === 'host.options');
   running.dismiss('ben');
   await ben.waitFor(() => ben.ended, 10_000, "the end of Ben's stream");
@@ -409,17 +515,76 @@ test('a member dismissed while a page is open: the page is told once, its stream
   await again.ready();
 });
 
-test('a person without access is told so in words a person reads: the app by its name and who set it up', async (t) => {
+test("a dismissed member's other device is told nothing about access: its stream is refused as at an unknown address", async (t) => {
   const { running } = await start(t, { people: [ANA, { ...BEN, devices: ['laptop', 'phone'] }] }, counterDefinition());
   const ana = await openAllowing(running.url);
   t.after(() => ana.close());
   assert.deepEqual(await running.ready, { ok: true });
   running.dismiss('ben');
+  assert.equal(await streamStatus(addressOf(running, 'ben', 'phone')), 404);
+  assert.equal(await streamStatus(`${new URL(running.url).origin}/${'x'.repeat(43)}/`), 404);
+});
+
+/** Every path and method at an address, compared with the same request at an address nobody has. */
+async function answersAsUnknown(port: number, address: string, connection = 'x'): Promise<void> {
+  const path = new URL(address).pathname;
+  const unknown = `/${'x'.repeat(43)}/`;
+  const json = { 'content-type': 'application/json' };
+  for (const [method, rest, body] of [['GET', ''], ['GET', 'app.js'], ['GET', 'app.css'], ['GET', 'manifest.webmanifest'], ['GET', 'icon.svg'], ['GET', 'events'], ['GET', 'files/x'], ['POST', 'answer', '{}'], ['POST', 'info', '{"part":"people"}'], ['POST', 'reopen', '{}'], ['POST', 'upload', '{}'], ['POST', `view/${connection}`, '{}'], ['PUT', '']] as [string, string, string?][]) {
+    const options = body === undefined ? {} : { headers: json, body };
+    const got = await raw(port, { method, path: `${path}${rest}`, ...options });
+    const want = await raw(port, { method, path: `${unknown}${rest}`, ...options });
+    assert.deepEqual(shape(got), shape(want), `${method} ${rest || '/'} at ${address.slice(-12)}`);
+  }
+}
+
+test('a member dismissed on two devices with a page open on one: every address of theirs answers as an unknown one, and what they had goes', async (t) => {
+  const { running, lines } = await start(t, { people: [ANA, { ...BEN, devices: ['laptop', 'phone'] }], agent: { for: 'ben' }, timeouts: { pageGraceMs: 60_000 } }, counterDefinition());
+  const ana = await openAllowing(running.url);
+  t.after(() => ana.close());
+  const port = ana.port;
+  // The phone's page has gone, and its session waits out the grace period.
   const phone = await HeadlessPage.open(addressOf(running, 'ben', 'phone'));
-  t.after(() => phone.close());
-  const status = await phone.state(['failed', 'ready']);
-  assert.equal(status['message'], 'You do not have access to Counter. Ana set it up here; ask them for access.');
-  assert.ok(!/principal|instance/.test(String(status['message'])));
+  await phone.ready();
+  phone.close();
+  const laptop = await HeadlessPage.open(addressOf(running, 'ben', 'laptop'));
+  t.after(() => laptop.close());
+  await laptop.ready();
+  // Ben has an upload waiting, which Ana's address can fetch while it is there.
+  const up = await laptop.post('upload', JSON.stringify({ name: 'a.txt', mediaType: 'text/plain', data: Buffer.from('hello').toString('base64') }));
+  assert.equal(up.status, 200);
+  const uri = (JSON.parse(up.body) as { uri: string }).uri;
+  const fileAt = (): Promise<number> => raw(port, { path: `${new URL(running.url).pathname}files/${encodeURIComponent(uri)}` }).then((r) => r.status);
+  assert.equal(await fileAt(), 200);
+  // Ben's agent is connected.
+  const mcp = (): Promise<RawResponse> => raw(port, { method: 'POST', path: '/mcp', headers: { authorization: `Bearer ${running.agent!.token}`, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal((await mcp()).status, 400, 'the endpoint answers before');
+
+  running.dismiss('ben');
+  await laptop.waitFor(() => laptop.ended, 10_000, "the end of Ben's stream on the laptop");
+  assert.deepEqual(laptop.host.filter((m) => m.type === 'status' && m['state'] === 'ended'), [{ type: 'status', state: 'ended', reason: 'dismissed' }]);
+  await answersAsUnknown(port, addressOf(running, 'ben', 'laptop'), laptop.connection);
+  await answersAsUnknown(port, addressOf(running, 'ben', 'phone'));
+  assert.equal(await streamStatus(addressOf(running, 'ben', 'phone')), 404);
+  // The upload that waited is gone, and the agent is served no more: its endpoint answers as a path that names nothing.
+  assert.equal(await fileAt(), 404);
+  assert.deepEqual(shape(await mcp()), shape(await raw(port, { method: 'POST', path: '/nothing', headers: { 'content-type': 'application/json' }, body: '{}' })));
+  assert.ok(lines.some((l) => l === 'the address of Ben on phone was ended (dismissed)' || l === 'the session of Ben on phone ended (dismissed)'));
+  // The owner is untouched.
+  await ana.session!.event(byId(ana.tree(), 'bump').key, 'press', {});
+  await ana.treeWhere((tree) => countText(tree) === 'Count 1');
+});
+
+test('a member dismissed with no page open anywhere: every address of theirs answers as an unknown one', async (t) => {
+  const { running } = await start(t, { people: [ANA, { ...BEN, devices: ['laptop', 'phone'] }] }, counterDefinition());
+  const ana = await openAllowing(running.url);
+  t.after(() => ana.close());
+  running.dismiss('ben');
+  await answersAsUnknown(ana.port, addressOf(running, 'ben', 'laptop'));
+  await answersAsUnknown(ana.port, addressOf(running, 'ben', 'phone'));
+  assert.equal(await streamStatus(addressOf(running, 'ben', 'laptop')), 404);
+  // Dismissed before anything was open, Ben's access is not given back while the host runs.
+  assert.equal((await ana.info('people')).status, 200);
 });
 
 test("the owner's other devices follow: once the app is turned on on one, a device showing the decline opens, and so does a reload of one", async (t) => {

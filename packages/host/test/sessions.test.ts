@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { runApp } from '../src/index.ts';
-import { HeadlessPage, addressOf, counterDefinition, openAllowing, tempDir, writeApp } from './helpers.ts';
+import { HeadlessPage, addressOf, byId, counterDefinition, countText, openAllowing, tempDir, writeApp } from './helpers.ts';
 
 test('a person on every device they may have, with every agent session beside them, is never refused by the sessions per person', async (t) => {
   const dir = tempDir(t);
@@ -26,4 +26,35 @@ test('a person on every device they may have, with every agent session beside th
     t.after(() => page.close());
     await page.ready();
   }
+});
+
+test('a headless page tells a listener whenever it receives something, until the listener is removed', async (t) => {
+  const dir = tempDir(t);
+  const running = await runApp({ definition: writeApp(dir, counterDefinition()), data: join(dir, 'data') });
+  t.after(() => running.close());
+  const page = await openAllowing(running.url);
+  t.after(() => page.close());
+  let heard = 0;
+  const seen: string[] = [];
+  const remove = page.onChange(() => {
+    heard++;
+    seen.push(countText(page.tree()));
+  });
+  await page.session!.event(byId(page.tree(), 'bump').key, 'press', {});
+  await page.treeWhere((tree) => countText(tree) === 'Count 1');
+  assert.ok(heard > 0, 'told of what arrived');
+  assert.ok(seen.includes('Count 1'), 'told once the new tree was there');
+  remove();
+  const before = heard;
+  await page.session!.event(byId(page.tree(), 'bump').key, 'press', {});
+  await page.treeWhere((tree) => countText(tree) === 'Count 2');
+  assert.equal(heard, before, 'not told once removed');
+  // Removing twice is harmless, and other listeners are kept.
+  remove();
+  let other = 0;
+  const removeOther = page.onChange(() => other++);
+  await page.session!.event(byId(page.tree(), 'bump').key, 'press', {});
+  await page.treeWhere((tree) => countText(tree) === 'Count 3');
+  assert.ok(other > 0);
+  removeOther();
 });

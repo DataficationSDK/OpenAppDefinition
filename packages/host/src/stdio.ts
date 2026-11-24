@@ -19,7 +19,7 @@ import type { App, ApprovalRequest, Approver, Decision } from '@openappdefinitio
 import { requestKey } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions } from './agent.ts';
-import { agentFiles, assembleHost, loadFailure, loadInstance, missingRequired, servedSurfaces } from './assemble.ts';
+import { agentFiles, assembleHost, checkInstance, checkPeople, closeMsOf, loadFailure, loadInstance, missingRequired, servedSurfaces, settleWork } from './assemble.ts';
 import type { Assembled } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
@@ -38,6 +38,8 @@ export interface AgentStdioOptions extends AppSource {
   stdout?: NodeJS.WritableStream;
   /** Diagnostics. Never written to the protocol stream. */
   log?: (line: string) => void;
+  /** `closeMs`: how long closing waits for work that is running, on the host's clock. Default 5000 ms. */
+  timeouts?: { closeMs?: number };
 }
 
 export interface ServedAgent {
@@ -66,6 +68,7 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   if (options === null || typeof options !== 'object') throw new HostError('host.options', 'serveAgentStdio needs options.');
   if (options.confirm !== undefined && options.confirm !== 'refuse' && options.confirm !== 'elicit') throw new HostError('host.options', 'confirm must be refuse or elicit.');
   const log = safeLog(options.log);
+  const closeMs = closeMsOf(options.timeouts);
   const source = await loadSource(options);
   for (const w of source.warnings) log(`warning: ${w}`);
   if (!hasAgentSurface(source.linked)) throw new HostError('host.agent', 'The app has no agent surface, so there is nothing to serve to an agent.');
@@ -73,7 +76,14 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   const agent = agentPrincipal(options.agent, source.person);
   const approveAll = options.approveAll === true;
   if (approveAll) log('warning: every permission the app asks for is approved without review; use this for testing only');
+  checkPeople(source);
   const data: AppData = await openAppData(source.dataDir, source.linked.definition.id, { log });
+  try {
+    checkInstance(source, data);
+  } catch (e) {
+    await data.close();
+    throw e;
+  }
   const asked: string[] = [];
   const changed: string[] = [];
   let assembled: Assembled | undefined;
@@ -109,7 +119,10 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
   } catch (e) {
     await agentApp?.dispose().catch(() => {});
     await app?.dispose().catch(() => {});
-    assembled?.dispose();
+    if (assembled !== undefined) {
+      await settleWork(assembled, data, closeMs, log);
+      assembled.dispose();
+    }
     await data.close();
     throw e instanceof HostError ? e : new HostError('host.load', `The app could not be opened: ${messageOf(e)}`, { cause: e });
   }
@@ -138,6 +151,8 @@ export async function serveAgentStdio(options: AgentStdioOptions): Promise<Serve
       await served.close().catch(() => {});
       await opened.dispose().catch(() => {});
       await owner.dispose().catch(() => {});
+      // Work still running finishes before the clock stops and the code worker ends.
+      await settleWork(host, data, closeMs, log);
       host.dispose();
       await data.close();
       log('stopped');

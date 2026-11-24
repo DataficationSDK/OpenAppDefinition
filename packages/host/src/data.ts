@@ -48,6 +48,73 @@ interface KeptSnapshot {
   last: string;
   /** Written last of all, after the state and the index (the wakes). */
   late: boolean;
+  /**
+   * What to write while work runs, from the text last written and the
+   * snapshot now (the wakes: see `wakesWhileWorking`). Absent: the snapshot.
+   */
+  whileWorking?: (last: string, now: string) => string;
+}
+
+/** What identifies a pending wake: its instance, capability, the definition that set it and its key. */
+function wakeIdentity(w: Record<string, unknown>): string {
+  const app = (w['app'] ?? {}) as Record<string, unknown>;
+  return JSON.stringify([app['id'], app['instance'], w['part'], w['alias'], w['from'], w['key']]);
+}
+
+function wakeList(text: string): Record<string, unknown>[] | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+  if (value === null || typeof value !== 'object') return undefined;
+  const wakes = (value as Record<string, unknown>)['wakes'];
+  if (!Array.isArray(wakes) || !wakes.every((w) => w !== null && typeof w === 'object' && typeof (w as Record<string, unknown>)['at'] === 'string')) return undefined;
+  return wakes as Record<string, unknown>[];
+}
+
+/**
+ * The wakes to write while work runs: the scheduler's wakes as they are now,
+ * and every wake of the file as last written that was due by `nowMs` and is
+ * gone from the scheduler or moved on to another time there, since its work
+ * may not have finished. A wake set meanwhile is therefore in the file at
+ * once, and one that fired stays until a save finds no work running. A kept
+ * wake that would take the file past what the scheduler restores (`fits`)
+ * is left out, so the file always opens.
+ */
+export function wakesWhileWorking(last: string, now: string, nowMs: number, fits: (snapshot: unknown) => boolean = () => true): string {
+  const before = wakeList(last);
+  const present = wakeList(now);
+  if (before === undefined || present === undefined) return now;
+  const base = JSON.parse(now) as Record<string, unknown>;
+  const changes: { id: string; wake: Record<string, unknown> }[] = [];
+  const at = new Map(present.map((w) => [wakeIdentity(w), w['at']]));
+  for (const w of before) {
+    const due = Date.parse(w['at'] as string);
+    if (!Number.isFinite(due) || due > nowMs) continue;
+    const id = wakeIdentity(w);
+    if (at.get(id) === w['at']) continue;
+    changes.push({ id, wake: w });
+  }
+  if (changes.length === 0) return now;
+  const apply = (list: { id: string; wake: Record<string, unknown> }[]): Record<string, unknown> => {
+    const byId = new Map(list.map((c) => [c.id, c.wake]));
+    const wakes = present.map((w) => byId.get(wakeIdentity(w)) ?? w);
+    const known = new Set(present.map(wakeIdentity));
+    for (const c of list) if (!known.has(c.id)) wakes.push(c.wake);
+    return { ...base, wakes };
+  };
+  let chosen = apply(changes);
+  if (!fits(chosen)) {
+    // One at a time, earliest first, keeping each that still leaves a file the scheduler restores.
+    const kept: typeof changes = [];
+    for (const c of [...changes].sort((a, b) => Date.parse(a.wake['at'] as string) - Date.parse(b.wake['at'] as string))) {
+      if (fits(apply([...kept, c]))) kept.push(c);
+    }
+    chosen = apply(kept);
+  }
+  return JSON.stringify(chosen);
 }
 
 const INDEX_FORMAT = 'oad-host-index';
@@ -163,9 +230,10 @@ export class AppData {
   private readonly lockPath: string;
   private readonly kept: KeptSnapshot[] = [];
   private readonly keptListeners = new Set<(text: string) => void>();
-  /** While this says work is running, the wakes file is not written (see `holdWakesWhile`). */
+  /** While this says work is running, the wakes file keeps the wakes that fell due (see `holdWakesWhile`). */
   private wakesHeld: () => boolean = () => false;
   private wakesFrozen = false;
+  private readonly clock: Clock;
 
   /** @internal Use `openAppData`. */
   constructor(parts: {
@@ -182,7 +250,9 @@ export class AppData {
     log: (line: string) => void;
     delayMs: number;
     lockPath: string;
+    clock?: Clock;
   }) {
+    this.clock = parts.clock ?? new SystemClock();
     this.dir = parts.dir;
     this.appDir = parts.appDir;
     this.appId = parts.appId;
@@ -250,14 +320,25 @@ export class AppData {
    * wakes of any other instance of this app, one whose folder was removed,
    * are dropped), saved shortly after they change, changes that arrive
    * together written once. A file the scheduler refuses to restore fails
-   * with `host.data` and is never replaced.
+   * with `host.data` and is never replaced. While work runs, a save also
+   * keeps the wakes that fell due and whose work may not have finished
+   * (`wakesWhileWorking`); `fits` says whether a snapshot is one the
+   * scheduler would restore (a scheduler of the same options, say), so that
+   * what is kept never takes the file past its limits.
    */
-  keepWakes(scheduler: SchedulerProvider): void {
+  keepWakes(scheduler: SchedulerProvider, options: { fits?: (snapshot: unknown) => boolean } = {}): void {
     this.readKept('wakes.json', (v) => scheduler.restore(v), scheduler.snapshot());
     for (const w of scheduler.pending()) {
       if (w.app.id !== this.appId || w.app.instance !== this.instance) scheduler.clearPending(w.app);
     }
-    this.kept.push({ file: 'wakes.json', snapshot: () => scheduler.snapshot(), last: JSON.stringify(scheduler.snapshot()), late: true });
+    const fits = options.fits;
+    this.kept.push({
+      file: 'wakes.json',
+      snapshot: () => scheduler.snapshot(),
+      last: JSON.stringify(scheduler.snapshot()),
+      late: true,
+      whileWorking: (last, now) => wakesWhileWorking(last, now, Date.parse(this.clock.now()), fits),
+    });
     scheduler.onChange(() => this.changed());
   }
 
@@ -275,19 +356,22 @@ export class AppData {
   }
 
   /**
-   * Holds the wakes file while `busy` says the runtime has work running: a
-   * wake that fired is gone from the scheduler before its work is done, so
-   * the file keeps it until a save finds no work running, and a crash in
-   * between fires it again after the restart.
+   * Keeps fired wakes in the wakes file while `busy` says the runtime has
+   * work running: a wake that fired is gone from the scheduler before its
+   * work is done, so a save made meanwhile writes the wakes as they are now
+   * together with every wake of the file as last written that was due and
+   * is gone or moved on, and a crash in between fires it again after the
+   * restart. A wake set meanwhile is written at once. A save made with no
+   * work running writes the scheduler's wakes alone.
    */
   holdWakesWhile(busy: () => boolean): void {
     this.wakesHeld = busy;
   }
 
   /**
-   * Leaves the wakes file as it was last saved from now on: for a host that
-   * stops while work is still running, so that a wake whose work did not
-   * finish fires again at the next start.
+   * From now on every save keeps the wakes as while work runs: for a host
+   * that stops while work is still running, so that a wake whose work did
+   * not finish fires again at the next start, and one set meanwhile is kept.
    */
   freezeWakes(): void {
     this.wakesFrozen = true;
@@ -320,9 +404,10 @@ export class AppData {
    * files index, records, state, the sealed snapshots, the index that names
    * them, and the wakes last. A crash between two renames then leaves what
    * the app counted never ahead of what was kept for it, and a wake that
-   * fired just before it in the wakes file, to fire again. The wakes are not
-   * written while work runs (`holdWakesWhile`) or once the host stopped with
-   * work still running (`freezeWakes`).
+   * fired just before it in the wakes file, to fire again. While work runs
+   * (`holdWakesWhile`), and once the host stopped with work still running
+   * (`freezeWakes`), the wakes file also keeps the wakes that fell due and
+   * whose work may not have finished.
    */
   private async write(): Promise<void> {
     if (this.timer !== undefined) {
@@ -330,14 +415,15 @@ export class AppData {
       this.timer = undefined;
     }
     const kept: { k: KeptSnapshot; text: string }[] = [];
-    // Work running now may have taken a wake it has not finished: the wakes file waits for a save with none.
-    const holdLate = this.wakesFrozen || this.wakesHeld();
-    let heldLate = false;
+    // Work running now may have taken a wake it has not finished: the file keeps it until a save finds no work running.
+    const working = this.wakesFrozen || this.wakesHeld();
+    let keptExtra = false;
     for (const k of this.kept) {
-      const text = JSON.stringify(k.snapshot());
+      const now = JSON.stringify(k.snapshot());
+      const text = working && k.whileWorking !== undefined ? k.whileWorking(k.last, now) : now;
+      if (text !== now) keptExtra = true;
       if (text === k.last) continue;
-      if (k.late && holdLate) heldLate = !this.wakesFrozen;
-      else kept.push({ k, text });
+      kept.push({ k, text });
     }
     for (const { text } of kept) {
       for (const l of [...this.keptListeners]) {
@@ -400,8 +486,8 @@ export class AppData {
       await writeFileAtomic(join(this.appDir, k.file), `${text}\n`);
       k.last = text;
     }
-    // Tried again shortly, once the work has finished.
-    if (heldLate) this.changed();
+    // Written again shortly, so that once the work has finished the file holds the scheduler's wakes alone.
+    if (keptExtra && !this.wakesFrozen) this.changed();
   }
 
   /** Writes what changed and releases the instance for other processes. */
@@ -562,7 +648,10 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
         throw untrusted(appDir, 'the index is not usable', messageOf(e));
       }
       indexSequence = opened.sequence;
-      if (index.grants > 0) {
+      // The index is the lower bound of each snapshot's sequence. A snapshot it does not name yet (the first save
+      // put it in place and a crash came before the index) has nothing below it: it is opened, and accepted when
+      // its seal is good, exactly as one newer than the index names is.
+      if (index.grants > 0 || (await exists(files.grants))) {
         const g = await openSealed(files.grants, key, index.grants, appDir, 'the stored grants');
         if (ofEarlierVersion(g.value, grants.snapshot())) throw writtenEarlier(files.grants, appDir);
         try {
@@ -571,8 +660,8 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
           throw untrusted(appDir, `the stored grants in ${files.grants} are not consistent`, messageOf(e));
         }
         index.grants = g.sequence;
-      } else if (await exists(files.grants)) throw untrusted(appDir, 'grants.json is there but the index names none', files.grants);
-      if (index.audit > 0) {
+      }
+      if (index.audit > 0 || (await exists(files.audit))) {
         const a = await openSealed(files.audit, key, index.audit, appDir, 'the stored audit log');
         const format = a.value !== null && typeof a.value === 'object' ? (a.value as { format?: unknown }).format : undefined;
         if (format === EARLIER_AUDIT_FORMAT || ofEarlierVersion(a.value, audit.snapshot())) throw writtenEarlier(files.audit, appDir);
@@ -582,7 +671,7 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
           throw untrusted(appDir, `the stored audit log in ${files.audit} is not consistent`, messageOf(e));
         }
         index.audit = a.sequence;
-      } else if (await exists(files.audit)) throw untrusted(appDir, 'audit.json is there but the index names none', files.audit);
+      }
       let stateText: string | undefined;
       try {
         stateText = readTextIfExists(files.state, MAX_SNAPSHOT_BYTES);
@@ -610,7 +699,7 @@ export async function openAppData(dir: string, appId: string, options: AppDataOp
     }
     await ensurePrivateFile(indexPath, log);
     const fileFolder = await FileFolder.open(appDir, log);
-    return new AppData({ dir, appDir, appId, key, index, indexSequence, storage, grants, audit, files: fileFolder, log, delayMs: options.persistDelayMs ?? 250, lockPath });
+    return new AppData({ dir, appDir, appId, key, index, indexSequence, storage, grants, audit, files: fileFolder, log, delayMs: options.persistDelayMs ?? 250, lockPath, clock });
   } catch (e) {
     releaseLock(lockPath);
     throw e;

@@ -35,15 +35,15 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze(
 const NOT_FOUND_BODY = 'Not found\n';
 
 /**
- * The one answer to anything unknown or refused. The connection is closed
- * after it, so a refused request's body is never read on.
+ * The one answer to anything unknown or refused. Like every response, it
+ * closes the connection, so a refused request's body is never read on.
  */
 export function notFound(res: ServerResponse): void {
   if (res.headersSent) {
     res.destroy();
     return;
   }
-  res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': String(Buffer.byteLength(NOT_FOUND_BODY)), Connection: 'close' });
+  res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': String(Buffer.byteLength(NOT_FOUND_BODY)) });
   res.end(NOT_FOUND_BODY);
 }
 
@@ -91,8 +91,40 @@ export function isJsonContentType(value: string | undefined): boolean {
 
 export type BodyResult = { ok: true; text: string } | { ok: false; status: 400 | 413 };
 
-/** Reads a request body up to `max` bytes as UTF-8 text. */
-export function readBody(req: IncomingMessage, max: number): Promise<BodyResult> {
+/**
+ * Reads a request body as it arrives and keeps none of it, up to `max`
+ * bytes; resolves once it has ended, was cut off or failed, so that a
+ * refusal can be answered to a client that has finished sending. Calls
+ * `count` with the size of each piece thrown away.
+ */
+export function discardBody(req: IncomingMessage, max: number, count?: (bytes: number) => void): Promise<void> {
+  return new Promise((resolve) => {
+    let size = 0;
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    req.on('data', (chunk: Buffer) => {
+      if (done) return;
+      size += chunk.byteLength;
+      count?.(chunk.byteLength);
+      if (size > max) {
+        // Stop reading what is left; the answer closes the connection.
+        req.pause();
+        finish();
+      }
+    });
+    req.on('end', finish);
+    req.on('error', finish);
+    req.on('aborted', finish);
+    req.on('close', finish);
+  });
+}
+
+/** Reads a request body up to `max` bytes as UTF-8 text. Calls `count` with the size of each piece kept. */
+export function readBody(req: IncomingMessage, max: number, count?: (bytes: number) => void): Promise<BodyResult> {
   const declared = req.headers['content-length'];
   if (declared !== undefined && (!/^\d{1,15}$/.test(declared) || Number(declared) > max)) {
     req.resume();
@@ -118,6 +150,7 @@ export function readBody(req: IncomingMessage, max: number): Promise<BodyResult>
         return;
       }
       chunks.push(chunk);
+      count?.(chunk.byteLength);
     });
     req.on('end', () => {
       try {
@@ -171,18 +204,51 @@ export interface ServerOptions {
   port: number;
   /** Most connections open at once. */
   maxConnections: number;
+  /** How long a connection may take to send its request's head, in milliseconds. Default 5000. */
+  headersTimeoutMs?: number;
+  /** How often connections are checked against `headersTimeoutMs` and the request limit, in milliseconds. Default 1000. */
+  checkIntervalMs?: number;
 }
 
-/** Starts an HTTP server on 127.0.0.1 only. `handler` is called for every request and must answer it. */
+/** How long a whole request may take to arrive, head and body. */
+const REQUEST_TIMEOUT_MS = 60_000;
+
+/**
+ * Starts an HTTP server on 127.0.0.1 only. `handler` is called for every
+ * request and must answer it.
+ *
+ * Every response closes its connection, and a connection carries one
+ * request only: a connection is either waiting for its request's head,
+ * which it must send within `headersTimeoutMs`, or holds a request the
+ * handler counts until its response has ended. No connection stays open,
+ * uncounted, once it has been answered.
+ */
 export function listen(handler: (req: IncomingMessage, res: ServerResponse) => void, options: ServerOptions): Promise<Listening> {
-  const server = createServer({ maxHeaderSize: 16 * 1024, requestTimeout: 60_000, headersTimeout: 15_000, keepAliveTimeout: 5_000 }, (req, res) => {
-    try {
-      handler(req, res);
-    } catch {
-      plain(res, 500, 'The request failed.');
-    }
-  });
+  const server = createServer(
+    {
+      maxHeaderSize: 16 * 1024,
+      requestTimeout: REQUEST_TIMEOUT_MS,
+      headersTimeout: options.headersTimeoutMs ?? 5_000,
+      connectionsCheckingInterval: options.checkIntervalMs ?? 1_000,
+    },
+    (req, res) => {
+      // No keep-alive: the connection closes once this response has ended. A `Connection` header set by
+      // whatever answers (the agent endpoint's transport asks to keep its streams alive) is ignored, so
+      // no response can keep its connection open after it, and every client is told so.
+      res.shouldKeepAlive = false;
+      res.setHeader('Connection', 'close');
+      const setHeader = res.setHeader.bind(res);
+      res.setHeader = (name, value) => (name.toLowerCase() === 'connection' ? res : setHeader(name, value));
+      try {
+        handler(req, res);
+      } catch {
+        plain(res, 500, 'The request failed.');
+      }
+    },
+  );
   server.maxConnections = options.maxConnections;
+  // A second request sent on the same connection before the first is answered is refused by the server itself, never handled.
+  server.maxRequestsPerSocket = 1;
   server.on('clientError', (_e, socket) => {
     socket.destroy();
   });

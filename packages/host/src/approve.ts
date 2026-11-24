@@ -19,7 +19,7 @@ import type { Readable } from 'node:stream';
 import { phraseExpression } from '@openappdefinition/inspect';
 import type { ApprovalContext, ApprovalRequest, Approver, Decision } from '@openappdefinition/runtime';
 import { changeWords, durationWords, pricingWords, rateWords, requestKey, requestTags, requestWords, segmentsText } from '@openappdefinition/web';
-import { assembleHost, loadInstance, servedSurfaces } from './assemble.ts';
+import { assembleHost, checkInstance, checkPeople, closeMsOf, loadInstance, servedSurfaces, settleWork } from './assemble.ts';
 import { openAppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import { loadSource } from './source.ts';
@@ -31,6 +31,8 @@ export interface ApproveOptions extends AppSource {
   approveAll?: boolean;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
+  /** `closeMs`: how long finishing waits for work that is running, on the host's clock. Default 5000 ms. */
+  timeouts?: { closeMs?: number };
 }
 
 export interface ApproveResult {
@@ -183,12 +185,28 @@ export async function approveInTerminal(options: ApproveOptions): Promise<Approv
   const write = (text: string): void => {
     output.write(text);
   };
+  const closeMs = closeMsOf(options.timeouts);
   const source = await loadSource(options);
+  checkPeople(source);
   const data = await openAppData(source.dataDir, source.linked.definition.id);
+  try {
+    checkInstance(source, data);
+  } catch (e) {
+    await data.close();
+    throw e;
+  }
   const read = options.approveAll === true ? { next: async () => undefined, close: () => {} } : lines((options.input ?? process.stdin) as Readable);
   const record = { asked: [] as string[], declined: [] as string[] };
   // Optional requests are reviewed here too, so that an agent served alone later finds them decided.
-  const assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record), surfaces: servedSurfaces(source, { visual: true, agent: true }), askOptional: 'load' });
+  let assembled: ReturnType<typeof assembleHost>;
+  try {
+    assembled = assembleHost(source, data, { approver: terminalApprover(read, write, options.approveAll === true, record), surfaces: servedSurfaces(source, { visual: true, agent: true }), askOptional: 'load' });
+  } catch (e) {
+    // A file of the data directory that cannot be read back: nothing was changed, and the instance is free again.
+    read.close();
+    await data.close();
+    throw e;
+  }
   try {
     const result = await loadInstance(assembled, source, data);
     const grants = result.report.items.filter((i) => i.kind === 'grant' && i.name !== 'access');
@@ -205,6 +223,8 @@ export async function approveInTerminal(options: ApproveOptions): Promise<Approv
     throw e instanceof HostError ? e : new HostError('host.load', `The permissions could not be reviewed: ${messageOf(e)}`, { cause: e });
   } finally {
     read.close();
+    // Work still running finishes before the clock stops and the code worker ends.
+    await settleWork(assembled, data, closeMs, (line) => write(`${line}\n`));
     assembled.dispose();
     await data.close();
   }

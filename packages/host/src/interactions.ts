@@ -9,7 +9,10 @@
  * - A chosen file or a capture arrives through the upload path first, as a
  *   reference the file store issued to this instance for this person; the
  *   answer names that reference, and the provider is handed the file's
- *   content (the upload, having served its purpose, is removed).
+ *   content (the upload, having served its purpose, is removed). An answer
+ *   may name only an upload of this person that still waits to be taken: a
+ *   reference to a file the instance keeps, or to anything else, makes the
+ *   answer a cancel and removes nothing.
  * - A file to save goes to the page with its bytes, which the page hands to
  *   the browser's own download and to nothing else.
  * - With none of the person's pages connected the operation fails with
@@ -31,7 +34,15 @@ export interface PageInteractionsOptions {
   files(): FileStore;
   /** Longest wait for the person, in ms. */
   timeoutMs: number;
+  /** Whether the file behind `id` is an upload of `person` that still waits to be taken (`WaitingUploads.waitsFor`). */
+  waiting(id: string, person: string): boolean;
   log(line: string): void;
+  /**
+   * Takes the words with which the host last refused an upload of `person`,
+   * if any, and forgets them. A step whose file the host refused fails with
+   * those words instead of counting as a cancel, so the person learns why.
+   */
+  refusedUpload?(person: string): string | undefined;
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -77,14 +88,21 @@ function handedFile(files: FileStore, request: InteractionRequest, ref: unknown)
   return { id: found.id, content: { name: content.name, mediaType: content.mediaType, bytes: content.bytes } };
 }
 
-/** Turns a page's answer into the result the provider is given; anything that does not fit is a cancel. */
-export function interactionResult(files: FileStore, request: InteractionRequest, raw: unknown): InteractionResult {
+/**
+ * Turns a page's answer into the result the provider is given; anything that
+ * does not fit is a cancel. A file the answer names must be an upload of the
+ * person the request is for that still waits to be taken (`waiting`;
+ * without it, no file is accepted); the uploads it names are removed once
+ * the provider has their content, and nothing is removed when the answer is
+ * a cancel.
+ */
+export function interactionResult(files: FileStore, request: InteractionRequest, raw: unknown, waiting?: (id: string, person: string) => boolean): InteractionResult {
   if (!isObject(raw) || raw['done'] !== true) return { done: false };
   const kind = request.interaction.kind;
   const used: string[] = [];
   const take = (ref: unknown): FileContent | undefined => {
     const f = handedFile(files, request, ref);
-    if (f === undefined || used.includes(f.id)) return undefined;
+    if (f === undefined || used.includes(f.id) || waiting?.(f.id, request.person.id) !== true) return undefined;
     used.push(f.id);
     return f.content;
   };
@@ -121,14 +139,21 @@ export function pageInteractions(options: PageInteractionsOptions): InteractionH
     ask(request: InteractionRequest): Promise<InteractionResult> {
       const person = request?.person?.id;
       if (typeof person !== 'string') return Promise.reject(new ProviderError('nobody is here to do this', 'capability.unavailable'));
-      return options.requests.ask<InteractionResult>(person, 'interaction', { request: interactionMessage(request) }, {
+      // Only a refusal made while this step is open explains how it ends.
+      options.refusedUpload?.(person);
+      const asked = options.requests.ask<InteractionResult>(person, 'interaction', { request: interactionMessage(request) }, {
         timeoutMs: options.timeoutMs,
         refusal: { done: false },
         ...(request.signal === undefined ? {} : { signal: request.signal }),
-        validate: (raw) => interactionResult(options.files(), request, raw),
+        validate: (raw) => interactionResult(options.files(), request, raw, (id, who) => options.waiting(id, who)),
         noPage: () => {
           throw new ProviderError('the person this asks has no page of this app open', 'capability.unavailable');
         },
+      });
+      return asked.then((result) => {
+        const why = result.done ? undefined : options.refusedUpload?.(person);
+        if (why !== undefined) throw new ProviderError(why);
+        return result;
       });
     },
   };

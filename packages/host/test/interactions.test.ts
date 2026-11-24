@@ -138,7 +138,7 @@ test('with no page of the person the step fails as unavailable, and the requests
   const pages = new Map<string, number>([['ana', 1]]);
   const sent: string[] = [];
   const requests = new HostRequests({ maxPending: 2, connected: (p) => pages.get(p) ?? 0, send: (p) => sent.push(p), log: () => {} });
-  const host = pageInteractions({ requests, files: () => store, timeoutMs: 60_000, log: () => {} });
+  const host = pageInteractions({ requests, files: () => store, waiting: () => false, timeoutMs: 60_000, log: () => {} });
   const request = (person: string): InteractionRequest =>
     ({ interaction: { kind: 'pickFiles', accept: ['any'], multiple: false }, app: { id: 'com.example.a', instance: 'i' }, alias: 'files', part: [], person: { id: person, name: person }, agent: null, principal: { id: person, kind: 'person', roles: [], onBehalfOf: null }, signal: undefined }) as InteractionRequest;
   await assert.rejects(Promise.resolve(host.ask(request('ben'))), (e: Error & { code?: string }) => e.code === 'capability.unavailable');
@@ -151,4 +151,20 @@ test('with no page of the person the step fails as unavailable, and the requests
   assert.deepEqual(await first, { done: false });
   requests.close();
   assert.deepEqual(await second, { done: false });
+});
+
+test("refusing everything that waits for one person ends their requests as refused and leaves everyone else's", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const requests = new HostRequests({ maxPending: 4, connected: () => 1, send: (_p, m) => sent.push(m), log: () => {} });
+  const ask = (person: string): Promise<string> => requests.ask(person, 'interaction', {}, { timeoutMs: 60_000, refusal: 'refused', validate: () => 'answered' });
+  const ben1 = ask('ben');
+  const ben2 = ask('ben');
+  const ana = ask('ana');
+  assert.equal(requests.refuseAll('ben'), 2);
+  assert.deepEqual(await Promise.all([ben1, ben2]), ['refused', 'refused']);
+  assert.equal(sent.filter((m) => m['type'] === 'withdrawn').length, 2, 'their pages are told');
+  assert.equal(requests.size, 1);
+  const [id] = requests.waiting('ana').map((m) => m['id']);
+  assert.equal(requests.answer('ana', id, {}), true);
+  assert.equal(await ana, 'answered');
 });

@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { ManualClock } from '@openappdefinition/runtime';
-import { FileStateStorage, HostError, openAppData, runApp } from '../src/index.ts';
+import { FileStateStorage, HostError, approveInTerminal, openAppData, runApp, serveAgentStdio } from '../src/index.ts';
 import type { RunningApp } from '../src/index.ts';
 import { CORE, HeadlessPage, byId, logger, tempDir, writeApp } from './helpers.ts';
 
@@ -311,4 +312,67 @@ test('closing while work never finishes returns after the limit, says so, and ke
   await until(() => written(data, 'woken') === 1, 'the reminder to fire again', () => later.advance(1));
   await second.close();
   assert.deepEqual(keptWakes(data), []);
+});
+
+/**
+ * The keeper whose reminder, set an hour after a moment long past, is due at
+ * once when the instance is loaded again, and sets off a module that counts
+ * a long way. It offers an agent surface, so it can be served alone too.
+ */
+async function dueReminder(t: Parameters<typeof tempDir>[0]): Promise<{ path: string; data: string }> {
+  const dir = tempDir(t);
+  const def = slowKeeper(30_000_000) as { surfaces: Record<string, unknown> };
+  def.surfaces['agent'] = { instructions: 'Keeps notes.' };
+  const path = writeApp(dir, def);
+  const data = join(dir, 'data');
+  const { lines, log } = logger();
+  const first = await reminded(t, path, data, new ManualClock('2026-01-01T09:00:00Z'), log, lines);
+  await first.close();
+  assert.deepEqual(keptWakes(data), ['reminder']);
+  assert.equal(await shared(data, 'woken'), undefined);
+  return { path, data };
+}
+
+test('a review in a terminal that ends while a wake set off work waits for the work before the last save', async (t) => {
+  const { path, data } = await dueReminder(t);
+  // The limit is far beyond what the work takes, so only the work ending lets the review return.
+  const result = await approveInTerminal({ definition: path, data, approveAll: true, output: new PassThrough(), timeouts: { closeMs: 600_000 } });
+  assert.equal(result.ok, true);
+  assert.equal(await shared(data, 'woken'), 1, 'the work of the wake finished and was kept');
+  assert.deepEqual(keptWakes(data), []);
+});
+
+test('an agent served alone that is closed while a wake set off work waits for the work before the last save', async (t) => {
+  const { path, data } = await dueReminder(t);
+  const { lines, log } = logger();
+  const served = await serveAgentStdio({ definition: path, data, stdin: new PassThrough(), stdout: new PassThrough(), log, timeouts: { closeMs: 600_000 } });
+  await served.close();
+  assert.equal(await shared(data, 'woken'), 1, 'the work of the wake finished and was kept');
+  assert.deepEqual(keptWakes(data), []);
+  assert.ok(!lines.some((l) => l.includes('cut short')), lines.join('\n'));
+});
+
+test('a review in a terminal whose work does not finish in time says so and keeps the wake', async (t) => {
+  const { path, data } = await dueReminder(t);
+  const output = new PassThrough();
+  let printed = '';
+  output.on('data', (c: Buffer) => (printed += c.toString('utf8')));
+  await approveInTerminal({ definition: path, data, approveAll: true, output, timeouts: { closeMs: 0 } });
+  assert.match(printed, /work the app was doing was cut short after 0 ms/);
+  assert.deepEqual(keptWakes(data), ['reminder'], 'the wake whose work did not finish is kept');
+});
+
+test('a review in a terminal refused for a file it cannot read back frees the instance again, so the next one says the same', async (t) => {
+  const dir = tempDir(t);
+  const path = writeApp(dir, keeper());
+  const data = join(dir, 'data');
+  const first = await approveInTerminal({ definition: path, data, approveAll: true, output: new PassThrough() });
+  assert.equal(first.ok, true);
+  writeFileSync(join(data, 'apps', 'com.example.keeper', 'records.json'), `${JSON.stringify({ format: 'oad-records', version: 1, collections: [] })}\n`);
+  for (let i = 0; i < 2; i++) {
+    const e = await approveInTerminal({ definition: path, data, approveAll: true, output: new PassThrough() }).catch((x: unknown) => x);
+    assert.ok(e instanceof HostError);
+    assert.equal(e.code, 'host.data');
+    assert.match(e.message, /was written by an earlier version of this host/);
+  }
 });

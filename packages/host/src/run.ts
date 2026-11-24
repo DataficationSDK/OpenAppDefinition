@@ -37,13 +37,13 @@ import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinit
 import { sectionsOf } from '@openappdefinition/web';
 import { agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 import type { AgentOptions, Delegation } from './agent.ts';
-import { agentFiles, assembleHost, loadFailure, loadInstance, servedSurfaces } from './assemble.ts';
+import { DEFAULT_CLOSE_MS, agentFiles, assembleHost, checkInstance, checkPeople, loadFailure, loadInstance, sameRoles, servedSurfaces, settleWork } from './assemble.ts';
 import type { Assembled, HostBounds } from './assemble.ts';
 import { openAppData } from './data.ts';
 import type { AppData } from './data.ts';
 import { jsonCopy, validateDecisions } from './decisions.ts';
 import { HostError, messageOf } from './errors.ts';
-import { SECURITY_HEADERS, Secret, headerChecks, isJsonContentType, json, listen, notFound, plain, readBody } from './http.ts';
+import { SECURITY_HEADERS, Secret, discardBody, headerChecks, isJsonContentType, json, listen, notFound, plain, readBody } from './http.ts';
 import type { Listening } from './http.ts';
 import { answerInfo } from './info.ts';
 import { pageInteractions } from './interactions.ts';
@@ -68,7 +68,18 @@ export interface RunLimits {
   agentSessions: number;
   /** Largest agent request body, in bytes. Default 1 MiB. */
   agentBodyBytes: number;
-  /** TCP connections open at once. Default 64. */
+  /**
+   * Requests at the agent endpoint under way at once, from the moment the
+   * bearer token is accepted until the response has ended (a body being
+   * read, a call that is held, an open stream). Default 8.
+   */
+  agentRequests: number;
+  /**
+   * TCP connections open at once. Default 64. It must be at least what
+   * everyone but the owner can hold (`streams` + `requests` +
+   * `agentRequests`) plus what one address of the owner holds
+   * (`streamsPerAddress` + `requestsPerAddress`).
+   */
   connections: number;
   /** Pages connected at once at one address (event streams), the owner's included. Default 4. */
   streamsPerAddress: number;
@@ -80,6 +91,10 @@ export interface RunLimits {
   waitingUploads: number;
   /** Bytes of uploads one person may have waiting for something to take them. Default 16 MiB. */
   waitingUploadBytes: number;
+  /** Uploads under way at once at one address, the owner's included. Default 2. */
+  uploadsPerAddress: number;
+  /** Uploads under way at once across the addresses of everyone but the owner. Default 4. */
+  uploads: number;
 }
 
 export interface RunTimeouts {
@@ -100,6 +115,13 @@ export interface RunTimeouts {
    * clock.
    */
   closeMs?: number;
+  /**
+   * How long a connection may take to send its request's head before it is
+   * closed. Default 5000 ms.
+   */
+  headersMs?: number;
+  /** How often connections are checked against `headersMs`. Default 1000 ms. */
+  headersCheckMs?: number;
 }
 
 /** The agent offered over MCP: `true` for one acting for the owner. */
@@ -127,9 +149,14 @@ export interface RunOptions extends AppSource {
    * flow `after` timers, sourced entries' `refresh.every`, scheduled
    * wake-ups, and the times the grant store and audit log record. Default:
    * the system clock. Pass a `ManualClock` from the runtime package to move
-   * time by hand in a test. The host's own waits (the permission review, a
-   * person's own step, the page heartbeat and writes to the data directory)
-   * stay on real time.
+   * time by hand in a test. Two of the host's own waits follow it too: how
+   * long an upload waits to be taken (`timeouts.interactionMs`) and how long
+   * closing waits for work that is running (`timeouts.closeMs`), so with a
+   * clock nobody moves, closing waits for running work for as long as it
+   * runs. The others
+   * (the permission review, a person's own step, the grace period of a
+   * session, the page heartbeat and the delay before writes to the data
+   * directory) stay on real time.
    */
   clock?: Clock;
   /**
@@ -203,8 +230,9 @@ export interface RunningApp {
   answer(alias: string, operation: string, answer: ProviderAnswer | undefined): void;
   /**
    * Takes a member's access away during the run (the runtime's
-   * `Host.dismiss`): their sessions and their agent's end at once, and their
-   * pages are told so. Throws a `HostError` (`host.options`) for the owner
+   * `Host.dismiss`): their sessions and their agent's end at once, their
+   * pages are told so, and every address of theirs answers from then on as
+   * an address nobody has, whether a page was open there or not. Throws a `HostError` (`host.options`) for the owner
    * and for an id that is not one of the people. A person still listed at
    * the next start is admitted again then.
    */
@@ -218,17 +246,31 @@ export const DEFAULT_LIMITS: Readonly<RunLimits> = Object.freeze({
   uploadBytes: 14 * 1024 * 1024,
   agentSessions: 4,
   agentBodyBytes: 1024 * 1024,
+  agentRequests: 8,
   connections: 64,
   streamsPerAddress: 4,
   requestsPerAddress: 8,
   requests: 24,
   waitingUploads: 8,
   waitingUploadBytes: 16 * 1024 * 1024,
+  uploadsPerAddress: 2,
+  uploads: 4,
 });
+
+/**
+ * Bytes of upload bodies kept to be read and thrown away unread since the
+ * process started, over every server it runs: a test can show with it that
+ * a refused upload's body was never gathered, parsed or decoded.
+ */
+export const uploadBodies = { gathered: 0, discarded: 0 };
+
+/** The most of an upload's body that is not its content in base64: the name, the media type and the JSON around them. */
+const UPLOAD_OVERHEAD = 16 * 1024;
 
 const MAX_STREAM_BUFFER = 32 * 1024 * 1024;
 const DEFAULT_PAGE_GRACE_MS = 3_000;
-const DEFAULT_CLOSE_MS = 5_000;
+const DEFAULT_HEADERS_MS = 5_000;
+const DEFAULT_HEADERS_CHECK_MS = 1_000;
 const HEARTBEAT_MS = 15_000;
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/webm', 'video/mp4', 'video/webm']);
 const MAX_ALLOW = 64;
@@ -249,6 +291,15 @@ function readLimits(limits: Partial<RunLimits> | undefined): RunLimits {
   const out = { ...DEFAULT_LIMITS };
   if (limits === undefined) return out;
   for (const key of Object.keys(DEFAULT_LIMITS) as (keyof RunLimits)[]) out[key] = positiveInt(limits[key], DEFAULT_LIMITS[key], `limits.${key}`);
+  // What everyone but the owner can hold, and what one address of the owner holds, fit in the connections together, so the owner is never kept out.
+  const others = out.streams + out.requests + out.agentRequests;
+  const owners = out.streamsPerAddress + out.requestsPerAddress;
+  if (others + owners > out.connections) {
+    throw new HostError(
+      'host.options',
+      `limits.connections (${out.connections}) must be at least limits.streams + limits.requests + limits.agentRequests (${others}, what everyone but the owner can hold) plus limits.streamsPerAddress + limits.requestsPerAddress (${owners}, what one address of the owner holds), so ${others + owners}. Raise limits.connections or lower the others.`,
+    );
+  }
   return out;
 }
 
@@ -292,12 +343,6 @@ function strictBase64(text: string): Buffer | undefined {
   return bytes.toString('base64') === text ? bytes : undefined;
 }
 
-function sameRoles(a: readonly string[] | undefined, b: readonly string[]): boolean {
-  if (a === undefined || a.length !== b.length) return false;
-  const s = [...a].sort();
-  return [...b].sort().every((x, i) => x === s[i]);
-}
-
 /**
  * Whether a failed load left a required request unanswered that this person
  * answers (the owner any, a member their own): the sheet was closed or not
@@ -309,92 +354,6 @@ function leftUnanswered(result: Extract<LoadResult, { ok: false }>, owner: boole
     const detail = i.detail as { required?: unknown; personal?: unknown } | undefined;
     return i.kind === 'grant' && i.status === 'missing' && i.note === 'not asked yet' && detail?.required === true && (owner || detail.personal === true);
   });
-}
-
-/** Every role the definition and its parts declare, sorted. */
-function declaredRoles(linked: LoadedSource['linked']): string[] {
-  const out = new Set<string>();
-  const visit = (l: LoadedSource['linked'], depth: number): void => {
-    const roles = (l.definition as { roles?: unknown }).roles;
-    if (roles !== null && typeof roles === 'object') for (const name of Object.keys(roles)) out.add(name);
-    if (depth < 16) for (const part of Object.values(l.parts ?? {})) visit(part, depth + 1);
-  };
-  visit(linked, 0);
-  return [...out].sort();
-}
-
-function listed(names: readonly string[]): string {
-  return names.length === 0 ? 'none' : names.join(', ');
-}
-
-/**
- * The roles given, checked against the app before anything is opened,
- * listened on, written or asked: every role is one the app declares, and a
- * member's roles are among the owner's, since a member's access is given
- * from the owner's own (the owner holds every declared role unless their
- * roles are named).
- */
-function checkRoles(source: LoadedSource): void {
-  const people = source.people;
-  const first = people[0]!;
-  const declared = declaredRoles(source.linked);
-  for (const p of people) {
-    for (const role of p.roles ?? []) {
-      if (!declared.includes(role)) {
-        throw new HostError('host.options', `${terminalText(p.name, 80)} is given the role ${terminalText(role, 80)}, which this app does not declare. It declares: ${listed(declared)}.`);
-      }
-    }
-  }
-  const ownerRoles = first.roles ?? declared;
-  for (const p of people.slice(1)) {
-    const missing = (p.roles ?? []).find((r) => !ownerRoles.includes(r));
-    if (missing !== undefined) {
-      throw new HostError(
-        'host.options',
-        `${terminalText(p.name, 80)} is given the role ${terminalText(missing, 80)}, which the owner, ${terminalText(first.name, 80)}, does not hold: a member's roles come from the owner's. Leave the owner's roles out so that the owner holds every role, or give the owner ${terminalText(missing, 80)} too.`,
-      );
-    }
-  }
-}
-
-/**
- * The people given, checked against the instance the data directory already
- * holds, before anything listens, is written or is asked: whoever set the
- * app up here stays its owner; the owner's roles were set then and do not
- * change; and a member's roles are among those the owner really holds.
- */
-function checkInstance(source: LoadedSource, data: AppData): void {
-  const ref = { id: data.appId, instance: data.instance };
-  const stored = data.grants.owner(ref);
-  if (stored === undefined) return;
-  const people = source.people;
-  const first = people[0]!;
-  if (stored.id !== first.id) {
-    throw new HostError(
-      'host.options',
-      `This app was set up in this data directory by ${terminalText(stored.id, 80)}, who stays its owner: whoever set an app up here owns it for as long as its data is kept. Name ${terminalText(stored.id, 80)} first among the people, or use another data directory.`,
-    );
-  }
-  const declared = declaredRoles(source.linked);
-  const access = data.grants.list({ kind: 'access', app: ref, holder: stored.id, valid: true }).find((g) => g.holder.kind === 'person' && g.holder.id === stored.id && g.issuer.id === stored.id);
-  const held = access?.roles;
-  const ownerRoles = held === '*' || held === undefined ? declared : [...held].sort();
-  const words = held === '*' || held === undefined ? 'every role the app declares' : ownerRoles.length === 0 ? 'no roles' : `the roles ${listed(ownerRoles)}`;
-  if (first.roles !== undefined && !sameRoles(first.roles, ownerRoles)) {
-    throw new HostError(
-      'host.options',
-      `${terminalText(first.name, 80)} holds ${words}. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.`,
-    );
-  }
-  for (const p of people.slice(1)) {
-    const missing = (p.roles ?? []).find((r) => !ownerRoles.includes(r));
-    if (missing !== undefined) {
-      throw new HostError(
-        'host.options',
-        `${terminalText(p.name, 80)} is given the role ${terminalText(missing, 80)}, which the owner, ${terminalText(first.name, 80)}, does not hold: a member's roles come from the owner's, and the owner's were set when the app was first set up here. Give ${terminalText(p.name, 80)} only roles among: ${listed(ownerRoles)}.`,
-      );
-    }
-  }
 }
 
 interface Connection {
@@ -430,6 +389,8 @@ interface Seat {
   disposing: boolean;
   /** Requests other than event streams under way at this address. */
   requests: number;
+  /** Uploads under way at this address: admitted, their body being read. */
+  uploads: number;
 }
 
 interface AgentSession {
@@ -449,9 +410,17 @@ class AppServer {
   private readonly limits: RunLimits;
   private readonly log: (line: string, kind?: LogKind) => void;
   private readonly requests: HostRequests;
+  /** The words of the last upload refused for each person, which a step that person has open fails with. */
+  private readonly refusedUploads = new Map<string, string>();
   readonly seats: Seat[] = [];
   private readonly connections = new Map<string, Connection>();
   private readonly agentSessions = new Map<string, AgentSession>();
+  /** Requests at the agent endpoint under way now. */
+  private agentRequests = 0;
+  /** Agent sessions being started now, not open yet: they hold their place among `limits.agentSessions`. */
+  private agentStarting = 0;
+  /** The people whose access was taken away during this run: none of their addresses answers again. */
+  private readonly withoutAccess = new Set<string>();
   private readonly statics: Map<string, { type: string; body: Buffer }>;
   private readonly approvalMs: number;
   private readonly agent: Principal | undefined;
@@ -475,6 +444,8 @@ class AppServer {
   /** Set when the agent could not be set up: the endpoint then answers as for an app that serves none. */
   private agentOff = false;
   private readonly closeMs: number;
+  private readonly headersMs: number;
+  private readonly headersCheckMs: number;
 
   constructor(parts: {
     source: LoadedSource;
@@ -493,6 +464,8 @@ class AppServer {
     developer: boolean;
     bounds: HostBounds | undefined;
     closeMs?: number;
+    headersMs?: number;
+    headersCheckMs?: number;
   }) {
     this.source = parts.source;
     this.data = parts.data;
@@ -505,6 +478,8 @@ class AppServer {
     this.pageGraceMs = parts.pageGraceMs;
     this.developer = parts.developer;
     this.closeMs = parts.closeMs ?? DEFAULT_CLOSE_MS;
+    this.headersMs = parts.headersMs ?? DEFAULT_HEADERS_MS;
+    this.headersCheckMs = parts.headersCheckMs ?? DEFAULT_HEADERS_CHECK_MS;
     this.serves = servedSurfaces(this.source, { visual: true, agent: this.agent !== undefined });
     if (this.agent !== undefined) {
       this.agentToken = randomBytes(32).toString('base64url');
@@ -540,6 +515,7 @@ class AppServer {
           visualOpen: false,
           disposing: false,
           requests: 0,
+          uploads: 0,
         });
       }
     }
@@ -558,7 +534,18 @@ class AppServer {
     const people = this.source.people;
     this.assembled = assembleHost(this.source, this.data, {
       approver,
-      interactions: pageInteractions({ requests: this.requests, files: () => this.assembled.files, timeoutMs: parts.interactionMs, log: this.log }),
+      interactions: pageInteractions({
+        requests: this.requests,
+        files: () => this.assembled.files,
+        waiting: (id, person) => this.assembled.uploads.waitsFor(id, person),
+        timeoutMs: parts.interactionMs,
+        log: this.log,
+        refusedUpload: (person) => {
+          const why = this.refusedUploads.get(person);
+          this.refusedUploads.delete(person);
+          return why;
+        },
+      }),
       controls: painterControls(),
       surfaces: this.serves,
       online: parts.online,
@@ -619,14 +606,45 @@ class AppServer {
   dismiss(personId: string): void {
     const person = typeof personId === 'string' ? this.source.people.find((p) => p.id === personId) : undefined;
     if (person === undefined) throw new HostError('host.options', 'Only one of the people of this app can be dismissed.');
-    if (person.owner) throw new HostError('host.options', `${terminalText(person.name, 80)} set the app up and owns it, so their access cannot be taken away.`);
+    if (person.owner) throw new HostError('host.options', `The owner, ${terminalText(person.name, 80)}, set the app up and owns it, so their access cannot be taken away.`);
     const revoked = this.assembled.host.dismiss({ id: this.data.appId, instance: this.data.instance }, { id: person.id, kind: 'person' });
     this.log(revoked.length > 0 ? `${person.name}'s access was taken away while the app runs` : `${person.name} held no access to take away`);
+    this.accessEnded(person, 'dismissed');
+  }
+
+  /**
+   * A person's access was taken away: every address of theirs is ended at
+   * once, whether a session or a page is open there or not, what waits for
+   * their answer is refused, their waiting uploads are removed, and an agent
+   * acting for them is served no more.
+   */
+  private accessEnded(person: Person, reason: string): void {
+    if (this.withoutAccess.has(person.id)) return;
+    this.withoutAccess.add(person.id);
+    for (const seat of this.seats) if (seat.person.id === person.id) this.endSeat(seat, reason);
+    this.requests.refuseAll(person.id);
+    this.refusedUploads.delete(person.id);
+    const removed = this.assembled.uploads.removeAll(person.id);
+    if (removed > 0) this.log(`${removed} file${removed === 1 ? '' : 's'} chosen earlier and not used yet ${removed === 1 ? 'was' : 'were'} removed`);
+    if (this.agentFor?.id === person.id && this.agent !== undefined && !this.agentOff) {
+      this.agentOff = true;
+      this.log("the agent's person no longer has access, so the agent is served no more");
+      // The runtime ends the agent's sessions itself; any it has not ended by the next turn is closed here.
+      setImmediate(() => {
+        for (const [id, s] of [...this.agentSessions]) {
+          this.agentSessions.delete(id);
+          this.log("the agent's session ended, so its connection was closed");
+          void s.transport.close().catch(() => {});
+          void s.served.close().catch(() => {});
+          void s.app.dispose().catch(() => {});
+        }
+      });
+    }
   }
 
   async listen(port: number): Promise<void> {
     try {
-      this.listening = await listen((req, res) => this.handle(req, res), { port, maxConnections: this.limits.connections });
+      this.listening = await listen((req, res) => this.handle(req, res), { port, maxConnections: this.limits.connections, headersTimeoutMs: this.headersMs, checkIntervalMs: this.headersCheckMs });
     } catch (e) {
       throw new HostError('host.listen', `The server could not listen on 127.0.0.1:${port}: ${messageOf(e)}`, { cause: e });
     }
@@ -699,7 +717,8 @@ class AppServer {
     let failure: HostError | undefined;
     const host = this.assembled.host;
     const members = this.data.grants.list({ kind: 'access', app: ref, valid: true }).filter((g) => g.holder.kind === 'person' && g.holder.id !== owner.id && g.issuer.id === owner.id);
-    const wanted = new Map(this.source.people.filter((p) => p.id !== owner.id).map((p) => [p.id, p]));
+    // Someone whose access was taken away during this run stays without it until the next start.
+    const wanted = new Map(this.source.people.filter((p) => p.id !== owner.id && !this.withoutAccess.has(p.id)).map((p) => [p.id, p]));
     for (const m of members) {
       if (wanted.has(m.holder.id)) continue;
       host.dismiss(ref, { id: m.holder.id, kind: 'person' });
@@ -769,7 +788,7 @@ class AppServer {
       ...(allow === undefined ? {} : { allow }),
       ...(owner && seat.person.roles !== undefined ? { ownerRoles: seat.person.roles } : {}),
     });
-    if (this.closing !== undefined) {
+    if (this.closing !== undefined || (seat.state as SeatState) === 'ended') {
       if (result.ok) await result.app.dispose().catch(() => {});
       return;
     }
@@ -870,9 +889,20 @@ class AppServer {
    * The runtime ended a seat's session: its pages are told once, then its
    * streams end (which frees their places), its presenter goes and its grace
    * timer is cleared, and every later request at its address gets the one 404.
+   * When the end means the person no longer has access (`access`,
+   * `dismissed`), every address of that person is ended so, not only this one.
    */
   private seatEnded(seat: Seat, app: App, reason: string): void {
     if (seat.app !== app || seat.disposing) return;
+    // An end that means the person no longer has access ends every address of theirs; any other ends this one.
+    if (reason === 'access' || reason === 'dismissed') this.accessEnded(seat.person, reason);
+    else this.endSeat(seat, reason);
+  }
+
+  /** Ends one address: see `seatEnded`. Its session, when one is open and still running, is disposed of. */
+  private endSeat(seat: Seat, reason: string): void {
+    if (seat.state === 'ended') return;
+    const app = seat.app;
     seat.app = undefined;
     seat.state = 'ended';
     seat.visualOpen = false;
@@ -880,7 +910,7 @@ class AppServer {
       clearTimeout(seat.graceTimer);
       seat.graceTimer = undefined;
     }
-    this.log(`the session of ${seat.person.name} on ${seat.device} ended (${reason})`);
+    this.log(app !== undefined ? `the session of ${seat.person.name} on ${seat.device} ended (${reason})` : `the address of ${seat.person.name} on ${seat.device} was ended (${reason})`);
     this.setStatus(seat, { state: 'ended', reason });
     // After whatever is opening or closing the session now, and after the presenter's last tree, which carries the end, has gone out.
     seat.chain = seat.chain.then(async () => {
@@ -889,6 +919,10 @@ class AppServer {
       const presenter = seat.presenter;
       seat.presenter = undefined;
       await presenter?.dispose().catch(() => {});
+      if (app !== undefined) {
+        seat.disposing = true;
+        await app.dispose().catch(() => {});
+      }
     });
   }
 
@@ -1029,7 +1063,7 @@ class AppServer {
    */
   private admitRequest(seat: Seat, res: ServerResponse): boolean {
     if (seat.requests >= this.limits.requestsPerAddress || (!seat.person.owner && this.membersHold((s) => s.requests) >= this.limits.requests)) {
-      plain(res, 503, 'Too many requests are under way at this address. Try again in a moment.', { Connection: 'close' });
+      plain(res, 503, 'Too many requests are under way at this address. Try again in a moment.');
       return false;
     }
     seat.requests++;
@@ -1113,7 +1147,7 @@ class AppServer {
     if (method === 'POST') {
       const kind = rest.length === 2 && rest[0] === 'view' ? 'view' : rest.length === 1 && ['answer', 'upload', 'info', 'reopen'].includes(rest[0]!) ? rest[0]! : undefined;
       if (kind === undefined) return notFound(res);
-      if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.', { Connection: 'close' });
+      if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.');
       void this.post(seat, kind, rest[1], req, res).catch((e: unknown) => {
         this.log(`error: a request failed: ${messageOf(e)}`);
         if (!res.headersSent) plain(res, 500, 'The request failed.');
@@ -1153,9 +1187,11 @@ class AppServer {
   }
 
   private async post(seat: Seat, kind: string, param: string | undefined, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readBody(req, kind === 'upload' ? this.limits.uploadBytes : this.limits.bodyBytes);
+    if (kind === 'upload') return this.upload(seat, req, res);
+    const body = await readBody(req, this.limits.bodyBytes);
+    // An address ended while the body arrived answers as every ended address does.
+    if (seat.state === 'ended') return notFound(res);
     if (!body.ok) {
-      res.setHeader('Connection', 'close');
       return plain(res, body.status, body.status === 413 ? 'The request is too large.' : 'The request could not be read.');
     }
     if (kind === 'view') {
@@ -1184,22 +1220,76 @@ class AppServer {
     if (kind === 'reopen') return this.reopen(seat, v, res);
     const app = seat.app;
     if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
-    if (kind === 'info') {
-      const answer = await answerInfo(app, v, { developer: this.developer });
-      if (answer === undefined) return plain(res, 400, 'That is not something App info reads.');
-      return json(res, 200, answer);
+    const answer = await answerInfo(app, v, { developer: this.developer });
+    if (answer === undefined) return plain(res, 400, 'That is not something App info reads.');
+    return json(res, 200, answer);
+  }
+
+  /**
+   * An upload: a file the person chose, handed over by them, which waits
+   * until something takes it (see uploads.ts). Everything that can refuse it
+   * without its content is looked at before any of the body is kept: the
+   * address is open, it has a length within `limits.uploadBytes`, fewer
+   * uploads than allowed are under way here and across the members, and
+   * the least the file can be, from its length alone, fits in what the
+   * person may still have waiting and in the members' share. A body refused
+   * so is read and thrown away as it arrives, and then the refusal is sent,
+   * so the page receives its words and not a broken connection.
+   */
+  private async upload(seat: Seat, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const person = seat.person.id;
+    const refuse = async (status: number, words: string, remember = true): Promise<void> => {
+      await discardBody(req, this.limits.uploadBytes, (n) => (uploadBodies.discarded += n));
+      if (seat.state === 'ended') return notFound(res);
+      // A step of this person's that the file was chosen for fails with the same words.
+      if (remember) this.refusedUploads.set(person, words);
+      return plain(res, status, words);
+    };
+    const before = seat.app;
+    if (before === undefined || seat.state !== 'ready') return refuse(503, 'The app is not open here.', false);
+    const declared = req.headers['content-length'];
+    if (declared === undefined || !/^\d{1,15}$/.test(declared)) return refuse(411, 'The file could not be added: it was sent without its length. Choose it again.');
+    const length = Number(declared);
+    if (length > this.limits.uploadBytes) return refuse(413, 'The file could not be added: it is larger than this app accepts.');
+    if (seat.uploads >= this.limits.uploadsPerAddress || (!seat.person.owner && this.membersHold((s) => s.uploads) >= this.limits.uploads)) {
+      return refuse(503, 'The file could not be added: other files are still being sent. Wait for them to finish, then choose this file again.');
     }
-    // Upload: a file the person chose, handed over by them. It waits until something takes it (see uploads.ts).
+    // The least the file can be: its content in base64 is all of the body but at most UPLOAD_OVERHEAD bytes.
+    const least = Math.max(0, Math.floor((length - UPLOAD_OVERHEAD) / 4) * 3 - 2);
+    try {
+      this.assembled.uploads.check(person, least);
+      this.assembled.uploads.checkShare(person, before.ref, least);
+    } catch (e) {
+      return refuse(400, `The file could not be added: ${messageOf(e)}`);
+    }
+    seat.uploads++;
+    res.once('close', () => seat.uploads--);
+    const body = await readBody(req, this.limits.uploadBytes, (n) => (uploadBodies.gathered += n));
+    if ((seat.state as SeatState) === 'ended') return notFound(res);
+    if (!body.ok) return plain(res, body.status, body.status === 413 ? 'The file could not be added: it is larger than this app accepts.' : 'The file could not be added: it did not arrive whole. Choose it again.');
+    const app = seat.app;
+    if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
+    let value: unknown;
+    try {
+      value = JSON.parse(body.text);
+    } catch {
+      return plain(res, 400, 'The request is not JSON.');
+    }
+    const v = (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
     const { name, mediaType, data } = v;
     if (typeof name !== 'string' || typeof mediaType !== 'string' || typeof data !== 'string') return plain(res, 400, 'A file needs a name, a media type and its content in base64.');
+    // What is not the content is bounded, so the length alone bounds the file from below (see above).
+    if (Buffer.byteLength(body.text, 'utf8') - data.length > UPLOAD_OVERHEAD) return plain(res, 400, "The file could not be added: its name or media type is too long.");
     const bytes = strictBase64(data);
     if (bytes === undefined) return plain(res, 400, 'The file content is not base64.');
     try {
-      const ref = this.assembled.uploads.add({ name, mediaType, bytes: new Uint8Array(bytes) }, app.ref, seat.person.id);
+      const ref = this.assembled.uploads.add({ name, mediaType, bytes: new Uint8Array(bytes) }, app.ref, person);
       this.log('a file was added');
       return json(res, 200, ref);
     } catch (e) {
-      return plain(res, 400, `The file could not be added: ${messageOf(e)}`);
+      const words = `The file could not be added: ${messageOf(e)}`;
+      this.refusedUploads.set(person, words);
+      return plain(res, 400, words);
     }
   }
 
@@ -1227,6 +1317,12 @@ class AppServer {
     const auth = req.headers.authorization;
     const bearer = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : undefined;
     if (!this.agentSecret!.matches(bearer)) return notFound(res);
+    // Counted from here until the response has ended, by the endpoint's own bound, before any of the body is read.
+    if (this.agentRequests >= this.limits.agentRequests) {
+      return json(res, 503, { jsonrpc: '2.0', error: { code: -32000, message: 'Too many agent requests are under way. Try again in a moment.' }, id: null });
+    }
+    this.agentRequests++;
+    res.once('close', () => this.agentRequests--);
     if (!this.setUp || this.delegation === undefined) {
       req.resume();
       return json(res, 503, { jsonrpc: '2.0', error: { code: -32000, message: 'The app is not open yet.' }, id: null });
@@ -1234,11 +1330,10 @@ class AppServer {
     const header = req.headers['mcp-session-id'];
     const sid = typeof header === 'string' ? header : undefined;
     if (req.method === 'POST') {
-      if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.', { Connection: 'close' });
+      if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.');
       const body = await readBody(req, this.limits.agentBodyBytes);
       if (!body.ok) {
-        res.setHeader('Connection', 'close');
-        return plain(res, body.status, body.status === 413 ? 'The request is too large.' : 'The request could not be read.');
+          return plain(res, body.status, body.status === 413 ? 'The request is too large.' : 'The request could not be read.');
       }
       let message: unknown;
       try {
@@ -1255,8 +1350,19 @@ class AppServer {
       }
       if (!isInitializeRequest(message)) return json(res, 400, { jsonrpc: '2.0', error: { code: -32000, message: 'Start a session with initialize first.' }, id: null });
       // Every session belongs to the same agent, so a new one replaces the one used least recently, which an agent that went away without closing leaves behind.
-      if (this.agentSessions.size >= this.limits.agentSessions) await this.closeLeastRecentAgentSession();
-      await this.startAgentSession(req, res, message);
+      // Its place is taken before anything is awaited, so that sessions open and sessions being started never number more than the limit.
+      let making: Promise<void> | undefined;
+      if (this.agentSessions.size + this.agentStarting >= this.limits.agentSessions) {
+        if (this.agentSessions.size === 0) return json(res, 503, { jsonrpc: '2.0', error: { code: -32000, message: 'Every agent session is being started now. Try again in a moment.' }, id: null });
+        making = this.closeLeastRecentAgentSession();
+      }
+      this.agentStarting++;
+      try {
+        await making;
+        await this.startAgentSession(req, res, message);
+      } finally {
+        this.agentStarting--;
+      }
       return;
     }
     if (req.method === 'GET' || req.method === 'DELETE') {
@@ -1375,10 +1481,7 @@ class AppServer {
       seat.app = undefined;
     }
     // Work still running (a rule a wake set off, say) finishes before the clock stops and the code worker ends.
-    if (!(await this.assembled.settle(this.closeMs))) {
-      this.log(`work the app was doing was cut short after ${this.closeMs} ms; a wake whose work did not finish fires again at the next start`);
-      this.data.freezeWakes();
-    }
+    await settleWork(this.assembled, this.data, this.closeMs, this.log);
     this.assembled.dispose();
     await this.data.close();
     await stopped;
@@ -1398,6 +1501,10 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   const interactionMs = positiveInt(options.timeouts?.interactionMs, 600_000, 'timeouts.interactionMs');
   const pageGraceMs = wholeMs(options.timeouts?.pageGraceMs, DEFAULT_PAGE_GRACE_MS, 'timeouts.pageGraceMs');
   const closeMs = wholeMs(options.timeouts?.closeMs, DEFAULT_CLOSE_MS, 'timeouts.closeMs');
+  const headersMs = positiveInt(options.timeouts?.headersMs, DEFAULT_HEADERS_MS, 'timeouts.headersMs');
+  const headersCheckMs = positiveInt(options.timeouts?.headersCheckMs, DEFAULT_HEADERS_CHECK_MS, 'timeouts.headersCheckMs');
+  // A request's head comes before its body, so it cannot be given longer than the whole request.
+  if (headersMs > 60_000 || headersCheckMs > 60_000) throw new HostError('host.options', 'timeouts.headersMs and timeouts.headersCheckMs must be at most 60000 ms, the time a whole request may take.');
   if (options.online !== undefined && typeof options.online !== 'boolean') throw new HostError('host.options', 'online must be true or false.');
   if (options.developer !== undefined && typeof options.developer !== 'boolean') throw new HostError('host.options', 'developer must be true or false.');
   const log = safeLog(options.log);
@@ -1424,12 +1531,12 @@ export async function runApp(options: RunOptions): Promise<RunningApp> {
   if (clock !== undefined && (clock === null || typeof clock !== 'object' || typeof clock.now !== 'function' || typeof clock.setTimer !== 'function' || typeof clock.clearTimer !== 'function')) {
     throw new HostError('host.options', 'clock must have now, setTimer and clearTimer.');
   }
-  checkRoles(source);
+  checkPeople(source);
   const data = await openAppData(source.dataDir, source.linked.definition.id, { log, ...(clock === undefined ? {} : { clock }) });
   let server: AppServer;
   try {
     checkInstance(source, data);
-    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, interactionMs, agent, agentFor, agentOptions, clock, online: options.online !== false, pageGraceMs, developer: options.developer === true, bounds: options.bounds, closeMs });
+    server = new AppServer({ source, data, script: page.script, limits, log, approvalMs, interactionMs, agent, agentFor, agentOptions, clock, online: options.online !== false, pageGraceMs, developer: options.developer === true, bounds: options.bounds, closeMs, headersMs, headersCheckMs });
     await server.listen(port);
   } catch (e) {
     await data.close();

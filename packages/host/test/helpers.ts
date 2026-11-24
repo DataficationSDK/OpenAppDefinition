@@ -98,10 +98,16 @@ export interface RawResponse {
   body: string;
 }
 
-/** A request with exactly the headers given (plus `Host` unless it is given), through no client library. */
+/**
+ * A request with exactly the headers given (plus `Host` unless it is given,
+ * and, with a body, its `Content-Length` as a browser sends it unless a
+ * length or `Transfer-Encoding` is given), through no client library.
+ */
 export function raw(port: number, options: { method?: string; path: string; headers?: Record<string, string>; body?: string | Buffer }): Promise<RawResponse> {
   return new Promise((resolveResponse, reject) => {
     const headers: Record<string, string> = { host: `127.0.0.1:${port}`, ...(options.headers ?? {}) };
+    const named = new Set(Object.keys(headers).map((k) => k.toLowerCase()));
+    if (options.body !== undefined && !named.has('content-length') && !named.has('transfer-encoding')) headers['content-length'] = String(Buffer.byteLength(options.body));
     const req = request({ host: '127.0.0.1', port, method: options.method ?? 'GET', path: options.path, headers, agent: false, setHost: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
@@ -212,6 +218,19 @@ export class HeadlessPage {
       if (msg.type === 'status') this.status = msg;
     }
     this.notify();
+  }
+
+  /**
+   * Calls `listener` whenever the page has received something (a message of
+   * the host or the view session, or the end of its stream). Returns a
+   * function that removes it.
+   */
+  onChange(listener: () => void): () => void {
+    const entry = (): void => listener();
+    this.waiters.add(entry);
+    return () => {
+      this.waiters.delete(entry);
+    };
   }
 
   /** Resolves when `test` holds, checking after every message; rejects after `timeoutMs`. */

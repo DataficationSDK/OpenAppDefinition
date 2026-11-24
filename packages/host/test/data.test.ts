@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { sealSnapshot } from '@openappdefinition/grants';
-import type { ApprovalRequest, Approver, Decision, Principal } from '@openappdefinition/runtime';
+import { ManualClock } from '@openappdefinition/runtime';
+import type { ApprovalRequest, Approver, Decision, Principal, ProviderInstance } from '@openappdefinition/runtime';
+import { schedulerProvider } from '@openappdefinition/providers';
+import type { SchedulerProvider } from '@openappdefinition/providers';
+import { wakesWhileWorking } from '../src/data.ts';
 import { FileStateStorage, HostError, assembleHost, loadInstance, loadSource, openAppData, writeFileAtomic } from '../src/index.ts';
 import { counterDefinition, tempDir, writeApp } from './helpers.ts';
 
@@ -339,32 +343,134 @@ test('one save is of one moment: a change made after it began is in none of its 
   assert.equal(JSON.parse(read('wakes.json')).wakes, 'later wakes');
 });
 
-test('the wakes file waits while work runs, and stays as it was once the host stops with work still running', async (t) => {
+/** A scheduler kept by `app`, connected for its instance, with the keys it wakes in `heard`. */
+async function keptScheduler(app: Awaited<ReturnType<typeof openAppData>>, clock: ManualClock, heard: string[]): Promise<{ scheduler: SchedulerProvider; wakeAt: (key: string, at: string) => Promise<unknown>; instance: ProviderInstance }> {
+  const scheduler = schedulerProvider({ clock });
+  const probe = schedulerProvider({ clock });
+  app.keepWakes(scheduler, {
+    fits: (s) => {
+      try {
+        probe.restore(s);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+  const instance = (await scheduler.connect({}, { app: { id: app.appId, instance: app.instance }, alias: 'clock', part: [] })) as ProviderInstance;
+  instance.subscribe!('wake', (w) => heard.push((w as { key: string }).key));
+  const about = { person: { id: 'maria', name: 'Maria' }, from: [] };
+  const ctx = { principal: { id: 'maria', kind: 'person', name: 'Maria', roles: [], onBehalfOf: null }, person: { id: 'maria', name: 'Maria' }, signal: new AbortController().signal, about };
+  return { scheduler, instance, wakeAt: (key, at) => instance.call('wakeAt', { key, at }, ctx as never) };
+}
+
+function wakesIn(file: string): { key: string; at: string }[] {
+  return (JSON.parse(readFileSync(file, 'utf8')) as { wakes: { key: string; at: string }[] }).wakes.map((w) => ({ key: w.key, at: w.at }));
+}
+
+/** The data directory as a crash would leave it now: a copy, without the lock of this process. */
+function crashedCopy(t: Parameters<typeof tempDir>[0], data: string, appId: string): string {
+  const copy = join(tempDir(t), 'data');
+  cpSync(data, copy, { recursive: true });
+  rmSync(join(copy, 'apps', appId, 'lock'));
+  return copy;
+}
+
+test('while work runs, a wake set meanwhile is saved at once, a wake that fired stays until its work ends, and both fire after a crash', async (t) => {
   const data = join(tempDir(t), 'data');
   const appId = 'com.example.held';
-  const app = await openAppData(data, appId, { persistDelayMs: 60_000 });
+  const clock = new ManualClock('2026-11-13T09:00:00Z');
+  const app = await openAppData(data, appId, { persistDelayMs: 60_000, clock });
   t.after(() => app.close());
-  let wakes = 'reminder';
+  const heard: string[] = [];
+  const { scheduler, wakeAt } = await keptScheduler(app, clock, heard);
   let busy = false;
-  app.keepWakes({ restore() {}, pending: () => [], clearPending() {}, snapshot: () => ({ wakes }), onChange: () => () => {} } as never);
   app.holdWakesWhile(() => busy);
   const file = join(data, 'apps', appId, 'wakes.json');
-  wakes = 'reminder, later';
+  await wakeAt('reminder', '2026-11-13T10:00:00Z');
   await app.flush();
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).wakes, 'reminder, later');
-  // A wake fired and its work runs: the file keeps the wake until a save finds no work running.
-  wakes = 'later';
+  assert.deepEqual(wakesIn(file), [{ key: 'reminder', at: '2026-11-13T10:00:00Z' }]);
+
+  // A slow call is in flight when the reminder fires; meanwhile a person sets another wake.
   busy = true;
+  clock.advance(3_600_000);
+  assert.deepEqual(heard, ['reminder']);
+  assert.deepEqual(scheduler.pending(), [], 'the scheduler no longer holds the wake that fired');
+  await wakeAt('later', '2026-11-13T12:00:00Z');
   await app.flush();
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).wakes, 'reminder, later');
+  assert.deepEqual(wakesIn(file), [{ key: 'later', at: '2026-11-13T12:00:00Z' }, { key: 'reminder', at: '2026-11-13T10:00:00Z' }], 'the wake set meanwhile is in the file, and the one that fired is still there');
+
+  // The process ends here: a new start fires both, the one that fired at once and the one set at its time.
+  const copy = crashedCopy(t, data, appId);
+  const after = new ManualClock('2026-11-13T10:30:00Z');
+  const again = await openAppData(copy, appId, { persistDelayMs: 60_000, clock: after });
+  t.after(() => again.close());
+  const heardAgain: string[] = [];
+  await keptScheduler(again, after, heardAgain);
+  assert.deepEqual(heardAgain, ['reminder']);
+  after.advance(90 * 60_000);
+  assert.deepEqual(heardAgain, ['reminder', 'later']);
+
+  // Still in the first process, the work ends: the next save writes neither more nor less than the scheduler holds.
   busy = false;
   await app.flush();
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).wakes, 'later');
-  // Stopped with work still running: the file is left as it was last saved.
-  wakes = '';
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), JSON.parse(JSON.stringify(scheduler.snapshot())));
+  assert.deepEqual(wakesIn(file), [{ key: 'later', at: '2026-11-13T12:00:00Z' }]);
+});
+
+test('a wake that sets itself again keeps its due firing in the file until its work ends', async (t) => {
+  const data = join(tempDir(t), 'data');
+  const appId = 'com.example.ticks';
+  const clock = new ManualClock('2026-11-13T09:00:00Z');
+  const app = await openAppData(data, appId, { persistDelayMs: 60_000, clock });
+  t.after(() => app.close());
+  const heard: string[] = [];
+  const { wakeAt } = await keptScheduler(app, clock, heard);
+  let busy = false;
+  app.holdWakesWhile(() => busy);
+  const file = join(data, 'apps', appId, 'wakes.json');
+  await wakeAt('tick', '2026-11-13T10:00:00Z');
+  await app.flush();
+  busy = true;
+  clock.advance(3_600_000);
+  assert.deepEqual(heard, ['tick']);
+  // Its work sets the next tick at once, and is still running.
+  await wakeAt('tick', '2026-11-13T11:00:00Z');
+  await app.flush();
+  assert.deepEqual(wakesIn(file), [{ key: 'tick', at: '2026-11-13T10:00:00Z' }]);
+  busy = false;
+  await app.flush();
+  assert.deepEqual(wakesIn(file), [{ key: 'tick', at: '2026-11-13T11:00:00Z' }]);
+});
+
+test('a host that stops with work still running keeps the wake that fired and the one set meanwhile', async (t) => {
+  const data = join(tempDir(t), 'data');
+  const appId = 'com.example.frozen';
+  const clock = new ManualClock('2026-11-13T09:00:00Z');
+  const app = await openAppData(data, appId, { persistDelayMs: 60_000, clock });
+  t.after(() => app.close());
+  const heard: string[] = [];
+  const { wakeAt } = await keptScheduler(app, clock, heard);
+  app.holdWakesWhile(() => true);
+  const file = join(data, 'apps', appId, 'wakes.json');
+  await wakeAt('reminder', '2026-11-13T10:00:00Z');
+  await app.flush();
+  clock.advance(3_600_000);
+  await wakeAt('later', '2026-11-13T12:00:00Z');
   app.freezeWakes();
   await app.close();
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).wakes, 'later');
+  assert.deepEqual(wakesIn(file).map((w) => w.key), ['later', 'reminder']);
+});
+
+test('a kept wake that would take the wakes file past what the scheduler restores is left out', () => {
+  const wake = (key: string, at: string) => ({ app: { id: 'a.b', instance: 'i' }, part: [], alias: 'clock', from: [], key, at, person: null, about: { from: [] }, held: false });
+  const last = JSON.stringify({ format: 'oad-wakes', version: 1, wakes: [wake('one', '2026-11-13T09:00:00Z'), wake('two', '2026-11-13T09:30:00Z')] });
+  const now = JSON.stringify({ format: 'oad-wakes', version: 1, wakes: [wake('set', '2026-11-13T12:00:00Z')] });
+  const at = Date.parse('2026-11-13T10:00:00Z');
+  const keys = (text: string): string[] => (JSON.parse(text) as { wakes: { key: string }[] }).wakes.map((w) => w.key);
+  assert.deepEqual(keys(wakesWhileWorking(last, now, at)), ['set', 'one', 'two']);
+  assert.deepEqual(keys(wakesWhileWorking(last, now, at, (s) => (s as { wakes: unknown[] }).wakes.length <= 2)), ['set', 'one'], 'the earliest that fits is kept, the wake set meanwhile always');
+  assert.deepEqual(keys(wakesWhileWorking(last, now, Date.parse('2026-11-13T09:10:00Z'))), ['set', 'one'], 'a wake not yet due is not kept from the file');
 });
 
 test('a file an earlier version of this host wrote is refused in its own words, names the file, and nothing is changed', async (t) => {
@@ -417,4 +523,112 @@ test('a file an earlier version of this host wrote is refused in its own words, 
   writeFileSync(join(dir, 'audit.json'), good['audit.json']!.slice(0, 40));
   const err = await refused(definition, data);
   assert.ok(err.message.includes(join(dir, 'audit.json')), err.message);
+});
+
+/** What the save writes, in the order it writes it (see "Atomic" in the README). */
+const SAVE_ORDER = ['files', 'records.json', 'state.json', 'grants.json', 'audit.json', 'index.json', 'wakes.json'];
+
+/** The files of an app's folder that differ between two copies of the data directory, in the order a save writes them. */
+function changedFiles(before: string, after: string, app: string): string[] {
+  const read = (data: string, name: string): string | undefined => {
+    try {
+      return readFileSync(join(data, 'apps', app, name), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  const names = new Set([...readdirSync(join(before, 'apps', app)), ...readdirSync(join(after, 'apps', app))].filter((n) => n !== 'lock'));
+  const changed = [...names].filter((n) => n === 'files' || read(before, n) !== read(after, n));
+  for (const n of changed) assert.ok(SAVE_ORDER.includes(n), `${n} has a place in the order of a save`);
+  return changed.filter((n) => n !== 'files' || readdirSync(join(after, 'apps', app)).includes('files')).sort((a, b) => SAVE_ORDER.indexOf(a) - SAVE_ORDER.indexOf(b));
+}
+
+/**
+ * Walks one save step by step: after each file it puts in place, a copy of
+ * the data directory as a crash would leave it opens, and holds what was
+ * there before the save or what is there after it.
+ */
+async function walkSave(t: Parameters<typeof tempDir>[0], before: string, after: string, app: string, holds: (d: Awaited<ReturnType<typeof openAppData>>) => 'before' | 'after' | 'neither'): Promise<string[]> {
+  const steps = changedFiles(before, after, app);
+  assert.ok(steps.includes('index.json') && steps.includes('grants.json'), steps.join(', '));
+  const seen: string[] = [];
+  for (let k = 0; k <= steps.length; k++) {
+    const crash = join(tempDir(t), 'data');
+    cpSync(before, crash, { recursive: true });
+    for (const name of steps.slice(0, k)) cpSync(join(after, 'apps', app, name), join(crash, 'apps', app, name), { recursive: true });
+    const opened = await openAppData(crash, app);
+    try {
+      const state = holds(opened);
+      assert.notEqual(state, 'neither', `after ${steps.slice(0, k).join(', ') || 'nothing'} was put in place`);
+      seen.push(state);
+    } finally {
+      await opened.close();
+    }
+  }
+  return seen;
+}
+
+test('a crash at any point of the first save, and of a later one, leaves a folder that opens and holds the grants from before the save or from after it', async (t) => {
+  const app = 'com.example.walk';
+  const root = tempDir(t);
+  const copy = (name: string, data: string): string => {
+    const to = join(root, name);
+    cpSync(data, to, { recursive: true });
+    return to;
+  };
+  const data = join(root, 'live');
+  // Created: the index names no grants and no audit log yet.
+  const created = await openAppData(data, app);
+  const ref = { id: app, instance: created.instance };
+  await created.close();
+  const atCreation = copy('created', data);
+  // The first save: the owner's access, its audit record and a stored value.
+  const first = await openAppData(data, app);
+  first.grants.install(ref, { id: 'ana', kind: 'person' }, { roles: '*' });
+  await first.storage.save({ app, instance: ref.instance, scope: 'shared', person: '', device: '', entry: 'count' }, 1, null);
+  await first.close();
+  const afterFirst = copy('first', data);
+  const owner = (d: Awaited<ReturnType<typeof openAppData>>): string | undefined => d.grants.owner(ref)?.id;
+  const members = (d: Awaited<ReturnType<typeof openAppData>>): string[] => d.grants.list({ kind: 'access', app: ref, valid: true }).map((g) => g.holder.id).filter((id) => id !== 'ana');
+  const firstWalk = await walkSave(t, atCreation, afterFirst, app, (d) => (owner(d) === undefined ? 'before' : owner(d) === 'ana' ? 'after' : 'neither'));
+  assert.equal(firstWalk[0], 'before');
+  assert.equal(firstWalk.at(-1), 'after');
+  // A later save: a member is given access.
+  const later = await openAppData(data, app);
+  later.grants.grantAccess(ref, { id: 'ben', kind: 'person' }, { actions: '*', resources: '*' }, { id: 'ana', kind: 'person' });
+  await later.close();
+  const afterLater = copy('later', data);
+  const laterWalk = await walkSave(t, afterFirst, afterLater, app, (d) => (owner(d) !== 'ana' ? 'neither' : members(d).length === 0 ? 'before' : members(d).join() === 'ben' ? 'after' : 'neither'));
+  assert.equal(laterWalk[0], 'before');
+  assert.equal(laterWalk.at(-1), 'after');
+});
+
+test('a first save cut short after the snapshots were put in place but before the index opens with them; a snapshot whose seal is bad is still refused', async (t) => {
+  const app = 'com.example.crash';
+  const root = tempDir(t);
+  const data = join(root, 'data');
+  const created = await openAppData(data, app);
+  const ref = { id: app, instance: created.instance };
+  await created.close();
+  const indexAtCreation = readFileSync(join(data, 'apps', app, 'index.json'), 'utf8');
+  const first = await openAppData(data, app);
+  first.grants.install(ref, { id: 'ana', kind: 'person' }, { roles: '*' });
+  await first.close();
+  // The crash: the snapshots are new, the index is the one written at creation.
+  writeFileSync(join(data, 'apps', app, 'index.json'), indexAtCreation);
+  const again = await openAppData(data, app);
+  assert.equal(again.grants.owner(ref)?.id, 'ana');
+  await again.close();
+  // The next save names them, and the folder opens as usual.
+  const named = await openAppData(data, app);
+  assert.equal(named.grants.owner(ref)?.id, 'ana');
+  await named.close();
+  // A grants file the index does not name, whose seal does not hold, is refused as before, and nothing is changed.
+  writeFileSync(join(data, 'apps', app, 'index.json'), indexAtCreation);
+  const grantsPath = join(data, 'apps', app, 'grants.json');
+  const sealed = JSON.parse(readFileSync(grantsPath, 'utf8')) as { text: string };
+  writeFileSync(grantsPath, JSON.stringify({ ...sealed, text: sealed.text.replace('ana', 'eve') }));
+  const edited = readFileSync(grantsPath, 'utf8');
+  await assert.rejects(openAppData(data, app), (e: HostError) => e.code === 'host.data' && /could not be trusted/.test(e.message));
+  assert.equal(readFileSync(grantsPath, 'utf8'), edited);
 });

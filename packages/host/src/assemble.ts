@@ -8,7 +8,9 @@
  * and audit log.
  */
 import { randomUUID } from 'node:crypto';
-import { FileStore, controlProviders, providersFor } from '@openappdefinition/providers';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { FileStore, controlProviders, providersFor, schedulerProvider } from '@openappdefinition/providers';
 import type { ControlledAnswer, InteractionHost, ProviderControl, ProviderSet, ProvidersForOptions } from '@openappdefinition/providers';
 import type { AgentFileRef, AgentFiles } from '@openappdefinition/mcp';
 import { Host, SystemClock } from '@openappdefinition/runtime';
@@ -18,7 +20,8 @@ import type { AppData } from './data.ts';
 import { HostError, messageOf } from './errors.ts';
 import type { LoadedSource } from './source.ts';
 import { MAX_DEVICES } from './source.ts';
-import { WaitingUploads } from './uploads.ts';
+import { terminalText } from './text.ts';
+import { WaitingUploads, membersShare } from './uploads.ts';
 import { WorkInFlight, watchedProviders, watchedRunner } from './work.ts';
 
 export interface AssembleOptions {
@@ -252,7 +255,8 @@ export class StoppableClock implements Clock {
 export function assembleHost(source: LoadedSource, data: AppData, options: AssembleOptions): Assembled {
   const clock = new StoppableClock(options.clock ?? new SystemClock());
   // File ids and uris are unguessable: the store's own ids carry 128 random bits.
-  const files = new FileStore({ clock });
+  // The members' share holds for every file a member causes, whichever way it enters the store.
+  const files: FileStore = new FileStore({ clock, check: membersShare(() => files, source.people[0]?.id ?? source.person.id) });
   data.files.attach(files, () => data.changed());
   const people = options.people;
   const notify = people === undefined ? {} : { canNotify: (to: string, from: { id: string }) => to === from.id || people().includes(to) };
@@ -268,7 +272,19 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
   try {
     // An example's records and the wakes it set survive a restart.
     data.keepRecords(providers.records);
-    if (providers.reference.scheduler !== undefined) data.keepWakes(providers.reference.scheduler);
+    if (providers.reference.scheduler !== undefined) {
+      // A scheduler of the same options, never connected, says whether a wakes file would be restored.
+      const probe = schedulerProvider({ ...options.providers?.scheduler, clock });
+      const fits = (snapshot: unknown): boolean => {
+        try {
+          probe.restore(snapshot);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      data.keepWakes(providers.reference.scheduler, { fits });
+    }
   } catch (e) {
     data.files.detach();
     throw e;
@@ -406,8 +422,7 @@ export function agentFiles(assembled: Assembled, log: (line: string) => void): A
     },
     add: (file, holder) => {
       const person = holder.agent.onBehalfOf?.kind === 'person' ? holder.agent.onBehalfOf.id : null;
-      // An agent of a member hands files over within the members' share, as the member's own uploads are.
-      if (person !== null) assembled.uploads.checkShare(person, holder.app, file.bytes.byteLength);
+      // Handed over for that person: an agent of a member is held to the members' share by the store's check.
       const ref = assembled.files.add({ name: file.name, mediaType: file.mediaType, bytes: file.bytes }, holder.app, { person, via: 'host' });
       const r = ref as unknown as Record<string, unknown>;
       if (typeof r['uri'] !== 'string' || typeof r['id'] !== 'string' || typeof r['name'] !== 'string' || typeof r['mediaType'] !== 'string') {
@@ -423,14 +438,23 @@ export function agentFiles(assembled: Assembled, log: (line: string) => void): A
   };
 }
 
-/** Loads a person's session on the instance kept in the data directory, on one of their devices. */
+/**
+ * Loads a person's session on the instance kept in the data directory, on
+ * one of their devices. For the owner, the roles given for them (`roles`, or
+ * the first person's `roles`) are the roles they are given when the app is
+ * first set up here; left out, they hold every role the app declares. On an
+ * instance that exists, `checkInstance` has refused roles that differ.
+ */
 export async function loadInstance(assembled: Assembled, source: LoadedSource, data: AppData, options: { principal?: Principal; device?: string; allow?: string[]; ownerRoles?: string[] } = {}): Promise<LoadResult> {
+  const principal = options.principal ?? source.person;
+  const owner = source.people[0];
+  const ownerRoles = options.ownerRoles ?? (owner !== undefined && principal.kind === 'person' && principal.id === owner.id ? owner.roles : undefined);
   return assembled.host.load(source.definition, {
-    principal: options.principal ?? source.person,
+    principal,
     instance: data.instance,
     ...(options.device === undefined ? {} : { device: options.device }),
     ...(options.allow === undefined ? {} : { allow: options.allow }),
-    ...(options.ownerRoles === undefined ? {} : { ownerRoles: options.ownerRoles }),
+    ...(ownerRoles === undefined ? {} : { ownerRoles }),
   });
 }
 
@@ -445,4 +469,131 @@ export function missingRequired(result: LoadResult): string[] {
 export function loadFailure(result: Extract<LoadResult, { ok: false }>): HostError {
   const details = result.report.items.filter((i) => i.status === 'missing' && i.note !== undefined).map((i) => `  ${i.kind} ${i.name}: ${i.note}`);
   return new HostError('host.load', `The app could not be loaded: ${result.error.message}${details.length > 0 ? `\n${details.slice(0, 20).join('\n')}` : ''}`, { diagnostics: result.diagnostics });
+}
+
+/** How long closing waits for work that is running, by default. */
+export const DEFAULT_CLOSE_MS = 5_000;
+
+/** Reads `timeouts.closeMs`: a whole number of milliseconds, 5000 when absent. */
+export function closeMsOf(timeouts: { closeMs?: unknown } | undefined): number {
+  const v = timeouts?.closeMs;
+  if (v === undefined) return DEFAULT_CLOSE_MS;
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0 || v > 2_147_483_647) throw new HostError('host.options', 'timeouts.closeMs must be a whole number of milliseconds.');
+  return v;
+}
+
+/**
+ * Waits, as a host closes, until the runtime has no work running, at most
+ * `closeMs` on the host's clock. When the limit passes first, says so in one
+ * line and keeps the wakes from then on as while work runs, so a wake whose
+ * work did not finish fires again at the next start.
+ */
+export async function settleWork(assembled: Assembled, data: AppData, closeMs: number, log: (line: string) => void): Promise<void> {
+  if (await assembled.settle(closeMs)) return;
+  log(`work the app was doing was cut short after ${closeMs} ms; a wake whose work did not finish fires again at the next start`);
+  data.freezeWakes();
+}
+
+export function sameRoles(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  if (a === undefined || a.length !== b.length) return false;
+  const s = [...a].sort();
+  return [...b].sort().every((x, i) => x === s[i]);
+}
+
+/** Every role the definition and its parts declare, sorted. */
+function declaredRoles(linked: LoadedSource['linked']): string[] {
+  const out = new Set<string>();
+  const visit = (l: LoadedSource['linked'], depth: number): void => {
+    const roles = (l.definition as { roles?: unknown }).roles;
+    if (roles !== null && typeof roles === 'object') for (const name of Object.keys(roles)) out.add(name);
+    if (depth < 16) for (const part of Object.values(l.parts ?? {})) visit(part, depth + 1);
+  };
+  visit(linked, 0);
+  return [...out].sort();
+}
+
+function listed(names: readonly string[]): string {
+  return names.length === 0 ? 'none' : names.join(', ');
+}
+
+/**
+ * The roles given, checked against the app before anything is opened,
+ * listened on, written or asked: every role is one the app declares, and,
+ * when the app is not set up in the data directory yet, a member's roles are
+ * among the owner's, since a member's access is given from the owner's own
+ * (the owner holds every declared role unless their roles are named). For
+ * an instance that exists, `checkInstance` checks the people against what
+ * is stored once the data directory is open.
+ */
+export function checkPeople(source: LoadedSource): void {
+  const declared = declaredRoles(source.linked);
+  for (const p of source.people) {
+    for (const role of p.roles ?? []) {
+      if (!declared.includes(role)) {
+        // Worded so that it reads correctly whatever the owner is called (the short form calls them You).
+        const words = p.owner
+          ? `The role ${terminalText(role, 80)}, given to the owner, ${terminalText(p.name, 80)}, is not one this app declares.`
+          : `${terminalText(p.name, 80)} is given the role ${terminalText(role, 80)}, which this app does not declare.`;
+        throw new HostError('host.options', `${words} It declares: ${listed(declared)}.`);
+      }
+    }
+  }
+  if (!existsSync(join(source.dataDir, 'apps', source.linked.definition.id, 'index.json'))) checkFirstRun(source);
+}
+
+/** A member's roles are among those the owner is given for the first set up. */
+function checkFirstRun(source: LoadedSource): void {
+  const people = source.people;
+  const first = people[0]!;
+  const ownerRoles = first.roles ?? declaredRoles(source.linked);
+  for (const p of people.slice(1)) {
+    const missing = (p.roles ?? []).find((r) => !ownerRoles.includes(r));
+    if (missing !== undefined) {
+      throw new HostError(
+        'host.options',
+        `${terminalText(p.name, 80)} is given the role ${terminalText(missing, 80)}, which the owner, ${terminalText(first.name, 80)}, does not hold: a member's roles come from the owner's. Leave the owner's roles out so that the owner holds every role, or give the owner ${terminalText(missing, 80)} too.`,
+      );
+    }
+  }
+}
+
+/**
+ * The people given, checked against the instance the data directory already
+ * holds, before anything listens, is written or is asked: whoever set the
+ * app up here stays its owner; the owner's roles were set then and do not
+ * change; and a member's roles are among those the owner really holds.
+ */
+export function checkInstance(source: LoadedSource, data: AppData): void {
+  const ref = { id: data.appId, instance: data.instance };
+  const stored = data.grants.owner(ref);
+  // Nobody set the app up here yet: the people are checked as for a first run.
+  if (stored === undefined) return checkFirstRun(source);
+  const people = source.people;
+  const first = people[0]!;
+  if (stored.id !== first.id) {
+    throw new HostError(
+      'host.options',
+      `This app was set up in this data directory by ${terminalText(stored.id, 80)}, who stays its owner: whoever set an app up here owns it for as long as its data is kept. Name ${terminalText(stored.id, 80)} first among the people, or use another data directory.`,
+    );
+  }
+  const declared = declaredRoles(source.linked);
+  const access = data.grants.list({ kind: 'access', app: ref, holder: stored.id, valid: true }).find((g) => g.holder.kind === 'person' && g.holder.id === stored.id && g.issuer.id === stored.id);
+  const held = access?.roles;
+  const ownerRoles = held === '*' || held === undefined ? declared : [...held].sort();
+  const words = held === '*' || held === undefined ? 'every role the app declares' : ownerRoles.length === 0 ? 'no roles' : `the roles ${listed(ownerRoles)}`;
+  if (first.roles !== undefined && !sameRoles(first.roles, ownerRoles)) {
+    throw new HostError(
+      'host.options',
+      `The owner, ${terminalText(first.name, 80)}, holds ${words}. An owner's roles were set when the app was first set up here and do not change. Leave the owner's roles out, or give exactly those.`,
+    );
+  }
+  for (const p of people.slice(1)) {
+    const missing = (p.roles ?? []).find((r) => !ownerRoles.includes(r));
+    if (missing !== undefined) {
+      throw new HostError(
+        'host.options',
+        `${terminalText(p.name, 80)} is given the role ${terminalText(missing, 80)}, which the owner, ${terminalText(first.name, 80)}, does not hold: a member's roles come from the owner's, and the owner's were set when the app was first set up here. Give ${terminalText(p.name, 80)} only roles among: ${listed(ownerRoles)}.`,
+      );
+    }
+  }
 }

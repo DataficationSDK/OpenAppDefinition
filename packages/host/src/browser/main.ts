@@ -17,6 +17,7 @@ import type { FileRefLike, RemoteSession, ViewTransport } from '@openappdefiniti
 import { createShell, declinedPermissions, quotedName } from '@openappdefinition/web';
 import type { AppInfoSource, Shell } from '@openappdefinition/web';
 import type { DeclinedAtLoad } from '@openappdefinition/runtime';
+import { refusalText, refusalWords } from './refusal.ts';
 
 interface PageData {
   name: string;
@@ -64,8 +65,15 @@ function fromBase64(text: string): Uint8Array {
 
 /** Hands a file the person chose to the host, which keeps it for this instance as handed over by this person. */
 async function uploadOne(name: string, mediaType: string, bytes: Uint8Array): Promise<FileRefLike> {
-  const ref = await postJson('upload', { name, mediaType: mediaType === '' ? 'application/octet-stream' : mediaType, data: toBase64(bytes) });
-  return ref as FileRefLike;
+  const res = await post('upload', JSON.stringify({ name, mediaType: mediaType === '' ? 'application/octet-stream' : mediaType, data: toBase64(bytes) }));
+  // A refusal says why in the host's own words (a file chosen earlier not used yet, the room for the people who share the app used up), kept as text.
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    // The words also travel as `words`, which the file input shows the person.
+    const words = refusalWords(res.status, body);
+    throw Object.assign(new Error(refusalText(res.status, body)), words === undefined ? {} : { words });
+  }
+  return (await res.json()) as FileRefLike;
 }
 
 async function upload(files: File[]): Promise<FileRefLike[]> {

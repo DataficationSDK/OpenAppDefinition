@@ -21,10 +21,13 @@
  *
  * The people who are not the owner may together hold at most three quarters
  * of the instance's files and bytes in the file store, so that the owner
- * always has room; past that share a member's upload is refused and the
- * owner's is not.
+ * always has room; past that share a member's file is refused and the
+ * owner's is not. The host gives that rule to the file store as its check
+ * (`membersShare`), so it holds for every file a member causes: an upload, a
+ * file chosen in a step or captured, one the app saves or produces for them,
+ * and one their agent hands over.
  */
-import type { FileRef, FileStore } from '@openappdefinition/providers';
+import type { FileEntry, FileRef, FileStore } from '@openappdefinition/providers';
 import type { AppRef, Clock } from '@openappdefinition/runtime';
 import type { FileFolder } from './files.ts';
 
@@ -60,6 +63,36 @@ interface Waiting {
 
 /** An upload refused before anything was stored, with words for the person. */
 export class UploadRefused extends Error {}
+
+/** What the file store tells its check about a file about to enter an instance (the providers package's `FileEntry`). */
+export type { FileEntry };
+
+/**
+ * The members' share as a check for the file store (`FileStoreOptions.check`):
+ * refuses a file of `size` bytes for `app` that a person other than `owner`
+ * hands over or causes when the people other than the owner would then hold
+ * more than their share of the instance's files or bytes. A file of the
+ * owner, or of no person, is not bound by it. Throws `UploadRefused`.
+ */
+export function membersShare(store: () => FileStore, owner: string): (entry: FileEntry) => void {
+  return ({ size, app, person }) => {
+    if (person === null || person === owner) return;
+    const s = store();
+    const maxFiles = Math.floor(s.maxFilesPerInstance * MEMBERS_SHARE);
+    const maxBytes = Math.floor(s.maxBytesPerInstance * MEMBERS_SHARE);
+    let files = 0;
+    let bytes = 0;
+    for (const f of s.list()) {
+      const h = s.handings(f.id).find((x) => x.app.id === app.id && x.app.instance === app.instance);
+      if (h === undefined || h.person === null || h.person === owner) continue;
+      files++;
+      bytes += f.size ?? 0;
+    }
+    if (files + 1 > maxFiles || bytes + size > maxBytes) {
+      throw new UploadRefused('the files the people who share this app gave it take all the room it keeps for them. The owner can still add files, and room comes back as files are removed.');
+    }
+  };
+}
 
 /** The uploads of one instance that nothing took yet. */
 export class WaitingUploads {
@@ -98,22 +131,13 @@ export class WaitingUploads {
   /**
    * Keeps a file `person` uploaded to the instance `app`, waiting for
    * something to take it. Throws `UploadRefused` when this person has as
-   * many uploads waiting as allowed, or when the members' share is used up;
-   * the store's own refusals pass through. Nothing is stored when it throws.
+   * many uploads waiting as allowed; the store's own refusals pass through,
+   * the members' share among them when the store was given `membersShare`
+   * as its check. Nothing is stored when it throws.
    */
   add(content: { name: string; mediaType: string; bytes: Uint8Array }, app: AppRef, person: string): FileRef {
     const size = content.bytes.byteLength;
-    let files = 0;
-    let bytes = 0;
-    for (const w of this.waiting.values()) {
-      if (w.person !== person) continue;
-      files++;
-      bytes += w.bytes;
-    }
-    if (files + 1 > this.maxFiles || bytes + size > this.maxBytes) {
-      throw new UploadRefused(`files you chose earlier were not used yet (${files} waiting). Finish or cancel what you chose them for, then choose this file again; a file nothing used is let go after a while.`);
-    }
-    this.checkShare(person, app, size);
+    this.check(person, size);
     const ref = this.store.add(content, app, { person, via: 'pick' });
     const id = ref.id;
     const timer = this.clock.setTimer(() => this.expire(id), this.timeoutMs);
@@ -123,25 +147,32 @@ export class WaitingUploads {
   }
 
   /**
-   * Refuses a file of `size` bytes handed over by `person` when they are not
-   * the owner and the people other than the owner would then hold more than
-   * their share of the instance's files or bytes. Throws `UploadRefused`.
+   * Refuses one more upload of at least `size` bytes by `person` when they
+   * have as many uploads waiting as allowed, or it would take the bytes they
+   * have waiting past what is allowed. Throws `UploadRefused`.
    */
-  checkShare(person: string, app: AppRef, size: number): void {
-    if (person === this.owner) return;
-    const maxFiles = Math.floor(this.store.maxFilesPerInstance * MEMBERS_SHARE);
-    const maxBytes = Math.floor(this.store.maxBytesPerInstance * MEMBERS_SHARE);
+  check(person: string, size: number): void {
     let files = 0;
     let bytes = 0;
-    for (const f of this.store.list()) {
-      const h = this.store.handings(f.id).find((x) => x.app.id === app.id && x.app.instance === app.instance);
-      if (h === undefined || h.person === null || h.person === this.owner) continue;
+    for (const w of this.waiting.values()) {
+      if (w.person !== person) continue;
       files++;
-      bytes += f.size ?? 0;
+      bytes += w.bytes;
     }
-    if (files + 1 > maxFiles || bytes + size > maxBytes) {
-      throw new UploadRefused('the files the people who share this app gave it take all the room it keeps for them. The owner can still add files, and room comes back as files are removed.');
+    if (files === 0 && size > this.maxBytes) throw new UploadRefused('the file is larger than the files chosen here may be together while they wait to be used.');
+    if (files + 1 > this.maxFiles || bytes + size > this.maxBytes) {
+      throw new UploadRefused(`files you chose earlier were not used yet (${files} waiting). Finish or cancel what you chose them for, then choose this file again; a file nothing used is let go after a while.`);
     }
+  }
+
+  /**
+   * Refuses a file of `size` bytes handed over by `person` when they are not
+   * the owner and the people other than the owner would then hold more than
+   * their share of the instance's files or bytes (`membersShare`, the same
+   * rule the store's check applies). Throws `UploadRefused`.
+   */
+  checkShare(person: string, app: AppRef, size: number): void {
+    membersShare(() => this.store, this.owner)({ size, app, person, via: 'pick' });
   }
 
   /** The upload behind `id` was taken: it is kept from now on. Returns whether it was waiting. */
@@ -164,6 +195,25 @@ export class WaitingUploads {
   takeNamedIn(text: string): void {
     if (this.waiting.size === 0) return;
     for (const [id, w] of [...this.waiting]) if (w.uri !== '' && text.includes(w.uri)) this.take(id);
+  }
+
+  /** Whether the upload behind `id` is one `person` uploaded that still waits to be taken. */
+  waitsFor(id: string, person: string): boolean {
+    return this.waiting.get(id)?.person === person;
+  }
+
+  /** Removes every upload of `person` still waiting, from the file store and the data folder. Returns how many there were. */
+  removeAll(person: string): number {
+    let n = 0;
+    for (const [id, w] of [...this.waiting]) {
+      if (w.person !== person) continue;
+      n++;
+      this.clock.clearTimer(w.timer);
+      this.waiting.delete(id);
+      this.folder.setWaiting(id, false);
+      this.store.delete(id);
+    }
+    return n;
   }
 
   private forget(id: string): void {

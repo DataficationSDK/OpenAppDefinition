@@ -139,6 +139,17 @@ export class HostRequests {
     return [...this.pending.values()].filter((p) => p.person === person).map((p) => p.message);
   }
 
+  /** Refuses everything waiting for one person, as if it had not been answered. Returns how many there were. */
+  refuseAll(person: string): number {
+    let n = 0;
+    for (const p of [...this.pending.values()]) {
+      if (p.person !== person) continue;
+      n++;
+      p.finish(undefined, false);
+    }
+    return n;
+  }
+
   /** Refuses everything waiting and every later request. */
   close(): void {
     this.closed = true;
