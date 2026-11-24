@@ -12,6 +12,16 @@ The page, titled "Play", leads with the score, the words found and the best scor
 
 One permission when the game first opens: running its own word-list code in a sandbox, with no network or file access, at most 120 times an hour. Nothing is asked later.
 
+## Run it
+
+From the repository's root:
+
+```sh
+node packages/cli/src/bin.ts run examples/word-game/word-game.oad.json
+```
+
+Open the address it prints and allow the word-list code. The reference host serves no voice surface, so words are tapped or typed there.
+
 ## What it exercises
 
 - **A canvas with a scene derived from state.** `scene` is a derived `core:Shape[]`: timer bar, score, the word being built, the message, a row of tiles and three drawn buttons, or, when no round is being played, only an opaque start, pause or end screen.
@@ -24,5 +34,4 @@ One permission when the game first opens: running its own word-list code in a sa
 
 ## Notes
 
-- The reference validator also reports `egress.ungranted` on the canvas `scene` prop, although no shape loads anything from the network. This is a disagreement between the validation chapter and core section 6.3; see the friction log. The app does not request network access to silence it.
 - The app calls no capability operations, so `sample-data.json` is empty.

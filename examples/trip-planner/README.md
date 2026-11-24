@@ -9,13 +9,29 @@ Plans a trip: destination, dates, travelers, expected costs by category, and a s
 What a person sees, on one page titled by the trip ("Trip to Lisbon", or "Plan a trip" before there is one):
 
 - the days to go, the total cost and what is still to save as figures in the title band, with the dates, the number of nights and travelers under the title;
+- when one of the planner's notifications could not be sent, a line saying that notifications are not reaching you, and why, on every device of yours, until one is sent;
 - a **Costs** card: a table of the costs with their amount in US dollars, their category in words and whether they are booked. Picking a cost opens it beside the list, where it can be marked booked or removed;
 - the savings part's **Savings** card (what is saved, a progress bar and what is left), with a button to add cash;
-- a **Before you go** checklist with how many of its tasks are done, and a chart of where the money goes once there are costs in more than one category.
+- a **Before you go** checklist with how many of its tasks are done, and a chart of where the money goes once there are costs in more than one category;
+- forms for the trip's details, a new cost and cash savings. A refusal is shown on the form that was refused, and is gone when that form is cancelled or another one opens.
+
+The trip is paid for each time savings reach its cost: also when the first cost is below what is already saved, and again when a cost is raised and then saved for.
 
 ## What it asks for
 
-One permission when the app first opens, asked by the included part through the planner: seeing deposits into savings accounts (only money coming in, only savings accounts), at most 8 reads a day, for nine months. Notifications are optional and are asked the first time the planner has one to send.
+One permission when the app first opens, asked by the included part through the planner: seeing deposits into savings accounts (only money coming in, only savings accounts), at most 8 reads a day, for nine months. If you allow fewer, a read that falls due beyond your limit is put off until the limit allows it: the savings card keeps the figures of the last read and shows no error, and the read is made then.
+
+Notifications are optional. They are asked of you when something you do first needs one: a cost or cash that pays for the trip, or a departure date two weeks away or less. That holds when your agent does it for you while you have the app open. What you or your agent did waits for your answer and then goes on: allowed, the notice is sent; declined, it is not, and you are not asked again; closed without an answer, it is not sent this time, and you are asked again the next time something you do needs one. A notice that time brings on its own, such as the reminder when departure comes within two weeks or the warning after a bank read shows savings falling behind, asks nobody: until you allow notifications it is not sent, and the page says that notifications are not reaching you. Turn them on in App info.
+
+## Run it
+
+From the repository's root, with the folder that holds Trip savings as a registry, so the included part is found:
+
+```sh
+node packages/cli/src/bin.ts run examples/trip-planner/trip-planner.oad.json --registry examples/trip-savings
+```
+
+Add `--agent` to serve an agent beside you. The page first asks for the part's bank permission; the figures come from `sample-data.json`.
 
 ## What it exercises
 

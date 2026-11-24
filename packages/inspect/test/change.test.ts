@@ -223,7 +223,7 @@ test('a new call that reads no sensitive value says nothing about sensitivity', 
 });
 
 test('a call whose input changes from fixed text to a calculation over sensitive data names the sensitive entry', async () => {
-  const result = await change(tripSavings, (a) => { a.rules.celebrateGoal.do[2].with.body = '=`Saved ${state.bankSaved}`'; });
+  const result = await change(tripSavings, (a) => { a.rules.celebrateGoal.do[3].with.body = '=`Saved ${state.bankSaved}`'; });
   const [c] = outside(result);
   assert.equal(c!.kind, 'changed');
   assert.equal(renderText(c!.text), 'the rule celebrate goal now calls notify to send with different inputs, which acts outside the app. Its inputs include information marked sensitive: deposits (through bank saved).');

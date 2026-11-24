@@ -208,7 +208,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Search: text (if left out, empty text). Described as: “Words the subject must contain.”
         - Limit: a whole number (if left out, 20). Described as: “Most tickets to return, up to 100.”
     - It gives back a list of tickets.
-    - It may be done only when the limit given is at least 1 and the limit given is at most 100. Otherwise it is refused.
+    - It may be done only when (the input includes no value for priority, the priority given is not set or the priority given is one of “urgent”, “high”, “normal” or “low”), the status given is one of “active”, “new”, “open”, “pending”, “solved”, “closed” or “any”, the limit given is at least 1 and the limit given is at most 100. Otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:

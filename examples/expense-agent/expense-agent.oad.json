@@ -142,10 +142,6 @@
       "initial": [],
       "description": "The claims you filed, as the expense system last reported them."
     },
-    "claimsCheckedAt": {
-      "type": "datetime?",
-      "description": "When the expense system was last asked about your claims."
-    },
     "lastDeadlineReminder": {
       "type": "date?",
       "description": "When you were last reminded about the filing deadline, so it happens once per month."
@@ -250,7 +246,7 @@
   },
   "actions": {
     "fileExpenses": {
-      "description": "File one or more receipts as expenses and check each one against your expense policy. Nothing is sent to your organization yet, and an expense can be withdrawn until it is on a claim.",
+      "description": "File one or more receipts as expenses and check each one against your expense policy, after all of them are on file, so two that look alike are both found. Nothing is sent to your organization yet, and an expense can be withdrawn until it is on a claim.",
       "input": {
         "receipts": { "type": "Receipt[]", "description": "The receipts to file, as read from the receipt images." }
       },
@@ -284,9 +280,13 @@
                 "claimId": null,
                 "submittedAt": null
               }
-            },
-            { "send": "check", "to": "review", "key": "=receipt.reference" }
+            }
           ]
+        },
+        {
+          "each": "input.receipts",
+          "as": "receipt",
+          "do": [ { "send": "check", "to": "review", "key": "=receipt.reference" } ]
         },
         {
           "each": "state.expenses.filter(e, e.reference in input.receipts.map(r, r.reference))",
@@ -356,7 +356,6 @@
       "steps": [
         { "call": "claims.listClaims", "with": { "since": "=addDays(env.today, -180)" }, "as": "latest" },
         { "set": "state.knownClaims", "to": "=latest" },
-        { "set": "state.claimsCheckedAt", "to": "=env.now" },
         { "each": "latest", "as": "claim", "do": [ { "run": "settleClaim", "with": { "claim": "=claim" } } ] }
       ]
     },

@@ -143,12 +143,18 @@ for (const name of appNames()) {
   test(`${name}: sample data covers every operation the app uses`, () => {
     const samples = readJson(join(examplesDir, name, 'sample-data.json'));
     assert.ok(isObject(samples), 'sample-data.json must be an object keyed by capability alias');
+    // The scheduler is served by the host itself: a sample answer would replace it, and no wake would come.
+    const doc = readJson(definitionPath(name)) as JsonObject;
+    const capabilities = isObject(doc['capabilities']) ? doc['capabilities'] : {};
+    const byHost = (alias: string): boolean => isObject(capabilities[alias]) && capabilities[alias]['contract'] === 'core:scheduler';
     const missing = [...operationsUsed(definitionPath(name))].filter((op) => {
       const [alias, operation] = op.split('.') as [string, string];
+      if (byHost(alias)) return false;
       const byAlias = samples[alias];
       return !isObject(byAlias) || !Object.hasOwn(byAlias, operation);
     });
     assert.deepEqual(missing, [], `no sample output for: ${missing.join(', ')}`);
+    for (const alias of Object.keys(samples)) assert.equal(byHost(alias), false, `${alias} is the host's scheduler and has no sample`);
   });
 }
 

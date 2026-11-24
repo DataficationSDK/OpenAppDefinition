@@ -13,7 +13,7 @@
     ],
     "icon": "check"
   },
-  "instructions": "Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. approveRequest and rejectRequest need the user's confirmation, and sending back or rejecting needs a note in the user's words.",
+  "instructions": "Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. Deciding a request (approveRequest, sendBackRequest, rejectRequest) and changing the limit are the user's own acts, done at their page: an agent that tries is refused, so tell the user what waits for them instead.",
   "tools": [
     {
       "name": "requestPurchase",
@@ -280,7 +280,7 @@
         ]
       },
       "confirm": false,
-      "conditions": "requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”"
+      "conditions": "requests has an entry where its id is the id given, its requester id is the id of the person the user is or acts for and its status is “draft”"
     },
     {
       "name": "editDraft",
@@ -316,11 +316,11 @@
         ]
       },
       "confirm": false,
-      "conditions": "(requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”), (the amount given, or 1 if there is none) is more than 0, (the length of (the title given, or “unchanged” if there is none) without spaces at either end) is more than 0 and (the length of (the vendor given, or “unchanged” if there is none) without spaces at either end) is more than 0"
+      "conditions": "(requests has an entry where its id is the id given, its requester id is the id of the person the user is or acts for and its status is “draft”), (the amount given, or 1 if there is none) is more than 0, (the length of (the title given, or “unchanged” if there is none) without spaces at either end) is more than 0 and (the length of (the vendor given, or “unchanged” if there is none) without spaces at either end) is more than 0"
     },
     {
       "name": "approveRequest",
-      "description": "Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance.",
+      "description": "Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance. Only the person deciding can do this, not an agent acting for them.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -349,7 +349,7 @@
     },
     {
       "name": "sendBackRequest",
-      "description": "Send a request waiting for you back to the requester to change, saying what needs to change.",
+      "description": "Send a request waiting for you back to the requester to change, saying what needs to change. Only the person deciding can do this, not an agent acting for them.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -374,7 +374,7 @@
     },
     {
       "name": "rejectRequest",
-      "description": "Decline a request waiting for you, saying why. This ends the request.",
+      "description": "Decline a request waiting for you, saying why. This ends the request. Only the person deciding can do this, not an agent acting for them.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -420,11 +420,11 @@
         ]
       },
       "confirm": false,
-      "conditions": "requests has an entry where its id is the id given and its requester id is the user's id"
+      "conditions": "requests has an entry where its id is the id given and its requester id is the id of the person the user is or acts for"
     },
     {
       "name": "setApprovalLimit",
-      "description": "Change the amount above which requests need manager and finance approval. Finance only.",
+      "description": "Change the amount above which requests need manager and finance approval. Finance only, and only the person themselves, not an agent acting for them.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -440,7 +440,7 @@
         ]
       },
       "confirm": false,
-      "conditions": "the user has the finance role and the threshold given is at least 0"
+      "conditions": "the user is a person, the user has the finance role and the threshold given is at least 0"
     },
     {
       "name": "myQueue",

@@ -9,11 +9,21 @@ A team dashboard over the help desk's ticket collection, with two sections.
 - **Tickets** leads with four figures in its title band (open, urgent and unassigned tickets, and the age of the oldest one) and when they were last updated. Below them, the list can be narrowed by priority, status and words in the subject, ordered by any column and paged. Priority and status are badges in words ("High", "Waiting on customer"). Picking a row opens the ticket beside the list, titled by its subject, with its requester, assignee, the date it was opened, how it came in, its number and its last activity.
 - **Overview** shows the same figures and a stacked bar chart of open tickets by priority, split into those waiting on the team and those waiting on the customer. Picking a bar narrows the list to that priority and goes to Tickets.
 
-Both the counts and the list refresh every hour while the dashboard is open. The app never changes a ticket. An agent gets one tool, `findTickets`, and the counts as resources.
+Both the counts and the list refresh every hour while the dashboard is open. The app never changes a ticket. An agent gets one tool, `findTickets`, and the counts as resources. `findTickets` refuses a priority or a status the page does not offer, as the page's filters do.
 
 ## What it asks for
 
-One permission, asked when the app first opens: reading the help desk's tickets, at most 600 reads an hour. Nothing else is asked, then or later.
+One permission, asked when the app first opens: reading the help desk's tickets, at most 600 reads an hour. If you allow fewer, a refresh beyond your limit is put off until the limit allows it: the page keeps the last counts and the last page of tickets and shows no error. Nothing else is asked, then or later.
+
+## Run it
+
+From the repository's root:
+
+```sh
+node packages/cli/src/bin.ts run examples/support-dashboard/support-dashboard.oad.json
+```
+
+Open the address it prints and allow reading the tickets; they come from `sample-data.json`. Add `--agent` to serve an agent with `findTickets`.
 
 ## What it exercises
 

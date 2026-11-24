@@ -12,7 +12,7 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-uZoYw1hinwcgyxkg0k_Q1NtbKL2DWHTFtsCS2J8Me0g"
+      "digest": "sha256-pHRrCpsKCANxErFnTF7cFRny-8PFyxCg6mcCwVjWxf4"
     }
   },
   "uses": {
@@ -272,7 +272,7 @@
         "limit": { "type": "integer", "description": "Most tickets to return, up to 100.", "default": 20 }
       },
       "output": "Ticket[]",
-      "allow": "input.limit >= 1 && input.limit <= 100",
+      "allow": "(!has(input.priority) || input.priority == null || input.priority in ['urgent', 'high', 'normal', 'low']) && input.status in ['active', 'new', 'open', 'pending', 'solved', 'closed', 'any'] && input.limit >= 1 && input.limit <= 100",
       "steps": [
         {
           "call": "helpdesk.list",

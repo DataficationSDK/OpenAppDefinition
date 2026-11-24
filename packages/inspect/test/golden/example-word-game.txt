@@ -7,7 +7,7 @@ SUMMARY
 - “Word builder” is an app with the id “com.example.word-game”, version “1.0.0”.
 - Its author describes it as: “A quick word game for car rides. Each round deals the letters of a hidden word; find as many words in them as you can before the clock runs out. Play by tapping letters, typing, or saying words out loud.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 19 values, offers 19 actions and runs 1 multi-step process.
+- It holds 19 values, offers 18 actions and runs 1 multi-step process.
 - On its own: it follows 2 rules that act without being asked. The rule tick runs only while someone has the app open, whatever permission the app holds.
 - Outside services: none.
 - Permissions: it asks for 1 permission.
@@ -151,7 +151,7 @@ Each value is stored (kept and changed by the app), calculated from other values
     - Calculated: the text “Letters [letters]. Word so far: [“none” if current word is empty text; otherwise current word in upper case]. Score [score], [time left] seconds left.” if the game process is at the playing stage; “Paused.” if the game process is at the paused stage; “Ready to start.” if the game process is at the ready stage; otherwise the text “Round over with [score] points.”
     - It holds text.
 
-WHAT IT CAN DO (19)
+WHAT IT CAN DO (18)
 -------------------
 
 Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
@@ -250,9 +250,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It does not ask for confirmation.
     - It can be started by voice.
     - What it does:
-        - For each entry of (for each of tiles, a record with id set to id and r set to (a random number from 0 up to but not including 1)) sorted by r, in ascending order, called shuffled:
+        - For each entry of (for each of tiles, a record with id set to id and r set to (a random number from 0 up to but not including 1)) sorted by r, in ascending order, called shuffled, with its position (counting from 0) called place:
             - In tiles, change every entry where its id is id of shuffled, setting:
-                - Pos: its position (counting from 0)
+                - Pos: place
         - Finish, giving back letters
 
 * Read letters
@@ -274,15 +274,6 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It can be started by voice.
     - What it does:
         - Finish, giving back the text “[score] points, [the number of entries in found] words found, [time left] seconds left.”
-
-* Set round length
-    Described as: “Change how many seconds a round lasts, between 30 and 180.”
-    - It needs:
-        - Seconds: a whole number. Described as: “Seconds per round.”
-    - It may be done only when the seconds given is at least 30, the seconds given is at most 180 and the game process is not at the playing stage. Otherwise it is refused.
-    - It does not ask for confirmation.
-    - What it does:
-        - Set round seconds to the seconds given
 
 * Tap board
     Described as: “Handle a tap on the game board: a letter, one of the buttons drawn on it, or the start and pause screen.”

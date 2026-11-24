@@ -132,9 +132,9 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It gives back a request.
     - It may be done only when (the length of the title given without spaces at either end) is more than 0, the amount given is more than 0 and (the length of the vendor given without spaces at either end) is more than 0. Otherwise it is refused.
     - It sends submit to the approval process, so it can succeed only where that process allows the move:
-        - From the stage draft, if the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage draft, if the request's amount is more than threshold of settings, it moves to finance review, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage draft, otherwise, it moves to approved, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, if the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage draft, if the request's amount is more than threshold of settings, it moves to finance review, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage draft, otherwise, it moves to approved, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
     - It runs the action submit request, which has checks of its own: if they do not pass, that step fails.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
@@ -148,8 +148,8 @@ Actions are the only way to change what the app holds or make it act. Whoever st
             - Amount: the amount given
             - Currency: currency of settings
             - Needed by: the needed by given
-            - Requester id: the user's id
-            - Requester name: the user's name
+            - Requester id: the id of the person the user is or acts for
+            - Requester name: the name of the person the user is or acts for
             - Manager id: nothing
             - Manager name: nothing
             - Escalated to: nothing
@@ -169,16 +169,16 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Submit a draft request of yours for approval, for example after correcting one that was sent back.”
     - It needs:
         - Id: text. Described as: “Which request.”
-    - It may be done only when requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”. Otherwise it is refused.
+    - It may be done only when requests has an entry where its id is the id given, its requester id is the id of the person the user is or acts for and its status is “draft”. Otherwise it is refused.
     - It sends submit to the approval process, so it can succeed only where that process allows the move:
-        - From the stage draft, if the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage draft, if the request's amount is more than threshold of settings, it moves to finance review, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage draft, otherwise, it moves to approved, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, if the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage draft, if the request's amount is more than threshold of settings, it moves to finance review, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage draft, otherwise, it moves to approved, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
         - Run the action find manager of, keeping the result as manager, with:
-            - Person id: the user's id
+            - Person id: the id of the person the user is or acts for
         - Send submit to the approval process for the request whose id is the id given, with:
             - Manager id: nothing if manager is not set; otherwise id of manager
             - Manager name: nothing if manager is not set; otherwise name of manager
@@ -191,7 +191,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Amount: a number (optional). Described as: “New total price.”
         - Vendor: text (optional). Described as: “New vendor.”
         - Description: text (optional). Described as: “New reason.”
-    - It may be done only when (requests has an entry where its id is the id given, its requester id is the user's id and its status is “draft”), (the amount given, or 1 if there is none) is more than 0, (the length of (the title given, or “unchanged” if there is none) without spaces at either end) is more than 0 and (the length of (the vendor given, or “unchanged” if there is none) without spaces at either end) is more than 0. Otherwise it is refused.
+    - It may be done only when (requests has an entry where its id is the id given, its requester id is the id of the person the user is or acts for and its status is “draft”), (the amount given, or 1 if there is none) is more than 0, (the length of (the title given, or “unchanged” if there is none) without spaces at either end) is more than 0 and (the length of (the vendor given, or “unchanged” if there is none) without spaces at either end) is more than 0. Otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -202,16 +202,19 @@ Actions are the only way to change what the app holds or make it act. Whoever st
             - Description: the description given, or description of (the first entry of requests where its id is the id given, or nothing if there is none) if there is none
 
 * Approve request
-    Described as: “Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance.”
+    Described as: “Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance. Only the person deciding can do this, not an agent acting for them.”
     - It needs:
         - Id: text. Described as: “Which request.”
         - Note: text (if left out, empty text). Described as: “Optional comment for the record.”
     - It gives back text.
     - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - Before it does anything, it requires, in this order:
+        - The user is a person. Otherwise it is refused with the message “Only [the name of the person the user is or acts for] can decide this request, at their own page. An agent cannot decide it for them.” if (requests has an entry where its id is the id given, its status is one of “managerReview” or “escalated” and (its manager id is the id of the person the user is or acts for or its escalated to is the id of the person the user is or acts for)); otherwise “This request is not waiting for a decision from you.”
+        - Requests has an entry where its id is the id given and ((its status is “managerReview” and its manager id is the user's id), (its status is “escalated” and (its manager id is the user's id or its escalated to is the user's id)) or (its status is “financeReview”, the user has the finance role and its requester id is not the user's id)). Otherwise it is refused with the message “This request is not waiting for a decision from you.”
     - It sends approve to the approval process, so it can succeed only where that process allows the move:
         - From the stage manager review, it moves to finance review, and only when the user's id is the request's manager id; otherwise it is refused.
         - From the stage escalated, it moves to finance review, and only when the user's id is the request's manager id or the user's id is the request's escalated to; otherwise it is refused.
-        - From the stage finance review, it moves to approved, and only when the user has the finance role and the user's id is not the request's requester id; otherwise it is refused.
+        - From the stage finance review, it moves to approved, and only when the user is a person, the user has the finance role and the user's id is not the request's requester id; otherwise it is refused.
     - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - What it does:
@@ -221,15 +224,19 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Finish, giving back status of (the first entry of requests where its id is the id given, or nothing if there is none)
 
 * Send back request
-    Described as: “Send a request waiting for you back to the requester to change, saying what needs to change.”
+    Described as: “Send a request waiting for you back to the requester to change, saying what needs to change. Only the person deciding can do this, not an agent acting for them.”
     - It needs:
         - Id: text. Described as: “Which request.”
         - Note: text. Described as: “What needs to change.”
     - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - Before it does anything, it requires, in this order:
+        - The user is a person. Otherwise it is refused with the message “Only [the name of the person the user is or acts for] can decide this request, at their own page. An agent cannot decide it for them.” if (requests has an entry where its id is the id given, its status is one of “managerReview” or “escalated” and (its manager id is the id of the person the user is or acts for or its escalated to is the id of the person the user is or acts for)); otherwise “This request is not waiting for a decision from you.”
+        - Requests has an entry where its id is the id given and ((its status is “managerReview” and its manager id is the user's id), (its status is “escalated” and (its manager id is the user's id or its escalated to is the user's id)) or (its status is “financeReview”, the user has the finance role and its requester id is not the user's id)). Otherwise it is refused with the message “This request is not waiting for a decision from you.”
+        - (the length of the note given without spaces at either end) is more than 0. Otherwise it is refused with the message “Say what needs to change: a request is sent back with a note.”
     - It sends send back to the approval process, so it can succeed only where that process allows the move:
         - From the stage manager review, it moves to draft, and only when the user's id is the request's manager id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
         - From the stage escalated, it moves to draft, and only when (the user's id is the request's manager id or the user's id is the request's escalated to) and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
-        - From the stage finance review, it moves to draft, and only when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+        - From the stage finance review, it moves to draft, and only when the user is a person, the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -238,15 +245,19 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Clear decision note
 
 * Reject request
-    Described as: “Decline a request waiting for you, saying why. This ends the request.”
+    Described as: “Decline a request waiting for you, saying why. This ends the request. Only the person deciding can do this, not an agent acting for them.”
     - It needs:
         - Id: text. Described as: “Which request.”
         - Note: text. Described as: “Why it is declined.”
     - It may be done only when requests has an entry where its id is the id given. Otherwise it is refused.
+    - Before it does anything, it requires, in this order:
+        - The user is a person. Otherwise it is refused with the message “Only [the name of the person the user is or acts for] can decide this request, at their own page. An agent cannot decide it for them.” if (requests has an entry where its id is the id given, its status is one of “managerReview” or “escalated” and (its manager id is the id of the person the user is or acts for or its escalated to is the id of the person the user is or acts for)); otherwise “This request is not waiting for a decision from you.”
+        - Requests has an entry where its id is the id given and ((its status is “managerReview” and its manager id is the user's id), (its status is “escalated” and (its manager id is the user's id or its escalated to is the user's id)) or (its status is “financeReview”, the user has the finance role and its requester id is not the user's id)). Otherwise it is refused with the message “This request is not waiting for a decision from you.”
+        - (the length of the note given without spaces at either end) is more than 0. Otherwise it is refused with the message “Say why it is declined: a request is declined with a note.”
     - It sends reject to the approval process, so it can succeed only where that process allows the move:
         - From the stage manager review, it moves to rejected, and only when the user's id is the request's manager id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
         - From the stage escalated, it moves to rejected, and only when (the user's id is the request's manager id or the user's id is the request's escalated to) and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
-        - From the stage finance review, it moves to rejected, and only when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
+        - From the stage finance review, it moves to rejected, and only when the user is a person, the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0; otherwise it is refused.
     - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
     - Agents can call it as a tool.
     - What it does:
@@ -259,12 +270,14 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Id: text. Described as: “Which request.”
         - Note: text (if left out, empty text). Described as: “Optional reason.”
-    - It may be done only when requests has an entry where its id is the id given and its requester id is the user's id. Otherwise it is refused.
+    - It may be done only when requests has an entry where its id is the id given and its requester id is the id of the person the user is or acts for. Otherwise it is refused.
+    - Before it does anything, it requires, in this order:
+        - Requests has an entry where its id is the id given and its status is one of “draft”, “managerReview”, “escalated” or “financeReview”. Otherwise it is refused with the message “This request has already been decided, so it cannot be withdrawn.”
     - It sends withdraw to the approval process, so it can succeed only where that process allows the move:
-        - From the stage draft, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage manager review, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage escalated, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
-        - From the stage finance review, it moves to withdrawn, and only when the user's id is the request's requester id; otherwise it is refused.
+        - From the stage draft, it moves to withdrawn, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage manager review, it moves to withdrawn, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage escalated, it moves to withdrawn, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
+        - From the stage finance review, it moves to withdrawn, and only when the id of the person the user is or acts for is the request's requester id; otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -272,10 +285,10 @@ Actions are the only way to change what the app holds or make it act. Whoever st
             - Note: the note given
 
 * Set approval limit
-    Described as: “Change the amount above which requests need manager and finance approval. Finance only.”
+    Described as: “Change the amount above which requests need manager and finance approval. Finance only, and only the person themselves, not an agent acting for them.”
     - It needs:
         - Threshold: a number. Described as: “The new limit, in the approval currency.”
-    - It may be done only when the user has the finance role and the threshold given is at least 0. Otherwise it is refused.
+    - It may be done only when the user is a person, the user has the finance role and the threshold given is at least 0. Otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
@@ -291,7 +304,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
-        - Finish, giving back open requests where (its status is “managerReview” and its manager id is the user's id), (its status is “escalated” and (its manager id is the user's id or its escalated to is the user's id)) or (its status is “financeReview”, the user has the finance role and its requester id is not the user's id)
+        - Finish, giving back open requests where (its status is “managerReview” and its manager id is the id of the person the user is or acts for), (its status is “escalated” and (its manager id is the id of the person the user is or acts for or its escalated to is the id of the person the user is or acts for)) or (its status is “financeReview”, the user has the finance role and its requester id is not the id of the person the user is or acts for)
 
 * Find manager of
     Described as: “Look up a person's manager in the directory, or nothing if they have none or the directory cannot answer.”
@@ -337,7 +350,7 @@ A process moves through named stages, and only the moves listed here are possibl
             - Described as: “Being written or corrected by the requester. Nobody else is asked yet.”
             - On submit, the first of these that applies:
                 - If the request's amount is more than threshold of settings and the event's manager id is set, it moves to manager review.
-                    - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                    - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                     - When it moves:
                         - Change the request, setting:
                             - Manager id: the event's manager id
@@ -346,41 +359,41 @@ A process moves through named stages, and only the moves listed here are possibl
                             - Decided at: nothing
                         - Add an entry to the request's history with:
                             - At: the current time
-                            - By: the user's id
-                            - By name: the user's name
+                            - By: the id of the person the user is or acts for
+                            - By name: the name of the person the user is or acts for
                             - Action: “submitted”
                             - Note: the text “Over the limit of [threshold of settings] [currency of settings], so it goes to [the event's manager name], then finance.”
                 - If the request's amount is more than threshold of settings, it moves to finance review.
-                    - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                    - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                     - When it moves:
                         - Change the request, setting:
                             - Submitted at: the current time
                             - Decided at: nothing
                         - Add an entry to the request's history with:
                             - At: the current time
-                            - By: the user's id
-                            - By name: the user's name
+                            - By: the id of the person the user is or acts for
+                            - By name: the name of the person the user is or acts for
                             - Action: “submitted”
                             - Note: “No manager is on file for the requester, so it goes straight to finance.”
                 - Otherwise, it moves to approved.
-                    - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                    - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                     - When it moves:
                         - Change the request, setting:
                             - Submitted at: the current time
                             - Decided at: the current time
                         - Add an entry to the request's history with:
                             - At: the current time
-                            - By: the user's id
-                            - By name: the user's name
+                            - By: the id of the person the user is or acts for
+                            - By name: the name of the person the user is or acts for
                             - Action: “approved”
                             - Note: the text “At or under the limit of [threshold of settings] [currency of settings], so it is approved without review.”
             - On withdraw: it moves to withdrawn.
-                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                 - When it moves:
                     - Add an entry to the request's history with:
                         - At: the current time
-                        - By: the user's id
-                        - By name: the user's name
+                        - By: the id of the person the user is or acts for
+                        - By name: the name of the person the user is or acts for
                         - Action: “withdrawn”
                         - Note: the event's note, or empty text if there is none
         - Manager review
@@ -394,8 +407,8 @@ A process moves through named stages, and only the moves listed here are possibl
                     - If that fails:
                         - Add an entry to the request's history with:
                             - At: the current time
-                            - By: the user's id
-                            - By name: the user's name
+                            - By: the id of the person the user is or acts for
+                            - By name: the name of the person the user is or acts for
                             - Action: “noticeFailed”
                             - Note: the text “Could not notify [the request's manager name]: [the error message]”
                         - Then it carries on with the next step.
@@ -429,12 +442,12 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Action: “rejected”
                         - Note: the event's note without spaces at either end
             - On withdraw: it moves to withdrawn.
-                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                 - When it moves:
                     - Add an entry to the request's history with:
                         - At: the current time
-                        - By: the user's id
-                        - By name: the user's name
+                        - By: the id of the person the user is or acts for
+                        - By name: the name of the person the user is or acts for
                         - Action: “withdrawn”
                         - Note: the event's note, or empty text if there is none
             - If it stays at this stage for 3 days: it moves to escalated.
@@ -511,12 +524,12 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Action: “rejected”
                         - Note: the event's note without spaces at either end
             - On withdraw: it moves to withdrawn.
-                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                 - When it moves:
                     - Add an entry to the request's history with:
                         - At: the current time
-                        - By: the user's id
-                        - By name: the user's name
+                        - By: the id of the person the user is or acts for
+                        - By name: the name of the person the user is or acts for
                         - Action: “withdrawn”
                         - Note: the event's note, or empty text if there is none
         - Finance review
@@ -531,7 +544,7 @@ A process moves through named stages, and only the moves listed here are possibl
                         - View: “home”
                         - If that fails, it carries on with the next step.
             - On approve: it moves to approved.
-                - Only allowed when the user has the finance role and the user's id is not the request's requester id. Otherwise the move is refused.
+                - Only allowed when the user is a person, the user has the finance role and the user's id is not the request's requester id. Otherwise the move is refused.
                 - When it moves:
                     - Change the request, setting:
                         - Decided at: the current time
@@ -542,7 +555,7 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Action: “approved”
                         - Note: the event's note, or empty text if there is none
             - On send back: it moves to draft.
-                - Only allowed when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - Only allowed when the user is a person, the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
                 - When it moves:
                     - Add an entry to the request's history with:
                         - At: the current time
@@ -551,7 +564,7 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Action: “sentBack”
                         - Note: the event's note without spaces at either end
             - On reject: it moves to rejected.
-                - Only allowed when the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
+                - Only allowed when the user is a person, the user has the finance role, the user's id is not the request's requester id and (the length of (the event's note, or empty text if there is none) without spaces at either end) is more than 0. Otherwise the move is refused.
                 - When it moves:
                     - Change the request, setting:
                         - Decided at: the current time
@@ -562,18 +575,18 @@ A process moves through named stages, and only the moves listed here are possibl
                         - Action: “rejected”
                         - Note: the event's note without spaces at either end
             - On withdraw: it moves to withdrawn.
-                - Only allowed when the user's id is the request's requester id. Otherwise the move is refused.
+                - Only allowed when the id of the person the user is or acts for is the request's requester id. Otherwise the move is refused.
                 - When it moves:
                     - Add an entry to the request's history with:
                         - At: the current time
-                        - By: the user's id
-                        - By name: the user's name
+                        - By: the id of the person the user is or acts for
+                        - By name: the name of the person the user is or acts for
                         - Action: “withdrawn”
                         - Note: the event's note, or empty text if there is none
         - Approved (a final stage: nothing moves on from here)
             - Described as: “Approved. The requester may go ahead and buy.”
             - On arriving at this stage:
-                - If the user's id is not the request's requester id:
+                - If the id of the person the user is or acts for is not the request's requester id:
                     - Call notify to send to (this acts outside the app), with:
                         - To: the request's requester id
                         - Title: “Purchase approved”
@@ -717,7 +730,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - It changes these values directly as you use it: draft title, draft amount, draft vendor, draft description and form error.
 
 * AI agents
-    Instructions for agents: “Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. approveRequest and rejectRequest need the user's confirmation, and sending back or rejecting needs a note in the user's words.”
+    Instructions for agents: “Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. Deciding a request (approveRequest, sendBackRequest, rejectRequest) and changing the limit are the user's own acts, done at their page: an agent that tries is refused, so tell the user what waits for them instead.”
     - Agents can call these actions as tools:
         - Request purchase (the tool “requestPurchase”).
         - Submit request (the tool “submitRequest”).

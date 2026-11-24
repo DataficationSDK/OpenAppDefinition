@@ -10,6 +10,16 @@ The support dashboard from `../support-dashboard/`, named "Support plus", with t
 
 One permission, asked when the app first opens: reading the help desk's tickets, at most 600 reads an hour. Saving the chart or its data is never asked ahead: the person picks the place each time, and that choice is the permission (App info says "You choose each time").
 
+## Run it
+
+From the repository's root, with the plain dashboard's folder as a registry, so the host can check the dashboard this one derives from:
+
+```sh
+node packages/cli/src/bin.ts run examples/support-dashboard-premium/support-dashboard-premium.oad.json --registry examples/support-dashboard
+```
+
+Open the address it prints and allow reading the tickets. The vendor chart's module cannot be fetched (see the notes), so Overview shows the fallback chart.
+
 ## What it exercises
 
 - **A second catalog** under the alias `charts`, with a control contract that accepts every core chart prop with the same meaning, plus its own.

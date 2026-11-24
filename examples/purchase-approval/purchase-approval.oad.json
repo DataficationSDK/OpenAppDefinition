@@ -165,34 +165,34 @@
               {
                 "to": "managerReview",
                 "if": "item.amount > state.settings.threshold && default(event.managerId, null) != null",
-                "allow": "user.id == item.requesterId",
+                "allow": "user.person.id == item.requesterId",
                 "do": [
                   { "patch": "item", "with": { "managerId": "=event.managerId", "managerName": "=event.managerName", "submittedAt": "=env.now", "decidedAt": null } },
-                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "submitted", "note": "=`Over the limit of ${state.settings.threshold} ${state.settings.currency}, so it goes to ${event.managerName}, then finance.`" } }
+                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "submitted", "note": "=`Over the limit of ${state.settings.threshold} ${state.settings.currency}, so it goes to ${event.managerName}, then finance.`" } }
                 ]
               },
               {
                 "to": "financeReview",
                 "if": "item.amount > state.settings.threshold",
-                "allow": "user.id == item.requesterId",
+                "allow": "user.person.id == item.requesterId",
                 "do": [
                   { "patch": "item", "with": { "submittedAt": "=env.now", "decidedAt": null } },
-                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "submitted", "note": "No manager is on file for the requester, so it goes straight to finance." } }
+                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "submitted", "note": "No manager is on file for the requester, so it goes straight to finance." } }
                 ]
               },
               {
                 "to": "approved",
-                "allow": "user.id == item.requesterId",
+                "allow": "user.person.id == item.requesterId",
                 "do": [
                   { "patch": "item", "with": { "submittedAt": "=env.now", "decidedAt": "=env.now" } },
-                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "approved", "note": "=`At or under the limit of ${state.settings.threshold} ${state.settings.currency}, so it is approved without review.`" } }
+                  { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "approved", "note": "=`At or under the limit of ${state.settings.threshold} ${state.settings.currency}, so it is approved without review.`" } }
                 ]
               }
             ],
             "withdraw": {
               "to": "withdrawn",
-              "allow": "user.id == item.requesterId",
-              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+              "allow": "user.person.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
             }
           }
         },
@@ -207,7 +207,7 @@
                 "body": "=`${item.title}: ${item.amount} ${item.currency} from ${item.vendor}. It is waiting for your approval.`",
                 "view": "home"
               },
-              "onError": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "noticeFailed", "note": "=`Could not notify ${item.managerName}: ${error.message}`" } } ]
+              "onError": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "noticeFailed", "note": "=`Could not notify ${item.managerName}: ${error.message}`" } } ]
             }
           ],
           "on": {
@@ -231,8 +231,8 @@
             },
             "withdraw": {
               "to": "withdrawn",
-              "allow": "user.id == item.requesterId",
-              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+              "allow": "user.person.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
             }
           },
           "after": {
@@ -296,8 +296,8 @@
             },
             "withdraw": {
               "to": "withdrawn",
-              "allow": "user.id == item.requesterId",
-              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+              "allow": "user.person.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
             }
           }
         },
@@ -325,7 +325,7 @@
           "on": {
             "approve": {
               "to": "approved",
-              "allow": "'finance' in user.roles && user.id != item.requesterId",
+              "allow": "user.kind == 'person' && 'finance' in user.roles && user.id != item.requesterId",
               "do": [
                 { "patch": "item", "with": { "decidedAt": "=env.now" } },
                 { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "approved", "note": "=default(event.note, '')" } }
@@ -333,12 +333,12 @@
             },
             "sendBack": {
               "to": "draft",
-              "allow": "'finance' in user.roles && user.id != item.requesterId && size(trim(default(event.note, ''))) > 0",
+              "allow": "user.kind == 'person' && 'finance' in user.roles && user.id != item.requesterId && size(trim(default(event.note, ''))) > 0",
               "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "sentBack", "note": "=trim(event.note)" } } ]
             },
             "reject": {
               "to": "rejected",
-              "allow": "'finance' in user.roles && user.id != item.requesterId && size(trim(default(event.note, ''))) > 0",
+              "allow": "user.kind == 'person' && 'finance' in user.roles && user.id != item.requesterId && size(trim(default(event.note, ''))) > 0",
               "do": [
                 { "patch": "item", "with": { "decidedAt": "=env.now" } },
                 { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "rejected", "note": "=trim(event.note)" } }
@@ -346,8 +346,8 @@
             },
             "withdraw": {
               "to": "withdrawn",
-              "allow": "user.id == item.requesterId",
-              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.id", "byName": "=user.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
+              "allow": "user.person.id == item.requesterId",
+              "do": [ { "append": "item.history", "value": { "at": "=env.now", "by": "=user.person.id", "byName": "=user.person.name", "action": "withdrawn", "note": "=default(event.note, '')" } } ]
             }
           }
         },
@@ -356,7 +356,7 @@
           "final": true,
           "enter": [
             {
-              "if": "user.id != item.requesterId",
+              "if": "user.person.id != item.requesterId",
               "then": [
                 {
                   "call": "notify.sendTo",
@@ -408,8 +408,8 @@
             "amount": "=input.amount",
             "currency": "=state.settings.currency",
             "neededBy": "=default(input.neededBy, null)",
-            "requesterId": "=user.id",
-            "requesterName": "=user.name",
+            "requesterId": "=user.person.id",
+            "requesterName": "=user.person.name",
             "managerId": null,
             "managerName": null,
             "escalatedTo": null,
@@ -434,9 +434,9 @@
       "input": {
         "id": { "type": "string", "description": "Which request." }
       },
-      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.id && r.status == 'draft')",
+      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.person.id && r.status == 'draft')",
       "steps": [
-        { "run": "findManagerOf", "with": { "personId": "=user.id" }, "as": "manager" },
+        { "run": "findManagerOf", "with": { "personId": "=user.person.id" }, "as": "manager" },
         {
           "send": "submit",
           "to": "approval",
@@ -454,7 +454,7 @@
         "vendor": { "type": "string", "description": "New vendor.", "required": false },
         "description": { "type": "string", "description": "New reason.", "required": false }
       },
-      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.id && r.status == 'draft') && default(input.amount, 1) > 0 && size(trim(default(input.title, 'unchanged'))) > 0 && size(trim(default(input.vendor, 'unchanged'))) > 0",
+      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.person.id && r.status == 'draft') && default(input.amount, 1) > 0 && size(trim(default(input.title, 'unchanged'))) > 0 && size(trim(default(input.vendor, 'unchanged'))) > 0",
       "steps": [
         {
           "patch": "state.requests",
@@ -469,7 +469,7 @@
       ]
     },
     "approveRequest": {
-      "description": "Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance.",
+      "description": "Approve a request waiting for you, as the requester's manager, as their manager's manager after an escalation, or as finance. Only the person deciding can do this, not an agent acting for them.",
       "input": {
         "id": { "type": "string", "description": "Which request." },
         "note": { "type": "string", "description": "Optional comment for the record.", "default": "" }
@@ -477,6 +477,10 @@
       "output": "string",
       "confirm": true,
       "allow": "state.requests.exists(r, r.id == input.id)",
+      "require": [
+        { "that": "user.kind == 'person'", "message": "=state.requests.exists(r, r.id == input.id && r.status in ['managerReview', 'escalated'] && (r.managerId == user.person.id || r.escalatedTo == user.person.id)) ? `Only ${user.person.name} can decide this request, at their own page. An agent cannot decide it for them.` : 'This request is not waiting for a decision from you.'" },
+        { "that": "state.requests.exists(r, r.id == input.id && ((r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id)))", "message": "This request is not waiting for a decision from you." }
+      ],
       "steps": [
         { "send": "approve", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } },
         { "set": "state.decisionNote", "to": null },
@@ -484,25 +488,35 @@
       ]
     },
     "sendBackRequest": {
-      "description": "Send a request waiting for you back to the requester to change, saying what needs to change.",
+      "description": "Send a request waiting for you back to the requester to change, saying what needs to change. Only the person deciding can do this, not an agent acting for them.",
       "input": {
         "id": { "type": "string", "description": "Which request." },
         "note": { "type": "string", "description": "What needs to change." }
       },
       "allow": "state.requests.exists(r, r.id == input.id)",
+      "require": [
+        { "that": "user.kind == 'person'", "message": "=state.requests.exists(r, r.id == input.id && r.status in ['managerReview', 'escalated'] && (r.managerId == user.person.id || r.escalatedTo == user.person.id)) ? `Only ${user.person.name} can decide this request, at their own page. An agent cannot decide it for them.` : 'This request is not waiting for a decision from you.'" },
+        { "that": "state.requests.exists(r, r.id == input.id && ((r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id)))", "message": "This request is not waiting for a decision from you." },
+        { "that": "size(trim(input.note)) > 0", "message": "Say what needs to change: a request is sent back with a note." }
+      ],
       "steps": [
         { "send": "sendBack", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } },
         { "set": "state.decisionNote", "to": null }
       ]
     },
     "rejectRequest": {
-      "description": "Decline a request waiting for you, saying why. This ends the request.",
+      "description": "Decline a request waiting for you, saying why. This ends the request. Only the person deciding can do this, not an agent acting for them.",
       "input": {
         "id": { "type": "string", "description": "Which request." },
         "note": { "type": "string", "description": "Why it is declined." }
       },
       "confirm": true,
       "allow": "state.requests.exists(r, r.id == input.id)",
+      "require": [
+        { "that": "user.kind == 'person'", "message": "=state.requests.exists(r, r.id == input.id && r.status in ['managerReview', 'escalated'] && (r.managerId == user.person.id || r.escalatedTo == user.person.id)) ? `Only ${user.person.name} can decide this request, at their own page. An agent cannot decide it for them.` : 'This request is not waiting for a decision from you.'" },
+        { "that": "state.requests.exists(r, r.id == input.id && ((r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id)))", "message": "This request is not waiting for a decision from you." },
+        { "that": "size(trim(input.note)) > 0", "message": "Say why it is declined: a request is declined with a note." }
+      ],
       "steps": [
         { "send": "reject", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } },
         { "set": "state.decisionNote", "to": null }
@@ -514,17 +528,20 @@
         "id": { "type": "string", "description": "Which request." },
         "note": { "type": "string", "description": "Optional reason.", "default": "" }
       },
-      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.id)",
+      "allow": "state.requests.exists(r, r.id == input.id && r.requesterId == user.person.id)",
+      "require": [
+        { "that": "state.requests.exists(r, r.id == input.id && r.status in ['draft', 'managerReview', 'escalated', 'financeReview'])", "message": "This request has already been decided, so it cannot be withdrawn." }
+      ],
       "steps": [
         { "send": "withdraw", "to": "approval", "key": "=input.id", "with": { "note": "=input.note" } }
       ]
     },
     "setApprovalLimit": {
-      "description": "Change the amount above which requests need manager and finance approval. Finance only.",
+      "description": "Change the amount above which requests need manager and finance approval. Finance only, and only the person themselves, not an agent acting for them.",
       "input": {
         "threshold": { "type": "number", "description": "The new limit, in the approval currency." }
       },
-      "allow": "'finance' in user.roles && input.threshold >= 0",
+      "allow": "user.kind == 'person' && 'finance' in user.roles && input.threshold >= 0",
       "steps": [
         { "patch": "state.settings", "with": { "threshold": "=input.threshold" } },
         { "set": "state.draftLimit", "to": null }
@@ -534,7 +551,7 @@
       "description": "List the requests waiting for a decision from you right now.",
       "output": "Request[]",
       "steps": [
-        { "return": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))" }
+        { "return": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.person.id) || (r.status == 'escalated' && (r.managerId == user.person.id || r.escalatedTo == user.person.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.person.id))" }
       ]
     },
     "findManagerOf": {
@@ -561,7 +578,7 @@
   },
   "surfaces": {
     "agent": {
-      "instructions": "Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. approveRequest and rejectRequest need the user's confirmation, and sending back or rejecting needs a note in the user's words.",
+      "instructions": "Use requestPurchase for new requests; amounts are in the approval currency in settings. Use myQueue to see what waits on the user. Deciding a request (approveRequest, sendBackRequest, rejectRequest) and changing the limit are the user's own acts, done at their page: an agent that tries is refused, so tell the user what waits for them instead.",
       "tools": {
         "include": ["requestPurchase", "submitRequest", "editDraft", "approveRequest", "sendBackRequest", "rejectRequest", "withdrawRequest", "setApprovalLimit", "myQueue"]
       },
@@ -596,14 +613,14 @@
               {
                 "control": "core:group",
                 "id": "waitingForYou",
-                "when": "state.openRequests.exists(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))",
+                "when": "state.openRequests.exists(r, (r.status == 'managerReview' && r.managerId == user.person.id) || (r.status == 'escalated' && (r.managerId == user.person.id || r.escalatedTo == user.person.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.person.id))",
                 "props": { "title": "Waiting for your decision", "variant": "card" },
                 "children": [
                   {
                     "control": "core:table",
                     "props": {
                       "label": "Requests waiting for your decision",
-                      "items": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.id) || (r.status == 'escalated' && (r.managerId == user.id || r.escalatedTo == user.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.id))",
+                      "items": "=state.openRequests.filter(r, (r.status == 'managerReview' && r.managerId == user.person.id) || (r.status == 'escalated' && (r.managerId == user.person.id || r.escalatedTo == user.person.id)) || (r.status == 'financeReview' && 'finance' in user.roles && r.requesterId != user.person.id))",
                       "columns": [
                         { "field": "title", "label": "Request" },
                         { "field": "amount", "label": "Amount", "format": "currency", "currency": "=state.settings.currency", "sortable": true },
@@ -621,7 +638,7 @@
                 "id": "yourRequests",
                 "props": {
                   "label": "Your purchase requests",
-                  "items": "=reverse(state.requests.filter(r, r.requesterId == user.id).sortBy(r, r.createdAt))",
+                  "items": "=reverse(state.requests.filter(r, r.requesterId == user.person.id).sortBy(r, r.createdAt))",
                   "columns": [
                     { "field": "title", "label": "Request" },
                     { "field": "status", "label": "Status", "format": "custom" },
@@ -884,7 +901,7 @@
                   },
                   {
                     "control": "core:group",
-                    "when": "(request.status == 'managerReview' && request.managerId == user.id) || (request.status == 'escalated' && (request.managerId == user.id || request.escalatedTo == user.id)) || (request.status == 'financeReview' && 'finance' in user.roles && request.requesterId != user.id)",
+                    "when": "(request.status == 'managerReview' && request.managerId == user.person.id) || (request.status == 'escalated' && (request.managerId == user.person.id || request.escalatedTo == user.person.id)) || (request.status == 'financeReview' && 'finance' in user.roles && request.requesterId != user.person.id)",
                     "props": { "title": "Your decision", "variant": "card" },
                     "children": [
                       { "control": "core:textInput", "props": { "label": "Note", "hint": "Required when you send it back or decline it.", "multiline": true }, "bind": { "value": "state.decisionNote" } },
@@ -913,7 +930,7 @@
                   },
                   {
                     "control": "core:stack",
-                    "when": "request.requesterId == user.id && request.status in ['draft', 'managerReview', 'escalated', 'financeReview']",
+                    "when": "request.requesterId == user.person.id && request.status in ['draft', 'managerReview', 'escalated', 'financeReview']",
                     "props": { "variant": "toolbar" },
                     "children": [
                       {

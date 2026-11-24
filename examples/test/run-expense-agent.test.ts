@@ -1,13 +1,14 @@
 /**
- * Expense filing, driven end to end through the reference host. The app has
- * no screen: the agent does the work over MCP, the page only answers the
- * permission review and the confirmations, and a manual clock runs the
- * unattended checks.
+ * Expense filing, driven end to end through the reference host. The agent
+ * does most of the work over MCP, acting for its person; the person's page
+ * shows the same expenses, answers the questions about the agent's calls and
+ * files a receipt or a claim by hand; a manual clock runs the unattended
+ * checks.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { exampleSample, operations, start, withoutAnswers } from './drive.ts';
-import type { Agent, AuditRecord, CallResult, Driven } from './drive.ts';
+import type { Agent, AuditRecord, CallResult, Driven, Page } from './drive.ts';
 
 const START = '2026-11-03T12:00:00Z';
 
@@ -43,13 +44,27 @@ async function statuses(agent: Agent): Promise<Record<string, string>> {
   return Object.fromEntries([...(await expenses(agent)).values()].map((e) => [e.reference, e.status]));
 }
 
-/** Calls submitClaim and answers the confirmation the page is asked. */
+/** Calls submitClaim and answers, at the person's page, the question about the agent's call. */
 async function submit(app: Driven, agent: Agent, yes: boolean, purpose = 'Customer visit'): Promise<CallResult> {
   const call = agent.call('submitClaim', { purpose });
-  const ask = await app.page.nextConfirmation();
+  const ask = await app.page.nextQuestion();
   assert.equal(ask.action, 'submitClaim');
-  await ask.answer(yes);
+  assert.deepEqual(await ask.answer(yes), { ok: true });
   return call;
+}
+
+/** The person turns an optional permission on in App info and allows it on the sheet that opens (or declines it there). */
+async function turnOn(page: Page, key: string, approval: 'all' | 'none' = 'all'): Promise<void> {
+  const turning = page.setPermission(key, true);
+  const review = await page.review();
+  assert.deepEqual(review.requests.map((r) => r.key), [key]);
+  assert.equal(await review.answer(approval), 204);
+  assert.deepEqual(await turning, { ok: approval === 'all' });
+}
+
+async function typeIn(page: Page, label: string, value: unknown): Promise<void> {
+  assert.deepEqual(await page.input({ text: label, where: (n) => 'value' in n.props }, value), { ok: true }, label);
+  await page.waitFor((p) => p.get({ text: label, where: (n) => 'value' in n.props }).props['value'] === value, `${label} to read ${String(value)}`);
 }
 
 /** A sample whose submitClaim answers with the given claim id, so a later listClaims reports it. */
@@ -63,19 +78,11 @@ function ruleFirings(records: AuditRecord[], rule: string): AuditRecord[] {
   return records.filter((r) => r.kind === 'rule' && r.data?.['rule'] === rule && r.data?.['phase'] === 'fire');
 }
 
-test('there is no screen, and the agent sees exactly what the agent surface lists', async (t) => {
+test('opens with three permissions asked, and the agent sees exactly what the agent surface lists', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
-  assert.equal(app.page.view, null, 'no visual surface');
-  assert.deepEqual(
-    app.reviewed.map((r) => [r.key, r.required]),
-    [
-      ['readPolicy', true],
-      ['followClaims', true],
-      ['fileClaims', true],
-      ['reminders', false],
-      ['unattended', false],
-    ],
-  );
+  assert.deepEqual(app.reviewed.map((r) => [r.key, r.required, r.raw['rate'] ?? null]), [['readPolicy', true, null], ['followClaims', true, { count: 12, per: 'P1D' }], ['fileClaims', true, { count: 5, per: 'P1D' }]]);
+  assert.equal(app.reviewed[2]!.raw['duration'], 'P90D');
+  assert.deepEqual((await app.page.permissions()).filter((p) => !p.required).map((p) => [p.key, p.status]), [['reminders', 'unanswered'], ['unattended', 'unanswered']], 'reminders and running unattended are not asked as the app opens');
   const agent = await app.agent();
   assert.match(agent.client.getInstructions() ?? '', /Only call submitClaim when the user asks to file the claim/);
   // The host adds host_add_file, by which the agent hands over a receipt file, because fileExpenses takes one.
@@ -86,7 +93,7 @@ test('there is no screen, and the agent sees exactly what the agent surface list
   assert.equal(await agent.read('nextDeadline'), '2026-11-05');
   assert.equal(await agent.read('readyTotal'), 0);
   assert.deepEqual(await agent.read('knownClaims'), []);
-  for (const hidden of ['limits', 'claimsCheckedAt', 'lastDeadlineReminder']) {
+  for (const hidden of ['limits', 'lastDeadlineReminder']) {
     await assert.rejects(agent.read((await agent.uri('policy')).replace(/policy$/, hidden)), Error, hidden);
   }
   // An internal action is refused exactly as an unknown name is.
@@ -122,10 +129,10 @@ test('filing receipts: each one is checked against the policy and becomes ready 
   assert.deepEqual(problems('supper'), ['Together with other meals on 2026-11-02, over the daily limit of 90 USD.', 'A receipt is required at this amount.']);
   assert.deepEqual(problems('euros'), ['Paid in EUR but the policy is in USD; finance will convert it and check the limits.', 'A receipt is required at this amount.']);
   assert.deepEqual(problems('pens-again'), ['Looks like the same receipt as another expense: same merchant, date and amount.']);
-  for (const ref of ['dinner', 'lunch', 'supper', 'euros', 'pens-again']) assert.equal(filed.get(ref)!.status, 'flagged', ref);
-  // Each receipt is checked as soon as it is added, so the first of a pair is checked alone (see the next test).
-  assert.deepEqual(problems('lunch'), ['A receipt is required at this amount.']);
-  assert.equal(filed.get('pens')!.status, 'ready');
+  for (const ref of ['dinner', 'lunch', 'supper', 'euros', 'pens', 'pens-again']) assert.equal(filed.get(ref)!.status, 'flagged', ref);
+  // Every receipt is checked once all of them are on file, so each meal of the day and each of the pair is found.
+  assert.deepEqual(problems('lunch'), ['Together with other meals on 2026-11-02, over the daily limit of 90 USD.', 'A receipt is required at this amount.']);
+  assert.deepEqual(problems('pens'), ['Looks like the same receipt as another expense: same merchant, date and amount.']);
 
   // Each expense records who filed it, for whom, through which surface and against which policy.
   const e = filed.get('within')!;
@@ -133,9 +140,9 @@ test('filing receipts: each one is checked against the policy and becomes ready 
     { filedBy: e['filedBy'], onBehalfOf: e['onBehalfOf'], filedVia: e['filedVia'], policyVersion: e['policyVersion'], filedAt: e['filedAt'], checkedAt: e['checkedAt'], receipt: e.receipt },
     { filedBy: 'local-agent', onBehalfOf: 'local-user', filedVia: 'agent', policyVersion: '2026.10', filedAt: START, checkedAt: START, receipt: null },
   );
-  assert.deepEqual(((await agent.read('ready')) as Expense[]).map((x) => x.reference), ['within', 'pens']);
-  assert.equal(((await agent.read('flagged')) as Expense[]).length, 5);
-  assert.equal(await agent.read('readyTotal'), 60);
+  assert.deepEqual(((await agent.read('ready')) as Expense[]).map((x) => x.reference), ['within']);
+  assert.equal(((await agent.read('flagged')) as Expense[]).length, 6);
+  assert.equal(await agent.read('readyTotal'), 20);
   assert.equal(((await agent.read('findings')) as unknown[]).length, 7);
 
   await agent.waitFor(async () => (await agent.events()).filter((x) => x === 'expenseFiled').length === 7, 'seven expenseFiled events');
@@ -146,7 +153,7 @@ test('filing receipts: each one is checked against the policy and becomes ready 
   assert.ok(moves.includes('dinner:filed>flagged'));
 });
 
-test('two receipts that look alike are both flagged when filed together', { todo: 'definition: fileExpenses checks each receipt right after appending it, so the first of a pair is checked before the second exists' }, async (t) => {
+test('two receipts that look alike are both flagged when filed together', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
   const agent = await app.agent();
   const filed = await file(agent, [
@@ -157,6 +164,7 @@ test('two receipts that look alike are both flagged when filed together', { todo
   const findings = new Map(((await agent.read('findings')) as { reference: string; problems: string[] }[]).map((f) => [f.reference, f.problems]));
   assert.ok((findings.get('pens') ?? []).length > 0);
   assert.equal(filed.get('pens')!.status, 'flagged', 'README: likely duplicates are flagged');
+  assert.equal(filed.get('pens-again')!.status, 'flagged');
 });
 
 test('filing is refused when the receipts break the guard, and malformed receipts fail validation', async (t) => {
@@ -194,7 +202,7 @@ test('justifying and withdrawing: each guard both ways, and a re-check once a du
     receipt('cab', { merchant: 'Cab Co' }),
     receipt('cab-copy', { merchant: 'Cab Co' }),
   ]);
-  assert.deepEqual(await statuses(agent), { within: 'ready', dinner: 'flagged', personal: 'flagged', cab: 'ready', 'cab-copy': 'flagged' });
+  assert.deepEqual(await statuses(agent), { within: 'ready', dinner: 'flagged', personal: 'flagged', cab: 'flagged', 'cab-copy': 'flagged' });
 
   const short = await agent.call('justifyExpense', { reference: 'dinner', justification: '  too short ' });
   assert.equal(code(short), 'flow.forbidden', 'a reason of fewer than ten characters');
@@ -237,25 +245,23 @@ test('submitting a claim: the person is asked, a declined claim changes nothing,
   const image = (handed.ok ? handed.value : {}) as Record<string, unknown>;
   assert.deepEqual({ name: image['name'], mediaType: image['mediaType'], size: image['size'] }, { name: 'dinner.png', mediaType: 'image/png', size: 9 });
   assert.notEqual(image['id'], notGiven['id']);
-  await file(agent, [receipt('cab'), receipt('dinner', { category: 'meals', amount: 40, receipt: image }), receipt('lavish', { category: 'meals', amount: 300 })]);
+  await file(agent, [receipt('cab'), receipt('dinner', { category: 'meals', amount: 40, receipt: image }), receipt('lavish', { category: 'meals', amount: 300, date: '2026-11-03' })]);
   assert.deepEqual((await expenses(agent)).get('dinner')!.receipt, image, 'the expense holds the reference the host issued');
   assert.deepEqual(await statuses(agent), { cab: 'ready', dinner: 'ready', lavish: 'flagged' });
 
   // A refused guard never asks the person.
-  const asked = (): number => app.log.filter((l) => l.startsWith('asking the person to confirm')).length;
   assert.equal(code(await agent.call('submitClaim', { purpose: '   ' })), 'action.forbidden');
-  assert.equal(asked(), 0);
+  assert.equal(app.page.questions().length, 0);
 
   const call = agent.call('submitClaim', { purpose: 'Customer visit' });
-  const ask = await app.page.nextConfirmation();
+  const ask = await app.page.nextQuestion();
   assert.equal(ask.action, 'submitClaim');
+  assert.equal(ask.kind, 'agent', 'put to the person, naming their agent');
   assert.deepEqual(ask.input, { purpose: 'Customer visit' });
-  assert.equal(ask.principal.kind, 'agent', 'put to the person, naming the agent');
-  assert.equal(ask.principal.onBehalfOf?.id, 'local-user');
+  assert.match(ask.description, /cannot be undone|cannot be taken back|sent/i);
   await ask.answer(false);
   const declined = await call;
-  assert.equal(code(declined), 'action.forbidden');
-  assert.match(!declined.ok ? declined.error.message : '', /not confirmed/);
+  assert.equal(code(declined), 'action.declined');
   assert.equal(operations(await app.audit(), 'claims.submitClaim').length, 0, 'nothing was sent');
   assert.deepEqual(await statuses(agent), { cab: 'ready', dinner: 'ready', lavish: 'flagged' });
 
@@ -294,6 +300,7 @@ test('a file reference the host never issued is refused', async (t) => {
 
 test('claims settle when the expense system says so: paid, refused, or still under review', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431') });
+  await turnOn(app.page, 'reminders');
   let agent = await app.agent();
   await file(agent, [receipt('cab')]);
   assert.equal(code(await submit(app, agent, true)), 'ok');
@@ -335,24 +342,28 @@ test('claims settle when the expense system says so: paid, refused, or still und
 });
 
 test('claims are checked every six hours without anyone present, but only with the background permission', async (t) => {
-  const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431'), approve: { unattended: false } });
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431') });
   const agent = await app.agent();
   await file(agent, [receipt('cab')]);
   assert.equal(code(await submit(app, agent, true)), 'ok');
+  await turnOn(app.page, 'unattended', 'none');
 
-  // No agent and no screen: nothing is open. Declined again, the six-hourly check does not run.
-  const idle = await app.restart({ agent: false });
-  assert.deepEqual(idle.reviewed.map((r) => r.key), ['unattended'], 'a declined request is asked again');
+  // No agent and no page: nothing is open. Declined, the six-hourly check does not run.
+  const idle = await app.restart({ agent: false, page: false });
   idle.advance('PT6H');
   const quiet = await idle.auditAll();
   assert.equal(operations(quiet, 'claims.listClaims').length, 0);
   assert.equal(ruleFirings(quiet, 'pollClaims').length, 0);
 
-  // With it, the check runs as the app and settles the claim.
-  const unattended = await idle.restart({ agent: false, approve: 'all' });
-  assert.deepEqual(unattended.reviewed.map((r) => r.key), ['unattended']);
+  // Turned on, the check runs as the app with nobody present and settles the claim.
+  const owner = await idle.restart({ agent: false, page: true });
+  assert.deepEqual(owner.reviewed, [], 'a declined optional request is not put on the sheet again');
+  assert.deepEqual(await owner.page.setPermission('unattended', true), { ok: true }, 'turned on in App info');
+  const unattended = await owner.restart({ agent: false, page: false });
+  assert.ok(unattended.log.some((l) => /nobody|no page/.test(l) && /running|runs|keeps/.test(l)), unattended.log.join('\n'));
   unattended.advance('PT6H');
-  const records = await unattended.waitForAudit((r) => r.some((x) => x.kind === 'flow' && x.data?.['key'] === 'cab' && x.data?.['to'] === 'paid'), 'the claim to be settled');
+  const records = await unattended.auditAll();
+  assert.ok(records.some((x) => x.kind === 'flow' && x.data?.['key'] === 'cab' && x.data?.['to'] === 'paid'), 'the claim was settled');
   assert.equal(ruleFirings(records, 'pollClaims').length, 1);
   const list = operations(records, 'claims.listClaims');
   assert.equal(list.length, 1);
@@ -361,10 +372,11 @@ test('claims are checked every six hours without anyone present, but only with t
 
 test('the deadline reminder: once, a few days before the monthly deadline, and again the next month', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
+  await turnOn(app.page, 'reminders');
   const agent = await app.agent();
-  // The permissions given at the start, which the audit log keeps for the life of the instance.
+  // The permissions given at the start, which the log keeps for the life of the instance.
   const granted = (await app.audit()).filter((r) => r.kind.startsWith('grant.') && r.at === START).map((r) => r.id);
-  assert.ok(granted.length >= 5, 'every permission given at the start is recorded');
+  assert.ok(granted.length >= 4, 'every permission given at the start is recorded');
   await file(agent, [receipt('cab'), receipt('dinner', { category: 'meals', amount: 75 })]);
   app.advance('P1D');
   await agent.waitForEvent('deadlineApproaching');
@@ -441,7 +453,8 @@ test('the policy: a missing policy flags everything, a new revision re-checks op
 
 test('permissions: reminders declined, the claims permission declined, and a narrowed rate', async (t) => {
   // Without reminders the claim still settles; the notification fails quietly.
-  const quiet = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431'), approve: { reminders: false } });
+  const quiet = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431') });
+  await turnOn(quiet.page, 'reminders', 'none');
   let agent = await quiet.agent();
   await file(agent, [receipt('cab')]);
   assert.equal(code(await submit(quiet, agent, true)), 'ok');
@@ -453,7 +466,8 @@ test('permissions: reminders declined, the claims permission declined, and a nar
 
   const refused = await start(t, { example: 'expense-agent', approve: { fileClaims: false }, allowFailure: true });
   assert.equal(refused.ready.ok, false);
-  assert.match(String(refused.page.headless.status?.['message']), /fileClaims was declined/);
+  const status = await refused.page.waitForStatus(['declined']);
+  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['fileClaims']);
 
   const narrowed = await start(t, { example: 'expense-agent', clock: START, agent: true, approve: { followClaims: { rate: { count: 1, per: 'P1D' } } } });
   agent = await narrowed.agent();
@@ -485,6 +499,7 @@ test('what persists across a restart', async (t) => {
 
 test('every outside effect is in the audit log, with the grant used and the call that caused it', async (t) => {
   const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431') });
+  await turnOn(app.page, 'reminders');
   const agent = await app.agent();
   await file(agent, [receipt('cab')]);
   assert.equal(code(await submit(app, agent, true)), 'ok');
@@ -504,4 +519,122 @@ test('every outside effect is in the audit log, with the grant used and the call
     assert.equal(r?.kind, 'action', 'traced back to the agent call');
     assert.equal(r?.surface, 'agent');
   }
+});
+
+test("the person's screen: the figures, the expenses, one opened beside the list with its problems, a reason given and one withdrawn", async (t) => {
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
+  const page = app.page;
+  assert.deepEqual(page.titles(), ['Expenses']);
+  assert.ok(page.shows(/^Nothing filed yet\./));
+  await file(await app.agent(), [receipt('cab', { merchant: 'Cab Co' }), receipt('dinner', { category: 'meals', amount: 75, merchant: 'Bistro' }), receipt('lunch', { category: 'meals', amount: 20, merchant: 'Cafe', date: '2026-11-02' })]);
+  await page.waitForText('Bistro | flagged | 75 | 2026-11-01');
+  assert.deepEqual(['Ready to claim', 'Need a reason', 'On a claim', 'File by'].map((l) => page.get({ control: 'stat', text: l }).props['value']), [40, 1, 0, 'Nov 5, 2026']);
+  assert.ok(page.shows('Needs a reason') && page.shows('Ready to claim'), 'status as a badge in words');
+
+  await page.select(/^Bistro \|/);
+  await page.waitForView('expense');
+  assert.equal(page.titles()[1], 'Bistro');
+  for (const text of ['Meals', '$75.00', 'November 1, 2026', 'now, by your agent', 'Not claimed yet']) assert.ok(page.shows(text), text);
+  assert.ok(page.shows('Over the per-item limit of 60 USD for meals. A receipt is required at this amount.'));
+  await typeIn(page, 'Why should it still be paid?', 'too short');
+  await page.submit({ control: 'form', text: 'Reason for paying it' });
+  assert.equal(await statuses(await app.agent()).then((s) => s['dinner']), 'flagged', 'a reason of fewer than ten characters is refused');
+  await typeIn(page, 'Why should it still be paid?', 'Dinner with the Acme team');
+  assert.deepEqual(await page.submit({ control: 'form', text: 'Reason for paying it' }), { ok: true });
+  await page.waitForText('Bistro | ready | 75 | 2026-11-01');
+  await page.waitFor((p) => p.get({ control: 'stat', text: 'Ready to claim' }).props['value'] === 115, 'the dinner to count');
+
+  await page.select(/^Cafe \|/);
+  await page.waitFor((p) => p.titles()[1] === 'Cafe', 'the lunch beside the list');
+  assert.deepEqual(await page.press({ control: 'button', text: 'Withdraw' }), { ok: true });
+  await page.waitForText(/^Cafe \| withdrawn \|/);
+  const records = await app.audit();
+  const justified = records.find((r) => r.kind === 'action' && r.data?.['action'] === 'justifyExpense' && r.outcome === 'ok' && r.data?.['phase'] === 'result');
+  assert.equal(justified?.principal?.kind, 'person', 'the person gave the reason themselves');
+});
+
+test('a receipt filed by hand, and a claim filed from the page, which asks in place before anything is sent', async (t) => {
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
+  const page = app.page;
+  assert.equal(page.find({ control: 'button', text: 'File a claim' }), undefined, 'nothing to claim yet');
+  await page.press({ control: 'button', text: 'File a receipt' });
+  await page.waitForView('fileReceipt');
+  await typeIn(page, 'Merchant', 'Rail Co');
+  await typeIn(page, 'Amount', 18);
+  await typeIn(page, 'Date on the receipt', '2026-11-02');
+  await typeIn(page, 'Category', 'groundTransport');
+  await typeIn(page, 'What it was for', 'Train to the Acme office');
+  assert.deepEqual(await page.submit(), { ok: true });
+  await page.waitForText(/^Rail Co \| ready \| 18 \| 2026-11-02$/);
+  const agent = await app.agent();
+  const filed = [...(await expenses(agent)).values()][0]!;
+  assert.deepEqual([filed['filedVia'], filed['filedBy'], filed['purpose']], ['visual', app.running.people[0]!.id, 'Train to the Acme office']);
+
+  await page.press({ control: 'button', text: 'File a claim' });
+  await page.waitForView('claim');
+  await typeIn(page, 'What was it all for?', 'Acme visit');
+  const pressed = page.submit({ control: 'form', text: 'Claim' });
+  const ask = await page.nextQuestion();
+  assert.equal(ask.kind, 'event', 'asked at the control that was pressed');
+  assert.equal(ask.action, 'submitClaim');
+  assert.equal(operations(await app.audit(), 'claims.submitClaim').length, 0, 'nothing is sent before the answer');
+  assert.deepEqual(await ask.answer(true), { ok: true });
+  assert.deepEqual(await pressed, { ok: true });
+  await page.waitForText(/^Rail Co \| submitted \|/);
+  const sent = operations(await app.audit(), 'claims.submitClaim');
+  assert.deepEqual(sent.map((r) => [r.principal?.kind, r.outcome]), [['person', 'ok']]);
+});
+
+test('App info: the owner reads what their agent did, in full', async (t) => {
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
+  await file(await app.agent(), [receipt('cab')]);
+  const records = await app.page.activity();
+  const call = records.find((r) => r.kind === 'action' && r.data?.['action'] === 'fileExpenses' && r.data?.['phase'] === 'invoke');
+  assert.equal(call?.outline, undefined, 'in full');
+  assert.equal(call?.principal?.kind, 'agent');
+  assert.equal(call?.principal?.onBehalfOf?.id, app.running.people[0]!.id);
+  assert.ok(Array.isArray((call?.data?.['input'] as { receipts?: unknown[] }).receipts));
+  const perms = await app.page.permissions();
+  assert.ok(perms.filter((p) => p.required).every((p) => p.status === 'held' && p.allowedBy?.you === true));
+});
+
+test('reminders are asked of the person the first time one is needed: here, when the claim the agent follows is paid', async (t) => {
+  // The agent acts while the person's page is open, so the person is asked there and the agent's call waits.
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431'), prompts: 'test' });
+  assert.equal((await app.page.permissions()).find((p) => p.key === 'reminders')?.status, 'unanswered', 'not asked as the app opened');
+  const agent = await app.agent();
+  await file(agent, [receipt('cab')]);
+  assert.equal(code(await submit(app, agent, true)), 'ok');
+  let settled = false;
+  const refreshed = agent.call('refreshClaims').finally(() => (settled = true));
+  const asked = await app.page.review();
+  assert.equal(asked.moment, 'call', 'the small prompt at the act, not the sheet');
+  assert.deepEqual(asked.requests.map((r) => [r.key, r.raw['reason']]), [['reminders', 'Remind you before the filing deadline and tell you when a claim is paid or refused.']]);
+  assert.equal(settled, false, "the agent's call waits for the person's answer");
+  assert.equal(operations(await app.audit(), 'notify.send').length, 0, 'nothing is sent before the answer');
+  assert.equal(await asked.answer('all'), 204);
+  assert.equal(code(await refreshed), 'ok');
+  assert.equal((await statuses(agent))['cab'], 'paid');
+  assert.deepEqual(operations(await app.audit(), 'notify.send').map((r) => r.error?.code ?? r.outcome), ['ok']);
+  assert.equal((await app.page.permissions()).find((p) => p.key === 'reminders')?.status, 'held');
+});
+
+test('reminders declined at the prompt: the claim still settles, nothing is sent, and the next reminder is not asked about', async (t) => {
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true, sample: sampleWithClaim('CLM-20431'), prompts: 'test' });
+  const agent = await app.agent();
+  await file(agent, [receipt('cab'), receipt('dinner', { category: 'meals', amount: 75, date: '2026-11-02' })]);
+  assert.equal(code(await submit(app, agent, true)), 'ok');
+  const refreshed = agent.call('refreshClaims');
+  const asked = await app.page.review();
+  assert.deepEqual(asked.requests.map((r) => r.key), ['reminders']);
+  assert.equal(await asked.answer('none'), 204);
+  assert.equal(code(await refreshed), 'ok');
+  assert.equal((await statuses(agent))['cab'], 'paid');
+  assert.equal((await app.page.permissions()).find((p) => p.key === 'reminders')?.status, 'declined');
+  // The deadline reminder the next day needs the same permission: it is not asked again and is not sent.
+  app.advance('P1D');
+  await agent.waitForEvent('deadlineApproaching');
+  const records = await app.waitForAudit((r) => operations(r, 'notify.send').length === 2, 'the deadline reminder tried');
+  assert.deepEqual(operations(records, 'notify.send').map((r) => r.error?.code ?? r.outcome), ['grant.denied', 'grant.denied']);
+  assert.equal(app.page.reviews().length, 0);
 });

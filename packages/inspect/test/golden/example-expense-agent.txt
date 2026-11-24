@@ -7,7 +7,7 @@ SUMMARY
 - “Expense filing” is an app with the id “com.example.expense-agent”, version “1.0.0”.
 - Its author describes it as: “Files receipts as expenses, checks each one against your organization's expense policy, flags anything outside it for a justification, and submits claims once you say so. Built to be used by an agent, with a small screen where you see what was filed, what waits for you, and what was paid.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 12 values, offers 7 actions and runs 1 multi-step process.
+- It holds 11 values, offers 7 actions and runs 1 multi-step process.
 - On its own: it follows 4 rules that act without being asked and it fetches policy from outside services again on a schedule. It asks for permission to keep running while nobody has it open (through scheduler), so these can run then: the rule poll claims, the rule deadline reminder and the timed fetch of policy.
 - Outside services: claims (required), notify (optional) and scheduler (optional).
 - Permissions: it asks for 5 permissions; 1 covers information rated high sensitivity (file claims).
@@ -18,7 +18,7 @@ SUMMARY
 - It runs no code of its own.
 - It names no web origin to contact or load content from.
 
-WHAT IT HOLDS (12)
+WHAT IT HOLDS (11)
 ------------------
 
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
@@ -37,12 +37,6 @@ Each value is stored (kept and changed by the app), calculated from other values
     - Each person who uses the app has their own value, which follows them across their devices.
     - It holds a list of claims.
     - Agents can read it.
-
-* Claims checked at
-    Described as: “When the expense system was last asked about your claims.”
-    - Stored. It starts empty.
-    - Each person who uses the app has their own value, which follows them across their devices.
-    - It holds a date and time, or nothing.
 
 * Last deadline reminder
     Described as: “When you were last reminded about the filing deadline, so it happens once per month.”
@@ -107,7 +101,7 @@ WHAT IT CAN DO (7)
 Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
 
 * File expenses
-    Described as: “File one or more receipts as expenses and check each one against your expense policy. Nothing is sent to your organization yet, and an expense can be withdrawn until it is on a claim.”
+    Described as: “File one or more receipts as expenses and check each one against your expense policy, after all of them are on file, so two that look alike are both found. Nothing is sent to your organization yet, and an expense can be withdrawn until it is on a claim.”
     - It needs:
         - Receipts: a list of receipts. Described as: “The receipts to file, as read from the receipt images.”
     - It gives back a list of expenses.
@@ -143,6 +137,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
                 - Checked at: nothing
                 - Claim id: nothing
                 - Submitted at: nothing
+        - For each entry of the receipts given, called receipt:
             - Send check to the review process for the expense whose reference is reference of receipt
         - For each entry of expenses where (reference for each of the receipts given) includes the expense's reference, called filed:
             - Announce the event expense filed, with:
@@ -237,7 +232,6 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Call claims to list claims, keeping the result as latest, with:
             - Since: 180 days before today's date
         - Set known claims to latest
-        - Set claims checked at to the current time
         - For each entry of latest, called claim:
             - Run the action settle claim, with:
                 - Claim: claim

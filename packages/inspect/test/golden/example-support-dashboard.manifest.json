@@ -131,7 +131,7 @@
         }
       },
       "confirm": false,
-      "conditions": "the limit given is at least 1 and the limit given is at most 100"
+      "conditions": "(the input includes no value for priority, the priority given is not set or the priority given is one of “urgent”, “high”, “normal” or “low”), the status given is one of “active”, “new”, “open”, “pending”, “solved”, “closed” or “any”, the limit given is at least 1 and the limit given is at most 100"
     }
   ],
   "resources": [

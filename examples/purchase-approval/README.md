@@ -17,17 +17,36 @@ Amounts are shown in the currency the team's settings name (US dollars to start)
 
 Three permissions, all when the app first opens, answered once by the person who installs it for the team: looking people up in the directory (managers and finance, never a search by name), sending notifications to other people, and running the three-day escalation while nobody has the app open. They are asked together on purpose: several people share the app and only its owner can answer, so a permission asked later would leave everyone else's requests stuck without anyone noticing. Nothing is asked later.
 
+## Run it
+
+From the repository's root, for a team of four, each at an address of their own:
+
+```sh
+node packages/cli/src/bin.ts run examples/purchase-approval/purchase-approval.oad.json \
+  --person 'u-0177:Dmitri Holt' --person 'u-0412:Marisol Vega' \
+  --person 'u-0388:Sam Ortiz' --person 'u-0219:Aisha Bello:finance'
+```
+
+It prints one address per person. Open each in its own browser window:
+
+- **Dmitri Holt**, the owner, sets the app up: his page asks for the three permissions. He holds every role, so he also sees Finance, decides last on requests over the limit and can change the limit.
+- **Marisol Vega** is everyone's manager in the sample directory. Requests over the limit wait for her decision on her page.
+- **Sam Ortiz** asks to buy things and follows his requests. He sees only Your requests.
+- **Aisha Bello** is in finance. She sees Finance too, and decides what finance gets, including Dmitri's own requests.
+
+The others' pages wait until Dmitri has answered, and say so.
+
 ## What it exercises
 
 - **Shared multi-user state.** `requests` is `shared` with `merge` by `id`; `settings` is `shared` with `reject`, so two people changing the limit at once cannot silently overwrite each other.
-- **Roles.** `finance` is declared and tested in guards; the manager is a specific person, so manager guards compare `user.id` with the `managerId` stored at submission.
+- **Roles and people.** `finance` is declared and tested in guards. Asking is something an agent may do for its person, so filing, changing, submitting and withdrawing compare `user.person.id` with the stored `requesterId`, and a request Sam's agent files is Sam's. Deciding is the person's own act, so approving, sending back and declining compare `user.id` with the `managerId` (or `escalatedTo`) stored on the request, finance's decisions and the limit need a person who holds the role, and an agent that tries is refused before anyone is asked; when the request waits for its person as manager, the refusal says that only that person can decide it.
 - **A collection flow with branches.** `approval` runs per request; `submit` has three candidate transitions (manager, straight to finance when no manager is on file, or approved under the limit), and `sendBack` returns a request to `draft`.
-- **`allow` guards** on every transition, plus `confirm` on approving and declining.
+- **`allow` guards** on every transition, plus `confirm` on approving and declining. The actions that move a request carry the same checks as `require` entries: who may decide it in its present state, and the note that sending back and declining need. Someone who may not decide, or left the note out, is told why in words before anyone is asked to confirm.
 - **A timed escalation.** `managerReview` has `after: P3D`, backed by a `core:scheduler` grant so it fires with nobody using the app.
-- **Notifications to other principals** with `notify.sendTo`, to the manager, the escalation contact, the finance team (from `directory.members`) and the requester.
+- **Notifications to other principals** with `notify.sendTo`, to the manager, the escalation contact, the finance team (from `people.members`) and the requester.
 - **Views that differ by role.** "Waiting for your decision", the decision panel and the Finance section (`navigation` with `when`) appear only for people who can act on them.
 
 ## Notes
 
 - Who holds the approval roles, and who the managers are, comes from the host's directory, never from the file.
-- `sample-data.json` gives a manager, three finance members and a notification id.
+- `sample-data.json` gives the directory of the team in the run line below, Marisol Vega as everyone's manager and Dmitri Holt and Aisha Bello in finance, and a notification id.

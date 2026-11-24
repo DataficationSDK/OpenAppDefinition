@@ -1,21 +1,25 @@
 /**
- * Site Inspection, driven end to end through the reference host: the page as
- * an inspector uses it, a manual clock for the 15-minute retry, sample
- * documents in which filing fails or succeeds (the host is always online, so
- * a failing records service stands in for a lost connection), the data folder
- * across restarts, and the audit log. The app has no agent surface.
+ * Site inspection, driven end to end through the reference host: the page as
+ * an inspector uses it (its two sections, an inspection opened beside the
+ * list, the location asked at Start, a photo as the person's own step,
+ * documents chosen through the upload path), a manual clock for the
+ * 15-minute retry, filing that fails or succeeds, the host going offline and
+ * back, a device without a camera, the data folder across restarts, one
+ * person on two devices and a second person, and the log. The app has no
+ * agent surface.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, readFileSync } from 'node:fs';
+import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { exampleDefinition, exampleSample, operations, start, tempFolder, withoutAnswers } from './drive.ts';
-import type { AuditRecord, Driven, Page } from './drive.ts';
+import { causes as chainOf, exampleDefinition, exampleSample, operations, shownRows, start, tempFolder, withoutAnswers } from './drive.ts';
+import type { Approval, AuditRecord, Driven, Page, Review, Selector, ViewNode } from './drive.ts';
 
 const EXAMPLE = 'site-inspection';
 const START = '2026-11-13T09:00:00Z';
 const SITE = 'Riverside block C';
 const REPORT_ID = 'INSP-2026-00418';
+const PHOTO = { name: 'exit.jpg', mediaType: 'image/jpeg', content: 'a photo of the east exit' };
 
 interface CheckItem {
   id: string;
@@ -36,35 +40,54 @@ function failingSample(): Record<string, Record<string, unknown>> {
   return withoutAnswers(exampleSample(EXAMPLE), 'reports.create');
 }
 
+const code = (r: { ok: boolean; error?: { code: string } }): string => (r.ok ? 'ok' : r.error!.code);
+
 // The page
 
-/** Types into a text input found by its label and waits until the page shows the value. */
-async function type(page: Page, label: string | RegExp, value: string): Promise<void> {
-  await page.input({ control: 'textInput', text: label }, value);
-  await page.waitFor((p) => p.get({ control: 'textInput', text: label }).props['value'] === value, `${String(label)} to read ${value}`);
+async function type(page: Page, label: string | RegExp, value: string, selector: Selector = { control: 'textInput', text: label }): Promise<void> {
+  assert.deepEqual(await page.input(selector, value), { ok: true });
+  await page.waitFor((p) => p.get(selector).props['value'] === value, `${String(label)} to read ${value}`);
 }
 
-/** Opens the details form from home, fills it in and saves it. */
+/** Opens the details from home, fills them in and saves them. */
 async function addDetails(page: Page, name = 'Dana Reyes', company = 'Acme Safety', license?: string): Promise<void> {
-  await page.press({ control: 'button', text: /^(Add your details|Inspector: )/ });
+  await page.press({ control: 'button', text: 'Add your details' });
   await page.waitForView('profile');
   await type(page, 'Your name', name);
   await type(page, 'Company', company);
   if (license !== undefined) await type(page, 'License or card number', license);
-  assert.deepEqual(await page.submit(), { ok: true });
-  await page.waitForView('home');
+  assert.deepEqual(await page.submit({ control: 'form', text: 'Inspector details' }), { ok: true });
+  await page.waitFor((p) => !p.views.includes('profile'), 'the details to close');
 }
 
-/** Starts an inspection from the home form and waits for the checklist. */
-async function begin(page: Page, site = SITE, address?: string): Promise<void> {
+/**
+ * Starts an inspection from the home form. The first start asks for the
+ * location in a small prompt beside Start, answered with `location`.
+ */
+async function begin(page: Page, site = SITE, address?: string, location: Approval = 'all'): Promise<void> {
   await type(page, 'Site name', site);
   if (address !== undefined) await type(page, 'Site address', address);
-  assert.deepEqual(await page.submit(), { ok: true });
-  await page.waitForView('inspect');
-  await page.waitFor((p) => p.findAll({ control: 'choice' }).length === CHECKLIST.length, 'the checklist');
+  const started = page.submit({ control: 'form', text: 'New inspection' }, 10_000);
+  await page.waitFor((p) => p.reviews().length > 0 || p.views.includes('inspect'), 'the location prompt or the inspection');
+  const asked = page.reviews()[0];
+  if (asked !== undefined) assert.equal(await asked.answer(location), 204);
+  assert.deepEqual(await started, { ok: true });
+  await page.waitFor((p) => p.views.includes('inspect') && p.titles().includes(site) && p.findAll({ control: 'choice' }).length === CHECKLIST.length, 'the checklist');
 }
 
-/** Picks an answer for one checklist item, as a person does on the choice control. */
+/** The part of the inspection that holds one checklist item: its answer, note, photos and photo button. */
+function item(page: Page, id: string): ViewNode {
+  return page.get({ where: (n) => n.children.some((c) => c.props['label'] === prompt(id) && (c.control ?? '').endsWith(':choice')) });
+}
+
+/** A selector for a control inside one checklist item, by its label. */
+function inItem(page: Page, id: string, label: string): Selector {
+  const walk = (n: ViewNode): ViewNode[] => [n, ...n.children.flatMap(walk)];
+  const found = walk(item(page, id)).find((n) => n.props['label'] === label && !n.hidden);
+  if (found === undefined) throw new Error(`no ${label} for ${id}. The screen shows:\n${page.text()}`);
+  return { where: (n) => n.key === found.key };
+}
+
 async function answer(page: Page, id: string, result: string): Promise<void> {
   assert.deepEqual(await page.event({ control: 'choice', text: prompt(id) }, 'change', { value: result }), { ok: true });
   await page.waitFor((p) => p.get({ control: 'choice', text: prompt(id) }).props['value'] === result, `${id} to read ${result}`);
@@ -73,42 +96,50 @@ async function answer(page: Page, id: string, result: string): Promise<void> {
 /** Answers every item: the ones named as given, the rest `pass`. */
 async function answerAll(page: Page, results: Record<string, string> = {}): Promise<void> {
   for (const c of CHECKLIST) await answer(page, c.id, results[c.id] ?? 'pass');
-  await page.waitFor((p) => !p.shows(/items still need an answer/), 'every item to be answered');
+  await page.waitFor((p) => !p.shows(/items? still needs? an answer/), 'every item to be answered');
 }
 
-function finishButton(page: Page): ReturnType<Page['get']> {
-  return page.get({ control: 'button', text: /^Finish and send/ });
+/** Takes a photo for an item: the person's own step on their page, answered with a capture. */
+async function photo(page: Page, id: string): Promise<void> {
+  const pressed = page.press(inItem(page, id, 'Take a photo'), 10_000);
+  const step = await page.step();
+  assert.equal(step.kind, 'capturePhoto');
+  assert.equal(await step.capture(PHOTO), 204);
+  assert.deepEqual(await pressed, { ok: true });
+  await page.waitFor(() => item(page, id).children.some((c) => (c.control ?? '').endsWith(':image')), 'the photo to be shown');
 }
 
 async function finish(page: Page): Promise<void> {
-  assert.deepEqual(await page.press({ control: 'button', text: /^Finish and send/ }), { ok: true });
-  await page.waitForView('home');
+  assert.deepEqual(await page.press({ control: 'button', text: /^Finish and send( later)?$/ }), { ok: true });
+  await page.waitFor((p) => !p.views.includes('inspect'), 'the inspection to close');
 }
 
 /** A whole inspection, every item passed, from a fresh app to finishing. */
-async function inspectAndFinish(app: Driven, site = SITE): Promise<void> {
-  await addDetails(app.page);
-  await begin(app.page, site);
-  await answerAll(app.page);
-  await finish(app.page);
+async function inspectAndFinish(page: Page, site = SITE): Promise<void> {
+  if (page.shows('Add your details')) await addDetails(page);
+  await begin(page, site);
+  await answerAll(page);
+  await finish(page);
 }
 
-/** Uploads a file as the person choosing it in the page, and returns the reference the host issued. */
-async function upload(page: Page, name: string, mediaType: string, text: string): Promise<Record<string, unknown>> {
-  const r = await page.headless.post('upload', JSON.stringify({ name, mediaType, data: Buffer.from(text).toString('base64') }));
-  assert.equal(r.status, 200, r.body);
-  return JSON.parse(r.body) as Record<string, unknown>;
+const WAITING = { control: 'table', text: 'Inspections waiting to send' };
+const SENT = { control: 'table', text: 'Reports you have sent from any device' };
+
+/** Whether the Sent reports table lists a report for the site. */
+function isSent(page: Page, site = SITE): boolean {
+  return page.findAll(SENT).some((n) => (shownRows(n) ?? []).some((r) => r.cells?.[0]?.value === site));
 }
 
-function waiting(tries: number, site = SITE): RegExp {
-  return new RegExp(`^${site}: not sent after ${tries} tries \\(`);
+function waitSent(page: Page, site = SITE): Promise<void> {
+  return page.waitFor((p) => isSent(p, site), `${site} to be listed as sent`);
 }
 
-function sentRow(site = SITE): RegExp {
-  return new RegExp(`^${site} \\| `);
+/** The badge of a waiting inspection that was tried `tries` times. */
+function waiting(tries: number): RegExp {
+  return new RegExp(`^Not sent after ${tries} tr`);
 }
 
-// The audit log
+// The log
 
 function creates(records: AuditRecord[]): AuditRecord[] {
   return operations(records, 'reports.create');
@@ -122,50 +153,71 @@ function results(records: AuditRecord[], action: string): AuditRecord[] {
   return records.filter((r) => r.kind === 'action' && r.data?.['action'] === action && r.data?.['phase'] === 'result');
 }
 
-function firings(records: AuditRecord[], rule: string): AuditRecord[] {
-  return records.filter((r) => r.kind === 'rule' && r.data?.['rule'] === rule && r.data?.['phase'] === 'fire');
+function firings(records: AuditRecord[], rule: string): number {
+  return records.filter((r) => r.kind === 'rule' && r.data?.['rule'] === rule && r.data?.['phase'] === 'fire').reduce((n, r) => n + (r.count ?? 1), 0);
 }
 
 function outcome(r: AuditRecord): string {
   return r.error?.code ?? r.outcome;
 }
 
-/** The chain of causes from a record back to what started it, as `kind:name:principal`. */
+/** Filings that reached the reports service: a filing repeated under its once key does not. */
+function filedOnce(records: AuditRecord[]): AuditRecord[] {
+  return creates(records).filter((r) => r.outcome === 'ok' && r.data?.['repeated'] !== true);
+}
+
+/**
+ * Puts the records of effects done once from one data folder into another,
+ * as a host keeps them apart from the writes of the work that made them.
+ */
+function keepEffectRecords(from: string, to: string): void {
+  const file = (data: string): string => {
+    const apps = join(data, 'apps');
+    const [app] = readdirSync(apps).filter((name) => name.includes('site-inspection'));
+    return join(apps, app!, 'state.json');
+  };
+  type Entry = { key: string[]; value: unknown; version: string };
+  const source = JSON.parse(readFileSync(file(from), 'utf8')) as { counter: number; entries: Entry[] };
+  const target = JSON.parse(readFileSync(file(to), 'utf8')) as { counter: number; entries: Entry[] };
+  const isOnce = (e: Entry): boolean => String(e.key[5]).startsWith('$once.');
+  target.entries = [...target.entries.filter((e) => !isOnce(e)), ...source.entries.filter(isOnce)];
+  target.counter = Math.max(target.counter, source.counter);
+  writeFileSync(file(to), `${JSON.stringify(target)}\n`);
+}
+
+/** The chain of causes, each as `kind:name:principal`. */
 function causes(records: AuditRecord[], from: AuditRecord): string[] {
   const byId = new Map(records.map((r) => [r.id, r]));
-  const chain: string[] = [];
-  for (let r: AuditRecord | undefined = from; r !== undefined; r = r.cause === undefined ? undefined : byId.get(r.cause)) {
-    const d = r.data ?? {};
-    chain.push(`${r.kind}:${String(d['rule'] ?? d['action'] ?? d['operation'] ?? (d['handler'] === undefined ? '' : 'handler'))}:${String(r.principal?.kind)}`);
-  }
-  return chain;
+  return chainOf(records, from).map((c, i) => {
+    let r: AuditRecord | undefined = from;
+    for (let k = 0; k < i && r !== undefined; k++) r = r.cause === undefined ? undefined : byId.get(r.cause);
+    return `${c}:${String(r?.principal?.kind)}`;
+  });
 }
 
 // Opening
 
-test('opens with every permission given; there is no agent surface, so no agent is served', async (t) => {
+test('opens with one permission asked; the sections are Inspections and Your details; no agent is served', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, agent: true });
-  assert.deepEqual(
-    app.reviewed.map((r) => [r.key, r.required, r.raw['rate'] ?? null]),
-    [
-      ['fileReports', true, { count: 60, per: 'P1D' }],
-      ['siteLocation', false, { count: 40, per: 'P1D' }],
-      ['problemPhotos', false, null],
-      ['sendInBackground', false, null],
-    ],
-  );
+  assert.deepEqual(app.reviewed.map((r) => [r.key, r.required, r.raw['rate'] ?? null]), [['fileReports', true, { count: 60, per: 'P1D' }]]);
+  assert.match(String(app.reviewed[0]!.raw['reason']), /./);
+  assert.deepEqual((await app.page.permissions()).map((p) => [p.key, p.status, p.byUse]), [
+    ['fileReports', 'held', false],
+    ['siteLocation', 'unanswered', false],
+    ['problemPhotos', 'held', true],
+    ['sendInBackground', 'unanswered', false],
+  ], 'location is asked at Start, a photo is the person’s own act, and the background later');
   assert.equal(app.running.agent, undefined);
   assert.ok(app.log.includes('the app has no agent surface, so no agent is served'), app.log.join('\n'));
-  await assert.rejects(app.agent(), /no agent surface/);
 
   const page = app.page;
-  assert.equal(page.view, 'home');
-  assert.equal(page.get({ control: 'badge' }).props['label'], 'Online');
+  assert.deepEqual(page.sections(), ['Inspections', 'Your details']);
+  assert.deepEqual(page.titles(), ['Inspections']);
+  assert.deepEqual(['In progress', 'Waiting to send', 'Sent'].map((l) => page.get({ control: 'stat', text: l }).props['value']), [0, 0, 0]);
+  assert.ok(page.shows('Online: finished inspections are sent at once.'));
   assert.ok(page.shows('Add your details first'));
   assert.equal(page.shows('Start an inspection'), false, 'no inspection can start before the details are given');
-  assert.ok(page.shows('Nothing in progress.'));
-  assert.ok(page.shows('No reports sent yet.'));
-  assert.equal(page.shows('Waiting to send'), false);
+  assert.ok(page.shows('Nothing in progress.') && page.shows('No reports sent yet.'));
   assert.deepEqual(operations(await app.audit()), [], 'opening calls nothing outside');
 });
 
@@ -174,140 +226,95 @@ test("the inspector's details: empty fields do not submit, cancelling keeps noth
   const page = app.page;
   await page.press({ control: 'button', text: 'Add your details' });
   await page.waitForView('profile');
-  const empty = await page.submit();
-  assert.equal(!empty.ok && empty.error.code, 'action.invalidInput');
-  // A name of spaces counts as empty.
+  assert.deepEqual(page.views, ['home', 'profile'], 'beside the list');
+  const empty = await page.submit({ control: 'form', text: 'Inspector details' });
+  assert.equal(code(empty), 'action.invalidInput');
   await type(page, 'Your name', '   ');
   await type(page, 'Company', 'Acme Safety');
-  const blank = await page.submit();
-  assert.equal(!blank.ok && blank.error.code, 'action.invalidInput');
-  assert.deepEqual(page.get({ control: 'textInput', text: 'Your name' }).problems.map((p) => p.code), ['required']);
-  assert.deepEqual(await page.cancel(), { ok: true });
-  await page.waitForView('home');
-  assert.ok(page.shows('Add your details'));
+  assert.equal(code(await page.submit({ control: 'form', text: 'Inspector details' })), 'action.invalidInput', 'a name of spaces counts as empty');
+  assert.deepEqual(await page.cancel({ control: 'form', text: 'Inspector details' }), { ok: true });
+  await page.waitFor((p) => !p.views.includes('profile'), 'the details to close');
   await page.press({ control: 'button', text: 'Add your details' });
   await page.waitForView('profile');
-  assert.deepEqual(
-    page.findAll({ control: 'textInput' }).map((n) => n.props['value'] ?? null),
-    [null, null, null],
-    'what was typed before cancelling is gone',
-  );
-  await page.cancel();
-  await page.waitForView('home');
+  assert.deepEqual(page.findAll({ control: 'textInput', where: (n) => ['Your name', 'Company'].includes(String(n.props['label'])) }).map((n) => n.props['value'] ?? null), [null, null], 'what was typed before cancelling is gone');
+  await page.cancel({ control: 'form', text: 'Inspector details' });
+  await page.waitFor((p) => !p.views.includes('profile'), 'the details to close');
 
   await addDetails(page, '  Dana Reyes ', ' Acme Safety', ' CSCS-1234 ');
-  assert.ok(page.shows('Inspector: Dana Reyes, Acme Safety'));
+  assert.ok(page.shows('You inspect as Dana Reyes, Acme Safety.'));
   assert.equal(page.shows('Add your details first'), false);
   assert.ok(page.shows('Start an inspection'));
-  await page.press({ control: 'button', text: /^Inspector: / });
+  assert.deepEqual(await page.chooseSection('Your details'), { ok: true });
   await page.waitForView('profile');
-  assert.deepEqual(
-    page.findAll({ control: 'textInput' }).map((n) => n.props['value']),
-    ['Dana Reyes', 'Acme Safety', 'CSCS-1234'],
-  );
-  const saved = (await app.audit()).find((r) => r.kind === 'action' && r.data?.['action'] === 'saveProfile' && r.data?.['phase'] === 'invoke');
-  assert.deepEqual(saved?.data?.['input'], { name: '  Dana Reyes ', company: ' Acme Safety', license: ' CSCS-1234 ' });
+  assert.deepEqual(page.views, ['profile']);
+  assert.deepEqual(['Your name', 'Company', 'License or card number'].map((l) => page.get({ control: 'textInput', text: l }).props['value']), ['Dana Reyes', 'Acme Safety', 'CSCS-1234']);
 });
 
 // A whole inspection
 
-test('a whole inspection through the page: location, pass, fail and not applicable, notes, a required photo, documents, then filed at once', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START });
+test('a whole inspection: location asked at Start, pass, fail and not applicable, notes, a required photo, documents, then filed at once', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, prompts: 'test' });
   const page = app.page;
   await addDetails(page, 'Dana Reyes', 'Acme Safety', 'CSCS-1234');
-
-  // A blank site name does not submit.
-  const empty = await page.submit();
-  assert.equal(!empty.ok && empty.error.code, 'action.invalidInput');
-  await type(page, 'Site name', '  ');
-  const blank = await page.submit();
-  assert.equal(!blank.ok && blank.error.code, 'action.invalidInput');
+  assert.equal(code(await page.submit({ control: 'form', text: 'New inspection' })), 'action.invalidInput', 'no site name');
   assert.equal(page.get({ control: 'textInput', text: 'Site address' }).props['hint'], 'Optional: the location is recorded when you start.');
-  assert.equal(page.get({ control: 'textInput', text: 'Site address' }).props['required'], false);
 
-  assert.equal(page.tree().title, 'Site inspections');
-  assert.deepEqual(page.tree().diagnostics, []);
-  await begin(page);
-  assert.equal(page.tree().title, SITE);
-  assert.deepEqual(page.tree().diagnostics, []);
-  assert.ok(page.shows('Recorded at 51.50721, -0.12759, within 7 m.'));
+  await type(page, 'Site name', SITE);
+  const started = page.submit({ control: 'form', text: 'New inspection' }, 10_000);
+  const asked = await page.review();
+  assert.equal(asked.moment, 'call', 'asked when the person’s own act first needs it');
+  assert.deepEqual(asked.requests.map((r) => [r.key, r.required, r.raw['rate']]), [['siteLocation', false, { count: 40, per: 'P1D' }]]);
+  assert.equal(await asked.answer('all'), 204);
+  assert.deepEqual(await started, { ok: true });
+  await page.waitForView('inspect');
+  assert.deepEqual(page.titles(), ['Inspections', SITE], 'opened beside the list, titled by the site');
+  assert.ok(page.shows('51.50721, -0.12759, within 7 m'));
   assert.equal(page.find({ control: 'button', text: 'Record location' }), undefined);
-  assert.deepEqual([page.get({ control: 'progress' }).props['value'], page.get({ control: 'progress' }).props['max']], [0, 10]);
+  assert.ok(page.shows(`${SITE} | 0 of 10 | ${START}`), 'listed in progress');
   assert.ok(page.shows('10 items still need an answer.'));
-  assert.deepEqual(
-    page.findAll({ control: 'group' }).map((g) => g.props['title']).filter((x) => CHECKLIST.some((c) => c.section === x)),
-    ['Access and exits', 'Fire safety', 'People', 'Work at height', 'Equipment'],
-  );
   assert.deepEqual(page.findAll({ control: 'choice' }).map((c) => c.props['label']), CHECKLIST.map((c) => c.prompt));
-  assert.equal(finishButton(page).disabled, true);
-  assert.equal(page.find({ control: 'textInput', text: /^Note on: / }), undefined, 'a note can be written once an item is answered');
+  assert.equal(page.get({ control: 'button', text: 'Finish and send' }).disabled, true);
 
   await answer(page, 'exits', 'fail');
   await answer(page, 'access', 'fail');
   await answer(page, 'hotWork', 'na');
-  await answer(page, 'hotWork', 'pass');
-  await answer(page, 'hotWork', 'na');
-  await type(page, `Note on: ${prompt('exits')}`, 'Pallets block the east exit.');
-  await type(page, `Note on: ${prompt('access')}`, 'No sign-in sheet at the gate.');
+  await type(page, 'Note', 'Pallets block the east exit.', inItem(page, 'exits', 'Note'));
+  await type(page, 'Note', 'No sign-in sheet at the gate.', inItem(page, 'access', 'Note'));
   await answerAll(page, { exits: 'fail', access: 'fail', hotWork: 'na' });
-  assert.equal(page.get({ control: 'progress' }).props['value'], 10);
+  assert.equal(page.findAll({ text: 'A photo is needed for this problem.' }).length, 1, 'only the failure of an item that asks for a photo needs one');
+  assert.equal(page.get({ control: 'button', text: 'Finish and send' }).disabled, true);
+  assert.equal(code(await page.press({ control: 'button', text: 'Finish and send' })), 'action.forbidden');
+  assert.equal(page.find({ control: 'fileInput', text: 'Attach photos' }), undefined, 'the camera is there, so no file picker');
 
-  // Only the failure on an item that asks for a photo needs one.
-  assert.equal(page.findAll({ text: 'A photo is needed for this problem.' }).length, 1);
-  assert.ok(page.shows(`Add a photo for: ${prompt('exits')}`));
-  assert.equal(finishButton(page).disabled, true);
-  const refused = await page.press({ control: 'button', text: /^Finish and send/ });
-  assert.equal(!refused.ok && refused.error.code, 'action.forbidden');
-  assert.equal(page.view, 'inspect');
-  assert.equal(page.findAll({ control: 'button', text: /^Take a photo for: / }).length, 2, 'one for each failure');
-  assert.equal(page.find({ control: 'fileInput', text: /^Attach photos for: / }), undefined, 'the camera is there, so no file picker');
-
-  assert.deepEqual(await page.press({ control: 'button', text: `Take a photo for: ${prompt('exits')}` }), { ok: true });
-  await page.waitFor((p) => !p.shows('A photo is needed for this problem.'), 'the photo to be attached');
+  await photo(page, 'exits');
   const image = page.get({ control: 'image' });
   assert.match(String(image.props['source']), /^oad-file:/);
   assert.equal(image.props['alt'], `Photo for: ${prompt('exits')}`);
-  assert.equal(finishButton(page).disabled, false);
-  assert.equal(page.shows(/items still need an answer|Add a photo for/), false);
+  await page.waitFor((p) => p.get({ control: 'button', text: 'Finish and send' }).disabled === false, 'finishing to be allowed');
 
-  const permit = await upload(page, 'permit.pdf', 'application/pdf', '%PDF-1.4 hot work permit');
+  const permit = await page.upload({ name: 'permit.pdf', mediaType: 'application/pdf', content: '%PDF-1.4 hot work permit' });
   assert.deepEqual(await page.event({ control: 'fileInput', text: 'Attach documents' }, 'change', { value: [permit] }), { ok: true });
   await page.waitFor((p) => (p.get({ control: 'fileInput', text: 'Attach documents' }).props['value'] as unknown[]).length === 1, 'the document to be attached');
 
   await finish(page);
-  assert.ok(page.shows(`${SITE} | 2026-11-13T09:00:00Z | 2 | ${REPORT_ID}`), page.text());
+  await waitSent(page);
   assert.ok(page.shows('Nothing in progress.'));
-  assert.equal(page.shows('Waiting to send'), false);
+  assert.deepEqual(['In progress', 'Waiting to send', 'Sent'].map((l) => page.get({ control: 'stat', text: l }).props['value']), [0, 0, 1]);
 
   const records = await app.audit();
   const filed = creates(records);
-  assert.equal(filed.length, 1);
-  assert.equal(filed[0]!.outcome, 'ok');
-  assert.equal(filed[0]!.principal?.kind, 'person');
+  assert.deepEqual(filed.map((r) => [outcome(r), r.principal?.kind]), [['ok', 'person']]);
   const fields = fieldsOf(filed[0]!);
   assert.equal(fields['siteName'], SITE);
-  assert.equal(fields['siteAddress'], '');
   assert.deepEqual(fields['location'], { latitude: 51.50721, longitude: -0.12759, accuracy: 6.5 });
   assert.deepEqual(fields['inspector'], { name: 'Dana Reyes', company: 'Acme Safety', license: 'CSCS-1234' });
-  assert.deepEqual([fields['startedAt'], fields['finishedAt']], [START, START]);
   assert.deepEqual(fields['documents'], [permit]);
   assert.equal(fields['failures'], 2);
-  const answers = fields['answers'] as { item: string; prompt: string; result: string; note: string; photos: { uri?: string }[] }[];
-  assert.deepEqual(answers.map((a) => a.item), CHECKLIST.map((c) => c.id));
-  const byItem = new Map(answers.map((a) => [a.item, a]));
-  assert.deepEqual([byItem.get('exits')!.result, byItem.get('exits')!.note, byItem.get('exits')!.photos.map((p) => p.uri)], ['fail', 'Pallets block the east exit.', [image.props['source']]]);
-  assert.deepEqual([byItem.get('access')!.result, byItem.get('access')!.note, byItem.get('access')!.photos], ['fail', 'No sign-in sheet at the gate.', []]);
-  assert.equal(byItem.get('hotWork')!.result, 'na');
-  assert.equal(byItem.get('ppe')!.result, 'pass');
+  const answers = new Map((fields['answers'] as { item: string; result: string; note: string; photos: { uri?: string }[] }[]).map((a) => [a.item, a]));
+  assert.deepEqual([answers.get('exits')!.result, answers.get('exits')!.note, answers.get('exits')!.photos.map((p) => p.uri)], ['fail', 'Pallets block the east exit.', [image.props['source']]]);
+  assert.deepEqual([answers.get('access')!.note, answers.get('access')!.photos], ['No sign-in sheet at the gate.', []]);
+  assert.equal(answers.get('hotWork')!.result, 'na');
   assert.deepEqual(results(records, 'finishInspection').map((r) => r.data?.['output']), ['Sent.']);
-  const committed = records.filter((r) => r.kind === 'state' && Array.isArray(r.data?.['events'])).flatMap((r) => r.data?.['events'] as string[]);
-  assert.ok(committed.includes('inspectionFinished') && committed.includes('reportFiled'), committed.join(', '));
-
-  // Going back to the finished inspection shows that none is open.
-  assert.deepEqual(await page.back(), { ok: true });
-  await page.waitForText('No inspection is open');
-  assert.equal(page.tree().title, 'Inspection');
-  assert.equal(page.findAll({ control: 'choice' }).length, 0);
 });
 
 test('answers that are not offered, and values of the wrong kind, are refused and change nothing', async (t) => {
@@ -316,481 +323,517 @@ test('answers that are not offered, and values of the wrong kind, are refused an
   await addDetails(page);
   await begin(page);
   const exits = { control: 'choice', text: prompt('exits') };
-  const code = (r: { ok: boolean; error?: { code: string } }): string => (r.ok ? 'ok' : r.error!.code);
   assert.equal(code(await page.event(exits, 'change', { value: 'maybe' })), 'action.invalidInput');
   assert.equal(code(await page.input(exits, 'maybe')), 'action.invalidInput');
-  // Clearing a choice reaches answerItem, whose result must be one of the three answers.
-  assert.equal(code(await page.event(exits, 'change', { value: null })), 'action.invalidInput');
-  assert.equal(page.get(exits).props['value'], null);
-
+  assert.equal(code(await page.event(exits, 'change', { value: null })), 'action.invalidInput', 'the result must be one of the three answers');
   await answer(page, 'exits', 'fail');
-  const note = { control: 'textInput', text: `Note on: ${prompt('exits')}` };
+  const note = inItem(page, 'exits', 'Note');
   assert.equal(code(await page.input(note, 42)), 'action.invalidInput');
-  assert.equal(code(await page.event(note, 'change', { value: { text: 'x' } })), 'action.invalidInput');
   const docs = { control: 'fileInput', text: 'Attach documents' };
   assert.equal(code(await page.event(docs, 'change', { value: 'permit.pdf' })), 'action.invalidInput');
-  const forged = { id: 'not-issued', name: 'permit.pdf', mediaType: 'application/pdf', uri: 'oad-file:not-issued' };
-  const refused = await page.event(docs, 'change', { value: [forged] });
-  assert.equal(code(refused), 'action.invalidInput');
-  assert.match(!refused.ok ? refused.error.message : '', /did not issue/);
-
-  assert.equal(page.get({ control: 'progress' }).props['value'], 1);
+  const forged = await page.event(docs, 'change', { value: [{ id: 'not-issued', name: 'permit.pdf', mediaType: 'application/pdf', uri: 'oad-file:not-issued' }] });
+  assert.equal(code(forged), 'action.invalidInput');
+  const memo = await page.upload({ name: 'memo.wav', mediaType: 'audio/wav', content: 'RIFF' });
+  assert.equal(code(await page.event(docs, 'change', { value: [memo] })), 'action.invalidInput', 'documents accept documents, images and spreadsheets');
   assert.equal(page.get(note).props['value'], '');
   assert.deepEqual(page.get(docs).props['value'], []);
   const changed = (await app.audit()).filter((r) => r.kind === 'action' && ['noteItem', 'setDocuments'].includes(String(r.data?.['action'])) && r.data?.['phase'] === 'result' && r.outcome === 'ok');
   assert.deepEqual(changed, [], 'no refused value reached an action');
 });
 
-test('a document input refuses a file of a kind it does not accept', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START });
-  const page = app.page;
-  await addDetails(page);
-  await begin(page);
-  const memo = await upload(page, 'memo.wav', 'audio/wav', 'RIFF');
-  const r = await page.event({ control: 'fileInput', text: 'Attach documents' }, 'change', { value: [memo] });
-  assert.equal(!r.ok && r.error.code, 'action.invalidInput', 'accept is document, image and spreadsheet');
-});
-
-test('continuing a draft opens it where it was left; discarding asks the person first', async (t) => {
+test('an inspection in progress opens from the list where it was left; discarding asks in place first', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START });
   const page = app.page;
   await addDetails(page);
   await begin(page, 'Site A');
   await answer(page, 'exits', 'pass');
-  await page.press({ control: 'button', text: 'Back to inspections' });
-  await page.waitForView('home');
-  await begin(page, 'Site B');
-  await page.press({ control: 'button', text: 'Back to inspections' });
-  await page.waitForView('home');
-  assert.ok(page.shows('Site A, started 2026-11-13') && page.shows('Site B, started 2026-11-13'));
-
-  assert.deepEqual(await page.press({ control: 'button', text: 'Continue Site A' }), { ok: true });
-  await page.waitForView('inspect');
-  assert.equal(page.get({ control: 'choice', text: prompt('exits') }).props['value'], 'pass');
-  assert.equal(page.get({ control: 'progress' }).props['value'], 1);
-  await page.press({ control: 'button', text: 'Back to inspections' });
-  await page.waitForView('home');
-
-  const declined = page.press({ control: 'button', text: 'Discard Site B' });
-  const ask = await page.nextConfirmation();
-  assert.equal(ask.action, 'discardInspection');
-  assert.equal(ask.principal.kind, 'person');
-  assert.equal(await ask.answer(false), 204);
-  const no = await declined;
-  assert.equal(!no.ok && no.error.code, 'action.forbidden');
-  assert.ok(page.shows('Site B, started 2026-11-13'), 'nothing was removed');
-
-  const accepted = page.press({ control: 'button', text: 'Discard Site A' });
-  const ask2 = await page.nextConfirmation();
-  assert.equal(await ask2.answer(true), 204);
-  assert.deepEqual(await accepted, { ok: true });
-  await page.waitFor((p) => !p.shows('Site A, started 2026-11-13'), 'Site A to go');
-  // Site A was the open inspection, so none is open now.
   await page.back();
-  await page.waitForText('No inspection is open');
-  assert.deepEqual(
-    results(await app.audit(), 'discardInspection').map(outcome),
-    ['action.forbidden', 'ok'],
-  );
+  await page.waitFor((p) => p.views.length === 1, 'the inspection to close');
+  await begin(page, 'Site B');
+  await page.back();
+  await page.waitFor((p) => p.views.length === 1, 'the inspection to close');
+  assert.ok(page.shows(`Site A | 1 of 10 | ${START}`) && page.shows(`Site B | 0 of 10 | ${START}`));
+
+  assert.deepEqual(await page.select(/^Site A \|/, { control: 'table', text: 'Inspections in progress' }), { ok: true });
+  await page.waitFor((p) => p.titles()[1] === 'Site A', 'Site A beside the list');
+  assert.equal(page.get({ control: 'choice', text: prompt('exits') }).props['value'], 'pass');
+
+  await page.select(/^Site B \|/, { control: 'table', text: 'Inspections in progress' });
+  await page.waitFor((p) => p.titles()[1] === 'Site B', 'Site B beside the list');
+  const declined = page.press({ control: 'button', text: 'Discard' });
+  const ask = await page.nextQuestion();
+  assert.deepEqual([ask.kind, ask.action], ['event', 'discardInspection'], 'asked at the button that was pressed');
+  assert.ok(ask.key !== null && ask.key === page.get({ control: 'button', text: 'Discard' }).key);
+  assert.deepEqual(await ask.answer(false), { ok: true });
+  assert.equal(code(await declined), 'action.declined');
+  assert.ok(page.shows(`Site B | 0 of 10 | ${START}`), 'nothing was removed');
+
+  const accepted = page.press({ control: 'button', text: 'Discard' });
+  assert.deepEqual(await (await page.nextQuestion()).answer(true), { ok: true });
+  assert.deepEqual(await accepted, { ok: true });
+  await page.waitFor((p) => !p.shows(/^Site B \|/), 'Site B to go');
+  assert.deepEqual(results(await app.audit(), 'discardInspection').map(outcome), ['action.declined', 'ok']);
 });
 
 // Filing and the outbox
 
-test('filing fails: the inspection waits with its error and attempt count, is tried every 15 minutes and on Send now, and is filed once the service answers', async (t) => {
+test('filing fails: the inspection waits with its attempt count, is tried every 15 minutes and on Send now, and is filed once the service answers', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
   const page = app.page;
-  await inspectAndFinish(app);
+  await inspectAndFinish(page);
   await page.waitForText(waiting(1));
-  assert.match(page.text(), /not sent after 1 tries \(reports\.create failed: no sample output for reports\.create\)/);
-  assert.equal(page.get({ control: 'group', text: 'Waiting to send' }).props['description'], 'These will be sent shortly.');
-  assert.equal(page.get({ control: 'button', text: 'Send now' }).disabled, false);
   assert.ok(page.shows('No reports sent yet.'));
-
+  assert.equal(page.get({ control: 'stat', text: 'Waiting to send' }).props['value'], 1);
   app.advance('PT15M');
   await page.waitForText(waiting(2));
   assert.deepEqual(await page.press({ control: 'button', text: 'Send now' }), { ok: true });
   await page.waitForText(waiting(3));
-  app.advance('PT15M');
-  await page.waitForText(waiting(4));
   const records = await app.audit();
-  assert.deepEqual(
-    creates(records).map((r) => [r.at, r.principal?.kind, outcome(r)]),
-    [
-      [START, 'person', 'capability.failed'],
-      ['2026-11-13T09:15:00Z', 'app', 'capability.failed'],
-      ['2026-11-13T09:15:00Z', 'person', 'capability.failed'],
-      ['2026-11-13T09:30:00Z', 'app', 'capability.failed'],
-    ],
-  );
-  assert.equal(firings(records, 'retryWaiting').length, 2);
-  assert.deepEqual(results(records, 'sendWaiting').map((r) => r.data?.['output']), [1, 1, 1, 1], 'one still waiting after each try');
+  assert.deepEqual(creates(records).map((r) => [r.at, r.principal?.kind, outcome(r)]), [
+    [START, 'person', 'capability.failed'],
+    ['2026-11-13T09:15:00Z', 'app', 'capability.failed'],
+    ['2026-11-13T09:15:00Z', 'person', 'capability.failed'],
+  ]);
+  assert.equal(firings(records, 'retryWaiting'), 1);
 
-  // The service answers on the next start; the retry files the report.
+  // The service answers again: the app, opened with a connection, sends it at once.
   const again = await app.restart({ sample: exampleSample(EXAMPLE) });
   assert.deepEqual(again.reviewed, []);
-  await again.page.waitForText(waiting(4));
-  again.advance('PT15M');
-  await again.page.waitForText(sentRow());
-  assert.equal(again.page.shows('Waiting to send'), false);
-  assert.ok(again.page.shows(`${SITE} | 2026-11-13T09:00:00Z | 0 | ${REPORT_ID}`), 'the time it was finished, not sent');
-  const filed = creates(await again.audit()).filter((r) => r.outcome === 'ok');
-  assert.equal(filed.length, 1);
-  assert.equal(filed[0]!.at, '2026-11-13T09:45:00Z');
+  await waitSent(again.page);
+  assert.equal(again.page.get({ control: 'stat', text: 'Waiting to send' }).props['value'], 0);
+  assert.deepEqual(filedOnce(await again.audit()).map((r) => r.at), ['2026-11-13T09:15:00Z']);
 });
 
-test('finishing says the report is waiting when it could not be sent', { todo: "definition: finishInspection returns 'Sent.' whenever env.online is true, even when filing failed and the inspection is still waiting" }, async (t) => {
+test('finishing says what happened: Sent. only when the report was filed, otherwise that it waits', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
-  await inspectAndFinish(app);
+  await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
-  assert.notEqual(results(await app.audit(), 'finishInspection')[0]?.data?.['output'], 'Sent.');
+  app.setOnline(false);
+  await inspectAndFinish(app.page, 'Offline site');
+  assert.deepEqual(results(await app.audit(), 'finishInspection').map((r) => r.data?.['output']), [
+    'Not sent yet. It is waiting and will be sent as soon as filing works again.',
+    'Not sent yet. It is waiting and will be sent when there is a connection.',
+  ]);
 });
 
-test('a report left waiting is sent as soon as the app opens with a connection', { todo: 'definition: sendWhenOnline is a becomes rule without initial, so it never fires when the app opens already online, and the report waits for the 15-minute retry' }, async (t) => {
+test('a report left waiting is sent as soon as the app opens with a connection', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
-  await inspectAndFinish(app);
+  await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   const again = await app.restart({ sample: exampleSample(EXAMPLE) });
-  await again.waitForAudit((r) => creates(r).some((x) => x.outcome === 'ok'), 'the report to be filed on open', 500);
+  const records = await again.waitForAudit((r) => filedOnce(r).length > 0, 'the report to be filed on open');
+  const filed = filedOnce(records)[0]!;
+  assert.equal(filed.at, START, 'at once, not at the next retry');
+  assert.ok(causes(records, filed).includes('rule:sendWhenOnline:app'), causes(records, filed).join(' < '));
+  await waitSent(again.page);
 });
 
-test('with the background permission, a waiting report is sent while the app is closed', async (t) => {
+const BACKGROUND_REASON = 'When a finished inspection could not be sent, wake the app every 15 minutes to send it, even when the app is closed.';
+
+/** Answers every item and presses Finish; resolves once the prompt for sending in the background holds it. */
+async function finishAsked(page: Page): Promise<{ finished: Promise<unknown>; asked: Review }> {
+  await answerAll(page);
+  let settled = false;
+  const finished = page.press({ control: 'button', text: 'Finish and send' }, 10_000).finally(() => (settled = true));
+  const asked = await page.review();
+  assert.equal(asked.moment, 'call', 'asked at the person’s own act');
+  assert.deepEqual(asked.requests.map((r) => [r.key, r.raw['reason']]), [['sendInBackground', BACKGROUND_REASON]]);
+  assert.equal(settled, false, 'Finish waits for the answer');
+  return { finished, asked };
+}
+
+function wakes(records: AuditRecord[]): string[] {
+  return operations(records, 'scheduler.wakeAt').map((r) => `${String((r.data?.['input'] as { at?: string } | undefined)?.at)} ${String(r.principal?.kind)} ${outcome(r)}`);
+}
+
+test('sending in the background is asked the first time it is needed: when Finish leaves a report waiting, and allowed, the app sets a wake for it', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), prompts: 'test' });
+  const page = app.page;
+  await addDetails(page);
+  await begin(page);
+  assert.equal((await page.permissions()).find((p) => p.key === 'sendInBackground')?.status, 'unanswered');
+  const { finished, asked } = await finishAsked(page);
+  assert.equal(await asked.answer('all'), 204);
+  assert.deepEqual(await finished, { ok: true });
+  await page.waitForText(waiting(1));
+  assert.equal((await page.permissions()).find((p) => p.key === 'sendInBackground')?.status, 'held');
+  assert.deepEqual(wakes(await app.audit()), ['2026-11-13T09:15:00Z person ok'], 'one wake, 15 minutes on');
+});
+
+test('sending in the background closed without an answer at Finish: no wake, and the next Finish asks again; declined there, no wake and nobody is asked again', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), prompts: 'test' });
+  const page = app.page;
+  await addDetails(page);
+  await begin(page, 'First');
+  const first = await finishAsked(page);
+  assert.equal(await first.asked.dismiss(), 204);
+  assert.deepEqual(await first.finished, { ok: true });
+  await page.waitForText(waiting(1));
+  assert.equal((await page.permissions()).find((p) => p.key === 'sendInBackground')?.status, 'unanswered', 'closing decides nothing');
+  assert.deepEqual(wakes(await app.audit()), ['2026-11-13T09:15:00Z person grant.denied'], 'the wake was not set');
+
+  // The retry while the page is open needs no permission and asks nobody.
+  app.advance('PT15M');
+  await page.waitForText(waiting(2));
+  assert.equal(page.reviews().length, 0);
+
+  await begin(page, 'Second');
+  const second = await finishAsked(page);
+  assert.equal(await second.asked.answer('none'), 204);
+  assert.deepEqual(await second.finished, { ok: true });
+  assert.equal((await page.permissions()).find((p) => p.key === 'sendInBackground')?.status, 'declined');
+
+  await begin(page, 'Third');
+  await answerAll(page);
+  await finish(page);
+  assert.equal(page.reviews().length, 0, 'not asked again');
+  assert.deepEqual(wakes(await app.audit()), ['2026-11-13T09:15:00Z person grant.denied', '2026-11-13T09:30:00Z person grant.denied'], 'no wake is asked for once it is declined');
+  assert.equal(page.get({ control: 'stat', text: 'Waiting to send' }).props['value'], 3);
+
+  // Turned on in App info, the next retry sets the wake.
+  assert.deepEqual(await page.setPermission('sendInBackground', true), { ok: true });
+  app.advance('PT15M');
+  await page.waitForText(waiting(3));
+  const records = await app.waitForAudit((r) => wakes(r).length === 3, 'the wake set by the retry');
+  assert.equal(wakes(records)[2], '2026-11-13T09:45:00Z app ok');
+});
+
+test('with the background permission allowed at Finish, the wake sends a waiting report while no page is open', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
-  await inspectAndFinish(app);
+  await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
+  assert.equal((await app.page.permissions()).find((p) => p.key === 'sendInBackground')?.status, 'held', 'allowed when Finish asked');
 
-  // No page and no agent: nothing is open.
   const closed = await app.restart({ page: false, sample: exampleSample(EXAMPLE) });
-  assert.deepEqual(closed.reviewed, []);
+  assert.ok(closed.log.some((l) => /nobody|no page/.test(l)), closed.log.join('\n'));
   closed.advance('PT15M');
-  const records = await closed.waitForAudit((r) => creates(r).some((x) => x.outcome === 'ok'), 'the report to be filed while closed');
+  // A page opened afterwards reads, in App info, what happened while none was open; the clock has not moved since.
+  const owner = await closed.pageOf(closed.running.people[0]!.id);
+  const records = await closed.waitForAudit((r) => creates(r).some((x) => x.outcome === 'ok'), 'the report filed while no page was open', 5000, owner);
   const filed = creates(records).find((x) => x.outcome === 'ok')!;
-  assert.equal(filed.at, '2026-11-13T09:15:00Z');
-  assert.equal(filed.principal?.kind, 'app');
-  assert.equal(causes(records, filed).at(-1), 'rule:retryWaiting:app');
-
-  const open = await closed.restart({ page: true });
-  await open.page.waitForText(sentRow());
-  assert.equal(open.page.shows('Waiting to send'), false);
+  assert.deepEqual([filed.at, filed.principal?.kind], ['2026-11-13T09:15:00Z', 'app']);
+  assert.ok(causes(records, filed).includes('rule:sendOnWake:app'), causes(records, filed).join(' < '));
+  assert.equal(firings(records, 'retryWaiting'), 0, 'the retry runs only while the app is open');
+  await waitSent(owner);
 });
 
-test('without the background permission the retry still runs while the app is open, and is asked for again at each start', async (t) => {
+test('without the background permission the retry runs while a page is open, and nothing is sent while none is', async (t) => {
+  // Declined when Finish first needs it.
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), approve: { sendInBackground: false } });
-  await inspectAndFinish(app);
+  await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   app.advance('PT15M');
   await app.page.waitForText(waiting(2));
-  const grants = (await app.audit()).filter((r) => r.kind === 'grant.issue').map((r) => (r.data?.['grant'] as { request?: string }).request);
-  assert.equal(grants.includes('sendInBackground'), false);
-
-  const open = await app.restart({ sample: exampleSample(EXAMPLE) });
-  assert.deepEqual(open.reviewed.map((r) => r.key), ['sendInBackground'], 'a declined request is asked again');
-  await open.page.waitForText(waiting(2));
-  open.advance('PT15M');
-  await open.page.waitForText(sentRow());
-  const filed = creates(await open.audit()).filter((r) => r.outcome === 'ok');
-  assert.deepEqual(filed.map((r) => [r.at, r.principal?.kind]), [['2026-11-13T09:30:00Z', 'app']]);
-});
-
-test('without the background permission nothing is sent while no page is open', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), approve: { sendInBackground: false } });
-  await inspectAndFinish(app);
-  await app.page.waitForText(waiting(1));
-
-  // No page and no agent. The declined request is asked again and, with nobody to answer, declined.
   const closed = await app.restart({ page: false, sample: exampleSample(EXAMPLE) });
-  assert.ok(closed.log.includes('permissions reviewed: 0 given, 1 declined'), closed.log.join('\n'));
   closed.advance('PT1H');
-  // A try would show within a moment; give it one, then read the whole log.
-  await closed.waitForAudit((r) => creates(r).length > 1, 'another try', 500).catch(() => undefined);
-  const quiet = await closed.auditAll();
-  assert.deepEqual(creates(quiet).map(outcome), ['capability.failed'], 'nothing more was tried');
-  assert.equal(firings(quiet, 'retryWaiting').length, 0);
+  // Nothing was tried in the hour with no page open; the page opened afterwards sends it.
+  const owner = await closed.pageOf(closed.running.people[0]!.id);
+  await waitSent(owner);
+  const records = await closed.audit(owner);
+  assert.deepEqual(creates(records).map((r) => [r.at, outcome(r)]), [
+    [START, 'capability.failed'],
+    ['2026-11-13T09:15:00Z', 'capability.failed'],
+    ['2026-11-13T10:15:00Z', 'ok'],
+  ]);
+  assert.ok(causes(records, filedOnce(records)[0]!).includes('rule:sendWhenOnline:app'), 'sent because a page opened');
 });
 
-test('with no connection, finishing keeps the inspection on the device and the page says so', async (t) => {
+test('offline: finishing keeps the inspection on the device and the page says so; back online it is sent at once', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, online: false });
-  assert.equal(app.page.get({ control: 'badge' }).props['label'], 'No connection: finished inspections will be sent later');
-  await inspectAndFinish(app);
+  const page = app.page;
+  assert.ok(page.shows('No connection'));
+  await inspectAndFinish(page);
   assert.deepEqual(creates(await app.audit()), [], 'nothing was tried without a connection');
-  await app.page.waitForText(`${SITE}, finished 2026-11-13`);
-  assert.ok(app.page.shows(/^These will be sent when the device is back online\.$/));
-  assert.ok(app.page.shows('No reports sent yet.'));
-
-  // Back online, the waiting report is sent at once, by the app.
+  await page.waitFor((p) => p.get({ control: 'stat', text: 'Waiting to send' }).props['value'] === 1, 'the report to wait');
+  assert.ok(page.shows('No reports sent yet.'));
   app.setOnline(true);
-  await app.page.waitForText(sentRow());
-  assert.equal(app.page.get({ control: 'badge' }).props['label'], 'Online');
-  assert.equal(app.page.shows(`${SITE}, finished 2026-11-13`), false, 'nothing waits any more');
+  await waitSent(page);
+  assert.ok(page.shows('Online: finished inspections are sent at once.'));
   const records = await app.audit();
   const filed = creates(records);
-  assert.deepEqual(filed.map((r) => [r.at, outcome(r), r.principal?.kind]), [[START, 'ok', 'app']]);
+  assert.deepEqual(filed.map((r) => [outcome(r), r.principal?.kind]), [['ok', 'app']]);
   assert.ok(causes(records, filed[0]!).includes('rule:sendWhenOnline:app'), causes(records, filed[0]!).join(' < '));
 });
 
-test('a report filed just before the device loses its last write is not filed a second time', { todo: 'definition and contract: records.create takes no idempotency key and the report is recorded as sent only when the whole unit commits, so a device that loses that write files the same inspection again' }, async (t) => {
+test('a report filed just before the process loses its last write is not filed a second time', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
-  await inspectAndFinish(app);
+  await inspectAndFinish(app.page);
   await app.page.waitForText(waiting(1));
   await app.auditAll();
-  // The data folder as it is on disk with the inspection waiting: what a device holds when
-  // it stops after the report was filed but before the state was written.
   const lostWrite = join(tempFolder(t), 'device');
   cpSync(app.data, lostWrite, { recursive: true });
-
   const online = await app.restart({ sample: exampleSample(EXAMPLE) });
-  assert.deepEqual(await online.page.press({ control: 'button', text: 'Send now' }), { ok: true });
-  await online.page.waitForText(sentRow());
-  const first = creates(await online.auditAll()).filter((r) => r.outcome === 'ok');
+  await waitSent(online.page);
+  const first = filedOnce(await online.auditAll());
   assert.equal(first.length, 1);
-  const inspectionId = fieldsOf(first[0]!)['inspectionId'];
-
+  // The write that recorded the report as sent is lost; the record that it was filed is kept apart from it.
+  keepEffectRecords(online.data, lostWrite);
   const restarted = await start(t, { example: EXAMPLE, clock: '2026-11-13T09:01:00Z', data: lostWrite, sample: exampleSample(EXAMPLE) });
-  await restarted.page.waitForText(waiting(1));
-  await restarted.page.press({ control: 'button', text: 'Send now' });
-  await restarted.page.waitForText(sentRow());
-  const second = creates(await restarted.auditAll()).filter((r) => r.outcome === 'ok' && fieldsOf(r)['inspectionId'] === inspectionId);
-  assert.equal(first.length + second.length, 1, `inspection ${String(inspectionId)} was filed ${first.length + second.length} times`);
+  await waitSent(restarted.page);
+  const again = creates(await restarted.auditAll()).filter((r) => fieldsOf(r)['inspectionId'] === fieldsOf(first[0]!)['inspectionId'] && r.at === '2026-11-13T09:01:00Z');
+  assert.deepEqual(again.map((r) => [outcome(r), r.data?.['repeated']]), [['ok', true]], 'the filing is repeated from its record, and the service is not called again');
 });
 
 // Permissions
 
-test('location declined: the start says why, an inspection with no address cannot be finished, one with an address can', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, approve: { siteLocation: false } });
+test('location declined at the prompt: an inspection with no address cannot be finished, one with an address can, and turned on later it records', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, prompts: 'test' });
   const page = app.page;
   await addDetails(page);
-  // The capability is there; only the permission was declined, so the form still calls the address optional.
-  assert.equal(page.get({ control: 'textInput', text: 'Site address' }).props['required'], false);
-
-  await begin(page, 'No address');
+  await begin(page, 'No address', undefined, 'none');
   assert.ok(page.find({ control: 'button', text: 'Record location' }) !== undefined);
-  assert.equal(page.shows(/^Recorded at /), false);
-  assert.equal(page.shows('This device cannot record a location, so the report uses the address.'), false);
   await answerAll(page);
-  assert.equal(finishButton(page).disabled, false, 'the button does not know about the missing place');
-  assert.deepEqual(await page.press({ control: 'button', text: /^Finish and send/ }), { ok: true }, 'the handler catches the refusal');
-  assert.equal(page.view, 'inspect');
-  assert.deepEqual(await page.press({ control: 'button', text: 'Record location' }), { ok: true });
-  assert.ok(page.find({ control: 'button', text: 'Record location' }) !== undefined, 'still no location');
-  await page.press({ control: 'button', text: 'Back to inspections' });
-  await page.waitForView('home');
-  assert.match(String(page.get({ control: 'alert', text: 'Something went wrong' }).props['message']), /^The location could not be recorded: /);
-  assert.ok(page.shows('No address, started 2026-11-13'), 'still a draft; there is no way to add an address to it');
-  let records = await app.audit();
-  assert.deepEqual(results(records, 'finishInspection').map(outcome), ['action.forbidden']);
-  assert.deepEqual(operations(records, 'location.current').map(outcome), ['grant.denied', 'grant.denied']);
+  assert.deepEqual(await page.press({ control: 'button', text: 'Finish and send' }), { ok: true }, 'the handler catches the refusal');
+  assert.ok(page.views.includes('inspect'));
+  assert.deepEqual(results(await app.audit(), 'finishInspection').map(outcome), ['action.forbidden']);
+  await page.back();
+  await page.waitFor((p) => p.views.length === 1, 'the inspection to close');
 
-  // With an address typed at the start, the inspection is finished and filed without a location.
   await begin(page, 'With address', '12 Quay Street');
   assert.ok(page.shows('12 Quay Street'));
   await answerAll(page);
   await finish(page);
-  await page.waitForText(sentRow('With address'));
-  records = await app.audit();
-  const filed = creates(records);
-  assert.equal(filed.length, 1);
-  assert.deepEqual([fieldsOf(filed[0]!)['location'], fieldsOf(filed[0]!)['siteAddress']], [null, '12 Quay Street']);
+  await waitSent(page, 'With address');
+  assert.deepEqual(creates(await app.audit()).map((r) => [fieldsOf(r)['location'], fieldsOf(r)['siteAddress']]), [[null, '12 Quay Street']]);
+
+  // Turned on in App info, Record location works on the inspection left without one.
+  assert.equal((await page.permissions()).find((p) => p.key === 'siteLocation')?.status, 'declined');
+  assert.deepEqual(await page.setPermission('siteLocation', true), { ok: true });
+  await page.select(/^No address \|/, { control: 'table', text: 'Inspections in progress' });
+  await page.waitFor((p) => p.titles()[1] === 'No address', 'the inspection beside the list');
+  assert.deepEqual(await page.press({ control: 'button', text: 'Record location' }), { ok: true });
+  await page.waitForText('51.50721, -0.12759, within 7 m');
 });
 
-test('the position cannot be found at the start: the page says so later, and Record location tries again', async (t) => {
+test('the position cannot be found at the start: the inspection says so, and Record location tries again', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: withoutAnswers(exampleSample(EXAMPLE), 'location.current') });
   await addDetails(app.page);
   await begin(app.page);
-  assert.equal(app.page.shows(/^Recorded at /), false);
   assert.ok(app.page.find({ control: 'button', text: 'Record location' }) !== undefined);
-  await app.page.press({ control: 'button', text: 'Back to inspections' });
-  await app.page.waitForView('home');
-  assert.match(String(app.page.get({ control: 'alert', text: 'Something went wrong' }).props['message']), /^The location could not be recorded: /);
-  assert.deepEqual(await app.page.event({ control: 'alert', text: 'Something went wrong' }, 'dismiss'), { ok: true });
-  await app.page.waitFor((p) => !p.shows('Something went wrong'), 'the alert to be dismissed');
-
   const again = await app.restart({ sample: exampleSample(EXAMPLE) });
-  await again.page.press({ control: 'button', text: `Continue ${SITE}` });
-  await again.page.waitForView('inspect');
+  await again.page.select(new RegExp(`^${SITE} \\|`), { control: 'table', text: 'Inspections in progress' });
+  await again.page.waitFor((p) => p.titles()[1] === SITE, 'the inspection beside the list');
   assert.deepEqual(await again.page.press({ control: 'button', text: 'Record location' }), { ok: true });
-  await again.page.waitForText('Recorded at 51.50721, -0.12759, within 7 m.');
-  assert.equal(again.page.find({ control: 'button', text: 'Record location' }), undefined);
-  const located = operations(await again.audit(), 'location.current');
-  assert.deepEqual(located.map((r) => [outcome(r), r.principal?.kind]), [['capability.failed', 'person'], ['ok', 'person']]);
+  await again.page.waitForText('51.50721, -0.12759, within 7 m');
+  assert.deepEqual(operations(await again.audit(), 'location.current').map((r) => [outcome(r), r.principal?.kind]), [['capability.failed', 'person'], ['ok', 'person']]);
 });
 
-test('with location declined, the start form asks for the address', { todo: 'definition: the address becomes required only when capabilities.location.available is false, which a declined permission does not make it; an expression cannot see a declined grant' }, async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, approve: { siteLocation: false } });
+test('a problem met on the inspection screen is shown there', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, sample: withoutAnswers(exampleSample(EXAMPLE), 'location.current') });
   await addDetails(app.page);
-  assert.equal(app.page.get({ control: 'textInput', text: 'Site address' }).props['required'], true);
+  await begin(app.page);
+  await app.page.waitForText('Something went wrong');
+  assert.match(String(app.page.get({ control: 'alert', text: 'Something went wrong' }).props['message']), /location/i);
 });
 
-test('camera declined: the photo button fails and no file picker is offered, so a failure that needs a photo blocks finishing', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, approve: { problemPhotos: false } });
+test('with location declined, the start form asks for the address', async (t) => {
+  // The person declines location when the first Start asks for it.
+  const app = await start(t, { example: EXAMPLE, clock: START, approve: { siteLocation: false } });
+  const page = app.page;
+  await addDetails(page);
+  assert.equal(page.get({ control: 'textInput', text: 'Site address' }).props['required'], false, 'optional while the location may be recorded');
+  await begin(page, 'First');
+  await page.back();
+  await page.waitFor((p) => p.views.length === 1, 'the inspection to close');
+  const address = page.get({ control: 'textInput', text: 'Site address' });
+  assert.equal(address.props['required'], true);
+  assert.equal(address.props['hint'], 'Location is turned off, so please enter the address.');
+  await type(page, 'Site name', 'Second');
+  const refused = await page.submit({ control: 'form', text: 'New inspection' });
+  assert.ok(!refused.ok, 'no inspection starts without the address');
+  await begin(page, 'Second', '2 Dock Road');
+  assert.deepEqual(operations(await app.audit(), 'location.current').map(outcome), ['grant.denied'], 'and no location is tried while it is declined');
+});
+
+test('a device without a camera: the photo button becomes a file picker, and the photo is chosen from the device', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, without: ['camera'] });
   const page = app.page;
   await addDetails(page);
   await begin(page);
-  await answerAll(page, { exits: 'fail', access: 'fail' });
-  assert.deepEqual(await page.press({ control: 'button', text: `Take a photo for: ${prompt('exits')}` }), { ok: true });
-  assert.ok(page.shows('A photo is needed for this problem.'));
-  assert.equal(page.find({ control: 'fileInput', text: /^Attach photos for: / }), undefined);
-  assert.equal(finishButton(page).disabled, true);
-  assert.deepEqual(operations(await app.audit(), 'camera.capturePhoto').map(outcome), ['grant.denied']);
-
-  // A failure on an item that needs no photo can still be finished.
-  await answer(page, 'exits', 'pass');
-  await page.waitFor((p) => finishButton(p).disabled === false, 'finishing to be allowed');
+  await answer(page, 'exits', 'fail');
+  assert.equal(page.find({ control: 'button', text: 'Take a photo' }), undefined);
+  const picker = inItem(page, 'exits', 'Attach photos');
+  const chosen = await page.upload(PHOTO);
+  assert.deepEqual(await page.event(picker, 'change', { value: [chosen] }), { ok: true });
+  await page.waitFor(() => item(page, 'exits').children.some((c) => (c.control ?? '').endsWith(':image')) || !page.shows('A photo is needed for this problem.'), 'the photo to be attached');
+  await answerAll(page, { exits: 'fail' });
   await finish(page);
-  await page.waitForText(`${SITE} | 2026-11-13T09:00:00Z | 1 | ${REPORT_ID}`);
+  await waitSent(page);
+  assert.equal(((fieldsOf(creates(await app.audit())[0]!)['answers'] as { item: string; photos: unknown[] }[]).find((a) => a.item === 'exits')!.photos).length, 1);
 });
 
-test('with the camera declined, photos can be attached from the device', { todo: 'definition: the file picker for photos shows only when capabilities.camera.available is false, which a declined permission does not make it' }, async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, approve: { problemPhotos: false } });
-  await addDetails(app.page);
-  await begin(app.page);
-  await answer(app.page, 'exits', 'fail');
-  assert.ok(app.page.find({ control: 'fileInput', text: `Attach photos for: ${prompt('exits')}` }) !== undefined);
-});
-
-test('a problem met on the inspection screen is shown there', { todo: 'definition: state.problem is shown only on the home view, so a failed photo, location or finish on the inspection view shows nothing' }, async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, approve: { problemPhotos: false } });
-  await addDetails(app.page);
-  await begin(app.page);
-  await answer(app.page, 'exits', 'fail');
-  await app.page.press({ control: 'button', text: `Take a photo for: ${prompt('exits')}` });
-  await app.page.waitForText('Something went wrong', 300);
+test('taking a photo turned off in App info: the photo fails and a failure that needs one blocks finishing', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START });
+  const page = app.page;
+  assert.deepEqual(await page.setPermission('problemPhotos', false), { ok: true });
+  await addDetails(page);
+  await begin(page);
+  await answerAll(page, { exits: 'fail' });
+  await page.press(inItem(page, 'exits', 'Take a photo'));
+  assert.equal(page.hostMessages('request').filter((m) => m['kind'] === 'interaction').length, 0, 'no step is put to the person');
+  assert.ok(page.shows('A photo is needed for this problem.'));
+  assert.equal(page.get({ control: 'button', text: 'Finish and send' }).disabled, true);
+  assert.deepEqual(operations(await app.audit(), 'camera.capturePhoto').map(outcome), ['grant.denied']);
 });
 
 test('narrowed permissions: approximate positions only record no location, and a lower filing rate sends the next report to the outbox', async (t) => {
-  const app = await start(t, {
-    example: EXAMPLE,
-    clock: START,
-    approve: { siteLocation: { where: "input.precision == 'approximate'" }, fileReports: { rate: { count: 1, per: 'P1D' } } },
-  });
+  // The location is narrowed at the prompt of the first Start.
+  const app = await start(t, { example: EXAMPLE, clock: START, approve: { fileReports: { rate: { count: 1, per: 'P1D' } }, siteLocation: { where: "input.precision == 'approximate'" } } });
   const page = app.page;
-  const issued = (await app.audit()).filter((r) => r.kind === 'grant.issue').map((r) => r.data?.['grant'] as { request?: string; where?: string[]; rate?: unknown });
-  assert.deepEqual(issued.find((g) => g.request === 'siteLocation')?.where, ["input.precision == 'approximate'"]);
-  assert.deepEqual(issued.find((g) => g.request === 'fileReports')?.rate, { count: 1, per: 'P1D' });
-
   await addDetails(page);
   await begin(page, 'First', '1 Dock Road');
   assert.ok(page.find({ control: 'button', text: 'Record location' }) !== undefined, 'the app asks only for a precise position');
   await answerAll(page);
   await finish(page);
-  await page.waitForText(sentRow('First'));
+  await waitSent(page, 'First');
   await begin(page, 'Second', '2 Dock Road');
   await answerAll(page);
   await finish(page);
-  await page.waitForText(waiting(1, 'Second'));
+  await page.waitForText(waiting(1));
   const records = await app.audit();
+  const issued = records.filter((r) => r.kind === 'grant.issue').map((r) => r.data?.['grant'] as { request?: string; where?: string[]; rate?: unknown });
+  assert.deepEqual(issued.find((g) => g.request === 'siteLocation')?.where, ["input.precision == 'approximate'"]);
   assert.deepEqual(operations(records, 'location.current').map(outcome), ['grant.denied', 'grant.denied']);
-  assert.deepEqual((operations(records, 'location.current')[0]!.data?.['input'] as { precision: string }).precision, 'precise');
   assert.deepEqual(creates(records).map(outcome), ['ok', 'grant.rateLimited']);
 });
 
-test('the reports permission declined: the app does not open and the page says why', async (t) => {
-  const app = await start(t, { example: EXAMPLE, approve: { fileReports: false }, allowFailure: true });
+test('the reports permission declined: the app does not open, the page names it, and turning it on opens it', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, approve: { fileReports: false }, allowFailure: true });
   assert.equal(app.ready.ok, false);
-  assert.equal(!app.ready.ok && app.ready.error.code, 'host.load');
-  await app.page.headless.waitFor(() => app.page.headless.status?.['state'] === 'failed');
-  assert.match(String(app.page.headless.status?.['message']), /fileReports was declined/);
+  const status = await app.page.waitForStatus(['declined']);
+  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['fileReports']);
+  assert.equal(await app.page.reopen(['fileReports']), 200);
+  await app.page.waitForStatus(['ready']);
 });
 
-// What persists
+// What is kept, and whose it is
 
-test('what survives a restart: device and user state stay, session state goes, and another person sees only the device', async (t) => {
+test('what survives a restart: device and user state stay, session state goes, and nothing is asked twice', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START });
   let page = app.page;
-  await addDetails(page);
-  await inspectAndFinishOn(page, 'Filed site');
+  await inspectAndFinish(page, 'Filed site');
+  await waitSent(page, 'Filed site');
   await begin(page);
   await answer(page, 'exits', 'fail');
-  await type(page, `Note on: ${prompt('exits')}`, 'Pallets block the east exit.');
-  await page.press({ control: 'button', text: `Take a photo for: ${prompt('exits')}` });
-  await page.waitFor((p) => !p.shows('A photo is needed for this problem.'), 'the photo');
-  await page.press({ control: 'button', text: 'Back to inspections' });
-  await page.waitForView('home');
+  await type(page, 'Note', 'Pallets block the east exit.', inItem(page, 'exits', 'Note'));
+  await photo(page, 'exits');
+  await page.back();
   await type(page, 'Site name', 'Half typed');
 
   const again = await app.restart();
-  assert.deepEqual(again.reviewed, [], 'permissions given before are not asked again');
+  assert.deepEqual(again.reviewed, [], 'nothing is asked again');
   page = again.page;
-  assert.equal(page.view, 'home');
-  assert.ok(page.shows('Inspector: Dana Reyes, Acme Safety'), 'user scope: the profile');
-  assert.ok(page.shows(sentRow('Filed site')), 'user scope: the sent list');
-  assert.ok(page.shows(`${SITE}, started 2026-11-13`), 'device scope: the draft');
+  assert.deepEqual(page.views, ['home']);
+  assert.ok(page.shows('You inspect as Dana Reyes, Acme Safety.'), 'user scope: the profile');
+  assert.ok(isSent(page, 'Filed site'), 'user scope: the sent list');
+  assert.ok(page.shows(`${SITE} | 1 of 10 | ${START}`), 'device scope: the draft');
   assert.equal(page.get({ control: 'textInput', text: 'Site name' }).props['value'] ?? null, null, 'session scope: what was being typed');
-  await page.press({ control: 'button', text: `Continue ${SITE}` });
-  await page.waitForView('inspect');
+  await page.select(new RegExp(`^${SITE} \\|`), { control: 'table', text: 'Inspections in progress' });
+  await page.waitFor((p) => p.titles()[1] === SITE, 'the draft beside the list');
   assert.equal(page.get({ control: 'choice', text: prompt('exits') }).props['value'], 'fail');
-  assert.equal(page.get({ control: 'textInput', text: `Note on: ${prompt('exits')}` }).props['value'], 'Pallets block the east exit.');
-  assert.equal(page.shows('A photo is needed for this problem.'), false, 'the photo is still attached');
-  await page.press({ control: 'button', text: 'Back to inspections' });
-  await page.waitForView('home');
-
-  // Another person on the same device: the device's inspections, none of the first person's own state.
-  const other = await again.restart({ person: { id: 'sam', name: 'Sam' } });
-  page = other.page;
-  assert.ok(page.shows('Add your details first'));
-  assert.ok(page.shows('No reports sent yet.'));
-  assert.ok(page.shows(`${SITE}, started 2026-11-13`));
-  const denied = (await other.audit()).filter((r) => r.kind === 'grant.deny' && r.principal?.id === 'sam');
-  assert.equal(denied.length, 1, 'Sam holds no access to the app');
-  const press = await page.press({ control: 'button', text: 'Add your details' });
-  assert.equal(press.ok, false, 'and can do nothing in it');
+  assert.equal(page.get(inItem(page, 'exits', 'Note')).props['value'], 'Pallets block the east exit.');
+  const image = page.get({ control: 'image' });
+  assert.deepEqual(image.blocked, [], 'the photo taken before the restart is still shown');
 });
 
-/** Starts, passes and finishes an inspection on a page whose details are already given. */
-async function inspectAndFinishOn(page: Page, site: string): Promise<void> {
-  await begin(page, site);
-  await answerAll(page);
-  await finish(page);
-  await page.waitForText(sentRow(site));
-}
+test('one inspector on two devices: drafts stay on the device; details, waiting reports and sent reports follow her; a second person has their own', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, people: [{ id: 'dana', name: 'Dana', devices: ['tablet', 'phone'] }, { id: 'sam', name: 'Sam' }] });
+  const tablet = app.page;
+  await inspectAndFinish(tablet, 'Filed site');
+  await waitSent(tablet, 'Filed site');
+  await begin(tablet, 'Draft on the tablet');
+  await tablet.back();
+  const phone = await app.pageOf('dana', 'phone', { shown: 1 });
+  assert.ok(phone.shows('You inspect as Dana Reyes, Acme Safety.'), 'the details follow her');
+  assert.ok(isSent(phone, 'Filed site'), 'so do the reports she sent');
+  assert.equal(phone.shows(/^Draft on the tablet \|/), false, 'the draft stays on the tablet');
+  assert.equal(phone.get({ control: 'stat', text: 'In progress' }).props['value'], 0);
 
-test('a photo taken before a restart is still shown after it', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START });
-  await addDetails(app.page);
-  await begin(app.page);
-  await answer(app.page, 'exits', 'fail');
-  await app.page.press({ control: 'button', text: `Take a photo for: ${prompt('exits')}` });
-  await app.page.waitFor((p) => p.findAll({ control: 'image' }).length === 1, 'the photo');
-  const again = await app.restart();
-  await again.page.press({ control: 'button', text: `Continue ${SITE}` });
-  await again.page.waitForView('inspect');
-  const image = again.page.get({ control: 'image' });
-  assert.deepEqual(image.blocked, []);
-  assert.match(String(image.props['source']), /^oad-file:/);
+  // A report finished on the tablet without a connection waits with her: the phone lists it, and Sam does not.
+  const sam = await app.pageOf('sam');
+  app.setOnline(false);
+  await begin(tablet, 'Finished offline', '3 Dock Road');
+  await answerAll(tablet);
+  await finish(tablet);
+  await phone.waitFor((p) => p.get({ control: 'stat', text: 'Waiting to send' }).props['value'] === 1 && p.shows(/^Finished offline \|/), 'the waiting report on her phone');
+  assert.equal(sam.get({ control: 'stat', text: 'Waiting to send' }).props['value'], 0);
+  app.setOnline(true);
+  await waitSent(phone, 'Finished offline');
+  const offline = creates(await app.audit()).filter((r) => fieldsOf(r)['siteName'] === 'Finished offline');
+  assert.equal(offline.filter((r) => r.outcome === 'ok' && r.data?.['repeated'] !== true).length, 1, 'filed once, though both of her open pages came back online');
+
+  assert.ok(sam.shows('Add your details first'), 'Sam has details of his own');
+  assert.ok(sam.shows('No reports sent yet.'));
+  assert.equal(sam.shows(/^Draft on the tablet \|/), false);
+  await addDetails(sam, 'Sam Okoro', 'Acme Safety');
+  await inspectAndFinish(sam, 'Sam site');
+  await waitSent(sam, 'Sam site');
+  assert.equal(isSent(tablet, 'Sam site'), false, "Dana's list is her own");
+  // App info: Sam reads his own filing in full and Dana's in outline.
+  const seen = await sam.activity();
+  const filings = seen.filter((r) => r.kind === 'operation' && r.data?.['operation'] === 'create');
+  assert.ok(filings.some((r) => r.outline === undefined && r.principal?.id === 'sam'), 'his own, in full');
+  assert.ok(filings.some((r) => r.outline === true && r.principal === undefined), "Dana's, in outline: no input and nobody named");
+  assert.deepEqual((await sam.people()).map((p) => p.id).sort(), ['dana', 'sam']);
 });
 
-test('the checklist can be extended and trimmed from a surface', { todo: 'definition: no view control and no agent tool runs addChecklistItem or removeChecklistItem, so the checklist the README calls editable cannot be changed' }, () => {
-  const definition = readFileSync(exampleDefinition(EXAMPLE), 'utf8');
-  const surfaces = JSON.stringify((JSON.parse(definition) as { surfaces: unknown }).surfaces);
-  assert.match(surfaces, /"run":"addChecklistItem"/);
-  assert.match(surfaces, /"run":"removeChecklistItem"/);
+test('on a host shared by two people, the wake a member’s Finish set sends that member’s waiting report while nobody is present', async (t) => {
+  const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample(), people: [{ id: 'dana', name: 'Dana' }, { id: 'sam', name: 'Sam' }] });
+  // Shared among several people, the app's optional permissions are put to the owner as it opens.
+  assert.deepEqual(app.reviewed.filter((r) => r.key === 'sendInBackground').map((r) => r.required), [false]);
+  const sam = await app.pageOf('sam');
+  await addDetails(sam, 'Sam Okoro', 'Acme Safety');
+  await inspectAndFinish(sam, 'Sam site');
+  await sam.waitForText(waiting(1));
+  const wake = operations(await app.audit(), 'scheduler.wakeAt')[0];
+  assert.deepEqual([wake?.data?.['input'], wake?.principal?.id, outcome(wake!)], [{ at: '2026-11-13T09:15:00Z', key: 'waiting:sam' }, 'sam', 'ok'], 'set by Sam’s Finish, under the owner’s permission');
+
+  const closed = await app.restart({ page: false, sample: exampleSample(EXAMPLE) });
+  closed.advance('PT15M');
+  // The owner reads the whole log; pages opened afterwards, with the clock not moved since.
+  const dana = await closed.pageOf('dana');
+  const records = await closed.waitForAudit((r) => creates(r).some((x) => x.outcome === 'ok'), 'Sam’s report filed while nobody was present', 5000, dana);
+  const filed = creates(records).find((x) => x.outcome === 'ok')!;
+  assert.deepEqual([filed.at, filed.principal?.kind, filed.principal?.onBehalfOf?.id], ['2026-11-13T09:15:00Z', 'app', 'sam'], 'the app acted for Sam, not for the owner');
+  assert.equal(fieldsOf(filed)['siteName'], 'Sam site');
+  assert.ok(causes(records, filed).includes('rule:sendOnWake:app'), causes(records, filed).join(' < '));
+  const later = await closed.pageOf('sam');
+  await waitSent(later, 'Sam site');
+  assert.equal(isSent(dana, 'Sam site'), false, 'it stays Sam’s');
 });
 
-// The audit log
-
-test('every outside effect is in the audit log, with the grant used and the press or rule that caused it', async (t) => {
+test('every outside effect is in the log, with the grant used and the press or rule that caused it', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, sample: failingSample() });
   const page = app.page;
   await addDetails(page);
   await begin(page);
   await answerAll(page, { exits: 'fail' });
-  await page.press({ control: 'button', text: `Take a photo for: ${prompt('exits')}` });
-  await page.waitFor((p) => !p.shows('A photo is needed for this problem.'), 'the photo');
+  await photo(page, 'exits');
   await finish(page);
   app.advance('PT15M');
   await page.waitForText(waiting(2));
   const records = await app.audit();
   const effects = operations(records);
-  assert.deepEqual(
-    effects.map((r) => `${String(r.data?.['capability'])}.${String(r.data?.['operation'])} ${String(r.principal?.kind)} ${outcome(r)}`),
-    ['location.current person ok', 'camera.capturePhoto person ok', 'reports.create person capability.failed', 'reports.create app capability.failed'],
-  );
+  const said = effects.map((r) => `${String(r.data?.['capability'])}.${String(r.data?.['operation'])} ${String(r.principal?.kind)} ${outcome(r)}`);
+  assert.deepEqual(said.slice(0, 4), [
+    'location.current person ok',
+    'camera.capturePhoto person ok',
+    'reports.create person capability.failed',
+    'scheduler.wakeAt person ok',
+  ]);
+  // A quarter of an hour on, with the page open: the retry tries again and asks for the next wake, and the wake that came asks for the next one too (one wake per person, so the second only replaces the first).
+  assert.deepEqual(said.slice(4).sort(), ['reports.create app capability.failed', 'scheduler.wakeAt app ok', 'scheduler.wakeAt app ok']);
   for (const e of effects) assert.equal(typeof e.data?.['grant'], 'string', 'each names the grant used');
-  assert.deepEqual(causes(records, effects[0]!), ['operation:current:person', 'action:recordLocation:person', 'action:startInspection:person', 'action:handler:person']);
-  assert.deepEqual(causes(records, effects[1]!), ['operation:capturePhoto:person', 'action:takePhoto:person', 'action:handler:person']);
-  assert.deepEqual(causes(records, effects[2]!), ['operation:create:person', 'action:fileReport:person', 'action:sendWaiting:person', 'action:finishInspection:person', 'action:handler:person']);
-  assert.deepEqual(causes(records, effects[3]!), ['operation:create:app', 'action:fileReport:app', 'action:sendWaiting:app', 'rule:retryWaiting:app']);
-  for (const e of effects.slice(0, 3)) assert.equal(e.surface, 'visual');
-  // Showing the photo is loading content the host holds, recorded but not egress to anyone.
-  const shown = records.filter((r) => r.kind === 'egress');
-  assert.ok(shown.length > 0);
-  for (const r of shown) assert.deepEqual([r.outcome, r.data?.['hostReference']], ['ok', true]);
+  assert.match(causes(records, effects[0]!).at(-1)!, /^handler:.*:person$/, 'the press of Start');
+  assert.ok(causes(records, effects[1]!).includes('action:takePhoto:person'));
+  assert.ok(causes(records, effects[2]!).includes('action:finishInspection:person'));
+  assert.ok(causes(records, effects[3]!).includes('action:finishInspection:person'), 'the wake is asked for by Finish');
+  assert.deepEqual(effects[3]!.data?.['input'], { at: '2026-11-13T09:15:00Z', key: 'waiting:local-user' });
+  const later = effects.slice(4);
+  const tried = later.find((r) => r.data?.['operation'] === 'create')!;
+  assert.equal(causes(records, tried).at(-1), 'timer:retryWaiting:app');
+  const wakes = later.filter((r) => r.data?.['operation'] === 'wakeAt');
+  assert.equal(wakes.filter((r) => causes(records, r).at(-1) === 'timer:retryWaiting:app').length, 1, 'the retry sets the next wake');
+  assert.equal(wakes.filter((r) => causes(records, r).includes('rule:sendOnWake:app')).length, 1, 'the wake that came with the page open only asks for the next one');
+  for (const w of wakes) assert.deepEqual(w.data?.['input'], { at: '2026-11-13T09:30:00Z', key: 'waiting:local-user' });
 });

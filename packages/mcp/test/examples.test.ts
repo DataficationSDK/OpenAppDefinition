@@ -147,13 +147,13 @@ test('trip-savings: the sensitive bank deposits are never exposed, and startOver
   await s.close();
 });
 
-test('purchase-approval: a request is made as the agent, and approval is guarded before anyone is asked', async () => {
+test('purchase-approval: a request an agent files is its person\'s, and approval is refused before anyone is asked', async () => {
   const asked: string[] = [];
   const { host, app } = await loadExample('purchase-approval', { confirm: async (r: ConfirmRequest) => (asked.push(r.prompt.action), true) });
   const s = await connect({ host, app: await agentSession(host, app, agentFor(alice)), confirmation: 'ask' });
   const made = await s.call('requestPurchase', { title: 'Laptop stand', amount: 40, vendor: 'Example Supply', category: 'equipment', description: 'For the desk.', neededBy: '2026-04-01' });
   const request = made.structuredContent as { id: string; requesterId: string; status: string };
-  assert.equal(request.requesterId, 'agent-1', 'the request is made as the agent, not as the person it acts for');
+  assert.equal(request.requesterId, 'alice', 'the request belongs to the person the agent acts for');
   assert.deepEqual(JSON.parse((made.content[0] as { text: string }).text), request);
   // Submitting moved the approval flow, an event the surface lists for agents.
   const events = JSON.parse(await readText(s.client, `oad://${app.ref.id}/${app.ref.instance}/events`)) as { events: { name: string }[] };

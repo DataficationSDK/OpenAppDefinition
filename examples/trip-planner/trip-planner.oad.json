@@ -19,7 +19,7 @@
       "tripSavings": {
         "id": "com.example.trip-savings",
         "version": "^1.0.0",
-        "digest": "sha256-P5UjsPLP1bYs9N7wL1kuzi7gxFFhuMkP4-yTm9oIoBI",
+        "digest": "sha256-ylWJezHxPq1s8bKf-6yrUmLC8lJFVmraiR2e1d1jP4Q",
         "source": "../trip-savings/trip-savings.oad.json"
       }
     },
@@ -109,6 +109,7 @@
     "draftCategory": { "type": "string?", "scope": "session", "description": "The category being picked in the cost form." },
     "draftAmount": { "type": "number?", "scope": "session", "description": "The amount being entered in the cost or cash form." },
     "formError": { "type": "string?", "scope": "session", "description": "The problem with the last form you submitted." },
+    "noticeProblem": { "type": "string?", "description": "Why the planner's last notification could not be sent, if it failed. It is yours, so every device of yours shows it, whoever caused the notice." },
     "tripCost": {
       "type": "number",
       "derive": "state.costs.sumBy(c, c.amount)",
@@ -236,10 +237,11 @@
       "if": "state.tripCost > 0",
       "do": [
         { "emit": "tripFunded", "with": { "destination": "=state.destination", "cost": "=state.tripCost" } },
+        { "set": "state.noticeProblem", "to": null },
         {
           "call": "notify.send",
           "with": { "title": "Your trip is paid for", "body": "=`You have saved enough for ${default(state.destination, 'your trip')}. Time to book what is left.`", "view": "home" },
-          "onError": []
+          "onError": [ { "set": "state.noticeProblem", "to": "=error.message" } ]
         }
       ]
     },
@@ -253,10 +255,11 @@
       "when": { "event": "savings.fellBehind" },
       "if": "state.departs != null",
       "do": [
+        { "set": "state.noticeProblem", "to": null },
         {
           "call": "notify.send",
           "with": { "title": "Trip savings are behind", "body": "=`Set aside about ${formatNumber(round(default(event.perWeek, 0)), {'style': 'currency', 'currency': 'USD', 'digits': 0})} a week to have ${default(state.destination, 'the trip')} paid for by ${formatDate(state.departs, 'long')}.`", "view": "home" },
-          "onError": []
+          "onError": [ { "set": "state.noticeProblem", "to": "=error.message" } ]
         }
       ]
     },
@@ -266,6 +269,7 @@
       "if": "state.stillToBook > 0 || state.tasks.exists(t, !t.done)",
       "do": [
         { "emit": "departureSoon", "with": { "daysToGo": "=state.daysToGo", "openTasks": "=state.tasks.filter(t, !t.done).map(t, t.label)" } },
+        { "set": "state.noticeProblem", "to": null },
         {
           "call": "notify.send",
           "with": {
@@ -273,7 +277,7 @@
             "body": "=`Still to do: ${join(state.tasks.filter(t, !t.done).map(t, t.label), ', ')}.`",
             "view": "home"
           },
-          "onError": []
+          "onError": [ { "set": "state.noticeProblem", "to": "=error.message" } ]
         }
       ]
     }
@@ -317,6 +321,11 @@
                 }
               },
               {
+                "control": "core:text",
+                "when": "state.noticeProblem != null",
+                "props": { "value": "=`Notifications are not reaching you: ${state.noticeProblem}`", "style": "caption" }
+              },
+              {
                 "control": "core:group",
                 "when": "state.destination == null",
                 "props": { "title": "Where are you going?", "description": "Start with a destination and dates. The costs you add become your savings goal, and the day you leave its deadline.", "emphasis": "high" },
@@ -325,7 +334,7 @@
                     "control": "core:stack",
                     "props": { "variant": "toolbar" },
                     "children": [
-                      { "control": "core:button", "props": { "label": "Plan the trip", "variant": "primary" }, "on": { "press": { "navigate": "editTrip" } } }
+                      { "control": "core:button", "props": { "label": "Plan the trip", "variant": "primary" }, "on": { "press": [ { "set": "state.formError", "to": null }, { "navigate": "editTrip" } ] } }
                     ]
                   }
                 ]
@@ -344,6 +353,7 @@
                         { "set": "state.draftDeparts", "to": "=state.departs" },
                         { "set": "state.draftReturns", "to": "=state.returns" },
                         { "set": "state.draftTravelers", "to": "=state.travelers" },
+                        { "set": "state.formError", "to": null },
                         { "navigate": "editTrip" }
                       ]
                     }
@@ -389,7 +399,7 @@
                     "control": "core:stack",
                     "props": { "variant": "toolbar" },
                     "children": [
-                      { "control": "core:button", "props": { "label": "Add a cost", "icon": "add" }, "on": { "press": { "navigate": "addCost" } } }
+                      { "control": "core:button", "props": { "label": "Add a cost", "icon": "add" }, "on": { "press": [ { "set": "state.formError", "to": null }, { "navigate": "addCost" } ] } }
                     ]
                   }
                 ]
@@ -415,7 +425,7 @@
                         "control": "core:stack",
                         "props": { "variant": "toolbar" },
                         "children": [
-                          { "control": "core:button", "props": { "label": "Add cash savings", "icon": "add" }, "on": { "press": { "navigate": "addCash" } } }
+                          { "control": "core:button", "props": { "label": "Add cash savings", "icon": "add" }, "on": { "press": [ { "set": "state.formError", "to": null }, { "navigate": "addCash" } ] } }
                         ]
                       }
                     ]
@@ -543,7 +553,7 @@
                 },
                 { "if": "state.formError == null", "then": [ { "navigate": "back" } ] }
               ],
-              "cancel": { "navigate": "back" }
+              "cancel": [ { "set": "state.formError", "to": null }, { "navigate": "back" } ]
             },
             "children": [
               { "control": "core:textInput", "props": { "label": "Destination", "required": true, "maxLength": 80 }, "bind": { "value": "state.draftDestination" } },
@@ -575,7 +585,7 @@
                   ]
                 }
               ],
-              "cancel": { "navigate": "back" }
+              "cancel": [ { "set": "state.formError", "to": null }, { "navigate": "back" } ]
             },
             "children": [
               { "control": "core:textInput", "props": { "label": "What is it?", "hint": "For example: Return flights", "required": true, "maxLength": 80 }, "bind": { "value": "state.draftLabel" } },
@@ -610,7 +620,7 @@
                 { "run": "saveCash", "with": { "amount": "=state.draftAmount" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] },
                 { "if": "state.formError == null", "then": [ { "set": "state.draftAmount", "to": null }, { "navigate": "back" } ] }
               ],
-              "cancel": { "navigate": "back" }
+              "cancel": [ { "set": "state.formError", "to": null }, { "navigate": "back" } ]
             },
             "children": [
               { "control": "core:numberInput", "props": { "label": "Amount set aside", "format": "currency", "currency": "USD", "min": 0.01, "required": true }, "bind": { "value": "state.draftAmount" } },

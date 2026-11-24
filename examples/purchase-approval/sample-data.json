@@ -28,15 +28,6 @@
           "manager"
         ],
         "onBehalfOf": null
-      },
-      {
-        "id": "u-0350",
-        "kind": "person",
-        "name": "Kenji Watanabe",
-        "roles": [
-          "finance"
-        ],
-        "onBehalfOf": null
       }
     ]
   },

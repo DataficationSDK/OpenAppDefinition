@@ -1,5 +1,5 @@
 /**
- * Word Builder, driven end to end through the reference host: rounds played
+ * Word builder, driven end to end through the reference host: rounds played
  * on the canvas with pointer and key events and by typing, a manual clock for
  * the one-second tick, the word list code module with its grant (and what the
  * game does when the module cannot run), the data folder across restarts,
@@ -13,8 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HeadlessPage, raw } from '../../packages/host/test/helpers.ts';
-import { exampleDefinition, operations, start, tempFolder, within } from './drive.ts';
+import { causes, exampleDefinition, operations, start, tempFolder, within } from './drive.ts';
 import type { AuditRecord, Driven, Page } from './drive.ts';
 
 const START = '2026-11-13T12:00:00Z';
@@ -96,12 +95,21 @@ function textAt(page: Page, x: number, y: number): string | undefined {
 const building = (p: Page): string | undefined => textAt(p, 0.5, 0.33);
 const message = (p: Page): string | undefined => textAt(p, 0.5, 0.46);
 const tally = (p: Page): string | undefined => textAt(p, 0.95, 0.15);
-const overlay = (p: Page): [string | undefined, string | undefined] => [textAt(p, 0.5, 0.38), textAt(p, 0.5, 0.56)];
+const overlay = (p: Page): [string | undefined, string | undefined] => [textAt(p, 0.5, 0.34), textAt(p, 0.5, 0.64)];
 const summary = (p: Page): string => String(p.get('board').props['summary']);
 const timerBar = (p: Page): Shape => scene(p)[1]!;
 
 function stat(page: Page, label: string): unknown {
   return page.get({ control: 'stat', text: label }).props['value'];
+}
+
+/** Moves the clock on a second at a time, as a clock does, waiting for each tick to be drawn. */
+async function seconds(app: Driven, page: Page, n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    const before = secondsLeft(page);
+    app.advance(1000);
+    await page.waitFor((p) => !summary(p).startsWith('Letters ') || secondsLeft(p) !== before, `the tick at ${before} seconds`);
+  }
 }
 
 function secondsLeft(page: Page): number {
@@ -175,13 +183,6 @@ function withModule(t: Parameters<typeof start>[0], source: string): string {
   return path;
 }
 
-async function pageInfo(app: Driven, what: string): Promise<unknown> {
-  const url = new URL(app.running.url);
-  const r = await raw(Number(url.port), { path: `${url.pathname}info/${what}` });
-  assert.equal(r.status, 200);
-  return JSON.parse(r.body) as unknown;
-}
-
 test('opens on the start screen, asks only to run the word list, and serves no agent', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START, agent: true });
   assert.deepEqual(
@@ -193,16 +194,12 @@ test('opens on the start screen, asks only to run the word list, and serves no a
   await assert.rejects(app.agent(), /without an agent, or it has no agent surface/);
 
   const page = app.page;
-  assert.equal(page.view, 'play');
-  assert.deepEqual(overlay(page), ['Word Builder', 'Tap to start']);
-  assert.equal(message(page), 'Say start, or tap the board, to play.');
+  assert.deepEqual(page.titles(), ['Play']);
+  assert.deepEqual(overlay(page), ['Word builder', 'Tap to start']);
+  assert.equal(textAt(page, 0.5, 0.5), 'Make words from the letters before time runs out.');
   assert.equal(summary(page), 'Ready to start.');
   assert.deepEqual(tiles(page), []);
-  assert.deepEqual(
-    scene(page).filter((s) => s.id !== undefined).map((s) => s.id),
-    ['clear', 'shuffle', 'enter', 'overlay'],
-    'three drawn buttons under the start screen',
-  );
+  assert.deepEqual(scene(page).filter((s) => s.id !== undefined).map((s) => s.id), ['overlay'], 'only the start screen is drawn, so nothing of the board shows through');
   assert.deepEqual(page.findAll({ control: 'button' }).map((b) => b.props['label']), ['Start']);
   assert.equal(page.find({ control: 'form' }), undefined, 'no typing before a round');
   assert.deepEqual([stat(page, 'Score'), stat(page, 'Words found'), stat(page, 'Best on this device')], [0, 0, 0]);
@@ -210,7 +207,7 @@ test('opens on the start screen, asks only to run the word list, and serves no a
   assert.equal(codeRuns(await app.audit()).length, 0, 'the module runs only when a round is dealt');
 });
 
-test('a round on the canvas by pointer: tiles, Clear, Enter, Shuffle, scoring and the hidden word', async (t) => {
+test('a round on the canvas by pointer: tiles, Clear, Enter, scoring and the hidden word', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
   const page = app.page;
   await tapToStart(page);
@@ -267,17 +264,6 @@ test('a round on the canvas by pointer: tiles, Clear, Enter, Shuffle, scoring an
   await page.waitFor((p) => message(p) === `${junk.toUpperCase()} is not in my word list. Try another!`, 'a word not in the list');
   assert.equal(stat(page, 'Score'), 1, 'nothing scored for those');
 
-  // Shuffle moves the tiles, keeping the letters.
-  const order = (): string => tiles(page).map((x) => x.id).join(',');
-  const before = order();
-  for (let i = 0; i < 6 && order() === before; i++) {
-    const tree = page.tree().revision;
-    assert.deepEqual(await pointer(page, 'shuffle'), { ok: true });
-    await page.waitFor((p) => p.tree().revision > tree, 'the shuffle to be drawn');
-  }
-  assert.notEqual(order(), before);
-  assert.equal(sorted(lettersShown(page)), sorted(hidden));
-
   await tapWord(page, four);
   await pointer(page, 'enter');
   await page.waitFor((p) => stat(p, 'Score') === 3, 'two more points');
@@ -291,7 +277,7 @@ test('a round on the canvas by pointer: tiles, Clear, Enter, Shuffle, scoring an
   assert.deepEqual(emitted(await app.audit()), ['wordFound', 'wordFound', 'wordFound']);
 });
 
-test('keys and typing: letters pick tiles, Backspace takes one back, Enter tries, Space shuffles; other keys are refused', async (t) => {
+test('keys and typing: letters pick tiles, Backspace takes one back, Enter tries; other keys are refused', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
   const page = app.page;
   await tapToStart(page);
@@ -315,15 +301,6 @@ test('keys and typing: letters pick tiles, Backspace takes one back, Enter tries
   }
   assert.deepEqual(await key(page, 'Enter'), { ok: true });
   await page.waitFor((p) => stat(p, 'Score') === 2, 'the word by key to score');
-
-  const order = (): string => tiles(page).map((x) => x.id).join(',');
-  const before = order();
-  for (let i = 0; i < 6 && order() === before; i++) {
-    const tree = page.tree().revision;
-    await key(page, 'Space');
-    await page.waitFor((p) => p.tree().revision > tree, 'the shuffle to be drawn');
-  }
-  assert.notEqual(order(), before);
 
   // Typing instead: case and spaces do not matter, and the box is cleared after each try.
   const three = possible.find((w) => w.length === 3)!;
@@ -393,49 +370,49 @@ test('the clock: a second a tick, a warning at ten, nothing while paused, and th
   const three = possible.find((w) => w.length === 3)!;
   await typeWord(page, three);
 
-  app.advance(1000);
-  await page.waitFor((p) => secondsLeft(p) === 89, 'one tick');
+  await seconds(app, page, 1);
+  assert.equal(secondsLeft(page), 89);
   assert.ok(Math.abs(timerBar(page).width! - 0.89) < 1e-9);
-  app.advance(78_000);
-  await page.waitFor((p) => secondsLeft(p) === 11, 'eleven seconds left');
+  await seconds(app, page, 78);
+  assert.equal(secondsLeft(page), 11);
   assert.notEqual(message(page), 'Ten seconds left!');
-  app.advance(1000);
+  await seconds(app, page, 1);
   await page.waitFor((p) => secondsLeft(p) === 10 && message(p) === 'Ten seconds left!', 'the warning');
   assert.equal(timerBar(page).fill, 'warning');
 
   // Paused, the clock stands still and the board is covered; tapping the cover plays on.
+  const tile = tiles(page)[0]!;
   assert.deepEqual(await page.press({ control: 'button', text: 'Pause' }), { ok: true });
   await page.waitFor((p) => summary(p) === 'Paused.', 'the pause');
   assert.deepEqual(overlay(page), ['Paused', 'Tap to keep playing']);
   assert.deepEqual(page.findAll({ control: 'button' }).map((b) => b.props['label']), ['Keep going', 'End round']);
   assert.equal(page.find({ control: 'form' }), undefined);
-  const tile = tiles(page)[0]!;
-  assert.deepEqual(await pointer(page, tile.id), { ok: true });
-  assert.equal(tiles(page)[0]!.used, false, 'tiles under the cover do nothing');
+  const covered = await pointer(page, tile.id);
+  assert.equal(!covered.ok && covered.error.code, 'action.invalidInput', 'a tile under the cover is not drawn, so it cannot be tapped');
   app.advance(30_000);
   assert.deepEqual(await pointer(page, 'overlay'), { ok: true });
   await page.waitFor((p) => summary(p).startsWith('Letters '), 'play to go on');
   assert.equal(secondsLeft(page), 10);
   assert.equal(message(page), 'Ten seconds left!');
 
-  app.advance(9000);
-  await page.waitFor((p) => secondsLeft(p) === 1, 'one second left');
-  app.advance(1000);
+  await seconds(app, page, 9);
+  assert.equal(secondsLeft(page), 1);
+  await seconds(app, page, 1);
   await page.waitFor((p) => summary(p) === 'Round over with 1 points.', 'the end of the round');
-  assert.deepEqual(overlay(page), ['Time is up! 1 points', `You found 1 of ${possible.length} words. Tap to play again.`]);
-  assert.equal(message(page), `You found 1 of ${possible.length} words. The hidden word was ${hidden.toUpperCase()}.`);
+  assert.deepEqual(overlay(page), ['Time is up! 1 point', 'Tap to play again']);
+  const said = scene(page).filter((x) => x.kind === 'text').map((x) => x.text);
+  assert.deepEqual(said, ['Time is up! 1 point', `You found 1 of ${possible.length} words.`, 'Tap to play again']);
   assert.equal(page.get({ control: 'text', text: /,/ }).props['value'], possible.filter((w) => w !== three).map((w) => w.toUpperCase()).join(', '), 'the words missed');
   assert.equal(stat(page, 'Best on this device'), 1);
   assert.deepEqual(page.findAll({ control: 'button' }).map((b) => b.props['label']), ['Play again']);
   assert.ok(page.find({ control: 'slider' }) !== undefined);
-  assert.equal(timerBar(page).width, 0);
   app.advance(5000);
   assert.equal(summary(page), 'Round over with 1 points.', 'the clock does not run between rounds');
   const records = await app.audit();
   assert.deepEqual(flowMoves(records), ['ready>playing on start', 'playing>paused on pause', 'paused>playing on resume', 'playing>roundOver on timeUp']);
   assert.deepEqual(emitted(records), ['wordFound', 'roundEnded']);
-  const ticks = records.filter((r) => r.kind === 'rule' && r.data?.['rule'] === 'tick' && r.data?.['phase'] === 'fire');
-  assert.equal(ticks.length, 90, 'one tick a second while playing, none while paused or after');
+  const ticks = records.filter((r) => r.kind === 'rule' && r.data?.['rule'] === 'tick' && r.data?.['phase'] === 'fire').reduce((n, r) => n + (r.count ?? 1), 0);
+  assert.equal(ticks, 90, 'one tick a second while playing, none while paused or after');
   // The warning's condition includes the phase, so it holds again when play resumes at ten seconds.
   assert.equal(records.filter((r) => r.kind === 'rule' && r.data?.['rule'] === 'tenSecondWarning' && r.data?.['phase'] === 'fire').length, 2);
 });
@@ -491,7 +468,7 @@ test('the round length: set with the slider between rounds, used by the next rou
   assert.equal(secondsLeft(page), 30);
   assert.equal(page.find({ control: 'slider' }), undefined, 'not while playing');
   await typeWord(page, wordsIn(hiddenWord(page)).find((w) => w.length === 3)!);
-  app.advance(30_000);
+  await seconds(app, page, 30);
   await page.waitFor((p) => summary(p) === 'Round over with 1 points.', 'the short round to end');
   await tapToStart(page);
   const letters = lettersShown(page);
@@ -508,8 +485,8 @@ test('the round length: set with the slider between rounds, used by the next rou
   assert.deepEqual([stat(p2, 'Score'), stat(p2, 'Words found'), stat(p2, 'Best on this device')], [1, 1, 1]);
   assert.equal(secondsLeft(p2), 30);
   assert.equal(p2.get({ control: 'textInput' }).props['value'], null, 'the session’s typing is gone');
-  later.advance(2000);
-  await p2.waitFor((p) => secondsLeft(p) === 28, 'the clock to run on');
+  await seconds(later, p2, 2);
+  assert.equal(secondsLeft(p2), 28, 'two seconds after a restart are two ticks');
   await p2.press({ control: 'button', text: 'End round' });
   await p2.waitFor((p) => p.find({ control: 'slider' }) !== undefined, 'the slider between rounds');
   assert.equal(p2.get({ control: 'slider' }).props['value'], 30, 'the length is kept on the device');
@@ -526,27 +503,28 @@ test('the word list runs only under its grant, once per round, and each run is i
   const app = await start(t, { example: 'word-game', clock: START });
   await tapToStart(app.page);
   const records = await app.audit();
-  const grant = records.find((r) => r.kind === 'grant.issue' && (r.data?.['grant'] as { request?: string }).request === 'wordList')!.data!['grant'] as Record<string, unknown>;
+  const grant = records.find((r) => r.kind === 'grant.issue' && r.data?.['request'] === 'wordList')!.data!['grant'] as Record<string, unknown>;
   assert.deepEqual([grant['kind'], grant['code'], grant['rate']], ['code', 'findWords', { count: 120, per: 'PT1H' }]);
   const runs = codeRuns(records);
   assert.equal(runs.length, 1);
   assert.deepEqual([runs[0]!.data?.['module'], runs[0]!.data?.['grant'], runs[0]!.outcome], ['findWords', grant['id'], 'ok']);
   assert.equal(runs[0]!.principal?.kind, 'person');
   // From the code run back to the tap that started the round.
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const chain: string[] = [];
-  for (let r: AuditRecord | undefined = runs[0]; r !== undefined; r = r.cause === undefined ? undefined : byId.get(r.cause)) {
-    chain.push(`${r.kind}:${String(r.data?.['action'] ?? r.data?.['module'] ?? r.data?.['flow'] ?? (r.data?.['handler'] !== undefined ? 'pointer' : ''))}`);
-  }
-  assert.deepEqual(chain, ['code:findWords', 'action:wordsIn', 'action:dealRound', 'flow:game', 'action:startGame', 'action:tapBoard', 'action:pointer']);
+  const chain = causes(records, runs[0]!);
+  assert.deepEqual(chain.slice(0, 5), ['code:', 'action:wordsIn', 'action:dealRound', 'action:startGame', 'action:tapBoard'], chain.join(' < '));
+  assert.match(chain.at(-1)!, /^handler:/, 'started by the tap on the board');
   assert.deepEqual(operations(records), [], 'the game calls no capability');
 });
 
-test('the word list declined: the game does not open and the page says why', async (t) => {
+test('the word list declined: the game does not open, the page names it, and turning it on opens the game', async (t) => {
   const app = await start(t, { example: 'word-game', approve: { wordList: false }, allowFailure: true });
   assert.equal(app.ready.ok, false);
-  await app.page.headless.waitFor(() => app.page.headless.status?.['state'] === 'failed');
-  assert.match(String(app.page.headless.status?.['message']), /wordList was declined/);
+  const status = await app.page.waitForStatus(['declined']);
+  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['wordList']);
+  assert.equal(await app.page.reopen(['wordList']), 200);
+  await app.page.waitForStatus(['ready']);
+  await app.page.headless.ready();
+  assert.deepEqual(overlay(app.page), ['Word builder', 'Tap to start']);
 });
 
 test('the word list held to one run an hour: the next round counts only the hidden word', async (t) => {
@@ -601,24 +579,24 @@ test('a word list module that runs too long, throws, uses too much memory or ret
   );
 });
 
-test('nobody looking: with the page closed the clock stands still', async (t) => {
+test('nobody looking: with the page closed the clock stops, and on return it takes the one tick that fell due', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
   await tapToStart(app.page);
-  app.page.headless.close();
-  // The host shows nothing when a page goes away, so give the server a moment to see the stream end.
-  await new Promise((r) => setTimeout(r, 100));
+  app.page.close();
+  await app.waitForLog(/^a page disconnected for You \(0 open\)$/);
   app.advance(30_000);
-  const back = await HeadlessPage.open(app.running.url);
-  t.after(() => back.close());
-  await back.ready(5000);
-  const left = / (\d+) seconds left\.$/.exec(String((back.tree().root?.children[0]?.props['summary'] as string | undefined) ?? ''));
-  assert.equal(Number(left?.[1]), 90);
+  const back = await app.pageOf(app.running.people[0]!.id);
+  // Thirty seconds passed with nobody looking. A schedule that fell due while the app was not open fires once when it is open again, not once a second missed.
+  await back.waitFor((p) => secondsLeft(p) === 89, 'the one tick taken on return');
+  app.advance(1000);
+  await back.waitFor((p) => secondsLeft(p) === 88, 'the next tick, a second after the return');
 });
 
 test('the voice surface: described, but not served by this host', async (t) => {
   const app = await start(t, { example: 'word-game', clock: START });
-  assert.deepEqual(Object.keys(app.running).sort(), ['close', 'closed', 'ready', 'url'], 'a page address and nothing for voice');
-  const explanation = JSON.stringify(await pageInfo(app, 'explanation'));
+  assert.deepEqual(app.running.people.map((p) => Object.keys(p.urls)), [['browser']], 'a page address and nothing for voice');
+  assert.equal(app.running.agent, undefined);
+  const explanation = JSON.stringify(await app.page.info('explanation'));
   assert.ok(explanation.includes('It can be used by voice.'));
   // Every intent names an action a person may run, so the same moves exist on the page or the canvas.
   for (const [name, intent] of Object.entries(DEFINITION.surfaces.voice.intents)) {
@@ -627,7 +605,38 @@ test('the voice surface: described, but not served by this host', async (t) => {
 });
 
 test('the resolution report says the voice surface is not served', async (t) => {
-  const app = await start(t, { example: 'word-game', clock: START });
-  const report = (await pageInfo(app, 'report')) as { items: { kind: string; name: string; status: string }[] };
+  const app = await start(t, { example: 'word-game', clock: START, developer: true });
+  const report = await app.page.info<{ items: { kind: string; name: string; status: string }[] }>('report');
   assert.equal(report.items.find((i) => i.kind === 'surface' && i.name === 'voice')?.status, 'missing');
+});
+
+test('the best score and the round length are kept per device: the same person on another device starts from their own', async (t) => {
+  const app = await start(t, { example: 'word-game', clock: START, people: [{ id: 'kai', name: 'Kai', devices: ['tablet', 'phone'] }] });
+  const tablet = app.page;
+  assert.deepEqual(await tablet.input({ control: 'slider' }, 30), { ok: true });
+  await tapToStart(tablet);
+  await typeWord(tablet, wordsIn(hiddenWord(tablet)).find((w) => w.length === 3)!);
+  await tablet.press({ control: 'button', text: 'End round' });
+  await tablet.waitFor((p) => stat(p, 'Best on this device') === 1, 'the best score on the tablet');
+  const phone = await app.pageOf('kai', 'phone', { shown: 1 });
+  await phone.waitFor((p) => summary(p) === 'Round over with 1 points.', 'the round, which is shared');
+  assert.equal(stat(phone, 'Best on this device'), 0, 'the phone keeps its own best');
+  assert.equal(phone.get({ control: 'slider' }).props['value'], 90, 'and its own round length');
+});
+
+test('Shuffle moves the tiles and keeps the letters, by the drawn button and by Space', async (t) => {
+  const app = await start(t, { example: 'word-game', clock: START });
+  const page = app.page;
+  await tapToStart(page);
+  const hidden = hiddenWord(page);
+  const order = (): string => tiles(page).map((x) => x.id).join(',');
+  for (const shuffle of [() => pointer(page, 'shuffle'), () => key(page, 'Space')]) {
+    const before = order();
+    for (let i = 0; i < 6 && order() === before; i++) {
+      assert.deepEqual(await shuffle(), { ok: true });
+      await page.waitFor(() => order() !== before, 'the tiles to move', 500).catch(() => {});
+    }
+    assert.notEqual(order(), before, 'six shuffles in a row left every tile where it was');
+    assert.equal(sorted(lettersShown(page)), sorted(hidden));
+  }
 });

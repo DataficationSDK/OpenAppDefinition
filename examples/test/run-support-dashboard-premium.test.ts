@@ -1,24 +1,26 @@
 /**
- * Support Dashboard with premium charts, driven end to end through the
+ * Support plus, the support dashboard with premium charts, driven end to end through the
  * reference host. The reference host draws only core controls, so the
  * vendor's breakdownChart is never drawn here: these tests check what is drawn
  * instead (the node's fallback), that the dashboard then works exactly as the
  * plain one does, what the resolution report says about it, and what the
- * person is asked to permit, including the optional permission to save files
- * that only the vendor chart's export button would use.
+ * person is asked to permit: the help desk, while saving files, which only
+ * the vendor chart's export button would use, is given by use.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exampleSample, operations, start, withoutAnswers } from './drive.ts';
+import { join, resolve } from 'node:path';
+import { exampleDefinition, exampleSample, operations, start, withoutAnswers } from './drive.ts';
 import type { AuditRecord, Driven, Page, ViewNode } from './drive.ts';
-import { raw } from '../../packages/host/test/helpers.ts';
 
 const EXAMPLE = 'support-dashboard-premium';
 const START = '2026-11-13T12:00:00Z';
 const ACTIVE = { field: 'status', op: 'in', value: ['new', 'open', 'pending'] };
 const NEWEST = [{ field: 'updatedAt', direction: 'desc' }];
 const NEXT = 'cursor-eyJvZmZzZXQiOjYwfQ';
-const FRESH = 'Updated 0 minutes ago. Refreshes every hour.';
+const FRESH = 'Updated now. Refreshes every hour.';
+/** The plain dashboard's folder, so the host can check what Support plus says it is derived from. */
+const PLAIN = resolve(exampleDefinition('support-dashboard'), '..');
 const CHART_ITEMS = [
   { label: 'Urgent', waitingOnUs: 3, waitingOnCustomer: 1 },
   { label: 'High', waitingOnUs: 11, waitingOnCustomer: 3 },
@@ -60,24 +62,27 @@ function loaded(app: Driven): Promise<void> {
 }
 
 async function open(t: Parameters<typeof start>[0], options: Partial<Parameters<typeof start>[1]> = {}): Promise<Driven> {
-  const app = await start(t, { example: EXAMPLE, clock: START, ...options });
+  const app = await start(t, { example: EXAMPLE, clock: START, developer: true, ...options });
   await loaded(app);
   return app;
 }
 
-/** The resolution report the page's host bar shows the person. */
+/** The resolution report as it stands, read in App info with the developer part. */
 async function report(app: Driven): Promise<ReportItem[]> {
-  const url = new URL(app.running.url);
-  const r = await raw(Number(url.port), { path: `${url.pathname}info/report` });
-  assert.equal(r.status, 200);
-  return (JSON.parse(r.body) as { items: ReportItem[] }).items;
+  return (await app.page.info<{ items: ReportItem[] }>('report')).items;
+}
+
+/** Shows Overview, where the chart is. */
+async function overview(page: Page): Promise<void> {
+  assert.deepEqual(await page.chooseSection('Overview'), { ok: true });
+  await page.waitForView('overview');
 }
 
 function item(items: ReportItem[], kind: string, name: string, pointer?: string): ReportItem | undefined {
   return items.find((i) => i.kind === kind && i.name === name && (pointer === undefined || i.pointer === pointer));
 }
 
-/** The chart drawn on the home view: any node whose control is a chart, from either catalog. */
+/** The chart drawn on Overview: any node whose control is a chart, from either catalog. */
 function charts(page: Page): ViewNode[] {
   return page.findAll({ where: (n) => /:(chart|breakdownChart)$/.test(n.control ?? ''), hidden: true });
 }
@@ -101,9 +106,11 @@ async function visit(app: Driven, chartId: string): Promise<{ screens: string[];
     assert.deepEqual(await work(), { ok: true });
     n += reads;
     await pageQueries(app, n);
-    await page.waitFor((p) => p.view === 'home' && p.find({ control: 'progress' }) === undefined, 'the list to settle');
+    await page.waitFor((p) => p.views.join() === 'home' && p.find({ control: 'progress' }) === undefined, 'the list to settle');
     screens.push(page.text());
   };
+  await overview(page);
+  screens.push(page.text());
   await step(() => page.event(chartId, 'select', { index: 0, series: 'waitingOnUs' }), 1);
   await step(() => page.input({ control: 'choice', text: 'Status' }, 'pending'), 1);
   await page.input({ control: 'textInput' }, 'refund');
@@ -114,29 +121,23 @@ async function visit(app: Driven, chartId: string): Promise<{ screens: string[];
   assert.deepEqual(await page.event({ control: 'table' }, 'select', { index: 4 }), { ok: true });
   await page.waitForView('ticket');
   screens.push(page.text());
-  await step(() => page.press({ control: 'button', text: 'Back to tickets' }), 0);
+  await step(() => page.back(), 0);
   await step(() => page.press({ control: 'button', text: 'Clear filters' }), 1);
   const queries = operations(await app.audit(), 'helpdesk.list').map((r) => r.data?.['input']);
   return { screens, queries };
 }
 
-test('what the person is asked to permit: reading the help desk, and, optionally, saving files for the vendor chart', async (t) => {
+test('what the person is asked to permit: reading the help desk; saving files for the vendor chart is given by use', async (t) => {
   const app = await open(t);
-  assert.deepEqual(
-    app.reviewed.map((r) => [r.key, r.required]),
-    [
-      ['readTickets', true],
-      ['chartExport', false],
-    ],
-  );
-  const save = app.reviewed[1]!.raw;
-  const target = save['target'] as { capability: string; contract: string; scopes: { name: string; sensitivity: string }[] };
-  assert.equal(target.capability, 'files');
-  assert.equal(target.contract, 'org.openappdefinition.core:files');
-  assert.deepEqual(target.scopes.map((s) => [s.name, s.sensitivity]), [['files.save', 'medium']], 'only saving, as the vendor control requires');
-  assert.deepEqual(save['rate'], { count: 20, per: 'P1D' });
-  assert.match(String(save['reason']), /Nothing is saved without you choosing where/);
-  assert.deepEqual(save['provider'], { id: 'org.openappdefinition.providers.files', pricing: { model: 'free' } });
+  assert.deepEqual(app.reviewed.map((r) => [r.key, r.required]), [['readTickets', true]]);
+  const save = (await app.page.permissions()).find((p) => p.key === 'chartExport')!;
+  assert.deepEqual([save.status, save.byUse, save.required, save.personal], ['held', true, false, true], 'saving a file is the person choosing where, so using it is the permission');
+  const request = save.request as Record<string, unknown>;
+  const target = request['target'] as { capability: string; contract: string; scopes: { name: string; sensitivity: string; consent: string }[] };
+  assert.deepEqual([target.capability, target.contract], ['files', 'org.openappdefinition.core:files']);
+  assert.deepEqual(target.scopes.map((s) => [s.name, s.sensitivity, s.consent]), [['files.save', 'medium', 'use']], 'only saving, as the vendor control requires');
+  assert.deepEqual(request['rate'], { count: 20, per: 'P1D' });
+  assert.match(String(request['reason']), /Nothing is saved without you choosing where/);
   // The help desk request is the plain dashboard's, word for word.
   const plain = await start(t, { example: 'support-dashboard', clock: START });
   assert.deepEqual(app.reviewed[0]!.raw, plain.reviewed[0]!.raw);
@@ -145,6 +146,7 @@ test('what the person is asked to permit: reading the help desk, and, optionally
 test('the host cannot draw the vendor chart: the fallback core chart shows the same data, and nothing only the vendor control adds', async (t) => {
   const app = await open(t);
   const page = app.page;
+  await overview(page);
   const drawn = charts(page);
   assert.deepEqual(
     drawn.map((n) => [n.id, n.control]),
@@ -152,7 +154,7 @@ test('the host cannot draw the vendor chart: the fallback core chart shows the s
     'only the fallback node is in the view',
   );
   const chart = drawn[0]!;
-  assert.equal(chart.key, '/surfaces/visual/views/home/body/children/3/fallback');
+  assert.match(chart.key, /:\/surfaces\/visual\/views\/overview\/body\/children\/3\/fallback$/);
   assert.deepEqual(chart.props['items'], CHART_ITEMS);
   assert.equal(chart.props['kind'], 'bar');
   assert.equal(chart.props['stacked'], true);
@@ -168,6 +170,7 @@ test('the host cannot draw the vendor chart: the fallback core chart shows the s
   // The rest of the page is the plain dashboard's, line for line.
   const plain = await start(t, { example: 'support-dashboard', clock: START });
   await loaded(plain);
+  await overview(plain.page);
   assert.equal(page.text(), plain.page.text());
   assert.deepEqual(plain.page.get('byPriority').props, chart.props, 'the same chart, drawn by the same control');
 });
@@ -194,16 +197,18 @@ test('the dashboard works as before: the same visit gives the same screens and t
     { filter: [urgent, pending, refund], sort: byPriority, limit: 50, cursor: NEXT },
     { filter: [ACTIVE], sort: byPriority, limit: 50, cursor: null },
   ], 'clearing the filters keeps the order');
-  assert.match(a.screens[6]!, /^Charged twice this month\nPriority: high\n/, 'the ticket view');
+  assert.match(a.screens[7]!, /^# Tickets\n# Charged twice this month\n/, 'the ticket beside the list');
 });
 
 test('picking a bar of the fallback chart filters the list; what a chart cannot pick is refused', async (t) => {
   const app = await open(t);
   const page = app.page;
+  await overview(page);
   assert.deepEqual(await page.event('byPriorityBasic', 'select', { index: 2, series: 'waitingOnCustomer' }), { ok: true });
   const queries = await pageQueries(app, 2);
   assert.deepEqual(queries[1], { filter: [{ field: 'priority', op: 'eq', value: 'normal' }, ACTIVE], sort: NEWEST, limit: 50, cursor: null });
-  await page.waitFor((p) => choice(p, 'Priority') === 'normal', 'the filter to follow the bar');
+  await page.waitFor((p) => p.section === 'Tickets' && choice(p, 'Priority') === 'normal', 'Tickets, with the filter following the bar');
+  await overview(page);
   assert.equal(code(await page.event('byPriorityBasic', 'select', { index: 4, series: 'waitingOnUs' })), 'action.invalidInput');
   assert.equal(code(await page.event('byPriorityBasic', 'select', { index: 0, series: 'label' })), 'action.invalidInput');
   // The vendor node is not drawn, so it takes no events.
@@ -212,7 +217,7 @@ test('picking a bar of the fallback chart filters the list; what a chart cannot 
 });
 
 test('the resolution report says the vendor chart is degraded and the fallback stands in for it', async (t) => {
-  const app = await open(t, { agent: true });
+  const app = await open(t, { agent: true, run: { registry: [PLAIN] } });
   const items = await report(app);
   assert.deepEqual(item(items, 'catalog', 'charts'), {
     kind: 'catalog',
@@ -223,10 +228,11 @@ test('the resolution report says the vendor chart is degraded and the fallback s
   });
   const vendor = item(items, 'control', 'charts:breakdownChart');
   assert.equal(vendor?.status, 'degraded');
-  assert.equal(vendor?.pointer, '/surfaces/visual/views/home/body/children/3');
+  assert.equal(vendor?.pointer, '/surfaces/visual/views/overview/body/children/3');
   assert.match(String(vendor?.note), /fallback/);
   assert.deepEqual(vendor?.detail, { use: 'fallback', contract: 'org.openappdefinition.core:chart' });
-  assert.equal(item(items, 'control', 'core:chart', '/surfaces/visual/views/home/body/children/3/fallback')?.status, 'satisfied');
+  assert.equal(item(items, 'control', 'core:chart', '/surfaces/visual/views/overview/body/children/3/fallback')?.status, 'satisfied');
+  assert.equal(item(items, 'origin', 'com.example.support-dashboard')?.status, 'satisfied', 'what it is derived from is checked against the plain dashboard');
   assert.deepEqual(
     items.filter((i) => i.status !== 'satisfied').map((i) => `${i.kind} ${i.name}`),
     ['control charts:breakdownChart'],
@@ -234,11 +240,11 @@ test('the resolution report says the vendor chart is degraded and the fallback s
   );
   assert.deepEqual(item(items, 'capability', 'files')?.detail, { contract: 'org.openappdefinition.core:files', provider: 'org.openappdefinition.providers.files', required: false });
   assert.deepEqual(
-    items.filter((i) => i.kind === 'grant').map((i) => [i.name, i.status, i.detail?.['required'] ?? null]),
+    items.filter((i) => i.kind === 'grant').map((i) => [i.name, i.status, i.detail?.['required'] ?? null, i.detail?.['byUse'] ?? null]),
     [
-      ['access', 'satisfied', null],
-      ['readTickets', 'satisfied', true],
-      ['chartExport', 'satisfied', false],
+      ['access', 'satisfied', null, null],
+      ['readTickets', 'satisfied', true, false],
+      ['chartExport', 'satisfied', false, true],
     ],
   );
 
@@ -251,61 +257,40 @@ test('the resolution report says the vendor chart is degraded and the fallback s
   );
 });
 
-test('saving files declined: the app opens and works, and the report says the permission was declined', async (t) => {
-  const app = await open(t, { agent: true, approve: { chartExport: false } });
+test('saving files turned off in App info: the app works, the report says so, and it can be turned on again', async (t) => {
+  const app = await open(t, { agent: true });
   const page = app.page;
+  assert.deepEqual(await page.setPermission('chartExport', false), { ok: true });
+  assert.equal((await page.permissions()).find((p) => p.key === 'chartExport')?.status, 'declined');
+  await overview(page);
   assert.deepEqual(charts(page).map((n) => n.id), ['byPriorityBasic']);
-  assert.equal(stat(page, 'Open tickets'), 2847);
   assert.deepEqual(await page.event('byPriorityBasic', 'select', { index: 0, series: 'waitingOnUs' }), { ok: true });
   await page.waitFor((p) => choice(p, 'Priority') === 'urgent', 'the filter to follow the bar');
-
-  const items = await report(app);
-  const grant = item(items, 'grant', 'chartExport');
+  const grant = item(await report(app), 'grant', 'chartExport');
   assert.equal(grant?.status, 'missing');
-  assert.equal(grant?.note, 'declined by the approver');
-  assert.deepEqual(grant?.detail, { required: false });
-  assert.equal(item(items, 'capability', 'files')?.status, 'satisfied', 'the capability is there; only the permission is not');
-  const issued = (await app.audit()).filter((r) => r.kind === 'grant.issue').map((r) => (r.data?.['grant'] as { request?: string }).request ?? 'access');
-  assert.deepEqual(issued, ['access', 'readTickets']);
-
-  const agent = await app.agent();
-  assert.deepEqual(await agent.tools(), ['findTickets']);
-  assert.equal(code(await agent.call('findTickets', { priority: 'urgent' })), 'ok');
-
-  // A declined request is asked again at the next start, alone.
+  assert.equal(item(await report(app), 'capability', 'files')?.status, 'satisfied', 'the capability is there; only the permission is not');
+  assert.ok((await app.audit()).some((r) => r.kind === 'grant.deny' || r.kind === 'grant.revoke'), 'turning it off is in the log');
+  assert.deepEqual(await (await app.agent()).tools(), ['findTickets']);
   const again = await app.restart();
-  assert.deepEqual(
-    again.reviewed.map((r) => [r.key, r.required]),
-    [['chartExport', false]],
-  );
+  assert.deepEqual(again.reviewed, [], 'a permission given by use is not put on the sheet, even when it is off');
+  assert.deepEqual(await again.page.setPermission('chartExport', true), { ok: true });
+  assert.equal((await again.page.permissions()).find((p) => p.key === 'chartExport')?.status, 'held');
 });
 
-test('a declined permission is recorded in the audit log', async (t) => {
-  const app = await open(t, { approve: { chartExport: false } });
-  const records = await app.auditAll();
-  const denied = records.find((r) => r.kind === 'grant.deny' && r.data?.['request'] === 'chartExport');
-  assert.equal(denied?.data?.['decision'], 'declined');
-});
-
-test('the help desk permission declined: the app does not open, and the permission to save files that was given is withdrawn', async (t) => {
+test('the help desk permission declined: the app does not open, and nothing is read', async (t) => {
   const app = await start(t, { example: EXAMPLE, clock: START, approve: { readTickets: false }, allowFailure: true });
   assert.equal(app.ready.ok, false);
-  await app.page.headless.waitFor(() => app.page.headless.status?.['state'] === 'failed');
-  assert.match(String(app.page.headless.status?.['message']), /the required grant readTickets was declined/);
+  const status = await app.page.waitForStatus(['declined']);
+  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['readTickets']);
   const records = await app.auditAll();
-  const issued = records.filter((r) => r.kind === 'grant.issue' && (r.data?.['grant'] as { request?: string }).request === 'chartExport');
-  assert.equal(issued.length, 1);
-  const id = (issued[0]!.data?.['grant'] as { id: string }).id;
-  assert.ok(
-    records.some((r) => r.kind === 'grant.revoke' && r.data?.['grant'] === id),
-    'the optional grant does not outlive the failed load',
-  );
+  assert.ok(records.some((r) => r.kind === 'grant.deny' && r.data?.['request'] === 'readTickets'), 'the decline is in the log');
   assert.equal(operations(records).length, 0, 'nothing was read');
 });
 
 test('no file is ever saved: with the fallback drawn, the only outside effects are reads of the help desk, each in the audit log', async (t) => {
   const app = await open(t, { agent: true });
   const agent = await app.agent();
+  await overview(app.page);
   await app.page.event('byPriorityBasic', 'select', { index: 1, series: 'waitingOnUs' });
   assert.equal(code(await agent.call('findTickets', { limit: 5 })), 'ok');
   app.advance('PT1H');
@@ -316,8 +301,7 @@ test('no file is ever saved: with the fallback drawn, the only outside effects a
     ['helpdesk.list overview ok', 'helpdesk.list ticketPage ok', 'helpdesk.list ticketPage ok', 'helpdesk.list agent ok', 'helpdesk.list overview ok', 'helpdesk.list ticketPage ok'],
   );
   for (const e of effects) assert.equal(typeof e.data?.['grant'], 'string');
-  const saving = records.find((r) => r.kind === 'grant.issue' && (r.data?.['grant'] as { request?: string }).request === 'chartExport');
-  assert.ok(saving !== undefined, 'saving files was permitted, and still nothing was saved');
+  assert.equal((await app.page.permissions()).find((p) => p.key === 'chartExport')?.status, 'held', 'saving files is permitted, and still nothing was saved');
 });
 
 test('the agent sees the same surface as on the plain dashboard', async (t) => {
@@ -343,21 +327,24 @@ test('the help desk cannot be reached: the fallback chart shows empty bars and t
   const app = await start(t, { example: EXAMPLE, clock: START, sample: withoutAnswers(exampleSample(EXAMPLE), 'helpdesk.list') });
   const page = app.page;
   await page.waitFor((p) => p.shows('Could not load the ticket counts') && p.shows('Could not load this page of tickets'), 'both errors');
+  await overview(page);
   assert.deepEqual(
     page.get('byPriorityBasic').props['items'],
     CHART_ITEMS.map((c) => ({ ...c, waitingOnUs: 0, waitingOnCustomer: 0 })),
   );
-  assert.equal(page.get('freshness').props['value'], 'Not loaded yet');
+  assert.ok(page.shows('Not loaded yet'));
 });
 
 test('across a restart: nothing is asked again, the filters are kept and the fallback is still drawn', async (t) => {
   const app = await open(t);
+  await overview(app.page);
   await app.page.event('byPriorityBasic', 'select', { index: 3, series: 'waitingOnUs' });
   await pageQueries(app, 2);
   const again = await app.restart({ clock: '2026-11-14T09:00:00Z' });
   assert.deepEqual(again.reviewed, []);
   await loaded(again);
   assert.equal(choice(again.page, 'Priority'), 'low');
+  await overview(again.page);
   assert.deepEqual(charts(again.page).map((n) => n.id), ['byPriorityBasic']);
   assert.equal(item(await report(again), 'control', 'charts:breakdownChart')?.status, 'degraded');
   assert.equal(stat(again.page, 'Oldest open ticket'), '22 days');

@@ -8,7 +8,7 @@ SUMMARY
 - Its author describes it as: “Tracks money arriving in your savings accounts toward a trip goal and a date, tells you how much to put aside each week to get there, and celebrates when you pass the halfway mark and the goal.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
 - It holds 23 values and offers 4 actions.
-- On its own: it follows 3 rules that act without being asked and it fetches deposits from outside services again on a schedule. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
+- On its own: it follows 4 rules that act without being asked and it fetches deposits from outside services again on a schedule. It does not ask for permission to run in the background, so what it does on a schedule happens only while someone has it open.
 - Outside services: bank (required) and notify (optional).
 - Permissions: it asks for 2 permissions; 1 covers information rated high sensitivity (read savings deposits).
 - It can act outside the app (send, pay or publish) through: notify (send).
@@ -76,9 +76,9 @@ Each value is stored (kept and changed by the app), calculated from other values
     - It holds a date, or nothing.
 
 * Notice problem
-    Described as: “Why the last notification could not be sent, if it failed.”
+    Described as: “Why the last notification could not be sent, if it failed. It is yours, so every device of yours shows it, whoever caused the notice.”
     - Stored. It starts empty.
-    - Kept on one device, separately for each person who uses the app there.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text, or nothing.
 
 * Form error
@@ -188,16 +188,15 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     Described as: “Change how much you want to save and, optionally, the date you want it by.”
     - It needs:
         - Amount: a number. Described as: “The new savings target, in US dollars.”
-        - By: a date, or nothing (optional). Described as: “The new target date. Leave it out to keep the current date.”
+        - By: a date, or nothing (optional). Described as: “The new target date, or null to have no date. Leave it out to keep the current date.”
     - It gives back a number.
     - It may be done only when the amount given is more than 0 and (the by given is not set or the by given is after today's date). Otherwise it is refused.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
     - What it does:
         - Set goal to the amount given
-        - If the by given is set:
+        - If the input includes a value for by:
             - Set target date to the by given
-        - Set celebrated to celebrated where it is at most saved divided by the amount given times 100
         - Clear form error
         - Announce the event goal changed, with:
             - Goal: the amount given
@@ -248,10 +247,15 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - Set celebrated to an empty list
         - Clear last behind notice
 
-WHAT IT DOES ON ITS OWN (3)
+WHAT IT DOES ON ITS OWN (4)
 ---------------------------
 
 Rules act without anyone asking. A rule runs as the app itself, on behalf of the person whose change, session or service event set it off; one person’s change never makes it act for another person.
+
+* Forget milestones ahead
+    Described as: “When the goal changes, forget the milestones that savings no longer reach, so each one is announced again when it is reached again. A goal set by the planner that includes this app changes this way too.”
+    - When goal changes, then:
+        - Set celebrated to (celebrated where it is at most saved divided by goal times 100) if goal is more than 0; otherwise an empty list
 
 * Celebrate halfway
     Described as: “The first time your savings pass half of the goal, celebrate and send a notification.”
@@ -261,6 +265,7 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
             - Percent: 50
             - Saved: saved
             - Goal: goal
+        - Clear notice problem
         - Call notify to send (this acts outside the app), with:
             - Title: “Halfway there”
             - Body: “You have saved half of what you need for the trip.”
@@ -272,11 +277,12 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
 
 * Celebrate goal
     Described as: “The first time your savings reach the goal, celebrate and send a notification.”
-    - When it becomes true that saved is at least goal, if celebrated does not include 100 and goal is more than 0, then:
+    - When it becomes true that goal is more than 0 and saved is at least goal, if celebrated does not include 100, then:
         - Add 100 to celebrated
         - Announce the event goal reached, with:
             - Saved: saved
             - Goal: goal
+        - Clear notice problem
         - Call notify to send (this acts outside the app), with:
             - Title: “Goal reached”
             - Body: “You have saved everything you need for the trip.”
@@ -295,6 +301,7 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
             - Saved: saved
             - Expected: expected by now
             - Per week: per week
+        - Clear notice problem
         - Call notify to send (this acts outside the app), with:
             - Title: “A little behind”
             - Body: the text “Putting aside [per week written out as an amount of money in the currency “USD” for display] a week from now on gets you there in time.”
@@ -374,7 +381,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - This is the first screen.
     - Its title is “Your savings”.
     - It leads to the screens: edit goal, add cash and deposit.
-    - It changes these values directly as you use it: draft goal and draft date.
+    - It changes these values directly as you use it: draft goal, draft date and form error.
 
 * The screen deposit
     - Its title is (“Deposit” if d is not set; otherwise description of d), where d is the first entry of recent deposits where its id is the id this screen was opened with.

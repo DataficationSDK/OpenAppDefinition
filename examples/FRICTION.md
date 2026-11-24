@@ -14,7 +14,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 1.1 `egress.ungranted` fires on props that never reach the network
 
-- **Where:** `word-game` `/surfaces/visual/views/play/body/children/0/props/scene`; `site-inspection` `/surfaces/visual/views/inspect/body/children/1/children/3/children/0/children/2/props/source`.
+- **Where:** `word-game` `/surfaces/visual/views/play/body/children/1/props/scene`; `site-inspection` `/surfaces/visual/views/inspect/body/children/1/children/5/children/0/children/2/props/source`.
 - **Needed:** a canvas whose scene has only rectangles and text, and thumbnails of photos the app received from `camera.capturePhoto` (host file references).
 - **Wrote:** exactly that. The reference validator reports `egress.ungranted` (an error) on both, because `validation.md` section 9 says a `remote` prop "MAY be set only when some capability whose contract has the `egress` trait has a grant request". `core.md` section 6.3 says the opposite for these cases ("Content the host already holds, such as a file reference returned by a capability, is not egress"), and the core catalog's own `image.source` description says file references need no grant.
 - **Severity:** blocks. Two apps are non-conforming unless they declare an `http` capability to some unrelated origin and request `http.read`, which is a high-sensitivity permission the app does not need. Every canvas game and every photo app hits this.
@@ -51,7 +51,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 2.3 Optional grants that were declined are invisible to the app
 
-- **Where:** `trip-planner` `/parts/savings/grants/progressNotices` (declined); `trip-savings` `/rules/celebrateGoal/do/2/onError`; `support-dashboard-premium` `/surfaces/visual/views/home/body/children/3/props/exportable`.
+- **Where:** `trip-planner` `/parts/savings/grants/progressNotices` (declined); `trip-savings` `/rules/celebrateGoal/do/3/onError`; `support-dashboard-premium` `/surfaces/visual/views/overview/body/children/3/props/exportable`.
 - **Needed:** skip a notification, or hide an export button, when the permission was not given.
 - **Wrote:** `onError` on every call to swallow `grant.denied`, and `exportable: "=capabilities.files.available"`, which is still `true` when the grant was declined, so the vendor chart offers an export that will fail.
 - **Severity:** awkward.
@@ -67,7 +67,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 2.5 `fileInput` captures photos with no grant; `media.capturePhoto` needs a high-sensitivity one
 
-- **Where:** `site-inspection` `/surfaces/visual/views/inspect/body/children/1/children/3/children/0/children/5/props/capture` against `/grants/problemPhotos`.
+- **Where:** `site-inspection` `/surfaces/visual/views/inspect/body/children/1/children/5/children/0/children/5/props/capture` against `/grants/problemPhotos`.
 - **Needed:** a photo of a problem, with the camera capability optional.
 - **Wrote:** `camera.capturePhoto` behind `media.camera` (sensitivity high), and as a fallback `core:fileInput` with `capture: "camera"`, which yields the same photo with no grant at all.
 - **Severity:** awkward (the permission model is inconsistent, and an author minimizing prompts will always pick the control).
@@ -105,6 +105,15 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Severity:** papercut.
 - **Proposal:** a way to list principals holding an app role (`directory.members` documented to accept app role names, or a host-provided `roles.<name>.members`).
 
+### 2.10 Work with nobody present reaches only the owner's values
+
+- **Where:** `site-inspection` `/rules/retryWaiting` and `/state/queued`.
+- **Needed:** send every inspector's finished reports in the background, on a host that several inspectors share.
+- **Wrote:** the finished reports in `user` state, so the background retry finds them. Work with nobody present runs for the owner with no device, so it sees the owner's `user` values only: the reports of anyone else wait until that person opens the app.
+- **Severity:** awkward.
+- **Proposal:** let a rule with an `every` trigger run once for each person who holds the grant behind it (or for each person with a non-empty value of a named entry), each run on behalf of that person and under that person's grants.
+- **Status:** resolved in 0.2 for this app, by a wake in place of the `every` rule. A scheduler `wake` belongs to the person on whose behalf it was scheduled (`core.md` section 6.4.4, `contracts.md` section 9), and its rules run for that person with nobody present. When Finish leaves a report waiting, `/actions/wakeForWaiting` asks for one wake per person (key `waiting:${user.person.id}`), and `/rules/sendOnWake` sends that person's waiting reports when it comes; a host shared by several inspectors sends each one's reports in the background. An `every` rule with nobody present still runs for the owner only, so `/rules/retryWaiting` is now `foreground: true` and retries only while the app is open.
+
 ## 3. Sourced state and data access
 
 ### 3.1 A source is one call: no paging through, no aggregates
@@ -117,7 +126,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 3.2 No step to re-read a source
 
-- **Where:** `support-dashboard` `/surfaces/visual/views/home/body/children/1` (error alert); `trip-savings` `/surfaces/visual/views/home/body/children/0`.
+- **Where:** `support-dashboard` `/surfaces/visual/views/home/body/children/2` (error alert); `trip-savings` `/surfaces/visual/views/home/body/children/2`.
 - **Needed:** a "Try again" button after a failed read, and pull-to-refresh.
 - **Wrote:** error messages that tell the user to wait for the next scheduled refresh.
 - **Severity:** awkward (every error state is a dead end).
@@ -204,6 +213,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** `reject`. The action that wrote offline completed long ago when the conflict is detected at sync; the spec does not say who is told, whether the action's other writes stay, or how the app can react.
 - **Severity:** awkward.
 - **Proposal:** define when conflicts are detected, and raise an app event (`state:conflict` with the entry, the rejected value and the current one) that rules can handle.
+- **Status:** `site-inspection` no longer has this: its checklist is fixed, so `/state/checklist` has no conflict policy and no action writes it. `purchase-approval` `/state/settings/conflict` still does.
 
 ## 5. Actions, steps and transactions
 
@@ -214,6 +224,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** call, then mark sent. If anything after the call fails, the action's writes are discarded but the report was filed, so the next retry files it again. Nothing in a step or contract lets the provider deduplicate.
 - **Severity:** blocks for anything with money or records (the app cannot be made correct).
 - **Proposal:** a host-generated idempotency key per step invocation, readable as `env.invocation`, and a contract convention that `write` and `external` operations accept it.
+- **Status:** `site-inspection` no longer has this: the call is now `/actions/fileReport/steps/1`, with `once` keyed to the inspection (core.md section 8.3), so a retry after a lost write repeats the recorded filing and does not file the report again. `expense-agent` `/actions/submitClaim/steps/0` is unchanged.
 
 ### 5.2 `onError` cannot supply a value for `as`
 
@@ -225,7 +236,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 5.3 Screens re-implement guards to decide what to show
 
-- **Where:** `purchase-approval` `/surfaces/visual/views/home/body/children/1/when`, `/surfaces/visual/views/home/body/children/1/children/0/props/items`, `/surfaces/visual/views/request/body/children/1/children/5/when`, `/actions/myQueue/steps/0/return`.
+- **Where:** `purchase-approval` `/surfaces/visual/views/home/body/children/1/when`, `/surfaces/visual/views/home/body/children/1/children/0/props/items`, `/surfaces/visual/views/request/body/children/1/children/3/when`, `/actions/myQueue/steps/0/return`.
 - **Needed:** show the approve panel only to someone the flow will let approve.
 - **Wrote:** the flow's `allow` logic copied four times. The copies will drift from the flow.
 - **Severity:** awkward and error-prone.
@@ -279,6 +290,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** repetition, or helper derived state (4.3).
 - **Severity:** awkward (the longest expressions in the examples are mostly repetition, and cost budget is spent on it).
 - **Proposal:** CEL's `cel.bind(name, value, body)`, or a `let` form.
+- **Status:** `site-inspection` no longer has this: `/actions/fileReport/steps/0` is a `let` step that finds the waiting report once, and the fields of `/actions/fileReport/steps/1/with/fields` read it.
 
 ### 6.2 No conditional keys or object merge
 
@@ -290,7 +302,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 6.3 No formatting for numbers, money and dates in text
 
-- **Where:** `trip-savings` `/rules/warnWhenBehind/do/2/with/body`; `support-dashboard` `/surfaces/visual/views/home/body/children/0/props/value`; `purchase-approval` `/surfaces/visual/views/request/body/children/1/children/4/children/0/slots/item/props/value`.
+- **Where:** `trip-savings` `/rules/warnWhenBehind/do/3/with/body`; `support-dashboard` `/surfaces/visual/views/home/body/children/1/props/value`; `purchase-approval` `/surfaces/visual/views/request/body/children/1/children/6/children/0/slots/item`.
 - **Needed:** "Put aside $89.97 a week", "Updated 12 minutes ago", "3 Nov, 09:01".
 - **Wrote:** `round(...)` without a currency, manual minute arithmetic, and raw ISO timestamps in the request history.
 - **Severity:** awkward (text output looks unfinished; only `stat` and `table` format values).
@@ -320,6 +332,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 - **Wrote:** `{ "patch": "state.tiles", "where": "item.id == shuffled.id", "with": { "pos": "=index" } }`. In `where`, `index` is the patched element's position; in `with` it is the `each` position. It reads as the same name with two meanings, and depends on `with` not having `item`/`index` in scope (which 5.5 proposes to change).
 - **Severity:** papercut, but a likely source of bugs.
 - **Proposal:** let `each` name its index (`"index": "n"`), or rename the position in `where` to `position`.
+- **Status:** `word-game` no longer has this: the `each` of `/actions/shuffleTiles/steps/0` names its position with `indexAs: "place"`, and the patch writes `pos: "=place"`.
 
 ### 6.7 Category order needs fixed lists
 
@@ -367,7 +380,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 8.1 Repeated rows cannot bind
 
-- **Where:** `site-inspection` `/surfaces/visual/views/inspect/body/children/1/children/3/children/0/children/0/on/change` and `/surfaces/visual/views/inspect/body/children/1/children/3/children/0/children/1/on/change`.
+- **Where:** `site-inspection` `/surfaces/visual/views/inspect/body/children/1/children/5/children/0/children/0/on/change` and `/surfaces/visual/views/inspect/body/children/1/children/5/children/0/children/1/on/change`.
 - **Needed:** a pass/fail choice and a note field per checklist item.
 - **Wrote:** `value` props plus `change` handlers that run an action per change, including one action per keystroke for notes, because paths have no index or key and so `bind` cannot target a list element.
 - **Severity:** awkward (every editable list in every app needs this).
@@ -375,7 +388,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 8.2 A prop cannot be left out conditionally
 
-- **Where:** `support-dashboard` `/surfaces/visual/views/home/body/children/5/children/3/props/total`.
+- **Where:** `support-dashboard` `/surfaces/visual/views/home/body/children/6/props/total`.
 - **Needed:** pass the total only when the help desk reports one.
 - **Wrote:** `"=default(state.ticketPage.total, null)"`, which is `null` for a prop typed `integer 0..`.
 - **Severity:** papercut.
@@ -399,7 +412,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 8.5 One cell template for all custom columns; list keys must be fields
 
-- **Where:** `trip-planner` `/surfaces/visual/views/home/body/children/5/children/2/slots/cell`; `purchase-approval` `/surfaces/visual/views/request/body/children/1/children/4/children/0/props/itemKey`.
+- **Where:** `trip-planner` `/surfaces/visual/views/home/body/children/6/children/0/slots/cell`; `purchase-approval` `/surfaces/visual/views/request/body/children/1/children/6/children/0/props/itemKey`.
 - **Needed:** a toggle in one custom column and a button in another; a list of history entries, which have no id.
 - **Wrote:** a stack with two children switched on `column.field`; `itemKey: "at"`, which is not guaranteed unique.
 - **Severity:** papercut.
@@ -453,7 +466,7 @@ Groups are ordered by the worst entry in them, and entries within a group are or
 
 ### 11.2 No declared compatibility between contracts in different catalogs
 
-- **Where:** `support-dashboard-premium` `/surfaces/visual/views/home/body/children/3/fallback`; `catalogs/com.example.premium-charts.oadcatalog.json` `/contracts/breakdownChart/intent`.
+- **Where:** `support-dashboard-premium` `/surfaces/visual/views/overview/body/children/3/fallback`; `catalogs/com.example.premium-charts.oadcatalog.json` `/contracts/breakdownChart/intent`.
 - **Needed:** a vendor chart that is a drop-in replacement for `core:chart`.
 - **Wrote:** the claim in prose only, and every prop and handler twice: once on the vendor node and once on its `fallback`. `degradeTo` only names contracts in the same catalog.
 - **Severity:** awkward.

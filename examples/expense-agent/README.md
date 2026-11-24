@@ -4,7 +4,7 @@
 
 ## What it does
 
-An app used mostly by an agent, with one small screen for its person. The agent reads the receipts itself and calls `fileExpenses` once with merchant, date, amount, currency and category for each. Every expense is checked against the organization's expense policy: per-item and per-day limits, receipt requirements, currency, and likely duplicates. Expenses within policy become ready; the rest are flagged with plain-language problems, and the agent asks the user to justify or withdraw them. `submitClaim` files one claim for everything ready and needs the user's confirmation. While claims are under review, the app checks on them every six hours, marks expenses paid or refused, and reminds the user once a few days before the monthly filing deadline, all without anyone having the app open.
+An app used mostly by an agent, with one small screen for its person. The agent reads the receipts itself and calls `fileExpenses` once with merchant, date, amount, currency and category for each. Every expense is checked against the organization's expense policy: per-item and per-day limits, receipt requirements, currency, and likely duplicates. The receipts of one call are checked once all of them are on file, so two that look alike are both flagged, and so is every meal of a day over its limit. Expenses within policy become ready; the rest are flagged with plain-language problems, and the agent asks the user to justify or withdraw them. `submitClaim` files one claim for everything ready and needs the user's confirmation. While claims are under review, the app checks on them every six hours, marks expenses paid or refused, tells the user when a claim is paid or refused, and reminds them once a few days before the monthly filing deadline. Once the user allows it, this also happens while nobody has the app open.
 
 What the person sees, on one page titled "Expenses":
 
@@ -16,7 +16,19 @@ The descriptions of the actions are what a person reads when the agent asks to r
 
 ## What it asks for
 
-Three permissions when the app first opens: reading the expense policy, following the claims you filed (at most 12 checks a day), and filing claims in your name (at most 5 a day, for 90 days; each claim still needs your confirmation). Reminders and running while nobody has the app open are optional and are asked the first time they are needed.
+Three permissions when the app first opens: reading the expense policy, following the claims you filed (at most 12 checks a day), and filing claims in your name (at most 5 a day, for 90 days; each claim still needs your confirmation).
+
+Two more are optional. Reminders are asked of you when something you do first needs one, for example when your agent, acting for you while you have the app open, checks the claims and finds one paid. What your agent did waits for your answer and then goes on: allowed, the reminder is sent; declined, it is not, and you are not asked again; closed without an answer, it is not sent this time; you are asked again the next time something you do yourself needs one, and the next time your agent's work does once the app has started again. A reminder that time brings on its own, such as the filing deadline or the six-hourly check, asks nobody: until you allow reminders it is not sent, and the page does not say so. Running while nobody has the app open is work that time starts on its own, so it too asks nobody: until you turn it on in App info, the six-hourly check and the deadline reminder run only while the app is open. Turn either on in App info.
+
+## Run it
+
+From the repository's root, with an agent beside you:
+
+```sh
+node packages/cli/src/bin.ts run examples/expense-agent/expense-agent.oad.json --agent
+```
+
+It prints the address of your page, where the agent is served and a client configuration for it. Give the agent receipts to read; the policy and the claims come from `sample-data.json`. When the agent files a claim, you are asked on your page.
 
 ## What it exercises
 

@@ -36,7 +36,7 @@
                 "type": "null"
               }
             ],
-            "description": "The new target date. Leave it out to keep the current date."
+            "description": "The new target date, or null to have no date. Leave it out to keep the current date."
           }
         },
         "additionalProperties": false,

@@ -7,7 +7,7 @@ SUMMARY
 - “Trip planner” is an app with the id “com.example.trip-planner”, version “1.0.0”.
 - Its author describes it as: “Plans a trip: where and when, what it will cost, and what still needs doing. Includes Trip savings, whose goal follows the trip's total cost and whose deadline is the departure date.”
 - The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
-- It holds 21 values and offers 6 actions.
+- It holds 22 values and offers 6 actions.
 - On its own: it follows 4 rules that act without being asked and the app it includes, savings, also acts on its own.
 - Outside services: bank (required) and notify (optional).
 - Permissions: it asks for 2 permissions, 1 of them for apps it includes; 1 covers information rated high sensitivity (read savings deposits). It declines 1 more request on an included app’s behalf.
@@ -18,7 +18,7 @@ SUMMARY
 - It names no web origin to contact or load content from.
 - It includes 1 other app: savings.
 
-WHAT IT HOLDS (21)
+WHAT IT HOLDS (22)
 ------------------
 
 Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
@@ -131,6 +131,12 @@ Each value is stored (kept and changed by the app), calculated from other values
     Described as: “The problem with the last form you submitted.”
     - Stored. It starts empty.
     - Kept only while the app is open (one value for each person on each device), then forgotten.
+    - It holds text, or nothing.
+
+* Notice problem
+    Described as: “Why the planner's last notification could not be sent, if it failed. It is yours, so every device of yours shows it, whoever caused the notice.”
+    - Stored. It starts empty.
+    - Each person who uses the app has their own value, which follows them across their devices.
     - It holds text, or nothing.
 
 * Trip cost
@@ -284,11 +290,14 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
         - Announce the event trip funded, with:
             - Destination: destination
             - Cost: trip cost
+        - Clear notice problem
         - Call notify to send (this acts outside the app), with:
             - Title: “Your trip is paid for”
             - Body: the text “You have saved enough for [destination, or “your trip” if there is none]. Time to book what is left.”
             - View: “home”
-            - If that fails, it carries on with the next step.
+            - If that fails:
+                - Set notice problem to the error message
+                - Then it carries on with the next step.
 
 * Pass on milestone
     Described as: “When the savings part passes a milestone, let agents following the trip know.”
@@ -300,11 +309,14 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
 * Warn behind
     Described as: “When the savings part reports you have fallen behind, tell you how much to set aside each week to leave on time.”
     - When the included app savings announces fell behind, if departs is set, then:
+        - Clear notice problem
         - Call notify to send (this acts outside the app), with:
             - Title: “Trip savings are behind”
             - Body: the text “Set aside about [((the event's per week, or 0 if there is none) rounded to a whole number) written out as an amount of money in the currency “USD” and with 0 digits after the decimal point for display] a week to have [destination, or “the trip” if there is none] paid for by [departs written out for display in long form].”
             - View: “home”
-            - If that fails, it carries on with the next step.
+            - If that fails:
+                - Set notice problem to the error message
+                - Then it carries on with the next step.
 
 * Departure soon
     Described as: “Two weeks before departure, remind you what is still to book or do.”
@@ -312,11 +324,14 @@ Rules act without anyone asking. A rule runs as the app itself, on behalf of the
         - Announce the event departure soon, with:
             - Days to go: days to go
             - Open tasks: label for each of (tasks where its done is false)
+        - Clear notice problem
         - Call notify to send (this acts outside the app), with:
             - Title: the text “[days to go] days to go”
             - Body: the text “Still to do: [the text in (label for each of (tasks where its done is false)) joined with “, ” between each].”
             - View: “home”
-            - If that fails, it carries on with the next step.
+            - If that fails:
+                - Set notice problem to the error message
+                - Then it carries on with the next step.
     - The extra condition is checked only at the moment the change happens: if it does not hold then, the rule does not run, and it does not run later when the condition comes to hold.
 
 ITS PROCESSES
@@ -396,7 +411,7 @@ Screens, agents and voice all use the same actions, with the same checks. None o
     - Its title is “Plan a trip” if destination is not set; otherwise the text “Trip to [destination]”.
     - From here you can start: set task done.
     - It leads to the screens: edit trip, cost, add cost and add cash.
-    - It changes these values directly as you use it: draft destination, draft departs, draft returns and draft travelers.
+    - It changes these values directly as you use it: form error, draft destination, draft departs, draft returns and draft travelers.
     - It shows the screen summary of the included app savings.
 
 * The screen cost

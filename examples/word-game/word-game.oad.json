@@ -214,7 +214,8 @@
         {
           "each": "state.tiles.map(t, {'id': t.id, 'r': random()}).sortBy(x, x.r)",
           "as": "shuffled",
-          "do": [ { "patch": "state.tiles", "where": "item.id == shuffled.id", "with": { "pos": "=index" } } ]
+          "indexAs": "place",
+          "do": [ { "patch": "state.tiles", "where": "item.id == shuffled.id", "with": { "pos": "=place" } } ]
         },
         { "return": "=state.letters" }
       ]
@@ -228,14 +229,6 @@
       "description": "Say the score, the words found and the time left.",
       "output": "string",
       "steps": [ { "return": "=`${state.score} points, ${size(state.found)} words found, ${state.timeLeft} seconds left.`" } ]
-    },
-    "setRoundLength": {
-      "description": "Change how many seconds a round lasts, between 30 and 180.",
-      "input": {
-        "seconds": { "type": "integer", "description": "Seconds per round." }
-      },
-      "allow": "input.seconds >= 30 && input.seconds <= 180 && flows.game.state != 'playing'",
-      "steps": [ { "set": "state.roundSeconds", "to": "=input.seconds" } ]
     },
     "tapBoard": {
       "description": "Handle a tap on the game board: a letter, one of the buttons drawn on it, or the start and pause screen.",

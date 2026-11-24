@@ -1,39 +1,26 @@
 /**
- * Purchase Approvals, driven end to end through the reference host: Sam asks
- * to buy something, Marisol (Sam's manager in the sample directory) decides
- * first, and someone in finance decides last. The host serves one person per
- * process, so each person is a restart on the same data folder with another
- * `person`. A manual clock runs the three-day escalation.
- *
- * The host offers no way for one person to let another use an instance. Where
- * a test needs a second person to act, `giveAccess` opens the data folder
- * between runs and delegates access from the first person through the grant
- * store, as a host with sharing would.
+ * Purchase approvals, driven end to end through the reference host, with the
+ * people of one team sharing one instance, each at their own address: Dmitri
+ * (in finance, who installs the app and answers its permission sheet), Sam,
+ * who asks to buy things, Marisol, everyone's manager in the sample
+ * directory, and Aisha, a second member of finance. A request moves from one
+ * page to the next; what each person sees and may do follows their role and
+ * their place on the request. A manual clock runs the three-day escalation.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openAppData } from '@openappdefinition/host';
-import { exampleSample, operations, start, withoutAnswers } from './drive.ts';
-import type { Agent, AuditRecord, CallResult, Driven, Page } from './drive.ts';
+import { causes, exampleSample, operations, start, withoutAnswers } from './drive.ts';
+import type { Agent, AuditRecord, CallResult, Driven, Page, PersonOption, StartOptions } from './drive.ts';
 
 const EXAMPLE = 'purchase-approval';
-const APP_ID = 'com.example.purchase-approval';
 const START = '2026-11-13T12:00:00Z';
 
-/** The person asking. The sample directory names Marisol as everyone's manager. */
-const SAM = { id: 'u-0101', name: 'Sam Ortiz' };
-const MARISOL = { id: 'u-0412', name: 'Marisol Vega' };
-/** In finance, according to the sample directory. */
 const DMITRI = { id: 'u-0177', name: 'Dmitri Holt' };
-const FINANCE_TEAM = ['u-0177', 'u-0219', 'u-0350'];
-
-interface Decision {
-  at: string;
-  by: string;
-  byName: string;
-  action: string;
-  note: string;
-}
+const MARISOL = { id: 'u-0412', name: 'Marisol Vega' };
+const SAM = { id: 'u-0388', name: 'Sam Ortiz' };
+const AISHA = { id: 'u-0219', name: 'Aisha Bello', roles: ['finance'] };
+/** The owner first; the owner holds every declared role, finance among them. */
+const TEAM: PersonOption[] = [DMITRI, MARISOL, SAM, AISHA];
 
 interface Request {
   id: string;
@@ -41,26 +28,55 @@ interface Request {
   amount: number;
   status: string;
   requesterId: string;
-  requesterName: string;
   managerId: string | null;
-  managerName: string | null;
   escalatedTo: string | null;
-  escalatedToName: string | null;
-  submittedAt: string | null;
-  decidedAt: string | null;
-  history: Decision[];
+  history: { at: string; by: string; action: string; note: string }[];
   [key: string]: unknown;
 }
 
-function code(r: CallResult): string {
-  return r.ok ? 'ok' : r.error.code;
+function code(r: CallResult | { ok: boolean; error?: { code: string } }): string {
+  return r.ok ? 'ok' : (r as { error: { code: string } }).error.code;
 }
 
-/** An agent of its own for each person, so one person's agent never collides with another's. */
-function agentOf(person: { id: string; name: string }): { id: string; name: string } {
-  return { id: `agent-of-${person.id}`, name: `${person.name}'s agent` };
+async function team(t: Parameters<typeof start>[0], more: Partial<StartOptions> = {}): Promise<Driven> {
+  return start(t, { example: EXAMPLE, clock: START, people: TEAM, ...more });
 }
 
+/** Fills the new request form on a person's page and submits it. */
+async function ask(page: Page, title: string, amount: number, more: { vendor?: string; description?: string } = {}): Promise<void> {
+  await page.press({ control: 'button', text: 'New request' });
+  await page.waitForView('newRequest');
+  await page.input({ control: 'textInput', text: 'What do you want to buy?' }, title);
+  await page.input({ control: 'numberInput' }, amount);
+  await page.input({ control: 'textInput', text: 'Vendor' }, more.vendor ?? 'Acme');
+  await page.input({ control: 'choice', text: 'Category' }, 'equipment');
+  if (more.description !== undefined) await page.input({ control: 'textInput', text: 'Why is it needed?' }, more.description);
+  await page.waitFor((p) => p.get({ control: 'numberInput' }).props['value'] === amount, 'the amount to be typed');
+  assert.deepEqual(await page.submit(), { ok: true });
+  await page.waitFor((p) => !p.views.includes('newRequest') && p.shows(new RegExp(`^${title} \\|`)), `${title} in the list`);
+}
+
+/** Opens a request beside the list, from the table with this label. */
+async function open(page: Page, table: string, title: string): Promise<void> {
+  await page.waitFor((p) => p.findAll({ control: 'table', text: table }).length > 0 && p.shows(new RegExp(`^${title} \\|`)), `${title} in ${table}`);
+  assert.deepEqual(await page.select(new RegExp(`^${title} \\|`), { control: 'table', text: table }), { ok: true });
+  await page.waitFor((p) => p.views.includes('request') && p.titles().at(-1) === title, `${title} beside the list`);
+}
+
+/** Types a note and presses a decision button; `answer` answers the question asked at the button. */
+async function decide(page: Page, button: 'Approve' | 'Send back for changes' | 'Decline', note: string, answer?: boolean): Promise<CallResult | { ok: boolean }> {
+  await page.input({ control: 'textInput', text: 'Note' }, note);
+  await page.waitFor((p) => p.get({ control: 'textInput', text: 'Note' }).props['value'] === note, 'the note to be typed');
+  const pressed = page.press({ control: 'button', text: button }, 8000);
+  if (answer !== undefined) {
+    const q = await page.nextQuestion();
+    assert.deepEqual([q.kind, q.key], ['event', page.get({ control: 'button', text: button }).key], 'asked at the button');
+    await q.answer(answer);
+  }
+  return pressed;
+}
+
+/** The requests as an agent reads them. */
 async function requests(agent: Agent): Promise<Request[]> {
   return (await agent.read('requests')) as Request[];
 }
@@ -71,890 +87,450 @@ async function byTitle(agent: Agent, title: string): Promise<Request> {
   return r;
 }
 
-/** Fills the new request form on the page and submits it. */
-async function askThroughPage(page: Page, fields: { title: string; amount: number; vendor?: string; category?: string; description?: string; neededBy?: string }): Promise<void> {
-  await page.press({ control: 'button', text: 'New request' });
-  await page.waitForView('newRequest');
-  await page.input({ control: 'textInput', text: 'What do you want to buy?' }, fields.title);
-  await page.input({ control: 'numberInput' }, fields.amount);
-  await page.input({ control: 'textInput', text: 'Vendor' }, fields.vendor ?? 'Acme');
-  await page.input({ control: 'choice' }, fields.category ?? 'equipment');
-  if (fields.description !== undefined) await page.input({ control: 'textInput', text: 'Why is it needed?' }, fields.description);
-  if (fields.neededBy !== undefined) await page.input({ control: 'dateInput' }, fields.neededBy);
-  await page.waitFor((p) => p.get({ control: 'numberInput' }).props['value'] === fields.amount, 'the amount to be typed');
-  assert.deepEqual(await page.submit(), { ok: true });
-  await page.waitForView('home');
-}
-
-/** Opens a request from a table on the home view, by the table's label and the request's title. */
-async function openFrom(page: Page, table: string, title: string): Promise<void> {
-  const node = page.get({ control: 'table', where: (n) => n.props['label'] === table });
-  const rows = (node.display as { rows: { index: number; cells: { value: unknown }[] }[] }).rows;
-  const row = rows.find((r) => r.cells.some((c) => c.value === title));
-  if (row === undefined) throw new Error(`no row ${title} in the table ${table}. The screen shows:\n${page.text()}`);
-  assert.deepEqual(await page.event({ control: 'table', where: (n) => n.props['label'] === table }, 'select', { index: row.index }), { ok: true });
-  await page.waitForView('request');
-  await page.waitFor((p) => p.shows(title), `the request ${title}`);
-}
-
-/** Types a note and presses a decision button, answering the confirmation when one is asked. */
-async function decide(page: Page, button: 'Approve' | 'Send back for changes' | 'Decline', note: string, confirm?: boolean): Promise<void> {
-  await page.input({ control: 'textInput', text: 'Note' }, note);
-  await page.waitFor((p) => p.get({ control: 'textInput', text: 'Note' }).props['value'] === note, 'the note to be typed');
-  const pressed = page.press({ control: 'button', text: button });
-  if (confirm !== undefined) {
-    const ask = await page.nextConfirmation();
-    await ask.answer(confirm);
-  }
-  assert.deepEqual(await pressed, { ok: true });
-}
-
-/** Lines of the history list on the request view. */
-function historyLines(page: Page): string[] {
-  return page
-    .findAll({ control: 'text' })
-    .map((n) => String(n.props['value']))
-    .filter((v) => /^\d{4}-\d\d-\d\dT/.test(v));
-}
-
-/**
- * Lets another person use the instance: closes the run, opens its data folder
- * and delegates full access from `from` to `to` through the grant store. No
- * part of the host offers this; it stands in for a host that can share.
- */
-async function giveAccess(app: Driven, from: { id: string }, to: { id: string }): Promise<void> {
-  await app.close();
-  await app.running.closed;
-  const store = await openAppData(app.data, APP_ID, app.clock === undefined ? {} : { clock: app.clock });
-  try {
-    store.grants.grantAccess({ id: APP_ID, instance: store.instance }, { id: to.id, kind: 'person' }, { actions: '*', resources: '*' }, { id: from.id, kind: 'person' });
-  } finally {
-    await store.close();
-  }
-}
-
-/** The notices sent to someone, in order: to whom, what, by which principal, how it went, and the urgency when it is not `normal`. */
+/** The notices sent to someone, in order: to whom, what, by whom and how it went. */
 function sendTo(records: AuditRecord[]): { to: string; title: string; by: string; outcome: string; urgency?: string }[] {
   return operations(records, 'notify.sendTo').map((r) => {
     const input = r.data?.['input'] as { to: string; title: string; urgency?: string };
-    return { to: input.to, title: input.title, by: String(r.principal?.id), outcome: r.error?.code ?? r.outcome, ...(input.urgency === 'normal' ? {} : { urgency: String(input.urgency) }) };
+    return { to: input.to, title: input.title, by: String(r.principal?.id), outcome: r.error?.code ?? r.outcome, ...(input.urgency === undefined || input.urgency === 'normal' ? {} : { urgency: input.urgency }) };
   });
 }
 
-function flowMoves(records: AuditRecord[]): string[] {
-  return records.filter((r) => r.kind === 'flow').map((r) => `${String(r.data?.['from'])}>${String(r.data?.['to'])} by ${String(r.principal?.id)}`);
+function status(page: Page, title: string): string | undefined {
+  const line = page.text().split('\n').find((l) => l.startsWith(`${title} | `));
+  return line?.split(' | ')[1];
 }
 
-/** A record's cause chain, from the record itself back to the first record. */
-function chainOf(records: AuditRecord[], from: AuditRecord): AuditRecord[] {
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const out = [from];
-  for (let r = from; r.cause !== undefined && byId.has(r.cause); ) {
-    r = byId.get(r.cause)!;
-    out.push(r);
-  }
-  return out;
-}
+// Opening
 
-/** Walks a record's cause chain to its first record. */
-function origin(records: AuditRecord[], from: AuditRecord): AuditRecord {
-  const byId = new Map(records.map((r) => [r.id, r]));
-  let r = from;
-  while (r.cause !== undefined && byId.has(r.cause)) r = byId.get(r.cause)!;
-  return r;
-}
-
-// One person
-
-test('opens for the first person: three required permissions, the home view, and what the agent is offered', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  assert.deepEqual(
-    app.reviewed.map((r) => [r.key, r.required]),
-    [
-      ['lookUpPeople', true],
-      ['notifyApprovers', true],
-      ['escalateUnattended', true],
-    ],
-    'no request is optional',
-  );
-  assert.equal(app.reviewed[0]!.raw['where'], '!has(input.text)');
-  assert.deepEqual(app.reviewed[0]!.raw['rate'], { count: 500, per: 'P1D' });
-  assert.deepEqual(app.reviewed[1]!.raw['rate'], { count: 200, per: 'P1D' });
-
-  const page = app.page;
-  assert.equal(page.view, 'home');
-  assert.ok(page.shows("Requests over 500 USD need your manager's approval, then finance's."));
-  assert.ok(page.shows('You have not asked to buy anything yet. Use New request to start.'));
-  assert.equal(page.find('waitingForYou'), undefined, 'nothing waits for Sam');
-  // The person who installs the instance holds every declared role, finance included.
-  assert.notEqual(page.find('finance'), undefined, 'the finance overview is shown');
-  assert.equal(page.get({ control: 'stat', text: 'Approved this month' }).props['value'], 0);
-  assert.ok(page.shows('Approval limit (now 500)'));
+test('opens for the owner: three required permissions in one sheet, sections by role, and the agent’s tools', async (t) => {
+  const app = await team(t, { agent: { for: SAM.id } });
+  assert.deepEqual(app.reviewed.map((r) => [r.key, r.required, r.raw['where'] ?? null, r.raw['rate'] ?? null]), [
+    ['lookUpPeople', true, '!has(input.text)', { count: 500, per: 'P1D' }],
+    ['notifyApprovers', true, null, { count: 200, per: 'P1D' }],
+    ['escalateUnattended', true, null, null],
+  ], 'asked together, as the app opens, of the owner alone');
+  assert.deepEqual(app.page.sections(), ['Your requests', 'Finance'], 'the owner holds finance');
+  const sam = await app.pageOf(SAM.id);
+  assert.deepEqual(sam.sections(), ['Your requests'], 'Finance is offered only to members of finance');
+  assert.equal(sam.reviews().length, 0, 'a member is asked nothing');
+  assert.equal((await sam.headless.session!.chooseSection('finance')).ok, false, 'and cannot be chosen by a member');
+  const aisha = await app.pageOf(AISHA.id);
+  assert.deepEqual(aisha.sections(), ['Your requests', 'Finance']);
+  assert.ok(sam.shows("Requests over $500 need your manager's approval, then finance's. Anything at or under it is approved at once."));
+  assert.ok(sam.shows(/^You have not asked to buy anything yet\./));
+  assert.equal(sam.shows('Waiting for your decision'), false);
 
   const agent = await app.agent();
-  assert.match(agent.client.getInstructions() ?? '', /Use myQueue to see what waits on the user/);
   assert.deepEqual(await agent.tools(), ['approveRequest', 'editDraft', 'myQueue', 'rejectRequest', 'requestPurchase', 'sendBackRequest', 'setApprovalLimit', 'submitRequest', 'withdrawRequest']);
-  assert.deepEqual(await agent.resources(), ['approvedThisMonth', 'audit', 'events', 'manifest', 'openRequests', 'overdue', 'report', 'requests', 'settings']);
-  assert.deepEqual(await agent.read('settings'), { threshold: 500, currency: 'USD' });
-  assert.deepEqual(await agent.read('requests'), []);
-  for (const hidden of ['draftTitle', 'decisionNote', 'formError', 'draftLimit']) {
-    await assert.rejects(agent.read((await agent.uri('settings')).replace(/settings$/, hidden)), Error, hidden);
-  }
-  // Internal actions are refused exactly as unknown names are.
-  for (const internal of ['findManagerOf', 'findFinanceTeam']) {
-    const r = await agent.call(internal, {});
-    const unknown = await agent.call('nope');
-    assert.equal(code(r), 'action.forbidden');
-    assert.deepEqual(!r.ok && r.error, !unknown.ok && unknown.error);
-  }
-  const manifest = (await agent.read('manifest')) as { events: { name: string }[] };
-  assert.deepEqual(manifest.events.map((e) => e.name), ['flow:approval']);
-  // Nothing outside the app was touched on open.
-  assert.deepEqual(operations(await app.audit()), []);
+  assert.deepEqual((await app.page.people()).map((p) => p.id).sort(), TEAM.map((p) => p.id).sort(), 'the owner reads everyone');
 });
 
-test('a request at or under the limit is approved at once, and the form checks what is typed', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  const page = app.page;
-  await page.press({ control: 'button', text: 'New request' });
-  await page.waitForView('newRequest');
-  assert.ok(page.shows('Total price (USD)'));
-  assert.equal(page.get({ control: 'dateInput' }).props['min'], '2026-11-13');
-
-  // An empty form, an amount below the minimum and a missing category are refused by the form.
-  const empty = await page.submit();
-  assert.equal(empty.ok, false);
-  await page.input({ control: 'numberInput' }, 0);
-  await page.waitFor((p) => p.get({ control: 'numberInput' }).problems.some((x) => x.code === 'min'), 'the amount to be flagged');
-  await page.input({ control: 'textInput', text: 'What do you want to buy?' }, 'Chair');
-  await page.input({ control: 'numberInput' }, 500);
-  await page.input({ control: 'textInput', text: 'Vendor' }, 'Seats Inc');
-  await page.waitFor((p) => p.get({ control: 'numberInput' }).props['value'] === 500, 'the amount');
-  const noCategory = await page.submit();
-  assert.equal(noCategory.ok, false, 'category is required in the form, though the handler would default it to other');
-  assert.equal(page.shows(/over the approval limit/), false, 'exactly at the limit is not over it');
-  await page.input({ control: 'numberInput' }, 501);
-  await page.waitForText('This is over the approval limit, so it will go to your manager and then finance.');
-  await page.input({ control: 'numberInput' }, 500);
-
-  // Cancelling files nothing.
-  assert.deepEqual(await page.cancel(), { ok: true });
-  await page.waitForView('home');
-  const agent = await app.agent();
-  assert.deepEqual(await agent.read('requests'), []);
-
-  await askThroughPage(page, { title: 'Chair', amount: 500, vendor: '  Seats Inc  ', category: 'supplies', description: 'Mine broke', neededBy: '2026-12-01' });
-  const chair = await byTitle(agent, 'Chair');
-  assert.equal(chair.status, 'approved');
-  assert.deepEqual(
-    { vendor: chair['vendor'], category: chair['category'], description: chair['description'], neededBy: chair['neededBy'], currency: chair['currency'], requesterId: chair.requesterId, requesterName: chair.requesterName, submittedAt: chair.submittedAt, decidedAt: chair.decidedAt, managerId: chair.managerId },
-    { vendor: 'Seats Inc', category: 'supplies', description: 'Mine broke', neededBy: '2026-12-01', currency: 'USD', requesterId: SAM.id, requesterName: SAM.name, submittedAt: START, decidedAt: START, managerId: null },
-  );
-  assert.deepEqual(chair.history, [{ at: START, by: SAM.id, byName: SAM.name, action: 'approved', note: 'At or under the limit of 500 USD, so it is approved without review.' }]);
-  assert.ok(page.shows('Approved'), 'the status badge');
-  assert.equal(page.get({ control: 'stat', text: 'Approved this month' }).props['value'], 500);
-  assert.equal(await agent.read('approvedThisMonth'), 500);
-
-  // Nobody is told: the requester approved it themselves. The manager is looked up all the same.
-  assert.deepEqual(operations(await app.audit()).map((r) => `${String(r.data?.['capability'])}.${String(r.data?.['operation'])}`), ['people.manager']);
-  await agent.waitForEvent('flow:approval');
-
-  // The form was cleared for the next request.
-  await page.press({ control: 'button', text: 'New request' });
-  await page.waitForView('newRequest');
-  assert.equal(page.get({ control: 'textInput', text: 'What do you want to buy?' }).props['value'] ?? null, null);
+test('a member’s page opened before the owner answered the sheet waits, cannot answer it, and opens by itself', async (t) => {
+  const app = await team(t, { approve: 'later' });
+  const sam = await app.pageOf(SAM.id, undefined, { wait: 'connected' });
+  const waiting = await sam.waitForStatus(['waiting']);
+  assert.equal(waiting['owner'], DMITRI.name, 'the page says who sets it up');
+  const sheet = await app.page.review();
+  assert.equal(sam.reviews().length, 0, 'the member is never shown the owner’s sheet');
+  assert.equal(await sam.headless.answer(sheet.id, Object.fromEntries(sheet.requests.map((r) => [r.key, {}]))), 409, 'and cannot answer it');
+  assert.equal(await sheet.answer('all'), 204);
+  assert.equal((await app.opened()).ok, true);
+  await sam.waitForStatus(['ready']);
+  await sam.headless.ready();
+  assert.ok(sam.shows('New request'));
 });
 
-test('over the limit: the manager is looked up and told, and the request waits for them', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  const agent = await app.agent();
-  const laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'managerReview');
-  assert.deepEqual([laptop.managerId, laptop.managerName, laptop.submittedAt, laptop.decidedAt], [MARISOL.id, MARISOL.name, START, null]);
-  assert.deepEqual(laptop.history.map((h) => [h.action, h.note]), [['submitted', 'Over the limit of 500 USD, so it goes to Marisol Vega, then finance.']]);
-  assert.ok(app.page.shows('With your manager'));
-  assert.deepEqual(((await agent.read('openRequests')) as Request[]).map((r) => r.title), ['Laptop']);
-  assert.deepEqual(await agent.call('myQueue').then((r) => r.ok && r.value), [], 'nothing waits on Sam');
+// Asking and deciding
+
+test('at or under the limit a request is approved at once, and the form checks what is typed', async (t) => {
+  const app = await team(t);
+  const sam = await app.pageOf(SAM.id);
+  await sam.press({ control: 'button', text: 'New request' });
+  await sam.waitForView('newRequest');
+  assert.equal(code(await sam.submit()), 'action.invalidInput', 'nothing typed');
+  assert.equal(code(await sam.input({ control: 'numberInput' }, 0)), 'action.invalidInput', 'nothing to pay');
+  await sam.input({ control: 'numberInput' }, 900);
+  await sam.waitForText(/^This is over the approval limit, so it will go to your manag/);
+  await sam.cancel();
+  await sam.waitFor((p) => !p.views.includes('newRequest'), 'the form to close');
+  await ask(sam, 'Keyboard', 120);
+  assert.equal(status(sam, 'Keyboard'), 'approved');
+  assert.ok(sam.shows('Approved'));
+  await open(sam, 'Your purchase requests', 'Keyboard');
+  assert.ok(sam.shows(/At or under the limit of 500 USD, so it is approved without review\./));
+  assert.deepEqual(sendTo(await app.audit()), [], 'nobody needs telling');
+});
+
+test('Sam asks, Marisol sends it back, Sam corrects it, Marisol approves, and finance decides', async (t) => {
+  const app = await team(t, { agent: { for: SAM.id } });
+  const sam = await app.pageOf(SAM.id);
+  const marisol = await app.pageOf(MARISOL.id);
+  const dmitri = app.page;
+  await ask(sam, 'Laptop', 1200, { description: 'The old one is failing.' });
+  assert.equal(status(sam, 'Laptop'), 'managerReview');
+  assert.ok(sam.shows('With your manager'));
+  await marisol.waitForText(/^Laptop \| 1200 \| Sam Ortiz \|/);
+  assert.equal(dmitri.shows(/^Laptop \|/), false, 'not waiting for Dmitri yet');
+  assert.deepEqual(sendTo(await app.audit()).map((n) => [n.to, n.title, n.by, n.outcome]), [[MARISOL.id, 'Purchase request from Sam Ortiz', SAM.id, 'ok']], 'the manager is told');
+
+  // Sam sees his request but is not offered the decision.
+  await open(sam, 'Your purchase requests', 'Laptop');
+  assert.equal(sam.find({ control: 'button', text: 'Approve' }), undefined);
+  await sam.back();
+
+  await open(marisol, 'Requests waiting for your decision', 'Laptop');
+  for (const text of ['Sam Ortiz', 'Marisol Vega', '$1,200', 'The old one is failing.']) assert.ok(marisol.shows(text), text);
+  await decide(marisol, 'Send back for changes', '');
+  await marisol.waitForText('That did not work');
+  assert.equal(status(sam, 'Laptop'), 'managerReview', 'sending back needs a note');
+  assert.deepEqual(await decide(marisol, 'Send back for changes', 'Please add the model and a second quote.'), { ok: true });
+  await sam.waitFor((p) => status(p, 'Laptop') === 'draft', 'the request back with Sam');
+
+  await open(sam, 'Your purchase requests', 'Laptop');
+  assert.ok(sam.shows(/Please add the model and a second quote\./));
+  await sam.press({ control: 'button', text: /^Change/ });
+  await sam.waitForView('editRequest');
+  await sam.input({ control: 'textInput', text: 'What do you want to buy?' }, 'Laptop, 14 inch');
+  await sam.waitFor((p) => p.get({ control: 'textInput', text: 'What do you want to buy?' }).props['value'] === 'Laptop, 14 inch', 'the new title');
+  assert.deepEqual(await sam.submit(), { ok: true });
+  await sam.waitFor((p) => !p.views.includes('editRequest'), 'the form to close');
+  await open(sam, 'Your purchase requests', 'Laptop, 14 inch');
+  assert.deepEqual(await sam.press({ control: 'button', text: /^Submit/ }), { ok: true });
+  await sam.waitFor((p) => status(p, 'Laptop, 14 inch') === 'managerReview', 'the request with the manager again');
+
+  await marisol.waitForText(/^Laptop, 14 inch \|/);
+  await open(marisol, 'Requests waiting for your decision', 'Laptop, 14 inch');
+  await decide(marisol, 'Approve', 'Fine.', false);
+  assert.equal(status(sam, 'Laptop, 14 inch'), 'managerReview', 'she said no to her own question, and nothing moved');
+  assert.deepEqual(await decide(marisol, 'Approve', 'Fine.', true), { ok: true });
+  await sam.waitFor((p) => status(p, 'Laptop, 14 inch') === 'financeReview', 'the request with finance');
+
+  assert.deepEqual(await dmitri.chooseSection('Finance'), { ok: true });
+  await dmitri.waitForView('finance');
+  await dmitri.waitForText(/^Laptop, 14 inch \|/);
+  assert.equal(dmitri.get({ control: 'stat', text: 'Waiting for a decision' }).props['value'], 1);
+  await open(dmitri, 'All requests waiting for a decision', 'Laptop, 14 inch');
+  assert.deepEqual(await decide(dmitri, 'Approve', 'Ordered.', true), { ok: true });
+  await sam.waitFor((p) => status(p, 'Laptop, 14 inch') === 'approved', 'the request approved');
+  await dmitri.waitFor((p) => p.get({ control: 'stat', text: 'Approved this month' }).props['value'] === 1200, 'the month’s figure');
 
   const records = await app.audit();
-  const lookUp = operations(records, 'people.manager');
-  assert.equal(lookUp.length, 1);
-  assert.deepEqual(lookUp[0]!.data?.['input'], { of: SAM.id });
-  const notices = operations(records, 'notify.sendTo');
-  assert.equal(notices.length, 1);
-  assert.deepEqual(notices[0]!.data?.['input'], { to: MARISOL.id, title: 'Purchase request from Sam Ortiz', body: 'Laptop: 1200 USD from Acme. It is waiting for your approval.', view: 'home', urgency: 'normal' });
-  // Each outside effect names the grant it used and traces back to the page's handler.
-  for (const op of [lookUp[0]!, notices[0]!]) {
-    assert.equal(typeof op.data?.['grant'], 'string');
-    assert.equal(op.principal?.id, SAM.id);
-    const first = origin(records, op);
-    assert.equal(first.kind, 'action');
-    assert.equal(first.surface, 'visual');
-    assert.match(String(first.data?.['handler']), /newRequest\/body\/on\/submit$/);
-  }
-  assert.deepEqual(flowMoves(records), [`draft>managerReview by ${SAM.id}`]);
-});
-
-test('the agent: inputs that fail validation, guards both ways, drafts edited and submitted, withdrawing', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
+  const moves = records.filter((r) => r.kind === 'flow').map((r) => `${String(r.data?.['from'])}>${String(r.data?.['to'])} by ${String(r.principal?.id)}`);
+  assert.deepEqual(moves, [`draft>managerReview by ${SAM.id}`, `managerReview>draft by ${MARISOL.id}`, `draft>managerReview by ${SAM.id}`, `managerReview>financeReview by ${MARISOL.id}`, `financeReview>approved by ${DMITRI.id}`]);
+  assert.ok(sendTo(records).some((n) => n.to === SAM.id && n.outcome === 'ok'), 'the requester is told');
   const agent = await app.agent();
-  const base = { title: 'Pens', amount: 20, vendor: 'Shop', category: 'supplies' };
-  const ask = async (input: Record<string, unknown>): Promise<string> => code(await agent.call('requestPurchase', input));
-  assert.equal(await ask({ amount: 20, vendor: 'Shop', category: 'supplies' }), 'action.invalidInput', 'no title');
-  assert.equal(await ask({ ...base, category: 'food' }), 'action.invalidInput', 'an unknown category');
-  assert.equal(await ask({ ...base, neededBy: 'tomorrow' }), 'action.invalidInput', 'a date that is not a date');
-  assert.equal(await ask({ ...base, amount: '20' }), 'action.invalidInput', 'an amount as text');
-  assert.equal(await ask({ ...base, colour: 'red' }), 'action.invalidInput', 'a field the action does not take');
-  assert.equal(await ask({ ...base, title: '   ' }), 'action.forbidden', 'a blank title');
-  assert.equal(await ask({ ...base, vendor: ' ' }), 'action.forbidden', 'a blank vendor');
-  assert.equal(await ask({ ...base, amount: 0 }), 'action.forbidden', 'nothing to pay');
-  assert.equal(await ask({ ...base, amount: -3 }), 'action.forbidden', 'a negative amount');
-  assert.deepEqual(await agent.read('requests'), [], 'nothing was filed');
-
-  // A draft is kept, edited and submitted later.
-  const drafted = await agent.call('requestPurchase', { ...base, title: ' Desk ', amount: 300, submitNow: false, neededBy: '2026-12-01' });
-  assert.equal(code(drafted), 'ok');
-  const desk = drafted.ok ? (drafted.value as Request) : undefined!;
-  assert.deepEqual([desk.title, desk.status, desk.submittedAt, desk.history], ['Desk', 'draft', null, []]);
-  const edit = async (input: Record<string, unknown>): Promise<string> => code(await agent.call('editDraft', { id: desk.id, ...input }));
-  assert.equal(await edit({ amount: 0 }), 'action.forbidden');
-  assert.equal(await edit({ title: '  ' }), 'action.forbidden');
-  assert.equal(await edit({ vendor: '' }), 'action.forbidden');
-  assert.equal(code(await agent.call('editDraft', { id: 'nope', title: 'x' })), 'action.forbidden');
-  assert.equal(await edit({ amount: 'a lot' }), 'action.invalidInput');
-  assert.equal(await edit({ amount: 900, description: 'A standing desk' }), 'ok');
-  let now = await byTitle(agent, 'Desk');
-  assert.deepEqual([now.amount, now['description'], now['vendor']], [900, 'A standing desk', 'Shop'], 'what was left out stays the same');
-  assert.equal(code(await agent.call('submitRequest', { id: desk.id })), 'ok');
-  assert.equal((await byTitle(agent, 'Desk')).status, 'managerReview');
-  assert.equal(code(await agent.call('submitRequest', { id: desk.id })), 'action.forbidden', 'no longer a draft');
-  assert.equal(await edit({ amount: 100 }), 'action.forbidden', 'no longer a draft');
-  assert.equal(code(await agent.call('submitRequest', { id: 'nope' })), 'action.forbidden');
-  assert.equal(code(await agent.call('submitRequest', {})), 'action.invalidInput');
-
-  // A request under the limit through the agent is approved at once.
-  const pens = await agent.call('requestPurchase', base);
-  assert.equal(pens.ok && (pens.value as Request).status, 'approved');
-
-  // Withdrawing: an open request can be taken back, a decided one cannot.
-  assert.equal(code(await agent.call('withdrawRequest', { id: (await byTitle(agent, 'Pens')).id })), 'flow.noTransition');
-  assert.equal(code(await agent.call('withdrawRequest', { id: 'nope' })), 'action.forbidden');
-  assert.equal(code(await agent.call('withdrawRequest', { id: desk.id, note: 'Bought one second hand' })), 'ok');
-  now = await byTitle(agent, 'Desk');
-  assert.equal(now.status, 'withdrawn');
-  assert.deepEqual(now.history.at(-1), { at: START, by: 'local-agent', byName: 'Agent', action: 'withdrawn', note: 'Bought one second hand' });
-  assert.equal(code(await agent.call('withdrawRequest', { id: desk.id })), 'flow.noTransition');
-  // Sending back or declining needs a note.
-  assert.equal(code(await agent.call('sendBackRequest', { id: desk.id })), 'action.invalidInput');
-  assert.equal(code(await agent.call('rejectRequest', { id: desk.id })), 'action.invalidInput');
-
-  await agent.waitFor(async () => (await agent.events()).filter((e) => e === 'flow:approval').length === 3, 'three flow events: submit, approve at once, withdraw');
+  assert.deepEqual((await byTitle(agent, 'Laptop, 14 inch')).history.map((h) => [h.by, h.action]), [[SAM.id, 'submitted'], [MARISOL.id, 'sentBack'], [SAM.id, 'submitted'], [MARISOL.id, 'approved'], [DMITRI.id, 'approved']]);
 });
 
-test('the agent files requests under its own id, not the person it acts for', async (t) => {
-  // The definition records `user.id` as the requester. For an agent's call `user` is the agent,
-  // so the request is not Sam's: it is missing from his own list and the directory is asked for the agent's manager.
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  const agent = await app.agent();
-  const r = await agent.call('requestPurchase', { title: 'Laptop', amount: 1200, vendor: 'Acme', category: 'equipment' });
-  assert.equal(code(r), 'ok');
-  const laptop = r.ok ? (r.value as Request) : undefined!;
-  assert.deepEqual([laptop.requesterId, laptop.requesterName], ['local-agent', 'Agent']);
-  assert.deepEqual(operations(await app.audit(), 'people.manager')[0]!.data?.['input'], { of: 'local-agent' });
-  assert.ok(app.page.shows('You have not asked to buy anything yet. Use New request to start.'), "not in Sam's own list");
-  await app.page.waitFor((p) => p.shows(/^Laptop \| Agent \| Marisol Vega/), 'the finance overview to list it');
-});
-
-test('the agent cannot approve, send back or set the limit for the person it acts for', async (t) => {
-  // Every manager guard compares `user.id` with the stored manager, and every finance guard needs the
-  // finance role. The agent is `user` and holds no roles, so these tools never work for it, and approveRequest
-  // asks the person to confirm before the flow refuses.
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await giveAccess(app, SAM, MARISOL);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  const agent = await m.agent();
-  const id = (await byTitle(agent, 'Laptop')).id;
-  assert.deepEqual(await agent.call('myQueue').then((r) => r.ok && r.value), [], 'nothing waits on the agent, though the request waits on Marisol');
-
-  const call = agent.call('approveRequest', { id });
-  const ask = await m.page.nextConfirmation();
-  assert.equal(ask.principal.kind, 'agent');
-  assert.equal(ask.principal.onBehalfOf?.id, MARISOL.id);
-  await ask.answer(true);
-  const approved = await call;
-  assert.equal(code(approved), 'flow.forbidden');
-  assert.equal(!approved.ok && approved.error.message, 'approval: approve is not allowed in managerReview');
-  assert.equal(code(await agent.call('sendBackRequest', { id, note: 'Get a quote' })), 'flow.forbidden');
-  assert.equal(code(await agent.call('setApprovalLimit', { threshold: 800 })), 'action.forbidden');
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'managerReview');
-});
-
-// Several people on one instance
-
-test('a second person on the instance: loads, is asked nothing, sees everything, and can do nothing', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  const m = await app.restart({ person: MARISOL });
-  assert.equal(m.ready.ok, true, 'the instance opens');
-  assert.deepEqual(m.reviewed, [], "the capability grants Sam approved are the instance's, so Marisol is asked nothing");
-  // The view is drawn for Marisol with all shared state: her queue and the finance overview.
-  const page = m.page;
-  await page.waitFor((p) => p.find('waitingForYou') !== undefined, 'her queue');
-  assert.ok(page.shows(/^Laptop \| Sam Ortiz \| 1200/));
-  assert.notEqual(page.find('finance'), undefined);
-  // Every handler and every binding is refused: she holds no access to the instance.
-  const opened = await page.event({ control: 'table', where: (n) => n.props['label'] === 'Requests waiting for your decision' }, 'select', { index: 0 });
-  assert.deepEqual(opened, { ok: false, error: { code: 'grant.denied', message: 'the caller holds no access to this app' } });
-  assert.equal(page.view, 'home');
-  const nav = await page.press({ control: 'button', text: 'New request' });
-  assert.equal(!nav.ok && nav.error.code, 'grant.denied');
-  const typed = await page.input({ control: 'numberInput' }, 800);
-  assert.deepEqual(typed, { ok: false, error: { code: 'grant.denied', message: 'no access grant lets this principal read draftLimit' } });
-  // Load tried to give her the root access grant and the grant store refused it.
-  const records = await m.audit();
-  const denied = records.filter((r) => r.kind === 'grant.deny' && r.principal?.id === MARISOL.id && r.data?.['check'] === 'grantAccess');
-  assert.equal(denied.length, 1);
-  assert.equal(denied[0]!.error?.message, 'the issuer does not hold access that covers what is given');
-  assert.deepEqual(denied[0]!.data, { check: 'grantAccess' });
-  // The audit view on her page still lists every record, Sam's included.
-  assert.ok(records.some((r) => r.principal?.id === SAM.id && r.kind === 'action'));
-});
-
-test('an agent for a second person: refused without access, and refused when the agent id was used before', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  await app.agent();
-  // Without access of her own, Marisol cannot give an agent any.
-  const fresh = await app.restart({ person: MARISOL, agent: agentOf(MARISOL), allowFailure: true });
-  assert.equal(!fresh.ready.ok && fresh.ready.error.code, 'host.agent');
-  assert.ok(fresh.log.includes('error: The agent could not be given access: the issuer does not hold access that covers what is given'));
-
-  await giveAccess(fresh, SAM, MARISOL);
-  // With access, an agent of her own works.
-  const own = await fresh.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  assert.equal(own.ready.ok, true);
-  assert.equal(code(await (await own.agent()).call('myQueue')), 'ok');
-  // The default agent id still holds Sam's delegation, which Marisol may not withdraw, so the start fails.
-  const shared = await own.restart({ person: MARISOL, agent: true, allowFailure: true });
-  assert.equal(!shared.ready.ok && shared.ready.error.code, 'host.agent');
-  assert.ok(shared.log.includes("error: The agent's earlier access could not be withdrawn: only the holder or issuer of this grant or of one of its ancestors may revoke it"));
-  // Sam may withdraw what Marisol delegated, because his grant is an ancestor of hers: starting with her agent's id takes it over.
-  const taken = await shared.restart({ person: SAM, agent: agentOf(MARISOL) });
-  assert.equal(taken.ready.ok, true);
-  const records = await taken.auditAll();
-  const revoked = records.filter((r) => r.kind === 'grant.revoke' && r.principal?.id === SAM.id);
-  assert.equal(revoked.length, 1, "Sam's start revoked the access Marisol gave her agent");
-});
-
-test('Sam asks, Marisol sends it back, Sam corrects it, Marisol approves, finance decides', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: agentOf(SAM) });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200, description: 'For the new hire' });
-  await giveAccess(app, SAM, MARISOL);
-  await giveAccess(app, SAM, DMITRI);
-
-  // Marisol sends it back: a note is required.
-  let m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  assert.deepEqual(m.reviewed, []);
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  assert.ok(m.page.shows('For the new hire'));
-  assert.deepEqual(historyLines(m.page), ['2026-11-13T12:00:00Z: Sam Ortiz submitted. Over the limit of 500 USD, so it goes to Marisol Vega, then finance.']);
-  await decide(m.page, 'Send back for changes', '   ');
-  await m.page.waitForText('approval: sendBack is not allowed in managerReview');
-  await m.page.event({ control: 'alert', text: 'That did not work' }, 'dismiss');
-  await decide(m.page, 'Send back for changes', '  Please get a second quote.  ');
-  await m.page.waitFor((p) => p.find({ control: 'button', text: 'Approve' }) === undefined, 'the decision panel to close');
-  let agent = await m.agent();
-  let laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'draft');
-  assert.deepEqual(laptop.history.at(-1), { at: START, by: MARISOL.id, byName: MARISOL.name, action: 'sentBack', note: 'Please get a second quote.' });
-
-  // Sam sees it back as a draft, changes the amount and submits it again.
-  const s = await m.restart({ person: SAM, agent: agentOf(SAM) });
-  assert.ok(s.page.shows('Draft'));
-  await openFrom(s.page, 'Your purchase requests', 'Laptop');
-  assert.ok(s.page.shows('Submit for approval'));
-  await s.page.press({ control: 'button', text: 'Change details' });
-  await s.page.waitForView('editRequest');
-  assert.equal(s.page.get({ control: 'numberInput' }).props['value'], 1200, 'prefilled');
-  assert.equal(s.page.get({ control: 'textInput', text: 'What do you want to buy?' }).props['value'], 'Laptop');
-  await s.page.input({ control: 'numberInput' }, 1100);
-  await s.page.waitFor((p) => p.get({ control: 'numberInput' }).props['value'] === 1100, 'the new amount');
-  assert.deepEqual(await s.page.submit(), { ok: true });
-  await s.page.waitForView('request');
-  await s.page.waitForText('Amount');
-  assert.equal(s.page.get({ control: 'stat', text: 'Amount' }).props['value'], 1100);
-  assert.deepEqual(await s.page.press({ control: 'button', text: 'Submit for approval' }), { ok: true });
-  agent = await s.agent();
-  laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'managerReview');
-  assert.equal(laptop.amount, 1100);
-  // The edit form left its values in the session, so a new request starts from them.
-  await s.page.press({ control: 'button', text: 'Back' });
-  await s.page.waitForView('home');
-  await s.page.press({ control: 'button', text: 'New request' });
-  await s.page.waitForView('newRequest');
-  assert.equal(s.page.get({ control: 'textInput', text: 'What do you want to buy?' }).props['value'], 'Laptop', 'recorded as it is today');
-
-  // Marisol approves, and confirms it. A declined confirmation changes nothing.
-  m = await s.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  await decide(m.page, 'Approve', '', false);
-  await m.page.waitForText('That did not work');
-  agent = await m.agent();
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'managerReview');
-  await decide(m.page, 'Approve', 'Fine by me', true);
-  laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'financeReview');
-  assert.deepEqual(laptop.history.at(-1), { at: START, by: MARISOL.id, byName: MARISOL.name, action: 'approved', note: 'Fine by me' });
-
-  // Dmitri, in finance, gives the final approval.
-  const d = await m.restart({ person: DMITRI, agent: agentOf(DMITRI) });
-  await openFrom(d.page, 'Requests waiting for your decision', 'Laptop');
-  await decide(d.page, 'Approve', '', true);
-  agent = await d.agent();
-  laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'approved');
-  assert.equal(laptop.decidedAt, START);
-  assert.deepEqual(
-    laptop.history.map((h) => `${h.action} by ${h.byName}`),
-    ['submitted by Sam Ortiz', 'sentBack by Marisol Vega', 'submitted by Sam Ortiz', 'approved by Marisol Vega', 'approved by Dmitri Holt'],
-  );
-  assert.equal(await agent.read('approvedThisMonth'), 1100);
-
-  // The audit log says who did what, and every notice went out under the grants Sam approved.
-  const records = await d.auditAll();
-  assert.deepEqual(flowMoves(records), [
-    `draft>managerReview by ${SAM.id}`,
-    `managerReview>draft by ${MARISOL.id}`,
-    `draft>managerReview by ${SAM.id}`,
-    `managerReview>financeReview by ${MARISOL.id}`,
-    `financeReview>approved by ${DMITRI.id}`,
-  ]);
-  assert.deepEqual(sendTo(records), [
-    { to: MARISOL.id, title: 'Purchase request from Sam Ortiz', by: SAM.id, outcome: 'ok' },
-    { to: MARISOL.id, title: 'Purchase request from Sam Ortiz', by: SAM.id, outcome: 'ok' },
-    ...FINANCE_TEAM.map((to) => ({ to, title: 'Purchase request ready for finance', by: MARISOL.id, outcome: 'ok' })),
-    { to: SAM.id, title: 'Purchase approved', by: DMITRI.id, outcome: 'ok' },
-  ]);
-  const samGrants = new Set(records.filter((r) => r.kind === 'grant.issue' && r.principal?.id === SAM.id).map((r) => (r.data?.['grant'] as { id: string }).id));
-  for (const op of operations(records)) assert.ok(samGrants.has(String(op.data?.['grant'])), `${String(op.data?.['operation'])} by ${String(op.principal?.id)} used a grant Sam approved`);
-  const delegations = records.filter((r) => r.kind === 'grant.delegate' && (r.data?.['grant'] as { holder: { kind: string } }).holder.kind === 'person');
-  assert.deepEqual(
-    delegations.map((r) => [r.principal?.id, (r.data?.['grant'] as { holder: { id: string } }).holder.id]),
-    [
-      [SAM.id, MARISOL.id],
-      [SAM.id, DMITRI.id],
-    ],
-  );
-  // Nobody but Sam was ever asked to approve a permission.
-  assert.deepEqual([...new Set(records.filter((r) => r.kind === 'grant.issue').map((r) => r.principal?.id))], [SAM.id]);
-});
-
-test("every person holds every declared role, so finance's approval is not limited to finance", { todo: "host: personOf gives every person no roles and the runtime's loadApp then gives them every declared role; the directory's roles are never read" }, async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await giveAccess(app, SAM, MARISOL);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  await decide(m.page, 'Approve', '', true);
-  // Marisol is not in finance according to the directory, so she has no second decision to make.
-  assert.equal(m.page.find({ control: 'button', text: 'Approve' }), undefined, 'the decision panel is gone');
-  assert.equal(m.page.find('finance'), undefined, 'no finance overview for a manager');
-});
-
-test('what roles a second person holds today: every declared role, from the host, not the directory', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await giveAccess(app, SAM, MARISOL);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  const pressed = m.page.press({ control: 'button', text: 'Approve' });
-  const ask = await m.page.nextConfirmation();
-  assert.deepEqual((ask.principal as unknown as { roles: string[] }).roles, ['finance'], 'the directory lists her as a manager only');
-  await ask.answer(true);
-  assert.deepEqual(await pressed, { ok: true });
-  // She approves a second time, as finance, and the request is approved by one person.
-  await decide(m.page, 'Approve', '', true);
-  const agent = await m.agent();
-  const laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'approved');
-  assert.deepEqual(laptop.history.map((h) => `${h.action} by ${h.byName}`), ['submitted by Sam Ortiz', 'approved by Marisol Vega', 'approved by Marisol Vega']);
-});
-
-test('finance cannot approve their own request: the decision is not offered to them', async (t) => {
-  // With no manager on file the request goes straight to finance. Sam holds finance as the installer.
-  const sample = withoutAnswers(exampleSample(EXAMPLE), 'people.manager');
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true, sample });
-  await askThroughPage(app.page, { title: 'Monitor', amount: 900 });
+test('what a member is refused: Sam cannot decide his own request, nor anyone set the limit without finance', async (t) => {
+  const app = await team(t, { agent: { for: SAM.id } });
+  const sam = await app.pageOf(SAM.id);
+  await ask(sam, 'Monitor', 900);
   const agent = await app.agent();
   const monitor = await byTitle(agent, 'Monitor');
-  assert.equal(monitor.status, 'financeReview');
-  assert.deepEqual(monitor.history.map((h) => h.note), ['No manager is on file for the requester, so it goes straight to finance.']);
-  assert.equal(operations(await app.audit(), 'people.manager')[0]!.error?.code, 'capability.failed', 'the look-up failed and did not stop the submission');
-  assert.ok(app.page.shows('With finance'));
-  assert.equal(app.page.find('waitingForYou'), undefined, 'not in his queue');
-  assert.ok(app.page.shows(/^Monitor \| Sam Ortiz \|  \| financeReview/), 'listed in the finance overview, with no manager');
-  await openFrom(app.page, 'Your purchase requests', 'Monitor');
-  assert.equal(app.page.find({ control: 'button', text: 'Approve' }), undefined, 'no decision panel on his own request');
-  // Every finance member except the requester is told: Sam is not in the sample team, so all three.
-  assert.deepEqual(sendTo(await app.audit()).map((n) => n.to), FINANCE_TEAM);
-  // He can still take it back while finance has it.
-  assert.deepEqual(await app.page.press({ control: 'button', text: 'Withdraw request' }), { ok: true });
-  assert.equal((await byTitle(agent, 'Monitor')).status, 'withdrawn');
-
-  // A finance member asking for themselves is left out of the notices.
-  const fresh = await start(t, { example: EXAMPLE, clock: START, person: DMITRI, sample });
-  await askThroughPage(fresh.page, { title: 'Calculator', amount: 900 });
-  assert.deepEqual(sendTo(await fresh.audit()).map((n) => n.to), ['u-0219', 'u-0350']);
+  const asked: string[] = [];
+  for (const tool of ['approveRequest', 'sendBackRequest', 'rejectRequest']) {
+    const call = agent.call(tool, { id: monitor.id, note: 'Looks fine to me.' });
+    const q = await sam.nextQuestion(1500).catch(() => undefined);
+    if (q !== undefined) {
+      asked.push(tool);
+      await q.answer(true);
+    }
+    const refused = await call;
+    assert.equal(code(refused), 'action.refused', `${tool} for the requester`);
+    assert.equal(!refused.ok && refused.error.message, 'This request is not waiting for a decision from you.');
+  }
+  assert.equal(code(await agent.call('setApprovalLimit', { threshold: 5000 })), 'action.forbidden', 'Sam is not in finance');
+  assert.equal(((await agent.read('settings')) as { threshold: number }).threshold, 500);
+  assert.deepEqual(asked, [], 'Sam is not asked to confirm a decision that is then refused');
 });
 
-test('declining: a note is required, the person confirms, and the requester is told why', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await askThroughPage(app.page, { title: 'Monitor', amount: 900 });
-  await giveAccess(app, SAM, MARISOL);
-  await giveAccess(app, SAM, DMITRI);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  // Without a note the flow refuses after the confirmation.
-  await decide(m.page, 'Decline', '', true);
-  await m.page.waitForText('approval: reject is not allowed in managerReview');
-  await m.page.event({ control: 'alert', text: 'That did not work' }, 'dismiss');
-  await decide(m.page, 'Decline', 'Not in this budget', true);
-  let agent = await m.agent();
-  const laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'rejected');
-  assert.equal(laptop.decidedAt, START);
-  assert.deepEqual(laptop.history.at(-1), { at: START, by: MARISOL.id, byName: MARISOL.name, action: 'rejected', note: 'Not in this budget' });
-  // A decided request takes no more decisions; the person is still asked to confirm first.
-  const again = agent.call('rejectRequest', { id: laptop.id, note: 'again' });
-  await (await m.page.nextConfirmation()).answer(true);
-  assert.equal(code(await again), 'flow.noTransition');
+test('finance cannot approve their own request: the decision is not offered to them, and another member of finance decides', async (t) => {
+  const app = await team(t, { agent: { for: DMITRI.id } });
+  const dmitri = app.page;
+  await ask(dmitri, 'Projector', 700);
+  const marisol = await app.pageOf(MARISOL.id);
+  await open(marisol, 'Requests waiting for your decision', 'Projector');
+  assert.deepEqual(await decide(marisol, 'Approve', '', true), { ok: true });
+  await dmitri.chooseSection('Finance');
+  await dmitri.waitForText(/^Projector \|/);
+  await open(dmitri, 'All requests waiting for a decision', 'Projector');
+  assert.equal(dmitri.find({ control: 'button', text: 'Approve' }), undefined, 'not offered to the requester');
+  const agent = await app.agent();
+  const call = agent.call('approveRequest', { id: (await byTitle(agent, 'Projector')).id });
+  const q = await dmitri.nextQuestion(1500).catch(() => undefined);
+  if (q !== undefined) await q.answer(true);
+  assert.equal(code(await call), 'action.refused', 'nor to their agent');
+  assert.equal(q, undefined, 'and Dmitri is not asked to confirm it first');
+  const limit = await agent.call('setApprovalLimit', { threshold: 5000 });
+  assert.equal(code(limit), 'action.forbidden', 'the limit is set by a person of finance, not by their agent');
+  const aisha = await app.pageOf(AISHA.id);
+  await aisha.chooseSection('Finance');
+  await aisha.waitForText(/^Projector \|/);
+  await open(aisha, 'All requests waiting for a decision', 'Projector');
+  assert.deepEqual(await decide(aisha, 'Approve', 'Approved for the meeting room.', true), { ok: true });
+  await dmitri.waitFor((p) => p.shows('Approved'), 'the decision');
+  assert.equal((await byTitle(agent, 'Projector')).status, 'approved');
+});
 
-  // Monitor reaches finance, and Dmitri declines it there.
-  await m.page.press({ control: 'button', text: 'Back' });
-  await m.page.waitForView('home');
-  await openFrom(m.page, 'Requests waiting for your decision', 'Monitor');
-  await decide(m.page, 'Approve', '', true);
-  const d = await m.restart({ person: DMITRI, agent: agentOf(DMITRI) });
-  await openFrom(d.page, 'Requests waiting for your decision', 'Monitor');
-  await decide(d.page, 'Send back for changes', '', undefined);
-  await d.page.waitForText('approval: sendBack is not allowed in financeReview');
-  await decide(d.page, 'Decline', 'We have spare monitors', true);
-  agent = await d.agent();
-  assert.equal((await byTitle(agent, 'Monitor')).status, 'rejected');
-
-  const records = await d.auditAll();
-  const declined = operations(records, 'notify.sendTo').filter((r) => (r.data?.['input'] as { title: string }).title === 'Purchase request declined');
-  assert.deepEqual(
-    declined.map((r) => [r.principal?.id, (r.data?.['input'] as { to: string; body: string }).to, (r.data?.['input'] as { body: string }).body]),
-    [
-      [MARISOL.id, SAM.id, 'Laptop was declined: Not in this budget'],
-      [DMITRI.id, SAM.id, 'Monitor was declined: We have spare monitors'],
-    ],
-  );
+test('declining: a note is required, the person confirms at the button, and the requester is told why', async (t) => {
+  const app = await team(t, { agent: { for: SAM.id } });
+  const sam = await app.pageOf(SAM.id);
+  const marisol = await app.pageOf(MARISOL.id);
+  await ask(sam, 'Massage chair', 2500);
+  await open(marisol, 'Requests waiting for your decision', 'Massage chair');
+  // Declining needs a note. Whether she is asked first is checked at the end, so the rest is proved either way.
+  await marisol.input({ control: 'textInput', text: 'Note' }, '');
+  const pressed = marisol.press({ control: 'button', text: 'Decline' }, 8000);
+  const askedFirst = await marisol.nextQuestion(1500).catch(() => undefined);
+  if (askedFirst !== undefined) await askedFirst.answer(true);
+  await pressed;
+  await marisol.waitForText('That did not work');
+  assert.equal(status(sam, 'Massage chair'), 'managerReview', 'a note is required');
+  assert.deepEqual(await decide(marisol, 'Decline', 'Not a work expense.', true), { ok: true });
+  await sam.waitFor((p) => status(p, 'Massage chair') === 'rejected', 'the request declined');
+  assert.ok(sam.shows('Declined'));
+  const told = sendTo(await app.audit()).filter((n) => n.to === SAM.id);
+  assert.equal(told.length, 1);
+  assert.equal((await byTitle(await app.agent(), 'Massage chair')).history.at(-1)?.note, 'Not a work expense.');
+  assert.equal(askedFirst, undefined, 'a decline without a note is refused before she is asked to confirm it');
 });
 
 test('finance sends a request back, and the requester withdraws it from the draft', async (t) => {
-  const sample = withoutAnswers(exampleSample(EXAMPLE), 'people.manager');
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, sample });
-  await askThroughPage(app.page, { title: 'Monitor', amount: 900 });
-  await giveAccess(app, SAM, DMITRI);
-  const d = await app.restart({ person: DMITRI, agent: agentOf(DMITRI) });
-  await openFrom(d.page, 'Requests waiting for your decision', 'Monitor');
-  await decide(d.page, 'Send back for changes', 'Which model?');
-  const agent = await d.agent();
-  assert.equal((await byTitle(agent, 'Monitor')).status, 'draft');
-  const s = await d.restart({ person: SAM, agent: false });
-  await openFrom(s.page, 'Your purchase requests', 'Monitor');
-  assert.deepEqual(await s.page.press({ control: 'button', text: 'Withdraw request' }), { ok: true });
-  await s.page.waitFor((p) => p.find({ control: 'button', text: 'Withdraw request' }) === undefined, 'the requester toolbar to close');
-  assert.equal(s.page.find({ control: 'button', text: 'Submit for approval' }), undefined);
-  assert.equal(historyLines(s.page).at(-1), '2026-11-13T12:00:00Z: Sam Ortiz withdrawn');
-  const records = await s.auditAll();
-  assert.deepEqual(flowMoves(records), [`draft>financeReview by ${SAM.id}`, `financeReview>draft by ${DMITRI.id}`, `draft>withdrawn by ${SAM.id}`]);
+  const app = await team(t, { agent: { for: SAM.id } });
+  const sam = await app.pageOf(SAM.id);
+  const marisol = await app.pageOf(MARISOL.id);
+  await ask(sam, 'Desk lamp', 600);
+  await open(marisol, 'Requests waiting for your decision', 'Desk lamp');
+  await decide(marisol, 'Approve', '', true);
+  const aisha = await app.pageOf(AISHA.id);
+  await aisha.chooseSection('Finance');
+  await aisha.waitForText(/^Desk lamp \|/);
+  await open(aisha, 'All requests waiting for a decision', 'Desk lamp');
+  assert.deepEqual(await decide(aisha, 'Send back for changes', 'Use the approved vendor list.'), { ok: true });
+  await sam.waitFor((p) => status(p, 'Desk lamp') === 'draft', 'the request back with Sam');
+  await open(sam, 'Your purchase requests', 'Desk lamp');
+  assert.deepEqual(await sam.press({ control: 'button', text: 'Withdraw request' }), { ok: true });
+  await sam.waitFor((p) => status(p, 'Desk lamp') === 'withdrawn', 'the request withdrawn');
+  assert.equal(code(await (await app.agent()).call('submitRequest', { id: (await byTitle(await app.agent(), 'Desk lamp')).id })), 'action.forbidden', 'a withdrawn request is not submitted again');
 });
 
-// The escalation
+// An agent for a person
 
-test('three days without an answer escalates, with nobody at the page, and the manager can still decide', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  // No page and no agent: the background permission keeps the timer running.
-  const idle = await app.restart({ page: false, agent: false });
-  assert.deepEqual(idle.reviewed, []);
+test('an agent acts for one person: Sam’s agent asks for him, and Marisol’s agent sees her queue but cannot decide for her', async (t) => {
+  // Asking is an act an agent may do for its person: the request is Sam's, and Sam sees it.
+  const app = await team(t, { agent: { for: SAM.id } });
+  const sam = await app.pageOf(SAM.id);
+  const samsAgent = await app.agent();
+  const filed = await samsAgent.call('requestPurchase', { title: 'Chair', amount: 650, vendor: 'Acme', category: 'equipment', submitNow: true });
+  assert.equal(code(filed), 'ok', JSON.stringify(filed.ok ? '' : filed.error));
+  const chair = await byTitle(samsAgent, 'Chair');
+  assert.deepEqual([chair['requesterId'], chair['requesterName'], chair.managerId, chair.status], [SAM.id, SAM.name, MARISOL.id, 'managerReview']);
+  await sam.waitFor((p) => status(p, 'Chair') === 'managerReview', 'Sam’s request on his page');
+  const filing = (await app.audit()).find((r) => r.kind === 'action' && r.data?.['action'] === 'requestPurchase' && r.data?.['phase'] === 'invoke')!;
+  assert.deepEqual([filing.principal?.kind, filing.principal?.onBehalfOf?.id], ['agent', SAM.id]);
+
+  // Deciding is the person's own: Marisol's agent reads her queue, is refused before anything is asked, and is told why.
+  const later = await app.restart({ agent: { for: MARISOL.id }, page: false });
+  const marisol = await later.pageOf(MARISOL.id);
+  const agent = await later.agent();
+  assert.deepEqual(((await agent.call('myQueue')) as { ok: true; value: Request[] }).value.map((r) => r.title), ['Chair']);
+  for (const [tool, note] of [['approveRequest', 'Fine by me.'], ['sendBackRequest', 'Pick a cheaper one.'], ['rejectRequest', 'One chair is enough.']] as const) {
+    const refused = await agent.call(tool, { id: chair.id, note });
+    assert.equal(code(refused), 'action.refused', tool);
+    assert.equal(!refused.ok && refused.error.message, 'Only Marisol Vega can decide this request, at their own page. An agent cannot decide it for them.');
+  }
+  assert.equal(marisol.questions().length, 0, 'she was not asked to confirm a decision her agent may not make');
+  assert.equal((await byTitle(agent, 'Chair')).status, 'managerReview', 'nothing moved');
+
+  // She decides at her page.
+  await open(marisol, 'Requests waiting for your decision', 'Chair');
+  assert.deepEqual(await decide(marisol, 'Approve', 'Fine by me.', true), { ok: true });
+  const approved = await byTitle(agent, 'Chair');
+  assert.equal(approved.status, 'financeReview');
+  assert.deepEqual([approved.history.at(-1)?.by, approved.history.at(-1)?.action], [MARISOL.id, 'approved']);
+  const move = (await later.audit(marisol)).find((r) => r.kind === 'flow' && r.data?.['to'] === 'financeReview')!;
+  assert.deepEqual([move.principal?.kind, move.principal?.id], ['person', MARISOL.id]);
+});
+
+// Time
+
+test('three days without an answer escalates with nobody at a page, and the manager can still decide', async (t) => {
+  const app = await team(t);
+  await ask(await app.pageOf(SAM.id), 'Laptop', 1200);
+  const idle = await app.restart({ page: false });
+  assert.ok(idle.log.some((l) => /no page open/.test(l)), idle.log.join('\n'));
   idle.advance('PT71H59M');
   idle.advance('PT1M');
-  await idle.waitForAudit((r) => r.some((x) => x.kind === 'flow' && x.data?.['to'] === 'escalated'), 'the escalation');
-  const records = await idle.auditAll();
+  const owner = await idle.pageOf(DMITRI.id);
+  const records = await idle.waitForAudit((r) => r.some((x) => x.kind === 'flow' && x.data?.['to'] === 'escalated'), 'the escalation', 5000, owner);
   const escalation = records.find((r) => r.kind === 'flow' && r.data?.['to'] === 'escalated')!;
   assert.equal(escalation.at, '2026-11-16T12:00:00Z', 'exactly three days after submission');
-  assert.equal(escalation.data?.['event'], null);
   assert.equal(escalation.principal?.kind, 'app');
-  assert.equal(escalation.principal?.onBehalfOf?.id, SAM.id, 'on behalf of whoever runs the host at the time');
-  // A timed transition names as its cause the transition that put the request in the state it waited in: the submission.
-  const submitted = records.find((r) => r.kind === 'flow' && r.data?.['from'] === 'draft' && r.data?.['to'] === 'managerReview' && r.data?.['key'] === escalation.data?.['key'])!;
-  assert.equal(escalation.cause, submitted.id, 'caused by the move into managerReview');
-  assert.deepEqual([submitted.data?.['event'], submitted.principal?.id], ['submit', SAM.id]);
-  const chain = chainOf(records, escalation);
-  assert.deepEqual(chain.map((r) => `${r.kind}:${String(r.data?.['to'] ?? r.data?.['action'] ?? (r.data?.['handler'] === undefined ? '' : 'handler'))}`), ['flow:escalated', 'flow:managerReview', 'action:submitRequest', 'action:requestPurchase', 'action:handler']);
-  const submission = chain.at(-1)!;
-  assert.deepEqual([submission.principal?.id, submission.principal?.kind, submission.surface], [SAM.id, 'person', 'visual'], 'the chain starts where Sam submitted the request');
-  // Two notices: to the manager's manager (the sample answers Marisol whoever is asked), and a reminder.
-  const notices = sendTo(records).slice(1);
-  assert.deepEqual(notices, [
-    { to: MARISOL.id, title: 'Escalated purchase request from Sam Ortiz', by: escalation.principal!.id, outcome: 'ok', urgency: 'high' },
-    { to: MARISOL.id, title: 'Reminder: a purchase request is waiting for you', by: escalation.principal!.id, outcome: 'ok' },
-  ]);
-  for (const n of operations(records, 'notify.sendTo').slice(1)) {
-    const path = chainOf(records, n).map((r) => r.id);
-    assert.ok(path.includes(escalation.id), 'each notice traces back through the escalation');
-    assert.equal(origin(records, n).id, submission.id, 'and from there to the submission');
-  }
-  const skip = operations(records, 'people.manager').at(-1)!;
-  assert.deepEqual(skip.data?.['input'], { of: MARISOL.id });
-  assert.ok(chainOf(records, skip).some((r) => r.id === escalation.id), 'the manager lookup traces back through the escalation');
-  assert.equal(origin(records, skip).id, submission.id);
-
-  await giveAccess(idle, SAM, MARISOL);
-  const m = await idle.restart({ person: MARISOL, page: true, agent: agentOf(MARISOL) });
-  const agent = await m.agent();
-  const laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'escalated');
-  assert.deepEqual([laptop.escalatedTo, laptop.escalatedToName], [MARISOL.id, MARISOL.name]);
-  assert.deepEqual(laptop.history.at(-1), {
-    at: '2026-11-16T12:00:00Z',
-    by: escalation.principal!.id,
-    byName: 'Purchase Approvals',
-    action: 'escalated',
-    note: 'No answer from Marisol Vega for three days, so Marisol Vega can decide too.',
-  });
-  assert.ok(m.page.shows(/^Laptop \| Sam Ortiz \| Marisol Vega \| escalated/));
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  await decide(m.page, 'Approve', '', true);
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'financeReview');
+  assert.deepEqual(sendTo(records).filter((n) => n.title.startsWith('Reminder')).map((n) => [n.to, n.outcome]), [[MARISOL.id, 'ok']], 'the directory names nobody above her, so she is reminded');
+  const marisol = await idle.pageOf(MARISOL.id);
+  await open(marisol, 'Requests waiting for your decision', 'Laptop');
+  assert.deepEqual(await decide(marisol, 'Approve', '', true), { ok: true });
+  await owner.waitFor((p) => p.shows(/^Laptop \|/), 'the request with finance', 5000);
 });
 
-test('an escalation that fell due while the host was closed happens when it opens again', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  const later = await app.restart({ clock: '2026-11-17T09:00:00Z' });
-  // A past-due timer is set to fire at once; the manual clock runs it when it next moves.
-  later.advance(0);
-  const agent = await later.agent();
-  await agent.waitFor(async () => (await byTitle(agent, 'Laptop')).status === 'escalated', 'the escalation');
-  assert.equal((await byTitle(agent, 'Laptop')).history.at(-1)!.at, '2026-11-17T09:00:00Z', 'recorded when it was noticed');
-  // Escalated requests can be withdrawn, and waited over five days counts from submission.
-  assert.equal(later.page.get({ control: 'stat', text: 'Waiting over five days' }).props['value'], 0);
-  assert.deepEqual(await agent.read('overdue'), []);
-  later.advance('P3D');
-  await later.page.waitFor((p) => p.get({ control: 'stat', text: 'Waiting over five days' }).props['value'] === 1, 'the overdue count');
-  assert.deepEqual(((await agent.read('overdue')) as Request[]).map((r) => r.title), ['Laptop']);
-  assert.equal(code(await agent.call('withdrawRequest', { id: (await byTitle(agent, 'Laptop')).id })), 'action.forbidden', 'the agent is not the requester');
-  assert.ok(later.page.shows('Escalated'), 'the status badge');
-  await openFrom(later.page, 'Your purchase requests', 'Laptop');
-  assert.deepEqual(await later.page.press({ control: 'button', text: 'Withdraw request' }), { ok: true });
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'withdrawn');
+test('an escalation that fell due while the host was closed happens when it starts again', async (t) => {
+  const app = await team(t);
+  await ask(await app.pageOf(SAM.id), 'Laptop', 1200);
+  const later = await app.restart({ page: false, clock: '2026-11-20T12:00:00Z' });
+  const owner = await later.pageOf(DMITRI.id);
+  const records = await later.waitForAudit((r) => r.some((x) => x.kind === 'flow' && x.data?.['to'] === 'escalated'), 'the escalation', 5000, owner);
+  assert.equal(records.filter((x) => x.kind === 'flow' && x.data?.['to'] === 'escalated').length, 1, 'once');
 });
 
-test('when the directory cannot name the next manager, the escalation reminds the manager again', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  const later = await app.restart({ sample: withoutAnswers(exampleSample(EXAMPLE), 'people.manager') });
-  later.advance('P3D');
-  const agent = await later.agent();
-  await agent.waitFor(async () => (await byTitle(agent, 'Laptop')).status === 'escalated', 'the escalation');
-  const laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.escalatedTo, null);
-  assert.equal(laptop.history.at(-1)!.note, 'No answer from Marisol Vega for three days, and nobody above them is on file. Reminding them again.');
-  const records = await later.auditAll();
-  assert.deepEqual(sendTo(records).map((n) => n.title), ['Purchase request from Sam Ortiz', 'Reminder: a purchase request is waiting for you']);
+test('approved this month starts again with the month', async (t) => {
+  const app = await team(t, { clock: '2026-11-30T12:00:00Z' });
+  await ask(await app.pageOf(SAM.id), 'Mouse', 40);
+  await app.page.chooseSection('Finance');
+  await app.page.waitFor((p) => p.get({ control: 'stat', text: 'Approved this month' }).props['value'] === 40, 'November’s figure');
+  app.advance('P1D');
+  await app.page.waitFor((p) => p.get({ control: 'stat', text: 'Approved this month' }).props['value'] === 0, 'December’s figure');
+});
+
+// The limit
+
+test('the approval limit, set in Finance by one person and then another; a member who is not in finance only sees it', async (t) => {
+  const app = await team(t, { agent: { for: SAM.id } });
+  const dmitri = app.page;
+  await dmitri.chooseSection('Finance');
+  await dmitri.waitForView('finance');
+  assert.ok(dmitri.shows('Approval limit'));
+  const limit = { control: 'numberInput' };
+  assert.equal(code(await dmitri.input(limit, -1)), 'action.invalidInput');
+  await dmitri.input(limit, 1000);
+  await dmitri.waitFor((p) => p.get(limit).props['value'] === 1000, 'the new limit typed');
+  assert.deepEqual(await dmitri.submit({ control: 'form' }), { ok: true });
+  const sam = await app.pageOf(SAM.id);
+  await sam.waitForText(/^Requests over \$1,000 need your manager's approval/);
+  const aisha = await app.pageOf(AISHA.id);
+  await aisha.chooseSection('Finance');
+  await aisha.waitForView('finance');
+  await aisha.input(limit, 750);
+  await aisha.waitFor((p) => p.get(limit).props['value'] === 750, 'the limit typed');
+  assert.deepEqual(await aisha.submit({ control: 'form' }), { ok: true });
+  await sam.waitForText(/^Requests over \$750 need your manager's approval/);
+  await ask(sam, 'Monitor', 700);
+  assert.equal(status(sam, 'Monitor'), 'approved', 'under the new limit');
+  const records = await app.audit();
+  assert.deepEqual(records.filter((r) => r.kind === 'action' && r.data?.['action'] === 'setApprovalLimit' && r.data?.['phase'] === 'result' && r.outcome === 'ok').map((r) => r.principal?.id), [DMITRI.id, AISHA.id]);
 });
 
 // Notices and the directory failing
 
-test('a failed notice or directory look-up never blocks a decision', async (t) => {
-  const sample = withoutAnswers(exampleSample(EXAMPLE), 'notify.sendTo', 'people.members');
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, sample });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await giveAccess(app, SAM, MARISOL);
-  await giveAccess(app, SAM, DMITRI);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  let agent = await m.agent();
-  let laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'managerReview');
-  assert.deepEqual(laptop.history.at(-1), { at: START, by: SAM.id, byName: SAM.name, action: 'noticeFailed', note: 'Could not notify Marisol Vega: notify.sendTo failed: no sample output for notify.sendTo' });
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  assert.ok(historyLines(m.page).includes('2026-11-13T12:00:00Z: Sam Ortiz could not send a notification. Could not notify Marisol Vega: notify.sendTo failed: no sample output for notify.sendTo'));
-  await decide(m.page, 'Approve', '', true);
-  // Nobody in finance could be found, so nobody is told; the request still waits for finance.
-  laptop = await byTitle(agent, 'Laptop');
-  assert.equal(laptop.status, 'financeReview');
-  const d = await m.restart({ person: DMITRI, agent: agentOf(DMITRI) });
-  await openFrom(d.page, 'Requests waiting for your decision', 'Laptop');
-  await decide(d.page, 'Approve', '', true);
-  agent = await d.agent();
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'approved');
-  const records = await d.auditAll();
-  assert.deepEqual(
-    operations(records).map((r) => `${String(r.data?.['capability'])}.${String(r.data?.['operation'])} ${r.error?.code ?? r.outcome}`),
-    ['people.manager ok', 'notify.sendTo capability.failed', 'people.members capability.failed', 'notify.sendTo capability.failed'],
-  );
+test('a failed notice or directory look-up never blocks a decision, and the request says so in words', async (t) => {
+  const app = await team(t, { sample: withoutAnswers(exampleSample(EXAMPLE), 'notify.sendTo', 'people.members') });
+  const sam = await app.pageOf(SAM.id);
+  await ask(sam, 'Laptop', 1200);
+  const marisol = await app.pageOf(MARISOL.id);
+  await open(marisol, 'Requests waiting for your decision', 'Laptop');
+  assert.ok(marisol.shows(/^Sam Ortiz could not send a notification: Could not notify Marisol Vega: /), marisol.text());
+  assert.deepEqual(await decide(marisol, 'Approve', '', true), { ok: true });
+  await app.page.chooseSection('Finance');
+  await app.page.waitForText(/^Laptop \|/);
+  await open(app.page, 'All requests waiting for a decision', 'Laptop');
+  assert.deepEqual(await decide(app.page, 'Approve', '', true), { ok: true });
+  await sam.waitFor((p) => status(p, 'Laptop') === 'approved', 'the request approved');
 });
 
-test('the notice rate is shared by everyone on the instance, and a refused notice is recorded on the request', async (t) => {
-  // Sam narrows notices to one a day; the next one, made for Marisol, is refused under the same grant.
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, approve: { notifyApprovers: { rate: { count: 1, per: 'P1D' } } } });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await giveAccess(app, SAM, MARISOL);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  await openFrom(m.page, 'Requests waiting for your decision', 'Laptop');
-  await decide(m.page, 'Approve', '', true);
-  const agent = await m.agent();
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'financeReview');
-  const records = await m.audit();
-  assert.deepEqual(sendTo(records).map((n) => `${n.by} ${n.outcome}`), [`${SAM.id} ok`, `${MARISOL.id} grant.rateLimited`, `${MARISOL.id} grant.rateLimited`, `${MARISOL.id} grant.rateLimited`]);
+test('a directory narrowed to role look-ups sends every request straight to finance, and finance is told', async (t) => {
+  // Without the sample's notify answers, the host's own notify provider sends, and it reaches only the people of the instance.
+  const sample = exampleSample(EXAMPLE);
+  delete sample['notify'];
+  const app = await team(t, { sample, approve: { lookUpPeople: { where: 'has(input.role)' } } });
+  const sam = await app.pageOf(SAM.id);
+  await ask(sam, 'Laptop', 1200);
+  assert.equal(status(sam, 'Laptop'), 'financeReview');
+  const records = await app.audit();
+  assert.equal(operations(records, 'people.manager')[0]?.error?.code, 'grant.denied');
+  assert.deepEqual(sendTo(records).map((n) => `${n.to} ${n.outcome}`).sort(), [`${DMITRI.id} ok`, `${AISHA.id} ok`].sort(), 'the members of finance are told');
 });
 
-test('a refused notice is recorded on the request in words a person can read', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true, approve: { notifyApprovers: { rate: { count: 1, per: 'P1D' } } } });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await askThroughPage(app.page, { title: 'Monitor', amount: 900 });
-  const agent = await app.agent();
-  const note = (await byTitle(agent, 'Monitor')).history.at(-1)!.note;
-  assert.match(note, /^Could not notify Marisol Vega: /);
-  assert.doesNotMatch(note, /[0-9a-f]{8}-[0-9a-f]{4}-/);
+test('a notice rate narrowed to one a day is shared by everyone who uses the app', async (t) => {
+  const app = await team(t, { approve: { notifyApprovers: { rate: { count: 1, per: 'P1D' } } } });
+  const sam = await app.pageOf(SAM.id);
+  const aisha = await app.pageOf(AISHA.id);
+  await ask(sam, 'Laptop', 1200);
+  await ask(aisha, 'Standing desk', 800);
+  const records = await app.waitForAudit((r) => sendTo(r).length === 2, 'both notices');
+  assert.deepEqual(sendTo(records).map((n) => [n.to, n.by, n.outcome]), [[MARISOL.id, SAM.id, 'ok'], [MARISOL.id, AISHA.id, 'grant.rateLimited']], 'Sam used the one notice of the day, so Aisha’s is refused');
+  // The request still waits for Marisol, and says in words that she was not told.
+  const marisol = await app.pageOf(MARISOL.id);
+  await open(marisol, 'Requests waiting for your decision', 'Standing desk');
+  assert.ok(marisol.shows(/^Aisha Bello could not send a notification: Could not notify Marisol Vega: /), marisol.text());
+  // A day later there is one notice again.
+  app.advance('P1D');
+  await ask(sam, 'Monitor', 900);
+  const later = await app.waitForAudit((r) => sendTo(r).length === 3, 'the next day’s notice');
+  assert.deepEqual(sendTo(later).map((n) => n.outcome), ['ok', 'grant.rateLimited', 'ok']);
 });
 
 // Permissions
 
-test('permissions: every request is required, so declining any one keeps the app closed', async (t) => {
-  for (const key of ['lookUpPeople', 'notifyApprovers', 'escalateUnattended']) {
-    const app = await start(t, { example: EXAMPLE, approve: { [key]: false }, allowFailure: true });
-    assert.equal(app.ready.ok, false, key);
-    assert.match(String(app.page.headless.status?.['message']), new RegExp(`${key} was declined`));
-    await app.close();
-  }
+test('permissions: every request is required, so declining any one keeps the app closed until it is turned on', async (t) => {
+  const app = await team(t, { approve: { escalateUnattended: false }, allowFailure: true });
+  assert.equal(app.ready.ok, false);
+  const status = await app.page.waitForStatus(['declined']);
+  assert.deepEqual((status['declined'] as { requests: { key: string }[] }).requests.map((r) => r.key), ['escalateUnattended']);
+  const sam = await app.pageOf(SAM.id, undefined, { wait: 'connected' });
+  const seen = await sam.waitForStatus(['waiting', 'failed', 'declined']);
+  assert.equal(seen['declined'], undefined, 'a member is not told what was turned off');
+  assert.ok((await sam.reopen(['escalateUnattended'])) >= 400, 'nor can turn it on');
+  assert.equal(await app.page.reopen(['escalateUnattended']), 200);
+  await app.page.waitForStatus(['ready']);
 });
 
-test('permissions: a directory narrowed to role look-ups sends every request straight to finance', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true, approve: { lookUpPeople: { where: 'has(input.role)' } } });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  const agent = await app.agent();
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'financeReview');
-  const records = await app.audit();
-  assert.equal(operations(records, 'people.manager')[0]!.error?.code, 'grant.denied');
-  assert.equal(operations(records, 'people.members')[0]!.outcome, 'ok');
-  assert.deepEqual(sendTo(records).map((n) => n.to), FINANCE_TEAM);
+// App info and what is kept
+
+test('App info: the owner reads everything in full; a member reads their own in full and the rest in outline', async (t) => {
+  const app = await team(t);
+  const sam = await app.pageOf(SAM.id);
+  await ask(sam, 'Laptop', 1200);
+  const marisol = await app.pageOf(MARISOL.id);
+  await open(marisol, 'Requests waiting for your decision', 'Laptop');
+  await decide(marisol, 'Send back for changes', 'Two quotes, please.');
+  const own = (await sam.activity()).filter((r) => r.kind === 'flow');
+  assert.ok(own.some((r) => r.outline === undefined && r.principal?.id === SAM.id), 'his own submission in full');
+  const hers = own.find((r) => r.data?.['to'] === 'draft');
+  assert.equal(hers?.outline, true, 'Marisol’s decision in outline');
+  assert.equal(hers?.principal, undefined, 'naming nobody');
+  const full = (await app.page.activity()).find((r) => r.kind === 'flow' && r.data?.['to'] === 'draft');
+  assert.equal(full?.principal?.id, MARISOL.id, 'the owner reads who decided');
+  const perms = await sam.permissions();
+  assert.ok(perms.every((p) => p.answerable === false && p.status === 'held'), 'a member reads the permissions and cannot answer them');
+  assert.equal((await sam.setPermission('notifyApprovers', false)).ok, false);
+  assert.deepEqual((await sam.people()).map((p) => p.id).sort(), [DMITRI.id, SAM.id].sort(), 'a member reads the owner and themselves');
 });
 
-// The finance overview and the limit
-
-test('the finance overview and changing the limit, by one person and then another', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: agentOf(SAM) });
-  const page = app.page;
-  await askThroughPage(page, { title: 'Chair', amount: 300 });
-  await askThroughPage(page, { title: 'Laptop', amount: 1200 });
-  assert.equal(page.get({ control: 'stat', text: 'Approved this month' }).props['value'], 300);
-  assert.equal(page.get({ control: 'stat', text: 'Waiting for a decision' }).props['value'], 1);
-  assert.equal(page.get({ control: 'stat', text: 'Waiting over five days' }).props['value'], 0);
-
-  // A negative limit is refused by the form; through the agent, by the guard. The agent holds no roles.
-  await page.input({ control: 'numberInput' }, -5);
-  await page.waitFor((p) => p.get({ control: 'numberInput' }).problems.some((x) => x.code === 'min'), 'the limit to be flagged');
-  assert.equal((await page.submit()).ok, false);
-  const agent = await app.agent();
-  assert.equal(code(await agent.call('setApprovalLimit', { threshold: 800 })), 'action.forbidden');
-  assert.equal(code(await agent.call('setApprovalLimit', {})), 'action.invalidInput');
-
-  await page.input({ control: 'numberInput' }, 800);
-  await page.waitFor((p) => p.get({ control: 'numberInput' }).props['value'] === 800, 'the new limit');
-  assert.deepEqual(await page.submit(), { ok: true });
-  await page.waitForText('Approval limit (now 800)');
-  assert.ok(page.shows("Requests over 800 USD need your manager's approval, then finance's."));
-  assert.equal(page.get({ control: 'numberInput' }).props['value'] ?? null, null, 'the field is cleared');
-  assert.deepEqual(await agent.read('settings'), { threshold: 800, currency: 'USD' });
-  // A request already waiting stays where it is; a new one under the new limit is approved at once.
-  await askThroughPage(page, { title: 'Monitor', amount: 700 });
-  assert.equal((await byTitle(agent, 'Monitor')).status, 'approved');
-  assert.equal((await byTitle(agent, 'Laptop')).status, 'managerReview');
-
-  // A second person changes it after the first: the write is based on the current value, so nothing conflicts.
-  await giveAccess(app, SAM, MARISOL);
-  const m = await app.restart({ person: MARISOL, agent: agentOf(MARISOL) });
-  assert.ok(m.page.shows('Approval limit (now 800)'));
-  await m.page.input({ control: 'numberInput' }, 900);
-  await m.page.waitFor((p) => p.get({ control: 'numberInput' }).props['value'] === 900, 'the new limit');
-  assert.deepEqual(await m.page.submit(), { ok: true });
-  await m.page.waitForText('Approval limit (now 900)');
-  const records = await m.auditAll();
-  assert.equal(records.filter((r) => r.error?.code === 'state.conflict').length, 0);
-  const changes = records.filter((r) => r.kind === 'action' && r.data?.['action'] === 'setApprovalLimit' && r.data?.['phase'] === 'invoke' && r.principal?.kind === 'person');
-  assert.deepEqual(changes.map((r) => [r.principal?.id, (r.data?.['input'] as { threshold: number }).threshold]), [
-    [SAM.id, 800],
-    [MARISOL.id, 900],
-  ]);
-});
-
-test('approved this month starts again with the month', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: '2026-11-30T23:00:00Z', person: SAM, agent: true });
-  await askThroughPage(app.page, { title: 'Chair', amount: 300 });
-  const agent = await app.agent();
-  assert.equal(await agent.read('approvedThisMonth'), 300);
-  app.advance('PT2H');
-  await app.page.waitFor((p) => p.get({ control: 'stat', text: 'Approved this month' }).props['value'] === 0, 'a new month');
-});
-
-// Persistence and the audit log
-
-test('what persists across a restart, and what does not', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  await askThroughPage(app.page, { title: 'Laptop', amount: 1200 });
-  await app.page.input({ control: 'numberInput' }, 800);
-  await app.page.submit();
-  await app.page.waitForText('Approval limit (now 800)');
-  await app.page.press({ control: 'button', text: 'New request' });
-  await app.page.waitForView('newRequest');
-  await app.page.input({ control: 'textInput', text: 'What do you want to buy?' }, 'Half typed');
-  let agent = await app.agent();
-  const before = await agent.read('requests');
-
+test('what persists across a restart, and nothing is asked twice', async (t) => {
+  const app = await team(t);
+  const sam = await app.pageOf(SAM.id);
+  await ask(sam, 'Laptop', 1200);
+  await sam.press({ control: 'button', text: 'New request' });
+  await sam.waitForView('newRequest');
+  await sam.input({ control: 'textInput', text: 'What do you want to buy?' }, 'Half typed');
   const again = await app.restart();
-  assert.deepEqual(again.reviewed, [], 'nothing is asked again');
-  agent = await again.agent();
-  assert.deepEqual(await agent.read('requests'), before);
-  assert.deepEqual(await agent.read('settings'), { threshold: 800, currency: 'USD' });
-  assert.equal(again.page.view, 'home');
-  await again.page.press({ control: 'button', text: 'New request' });
-  await again.page.waitForView('newRequest');
-  assert.equal(again.page.get({ control: 'textInput', text: 'What do you want to buy?' }).props['value'] ?? null, null, 'session state is gone');
-  // The flow carried on where it was: the request is still waiting and the escalation timer still runs.
-  again.advance('P3D');
-  await agent.waitFor(async () => (await byTitle(agent, 'Laptop')).status === 'escalated', 'the escalation after a restart');
+  assert.deepEqual(again.reviewed, []);
+  const sam2 = await again.pageOf(SAM.id);
+  assert.equal(status(sam2, 'Laptop'), 'managerReview', 'shared state is kept');
+  await sam2.press({ control: 'button', text: 'New request' });
+  await sam2.waitForView('newRequest');
+  assert.equal(sam2.get({ control: 'textInput', text: 'What do you want to buy?' }).props['value'], null, 'what was being typed went with the session');
+  const marisol = await again.pageOf(MARISOL.id);
+  assert.ok(marisol.shows(/^Laptop \| 1200 \| Sam Ortiz/), 'still waiting for her');
 });
 
-test('every outside effect is in the audit log with its grant, and traces back to what started it', async (t) => {
-  const app = await start(t, { example: EXAMPLE, clock: START, person: SAM, agent: true });
-  const agent = await app.agent();
-  // One request from the agent, one from the page.
-  assert.equal(code(await agent.call('requestPurchase', { title: 'Laptop', amount: 1200, vendor: 'Acme', category: 'equipment' })), 'ok');
-  await askThroughPage(app.page, { title: 'Monitor', amount: 900 });
+test('every outside effect is in the log with its grant, and traces back to the press that started it', async (t) => {
+  const app = await team(t);
+  const sam = await app.pageOf(SAM.id);
+  await ask(sam, 'Laptop', 1200);
   const records = await app.audit();
   const effects = operations(records);
-  assert.deepEqual(
-    effects.map((r) => `${String(r.data?.['capability'])}.${String(r.data?.['operation'])} ${String(r.principal?.kind)} ${r.outcome}`),
-    ['people.manager agent ok', 'notify.sendTo agent ok', 'people.manager person ok', 'notify.sendTo person ok'],
-  );
-  for (const e of effects) {
-    assert.equal(typeof e.data?.['grant'], 'string');
-    assert.equal(typeof e.data?.['scope'], 'string');
-    const first = origin(records, e);
-    assert.equal(first.kind, 'action');
-    assert.equal(first.surface, e.principal?.kind === 'agent' ? 'agent' : 'visual');
-  }
-  // The agent reads in full only what its own calls did; Sam's page work is not shown to it.
-  const seen = ((await agent.read('audit')) as { records: { principal?: { id: string }; outline?: boolean }[] }).records;
-  assert.ok(seen.length > 0);
-  assert.ok(seen.every((r) => r.principal?.id !== SAM.id));
+  assert.deepEqual(effects.map((r) => `${String(r.data?.['capability'])}.${String(r.data?.['operation'])} ${String(r.principal?.id)} ${r.error?.code ?? r.outcome}`), [`people.manager ${SAM.id} ok`, `notify.sendTo ${SAM.id} ok`]);
+  for (const e of effects) assert.equal(typeof e.data?.['grant'], 'string');
+  assert.match(causes(records, effects[1]!).at(-1)!, /^handler:/, causes(records, effects[1]!).join(' < '));
 });

@@ -4,7 +4,7 @@
 
 ## What it does
 
-An inspector starts an inspection of a site; the device records where they are. They answer each checklist item pass, fail or not applicable, write notes, photograph problems (a photo is required for failures on items that ask for one) and attach permits or drawings. Finishing files the report at once when there is a connection; otherwise it waits on the device and is sent as soon as the connection returns, with a retry every 15 minutes, even if the app is closed. Reports sent from any of the inspector's devices are listed together. The checklist itself can be extended, and edits are shared across the inspector's devices.
+An inspector starts an inspection of a site; the device records where they are. They answer each checklist item pass, fail or not applicable, write notes, photograph problems (a photo is required for failures on items that ask for one) and attach permits or drawings. An inspection in progress, with its answers and photos, stays on the device where it is filled in. Finishing turns it into a whole report that waits with the inspector, not on the device: it is filed at once when there is a connection, and otherwise as soon as the connection returns, when the app opens with one, on Send now, and every 15 minutes while it waits, also while the app is closed once that is allowed. Any of the inspector's devices lists the reports waiting and the reports sent. Finishing says whether the report was sent or is waiting, and a report is filed once, even if the record of sending it was lost.
 
 What a person sees, in two sections:
 
@@ -13,18 +13,37 @@ What a person sees, in two sections:
 
 ## What it asks for
 
-One permission when the app first opens: filing new inspection reports, at most 60 a day; the app cannot read, change or delete existing reports. The location is asked the first time an inspection is started, in a small prompt beside the Start button. Taking a photo is the person's own act and asks nothing. Sending waiting reports while the app is closed is asked the first time it is needed; without it they are sent when the app is next open.
+One permission when the app first opens: filing new inspection reports, at most 60 a day; the app cannot read, change or delete existing reports.
+
+The location is asked the first time an inspection is started, in a small prompt beside the Start button. Declined, it is not tried when an inspection starts: the start form asks for the site's address instead, and you turn the location on in App info. Taking a photo is the person's own act and asks nothing.
+
+Sending waiting reports while the app is closed is optional. It is asked of you when something you do first needs it: finishing an inspection whose report could not be sent, when the app asks to be woken in 15 minutes to try again. Finish waits for your answer and then goes on. Allowed, the app wakes every 15 minutes while a report waits, also when it is closed, until the report is sent; declined, no wake is set and you are not asked again; closed without an answer, no wake is set this time and you are asked again the next time a report is left waiting. The retry every 15 minutes while the app is open needs no permission and asks nobody. Until you allow it, a waiting report is sent only while the app is open, and the page lists it as waiting; turned on in App info, it takes effect at the next retry.
+
+On a host that several people share, the owner answers this permission when the app first opens. Each wake belongs to the person whose Finish asked for it, so with nobody present it sends that person's waiting reports, not the owner's.
+
+## Run it
+
+From the repository's root:
+
+```sh
+node packages/cli/src/bin.ts run examples/site-inspection/site-inspection.oad.json
+```
+
+Open the address it prints, allow filing reports, add your details and start an inspection. Add `--offline` to start with no connection and see a finished report wait, or `--without camera` to attach photos from files instead.
 
 ## What it exercises
 
-- **Device-scoped state:** `inspections`, `answers` and `currentId` stay on the device, because their photo handles are only meaningful there.
-- **User-scoped state with conflict policies:** `profile` (`lastWrite`), `sent` (`merge` by `id`) and `checklist` (`reject`, so an edit based on an old checklist is refused rather than overwriting a newer one).
+- **Device-scoped state:** `inspections`, `answers` and `currentId` hold the inspections in progress and stay on the device where they are filled in.
+- **User-scoped state with conflict policies:** `profile` (`lastWrite`), and `queued` and `sent` (`merge` by `id`). `queued` holds each finished inspection's whole report, so the retry, sending in the background and any device of the inspector find it.
 - **Capturing photos and files:** `camera.capturePhoto` (interactive) when the camera capability is present, `core:fileInput` with `capture: camera` when it is not, and `core:fileInput` for documents.
 - **Location:** `location.current` with precise positions, recorded when an inspection starts and on request.
-- **Queued submission when `env.online` returns:** `sendWhenOnline` is a `becomes: env.online` rule; `retryWaiting` is an `every` rule backed by a background grant; failures stay queued with their error and attempt count.
+- **Queued submission when `env.online` returns:** `sendWhenOnline` is a `becomes: env.online` rule with `initial: true`, so it also fires when the app opens with a connection; `retryWaiting` is an `every` rule with `foreground: true`, so it needs no permission and runs only while the app is open. While it is closed, a wake does the retry: `wakeForWaiting` calls `scheduler.wakeAt` with a key per person, so each person has one wake at a time, and `sendOnWake` sends on the wake, which asks for the next one while anything still waits. A session entry set by a `lifecycle: open` rule lets a wake that comes while the app is open leave the sending to the retry and only ask for the next wake, so a report that waits always has a wake ahead of it; failures stay queued with their error and attempt count.
+- **An effect done once:** `fileReport` calls `reports.create` with `once` keyed to the inspection, so a retry after a lost write repeats the recorded filing instead of filing the report again.
+- **Asking about a permission:** the start form makes the address required, and `startInspection` refuses to start without one, when `grants.siteLocation.declined` is true or the device cannot record a location.
 - **Optional capabilities:** `location`, `camera` and `scheduler` are all `required: false`. Without location the address becomes required; without a camera the photo button becomes a file picker ("Attach photos"); without the scheduler, sending waits until the app is open.
+
+The checklist is the same on every inspection; it is part of the definition and cannot be edited from the app.
 
 ## Notes
 
-- The reference validator reports `egress.ungranted` on the photo thumbnails' `source`, although they show host file references, which core section 6.3 says are not egress. See the friction log; the app does not request network access to silence it.
-- `sample-data.json` gives a filed report, a precise position and one captured photo.
+- `sample-data.json` gives a filed report, a precise position and one captured photo. `scheduler` has no sample: the host's own scheduler keeps the wakes and delivers them.

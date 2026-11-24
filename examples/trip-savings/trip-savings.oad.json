@@ -102,8 +102,7 @@
     },
     "noticeProblem": {
       "type": "string?",
-      "scope": "device",
-      "description": "Why the last notification could not be sent, if it failed."
+      "description": "Why the last notification could not be sent, if it failed. It is yours, so every device of yours shows it, whoever caused the notice."
     },
     "formError": {
       "type": "string?",
@@ -170,14 +169,13 @@
       "description": "Change how much you want to save and, optionally, the date you want it by.",
       "input": {
         "amount": { "type": "number", "description": "The new savings target, in US dollars." },
-        "by": { "type": "date?", "description": "The new target date. Leave it out to keep the current date.", "required": false }
+        "by": { "type": "date?", "description": "The new target date, or null to have no date. Leave it out to keep the current date.", "required": false }
       },
       "output": "number",
       "allow": "input.amount > 0 && (default(input.by, null) == null || input.by > env.today)",
       "steps": [
         { "set": "state.goal", "to": "=input.amount" },
-        { "if": "default(input.by, null) != null", "then": [ { "set": "state.targetDate", "to": "=input.by" } ] },
-        { "set": "state.celebrated", "to": "=state.celebrated.filter(p, p <= state.saved / input.amount * 100)" },
+        { "if": "has(input.by)", "then": [ { "set": "state.targetDate", "to": "=input.by" } ] },
         { "set": "state.formError", "to": null },
         { "emit": "goalChanged", "with": { "goal": "=input.amount", "targetDate": "=state.targetDate" } },
         { "return": "=input.amount" }
@@ -221,6 +219,13 @@
     }
   },
   "rules": {
+    "forgetMilestonesAhead": {
+      "description": "When the goal changes, forget the milestones that savings no longer reach, so each one is announced again when it is reached again. A goal set by the planner that includes this app changes this way too.",
+      "when": { "changes": "state.goal" },
+      "do": [
+        { "set": "state.celebrated", "to": "=state.goal > 0 ? state.celebrated.filter(p, p <= state.saved / state.goal * 100) : []" }
+      ]
+    },
     "celebrateHalfway": {
       "description": "The first time your savings pass half of the goal, celebrate and send a notification.",
       "when": { "becomes": "state.progress >= 0.5" },
@@ -228,6 +233,7 @@
       "do": [
         { "append": "state.celebrated", "value": 50 },
         { "emit": "milestoneReached", "with": { "percent": 50, "saved": "=state.saved", "goal": "=state.goal" } },
+        { "set": "state.noticeProblem", "to": null },
         {
           "call": "notify.send",
           "with": { "title": "Halfway there", "body": "You have saved half of what you need for the trip.", "view": "home" },
@@ -237,11 +243,12 @@
     },
     "celebrateGoal": {
       "description": "The first time your savings reach the goal, celebrate and send a notification.",
-      "when": { "becomes": "state.saved >= state.goal" },
-      "if": "!(100 in state.celebrated) && state.goal > 0",
+      "when": { "becomes": "state.goal > 0 && state.saved >= state.goal" },
+      "if": "!(100 in state.celebrated)",
       "do": [
         { "append": "state.celebrated", "value": 100 },
         { "emit": "goalReached", "with": { "saved": "=state.saved", "goal": "=state.goal" } },
+        { "set": "state.noticeProblem", "to": null },
         {
           "call": "notify.send",
           "with": { "title": "Goal reached", "body": "You have saved everything you need for the trip.", "view": "home", "urgency": "high" },
@@ -256,6 +263,7 @@
       "do": [
         { "set": "state.lastBehindNotice", "to": "=env.today" },
         { "emit": "fellBehind", "with": { "saved": "=state.saved", "expected": "=state.expectedByNow", "perWeek": "=state.perWeek" } },
+        { "set": "state.noticeProblem", "to": null },
         {
           "call": "notify.send",
           "with": { "title": "A little behind", "body": "=`Putting aside ${formatNumber(state.perWeek, {'style': 'currency', 'currency': 'USD'})} a week from now on gets you there in time.`", "view": "home" },
@@ -372,6 +380,7 @@
                           "press": [
                             { "set": "state.draftGoal", "to": "=state.goal" },
                             { "set": "state.draftDate", "to": "=state.targetDate" },
+                            { "set": "state.formError", "to": null },
                             { "navigate": "editGoal" }
                           ]
                         }
@@ -379,7 +388,7 @@
                       {
                         "control": "core:button",
                         "props": { "label": "Add cash", "icon": "add" },
-                        "on": { "press": { "navigate": "addCash" } }
+                        "on": { "press": [ { "set": "state.formError", "to": null }, { "navigate": "addCash" } ] }
                       }
                     ]
                   }
@@ -520,11 +529,11 @@
                 { "run": "setGoal", "with": { "amount": "=state.draftGoal", "by": "=state.draftDate" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] },
                 { "if": "state.formError == null", "then": [ { "navigate": "back" } ] }
               ],
-              "cancel": { "navigate": "back" }
+              "cancel": [ { "set": "state.formError", "to": null }, { "navigate": "back" } ]
             },
             "children": [
               { "control": "core:numberInput", "props": { "label": "How much do you want to save?", "format": "currency", "currency": "USD", "min": 1, "required": true }, "bind": { "value": "state.draftGoal" } },
-              { "control": "core:dateInput", "props": { "label": "By when?", "hint": "Leave empty to keep the current date.", "min": "=env.today" }, "bind": { "value": "state.draftDate" } },
+              { "control": "core:dateInput", "props": { "label": "By when?", "hint": "Clear it to keep saving without a date.", "min": "=env.today" }, "bind": { "value": "state.draftDate" } },
               { "control": "core:alert", "when": "state.formError != null", "props": { "title": "That goal could not be saved", "message": "=default(state.formError, '')", "tone": "danger" } }
             ]
           }
@@ -539,7 +548,7 @@
                 { "run": "addCashDeposit", "with": { "amount": "=state.draftCash", "note": "=default(state.draftNote, 'Cash')" }, "onError": [ { "set": "state.formError", "to": "=error.message" } ] },
                 { "if": "state.formError == null", "then": [ { "set": "state.draftCash", "to": null }, { "set": "state.draftNote", "to": null }, { "navigate": "back" } ] }
               ],
-              "cancel": { "navigate": "back" }
+              "cancel": [ { "set": "state.formError", "to": null }, { "navigate": "back" } ]
             },
             "children": [
               { "control": "core:numberInput", "props": { "label": "Amount", "format": "currency", "currency": "USD", "min": 0.01, "required": true }, "bind": { "value": "state.draftCash" } },
