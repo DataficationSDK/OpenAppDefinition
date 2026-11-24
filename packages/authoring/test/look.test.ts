@@ -35,7 +35,7 @@ test('the first screen of trip savings, as one text', async () => {
   assert.equal(lines[0], 'app com.example.trip-savings 1.0.0 "Trip savings"');
   assert.equal(lines[1], 'checks: passed, no warnings');
   assert.equal(lines[2], 'looking as: local-user "You", the owner, who holds every role');
-  assert.equal(lines[3], `clock: ${NOW}, moved only by a wait act`);
+  assert.equal(lines[3], `clock: ${NOW}, time zone UTC, moved only by a wait act`);
   assert.equal(lines[4], 'asked:');
   assert.equal(lines[5], '  readSavingsDeposits (required): allowed');
   assert.equal(lines[6], '    See transactions on your connected accounts ("Bank", as the app calls it)');

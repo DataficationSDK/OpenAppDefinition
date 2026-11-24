@@ -126,7 +126,7 @@ test('a look opens the screens of at most 4 people; the option as starts on a me
   const people = ['p1', 'p2', 'p3', 'p4', 'p5'].map((id) => ({ id, name: id.toUpperCase() }));
   const r = await look({ definition: path }, { now: NOW, people, as: 'p2', acts: [{ as: 'p1' }, { as: 'p3' }, { as: 'p4' }, { as: 'p2' }, { as: 'p5' }] });
   assert.deepEqual(r.person, { id: 'p2', name: 'P2', owner: false, roles: [], everyRole: false });
-  assert.match(lookText(r), /^app .*\nchecks: passed, no warnings\nlooking as: p2 "P2", a member with no roles\nclock: 2026-11-13T12:00:00Z, moved only by a wait act\n/);
+  assert.match(lookText(r), /^app .*\nchecks: passed, no warnings\nlooking as: p2 "P2", a member with no roles\nclock: 2026-11-13T12:00:00Z, time zone UTC, moved only by a wait act\n/);
   assert.deepEqual(r.screens.slice(1, 4).map((s) => s.problems), [[], [], []]);
   assert.deepEqual(r.screens[4]!.problems, [], 'a person already open is looked as again');
   assert.equal(r.screens[5]!.problems[0], 'a look opens the screens of at most 4 people, and these are open: p2, p1, p3, p4; the act was skipped');

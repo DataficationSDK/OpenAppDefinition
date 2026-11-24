@@ -3,7 +3,7 @@
  * formats is printed as stored with its format named beside it, and a
  * chart prints its records. A currency format with no currency, on a host
  * that knows none (a look's host knows none), is shown as a plain number,
- * and nothing is named.
+ * and the look says so in one form of words wherever it is.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,7 +52,34 @@ test('a look names the format beside a value and prints a chart\'s records', asy
   assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
   const text = lookText(r);
   assert.match(text, /\n {4}- group \(stat\) "Spent" value 52\.5 \(currency EUR\)\n/);
-  assert.match(text, /\n {4}- group \(stat\) "In your currency" value 52\.5\n/, 'with no currency known, a plain number');
+  assert.match(text, /\n {4}- group \(stat\) "In your currency" value 52\.5 \(currency format, shown as a plain number because the host knows no currency for this person\)\n/, 'with no currency known, a plain number, and the look says why');
   assert.match(text, /\n {4}- figure \(chart\) "By category" pie 2 record\(s\) series "Spent" \(currency EUR\)\n {6}record "Food": "Spent" 12\.5\n {6}record "Fun": "Spent" 40\n/);
   assert.match(text, /\n {6}columns: "Day" \(date\) \| "What" \| "Amount" \(currency EUR\)\n {6}row: "2026-11-02" \| "Lunch" \| 12\.5\n/);
+});
+
+test('a currency format with no currency is said in the same words for a stat, a number input, a progress, a table column and a chart series', async (t) => {
+  const definition = spendingApp();
+  const body = ((definition['surfaces'] as Record<string, Record<string, Record<string, Record<string, unknown>>>>)['visual']!['views']!['home']!['body'] as { children: unknown[] });
+  body.children = [
+    { control: 'core:stat', props: { label: 'Spent', value: '=state.total', format: 'currency' } },
+    { control: 'core:numberInput', props: { label: 'Budget', format: 'currency' }, bind: { value: 'state.budget' } },
+    { control: 'core:progress', props: { label: 'Of the budget', value: '=state.total', max: 100, format: 'currency' } },
+    { control: 'core:table', props: { label: 'All', items: '=state.spent', columns: [{ field: 'what', label: 'What' }, { field: 'amount', label: 'Amount', format: 'currency' }] } },
+    { control: 'core:chart', props: { label: 'By category', kind: 'bar', items: '=state.spent', category: 'category', series: [{ field: 'amount', label: 'Spent', format: 'currency' }] } },
+    { control: 'core:stat', props: { label: 'Count', value: 2, format: 'plain' } },
+  ];
+  (definition['state'] as Record<string, unknown>)['budget'] = { type: 'number?', initial: 100, description: 'The budget.' };
+  const r = await look({ definition: writeApp(t, definition) }, { now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
+  const text = lookText(r);
+  const words = '(currency format, shown as a plain number because the host knows no currency for this person)';
+  for (const line of [
+    `- group (stat) "Spent" value 52.5 ${words}`,
+    `- spinbutton (numberInput) "Budget" value 100 ${words} [bound value]`,
+    `- progressbar (progress) "Of the budget" 52.5 of 100 (53%) ${words}`,
+    `columns: "What" | "Amount" ${words}`,
+    `- figure (chart) "By category" bar 2 record(s) series "Spent" ${words}`,
+  ]) assert.ok(text.split('\n').some((l) => l.trim() === line), `${line}\n${text}`);
+  // A plain format, as the definition gave it, is not said to be money.
+  assert.match(text, /\n {4}- group \(stat\) "Count" value 2\n/);
 });

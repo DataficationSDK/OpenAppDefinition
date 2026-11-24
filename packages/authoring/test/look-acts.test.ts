@@ -113,12 +113,15 @@ test('exact names come first; two that match without regard to case are a proble
 
 test('a question the app puts at a control is shown in the screen text, and answer gives the answer', async (t) => {
   const path = writeApp(t, confirmApp());
-  const r = await look({ definition: path }, { now: NOW, acts: [{ press: 'Reset' }, { press: 'Go on' }, { answer: 'no' }, { press: 'Reset' }, { answer: 'yes' }] });
-  const [, asked, blocked, no, again, yes] = r.screens;
+  const r = await look({ definition: path }, { now: NOW, acts: [{ press: 'Reset' }, { answer: 'no' }, { press: 'Reset' }, { answer: 'yes' }] });
+  const [, asked, no, again, yes] = r.screens;
   assert.deepEqual(asked!.problems, []);
   assert.match(asked!.text, /question/i);
   assert.match(asked!.text, /reset/);
-  assert.match(blocked!.problems[0]!, /^pressing "Go on" was refused: .*question/);
+  // A press while the question waits could not be done as a person would do it: the walk ends there.
+  const waiting = await look({ definition: path }, { now: NOW, acts: [{ press: 'Reset' }, { press: 'Go on' }, { answer: 'no' }] });
+  assert.match(waiting.screens[2]!.problems[0]!, /^a question is waiting for an answer at button \(button\) "Reset"/);
+  assert.equal(waiting.actsNotTried, 1);
   assert.deepEqual(no!.problems, ['the act that asked was refused: reset was not confirmed', 'button (button) "Reset" shows an error: reset was not confirmed']);
   assert.match(no!.text, /"Count 3"/, 'no leaves the count');
   assert.doesNotMatch(no!.text, /question/i);

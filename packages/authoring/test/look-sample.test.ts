@@ -8,6 +8,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { look, lookText } from '../src/look.ts';
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { CORE, NOW, writeApp } from './look-fixtures.ts';
 
 /** An app that asks the person to choose a file, then reads it as records and counts them. */
@@ -73,4 +75,37 @@ test('a sample whose every entry a look uses gives no such note', async (t) => {
   const r = await look({ definition: writeApp(t, fileApp(), { files: { read: [] } }) }, { now: NOW });
   assert.equal(r.ok, true);
   assert.ok(!r.notes.some((n) => n.startsWith('the sample document answers')), r.notes.join('\n'));
+});
+
+test('an operation a part answers from the same alias as the app, by another contract, is not said to be unused', async (t) => {
+  // The app's svc finds where you are; its part's svc is a web service. A part with no entry of its own answers from the alias.
+  const root = {
+    oad: '0.2',
+    id: 'com.example.look-sample-root',
+    version: '1.0.0',
+    meta: { name: 'Root', description: 'Uses a part.' },
+    uses: { catalogs: { core: CORE }, definitions: { inner: { id: 'com.example.look-sample-inner', version: '^1.0.0', source: './inner.oad.json' } } },
+    capabilities: { svc: { contract: 'core:location', description: 'Where you are.' } },
+    grants: { where: { capability: 'svc', scopes: ['location.current'], reason: 'Shows where you are.', required: false } },
+    parts: { inner: { definition: 'inner' } },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Root', body: { control: 'core:text', props: { value: 'Root' } } } } } },
+  };
+  const inner = {
+    oad: '0.2',
+    id: 'com.example.look-sample-inner',
+    version: '1.0.0',
+    meta: { name: 'Inner', description: 'A part.' },
+    uses: { catalogs: { core: CORE } },
+    capabilities: { svc: { contract: 'core:http', description: 'A web service.', config: { origin: 'https://api.example.com' } } },
+    grants: { web: { capability: 'svc', scopes: ['http.read'], reason: 'Reads the service.' } },
+  };
+  const path = writeApp(t, root, { svc: { get: { status: 200, headers: {}, body: {} }, current: { latitude: 0, longitude: 0 }, open: 'x' } });
+  writeFileSync(join(dirname(path), 'inner.oad.json'), JSON.stringify(inner));
+  const r = await look({ definition: path }, { now: NOW });
+  assert.equal(r.ok, true, JSON.stringify(r.diagnostics ?? r.failure));
+  // The host's own check of the sample speaks of each contract on its own; the look's note says what a look asks.
+  assert.ok(!r.notes.some((n) => n.startsWith('the sample document answers svc.get')), r.notes.join('\n'));
+  assert.ok(!r.notes.some((n) => n.startsWith('the sample document answers svc.current')), r.notes.join('\n'));
+  // An operation neither contract has is still named.
+  assert.ok(r.notes.includes('the sample document answers svc.open, an operation the contract of svc does not have, so a look never asks it'), r.notes.join('\n'));
 });

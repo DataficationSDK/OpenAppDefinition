@@ -52,6 +52,12 @@ test('a thread that never yields is ended at the time limit, and the screens it 
   assert.deepEqual(await leftovers(before), []);
 });
 
+test('a screen that is no longer the last is held by the caller in the short form the thread gives for it', async () => {
+  const read = await inThread('screens', 1000);
+  assert.equal(read.ok, true);
+  assert.deepEqual(read.screens.map((s) => s.text), ['(not printed)', 'view home "Home"']);
+});
+
 test('at most four looks run at once, sixteen wait their turn on their own time, and a further one is refused at once', async () => {
   const before = resources();
   const runningLooks = Array.from({ length: MAX_RUNNING }, () => inThread('wait', 4000));

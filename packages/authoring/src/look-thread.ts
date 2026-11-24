@@ -178,6 +178,8 @@ function runThread(look: ThreadLook, entry: URL, endsAt: number): Promise<LookRe
         if (typeof m.started === 'number') started = m.started;
       } else if (m.kind === 'progress') {
         last = m.progress;
+        // A screen that is no longer the last is held in its short form only, when the look prints only the last whole.
+        if (m.progress.previous !== undefined && screens.length > 0) screens[screens.length - 1] = m.progress.previous;
         screens.push(m.progress.screen);
       } else if (m.kind === 'result') {
         const r = m.result;

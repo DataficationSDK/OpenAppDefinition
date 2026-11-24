@@ -25,8 +25,9 @@ const MAX_PLACE_TEXTS = 64;
 const MAX_TEXT = 400;
 /** Places looked at for a text that names one alone, at most. */
 export const MAX_NAMES_LOOKED = 200;
-/** The longest text offered to name a place. */
-const MAX_OFFERED = 80;
+/** The longest text offered to name a place, and the longest key. */
+export const MAX_OFFERED = 80;
+const MAX_OFFERED_KEY = 200;
 /** The shortest part of a text that names a place, in characters as a person reads it. */
 export const MIN_PART = 3;
 
@@ -49,8 +50,10 @@ export interface Target {
   node: ViewNode;
   event: string;
   payload: Record<string, unknown>;
-  /** A row named by its first cell, which only counts when nothing else has the name. */
+  /** A row named by the text of one of its cells, which only counts when nothing else has the name. */
   first?: boolean;
+  /** For a row, its cells' texts joined as the screen prints them. */
+  row?: string;
   /** The places it sits in, outermost first. */
   places: number[];
 }
@@ -90,7 +93,7 @@ export function readable(name: string): string {
 }
 
 /** The texts a node shows: its label, and the value of a text, a heading or a figure. */
-function textsOf(n: ViewNode): string[] {
+export function textsOf(n: ViewNode): string[] {
   const out: string[] = [];
   const label = n.accessibility.label;
   if (typeof label === 'string' && label !== '') out.push(label);
@@ -162,9 +165,10 @@ export function mapScreen(surface: ResolvedSurface): ScreenMap {
         const at = [...own, row];
         if (typeof r['index'] === 'number' && offers('select')) {
           const cells = r['cells'].map((c) => cellText(isObject(c) ? c['value'] : undefined));
-          pressables.push({ name: cells.join(' | '), node: n, event: 'select', payload: { index: r['index'] }, places: at });
-          // A row is also named by its first cell, as a person points at a row by its date or its name.
-          if (cells.length > 1 && cells[0] !== '') pressables.push({ name: cells[0]!, node: n, event: 'select', payload: { index: r['index'] }, first: true, places: at });
+          const row = cells.join(' | ');
+          pressables.push({ name: row, node: n, event: 'select', payload: { index: r['index'] }, places: at, row });
+          // A row is also named by the text of one of its cells, as a person points at a row by its date, its name or what it is for.
+          if (cells.length > 1) for (const c of new Set(cells)) if (c.trim() !== '') pressables.push({ name: c, node: n, event: 'select', payload: { index: r['index'] }, first: true, places: at, row });
         }
         for (const c of r['cells']) {
           if (!isObject(c) || typeof c['slot'] !== 'string') continue;
@@ -300,26 +304,39 @@ export class Places {
 
   /**
    * A text that names this place and no other as `resolve` takes it, in the
-   * form a person reads it (at most `MAX_OFFERED` characters): the first of
-   * its texts that does, or its key; undefined when none does.
+   * form a person reads it (a text at most `MAX_OFFERED` characters, a key
+   * at most `MAX_OFFERED_KEY`): the first of its texts that does, or its
+   * key; undefined when none does.
    */
   nameFor(i: number, holds?: (place: number) => boolean): string | undefined {
+    const key = this.keyOf(i);
     for (const t of this.textsFor(i)) {
       // Given as a person reads it, and only when that form names this place alone too.
       const r = readable(t);
-      if (r === '' || r.length > MAX_OFFERED) continue;
+      if (r === '' || r.length > (t === key ? MAX_OFFERED_KEY : MAX_OFFERED)) continue;
       const n = this.resolve(r, holds);
       if (n.length === 1 && n[0] === i) return r;
     }
     return undefined;
   }
 
+  /** The key of a place as it names it: without the quotes the screen prints a key of text in. */
+  private keyOf(i: number): string | undefined {
+    const k = this.map.places[i]!.key;
+    return k === null ? undefined : /^".*"$/s.test(k) ? k.slice(1, -1) : k;
+  }
+
+  /** Whether one of these places (of the first `MAX_NAMES_LOOKED`) shows a text of its own too long to offer. */
+  longTexts(list: number[]): boolean {
+    return list.slice(0, MAX_NAMES_LOOKED).some((i) => this.map.places[i]!.own.some((t) => readable(t).length > MAX_OFFERED));
+  }
+
   /** The texts that may name a place: those it shows itself, its key, then those it has from places nested in it. */
   textsFor(i: number): string[] {
     const p = this.map.places[i]!;
     // A key the screen prints in quotes is given without them.
-    const key = p.key === null ? [] : /^".*"$/s.test(p.key) ? [p.key.slice(1, -1)] : [p.key];
-    return [...new Set([...p.own, ...key, ...p.texts])];
+    const key = this.keyOf(i);
+    return [...new Set([...p.own, ...(key === undefined ? [] : [key]), ...p.texts])];
   }
 
   /** Up to `max` different texts, each naming one of these places alone, looking at the first `MAX_NAMES_LOOKED` of them. */

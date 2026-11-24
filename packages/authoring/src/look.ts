@@ -38,7 +38,8 @@ export type LookAct =
   /** Go to a main section, by its id or its label. */
   | { section: string }
   /**
-   * Press the control with this accessible name: a button, a link, a tab, a form's submit or cancel label, or a table row by its text.
+   * Press the control with this accessible name: a button, a link, a tab, a form's submit or cancel label, or a table row by its text
+   * or by the text of one of its cells (whole, or a part of at least 3 characters that exactly one row shows).
    * `in` looks for it inside one item of a list, one row of a table, or one group or card, named by a text it shows or by its key;
    * `nth` (from 1) picks among controls of the name, counted in the order the screen prints them.
    */
@@ -83,8 +84,10 @@ export interface LookOptions {
   allowOptional?: 'when needed' | 'at once';
   /**
    * Which screens are printed whole: `'all'` (the default), or `'last'`, where every screen but the last keeps its line of what
-   * led to it, its questions and its problem lines, and one line in place of its tree. The budget of `maxChars` is then spent on
-   * what is printed. When a walk ended at an act that could not be done, the screen it ended on is the last.
+   * led to it, its problem lines, the questions waiting, the presenter's diagnostics and a line if the session ended, and one
+   * line in place of its tree. With `'last'` the last screen is always printed: room for it and its problem lines is set aside
+   * first, and the earlier screens get what is left, the oldest left out first, with one line that says how many. When a walk
+   * ended at an act that could not be done, the screen it ended on is the last.
    */
   show?: 'all' | 'last';
 }
@@ -96,6 +99,11 @@ export interface LookScreen {
   text: string;
   /** One line for each node that draws as an error, and for each act that could not be done. */
   problems: string[];
+  /**
+   * The screen's number in the walk, from 1, given when screens before it were left out to keep the look within `maxChars`;
+   * otherwise it is one more than the screen before it.
+   */
+  number?: number;
 }
 
 export interface LookResult {
@@ -147,8 +155,9 @@ export interface LookResult {
   keepsBeyond?: number;
   screens: LookScreen[];
   /**
-   * How many acts were not tried because an act before them could not be done: the walk ends at the first such act, whose screen
-   * is the last, and its problem lines say so. Absent when every act given was tried.
+   * How many acts were not tried because an act before them could not be done as a person would do it (what the app refuses in
+   * its own words does not end a walk): the walk ends at the first such act, whose screen is the last, and its problem lines say
+   * so. Absent when every act given was tried.
    */
   actsNotTried?: number;
   /** Things the reader should know: a service the sample document does not answer for, text that was cut, the limit that ended the look. */

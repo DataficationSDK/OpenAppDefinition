@@ -118,7 +118,8 @@ test('in names a group by its label and a row by a text it shows; nth picks amon
   assert.deepEqual(s[3]!.problems, []);
   assert.match(s[3]!.text, /row: "Rice" \| 2 \|/);
   // Rice has 2 now, so the first row of beans is named by its key, the second by its count.
-  assert.equal(s[4]!.problems[0], '"Beans" fits 2 items, rows or groups on this screen; nothing was pressed. Texts that name one of them: "r2", "5"');
+  // Both are rows of a table: each is offered as a row, with an act that reaches it.
+  assert.equal(s[4]!.problems[0], '"Beans" is shown by 2 rows on this screen, so it does not say which row is meant; nothing was pressed. Say which: {"press":"Add one","in":"r2"} for the row "Beans | 2 | Add one", {"press":"Add one","in":"5"} for the row "Beans | 5 | Add one"');
   // nth counts inside the one place in names: a text that fits two places is still a problem.
   const nth = await walk([{ press: 'Add one', in: 'Rice' }, { press: 'Add one', in: 'Beans', nth: 2 }]);
   assert.equal(nth[2]!.problems[0], s[4]!.problems[0]);

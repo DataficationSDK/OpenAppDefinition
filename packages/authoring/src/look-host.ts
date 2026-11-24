@@ -25,7 +25,7 @@ import { CORE_CATALOG, OFFLINE_MESSAGE, ProviderError, providersFor, reachesNetw
 import type { FetchLike, InteractionHost, ProviderSet } from '@openappdefinition/providers';
 import { Host, MemoryStorage, SeededRandom } from '@openappdefinition/runtime';
 import type { ApprovalRequest, Approver, CapabilityProvider, Clock, Decision, ProviderInstance } from '@openappdefinition/runtime';
-import { clean, cleanLine } from './look-clean.ts';
+import { LOOK_TIME_ZONE, clean, cleanLine } from './look-clean.ts';
 
 /** Requests listed in what was asked, at most. */
 export const MAX_ASKED = 64;
@@ -35,6 +35,16 @@ export interface AskedRequest {
   required: boolean;
   text: string;
   answer: 'allowed' | 'declined' | 'not asked';
+}
+
+/** Answers of the approver a look keeps, at most. */
+export const MAX_DECISIONS = 400;
+
+/** One answer of the approver: which request, whom it was put to, and how the look answered it. */
+export interface Decided {
+  key: string;
+  person: string;
+  answer: 'allowed' | 'declined';
 }
 
 export interface LookHost {
@@ -48,6 +58,10 @@ export interface LookHost {
   asked: AskedRequest[];
   /** How many requests were asked beyond `MAX_ASKED`. */
   askedBeyond: number;
+  /** Every answer the approver gave, in order, at most `MAX_DECISIONS`: the request, the id of the person asked, and the answer. */
+  decisions: Decided[];
+  /** How many answers were given in all, those beyond `MAX_DECISIONS` too. */
+  decided: number;
   /** Operations that failed as unreachable, as `alias.operation` (a part's as `part.alias.operation`). */
   unreachable: Set<string>;
   /** Kinds of interactive steps the app asked of the person, each with how many times. */
@@ -369,6 +383,8 @@ export function lookHost(source: LoadedSource, options: LookHostOptions): LookHo
   const moving = new LookClock(options.now);
   const clock = moving;
   const asked: AskedRequest[] = [];
+  const decisions: Decided[] = [];
+  let decided = 0;
   const unreachable = new Set<string>();
   const interactions = new Map<string, number>();
   let askedBeyond = 0;
@@ -416,6 +432,9 @@ export function lookHost(source: LoadedSource, options: LookHostOptions): LookHo
         if (r === null || typeof r !== 'object' || typeof r.key !== 'string') continue;
         const declined = options.decline.has(r.key);
         out[r.key] = declined ? false : {};
+        decided++;
+        const person = (ctx as { principal?: { id?: unknown } } | undefined)?.principal?.id;
+        if (decisions.length < MAX_DECISIONS) decisions.push({ key: clean(r.key, 200), person: typeof person === 'string' ? person : '', answer: declined ? 'declined' : 'allowed' });
         if (asked.some((a) => a.key === r.key)) continue;
         if (asked.length >= MAX_ASKED) {
           askedBeyond++;
@@ -448,7 +467,7 @@ export function lookHost(source: LoadedSource, options: LookHostOptions): LookHo
     isHostReference: providers.isHostReference,
     fileRefs: providers.files,
     // Fixed, so that the same look gives the same text on every machine.
-    env: { timezone: 'UTC', locale: 'en-US', online: true, host: { name: 'oad-look', version: '0.2.0' } },
+    env: { timezone: LOOK_TIME_ZONE, locale: 'en-US', online: true, host: { name: 'oad-look', version: '0.2.0' } },
     surfaces: ['visual'],
     // Optional requests are asked when an act first needs one, as the reference host asks one person, unless the caller wants them all at once.
     askOptional: shared ? 'load' : options.askOptional,
@@ -461,6 +480,10 @@ export function lookHost(source: LoadedSource, options: LookHostOptions): LookHo
     asked,
     get askedBeyond() {
       return askedBeyond;
+    },
+    decisions,
+    get decided() {
+      return decided;
     },
     unreachable,
     interactions,

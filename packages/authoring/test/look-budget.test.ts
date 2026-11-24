@@ -193,7 +193,7 @@ function assertHeadsBounded(r: LookResult): void {
   assert.ok(checks !== undefined && checks.length <= 40, `the checks line is ${checks}`);
   if (r.clock !== undefined) {
     const clock = lines.find((l) => l.startsWith('clock: '));
-    assert.ok(clock !== undefined && clock.length <= 100, `the clock line is ${clock?.length} characters`);
+    assert.ok(clock !== undefined && clock.length <= 120, `the clock line is ${clock?.length} characters`);
   }
 }
 
@@ -256,6 +256,11 @@ test('the budget at its smallest holds with show "all" and with show "last"', as
       const fitted = fitResult(full, maxChars, show);
       assertBounded(fitted, maxChars);
       assertHeadsBounded(fitted);
+      // At every budget the act the walk ended at, why, and how many acts were not tried are in the text.
+      const text = lookText(fitted);
+      assert.match(text, /\nscreen 7: section "O+[^\n]*\n/, `${show} at ${maxChars}`);
+      assert.match(text, /\n {2}problem: no section is called "O+/, `${show} at ${maxChars}: ${text}`);
+      assert.match(text, /\n {2}problem: the 1 act after this one was not tried; correct this act and run again\n/, `${show} at ${maxChars}`);
     }
   }
 });

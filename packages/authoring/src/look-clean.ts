@@ -26,6 +26,9 @@ export function cleanText(text: string, max = MAX_LINE): string {
     .join('\n');
 }
 
+/** The time zone a look's host gives every person, so that the same look gives the same text on every machine. */
+export const LOOK_TIME_ZONE = 'UTC';
+
 /** A short text for one line, cleaned. */
 export function clean(value: unknown, max = 300): string {
   return terminalText(value, max);

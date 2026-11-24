@@ -9,7 +9,7 @@
  * says what was left out. Every string is cleaned for a terminal as it is
  * put into the result.
  */
-import { clean, cleanLine } from './look-clean.ts';
+import { LOOK_TIME_ZONE, clean, cleanLine } from './look-clean.ts';
 import type { LookResult, LookScreen } from './look.ts';
 
 /** Roles named for a person, at most, and the longest name of one; the rest are counted. */
@@ -116,7 +116,7 @@ function headLines(r: LookResult): string[] {
   if (r.checks !== undefined) out.push(`checks: passed, ${warningWords(r.checks.warnings)}`);
   if (!r.ok) out.push(one(`not opened: ${r.failure ?? 'the definition does not pass its checks'}`));
   if (r.person !== undefined) out.push(one(`looking as: ${text(r.person.id)} "${text(r.person.name)}", ${personWords(r.person)}`));
-  if (r.clock !== undefined) out.push(one(`clock: ${text(r.clock)}, moved only by a wait act`));
+  if (r.clock !== undefined) out.push(one(`clock: ${text(r.clock)}, time zone ${LOOK_TIME_ZONE}, moved only by a wait act`));
   return out;
 }
 
@@ -174,8 +174,35 @@ function screenLine(l: string): string {
   return l.startsWith('problem:') ? `  | ${l}` : `  ${l}`;
 }
 
-function screenLines(s: LookScreen, i: number): string[] {
-  return [one(`screen ${i + 1}: ${text(s.after)}`), ...lines(text(s.text)).map(screenLine), ...s.problems.map((p) => `  problem: ${one(p)}`)];
+function screenLines(s: LookScreen, n: number): string[] {
+  return [one(`screen ${n}: ${text(s.after)}`), ...lines(text(s.text)).map(screenLine), ...s.problems.map((p) => `  problem: ${one(p)}`)];
+}
+
+/** The largest screen number a result gives. */
+const MAX_SCREEN_NUMBER = 100_000;
+
+/** A screen's number: the one it gives when that comes after the screen before it, else one more than that one. */
+function numberOf(s: LookScreen, previous: number): number {
+  const n = s.number;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > previous && n <= MAX_SCREEN_NUMBER ? n : previous + 1;
+}
+
+/** The line that stands for screens left out of the text, from `from` to `to`. */
+export function leftOutWords(from: number, to: number): string {
+  return from === to ? `(screen ${from} is left out to keep the look within maxChars)` : `(screens ${from} to ${to} are left out, ${to - from + 1} in all, to keep the look within maxChars)`;
+}
+
+/** Every screen's lines, each under its number, with one line where screens were left out. */
+function allScreenLines(r: LookResult): string[] {
+  const out: string[] = [];
+  let previous = 0;
+  for (const s of r.screens) {
+    const n = numberOf(s, previous);
+    if (n > previous + 1) out.push(leftOutWords(previous + 1, n - 1));
+    out.push(...screenLines(s, n));
+    previous = n;
+  }
+  return out;
 }
 
 function noteLines(r: LookResult): string[] {
@@ -190,21 +217,53 @@ function noteLines(r: LookResult): string[] {
  * words, put under an indentation of its own.
  */
 export function lookLines(r: LookResult): string[] {
-  return [...headLines(r), ...diagnosticLines(r), ...warningLines(r), ...allAskedLines(r), ...sectionLines(r), ...keepsLines(r), ...r.screens.flatMap((s, i) => screenLines(s, i)), ...noteLines(r)];
+  return [...headLines(r), ...diagnosticLines(r), ...warningLines(r), ...allAskedLines(r), ...sectionLines(r), ...keepsLines(r), ...allScreenLines(r), ...noteLines(r)];
 }
 
 /** The line a screen's tree is given as when only the last screen is printed whole. */
 export const NOT_PRINTED = '(not printed: with show "last", only the last screen is printed whole)';
+/** The line a screen's tree is given as when the budget leaves no room for any of it. */
+export const NOT_PRINTED_BUDGET = '(not printed: no room was left for it within maxChars)';
+
+/** Lines a short form keeps, at most: questions, and diagnostics of the presenter; and the longest kept line. */
+const MAX_SHORT_QUESTIONS = 4;
+const MAX_SHORT_DIAGNOSTICS = 8;
+const MAX_SHORT_LINE = 500;
 
 /**
  * A screen that is not the last, as it is given when only the last is
- * printed whole: what led to it, its questions, its problem lines, and one
- * line in place of its tree. A question is a line of the presenter's own,
- * the only one of a screen's text that starts with `question `.
+ * printed whole: what led to it, its problem lines, and in place of its
+ * tree one line, then what a reader must not miss of the screen's text:
+ * that the session ended, each question waiting for its answer, and the
+ * presenter's diagnostics. These are lines of the presenter's own: the only
+ * ones of a screen's text that start with `session ended` or `question `,
+ * and the block from a line `diagnostics:` to the end. Each is cut at
+ * `MAX_SHORT_LINE` characters, and at most `MAX_SHORT_QUESTIONS` questions
+ * and `MAX_SHORT_DIAGNOSTICS` diagnostics are kept, with a count of the
+ * rest. Giving the short form of a short form changes nothing.
  */
 export function unprinted(s: LookScreen): LookScreen {
-  const questions = text(s.text).split('\n').filter((l) => l.startsWith('question '));
-  return { after: s.after, text: [NOT_PRINTED, ...questions].join('\n'), problems: s.problems };
+  const all = text(s.text).split('\n');
+  const at = all.indexOf('diagnostics:');
+  const before = at < 0 ? all : all.slice(0, at);
+  const ended = before.filter((l) => l.startsWith('session ended')).slice(0, 1).map((l) => cut(l, 100));
+  // The look's own lines about the permissions the act asked, already bounded.
+  const permissions = before.filter((l) => l.startsWith('permission: ') || l.startsWith('wakes pending: ')).slice(0, 8).map((l) => cut(l, MAX_SHORT_LINE));
+  const asked = before.filter((l) => l.startsWith('question '));
+  // A short form already counts the questions it left out in a line of its own.
+  const more = before.map((l) => /^and (\d+) more questions$/.exec(l)).reduce((n, m) => n + (m === null ? 0 : Number(m[1])), 0);
+  const questions = asked.slice(0, MAX_SHORT_QUESTIONS).map((l) => cut(l, MAX_SHORT_LINE));
+  const left = Math.max(0, asked.length - MAX_SHORT_QUESTIONS) + more;
+  if (left > 0) questions.push(`and ${left} more questions`);
+  const block = at < 0 ? [] : all.slice(at + 1);
+  // A short form already counts the diagnostics it left out in its last line.
+  const counted = /^ {2}and (\d+) more$/.exec(block[block.length - 1] ?? '');
+  const listed = counted === null ? block : block.slice(0, -1);
+  const beyond = Math.max(0, listed.length - MAX_SHORT_DIAGNOSTICS) + (counted === null ? 0 : Number(counted[1]));
+  const diagnostics = at < 0 ? [] : ['diagnostics:', ...listed.slice(0, MAX_SHORT_DIAGNOSTICS).map((l) => cut(l, MAX_SHORT_LINE)), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
+  const out: LookScreen = { after: s.after, text: [NOT_PRINTED, ...ended, ...questions, ...permissions, ...diagnostics].join('\n'), problems: s.problems };
+  if (s.number !== undefined) out.number = s.number;
+  return out;
 }
 
 /** The result with every screen but the last given as `unprinted` does. */
@@ -284,21 +343,205 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
     if (beyond > 0) out.keepsBeyond = beyond;
   }
   if (typeof r.actsNotTried === 'number' && Number.isSafeInteger(r.actsNotTried) && r.actsNotTried > 0) out.actsNotTried = Math.min(r.actsNotTried, MAX_ACTS_NOT_TRIED);
-  out.screens = (Array.isArray(r.screens) ? r.screens : []).map((s) => ({
-    after: one(s.after, 300),
-    text: lines(text(s.text)).join('\n'),
-    problems: (Array.isArray(s.problems) ? s.problems : []).map((p) => cut(one(p), MAX_PROBLEM)),
-  }));
+  let previous = 0;
+  out.screens = (Array.isArray(r.screens) ? r.screens : []).map((s) => {
+    const n = numberOf(s, previous);
+    const screen: LookScreen = {
+      after: one(s.after, 300),
+      text: lines(text(s.text)).join('\n'),
+      problems: (Array.isArray(s.problems) ? s.problems : []).map((p) => cut(one(p), MAX_PROBLEM)),
+    };
+    if (n !== previous + 1) screen.number = n;
+    previous = n;
+    return screen;
+  });
   return { r: out, own };
+}
+
+/** Problem lines of the last screen kept to the end: the act's own and the one that says how many acts were not tried. */
+const ENDING_PROBLEMS = 2;
+/** The shortest a kept problem line is cut to, and the least room a problem line is cut into. */
+const SHORTEST_PROBLEM = 160;
+
+/**
+ * The least room the last screen takes when its line and its problem lines
+ * are kept to the end (always with show "last", and with show "all" when it
+ * has problem lines): its line, the line in place of its tree, its first
+ * `ENDING_PROBLEMS` problem lines cut to `SHORTEST_PROBLEM`, and the line
+ * for screens left out before it.
+ */
+function endingSize(list: LookScreen[], show: 'all' | 'last'): number {
+  const last = list[list.length - 1];
+  if (last === undefined || (show === 'all' && last.problems.length === 0)) return 0;
+  const n = list.length;
+  return size([one(`screen ${n}: ${last.after}`), `  ${NOT_PRINTED_BUDGET}`, ...last.problems.slice(0, ENDING_PROBLEMS).map((p) => `  problem: ${cut(p, SHORTEST_PROBLEM)}`)]) + (n > 1 ? size([leftOutWords(1, n - 1)]) : 0);
+}
+
+/** Counts what was left out, for the note that says it. */
+type Count = (n: number, one: string, many: string) => void;
+
+/**
+ * Screen `s` (number `n`) within `room`: its line, then its problem lines,
+ * the first ones first and each cut to what is left when it does not fit
+ * whole (the first `ENDING_PROBLEMS` always, cut to `SHORTEST_PROBLEM` at
+ * the least), then as much of its tree as is left, cut with `[cut]`, or one
+ * line in place of it when none is. Undefined when not even its line fits,
+ * unless it `must` be kept: then its line and its first problem lines, each
+ * at its shortest, are kept even beyond `room`, and the last guard of
+ * `fitResult` makes room for them by taking what comes before them.
+ */
+function fitScreen(s: LookScreen, n: number, room: number, gone: string[], count: Count, must = false): { screen: LookScreen; size: number } | undefined {
+  const head = size([one(`screen ${n}: ${s.after}`)]);
+  const marker = size([`  ${NOT_PRINTED_BUDGET}`]);
+  if (head + marker > room && !must) return undefined;
+  let used = head + marker;
+  const problems: string[] = [];
+  // Room kept for the ending problem lines still to come, each at its shortest.
+  const later = (k: number): number => size(s.problems.slice(k + 1, ENDING_PROBLEMS).map((p) => `  problem: ${cut(p, SHORTEST_PROBLEM)}`));
+  for (const [k, p] of s.problems.entries()) {
+    const w = size([`  problem: ${p}`]);
+    if (used + w + later(k) <= room) {
+      problems.push(p);
+      used += w;
+      continue;
+    }
+    const left = room - used - later(k) - size(['  problem: ']);
+    if (k < ENDING_PROBLEMS && (must || left >= Math.min(SHORTEST_PROBLEM, p.length))) {
+      const c = cut(p, Math.max(left, SHORTEST_PROBLEM));
+      problems.push(c);
+      used += size([`  problem: ${c}`]);
+      continue;
+    }
+    break;
+  }
+  if (problems.length < s.problems.length) count(s.problems.length - problems.length, `problem line of screen ${n}`, `problem lines of screen ${n}`);
+  if (problems.some((p, k) => p !== s.problems[k])) gone.push(`the end of a problem line of screen ${n}`);
+  // The tree takes what is left: the marker's room is the tree's own once a line of it fits.
+  const treeRoom = room - used + marker - size(['  [cut]']);
+  const all = lines(s.text);
+  const kept: string[] = [];
+  let t = 0;
+  for (const l of all) {
+    const w = screenLine(l).length + 1;
+    if (t + w > treeRoom) {
+      const part = treeRoom - t - 5;
+      if (part > 20) kept.push(cut(l, part));
+      break;
+    }
+    t += w;
+    kept.push(l);
+  }
+  const whole = kept.length === all.length && (all.length === 0 || kept[kept.length - 1] === all[all.length - 1]);
+  const text = whole ? s.text : kept.length === 0 ? NOT_PRINTED_BUDGET : [...kept, '[cut]'].join('\n');
+  if (!whole) gone.push(kept.length === 0 ? `the tree of screen ${n}` : `the rest of screen ${n}`);
+  const screen: LookScreen = { after: s.after, text, problems };
+  if (s.number !== undefined) screen.number = s.number;
+  return { screen, size: size(screenLines(screen, n)) };
+}
+
+/** The screens with a number only where screens before them were left out. */
+function tidyNumbers(screens: LookScreen[]): LookScreen[] {
+  let previous = 0;
+  return screens.map((s) => {
+    const n = numberOf(s, previous);
+    const { number: _n, ...rest } = s;
+    const out: LookScreen = n === previous + 1 ? rest : { ...rest, number: n };
+    previous = n;
+    return out;
+  });
+}
+
+/** Drops one screen that is not the last: with show "last" the oldest, else the latest before the last. The last keeps its number. */
+function dropEarlier(screens: LookScreen[], show: 'all' | 'last'): void {
+  let previous = 0;
+  const numbers = screens.map((s) => (previous = numberOf(s, previous)));
+  const at = show === 'last' ? 0 : screens.length - 2;
+  screens.splice(at, 1);
+  numbers.splice(at, 1);
+  for (const [k, s] of screens.entries()) screens[k] = { ...s, number: numbers[k]! };
+}
+
+/**
+ * The screens within `room`. The last screen's line and its problem lines
+ * are the last thing the budget takes: room for them is set aside first.
+ * With show "last" the last screen is fitted first, its tree included, and
+ * the earlier screens (short forms by then) get what is left, the oldest
+ * left out first. With show "all" the screens are fitted in order; the one
+ * that reaches the budget has its tree cut and its problem lines kept, the
+ * screens after it are left out, and the last one keeps its line and its
+ * problem lines when it has any. Every screen keeps its number, and a line
+ * stands where screens were left out.
+ */
+function fitScreens(list: LookScreen[], room: number, show: 'all' | 'last', gone: string[], count: Count): LookScreen[] {
+  if (list.length === 0) return [];
+  let previous = 0;
+  const numbers = list.map((s) => (previous = numberOf(s, previous)));
+  const total = numbers[numbers.length - 1]!;
+  const numbered = (s: LookScreen, k: number): LookScreen => ({ ...s, number: numbers[k]! });
+  const gap = (from: number, to: number): number => (to >= from ? size([leftOutWords(from, to)]) : 0);
+  const L = list.length - 1;
+  const lastOf = (r: number, quiet = false): { screen: LookScreen; size: number } | undefined => fitScreen(numbered(list[L]!, L), total, r, quiet ? [] : gone, quiet ? () => {} : count, true);
+  if (show === 'last' || L === 0) {
+    const last = lastOf(room - gap(1, total - 1));
+    if (last === undefined) {
+      count(list.length, 'screen', 'screens');
+      return [];
+    }
+    const left = room - last.size;
+    // The earlier screens, newest first, while they fit with the line for those left out before them.
+    let first = L;
+    let used = 0;
+    for (let k = L - 1; k >= 0; k--) {
+      const n = size(screenLines(list[k]!, numbers[k]!));
+      if (used + n + gap(1, numbers[k]! - 1) > left) break;
+      used += n;
+      first = k;
+    }
+    if (first > 0) count(first, 'earlier screen', 'earlier screens');
+    return [...list.slice(first, L).map((s, k) => numbered(s, first + k)), last.screen];
+  }
+  const ending = list[L]!.problems.length > 0 ? lastOf(room, true) : undefined;
+  const reserve = ending === undefined ? 0 : size([one(`screen ${total}: ${list[L]!.after}`), `  ${NOT_PRINTED_BUDGET}`, ...ending.screen.problems.map((p) => `  problem: ${p}`)]) + gap(1, total - 1);
+  const out: LookScreen[] = [];
+  let left = room;
+  for (let k = 0; k <= L; k++) {
+    const s = numbered(list[k]!, k);
+    const n = size(screenLines(s, numbers[k]!));
+    if (k === L) {
+      const fitted = lastOf(left);
+      if (fitted !== undefined) out.push(fitted.screen);
+      else count(1, 'screen', 'screens');
+      return out;
+    }
+    if (n + reserve <= left) {
+      out.push(s);
+      left -= n;
+      continue;
+    }
+    // This screen reaches the budget: its tree is cut and its problem lines are kept, and the screens after it are left out.
+    const fitted = fitScreen(s, numbers[k]!, left - reserve, gone, count);
+    if (fitted !== undefined) {
+      out.push(fitted.screen);
+      left -= fitted.size;
+    } else count(1, 'screen', 'screens');
+    const dropped = L - k - 1 + (ending === undefined ? 1 : 0);
+    if (dropped > 0) count(dropped, 'later screen', 'later screens');
+    if (ending !== undefined) {
+      const last = lastOf(left);
+      if (last !== undefined) out.push(last.screen);
+    }
+    return out;
+  }
+  return out;
 }
 
 /**
  * The result within `maxChars`: `lookLines(result)` joined with line ends
- * is at most that long. When it would be longer, what comes last is left
- * out first: screens after the one that reaches the budget, then the rest
- * of that screen's text and its problem lines; the notes keep at most a
- * quarter of the budget and the diagnostics what is left. One note says
- * what was left out.
+ * is at most that long. When it would be longer, the notes keep at most a
+ * quarter of the budget and the diagnostics what is left, and the screens
+ * are fitted as `fitScreens` says: a screen's tree is cut before its
+ * problem lines, and the last screen's line and its first problem lines
+ * are the last thing the budget takes. One note says what was left out.
  */
 export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'last' = 'all'): LookResult {
   const { r, own } = normalized(show === 'last' ? lastOnly(result) : result, maxChars);
@@ -324,6 +567,9 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
   }
   r.notes.push(...own);
   let room = maxChars - RESERVE - size(headLines(r)) - size(allAskedLines(r)) - size(noteLines(r)) - (r.notes.length === 0 ? size(['notes:']) : 0);
+  // The last screen's line and its first problem lines come before the warnings, the diagnostics, the sections and the keeps.
+  const ending = endingSize(r.screens, show);
+  room -= ending;
   if (Array.isArray(r.warnings) && r.warnings.length > 0) {
     const kept: NonNullable<LookResult['warnings']> = [];
     let n = size(['warnings:']);
@@ -371,43 +617,15 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
     r.keepsBeyond = (r.keepsBeyond ?? 0) + all.length - r.keeps.length;
   }
   room -= size(keepsLines(r));
-  const screens: LookScreen[] = [];
-  for (const [i, s] of r.screens.entries()) {
-    const n = size(screenLines(s, i));
-    if (n <= room) {
-      screens.push(s);
-      room -= n;
-      continue;
-    }
-    // This screen reaches the budget: its text is cut there, and its problem lines and every later screen are left out.
-    const head = size([one(`screen ${i + 1}: ${s.after}`)]);
-    const textRoom = room - head - size(['  [cut]']);
-    if (textRoom > 0) {
-      const kept: string[] = [];
-      let used = 0;
-      for (const l of lines(s.text)) {
-        const w = screenLine(l).length + 1;
-        if (used + w > textRoom) {
-          const part = textRoom - used - 5;
-          if (part > 20) kept.push(cut(l, part));
-          break;
-        }
-        used += w;
-        kept.push(l);
-      }
-      screens.push({ after: s.after, text: [...kept, '[cut]'].join('\n'), problems: [] });
-      gone.push(`the rest of screen ${i + 1}`);
-      count(s.problems.length, 'problem line', 'problem lines');
-      count(r.screens.length - i - 1, 'later screen', 'later screens');
-    } else count(r.screens.length - i, 'screen', 'screens');
-    break;
-  }
-  r.screens = screens;
+  room += ending;
+  r.screens = fitScreens(r.screens, room, show, gone, count);
   if (gone.length > 0) r.notes.push(cut(`to keep the look within maxChars (${maxChars} characters in all), these were left out: ${gone.join(', ')}`, RESERVE - 10));
-  // A last guard, whatever the shares gave: what comes last goes first, and the notes about what was cut stay.
+  // A last guard, whatever the shares gave: the last screen's line and its first problem lines go last, and the notes about what was cut stay.
   const fixed = own.length + (gone.length > 0 ? 1 : 0);
   while (size(lookLines(r)) > maxChars) {
-    if (r.screens.length > 0) r.screens.pop();
+    const last = r.screens[r.screens.length - 1];
+    if (r.screens.length > 1 && (show === 'last' || last!.problems.length > 0)) dropEarlier(r.screens, show);
+    else if (r.screens.length > 1) r.screens.pop();
     else if (r.notes.length > fixed) r.notes.splice(r.notes.length - fixed - 1, 1);
     else if (Array.isArray(r.diagnostics) && r.diagnostics.length > 0) r.diagnostics.pop();
     else if (Array.isArray(r.warnings) && r.warnings.length > 0) r.warnings.pop();
@@ -421,12 +639,17 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
       r.sections.pop();
       r.sectionsBeyond = (r.sectionsBeyond ?? 0) + 1;
     }
+    else if (last !== undefined && last.text !== NOT_PRINTED_BUDGET) r.screens[0] = { ...last, text: NOT_PRINTED_BUDGET };
+    else if (last !== undefined && last.problems.length > ENDING_PROBLEMS) r.screens[0] = { ...last, problems: last.problems.slice(0, ENDING_PROBLEMS) };
     else if (r.notes.length > 0) r.notes.pop();
     // The head lines are bounded so that they fit the smallest budget; a result built elsewhere with a smaller one loses these too.
     else if (r.failure !== undefined && r.failure.length > 200) r.failure = cut(r.failure, 200);
     else if (r.person !== undefined && r.person.roles.length > 0) r.person = { ...r.person, rolesBeyond: (r.person.rolesBeyond ?? 0) + r.person.roles.length, roles: [] };
+    else if (last !== undefined && last.problems.some((p) => p.length > SHORTEST_PROBLEM)) r.screens[0] = { ...last, problems: last.problems.map((p) => cut(p, SHORTEST_PROBLEM)) };
     else if (r.asked.length > 0) r.asked.pop();
+    else if (last !== undefined) r.screens.pop();
     else break;
   }
+  r.screens = tidyNumbers(r.screens);
   return r;
 }
