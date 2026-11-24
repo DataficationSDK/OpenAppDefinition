@@ -40,5 +40,5 @@ export type { InfoOptions, InfoPart } from './info.ts';
 export { validateDecisions } from './decisions.ts';
 export { terminalText } from './text.ts';
 export { writeFileAtomic } from './fsutil.ts';
-export { FILE_CSP, iconSvg, manifestJson, pageCsp, pageHtml } from './page.ts';
-export type { PageData } from './page.ts';
+export { FILE_CSP, bundleScript, codeFromStrings, iconSvg, manifestJson, pageCsp, pageHtml } from './page.ts';
+export type { BundleOptions, PageData, ScriptBundle } from './page.ts';

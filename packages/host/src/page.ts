@@ -11,7 +11,7 @@
  * `data:` and the network origins the app's egress capabilities name, and
  * nothing else: no frames, no workers, no objects, no forms, no base URL.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,19 +31,21 @@ export interface PageBundle {
 
 let bundle: Promise<PageBundle> | undefined;
 
-/** Refuses every import of a Node built-in module. */
-const noNodeBuiltins: Plugin = {
-  name: 'no-node-builtins',
-  setup(b) {
-    b.onResolve({ filter: /.*/ }, (args) => {
-      const bare = args.path.split('/')[0] ?? args.path;
-      if (args.path.startsWith('node:') || BUILTINS.has(args.path) || (BUILTINS.has(bare) && !args.path.startsWith('.'))) {
-        return { errors: [{ text: `the Node built-in ${JSON.stringify(args.path)} would end up in the page (imported by ${relative(PACKAGE_DIR, args.importer)})` }] };
-      }
-      return undefined;
-    });
-  },
-};
+/** Refuses every import of a Node built-in module, naming the importer relative to `base`. */
+function noNodeBuiltins(base: string): Plugin {
+  return {
+    name: 'no-node-builtins',
+    setup(b) {
+      b.onResolve({ filter: /.*/ }, (args) => {
+        const bare = args.path.split('/')[0] ?? args.path;
+        if (args.path.startsWith('node:') || BUILTINS.has(args.path) || (BUILTINS.has(bare) && !args.path.startsWith('.'))) {
+          return { errors: [{ text: `the Node built-in ${JSON.stringify(args.path)} would end up in the page (imported by ${relative(base, args.importer)})` }] };
+        }
+        return undefined;
+      });
+    },
+  };
+}
 
 /** Workspace packages have no side effects at import, so modules the page does not use are dropped. */
 const workspaceSideEffectFree: Plugin = {
@@ -58,6 +60,21 @@ const workspaceSideEffectFree: Plugin = {
   },
 };
 
+/** Loads the given text in the place of each named module; imports in the text resolve from the module's own folder. */
+function replaced(modules: ReadonlyMap<string, string>): Plugin {
+  const escaped = [...modules.keys()].map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return {
+    name: 'replaced-modules',
+    setup(b) {
+      if (modules.size === 0) return;
+      b.onLoad({ filter: new RegExp(`^(?:${escaped.join('|')})$`) }, (args) => {
+        const contents = modules.get(args.path);
+        return contents === undefined ? undefined : { contents, loader: 'js', resolveDir: dirname(args.path) };
+      });
+    },
+  };
+}
+
 /** What compiles code from strings at run time, which the page's policy does not allow. */
 export function codeFromStrings(text: string): string[] {
   return [
@@ -66,38 +83,78 @@ export function codeFromStrings(text: string): string[] {
   ].filter((x) => x !== '');
 }
 
+export interface BundleOptions {
+  /** The module the script starts from, by absolute path. */
+  entry: string;
+  /** `esm` for a module script, as the host's page loads it, or `iife` for a classic script. Default: `esm`. */
+  format?: 'esm' | 'iife';
+  /** Modules whose text is replaced, by absolute path, with JavaScript to load in their place. Imports in that text resolve from the replaced module's folder. */
+  replace?: Readonly<Record<string, string>>;
+  /** The folder the bundler works from, and the importers of a refused Node built-in are named relative to. Default: the folder of `entry`. */
+  base?: string;
+}
+
+export interface ScriptBundle extends PageBundle {
+  /** How many bytes of the script each module gave, by absolute path. */
+  inputs: Record<string, number>;
+}
+
+/**
+ * Bundles a script for a page as the host bundles its own: for browsers of
+ * the same target, minified, every import of a Node built-in refused, and
+ * workspace packages treated as free of side effects. Rejects with a
+ * `host.build` error that says why when the script cannot be built.
+ */
+export async function bundleScript(options: BundleOptions): Promise<ScriptBundle> {
+  let esbuild: typeof import('esbuild');
+  try {
+    esbuild = await import('esbuild');
+  } catch (e) {
+    throw new HostError('host.build', `The page could not be built: esbuild is not available (${messageOf(e)}).`, { cause: e });
+  }
+  try {
+    const base = options.base ?? dirname(options.entry);
+    const modules = new Map<string, string>();
+    for (const [path, text] of Object.entries(options.replace ?? {})) modules.set(realPath(path), text);
+    const result = await esbuild.build({
+      entryPoints: [options.entry],
+      bundle: true,
+      write: false,
+      format: options.format ?? 'esm',
+      platform: 'browser',
+      target: ['es2022', 'chrome111', 'firefox113', 'safari16.4'],
+      minify: true,
+      legalComments: 'none',
+      sourcemap: false,
+      conditions: ['browser'],
+      logLevel: 'silent',
+      metafile: true,
+      absWorkingDir: base,
+      plugins: [noNodeBuiltins(base), workspaceSideEffectFree, replaced(modules)],
+    });
+    const file = result.outputFiles[0];
+    if (file === undefined) throw new Error('esbuild wrote nothing');
+    const inputs: Record<string, number> = {};
+    for (const output of Object.values(result.metafile.outputs)) {
+      for (const [path, info] of Object.entries(output.inputs)) inputs[join(base, path)] = info.bytesInOutput;
+    }
+    return { script: file.text, needs: codeFromStrings(file.text), inputs };
+  } catch (e) {
+    throw new HostError('host.build', `The page could not be built: ${messageOf(e)}`, { cause: e });
+  }
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
 /** The page's script, bundled once per process. */
 export function pageBundle(): Promise<PageBundle> {
-  bundle ??= (async () => {
-    let esbuild: typeof import('esbuild');
-    try {
-      esbuild = await import('esbuild');
-    } catch (e) {
-      throw new HostError('host.build', `The page could not be built: esbuild is not available (${messageOf(e)}).`, { cause: e });
-    }
-    try {
-      const result = await esbuild.build({
-        entryPoints: [ENTRY],
-        bundle: true,
-        write: false,
-        format: 'esm',
-        platform: 'browser',
-        target: ['es2022', 'chrome111', 'firefox113', 'safari16.4'],
-        minify: true,
-        legalComments: 'none',
-        sourcemap: false,
-        conditions: ['browser'],
-        logLevel: 'silent',
-        absWorkingDir: PACKAGE_DIR,
-        plugins: [noNodeBuiltins, workspaceSideEffectFree],
-      });
-      const file = result.outputFiles[0];
-      if (file === undefined) throw new Error('esbuild wrote nothing');
-      return { script: file.text, needs: codeFromStrings(file.text) };
-    } catch (e) {
-      throw new HostError('host.build', `The page could not be built: ${messageOf(e)}`, { cause: e });
-    }
-  })();
+  bundle ??= bundleScript({ entry: ENTRY, base: PACKAGE_DIR }).then(({ script, needs }) => ({ script, needs }));
   bundle.catch(() => {
     bundle = undefined;
   });
