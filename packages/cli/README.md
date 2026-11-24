@@ -626,6 +626,11 @@ ends or on an interruption, and closes every app it runs.
 What an app may reach outside itself is allowed by you, in the app's page,
 and by nobody else: no tool answers a permission or approves one in advance.
 
+For a client that draws pages under tool calls, the tools also carry the
+app's screen: a preview of the app on its sample data, shown in the chat.
+`--no-screen` turns that off for every client, and the tools then answer in
+text only.
+
 `oad author --print-config [--drafts <dir>]` prints, instead of serving, the
 entry for an MCP client's configuration, with the absolute paths of this
 node and of the command:

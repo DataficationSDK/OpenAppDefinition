@@ -9,6 +9,8 @@ import { Readable } from 'node:stream';
 const LATEST_PROTOCOL_VERSION = '2025-06-18';
 import { desktopConfigPath } from '../src/commands/author.ts';
 import { repo, run, tempDir, writeJson } from './helpers.ts';
+import { main } from '../src/index.ts';
+import type { AuthoringModule, Io } from '../src/types.ts';
 
 const examples = join(repo, 'packages', 'authoring', 'guide', 'examples');
 const water = join(examples, 'water.oad.json');
@@ -175,4 +177,29 @@ test('the help names the three commands', async () => {
     assert.equal(r.code, 0);
     assert.match(r.stdout, new RegExp(`^Usage: oad ${command}`));
   }
+});
+
+test('oad author --no-screen serves without the app\'s screen, keeps the flag in the printed entry, and the help says what it does', async () => {
+  const given: Record<string, unknown>[] = [];
+  const authoring = async (): Promise<AuthoringModule> =>
+    ({
+      serveAuthoringStdio: async (options: Record<string, unknown>) => {
+        given.push(options);
+        return { close: async () => {}, closed: Promise.resolve() };
+      },
+    }) as unknown as AuthoringModule;
+  const io = (): Io => ({ stdout: () => {}, stderr: () => {}, stdin: Readable.from([]), cwd: '/var', isTTY: {}, env: { HOME: '/home/someone' }, authoring });
+  assert.equal(await main(['author', '--no-screen', '--drafts', 'd'], io()), 0);
+  assert.equal(await main(['author', '--drafts', 'd'], io()), 0);
+  assert.equal(given.length, 2);
+  assert.equal(given[0]!['screen'], false);
+  assert.equal(given[0]!['drafts'], '/var/d');
+  assert.equal('screen' in given[1]!, false);
+  const printed = await run(['author', '--print-config', '--no-screen', '--drafts', 'my-drafts'], { cwd: '/var' });
+  assert.deepEqual((JSON.parse(printed.stdout) as { mcpServers: { 'oad-author': { args: string[] } } }).mcpServers['oad-author'].args.slice(1), ['author', '--drafts', '/var/my-drafts', '--no-screen']);
+  const plain = await run(['author', '--print-config'], { env: { HOME: '/home/someone' } });
+  assert.deepEqual((JSON.parse(plain.stdout) as { mcpServers: { 'oad-author': { args: string[] } } }).mcpServers['oad-author'].args.slice(1), ['author']);
+  const help = (await run(['help', 'author'])).stdout;
+  assert.match(help, /\n {2}--no-screen {13}do not show the app's screen in the chat, for any\n {26}client; the tools answer in text only\n/);
+  assert.match(help, /show its screen in the chat: a\npreview of the app on its sample data that keeps nothing\./);
 });

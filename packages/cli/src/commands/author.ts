@@ -39,7 +39,7 @@ async function authoring(ctx: Context): Promise<AuthoringModule | undefined> {
   }
 }
 
-export const AUTHOR_OPTIONS: OptionSpecs = { help: {}, drafts: { value: true }, 'print-config': {} };
+export const AUTHOR_OPTIONS: OptionSpecs = { help: {}, drafts: { value: true }, 'print-config': {}, 'no-screen': {} };
 export const GUIDE_OPTIONS: OptionSpecs = { help: {}, example: { value: true }, sample: {} };
 export const LOOK_OPTIONS: OptionSpecs = {
   help: {},
@@ -129,8 +129,9 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
   expectPositionals(parsed, []);
   const given = one(parsed, 'drafts');
   const drafts = given === undefined ? join(homeOf(ctx), 'oad-drafts') : ctx.path(given);
+  const noScreen = parsed.flags.has('no-screen');
   if (parsed.flags.has('print-config')) {
-    const args = [entryFile(), 'author', ...(given === undefined ? [] : ['--drafts', drafts])];
+    const args = [entryFile(), 'author', ...(given === undefined ? [] : ['--drafts', drafts]), ...(noScreen ? ['--no-screen'] : [])];
     ctx.out(json({ mcpServers: { 'oad-author': { command: process.execPath, args } } }));
     ctx.err(`The Claude desktop app keeps this in ${desktopConfigPath(process.platform, homeOf(ctx), ctx.io.env['APPDATA'])}: add the "oad-author" entry to its "mcpServers", then restart the app.\n`);
     return EXIT_OK;
@@ -145,6 +146,7 @@ export async function authorCommand(argv: readonly string[], ctx: Context): Prom
       stdin: ctx.io.stdin,
       stdout: textStream((text) => ctx.io.stdout(text)),
       log: (line) => ctx.err(`${inline(String(line), 4000)}\n`),
+      ...(noScreen ? { screen: false } : {}),
     });
   } catch (error) {
     ctx.err(`oad: the authoring tools could not start: ${inline(error instanceof Error ? error.message : String(error), 2000)}\n`);

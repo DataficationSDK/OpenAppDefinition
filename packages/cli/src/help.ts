@@ -486,6 +486,10 @@ closes every app it runs.
 What an app may reach outside itself is allowed by the person, in the app's
 page, and by nobody else: no tool answers a permission.
 
+For a client that draws pages under tool calls, the tools that create,
+change, take back or open an app also show its screen in the chat: a
+preview of the app on its sample data that keeps nothing.
+
 Options:
   --drafts <dir>          the drafts folder (default: oad-drafts in your home
                           folder; it is made, readable by you only, when it
@@ -493,6 +497,8 @@ Options:
   --print-config          print the entry for an MCP client's configuration
                           and where the Claude desktop app keeps that file,
                           instead of serving
+  --no-screen             do not show the app's screen in the chat, for any
+                          client; the tools answer in text only
 `,
   guide: `Usage: oad guide [<topic>] [options]
 
