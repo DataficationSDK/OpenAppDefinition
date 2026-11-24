@@ -641,7 +641,7 @@ Rules always act as the app principal, on behalf of a person, or of the principa
 - A schedule (`every`, `refresh.every`) that fell due more than once while the app was not running, or across a jump of the clock, fires once when it resumes, not once per missed interval.
 - Hosts MUST bound rule cascades (a rule's writes triggering further rules). The limit is 16 levels, counting only rules whose `if` held: a rule that would run more than 16 levels below the work that started the cascade does not run, and `rule.cascade` is recorded in the audit log against that work.
 - A capability event that follows from a call made in a cascade, as a store's event that a record changed follows the write that changed it, is a level of that cascade as a rule is: the rules it fires and the reads it causes count from the level of the call, also in another instance that receives the event. So a rule that writes to a capability whose events fire it settles and does not run without end. A scheduler `wake` whose time lay after the call that scheduled it starts new work, because time caused it; a wake that was already due when it was scheduled is a level of the cascade that scheduled it.
-- Hosts MAY enforce a minimum interval for `every`. A host that renders a visual surface SHOULD support intervals down to 16 ms.
+- Hosts MAY enforce a minimum interval for `every`, and MAY hold a flow's `after` (section 10) to the same minimum: a transition whose duration is shorter is taken when the minimum has passed. A host that renders a visual surface SHOULD support intervals down to 16 ms.
 
 ## 10. Flows
 
