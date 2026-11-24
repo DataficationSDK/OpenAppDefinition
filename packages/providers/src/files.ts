@@ -91,6 +91,29 @@ export interface FileStoreOptions {
   maxBytesPerPerson?: number;
   /** Prefix of issued `uri` values. Default `oad-file:`. */
   uriPrefix?: string;
+  /**
+   * The host's own check, called before every file enters an app instance
+   * (`add`, and `give` to an instance that could not read it yet), once the
+   * store's own limits allow it. It may refuse by throwing an error whose
+   * message is words for the person; the store then fails with those words,
+   * and nothing is stored or counted. A host uses it to keep room in an
+   * instance for some of its people (its owner, say), whatever way a file
+   * comes in: chosen, captured, saved or produced by a provider, or handed
+   * over by the host.
+   */
+  check?: (entry: FileEntry) => void;
+}
+
+/** What `FileStoreOptions.check` is told about a file about to enter an app instance. */
+export interface FileEntry {
+  /** The file's size in bytes. */
+  size: number;
+  /** The instance it is for. */
+  app: AppRef;
+  /** The person who hands it over or for whom it is made, or null when no person does (the host, a sample made for nobody). */
+  person: string | null;
+  /** How it comes in. */
+  via: FileVia;
 }
 
 /** How a file came to an app instance. */
@@ -255,9 +278,12 @@ export class FileStore {
   private readonly perPerson = new Map<string, { files: number; bytes: number }>();
   private totalBytes = 0;
   private readonly listeners = new Set<(change: FileStoreChange) => void>();
+  private readonly check: ((entry: FileEntry) => void) | undefined;
 
   constructor(options: FileStoreOptions = {}) {
     this.ids = options.insecureIdsForTests ?? secretIds();
+    if (options.check !== undefined && typeof options.check !== 'function') throw new TypeError('check must be a function');
+    this.check = options.check;
     this.clock = options.clock ?? new SystemClock();
     this.maxFileBytes = limitOption(options.maxFileBytes, 'maxFileBytes', 10 * 1024 * 1024);
     this.maxFiles = limitOption(options.maxFiles, 'maxFiles', 1000);
@@ -344,9 +370,22 @@ export class FileStore {
     if (p.bytes + bytes > this.maxBytesPerPerson) fail(`the files you have given this app would take more than the ${this.maxBytesPerPerson} bytes allowed`);
   }
 
+  /** Asks the host's check, when there is one, turning its refusal into the store's own. */
+  private askCheck(instance: string, h: Handing, size: number): void {
+    if (this.check === undefined) return;
+    try {
+      this.check({ size, app: appOfKey(instance), person: h.person, via: h.via });
+    } catch (e) {
+      const message = e instanceof Error && typeof e.message === 'string' && e.message.length > 0 ? e.message : 'the host refused the file';
+      fail(message);
+    }
+  }
+
   /**
    * Adds a file for an app instance and returns its reference. `from` says
-   * who handed it to the instance and how; without it, the host did.
+   * who handed it to the instance and how; without it, the host did. The
+   * host's `check`, when there is one, is asked last, once the store's own
+   * limits allow the file.
    */
   add(content: FileContent, owner: AppRef, from?: HandedBy): FileRef {
     const handing = handingOf(from);
@@ -360,6 +399,7 @@ export class FileStore {
     if (this.byId.size >= this.maxFiles || this.totalBytes + bytes.byteLength > this.maxBytes) fail('the file store is full');
     const key = instanceKey(owner);
     this.checkRoom(key, handing, bytes.byteLength);
+    this.askCheck(key, handing, bytes.byteLength);
     const id = nextId(this.ids);
     const uri = `${this.prefix}${nextId(this.ids)}`;
     if (this.byId.has(id) || this.byUri.has(uri)) fail('the host could not issue an identifier');
@@ -384,6 +424,7 @@ export class FileStore {
     if (!f.owners.has(key)) {
       const handing = handingOf(from);
       this.checkRoom(key, handing, f.bytes.byteLength);
+      this.askCheck(key, handing, f.bytes.byteLength);
       f.owners.set(key, handing);
       this.count(key, handing, 1, f.bytes.byteLength);
       this.emit({ kind: 'given', id });
@@ -653,7 +694,15 @@ export function filesProvider(options: FilesOptions = {}): FilesProvider {
             if (!result.done || result.files === undefined) return [];
             // Whatever the host returned, only files of an accepted kind, and one unless several were asked for, reach the app.
             const usable = result.files.filter((f) => isObject(f) && typeof f.mediaType === 'string' && accept.some((k) => isKind(f.mediaType, k)));
-            return (multiple ? usable : usable.slice(0, 1)).map((f) => store.add(f, app, { person, via: 'pick' }));
+            // All or nothing: when one file is refused, the ones added before it are removed again.
+            const added: FileRef[] = [];
+            try {
+              for (const f of multiple ? usable : usable.slice(0, 1)) added.push(store.add(f, app, { person, via: 'pick' }));
+            } catch (e) {
+              for (const r of added) store.delete(r.id);
+              throw e;
+            }
+            return added;
           }
           if (operation === 'read') {
             const v = readInput(input, 'read', ['file', 'as']);

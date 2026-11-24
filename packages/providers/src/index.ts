@@ -12,7 +12,7 @@ export type { PendingWake, SchedulerChange, SchedulerOptions, SchedulerProvider,
 export { HTTP_DEFAULT_MAX_BYTES, buildUrl, canonicalOrigin, checkPath, httpProvider } from './http.ts';
 export type { FetchLike, HttpOptions, HttpProvider, HttpSecret, HttpSecrets } from './http.ts';
 export { FILE_KINDS, FileStore, filesProvider, isKind, mediaTypeOf } from './files.ts';
-export type { FileContent, FileHanding, FileKind, FileRef, FileStoreChange, FileStoreOptions, FileVia, FilesOptions, FilesProvider, HandedBy, StoredFileRecord } from './files.ts';
+export type { FileContent, FileEntry, FileHanding, FileKind, FileRef, FileStoreChange, FileStoreOptions, FileVia, FilesOptions, FilesProvider, HandedBy, StoredFileRecord } from './files.ts';
 export { mediaProvider, placeholderPhoto, placeholderRecording } from './media.ts';
 export type { MediaOptions, MediaProvider } from './media.ts';
 export { APPROXIMATE_ACCURACY_METERS, APPROXIMATE_CELL_DEGREES, coarsen, locationProvider } from './location.ts';

@@ -534,3 +534,73 @@ test('files: three people on one instance each pick their own files; none is ask
   const j = await connect(filesProvider({ store: s, interactions: person }), {}, appB);
   assert.equal(((await j.call('pick', {}, ctx(alice))) as FileRef[]).length, 1);
 });
+
+test('file store: the host\'s check is asked before every way a file enters an instance, and a refusal stores and counts nothing', async () => {
+  const told: string[] = [];
+  let refuse = (_via: string): boolean => false;
+  const s = new FileStore({
+    insecureIdsForTests: counter('f'),
+    clock: new ManualClock(),
+    maxFileBytes: 64,
+    maxFilesPerInstance: 8,
+    check: (entry) => {
+      told.push(`${entry.via} ${entry.person ?? 'nobody'} ${entry.app.instance} ${entry.size}`);
+      if (refuse(entry.via)) throw new Error('the room kept for others is used up');
+    },
+  });
+  const two = { name: 'two.txt', mediaType: 'text/plain', bytes: 'two' };
+  const person = asks({ answers: { pickFiles: { done: true, files: [photo, two] }, saveFile: { done: true }, capturePhoto: { done: true, file: photo } } });
+  const files = await connect(filesProvider({ store: s, interactions: person }), {}, appA);
+  const cam = await connect(mediaProvider({ store: s, interactions: person }), {}, appA, 'camera');
+  const picked = (await files.call('pick', { accept: ['any'], multiple: true }, ctx())) as FileRef[];
+  assert.equal(picked.length, 2);
+  await files.call('save', { name: 'a.txt', content: 'hi' }, ctx(bob));
+  await cam.call('capturePhoto', {}, ctx(carol));
+  const handed = s.add({ name: 'h.txt', mediaType: 'text/plain', bytes: 'h' }, appA);
+  s.give(handed.id, appB, { person: 'alice' });
+  s.give(handed.id, appB, { person: 'alice' });
+  assert.deepEqual(told, ['pick alice a-1 4', 'pick alice a-1 3', 'save bob a-1 2', 'capture carol a-1 4', 'host nobody a-1 1', 'pick alice b-1 1'], 'once for each file entering an instance; a give to an instance that already reads it is not asked again');
+
+  // A file the store's own limits refuse is never put to the check.
+  told.length = 0;
+  assert.throws(() => s.add({ name: 'big.txt', mediaType: 'text/plain', bytes: 'x'.repeat(65) }, appA), /larger than 64 bytes/);
+  assert.deepEqual(told, []);
+
+  // A refusal: the store fails with the check's words, and nothing is stored or counted, on every path.
+  const held = s.list().map((f) => f.id);
+  refuse = () => true;
+  assert.throws(() => s.add({ name: 'r.txt', mediaType: 'text/plain', bytes: 'r' }, appA, { person: 'bob' }), (e: unknown) => e instanceof ProviderError && e.message === 'the room kept for others is used up');
+  await refuses(files.call('save', { name: 'b.txt', content: 'hi' }, ctx(bob)), /room kept for others is used up/);
+  await refuses(cam.call('capturePhoto', {}, ctx(carol)), /room kept for others is used up/);
+  assert.throws(() => s.give(handed.id, { id: 'com.example.c', instance: 'c-1' }, { person: 'bob' }), /room kept for others is used up/);
+  assert.deepEqual(s.handings(handed.id).map((h) => h.app.instance), ['a-1', 'b-1']);
+  // A pick of several is all or nothing: the first file was let in, the second refused, and neither is kept.
+  let n = 0;
+  refuse = (via) => via === 'pick' && ++n === 2;
+  await refuses(files.call('pick', { accept: ['any'], multiple: true }, ctx()), /room kept for others is used up/);
+  assert.deepEqual(s.list().map((f) => f.id), held, 'nothing was stored');
+  // Nothing was counted either: the instance still has room for exactly the files it had room for.
+  refuse = () => false;
+  for (let i = held.filter((id) => s.handings(id).some((h) => h.app.instance === 'a-1')).length; i < 8; i++) s.add({ name: 'f.txt', mediaType: 'text/plain', bytes: 'f' }, appA);
+  assert.throws(() => s.add({ name: 'f.txt', mediaType: 'text/plain', bytes: 'f' }, appA), /most files allowed \(8\)/);
+});
+
+test('file store: the host\'s check is asked for a file a sample produces for the person of the call', async () => {
+  const { check } = await import('@openappdefinition/core');
+  const { join } = await import('node:path');
+  const { exampleRegistry, readJson, repo } = await import('./helpers.ts');
+  const { providersFor } = await import('../src/index.ts');
+  const linked = check(readJson(join(repo, 'examples/site-inspection/site-inspection.oad.json')), exampleRegistry()).linked!;
+  const sample = readJson(join(repo, 'examples/site-inspection/sample-data.json'));
+  const told: string[] = [];
+  const s = new FileStore({ clock: new ManualClock(), check: (e) => {
+    told.push(`${e.via} ${e.person}`);
+    throw new Error('no room for you');
+  } });
+  const set = providersFor(linked, { clock: new ManualClock(), newId: counter('n'), sample, files: s, interactions: scriptedInteractions({ answers: { capturePhoto: { done: true } } }) });
+  const camera = set.providers.find((p) => p.contract === 'org.openappdefinition.core:media')!;
+  const instance = await camera.connect({}, { app: appA, alias: 'camera' });
+  await refuses(instance.call('capturePhoto', { facing: 'back' }, ctx(bob)), /no room for you/);
+  assert.deepEqual(told, ['sample bob']);
+  assert.equal(s.list().length, 0);
+});
