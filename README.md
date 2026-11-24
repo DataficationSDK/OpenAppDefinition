@@ -39,7 +39,8 @@ The specification also has chapters on [expressions](spec/0.2/expressions.md) an
 | [`view`](packages/view) | Resolves a running app's view into a plain tree that any painter can draw, with a session protocol for painters in another process. |
 | [`web`](packages/web) | Draws a resolved view in a browser, and provides the permission sheet, the confirmation dialog and the explanation, report and activity views. |
 | [`host`](packages/host) | The reference host for Node: one process that serves one running app to a person in a browser and to an agent at the same time, and keeps its state, grants and audit log. |
-| [`cli`](packages/cli) | The `oad` command: validate, explain, diff, patch with history and undo, run, and serve to an agent. |
+| [`cli`](packages/cli) | The `oad` command: validate, explain, diff, patch with history and undo, run, serve to an agent, and serve the tools a model writes apps with. |
+| [`authoring`](packages/authoring) | What a model needs to write an app for a person: a guide in short topics, a look at an app's screens as text, and the tool server behind `oad author`. |
 
 The packages need Node 22.18 or later and run TypeScript sources directly.
 
@@ -58,6 +59,14 @@ node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --a
 ```
 
 The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
+
+Have a model write an app for you, in a chat product that starts tool servers itself, such as the Claude desktop app:
+
+```sh
+node packages/cli/src/bin.ts author --print-config
+```
+
+The command prints the entry to add to the client's configuration. Then describe the app you want in your own words: the model writes the definition, runs it and gives you its address. What the app may reach outside itself is allowed by you, in the app's page, and by nobody else.
 
 Other things the command does:
 
