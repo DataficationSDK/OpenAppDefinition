@@ -41,3 +41,30 @@ test('MemoryStorage versions saves and refuses stale ones', async () => {
   assert.deepEqual(seen, [1, 3]);
   assert.deepEqual((await s.load(key))?.value, 3);
 });
+
+test('the runtime tells the clock what each timer is for: the environment refresh and every rule timer by its id', async () => {
+  const { Host } = await import('../src/index.ts');
+  const { approveAll, def, alice, testRegistry } = await import('./helpers.ts');
+  /** A manual clock that keeps what each timer was set for. */
+  class Labelled extends ManualClock {
+    readonly purposes: (string | undefined)[] = [];
+    override setTimer(fn: () => void, delayMs: number, purpose?: string): unknown {
+      this.purposes.push(purpose);
+      return super.setTimer(fn, delayMs);
+    }
+  }
+  const clock = new Labelled('2026-03-02T09:00:00Z');
+  const host = new Host({ registry: testRegistry(), approver: approveAll, random: new SeededRandom(7), clock, storage: new MemoryStorage() });
+  const r = await host.load(def({ state: { n: { type: 'integer', initial: 0 } }, rules: { tick: { description: 'T.', when: { every: 'PT1M' }, do: [{ set: 'state.n', to: '=state.n + 1' }] } } }), { principal: alice });
+  assert.ok(r.ok);
+  await r.app.open('visual');
+  await r.app.settled();
+  const env = clock.purposes.filter((p) => p !== undefined && /^session:.+:env$/.test(p));
+  assert.ok(env.length > 0, `the session's environment refresh: ${JSON.stringify(clock.purposes)}`);
+  assert.ok(clock.purposes.some((p) => p !== undefined && p.endsWith(':tick') && !p.endsWith(':env')), `the rule's timer: ${JSON.stringify(clock.purposes)}`);
+  // The timers fire as they did before: the rule once a minute.
+  clock.advance(3 * 60_000);
+  await r.app.settled();
+  assert.equal(r.app.snapshot().state['n'], 3);
+  await r.app.dispose();
+});

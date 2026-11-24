@@ -8,8 +8,15 @@ import { isoFromMs, msFromIso } from './time.ts';
 export interface Clock {
   /** The current instant as a UTC datetime (`YYYY-MM-DDTHH:MM:SS[.mmm]Z`). */
   now(): string;
-  /** Calls `fn` once after `delayMs`. Returns a handle for `clearTimer`. */
-  setTimer(fn: () => void, delayMs: number): unknown;
+  /**
+   * Calls `fn` once after `delayMs`. Returns a handle for `clearTimer`.
+   * `purpose`, when given, is a short text that says what the timer is for:
+   * the runtime's timers pass their id (`instance:env` and
+   * `session:<id>:env` for the refresh of `env`, and the id of every rule,
+   * flow and read timer). A clock may tell timers apart by it; it never
+   * changes when or whether a timer fires, and a clock may ignore it.
+   */
+  setTimer(fn: () => void, delayMs: number, purpose?: string): unknown;
   clearTimer(handle: unknown): void;
 }
 

@@ -2,7 +2,7 @@
 
 The host runtime of the OAD reference implementation. It loads a definition, resolves and binds what it uses, asks for and enforces grants, and runs its state, actions, rules, flows, code and parts for everyone who shares an instance. It knows nothing about rendering or wire protocols: renderers, agent adapters and hosts drive it through the `App` interface.
 
-`src/` runs in browsers and Node alike. Everything that depends on time goes through an injected `Clock`, and everything random through an injected `RandomSource`, so a test can run an app for days of simulated time without sleeping.
+`src/` runs in browsers and Node alike. Everything that depends on time goes through an injected `Clock`, whose `setTimer(fn, delayMs, purpose?)` is told what each of the runtime's timers is for, by its id (`instance:env` and `session:<id>:env` for the refresh of `env`); a clock may tell timers apart by it, and it never changes when a timer fires, and everything random through an injected `RandomSource`, so a test can run an app for days of simulated time without sleeping.
 
 ```ts
 import { Host, ManualClock, SeededRandom } from '@openappdefinition/runtime';

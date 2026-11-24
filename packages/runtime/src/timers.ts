@@ -257,7 +257,7 @@ export class Timers {
     if (!Number.isFinite(delay)) return;
     e.scheduled = true;
     if (delay > 0) {
-      e.handle = this.clock.setTimer(() => this.fired(e), delay);
+      e.handle = this.clock.setTimer(() => this.fired(e), delay, e.spec.id);
       return;
     }
     // Already due: on the next turn of the event loop, whatever the clock.
