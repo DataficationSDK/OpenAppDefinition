@@ -60,6 +60,10 @@ export const textInput: ControlRenderer = (ctx) => {
   let control: HTMLInputElement | HTMLTextAreaElement | undefined;
   let multiline: boolean | undefined;
   const touch = new Touched();
+  // Whether the field counts as touched for showing problems. It follows the person's touch only while the tree
+  // holds what the field shows: leaving the field (pressing a button below it) while a value is still on its way
+  // shows no problem about the old value, so nothing under the pointer moves between press and release.
+  let shownTouched = false;
   let composing = false;
   const pacer = ctx.pacer(
     (v) => touch.send(ctx, v),
@@ -91,9 +95,13 @@ export const textInput: ControlRenderer = (ctx) => {
   const sync = (node: ViewNode): void => {
     if (control === undefined) return;
     const v = str(node.props, 'value') ?? '';
+    // The tree's problems describe the tree's value. While the field holds another (still on its way, or being
+    // composed), whether they are shown does not change.
+    const stale = pacer.busy || composing;
     if (!pacer.busy && !composing) writeValue(control, v, isFocused(control));
     touch.observe(str(node.props, 'value') ?? null, pacer.busy || composing);
-    const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: touch.value, required: bool(node.props, 'required') });
+    shownTouched = stale ? shownTouched : touch.value;
+    const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: shownTouched, required: bool(node.props, 'required') });
     describe(control, shell, invalid);
   };
 
@@ -189,6 +197,7 @@ export const numberInput: ControlRenderer = (ctx) => {
   const box = h('div', { class: 'oad-c-input-box' }, before, input, after, unitWords);
   shell.wrapper.insertBefore(box, shell.hint.nextSibling);
   const touch = new Touched();
+  let shownTouched = false;
   let localProblem = false;
   const pacer = ctx.pacer(
     (v) => touch.send(ctx, v),
@@ -266,7 +275,9 @@ export const numberInput: ControlRenderer = (ctx) => {
 
   const render = (node: ViewNode): void => {
     touch.observe(num(node.props, 'value') ?? null, pacer.busy);
-    const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: touch.value, required: bool(node.props, 'required') });
+    // As for text: while a value of the person's is on its way, whether the tree's problems are shown does not change.
+    if (!pacer.busy) shownTouched = touch.value;
+    const invalid = shell.update(node, { label: labelOf(node), hint: clean(str(node.props, 'hint') ?? '', 500), touched: shownTouched, required: bool(node.props, 'required') });
     if (localProblem) {
       shell.error.replaceChildren(h('span', { class: 'oad-error-mark', attrs: { 'aria-hidden': 'true' } }, '!'), ' This is not a number. Use digits, such as 1250.50.');
       setAttr(shell.error, 'hidden', false);

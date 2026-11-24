@@ -6,6 +6,8 @@
  */
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { Window } from 'happy-dom';
 import type { InteractionRequest } from '@openappdefinition/providers';
 import type { Question, ResolvedSurface, ViewNode } from '@openappdefinition/view';
@@ -282,4 +284,236 @@ test('turning on what an app needs keeps the delay, and one press after it turns
     const on = shell.root.element.querySelector<HTMLButtonElement>('[data-action="turn-on"]') as HTMLButtonElement;
     return { press: () => on.click(), taken: () => turned.length > 0, close: () => shell.dispose() };
   });
+});
+
+// ---------------------------------------------------------------- moves seen when they happen
+
+/**
+ * Keeps the scroll and resize listeners added on the window, the document and shadow roots of window `w`
+ * (not those on single elements), and counts those added after a mark that are still there.
+ */
+function watchListeners(w: Window, doc: Document): { mark(): number; since(mark: number): number; restore(): void } {
+  const owner = (o: object): { addEventListener: (...a: unknown[]) => void; removeEventListener: (...a: unknown[]) => void } => {
+    let p: object | null = o;
+    while (p !== null && !Object.prototype.hasOwnProperty.call(p, 'addEventListener')) p = Object.getPrototypeOf(p);
+    return p as never;
+  };
+  const protos = [...new Set([owner(doc), owner(w)])];
+  const saved = protos.map((p) => ({ p, add: p.addEventListener, remove: p.removeEventListener }));
+  const live: { target: unknown; type: string; fn: unknown; capture: boolean; seq: number }[] = [];
+  let seq = 0;
+  const capture = (o: unknown): boolean => (typeof o === 'boolean' ? o : typeof o === 'object' && o !== null && (o as { capture?: boolean }).capture === true);
+  for (const { p, add, remove } of saved) {
+    p.addEventListener = function (this: unknown, type: unknown, fn: unknown, o?: unknown) {
+      if ((type === 'scroll' || type === 'resize') && !live.some((l) => l.target === this && l.type === type && l.fn === fn && l.capture === capture(o))) live.push({ target: this, type, fn, capture: capture(o), seq: ++seq });
+      return add.call(this, type, fn, o);
+    };
+    p.removeEventListener = function (this: unknown, type: unknown, fn: unknown, o?: unknown) {
+      const i = live.findIndex((l) => l.target === this && l.type === type && l.fn === fn && l.capture === capture(o));
+      if (i >= 0) live.splice(i, 1);
+      return remove.call(this, type, fn, o);
+    };
+  }
+  return {
+    mark: () => seq,
+    since: (mark) => live.filter((l) => l.seq > mark && (l.target === w || l.target === doc || (l.target as Node).nodeType === 11)).length,
+    restore: () => {
+      for (const { p, add, remove } of saved) {
+        p.addEventListener = add;
+        p.removeEventListener = remove;
+      }
+    },
+  };
+}
+
+const scrolled = (t: { w: Window; doc: Document }): void => void t.doc.dispatchEvent(new t.w.Event('scroll') as unknown as Event);
+
+test('a scroll long before the press does not cost it: one press later than the delay after the scroll answers', async () => {
+  let clock = 1000;
+  const t = shellOn(asking('Remove'), () => clock);
+  await settle();
+  clock += 5000;
+  // The page scrolled: the button is somewhere else in the window.
+  box(t.yes(), { x: 10, y: 200, w: 120, h: 44 });
+  scrolled(t);
+  clock += 500;
+  t.yes().click();
+  await settle();
+  assert.deepEqual(t.session.calls, answered);
+  t.shell.dispose();
+});
+
+test('a press sooner than the delay after a scroll is ignored, and one at the delay answers', async () => {
+  let clock = 1000;
+  const t = shellOn(asking('Remove'), () => clock);
+  await settle();
+  clock += 5000;
+  box(t.yes(), { x: 10, y: 200, w: 120, h: 44 });
+  scrolled(t);
+  clock += 499;
+  t.yes().click();
+  await settle();
+  assert.deepEqual(t.session.calls, [], 'too soon after the scroll');
+  clock += 1;
+  t.yes().click();
+  await settle();
+  assert.deepEqual(t.session.calls, answered, 'the delay counts from the scroll');
+  t.shell.dispose();
+});
+
+test('a part of the app that scrolls, and a window that changes size, start the delay when they happen', async () => {
+  for (const how of ['part', 'window'] as const) {
+    let clock = 1000;
+    const t = shellOn(asking('Remove'), () => clock);
+    await settle();
+    clock += 5000;
+    box(t.yes(), { x: 10, y: how === 'part' ? 260 : 330, w: 120, h: 44 });
+    if (how === 'part') t.root.app.dispatchEvent(new t.w.Event('scroll') as unknown as Event);
+    else t.w.dispatchEvent(new t.w.Event('resize'));
+    clock += 499;
+    t.yes().click();
+    await settle();
+    assert.deepEqual(t.session.calls, [], `too soon after the ${how} moved it`);
+    clock += 1;
+    t.yes().click();
+    await settle();
+    assert.deepEqual(t.session.calls, answered, `one press after the delay, counted from when the ${how} moved it`);
+    t.shell.dispose();
+  }
+});
+
+test('a later paint that moves the question starts its delay when it paints: a press sooner is ignored, one after the delay answers', async () => {
+  for (const wait of [499, 500]) {
+    let clock = 1000;
+    const t = shellOn(asking('Remove'), () => clock);
+    await settle();
+    // Its place follows the page: each button drawn before it puts it one row lower.
+    const yes = t.yes();
+    (yes as unknown as { getBoundingClientRect(): unknown }).getBoundingClientRect = () => {
+      const y = 44 * Array.from(t.root.element.querySelectorAll('button')).indexOf(yes);
+      return { left: 10, top: y, x: 10, y, width: 120, height: 44, right: 130, bottom: y + 44 };
+    };
+    clock += 600;
+    yes.click();
+    await settle();
+    assert.deepEqual(t.session.calls, [], 'a press on a button that was never measured where it is now is ignored');
+    clock += 5000;
+    // The app adds a line above the control that asked; the question stays at its control, one row lower.
+    t.session.push(view(node('stack', {}, { key: '1:/', children: [node('button', { label: 'Added' }, { key: '1:/a', events: ['press'], handled: ['press'] }), node('button', { label: 'Remove' }, { key: '1:/b', events: ['press'], handled: ['press'] })] }), { questions: [question('q1', '1:/b')] }));
+    await settle();
+    assert.equal(t.yes(), yes, 'the same question, moved');
+    clock += wait;
+    yes.click();
+    await settle();
+    assert.deepEqual(t.session.calls, wait < 500 ? [] : answered);
+    t.shell.dispose();
+  }
+});
+
+test('no scroll or resize listener is left once the question is answered, dismissed, or the view is gone', async () => {
+  for (const end of ['answered', 'dismissed', 'disposed'] as const) {
+    let clock = 1000;
+    const { w, doc } = win();
+    const spy = watchListeners(w, doc);
+    try {
+      const container = doc.body.lastElementChild as HTMLElement;
+      const shell = createShell(container, { mode: 'light', app: { name: 'Groceries' }, activationDelayMs: 500, now: () => clock });
+      const quiet = view(node('stack', {}, { key: '1:/', children: [node('button', { label: 'Remove' }, { key: '1:/b', events: ['press'], handled: ['press'] })] }));
+      const session = new ScriptedSession(quiet);
+      shell.connect(session, undefined, { inputDelayMs: 0, onRenderError: () => {} });
+      await settle();
+      // The page's own listeners (the painter's and the shell's) are not counted: only those added once the question is asked.
+      const before = spy.mark();
+      session.push(asking('Remove'));
+      await settle();
+      assert.ok(spy.since(before) > 0, 'moves are watched while the question waits');
+      clock += 5000;
+      if (end === 'disposed') shell.dispose();
+      else {
+        shell.root.element.querySelector<HTMLButtonElement>(`.oad-ask [data-action="${end === 'answered' ? 'confirm' : 'cancel'}"]`)?.click();
+        await settle();
+        assert.deepEqual(session.calls, [{ kind: 'answer', question: 'q1', yes: end === 'answered' }]);
+        // The runtime takes the question back once it has its answer.
+        session.push(quiet);
+        await settle();
+        assert.equal(shell.root.element.querySelector('.oad-ask'), null);
+      }
+      assert.equal(spy.since(before), 0, `nothing watches once the question is ${end}`);
+      if (end !== 'disposed') shell.dispose();
+    } finally {
+      spy.restore();
+    }
+  }
+});
+
+test('no scroll or resize listener is left once a host dialog closes, or once a button that is never ended has left the page', async () => {
+  let clock = 1000;
+  const { w, doc, box: container } = win();
+  const spy = watchListeners(w, doc);
+  try {
+    const root = createHostRoot(container, { mode: 'light', now: () => clock });
+    const before = spy.mark();
+    const pending = createConfirm(root, { activationDelayMs: 500 })({ action: 'removeItem', description: 'Takes something off the list', input: {} });
+    await settle();
+    assert.ok(spy.since(before) > 0);
+    (root.layer.querySelector('dialog [data-action="decline"]') as HTMLButtonElement | null)?.click();
+    assert.equal(await pending, false);
+    assert.equal(spy.since(before), 0, 'nothing watches once the dialog is dismissed');
+    root.dispose();
+    // The button to turn on what an app needs is never ended by its owner: once it has left the page, the next move drops it.
+    const shellBox = doc.createElement('div');
+    doc.body.appendChild(shellBox);
+    const shell = createShell(shellBox, { mode: 'light', app: { name: 'Photos' }, activationDelayMs: 500, now: () => clock });
+    const shellBefore = spy.mark();
+    shell.showTurnedOff([{ key: 'files.read', title: 'See your files' }], () => {});
+    await settle();
+    assert.ok(spy.since(shellBefore) > 0);
+    shell.showClosed('"Photos" stays closed.');
+    doc.dispatchEvent(new w.Event('scroll') as unknown as Event);
+    assert.equal(spy.since(shellBefore), 0, 'nothing watches once the button has left the page');
+    shell.dispose();
+  } finally {
+    spy.restore();
+  }
+});
+
+test('at most 32 activations are watched; one beyond them still finds a move at the press', async () => {
+  let clock = 1000;
+  const { w, doc, box: container } = win();
+  const root = createHostRoot(container, { mode: 'light', now: () => clock });
+  const buttons = Array.from({ length: 40 }, () => root.app.appendChild(doc.createElement('button')));
+  const shown = buttons.map((b) => root.activation(() => b));
+  await settle();
+  clock += 5000;
+  for (const b of buttons) box(b, { x: 10, y: 300, w: 120, h: 44 });
+  doc.dispatchEvent(new w.Event('scroll') as unknown as Event);
+  clock += 500;
+  const counts = shown.map((a) => a.elapsed());
+  assert.deepEqual(counts.slice(0, 32), Array(32).fill(500), 'watched: counted from the scroll');
+  assert.deepEqual(counts.slice(32), Array(8).fill(0), 'not watched: the move is found at the press, and the press is ignored');
+  root.dispose();
+});
+
+test('watching a button for moves does not keep it alive once it left the page and nothing else holds it', async () => {
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  const { doc, box: container } = win();
+  const root = createHostRoot(container, { mode: 'light' });
+  const refs: WeakRef<object>[] = [];
+  (() => {
+    for (let i = 0; i < 10; i++) {
+      const b = doc.createElement('button');
+      root.app.appendChild(b);
+      root.activation(() => b);
+      refs.push(new WeakRef(b));
+      b.remove();
+    }
+  })();
+  await settle();
+  for (let i = 0; i < 5; i++) {
+    gc();
+    await settle(1);
+  }
+  assert.equal(refs.filter((r) => r.deref() !== undefined).length, 0);
+  root.dispose();
 });

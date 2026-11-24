@@ -445,3 +445,40 @@ test('numberInput and slider send only values on their steps, counting from min'
   assert.deepEqual(s.session.requests, [{ kind: 'input', key: '/i', prop: 'value', value: 30 }]);
   await s.close();
 });
+
+// Pressing a button below a field takes focus from it as the press goes down. A problem about the old value shown
+// at that moment would push the button down, the press would come up elsewhere, and the button would not be pressed.
+for (const kind of ['textInput', 'numberInput'] as const) {
+  test(`${kind}: leaving the field while the typed value is on its way shows no problem about the old value; an empty field left with nothing on its way still does`, async () => {
+    const typed = kind === 'textInput' ? 'Milk' : '12';
+    const sent = kind === 'textInput' ? 'Milk' : 12;
+    const tree = (value: string | number | null) => view(input(kind, { label: 'Add to the list', required: true, value }, { problems: value === null ? [{ code: 'required', message: 'Enter a value.' }] : [] }));
+    const p = paint(tree(null));
+    const answers: (() => void)[] = [];
+    p.session.reply = () => new Promise((r) => answers.push(() => r({ ok: true })));
+    const field = p.el('/i').querySelector('input') as HTMLInputElement;
+    const error = (): HTMLElement => p.el('/i').querySelector('.oad-error') as HTMLElement;
+    type(p.window, field, typed);
+    fire(p.window, field, 'blur', { bubbles: false });
+    assert.deepEqual(p.session.requests, [{ kind: 'input', key: '/i', prop: 'value', value: sent }], 'leaving the field sends what waits');
+    assert.equal(error().hidden, true, 'no problem about the empty value while the typed one is on its way');
+    assert.equal(field.getAttribute('aria-invalid'), null);
+    // The tree that holds the value, then the answer.
+    p.session.push(tree(sent));
+    await settle();
+    assert.equal(error().hidden, true);
+    for (const a of answers.splice(0)) a();
+    await settle();
+    assert.equal(error().hidden, true);
+    // Emptied and left, with nothing on its way once answered: the problem shows.
+    p.session.reply = () => ({ ok: true });
+    type(p.window, field, '');
+    fire(p.window, field, 'blur', { bubbles: false });
+    await settle();
+    p.session.push(tree(null));
+    await settle();
+    assert.equal(error().hidden, false);
+    assert.equal(field.getAttribute('aria-invalid'), 'true');
+    await p.close();
+  });
+}

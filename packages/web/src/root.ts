@@ -154,8 +154,12 @@ export interface HostRoot {
    * changed size, whichever is latest. The box is measured when this is
    * made or restarted, again once the work that made or restarted it is
    * done (so a button made before it is placed in the page counts from when
-   * it was placed), and each time `elapsed()` is asked, so a press on
-   * something that moved finds 0.
+   * it was placed), whenever the page or one of its parts scrolls or the
+   * window changes size (so a move counts from when it happened), and each
+   * time `elapsed()` is asked, so a press on something whose move was not
+   * seen in time finds 0. `dispose()` ends the watching; a button that left
+   * the page is no longer watched until `restart()`, and the watching never
+   * keeps a button alive.
    */
   activation(box: () => Element | null | undefined): Activation;
   /**
@@ -172,6 +176,24 @@ export interface Activation {
   elapsed(): number;
   /** Starts the measure again from now. */
   restart(): void;
+  /** Measures its box now: a box that moved since it was last measured starts the delay again from now. */
+  measure(): void;
+  /**
+   * Stops watching its box for moves (it is gone, or will not be pressed again).
+   * `elapsed()` still measures the box when it is asked.
+   */
+  dispose(): void;
+}
+
+/**
+ * At most this many activations are watched for moves as they happen; one
+ * beyond them has its box measured only when it is pressed.
+ */
+const MAX_WATCHED = 32;
+
+interface Watched {
+  /** Measures the box; false once it left the page after being in it, when it need not be watched any more. */
+  check(): boolean;
 }
 
 type Box = { x: number; y: number; w: number; h: number } | null;
@@ -291,6 +313,32 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
   };
   doc.addEventListener('visibilitychange', onVisibility);
   win?.addEventListener('focus', onWindowFocus);
+  // The activations watched for moves as they happen. Held weakly, so watching never keeps a button alive
+  // that left the page; the listeners are there only while one is watched.
+  const watched = new Set<{ deref(): Watched | undefined }>();
+  let listening = false;
+  const onMove = (): void => {
+    for (const ref of watched) {
+      const w = ref.deref();
+      if (w === undefined || !w.check()) watched.delete(ref);
+    }
+    if (watched.size === 0) unlisten();
+  };
+  const listen = (): void => {
+    if (listening) return;
+    listening = true;
+    // A scroll of any part of the page, the page itself or the window: capturing, since scroll does not bubble.
+    doc.addEventListener('scroll', onMove, { capture: true, passive: true });
+    shadow?.addEventListener('scroll', onMove, { capture: true, passive: true });
+    win?.addEventListener('resize', onMove, { passive: true });
+  };
+  const unlisten = (): void => {
+    if (!listening) return;
+    listening = false;
+    doc.removeEventListener('scroll', onMove, { capture: true });
+    shadow?.removeEventListener('scroll', onMove, { capture: true });
+    win?.removeEventListener('resize', onMove);
+  };
   const activation = (box: () => Element | null | undefined): Activation => {
     const look = (): Box => {
       try {
@@ -315,7 +363,23 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     const settled = (): void => {
       void Promise.resolve().then(moved);
     };
+    const self: Watched = {
+      check() {
+        const was = at;
+        moved();
+        return was === null || at !== null;
+      },
+    };
+    let ended = false;
+    let ref: { deref(): Watched | undefined } | undefined;
+    const watch = (): void => {
+      if (ended || disposed || (ref !== undefined && watched.has(ref)) || watched.size >= MAX_WATCHED) return;
+      ref = typeof WeakRef === 'function' ? new WeakRef(self) : { deref: () => self };
+      watched.add(ref);
+      listen();
+    };
     settled();
+    watch();
     return {
       elapsed() {
         if (moved()) return 0;
@@ -326,6 +390,15 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
         start = clock();
         at = look();
         settled();
+        watch();
+      },
+      measure() {
+        moved();
+      },
+      dispose() {
+        ended = true;
+        if (ref !== undefined) watched.delete(ref);
+        if (watched.size === 0) unlisten();
       },
     };
   };
@@ -374,6 +447,7 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
       if (finished) return;
       finished = true;
       unplace?.();
+      shown?.dispose();
       dialog.removeEventListener('keydown', onKey);
       dialog.removeEventListener('cancel', onCancel);
       dialog.removeEventListener('close', onClose);
@@ -587,6 +661,8 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
       contrastQuery?.removeEventListener?.('change', onScheme);
       doc.removeEventListener('visibilitychange', onVisibility);
       win?.removeEventListener('focus', onWindowFocus);
+      watched.clear();
+      unlisten();
       const waiting = queue.splice(0);
       active?.dismiss?.();
       disposed = true;

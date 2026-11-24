@@ -1073,6 +1073,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         // Answered, or withdrawn by the runtime: it closes, and focus that was in it goes back to the control that asked.
         const hadFocus = active !== null && entry.element.contains(active);
         entry.element.remove();
+        entry.shown.dispose();
         askEls.delete(id);
         if (hadFocus) {
           const asker = entry.key === undefined ? undefined : Array.from(surface.querySelectorAll<HTMLElement>('[data-oad-key]')).find((el) => el.getAttribute('data-oad-key') === entry.key);
@@ -1138,6 +1139,9 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
     }
     placeSummaries();
     fitShown();
+    // Measured once this paint is done: a question it moved (a line added above, a column that got narrower)
+    // counts its delay from now, not from the next press.
+    for (const entry of askEls.values()) entry.shown.measure();
   };
 
   let scheduled = false;
@@ -1224,6 +1228,8 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       columns.clear();
       for (const p of pacers) p.stop();
       pacers.clear();
+      for (const entry of askEls.values()) entry.shown.dispose();
+      askEls.clear();
       modals.splice(0);
       surface.remove();
     },
