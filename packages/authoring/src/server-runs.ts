@@ -158,6 +158,22 @@ export class DraftRuns {
   }
 
   /**
+   * Checks the draft and times its checks as a start does, without starting
+   * it: afterwards the time its checks took says whether a start would go
+   * ahead. A version whose checks were never timed in this process, or could
+   * not be timed in time, is timed here, in a thread. Run it inside the
+   * draft's `exclusive`.
+   */
+  async timeForStart(name: string): Promise<{ ok: true; digest: string } | DraftRefusal> {
+    const checked = await this.drafts.check(name);
+    if (!checked.ok) return checked;
+    const looked = await this.drafts.ensureLooked(name);
+    if (!looked.ok) return looked;
+    if (typeof this.drafts.checkTime(name, looked.digest) !== 'number') await this.drafts.timeChecks(name, looked.digest);
+    return { ok: true, digest: looked.digest };
+  }
+
+  /**
    * Starts the draft when it does not run, and gives the owner's address.
    * The draft's definition is looked at first unless a look already opened
    * it as it is now: the host loads only a definition a look has opened.
@@ -171,12 +187,8 @@ export class DraftRuns {
    */
   async open(name: string): Promise<{ ok: true; url: string; started: boolean; current: boolean; note?: string; stopped: string[] } | (DraftRefusal & { measured?: true })> {
     if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
-    const checked = await this.drafts.check(name);
-    if (!checked.ok) return checked;
-    const looked = await this.drafts.ensureLooked(name);
+    const looked = await this.timeForStart(name);
     if (!looked.ok) return looked;
-    // A version whose checks were never timed in this process, or could not be timed in time, is timed here, in a thread: only then may it start.
-    if (typeof this.drafts.checkTime(name, looked.digest) !== 'number') await this.drafts.timeChecks(name, looked.digest);
     const run = this.runs.get(name);
     if (run !== undefined && run.running.serving !== false) {
       run.used = ++this.uses;

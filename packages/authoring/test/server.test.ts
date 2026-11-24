@@ -15,8 +15,8 @@ import { addressIn, connected, named, statusAt } from './server-helpers.ts';
 test('the whole walk: guide, create, the page, change, the same page with the new version, look, read, list, undo', async (t) => {
   const c = await connected(t);
   assert.equal(c.client.getInstructions(), INSTRUCTIONS);
-  // The person gets the address first, before any checking.
-  assert.match(INSTRUCTIONS, /After create_app succeeds, give the person the address it returns in your reply at once, before you check or improve anything, and tell them that the page updates by itself after each change; go on checking after that\./);
+  // The person is told what create_app's result asks first, before any checking: for this client, the address.
+  assert.match(INSTRUCTIONS, /After create_app succeeds, tell the person at once what its result asks you to tell them, before you check or improve anything; go on checking after that\./);
   const { tools } = await c.client.listTools();
   assert.deepEqual(tools.map((x) => x.name), ['guide', 'create_app', 'change_app', 'look_at_app', 'read_app', 'open_app', 'list_apps', 'undo_change']);
   for (const tool of tools) {

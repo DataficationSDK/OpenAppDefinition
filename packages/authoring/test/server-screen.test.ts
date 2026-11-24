@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 import type { Client } from '@modelcontextprotocol/sdk/client';
 import { MAX_SCREEN_CONTENT_CHARS, SCREEN_TOOLS, buildInThread } from '../src/server-screen.ts';
 import type { ScreenBuilder } from '../src/server-screen.ts';
-import { SCREEN_SENTENCE } from '../src/server-text.ts';
+import { OPENED_SENTENCE, SCREEN_SENTENCE, notShownSentence } from '../src/server-text.ts';
 import { SCREEN_EXTENSION, SCREEN_MIME_TYPE, fallbackScreenHtml, screenResource } from '../src/screen-server.ts';
 import { screenPage } from '../src/screen-page.ts';
 import { isScreenData } from '../src/screen/frame-run.ts';
-import { counter, tempRoot } from './drafts-fixtures.ts';
+import { ADD_PERMISSION, counter, tempRoot } from './drafts-fixtures.ts';
 import { REPORTS_SAMPLE } from './drafts-thread-entry.ts';
 import { DRAWS_SCREENS, addressIn, connectedWith, named } from './server-helpers.ts';
 
@@ -104,7 +104,7 @@ test('a client that draws screens gets the extension, the screen marked on the f
   }
 });
 
-test('the four tools carry the definition as read_app gives it, the sample, the version and the address; an error carries nothing', async (t) => {
+test('the four tools carry the definition as read_app gives it, the sample, the version and, once the app is opened, the address; an error carries nothing', async (t) => {
   const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
   const created = await raw(c.client, 'create_app', { name: 'weather', definition: weather, sample: weatherSample, intent: 'Show the weather' });
   assert.equal(created.isError, undefined, textOf(created));
@@ -115,7 +115,9 @@ test('the four tools carry the definition as read_app gives it, the sample, the 
   assert.deepEqual(sc.sample, weatherSample);
   assert.equal(sc.version, (weather as { version: string }).version);
   assert.match(textOf(created), new RegExp(`version ${sc.version!.replace(/\./g, '\\.')}\\.`));
-  assert.equal(sc.address, addressIn(textOf(created)));
+  // The app is shown in the chat and opened nowhere else, so there is no address.
+  assert.equal('address' in sc, false);
+  assert.doesNotMatch(textOf(created), /http:\/\//);
 
   const changed = await raw(c.client, 'change_app', { name: 'weather', patch: [{ op: 'replace', path: '/meta/name', value: 'Skies' }], intent: 'Call it Skies' });
   assert.equal(changed.isError, undefined, textOf(changed));
@@ -125,7 +127,7 @@ test('the four tools carry the definition as read_app gives it, the sample, the 
   assert.equal((after.definition as { meta: { name: string } }).meta.name, 'Skies');
   assert.deepEqual(after.sample, weatherSample);
   assert.match(textOf(changed), new RegExp(`to version ${after.version!.replace(/\./g, '\\.')}`));
-  assert.equal(after.address, sc.address);
+  assert.equal('address' in after, false);
 
   const undone = await raw(c.client, 'undo_change', { name: 'weather' });
   assert.equal(undone.isError, undefined, textOf(undone));
@@ -134,12 +136,12 @@ test('the four tools carry the definition as read_app gives it, the sample, the 
   assert.deepEqual(back.definition, await readBack(c.client, 'weather'));
   assert.equal((back.definition as { meta: { name: string } }).meta.name, (weather as { meta: { name: string } }).meta.name);
   assert.match(textOf(undone), new RegExp(`is now at version ${back.version!.replace(/\./g, '\\.')}\\.`));
-  assert.equal(back.address, sc.address);
+  assert.equal('address' in back, false);
 
   const opened = await raw(c.client, 'open_app', { name: 'weather' });
   assert.equal(opened.isError, undefined, textOf(opened));
   assert.ok(isScreenData(opened.structuredContent));
-  assert.equal(opened.structuredContent.address, sc.address);
+  assert.equal(opened.structuredContent.address, addressIn(textOf(opened)));
   assert.deepEqual(opened.structuredContent.definition, back.definition);
 
   // An app without a sample carries none.
@@ -170,12 +172,16 @@ test('a version the server would not start carries no screen, and an app that do
   // One app runs at a time. A version with a sample document is held back: its checks are said to take 7777 ms, and a start allows 5000 ms.
   const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, maxRunning: 1, threadEntry: TIMED_STAND_IN, maxStartCheckMs: 5000 });
   const one = await raw(c.client, 'create_app', { name: 'one', definition: timed('one'), intent: 'x' });
-  assert.ok(isScreenData(one.structuredContent) && one.structuredContent.address !== undefined);
+  assert.ok(isScreenData(one.structuredContent) && one.structuredContent.address === undefined);
   const two = await raw(c.client, 'create_app', { name: 'two', definition: timed('two'), intent: 'x' });
-  assert.ok(isScreenData(two.structuredContent) && two.structuredContent.address !== undefined);
-  // "one" was stopped to start "two".
+  assert.ok(isScreenData(two.structuredContent) && two.structuredContent.address === undefined);
+  // Each is opened in the browser; "one" was stopped to start "two".
+  assert.ok(isScreenData((await raw(c.client, 'open_app', { name: 'one' })).structuredContent));
+  assert.ok(isScreenData((await raw(c.client, 'open_app', { name: 'two' })).structuredContent));
   const changed = await raw(c.client, 'change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], sample: {}, intent: 'start at five' });
-  assert.match(textOf(changed), /the app is not running in this server/);
+  // Nothing shows the changed version, and the words say so without naming a server: the chat does not show it, and it is open in no browser.
+  assert.ok(textOf(changed).endsWith(`\n\n${notShownSentence('version')}\n\nThe app is not open in the person's browser: open_app opens it there.`), textOf(changed));
+  assert.doesNotMatch(textOf(changed), /server|running/);
   // Its changed version was checked too slowly to be started, so no page is given it to run either.
   assert.equal(changed.isError, undefined, textOf(changed));
   assert.equal('structuredContent' in changed, false);
@@ -183,7 +189,7 @@ test('a version the server would not start carries no screen, and an app that do
   assert.equal(opened.isError, true);
   assert.match(textOf(opened), /The app "one" was not started, since checking it took 7777 ms/);
   assert.equal('structuredContent' in opened, false);
-  assert.doesNotMatch(textOf(opened), /The chat shows this app's screen/);
+  assert.equal(textOf(opened).includes(SCREEN_SENTENCE), false);
   // A changed version held back keeps the version before running, and carries no screen: the screen would show the version that does not run.
   const held = await raw(c.client, 'change_app', { name: 'two', patch: [{ op: 'replace', path: '/state/count/initial', value: 7 }], sample: {}, intent: 'start at seven' });
   assert.match(textOf(held), /The version before keeps running at the same address/);
@@ -194,7 +200,7 @@ test('a version the server would not start carries no screen, and an app that do
   assert.equal(still.isError, undefined, textOf(still));
   assert.match(textOf(still), /This address serves the version that ran before: the definition as it is now was not started, since checking it took 7777 ms/);
   assert.equal('structuredContent' in still, false);
-  assert.doesNotMatch(textOf(still), /The chat shows this app's screen/);
+  assert.equal(textOf(still).includes(SCREEN_SENTENCE), false);
   // A version created too slow to start is not started, carries no screen, and is not said to be tried again by open_app.
   const slow = await raw(c.client, 'create_app', { name: 'three', definition: timed('three'), sample: {}, intent: 'x' });
   assert.equal(slow.isError, undefined, textOf(slow));
@@ -203,12 +209,12 @@ test('a version the server would not start carries no screen, and an app that do
   assert.doesNotMatch(textOf(slow), /open_app tries again/);
   assert.equal('structuredContent' in slow, false);
 
-  // With the start bound as it is, a changed app that does not run was checked quickly enough: its screen is carried, without an address.
+  // With the start bound as it is, a changed app that does not run was checked quickly enough: its screen is carried, without an address, and nothing is said of running.
   const d = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, maxRunning: 1 });
   assert.ok(isScreenData((await raw(d.client, 'create_app', { name: 'one', definition: named('one'), intent: 'x' })).structuredContent));
   assert.ok(isScreenData((await raw(d.client, 'create_app', { name: 'two', definition: named('two'), intent: 'x' })).structuredContent));
   const quiet = await raw(d.client, 'change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], intent: 'start at five' });
-  assert.match(textOf(quiet), /the app is not running in this server/);
+  assert.doesNotMatch(textOf(quiet), /running|server/);
   assert.ok(isScreenData(quiet.structuredContent));
   assert.equal('address' in quiet.structuredContent, false);
   assert.equal((quiet.structuredContent.definition as { state: { count: { initial: number } } }).state.count.initial, 5);
@@ -232,7 +238,7 @@ test('screen data of more than the bound is left out of the result, and data of 
   // Nor is the sentence said when the screen is not carried.
   const opened = await raw(c.client, 'open_app', { name: 'counter' });
   assert.equal('structuredContent' in opened, false);
-  assert.doesNotMatch(textOf(opened), /The chat shows this app's screen/);
+  assert.equal(textOf(opened).includes(SCREEN_SENTENCE), false);
 });
 
 test('a client that does not draw screens, and any client of a server without the screen, gets every answer as a server without the screen gives it', async (t) => {
@@ -251,17 +257,21 @@ test('a client that does not draw screens, and any client of a server without th
       await c.call('change_app', { name: 'weather', patch: [{ op: 'replace', path: '/meta/name', value: 'Skies' }], intent: 'Call it Skies' });
       await c.call('undo_change', { name: 'weather' });
       await c.call('open_app', { name: 'weather' });
+      // A change that asks for a permission, and the list of apps.
+      await c.call('create_app', { name: 'counter', definition: counter(), intent: 'x' });
+      await c.call('change_app', { name: 'counter', patch: ADD_PERMISSION, intent: 'Read the forecast' });
+      await c.call('list_apps');
     }),
   );
   const old = answers(plainOld.sent);
-  // Initialize, then the five requests above.
-  assert.equal(old.size, 6);
+  // Initialize, then the eight requests above.
+  assert.equal(old.size, 9);
   for (const [id, json] of old) {
     if (id === 0) continue;
     assert.doesNotMatch(json, /structuredContent|"_meta"|ui:\/\//, `answer ${id}`);
   }
   for (const other of [answers(plainNew.sent), answers(drawingOld.sent)]) {
-    for (const id of [1, 2, 3, 4, 5]) assert.equal(other.get(id), old.get(id), `answer ${id}`);
+    for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) assert.equal(other.get(id), old.get(id), `answer ${id}`);
   }
   assert.deepEqual((await plainNew.client.listResources()).resources, []);
   await assert.rejects(plainNew.client.readResource({ uri: STAND_IN_URI }), (e: { code?: number }) => e.code === -32002);
@@ -288,7 +298,7 @@ test('two servers in one process, one with a client that draws screens and one w
   assert.equal((await plain.client.listResources()).resources.length, 0);
 });
 
-test('the sentence for the model ends a created and an opened app\'s text for a client that draws screens, and nothing else', async (t) => {
+test('the sentence for the model ends a created app\'s text for a client that draws screens, the sentence about the browser ends an opened app\'s, and nothing else has either', async (t) => {
   const drawing = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
   const plain = await connectedWith(t, {}, { screenBuilder: standInBuilder });
   for (const c of [drawing, plain]) {
@@ -304,10 +314,12 @@ test('the sentence for the model ends a created and an opened app\'s text for a 
     texts['open_app missing'] = textOf(await raw(c.client, 'open_app', { name: 'missing' }));
     texts['create_app again'] = textOf(await raw(c.client, 'create_app', { name: 'counter', definition: counter(), intent: 'x' }));
     for (const [tool, text] of Object.entries(texts)) {
-      const count = text.split(SCREEN_SENTENCE).length - 1;
-      const expected = c === drawing && (tool === 'create_app' || tool === 'open_app') ? 1 : 0;
-      assert.equal(count, expected, `${c === drawing ? 'drawing' : 'plain'} ${tool}`);
-      if (expected === 1) assert.ok(text.endsWith(`\n\n${SCREEN_SENTENCE}`), tool);
+      for (const [sentence, at] of [[SCREEN_SENTENCE, 'create_app'], [OPENED_SENTENCE, 'open_app']] as const) {
+        const count = text.split(sentence).length - 1;
+        const expected = c === drawing && tool === at ? 1 : 0;
+        assert.equal(count, expected, `${c === drawing ? 'drawing' : 'plain'} ${tool}`);
+        if (expected === 1) assert.ok(text.endsWith(`\n\n${sentence}`), tool);
+      }
     }
   }
   assert.equal(drawing.served.server.getClientCapabilities()?.['extensions'] !== undefined, true);
