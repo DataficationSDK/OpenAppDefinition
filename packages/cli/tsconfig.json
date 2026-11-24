@@ -1,4 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
+  // The tests compare what this package declares of the host with the host package's own types, which reach the page's.
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
   "include": ["src", "test"]
 }

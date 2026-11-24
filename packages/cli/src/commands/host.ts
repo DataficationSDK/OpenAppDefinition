@@ -9,11 +9,12 @@ import { basename } from 'node:path';
 import { UsageError, all, expectPositionals, one, parseArgs } from '../args.ts';
 import type { OptionSpecs, Parsed } from '../args.ts';
 import { openInBrowser, openableUrl } from '../browser.ts';
-import { EXIT_OK, EXIT_PROBLEM } from '../context.ts';
+import { EXIT_OK, EXIT_PROBLEM, EXIT_USAGE, shown } from '../context.ts';
 import type { Context } from '../context.ts';
+import { readJsonFile } from '../files.ts';
 import { isHostError, loadHost } from '../host.ts';
 import { block, inline, json } from '../text.ts';
-import type { AgentOptions, AgentStdioOptions, AppSource, ApproveOptions, HostModule, RunOptions } from '../types.ts';
+import type { AgentOptions, AgentStdioOptions, AppSource, ApproveOptions, HostModule, LogKind, PersonSpec, RunOptions, RunningApp } from '../types.ts';
 
 const SOURCE: OptionSpecs = {
   help: {},
@@ -22,16 +23,21 @@ const SOURCE: OptionSpecs = {
   registry: { value: true, repeat: true },
   data: { value: true },
   as: { value: true },
+  roles: { value: true },
+  config: { value: true, repeat: true },
   without: { value: true, repeat: true },
 };
 
 export const RUN_OPTIONS: OptionSpecs = {
   ...SOURCE,
+  person: { value: true, repeat: true },
+  people: { value: true },
   port: { value: true },
-  mode: { value: true },
   agent: {},
+  'agent-for': { value: true },
   'agent-tools': { value: true },
   'agent-resources': { value: true },
+  dev: {},
   open: {},
   offline: {},
 };
@@ -53,6 +59,36 @@ function plainId(value: string, option: string): string {
   return value;
 }
 
+/** Names separated by commas. An empty list item is passed on for the host to refuse. */
+function commaList(value: string): string[] {
+  return value.split(',');
+}
+
+/**
+ * `--config alias.field=value`, repeatable: the value is JSON when it parses
+ * as JSON and a string otherwise. The host and the runtime check the rest.
+ */
+function configOf(parsed: Parsed): Record<string, unknown> | undefined {
+  const given = all(parsed, 'config');
+  if (given.length === 0) return undefined;
+  const config = new Map<string, unknown>();
+  for (const item of given) {
+    const eq = item.indexOf('=');
+    if (eq <= 0) throw new UsageError('--config takes alias.field=value, such as --config http.baseUrl=https://example.com');
+    const key = item.slice(0, eq);
+    const raw = item.slice(eq + 1);
+    if (config.has(key)) throw new UsageError(`--config gives ${key} more than once`);
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      value = raw;
+    }
+    config.set(key, value);
+  }
+  return Object.fromEntries(config);
+}
+
 function appSource(ctx: Context, parsed: Parsed): AppSource {
   expectPositionals(parsed, ['file']);
   const file = parsed.positionals[0]!;
@@ -68,6 +104,10 @@ function appSource(ctx: Context, parsed: Parsed): AppSource {
   if (data !== undefined) source.data = ctx.path(data);
   const as = one(parsed, 'as');
   if (as !== undefined) source.person = { id: plainId(as, 'as') };
+  const roles = one(parsed, 'roles');
+  if (roles !== undefined) source.roles = commaList(roles);
+  const config = configOf(parsed);
+  if (config !== undefined) source.config = config;
   const without = all(parsed, 'without');
   if (without.length > 0) {
     for (const name of without) {
@@ -76,6 +116,28 @@ function appSource(ctx: Context, parsed: Parsed): AppSource {
     source.without = [...new Set(without)];
   }
   return source;
+}
+
+/** `--person id[:name[:role,role]]`. A name that holds a colon is given in a --people file. */
+function personOf(value: string): PersonSpec {
+  const parts = value.split(':');
+  if (parts.length > 3) throw new UsageError('--person takes id, id:name or id:name:role,role (a name with a colon goes in a --people file)');
+  const [id, name, roles] = parts as [string, string | undefined, string | undefined];
+  const person: PersonSpec = { id, name: name === undefined || name === '' ? id : name };
+  if (roles !== undefined) person.roles = roles === '' ? [] : commaList(roles);
+  return person;
+}
+
+/** The people of the instance from --person or --people. --as, --person and --people do not mix. */
+async function peopleOf(ctx: Context, parsed: Parsed, source: AppSource): Promise<void> {
+  const persons = all(parsed, 'person');
+  const file = one(parsed, 'people');
+  const given = [source.person !== undefined ? '--as' : undefined, persons.length > 0 ? '--person' : undefined, file !== undefined ? '--people' : undefined].filter((g) => g !== undefined);
+  if (given.length > 1) throw new UsageError(`give the people with one of --as, --person or --people, not ${given.join(' and ')}`);
+  if (persons.length === 0 && file === undefined) return;
+  if (source.roles !== undefined) throw new UsageError("--roles gives the owner's roles with --as; with --person or --people, give each person's roles there");
+  // The file is passed on as the host's people list, which the host checks.
+  source.people = persons.length > 0 ? persons.map(personOf) : ((await readJsonFile(ctx.path(file!), shown(file!))) as PersonSpec[]);
 }
 
 function nameList(parsed: Parsed, option: string): string[] | undefined {
@@ -110,6 +172,23 @@ function reportError(ctx: Context, mod: HostModule | undefined, error: unknown, 
   if (isHostError(mod, error)) ctx.err(`oad: ${inline(error.message, 2000)} (${inline(error.code, 200)})\n`);
   else ctx.err(`oad: ${doing}: ${inline(error instanceof Error ? error.message : String(error), 2000)}\n`);
   return EXIT_PROBLEM;
+}
+
+/**
+ * The codes of what the host refuses at start about what it was given:
+ * configuration the app does not declare, people or roles that do not fit,
+ * a data directory set up by someone else or with other roles, or data an
+ * earlier version wrote. The command was used wrongly for this app and data.
+ */
+const REFUSED_AT_START: ReadonlySet<string> = new Set(['host.options', 'host.data']);
+
+/** A failure to start: a refusal of what was given is one line in the host's words with a usage error's status. */
+function startFailed(ctx: Context, mod: HostModule, error: unknown, doing: string): number {
+  if (isHostError(mod, error) && REFUSED_AT_START.has(error.code)) {
+    ctx.err(`oad: ${inline(error.message, 2000)} (${inline(error.code, 200)})\n`);
+    return EXIT_USAGE;
+  }
+  return reportError(ctx, mod, error, doing);
 }
 
 /** A writable stream that hands decoded text to `write`. */
@@ -182,66 +261,136 @@ function serverName(definition: string): string {
   return name === '' ? 'oad-app' : name.slice(0, 64);
 }
 
+/** The app's name as the host gives it (`RunningApp.name`), cleaned, or the file name when it gives none. */
+function appName(app: RunningApp, definition: string): string {
+  const name = (app as { name?: unknown }).name;
+  if (typeof name === 'string' && name.trim() !== '') return inline(name, 120);
+  return inline(basename(definition), 120);
+}
+
+/**
+ * The kinds of the host's log lines that the first lines already say, with
+ * addresses that open nothing (the listening lines carry no token). The host
+ * marks them with the `kind` it passes to `log`; no line is known by its
+ * wording.
+ */
+const RESTATED: ReadonlySet<string> = new Set(['listening', 'agent']);
+/** The kind of the host's line when the app runs on with no page open, said once in a person's words. */
+const BACKGROUND = 'unattended';
+const BACKGROUND_SAID = 'No page is open, and the app keeps running because it was allowed to work in the background. Press Ctrl+C to stop it.\n';
+
+/** Every token an address or the agent carries, so that none reaches the log. */
+function tokensOf(app: RunningApp): string[] {
+  const tokens: string[] = [];
+  if (app.agent !== undefined && app.agent.token !== '') tokens.push(app.agent.token);
+  const urls = [app.url, ...(app.people ?? []).flatMap((p) => Object.values(p.urls ?? {}))];
+  for (const url of urls) {
+    try {
+      for (const segment of new URL(url).pathname.split('/')) if (segment.length >= 16) tokens.push(segment);
+    } catch {
+      // Not an address; nothing to keep out.
+    }
+  }
+  return tokens;
+}
+
+/** The first lines: the app's name, whose address is which, the agent, and how to stop. */
+function printStart(ctx: Context, name: string, app: RunningApp, configName: string): void {
+  const out: string[] = [];
+  const people = Array.isArray(app.people) && app.people.length > 0 ? app.people : [{ id: '', name: '', owner: true, urls: { browser: app.url } }];
+  const addresses = people.flatMap((p) => {
+    const devices = Object.entries(p.urls);
+    return devices.map(([device, url]) => ({ label: `${inline(p.name, 80)}${p.owner ? ' (owner)' : ''}${devices.length > 1 ? ` on ${inline(device, 64)}` : ''}`, url: inline(url, 2000) }));
+  });
+  const title = ctx.paintOut('bold', name);
+  if (addresses.length === 1) {
+    out.push(`Running ${title}.`, `Open ${addresses[0]!.url}`);
+  } else {
+    out.push(people.length > 1 ? `Running ${title} for ${people.length} people. Each opens their own address:` : `Running ${title}. Open it on each device at its own address:`);
+    const width = Math.max(...addresses.map((a) => a.label.length));
+    for (const a of addresses) out.push(`  ${a.label.padEnd(width)}  ${a.url}`);
+  }
+  if (app.agent !== undefined) {
+    const forName = people.find((p) => p.id === app.agent!.for)?.name ?? app.agent.for;
+    out.push(`Agent acting for ${inline(forName, 80)}: ${inline(app.agent.url, 2000)}`);
+    out.push("MCP client configuration (it holds the agent's access token; keep it private):");
+    const config = { mcpServers: { [configName]: { type: 'http', url: app.agent.url, headers: { Authorization: `Bearer ${app.agent.token}` } } } };
+    out.push(json(config).trimEnd());
+  }
+  out.push('Press Ctrl+C to stop.');
+  ctx.out(`${out.join('\n')}\n`);
+}
+
 export async function runCommand(argv: readonly string[], ctx: Context): Promise<number> {
+  for (const arg of argv) {
+    if (arg === '--') break;
+    if (arg === '--mode' || arg.startsWith('--mode=')) throw new UsageError('--mode is no longer taken: the app follows the colour mode of the system');
+  }
   const parsed = parseArgs(argv, RUN_OPTIONS);
   const options: RunOptions = appSource(ctx, parsed);
+  await peopleOf(ctx, parsed, options);
   const port = one(parsed, 'port');
   if (port !== undefined) {
     if (!/^[0-9]{1,5}$/.test(port) || Number(port) > 65535) throw new UsageError('--port must be a whole number from 0 to 65535');
     options.port = Number(port);
   }
-  const mode = one(parsed, 'mode');
-  if (mode !== undefined) options.mode = plainId(mode, 'mode');
   const filter = agentFilter(parsed);
-  if (filter !== undefined && !parsed.flags.has('agent')) throw new UsageError('--agent-tools and --agent-resources are used only with --agent');
-  if (parsed.flags.has('agent')) options.agent = filter ?? true;
+  const agentFor = one(parsed, 'agent-for');
+  const agent = parsed.flags.has('agent') || agentFor !== undefined;
+  if (filter !== undefined && !agent) throw new UsageError('--agent-tools and --agent-resources are used only with --agent or --agent-for');
+  if (agentFor !== undefined) options.agent = { for: agentFor, ...filter };
+  else if (agent) options.agent = filter ?? true;
+  if (parsed.flags.has('dev')) options.developer = true;
   if (parsed.flags.has('offline')) options.online = false;
 
-  // The token is known only once the app has started; from then on it is
-  // removed from anything logged, so it appears only where it is printed.
-  let token: string | undefined;
-  options.log = (line: string) => {
-    let text = String(line);
-    if (token !== undefined && token !== '') text = text.split(token).join('[token]');
-    ctx.err(`${inline(text, 4000)}\n`);
+  // What the host logs while it starts is held until the first lines are
+  // printed. Once the app has started, its tokens are removed from anything
+  // logged, so an address and the agent's token appear only where printed.
+  let tokens: string[] = [];
+  let backgroundSaid = false;
+  const redact = (text: string): string => tokens.reduce((t, token) => t.split(token).join('[token]'), text);
+  const logLine = (line: string, kind: LogKind | undefined): void => {
+    if (kind !== undefined && RESTATED.has(kind)) return;
+    if (kind === BACKGROUND) {
+      if (!backgroundSaid) ctx.out(BACKGROUND_SAID);
+      backgroundSaid = true;
+      return;
+    }
+    ctx.err(`${inline(redact(String(line)), 4000)}\n`);
+  };
+  let held: [string, LogKind | undefined][] | undefined = [];
+  options.log = (line: string, kind?: LogKind) => {
+    if (held !== undefined) held.push([String(line), kind]);
+    else logLine(line, kind);
+  };
+  const release = (): void => {
+    const lines = held ?? [];
+    held = undefined;
+    for (const [line, kind] of lines) logLine(line, kind);
   };
 
   const mod = await host(ctx);
   if (mod === undefined) return EXIT_PROBLEM;
-  let app;
+  let app: RunningApp;
   try {
     app = await mod.runApp(options);
   } catch (error) {
-    return reportError(ctx, mod, error, 'the app could not start');
+    release();
+    return startFailed(ctx, mod, error, 'the app could not start');
   }
-  token = app.agent?.token;
-
-  ctx.out(`Open ${inline(app.url, 2000)}\n`);
-  if (app.agent !== undefined) {
-    const config = {
-      mcpServers: {
-        [serverName(options.definition)]: {
-          type: 'http',
-          url: app.agent.url,
-          headers: { Authorization: `Bearer ${app.agent.token}` },
-        },
-      },
-    };
-    ctx.out(`Agent endpoint: ${inline(app.agent.url, 2000)}\n`);
-    ctx.out('MCP client configuration (it holds the access token; keep it private):\n');
-    ctx.out(json(config));
-  }
+  tokens = tokensOf(app);
+  printStart(ctx, appName(app, options.definition), app, serverName(options.definition));
+  release();
   if (parsed.flags.has('open')) {
-    if (!openableUrl(app.url)) ctx.err(`note: not opening ${inline(app.url, 2000)}: it is not a web address\n`);
+    if (!openableUrl(app.url)) ctx.err('note: not opening the address: it is not a web address\n');
     else {
       try {
         await (ctx.io.openUrl ?? ((url: string) => openInBrowser(url)))(app.url);
       } catch (error) {
-        ctx.err(`note: could not open the browser: ${inline(error instanceof Error ? error.message : String(error), 500)}; open the address yourself\n`);
+        ctx.err(`note: could not open the browser: ${inline(redact(error instanceof Error ? error.message : String(error)), 500)}; open the address yourself\n`);
       }
     }
   }
-  ctx.err('Press Ctrl+C to stop.\n');
   return untilClosed(ctx, mod, app);
 }
 
@@ -270,7 +419,7 @@ export async function serveMcpCommand(argv: readonly string[], ctx: Context): Pr
   try {
     server = await mod.serveAgentStdio(options);
   } catch (error) {
-    return reportError(ctx, mod, error, 'the agent surface could not start');
+    return startFailed(ctx, mod, error, 'the agent surface could not start');
   }
   return untilClosed(ctx, mod, server);
 }
@@ -282,7 +431,8 @@ export async function approveCommand(argv: readonly string[], ctx: Context): Pro
     options.approveAll = true;
     ctx.err(APPROVE_ALL_WARNING);
   }
-  // The questions go to standard error, so standard output holds only the result.
+  // The host's summary and its one question go to standard error, so
+  // standard output holds only the outcome.
   options.input = ctx.io.stdin;
   options.output = textStream((text) => ctx.err(block(text)));
 
@@ -292,19 +442,9 @@ export async function approveCommand(argv: readonly string[], ctx: Context): Pro
   try {
     result = await mod.approveInTerminal(options);
   } catch (error) {
-    return reportError(ctx, mod, error, 'the permission requests could not be reviewed');
+    return startFailed(ctx, mod, error, 'the permission requests could not be reviewed');
   }
-  if (parsed.flags.has('json')) {
-    ctx.out(json(result));
-  } else {
-    const list = (names: readonly string[]): string => (names.length === 0 ? 'none' : names.map((n) => inline(n, 200)).join(', '));
-    ctx.out(`Granted: ${list(result.granted)}\n`);
-    ctx.out(`Declined: ${list(result.declined)}\n`);
-    if (result.missing.length > 0) ctx.out(`Needed but not granted: ${list(result.missing)}\n`);
-  }
-  if (!result.ok) {
-    ctx.err('oad: the app cannot run without a permission that was declined\n');
-    return EXIT_PROBLEM;
-  }
-  return EXIT_OK;
+  if (parsed.flags.has('json')) ctx.out(json(result));
+  else ctx.out(result.ok ? 'The app can open: everything it needs is allowed.\n' : 'The app cannot open yet: something it needs is not allowed or not available here.\n');
+  return result.ok ? EXIT_OK : EXIT_PROBLEM;
 }

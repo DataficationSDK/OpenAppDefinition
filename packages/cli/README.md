@@ -390,41 +390,145 @@ Events: none
 
 ### `oad run <file>`
 
-Starts the app and prints the address to open. With `--agent`, it also serves
-the agent surface and prints its endpoint and a ready-to-paste MCP client
-configuration that carries the access token as an `Authorization` header. The
-token is printed once, on standard output, and is kept out of the log. Runs
-until interrupted (Ctrl+C), then closes the app and exits 0.
+Starts the app and prints its name, the address to open and how to stop it.
+One instance of the app is shared by its people, each at an address of their
+own, and an agent can work beside them. The first person is the owner, who
+answers what the app asks for; the others are members. Runs until
+interrupted (Ctrl+C), then closes the app, waiting up to 5 seconds for work
+it is doing to finish (a rule a wake set off, a code module, a call of a
+service), and exits 0; a second Ctrl+C stops without waiting (status 130).
+
+An address is that person's key: whoever has it uses the app as them, so
+give each address only to its person, and never to an agent. Addresses are
+printed on standard output only, never into a file or the log, and every run
+gives new ones.
+
+With no option about people the app runs for one owner, `local-user`, named
+You (`--as <id>` names another). `--person` names the people one by one,
+`--people <file>` reads them from a JSON file, and the two do not mix with
+each other or with `--as`. Whatever the host refuses about a person (an id
+it does not accept, the same id twice, too many people or devices) is
+refused with the host's own message.
+
+Whoever sets the app up in a data directory stays its owner there: a later
+run that names someone else first, or gives the owner other roles than they
+were given then, is refused. A member's roles are among the owner's, since a
+member's access is given from the owner's own: leave the owner's roles out,
+so that the owner holds every role, or give the owner the members' roles
+too. When several people share an app that has optional permissions, the
+owner sees them on the one sheet as the app is set up, as switches that
+start off, since no member can answer them. A person who closes the sheet
+without answering has decided nothing and is asked again.
+
+The purchase approval example, shared by three people. Dmitri Holt is the
+owner: he sets the app up and holds every role, `finance` among them. The
+sample directory beside the definition makes Marisol Vega everyone's
+manager (manager is not a role). Sam Ortiz asks to buy something.
+
+```console
+$ oad run examples/purchase-approval/purchase-approval.oad.json --person 'u-0177:Dmitri Holt' --person 'u-0412:Marisol Vega' --person 'u-0388:Sam Ortiz'
+Running Purchase approvals for 3 people. Each opens their own address:
+  Dmitri Holt (owner)  http://127.0.0.1:<port>/<token>/
+  Marisol Vega         http://127.0.0.1:<port>/<token>/
+  Sam Ortiz            http://127.0.0.1:<port>/<token>/
+Press Ctrl+C to stop.
+```
+
+- Dmitri allows what the app asks for, then sees Finance, where he gives the
+  last decision on approved requests and sets the approval limit.
+- Marisol finds requests over the limit under "Waiting for your decision"
+  and approves, sends back or declines them.
+- Sam files requests under "Your requests" and follows where each stands.
+
+Members wait on a calm page until the owner has set the app up. The ports
+and tokens change on every run. Once Dmitri has allowed the app to run the
+three-day escalation while nobody has it open, the app keeps running after
+the last page closes, and says so once:
+
+```text
+No page is open, and the app keeps running because it was allowed to work in the background. Press Ctrl+C to stop it.
+```
+
+The expense example with an agent beside you. The agent acts for the owner
+(`--agent-for <id>` names another of the people), and the configuration
+holds its access token, printed once and kept out of the log:
+
+```console
+$ oad run examples/expense-agent/expense-agent.oad.json --agent
+Running Expense filing.
+Open http://127.0.0.1:<port>/<token>/
+Agent acting for You: http://127.0.0.1:<port>/mcp
+MCP client configuration (it holds the agent's access token; keep it private):
+{
+  "mcpServers": {
+    "expense-agent": {
+      "type": "http",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+Press Ctrl+C to stop.
+```
+
+Everything else the host says (the data directory it created, the
+permissions it is asking for, pages and agents connecting, errors) follows
+on standard error, one line each.
 
 | Option | Meaning |
 | --- | --- |
 | `--sample <file>` / `--no-sample` | sample document for scripted providers (default: `sample-data.json` beside the definition, when present) |
 | `--registry <dir>` | also search `<dir>` (repeatable) |
 | `--data <dir>` | where state, grants and the audit log live (default `.oad` in the working directory) |
-| `--as <id>` | the id of the person using the app |
+| `--as <id>` | the id of the owner, when nobody else shares the app |
+| `--person <id>[:<name>[:<role,role>]]` | one of the people, the owner first (repeatable). The name defaults to the id; a member holds the roles listed and none by default, and they must be among the owner's; the owner holds every role unless roles are listed. A name with a colon goes in a `--people` file |
+| `--people <file>` | the people from a JSON file holding the host's list, `[{ "id", "name", "roles"?, "devices"? }]`, the owner first; `devices` gives a person an address for each device |
+| `--roles <a,b>` | the owner's roles, fewer than every role the definition declares (with `--as` or no option about people) |
+| `--config <alias.field>=<value>` | configuration of a capability that the definition leaves out (`part.alias.field` for a part's own). The value is JSON when it reads as JSON and text otherwise. Repeatable, once per field |
 | `--without <alias>` | leave this capability unbound, as on a device that lacks it (repeatable; `part.alias` for a part's own); leaving out a required one stops the app from opening |
 | `--port <n>` | port to listen on |
-| `--mode <name>` | design system mode |
-| `--agent` | also serve the agent surface |
-| `--agent-tools a,b`, `--agent-resources x,y` | only these tools and resources (with `--agent`) |
-| `--open` | open the address in the default browser |
+| `--agent` | also serve an agent acting for the owner |
+| `--agent-for <id>` | serve an agent acting for this person (implies `--agent`) |
+| `--agent-tools a,b`, `--agent-resources x,y` | only these tools and resources (with an agent) |
+| `--dev` | show the developer part of App info: the resolution report and the log |
+| `--open` | open the owner's address in the default browser |
 | `--offline` | start with no network connection: `env.online` is false and every service the app reaches fails as unreachable, while device capabilities keep working |
+
+The colour mode follows the system's setting; `--mode` is no longer taken,
+and a command that gives it stops with a line that says so.
 
 ### `oad serve-mcp <file>`
 
 Serves the agent surface over standard input and output, for an MCP client
-that starts the command itself. Standard output carries only the protocol;
-everything the command says goes to standard error. Takes the source options
-of `run` (`--sample`, `--no-sample`, `--registry`, `--data`, `--as`, `--without`) and
-`--agent-tools`, `--agent-resources`, `--confirm refuse|elicit` and
-`--approve-all` (for testing only; it prints a warning).
+that starts the command itself. The agent acts for the owner (`--as`), with
+what the owner allowed earlier with `oad run` or `oad approve`; a required
+permission nobody allowed stops it from starting, with a message that says
+to approve it first. Standard output carries only the protocol; everything
+the command says goes to standard error. Takes the source options of `run`
+(`--sample`, `--no-sample`, `--registry`, `--data`, `--as`, `--roles`,
+`--config`, `--without`) and `--agent-tools`, `--agent-resources`,
+`--confirm refuse|elicit` and `--approve-all` (for testing only; it prints a
+warning).
 
 ### `oad approve <file>`
 
-Reviews the app's permission requests in the terminal, stores the decisions
-and prints what was granted and declined. The questions go to standard error.
-Exits 1 when a request the app needs was declined. Takes the source options
-of `run`, `--approve-all` (for testing only) and `--json`.
+Shows everything the app asks for, its optional requests included, as one
+short summary on standard error and reads one answer: `yes` allows all of it
+(`allow`, when something deserves a closer look), and anything else allows
+nothing, so the next `oad approve` asks again. The decisions are kept in the data
+directory for `oad run` and `oad serve-mcp`. Standard output holds one line
+that says whether the app can now open, or with `--json` the result
+(`ok`, and the requests `granted`, `declined` and `missing`, the last being
+those not asked because what they need is not available here). Takes the
+source options of `run`, `--approve-all` (for testing only) and `--json`.
+
+| Status | Meaning |
+| --- | --- |
+| 0 | the app can open: everything it needs is allowed |
+| 1 | the app cannot open yet: something it needs was not allowed or is not available here, or the app could not be read |
+| 2 | the command was used wrongly |
 
 ## Exit status
 
@@ -432,7 +536,7 @@ of `run`, `--approve-all` (for testing only) and `--json`.
 | --- | --- |
 | 0 | success |
 | 1 | the input has problems: a document fails its checks, a patch does not apply, a digest does not match, a history does not reproduce the file |
-| 2 | the command was used wrongly: unknown option, missing value, missing file, a file that cannot be read or written |
+| 2 | the command was used wrongly: unknown option, missing value, missing file, a file that cannot be read or written; for `run`, `serve-mcp` and `approve` also what the host refuses at start (`host.options`, `host.data`): configuration the app does not declare, people or roles that do not fit, a data directory that another owner or other roles set up, or data an earlier version wrote, each printed as one line in the host's words |
 | 3 | a change needs consent that was not given |
 
 ## Consent for wider changes
@@ -566,5 +670,8 @@ imported only when `run`, `serve-mcp` or `approve` needs it.
 - `upgrade` compares the requests of the definition itself with the 0.1 and
   0.2 core catalogs. The requests of an included definition are compared
   when that definition is upgraded, since the catalogs it uses are its own.
-- `run` keeps the token out of log lines only from the moment the host
-  returns it; the host is expected not to log it while starting.
+- `run` keeps the tokens out of log lines by removing the ones the host
+  returns; the host is expected not to log them in any other form.
+- `run` tells the lines of the host's log it leaves out (the listening lines,
+  which its first lines restate) and the line that the app runs on with no
+  page open by their wording.

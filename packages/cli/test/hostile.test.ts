@@ -371,3 +371,69 @@ test('catalog never prints a control character from the catalog or the command l
     t.done();
   }
 });
+
+test('run, approve and serve-mcp never print a control character from the people, roles, configuration, agent, app name or a host message', async () => {
+  const t = tempDir();
+  try {
+    const file = copyExample(t.dir, 'trip-savings');
+    hostile(file);
+    const plain = NASTY.replaceAll(':', ';');
+    const people = join(t.dir, 'people.json');
+    writeJson(people, [{ id: 'u1', name: NASTY }, { id: 'u2', name: `B${NASTY}`, devices: ['laptop', 'phone'] }]);
+    // A run that starts: the people's names, a device of a person on two, the agent's person and the app's name are printed.
+    let listener: ((signal: string) => void) | undefined;
+    let seen = '';
+    const started = run(['run', file, '--data', join(t.dir, 'data'), '--people', people, '--agent-for', 'u2'], {
+      onSignal: (l) => {
+        listener = l;
+        return () => {};
+      },
+      onWrite: (r) => {
+        seen = r.stdout;
+      },
+    });
+    for (let i = 0; i < 6000 && !seen.includes('Press Ctrl+C to stop.'); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    listener!('SIGINT');
+    const r = await started;
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^Running Trip/);
+    assert.match(r.stdout, /on phone/);
+    clean('run stdout', r.stdout);
+    clean('run stderr', r.stderr);
+
+    // Runs the host refuses, each with a message that names hostile text.
+    const refused = (list: unknown): string => {
+      const path = join(t.dir, `p${Math.random().toString(36).slice(2)}.json`);
+      writeJson(path, list);
+      return path;
+    };
+    const cases: string[][] = [
+      ['run', file, '--people', refused([{ id: 'u1', name: NASTY, devices: [NASTY] }])],
+      ['run', file, '--people', refused([{ id: 'u1', name: NASTY, roles: [NASTY] }])],
+      ['run', file, '--people', refused([{ id: NASTY, name: NASTY }])],
+      ['run', file, '--people', refused([{ id: 'u1', name: NASTY }, { id: 'u1', name: NASTY }])],
+      ['run', file, '--people', refused({ [NASTY]: NASTY })],
+      ['run', file, '--person', `${plain}:${plain}:${plain}`],
+      ['run', file, '--person', `u1:${plain}:${plain}`],
+      ['run', file, '--person', `u1:${plain}`, '--agent-for', NASTY],
+      ['run', file, '--roles', NASTY],
+      ['run', file, '--config', `${NASTY}=1`],
+      ['run', file, '--config', `bank.x=${NASTY}`, '--config', `bank.x=${NASTY}`],
+      ['run', file, '--config', `a${NASTY}.b=1`, '--config', `a${NASTY}.b=1`],
+      ['run', file, '--person', NASTY],
+      ['run', file, '--mode', NASTY],
+      ['approve', file, '--config', `${NASTY}=${NASTY}`],
+      ['approve', file, '--roles', NASTY],
+      ['serve-mcp', file, '--config', `${NASTY}=1`],
+      ['serve-mcp', file, '--roles', NASTY],
+    ];
+    for (const argv of cases) {
+      const r = await run([...argv, '--data', join(t.dir, 'refused')], { stdin: '' });
+      assert.notEqual(r.code, 0, argv.join(' '));
+      clean(`${argv[0]} ${argv.slice(2).join(' ')} stdout`, r.stdout);
+      clean(`${argv[0]} ${argv.slice(2).join(' ')} stderr`, r.stderr);
+    }
+  } finally {
+    t.done();
+  }
+});

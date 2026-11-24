@@ -5,7 +5,10 @@ export const EXIT_CODES = `Exit status:
   1  the input has problems: a document fails its checks, a patch does not
      apply, a digest does not match, a history does not reproduce the file
   2  the command was used wrongly: unknown option, missing value, missing file,
-     or a file that cannot be read or written
+     or a file that cannot be read or written; for run, serve-mcp and approve
+     also what the host refuses at start: configuration the app does not
+     declare, people or roles that do not fit, a data directory that another
+     owner or other roles set up, or data an earlier version wrote
   3  a change needs consent that was not given (see --allow-wider and
      --approved-by)`;
 
@@ -18,7 +21,14 @@ const APP_OPTIONS = `  --sample <file>         sample document for scripted prov
 ${SOURCE_OPTIONS}
   --data <dir>            directory for state, grants and the audit log
                           (default: .oad in the working directory)
-  --as <id>               the id of the person using the app
+  --as <id>               the id of the owner, who answers what the app asks
+                          for (default: local-user)
+  --roles <a,b>           the owner's roles, fewer than every role the
+                          definition declares
+  --config <alias.field>=<value>
+                          configuration of a capability that the definition
+                          leaves out; the value is JSON when it reads as JSON
+                          and text otherwise (repeatable)
   --without <alias>       leave this capability unbound, as on a device that
                           lacks it (repeatable; part.alias for a part's own)`;
 
@@ -330,26 +340,64 @@ ${EXIT_CODES}
 
   run: `Usage: oad run <file> [options]
 
-Starts the app and prints the address to open. With --agent it also serves
-the app's agent surface and prints its endpoint with a ready-to-paste MCP
-client configuration. The configuration holds the access token: it is shown
-once, on standard output, and never written to the log. Runs until
-interrupted.
+Starts the app and prints its name, the address to open and how to stop it.
+One instance of the app is shared by its people, each at an address of their
+own; the first person is the owner, who answers what the app asks for. With
+an agent it also prints where the agent is served, for whom, and a
+ready-to-paste MCP client configuration that holds the agent's access token,
+shown once on standard output and never written to the log. Runs until
+interrupted (Ctrl+C): the app then closes, waiting up to 5 seconds for work
+it is doing to finish; a second Ctrl+C stops without waiting.
+
+An address is that person's key: whoever has it uses the app as them.
+
+Whoever sets the app up in a data directory stays its owner there, so name
+them first on every later run. A member's roles are among the owner's: leave
+the owner's roles out, so that the owner holds every role, or give the owner
+the members' roles too. When several people share an app that has optional
+permissions, the owner sees them on the one sheet as the app is set up, as
+switches that start off. A person who closes the sheet without answering is
+asked again.
 
 Options:
 ${APP_OPTIONS}
+  --person <id>[:<name>[:<role,role>]]
+                          one of the people sharing the instance, the owner
+                          first (repeatable; not with --as or --people); a
+                          member's roles are among the owner's
+  --people <file>         the people from a JSON file: a list of
+                          { "id", "name", "roles", "devices" }, the owner
+                          first, for a person on more than one device
   --port <n>              port to listen on (default: any free port)
-  --mode <name>           design system mode, such as dark
-  --agent                 also serve the agent surface
-  --agent-tools <a,b>     only these agent tools (with --agent)
-  --agent-resources <x,y> only these agent resources (with --agent)
-  --open                  open the address in the default browser
+  --agent                 also serve an agent acting for the owner
+  --agent-for <id>        serve an agent acting for this person instead
+  --agent-tools <a,b>     only these agent tools (with an agent)
+  --agent-resources <x,y> only these agent resources (with an agent)
+  --dev                   show the developer part of App info
+  --open                  open the owner's address in the default browser
   --offline               start with no network connection: services the
                           app reaches fail as unreachable
   -h, --help              show this help
 
-Example:
-  oad run examples/trip-savings/trip-savings.oad.json --agent --open
+The colour mode follows the system's setting.
+
+Examples:
+  Purchase approvals shared by three people. Dmitri Holt is the owner: he
+  sets the app up and holds every role, finance among them. The sample
+  directory makes Marisol Vega everyone's manager. Sam Ortiz asks to buy
+  something.
+
+  oad run examples/purchase-approval/purchase-approval.oad.json \\
+    --person 'u-0177:Dmitri Holt' --person 'u-0412:Marisol Vega' \\
+    --person 'u-0388:Sam Ortiz'
+
+  Dmitri allows what the app asks for, then sees Finance and decides last.
+  Marisol finds Sam's request under "Waiting for your decision".
+  Sam files requests under "Your requests" and follows where each stands.
+
+  Expense filing with an agent beside you, acting for you:
+
+  oad run examples/expense-agent/expense-agent.oad.json --agent
 
 ${EXIT_CODES}
 `,
@@ -357,8 +405,10 @@ ${EXIT_CODES}
   'serve-mcp': `Usage: oad serve-mcp <file> [options]
 
 Serves the app's agent surface over standard input and output, for an MCP
-client that starts the command itself. Standard output carries only the
-protocol; everything this command says goes to standard error.
+client that starts the command itself. The agent acts for the owner (--as),
+with what the owner allowed earlier with oad run or oad approve; a required
+permission nobody allowed stops it from starting. Standard output carries
+only the protocol; everything this command says goes to standard error.
 
 Options:
 ${APP_OPTIONS}
@@ -378,13 +428,15 @@ ${EXIT_CODES}
 
   approve: `Usage: oad approve <file> [options]
 
-Reviews the app's permission requests in the terminal, stores the decisions
-and prints what was granted and declined. Exits with status 1 when a request
-the app needs was declined.
+Shows everything the app asks for as one short summary in the terminal, on
+standard error, and reads one answer: yes allows all of it (allow, when
+something deserves a closer look), anything else allows nothing and asks
+again next time. The decisions are kept in the data directory for oad run
+and oad serve-mcp.
 
 Options:
 ${APP_OPTIONS}
-  --approve-all           grant every request without asking (for testing
+  --approve-all           allow everything without asking (for testing
                           only)
   --json                  print the result as JSON
   -h, --help              show this help
@@ -392,7 +444,14 @@ ${APP_OPTIONS}
 Example:
   oad approve examples/trip-savings/trip-savings.oad.json
 
-${EXIT_CODES}
+Exit status:
+  0  the app can open: everything it needs is allowed
+  1  the app cannot open yet: something it needs was not allowed or is not
+     available here, or the app could not be read
+  2  the command was used wrongly: unknown option, missing value, missing
+     file, or a file that cannot be read; or the host refused what it was
+     given (configuration, people, roles, or a data directory that another
+     owner or other roles set up, or that an earlier version wrote)
 `,
 
   help: `Usage: oad help [<command>]
