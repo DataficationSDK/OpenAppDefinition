@@ -1,0 +1,154 @@
+/**
+ * The file work of the drafts store: reading a file of a draft without
+ * following a symbolic link and without reading more than a bound, writing
+ * one in a single step, and measuring a JSON value without writing it out.
+ */
+import { constants } from 'node:fs';
+import { lstat, open, rename, rm, unlink } from 'node:fs/promises';
+import { writeFileAtomic } from '@openappdefinition/host';
+
+/** Why a file of a draft could not be read, in words a model can act on. */
+export class DraftFileError extends Error {
+  readonly code: 'link' | 'not-file' | 'too-large' | 'unreadable' | 'not-json';
+  constructor(code: DraftFileError['code'], message: string) {
+    super(message);
+    this.name = 'DraftFileError';
+    this.code = code;
+  }
+}
+
+/**
+ * The text of a file, read without following a symbolic link at its own
+ * name and never more than `max` bytes; undefined when there is no file.
+ * `label` names the file in messages.
+ */
+export async function readBounded(path: string, max: number, label: string): Promise<string | undefined> {
+  let handle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return undefined;
+    if (code === 'ELOOP' || code === 'EMLINK') throw new DraftFileError('link', `${label} is a symbolic link, and the tools do not follow links. Replace it with the file itself.`);
+    throw new DraftFileError('unreadable', `${label} could not be read.`);
+  }
+  try {
+    const s = await handle.stat();
+    if (!s.isFile()) throw new DraftFileError('not-file', `${label} is not a file.`);
+    if (s.size > max) throw new DraftFileError('too-large', `${label} is ${s.size} bytes, larger than the ${max} bytes the tools read.`);
+    const buffer = Buffer.alloc(Math.min(s.size, max) + 1);
+    let filled = 0;
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    if (filled > max) throw new DraftFileError('too-large', `${label} is larger than the ${max} bytes the tools read.`);
+    return buffer.subarray(0, filled).toString('utf8');
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** The JSON a file holds, read as `readBounded` reads it; undefined when there is no file. */
+export async function readJsonBounded(path: string, max: number, label: string): Promise<{ text: string; value: unknown } | undefined> {
+  const text = await readBounded(path, max, label);
+  if (text === undefined) return undefined;
+  try {
+    return { text, value: JSON.parse(text) as unknown };
+  } catch {
+    throw new DraftFileError('not-json', `${label} does not hold valid JSON.`);
+  }
+}
+
+/** Writes a file in one step: a temporary file in the same folder, flushed, then renamed over it. */
+export function writeAtomic(path: string, text: string): Promise<void> {
+  return writeFileAtomic(path, text);
+}
+
+/** Removes a file, and does nothing when there is none. */
+export async function removeFile(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+}
+
+/** Removes a folder and what it holds, and does nothing when there is none. */
+export async function removeFolder(path: string): Promise<void> {
+  await rm(path, { recursive: true, force: true });
+}
+
+export async function moveFile(from: string, to: string): Promise<void> {
+  await rename(from, to);
+}
+
+/** What is at `path`, without following a symbolic link: 'missing', 'link', 'folder', 'file' or 'other'. */
+export async function entryKind(path: string): Promise<'missing' | 'link' | 'folder' | 'file' | 'other'> {
+  try {
+    const s = await lstat(path);
+    if (s.isSymbolicLink()) return 'link';
+    if (s.isDirectory()) return 'folder';
+    if (s.isFile()) return 'file';
+    return 'other';
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    return 'other';
+  }
+}
+
+/**
+ * Whether `value` is JSON data of at most `limit` bytes, nested at most
+ * `maxDepth` deep: 'ok', 'large', 'deep' or 'not-json'. A walk counts a
+ * lower bound of the size first and stops as soon as it passes the limit, so
+ * its steps are bounded by the limit and not by the value; only a value
+ * within that bound is written out to be measured exactly.
+ */
+export function measureJson(value: unknown, limit: number, maxDepth: number): { fit: 'ok'; text: string } | { fit: 'large' | 'deep' | 'not-json' } {
+  let size = 0;
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop()!;
+    if (depth > maxDepth) return { fit: 'deep' };
+    if (typeof v === 'string') size += v.length + 2;
+    else if (typeof v === 'number') {
+      if (!Number.isFinite(v)) return { fit: 'not-json' };
+      size += 1;
+    } else if (typeof v === 'boolean') size += 4;
+    else if (v === null) size += 4;
+    else if (typeof v === 'object') {
+      if (Array.isArray(v)) {
+        size += 2 + v.length;
+        if (size > limit) return { fit: 'large' };
+        for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1]);
+      } else {
+        const proto = Object.getPrototypeOf(v) as unknown;
+        if (proto !== Object.prototype && proto !== null) return { fit: 'not-json' };
+        const keys = Object.keys(v);
+        size += 2 + keys.length;
+        if (size > limit) return { fit: 'large' };
+        for (const k of keys) {
+          size += k.length + 3;
+          if (size > limit) return { fit: 'large' };
+          stack.push([(v as Record<string, unknown>)[k], depth + 1]);
+        }
+      }
+    } else return { fit: 'not-json' };
+    if (size > limit) return { fit: 'large' };
+  }
+  let text: string;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    return { fit: 'not-json' };
+  }
+  if (Buffer.byteLength(text, 'utf8') > limit) return { fit: 'large' };
+  return { fit: 'ok', text };
+}
+
+/** JSON as the drafts keep it on disk: indented when that fits within `max` bytes, compact otherwise, with a final newline. */
+export function documentText(value: unknown, max: number): string {
+  const pretty = `${JSON.stringify(value, null, 2)}\n`;
+  return Buffer.byteLength(pretty, 'utf8') <= max ? pretty : `${JSON.stringify(value)}\n`;
+}

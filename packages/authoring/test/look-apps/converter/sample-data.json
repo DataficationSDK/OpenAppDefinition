@@ -1,0 +1,14 @@
+{
+  "rates": {
+    "get": {
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": {
+        "amount": 1.0,
+        "base": "USD",
+        "date": "2026-11-24",
+        "rates": { "EUR": 0.9512 }
+      }
+    }
+  }
+}

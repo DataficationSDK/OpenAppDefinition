@@ -1,0 +1,187 @@
+# Mistakes and their fixes
+
+The check reports each problem as a severity, a code, a JSON Pointer to the place and a message. Errors make the definition invalid; warnings mark something legal that probably does not do what you meant. Fix both. Each entry below shows a wrong fragment, what it causes, and the fix. The fragments are changes to this guide's examples.
+
+## Mistakes nothing reports
+
+A wrong name is reported at once. These are not: the app checks clean and looks right when you try it alone. Each block below checks with no diagnostic.
+
+**A list for several people without `"scope": "shared"`.** Each person gets a list of their own, and nobody sees what the others add. Fix: give the entry `"scope": "shared"`, with `"conflict": "merge"` and `"key": "id"` for a list of records.
+
+```json quiet=groceries#/state/items
+{ "type": "Item[]", "initial": [], "description": "Everything on the household's list, bought or not." }
+```
+
+**A notification that only the clock sends, on an optional permission.** Nothing a person does needs the permission, so it may never be asked: the call fails with `grant.denied`, no error is shown, and nothing is sent. Fix: give the person a control whose action uses the permission, as "Turn on reminders" does in the plant care app, or leave the request required (see `capabilities`). Without that button, the plant care app, used by one person, never reminds anyone:
+
+```json quiet=plants#/surfaces/visual/views/home/body/children/1
+{ "control": "core:text", "props": { "value": "Reminders come by themselves." } }
+```
+
+**Reading into a sourced entry before its first answer.** The entry is `null` until the service answers, and the check does not know it. A required prop that fails draws a placeholder instead of its control, and an optional one takes its default. Fix: show the node only once the answer is there (`"when": "state.found"` in the weather app), or read with `default`.
+
+```json quiet=weather#/surfaces/visual/views/home/body/children/3
+{ "control": "core:stat", "props": { "label": "Now", "value": "=`${state.forecast.body.now}°`" } }
+```
+
+**An optional input field with no `default`.** A caller that leaves it out leaves it absent, not empty, and the first step that reads it fails the action with `expression.error`. Fix: give the field a `default`, or read it with `default(input.author, '')`.
+
+```json quiet=reading#/actions/addBook/input/author
+{ "type": "string", "description": "Who wrote it.", "required": false }
+```
+
+**A table column whose `currency` is `"=env.currency"`.** On a host that does not know the person's currency, that is `null`, which a column cannot hold: the whole `columns` value is left out and a placeholder stands in for the table. Fix: leave `currency` out, `{ "field": "amount", "label": "Amount", "format": "currency" }`; the host then uses the person's currency when it knows it, and a plain number when not.
+
+```json quiet=reading#/surfaces/visual/views/home/body/children/3
+{ "control": "core:table", "props": { "label": "Spent", "items": "=[{what: 'Lunch', amount: 12.5}]", "columns": [ { "field": "what", "label": "What" }, { "field": "amount", "label": "Amount", "format": "currency", "currency": "=env.currency" } ] } }
+```
+
+## The document
+
+**`schema.invalid`**: a key the format does not have, a required key left out, or a value of the wrong shape. The commonest: an action without `description`.
+
+```json wrong=water#/actions/drink expect=schema.invalid
+{ "steps": [ { "set": "state.glasses", "to": "=state.today + 1" } ] }
+```
+
+Fix: add the missing key, or remove or rename the unknown one. The message names it.
+
+**`contract.unknown`**: a `core:` name with no `core` entry in `uses.catalogs`, or a control or capability the catalog does not have.
+
+```json wrong=water#/uses expect=contract.unknown
+{ "catalogs": {} }
+```
+
+Fix: add the `uses` block of the smallest app (see `start`), and take names from `controls` and `capabilities`.
+
+## Expressions
+
+**`expression.syntax`**: an expression that does not parse. Often an `=` in a field that is always an expression:
+
+```json wrong=water#/state/today/derive expect=expression.syntax
+"=state.glasses"
+```
+
+Fix: no `=` in `derive`, `when`, `if`, `allow`, `where`, `becomes`, `that`.
+
+**`reference.unknownState`**: a state entry that does not exist, usually a typo.
+
+```json wrong=water#/state/today/derive expect=reference.unknownState
+"state.glass"
+```
+
+**`expression.unknownRoot`**: a name that is not available at that place, such as `input` in a `derive`, or a local name used outside its step list.
+
+```json wrong=water#/state/today/derive expect=expression.unknownRoot
+"input.count"
+```
+
+**`expression.unknownMember`**: a field a closed type does not have, such as a misspelt record field.
+
+```json wrong=reading#/state/toRead/derive expect=expression.unknownMember
+"state.books.count(b, b.staus == 'toRead')"
+```
+
+**`expression.typeMismatch`**: a value of the wrong kind: text joined to a number with `+`, a list where a condition is expected, a list where a number is declared.
+
+```json wrong=water#/surfaces/visual/views/home/body/children/1/props/value expect=expression.typeMismatch
+"=state.today + ' of ' + state.goal"
+```
+
+Fix: a template, ``"=`${state.today} of ${state.goal}`"``; a comparison, `size(state.books) > 0`; a `derive` whose value fits the `type`.
+
+**`expression.effectNotAllowed`**: `uuid()` or `random()` outside a step, or `can` and `canSend` in a guard or a `derive`.
+
+```json wrong=timeoff#/actions/cancel/require expect=expression.effectNotAllowed
+[ { "that": "canSend('approval', 'cancel', input.id)", "message": "Only a waiting request of yours can be taken back." } ]
+```
+
+Fix: write the condition itself in the guard; use `can` and `canSend` in views.
+
+## Writing state
+
+**`write.sharedDirect`**: a screen writes `shared` state directly. Fix: run an action that writes it.
+
+```json wrong=groceries#/surfaces/visual/views/home/body/children/1/slots/item/children/1/on/press expect=write.sharedDirect
+{ "set": "state.items", "to": [] }
+```
+
+**`view.handlerStep`**: a handler holds a `call`, `send`, `emit`, `code` or `return`. Fix: move the step into an action and `run` it.
+
+```json wrong=plants#/surfaces/visual/views/home/body/children/1/on/press expect=view.handlerStep
+{ "call": "notify.send", "with": { "title": "Reminders are on" } }
+```
+
+## Names and inputs
+
+**`field.missing`**: a `with` that leaves out a field the target requires: an action's input, an operation's input or a view's input.
+
+```json wrong=reading#/surfaces/visual/views/home/body/children/2/on/select expect=field.missing
+{ "navigate": "book" }
+```
+
+## Controls
+
+**`prop.unknown`** and **`prop.missing`**: a prop the control does not have, or a required prop left out. Take prop names from `controls`.
+
+```json wrong=water#/surfaces/visual/views/home/body/children/2/props expect=prop.missing
+{ "text": "I drank a glass" }
+```
+
+This fragment causes both codes: `text` is unknown, and the required `label` is missing.
+
+## Capabilities and grants
+
+**`grant.uncovered`**: an operation is called, or read as a source, with no grant request for its scope.
+
+```json wrong=weather#/grants expect=grant.uncovered
+{}
+```
+
+**`state.sensitivityUnstated`** (warning): a source on a scope of `high` sensitivity without `sensitive`. Fix: say `"sensitive": true` or `"sensitive": false`.
+
+**`trigger.noBackground`** (warning): an `every` rule, or a flow's `after` timer, with no grant on a `background` capability. It runs only while the app is open.
+
+```json wrong=water#/rules expect=trigger.noBackground
+{ "tick": { "description": "Checks the count every minute.", "when": { "every": "PT1M" }, "do": [] } }
+```
+
+Fix: add `"foreground": true` beside `every` when that is what you mean, or ask for `core:scheduler` (see `capabilities`).
+
+## Other codes the check reports
+
+| Code | Cause | Fix |
+| --- | --- | --- |
+| `reference.unknownInput` | An `input` field the action does not declare. | Declare it, or fix the name. |
+| `value.typeMismatch` | A literal that does not fit its type, such as `"eight"` for an `integer`. | Write a value of the type. |
+| `type.unresolved` | A type name not declared under `types`, or a misspelt primitive. | Declare the type, or fix the name. |
+| `state.readonly` | A step or binding writes a derived or sourced entry. | Write the stored entries it reads. |
+| `action.unknown` | A `run` or `can` of an action that does not exist. | Fix the name. |
+| `field.unknown` | A `with` names a field the action, operation or view does not take. | Use the names its input declares. |
+| `event.unknown` | A handler for an event the control does not raise, such as click on a button. | Take event names from `controls` (`press`). |
+| `grant.unknownScope`, `operation.unknown` | A scope or an operation the contract does not have. | Take names from `capabilities`. |
+| `action.confirmBypassed` | A rule, a flow or an action without `confirm` runs an action that has one. | Let a person run it from a screen. |
+| `flow.fieldWrite` | A step writes the field that holds a flow's stage. | Move the stage with `send`. |
+| `flow.unknownEvent` | A `send` of an event no stage of the flow handles. | Fix the name. |
+
+## When the app runs
+
+These come from a running app, not from the check. The person or agent sees the code and a message.
+
+| Code | Cause | Fix |
+| --- | --- | --- |
+| `action.invalidInput` | Missing, unknown or wrongly typed input. | Pass what the action's `input` declares. |
+| `action.forbidden` | `allow` was not true, or the caller has no access. | Expected for callers who may not act; give the reason with `require` instead where the caller can put it right. |
+| `action.refused` | A `require` entry was not true; carries its `message`. | Expected; make the message say what to change. |
+| `action.declined` | The person said no to a `confirm`. | Expected. |
+| `grant.denied` | No permission covers the call: declined, or never asked. | Handle it with `onError` when the request is optional. |
+| `expression.error` | An expression failed, such as reading a missing optional input. | Read it with `default` or test it with `has`, or give the field a `default`. |
+| `state.invalidValue` | A write that does not fit the entry's type. | Make the value fit, or widen the type. |
+| `state.noElement` | A selector found no element. | Check that the element exists, in a `require`. |
+| `flow.forbidden` | A transition's `allow` was not true. | Expected; check with `canSend` before offering it. |
+| `flow.noTransition` | The element is not in a state that takes the event. | Offer the event only where `canSend` is true. |
+
+## Next
+
+- `start` for how to work and the rules of thumb.
+- `expressions`, `state`, `actions`, `views` and `capabilities` for each area in full.

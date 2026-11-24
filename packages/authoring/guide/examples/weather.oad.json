@@ -1,0 +1,116 @@
+{
+  "oad": "0.2",
+  "id": "com.example.weather",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Weather",
+    "description": "Shows the weather now and for the next days in a city you choose, from a weather service."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Day": {
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "format": "date" },
+        "high": { "type": "number" },
+        "low": { "type": "number" },
+        "summary": { "type": "string" }
+      },
+      "required": ["date", "high", "low", "summary"]
+    }
+  },
+  "capabilities": {
+    "weather": {
+      "contract": "core:http",
+      "description": "The weather service the forecast comes from.",
+      "config": { "origin": "https://weather.example.com" }
+    }
+  },
+  "grants": {
+    "readForecast": {
+      "capability": "weather",
+      "scopes": ["http.read"],
+      "reason": "Read the forecast for the city you choose. Only the city's name is sent.",
+      "where": "input.path == '/v1/forecast'",
+      "rate": { "count": 48, "per": "P1D" }
+    }
+  },
+  "state": {
+    "city": { "type": "string", "initial": "Lisbon", "description": "The city whose weather is shown." },
+    "forecast": {
+      "type": "core:HttpResponse",
+      "sensitive": false,
+      "description": "The weather service's answer for the city.",
+      "source": {
+        "call": "weather.get",
+        "with": { "path": "/v1/forecast", "query": { "city": "=state.city" } },
+        "refresh": { "every": "PT1H" }
+      }
+    },
+    "found": {
+      "type": "boolean",
+      "derive": "state.forecast != null && state.forecast.status == 200",
+      "description": "Whether the service knew the city."
+    },
+    "days": {
+      "type": "Day[]",
+      "derive": "state.found ? default(state.forecast.body.days, []) : []",
+      "description": "The forecast for the next days."
+    }
+  },
+  "actions": {
+    "chooseCity": {
+      "description": "Show the weather for another city.",
+      "input": { "city": { "type": "string", "description": "The city's name, such as Lisbon." } },
+      "require": [ { "that": "size(trim(input.city)) > 0", "message": "Type the name of a city." } ],
+      "steps": [ { "set": "state.city", "to": "=trim(input.city)" } ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=`Weather in ${state.city}`",
+          "state": { "city": { "type": "string?", "initial": "=state.city", "description": "The city being typed." } },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:progress", "when": "sources.forecast.status == 'loading'", "props": { "label": "Asking the weather service" } },
+              {
+                "control": "core:alert",
+                "when": "sources.forecast.status == 'error'",
+                "props": { "title": "The weather service did not answer", "message": "=default(sources.forecast.error.message, '')", "tone": "warning" }
+              },
+              {
+                "control": "core:alert",
+                "when": "state.forecast != null && !state.found",
+                "props": { "title": "=`No forecast for ${state.city}`", "message": "Check the name of the city.", "tone": "info" }
+              },
+              { "control": "core:stat", "when": "state.found", "props": { "label": "Now", "value": "=`${default(state.forecast.body.now, '')}°`" } },
+              {
+                "control": "core:list",
+                "props": { "label": "Next days", "items": "=state.days", "itemKey": "date", "empty": "No forecast yet." },
+                "slots": {
+                  "item": { "control": "core:text", "props": { "value": "=`${formatDate(item.date, 'medium')}: ${item.summary}, ${item.low}° to ${item.high}°`" } }
+                }
+              },
+              {
+                "control": "core:form",
+                "props": { "submitLabel": "Show" },
+                "on": { "submit": { "run": "chooseCity", "with": { "city": "=default(view.city, '')" } } },
+                "children": [
+                  { "control": "core:textInput", "props": { "label": "City", "required": true }, "bind": { "value": "view.city" } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

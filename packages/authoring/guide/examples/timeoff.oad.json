@@ -1,0 +1,208 @@
+{
+  "oad": "0.2",
+  "id": "com.example.timeoff",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Time off",
+    "description": "A team asks for days off, and an approver approves or declines each request."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Request": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "personId": { "type": "string" },
+        "personName": { "type": "string" },
+        "from": { "type": "string", "format": "date" },
+        "to": { "type": "string", "format": "date" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined", "cancelled"] },
+        "decidedBy": { "type": "string" }
+      },
+      "required": ["id", "personId", "personName", "from", "to", "note", "status", "decidedBy"],
+      "additionalProperties": false
+    }
+  },
+  "roles": {
+    "approver": { "description": "Approves or declines other people's time off." }
+  },
+  "state": {
+    "requests": {
+      "type": "Request[]",
+      "initial": [],
+      "scope": "shared",
+      "conflict": "merge",
+      "key": "id",
+      "description": "Every time off request of the team."
+    }
+  },
+  "actions": {
+    "askForTimeOff": {
+      "description": "Ask for days off, from the first day to the last day.",
+      "input": {
+        "from": { "type": "date", "description": "The first day off." },
+        "to": { "type": "date", "description": "The last day off." },
+        "note": { "type": "string", "description": "Anything the approver should know.", "default": "" }
+      },
+      "output": "string",
+      "require": [
+        { "that": "input.from >= env.today", "message": "Time off cannot start in the past." },
+        { "that": "input.to >= input.from", "message": "The last day cannot be before the first day." }
+      ],
+      "steps": [
+        { "let": "id", "to": "=uuid()" },
+        { "append": "state.requests", "value": { "id": "=id", "personId": "=user.person.id", "personName": "=user.person.name", "from": "=input.from", "to": "=input.to", "note": "=input.note", "decidedBy": "" } },
+        { "return": "=id" }
+      ]
+    },
+    "approve": {
+      "description": "Approve someone's time off request.",
+      "input": { "id": { "type": "string", "description": "Which request." } },
+      "require": [
+        { "that": "'approver' in user.roles", "message": "Only an approver can decide time off." },
+        { "that": "state.requests.exists(r, r.id == input.id && r.status == 'pending' && r.personId != user.person.id)", "message": "This request is not waiting for your decision." }
+      ],
+      "steps": [ { "send": "approve", "to": "approval", "key": "=input.id" } ]
+    },
+    "decline": {
+      "description": "Decline someone's time off request.",
+      "input": { "id": { "type": "string", "description": "Which request." } },
+      "confirm": { "message": "The person is told their request is declined." },
+      "require": [
+        { "that": "'approver' in user.roles", "message": "Only an approver can decide time off." },
+        { "that": "state.requests.exists(r, r.id == input.id && r.status == 'pending' && r.personId != user.person.id)", "message": "This request is not waiting for your decision." }
+      ],
+      "steps": [ { "send": "decline", "to": "approval", "key": "=input.id" } ]
+    },
+    "cancel": {
+      "description": "Take back a request of yours that is still waiting.",
+      "input": { "id": { "type": "string", "description": "Which request." } },
+      "require": [
+        { "that": "state.requests.exists(r, r.id == input.id && r.status == 'pending' && r.personId == user.person.id)", "message": "Only a waiting request of yours can be taken back." }
+      ],
+      "steps": [ { "send": "cancel", "to": "approval", "key": "=input.id" } ]
+    }
+  },
+  "flows": {
+    "approval": {
+      "description": "A request waits for an approver, who approves or declines it; the person who asked can take it back while it waits.",
+      "over": { "collection": "state.requests", "key": "id", "field": "status" },
+      "initial": "pending",
+      "states": {
+        "pending": {
+          "on": {
+            "approve": { "to": "approved", "allow": "'approver' in user.roles && user.person.id != item.personId", "do": [ { "patch": "item", "with": { "decidedBy": "=user.person.name" } } ] },
+            "decline": { "to": "declined", "allow": "'approver' in user.roles && user.person.id != item.personId", "do": [ { "patch": "item", "with": { "decidedBy": "=user.person.name" } } ] },
+            "cancel": { "to": "cancelled", "allow": "user.person.id == item.personId" }
+          }
+        },
+        "approved": { "final": true },
+        "declined": { "final": true },
+        "cancelled": { "final": true }
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "mine",
+      "navigation": [
+        { "view": "mine", "label": "My time off" },
+        { "view": "decide", "label": "To decide", "when": "'approver' in user.roles" }
+      ],
+      "views": {
+        "mine": {
+          "title": "My time off",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:button", "props": { "label": "Ask for time off", "emphasis": "high" }, "on": { "press": { "navigate": "ask" } } },
+              {
+                "control": "core:table",
+                "props": {
+                  "label": "My requests",
+                  "items": "=state.requests.filter(r, r.personId == user.person.id)",
+                  "columns": [
+                    { "field": "from", "label": "From", "format": "date", "sortable": true },
+                    { "field": "to", "label": "To", "format": "date" },
+                    { "field": "status", "label": "Status" }
+                  ],
+                  "empty": "You have not asked for time off yet."
+                },
+                "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
+              }
+            ]
+          }
+        },
+        "decide": {
+          "title": "To decide",
+          "body": {
+            "control": "core:table",
+            "props": {
+              "label": "Waiting for a decision",
+              "items": "=state.requests.filter(r, r.status == 'pending' && r.personId != user.person.id)",
+              "columns": [
+                { "field": "personName", "label": "Who" },
+                { "field": "from", "label": "From", "format": "date", "sortable": true },
+                { "field": "to", "label": "To", "format": "date" }
+              ],
+              "empty": "Nothing is waiting for you."
+            },
+            "on": { "select": { "navigate": "request", "with": { "id": "=event.item.id" } } }
+          }
+        },
+        "ask": {
+          "title": "Ask for time off",
+          "state": {
+            "from": { "type": "date?", "description": "The first day being chosen." },
+            "to": { "type": "date?", "description": "The last day being chosen." },
+            "note": { "type": "string?", "description": "The note being typed." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "submitLabel": "Ask", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "run": "askForTimeOff", "with": { "from": "=view.from", "to": "=view.to", "note": "=default(view.note, '')" } },
+                { "navigate": "back" }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:dateInput", "props": { "label": "First day off", "required": true, "min": "=env.today" }, "bind": { "value": "view.from" } },
+              { "control": "core:dateInput", "props": { "label": "Last day off", "required": true, "min": "=default(view.from, env.today)" }, "bind": { "value": "view.to" } },
+              { "control": "core:textInput", "props": { "label": "Note for the approver", "multiline": true }, "bind": { "value": "view.note" } }
+            ]
+          }
+        },
+        "request": {
+          "title": "Time off request",
+          "input": { "id": { "type": "string", "description": "Which request to show." } },
+          "body": {
+            "control": "core:stack",
+            "each": { "in": "state.requests.filter(r, r.id == view.id)", "as": "request", "key": "request.id" },
+            "children": [
+              { "control": "core:heading", "props": { "value": "=`${request.personName}: ${formatDate(request.from, 'long')} to ${formatDate(request.to, 'long')}`" } },
+              { "control": "core:badge", "props": { "label": "=request.status", "tone": "=request.status == 'approved' ? 'success' : (request.status == 'declined' ? 'danger' : 'neutral')" } },
+              { "control": "core:text", "when": "request.note != ''", "props": { "value": "=request.note" } },
+              { "control": "core:text", "when": "request.decidedBy != ''", "props": { "value": "=`Decided by ${request.decidedBy}`", "style": "caption" } },
+              {
+                "control": "core:stack",
+                "props": { "direction": "horizontal" },
+                "children": [
+                  { "control": "core:button", "when": "canSend('approval', 'approve', request.id)", "props": { "label": "Approve", "emphasis": "high" }, "on": { "press": { "run": "approve", "with": { "id": "=request.id" } } } },
+                  { "control": "core:button", "when": "canSend('approval', 'decline', request.id)", "props": { "label": "Decline", "destructive": true }, "on": { "press": { "run": "decline", "with": { "id": "=request.id" } } } },
+                  { "control": "core:button", "when": "canSend('approval', 'cancel', request.id)", "props": { "label": "Take back" }, "on": { "press": { "run": "cancel", "with": { "id": "=request.id" } } } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

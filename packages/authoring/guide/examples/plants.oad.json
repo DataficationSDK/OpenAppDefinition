@@ -1,0 +1,167 @@
+{
+  "oad": "0.2",
+  "id": "com.example.plants",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Plant care",
+    "description": "Reminds you to water each of your plants when it is due."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Plant": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "everyDays": { "type": "integer", "minimum": 1 },
+        "wateredOn": { "type": "string", "format": "date" }
+      },
+      "required": ["id", "name", "everyDays", "wateredOn"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "clock": { "contract": "core:scheduler", "description": "Wakes the app on the morning a plant needs water, even when it is closed." },
+    "notify": { "contract": "core:notify", "description": "Tells you which plant needs water." }
+  },
+  "grants": {
+    "wakeUp": {
+      "capability": "clock",
+      "scopes": ["scheduler.background"],
+      "reason": "Wake the app on the morning a plant is due, so the reminder comes even when the app is closed.",
+      "required": false
+    },
+    "reminders": {
+      "capability": "notify",
+      "scopes": ["notify.self"],
+      "reason": "Tell you when a plant needs water, at most a few times a day.",
+      "rate": { "count": 10, "per": "P1D" },
+      "required": false
+    }
+  },
+  "state": {
+    "plants": { "type": "Plant[]", "initial": [], "description": "Your plants and when each was last watered." },
+    "due": {
+      "type": "Plant[]",
+      "derive": "state.plants.filter(p, daysBetween(p.wateredOn, env.today) >= p.everyDays)",
+      "description": "Plants that need water today."
+    }
+  },
+  "actions": {
+    "addPlant": {
+      "description": "Add a plant, watered today, that needs water every few days.",
+      "input": {
+        "name": { "type": "string", "description": "What you call the plant." },
+        "everyDays": { "type": "integer", "description": "How many days between waterings.", "default": 7 }
+      },
+      "require": [
+        { "that": "size(trim(input.name)) > 0", "message": "Give the plant a name." },
+        { "that": "input.everyDays >= 1", "message": "Water it at least every day: use 1 or more." }
+      ],
+      "steps": [
+        { "let": "id", "to": "=uuid()" },
+        { "append": "state.plants", "value": { "id": "=id", "name": "=trim(input.name)", "everyDays": "=input.everyDays", "wateredOn": "=env.today" } },
+        { "call": "clock.wakeAt", "with": { "key": "=id", "at": "=atTime(addDays(env.today, input.everyDays), '09:00')" }, "onError": [] }
+      ]
+    },
+    "water": {
+      "description": "Say that you watered a plant today.",
+      "input": { "id": { "type": "string", "description": "Which plant." } },
+      "require": [ { "that": "state.plants.exists(p, p.id == input.id)", "message": "That plant is not in your list." } ],
+      "steps": [
+        { "patch": "state.plants", "where": "item.id == input.id", "with": { "wateredOn": "=env.today" } },
+        { "let": "plant", "to": "=state.plants.find(p, p.id == input.id)" },
+        { "call": "clock.wakeAt", "with": { "key": "=input.id", "at": "=atTime(addDays(env.today, plant.everyDays), '09:00')" }, "onError": [] }
+      ]
+    },
+    "removePlant": {
+      "description": "Take a plant off your list.",
+      "input": { "id": { "type": "string", "description": "Which plant." } },
+      "steps": [
+        { "remove": "state.plants", "where": "item.id == input.id" },
+        { "call": "clock.cancel", "with": { "key": "=input.id" }, "onError": [] }
+      ]
+    },
+    "turnOnReminders": {
+      "description": "Send a first notification, so that reminders can reach you.",
+      "steps": [
+        { "call": "notify.send", "with": { "title": "Reminders are on", "body": "You will hear from Plant care when a plant needs water." } }
+      ]
+    }
+  },
+  "rules": {
+    "remind": {
+      "description": "On the morning a plant is due, tell you to water it.",
+      "when": { "event": "clock.wake" },
+      "do": [
+        { "let": "plant", "to": "=state.plants.find(p, p.id == event.key)" },
+        {
+          "if": "plant != null",
+          "then": [
+            { "call": "notify.send", "once": "=`water:${event.key}:${event.at}`", "with": { "title": "=`Water ${plant.name}`", "body": "=`${plant.name} needs water today.`", "view": "home" }, "onError": [] }
+          ]
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Plant care",
+          "state": {
+            "name": { "type": "string?", "description": "The name being typed." },
+            "everyDays": { "type": "integer?", "initial": 7, "description": "The days between waterings being chosen." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:alert", "when": "size(state.due) > 0", "props": { "title": "=`${size(state.due)} ${plural(size(state.due), {one: 'plant needs', other: 'plants need'})} water`", "tone": "warning" } },
+              {
+                "control": "core:button",
+                "when": "!grants.reminders.held && !grants.reminders.declined",
+                "props": { "label": "Turn on reminders", "icon": "notification" },
+                "on": { "press": { "run": "turnOnReminders" } }
+              },
+              { "control": "core:text", "when": "!grants.reminders.held", "props": { "value": "=grants.reminders.declined ? 'Reminders are off. You can turn them on in the permissions of the app.' : 'Reminders are off until you turn them on.'", "style": "caption" } },
+              {
+                "control": "core:list",
+                "props": { "label": "Your plants", "items": "=state.plants", "empty": "No plants yet." },
+                "slots": {
+                  "item": {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal" },
+                    "children": [
+                      { "control": "core:text", "props": { "value": "=`${item.name}: watered ${relativeTime(item.wateredOn)}, every ${item.everyDays} days`" } },
+                      { "control": "core:button", "props": { "label": "Watered" }, "on": { "press": { "run": "water", "with": { "id": "=item.id" } } } },
+                      { "control": "core:button", "props": { "label": "Remove", "destructive": true, "emphasis": "low" }, "on": { "press": { "run": "removePlant", "with": { "id": "=item.id" } } } }
+                    ]
+                  }
+                }
+              },
+              {
+                "control": "core:form",
+                "props": { "label": "Add a plant", "submitLabel": "Add" },
+                "on": {
+                  "submit": [
+                    { "run": "addPlant", "with": { "name": "=default(view.name, '')", "everyDays": "=default(view.everyDays, 7)" } },
+                    { "set": "view.name", "to": null }
+                  ]
+                },
+                "children": [
+                  { "control": "core:textInput", "props": { "label": "Name", "required": true }, "bind": { "value": "view.name" } },
+                  { "control": "core:numberInput", "props": { "label": "Water every how many days?", "min": 1, "step": 1, "required": true }, "bind": { "value": "view.everyDays" } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

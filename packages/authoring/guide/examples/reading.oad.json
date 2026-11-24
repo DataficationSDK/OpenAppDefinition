@@ -1,0 +1,204 @@
+{
+  "oad": "0.2",
+  "id": "com.example.reading",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Reading list",
+    "description": "Keeps the books you want to read, are reading and have read, and lets an agent add to the list."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Book": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "minLength": 1 },
+        "author": { "type": "string" },
+        "status": { "type": "string", "enum": ["toRead", "reading", "read"] },
+        "addedOn": { "type": "string", "format": "date" }
+      },
+      "required": ["id", "title", "author", "status", "addedOn"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "books": { "type": "Book[]", "initial": [], "description": "Every book on your list." },
+    "toRead": { "type": "integer", "derive": "state.books.count(b, b.status == 'toRead')", "description": "Books not started yet." },
+    "finished": { "type": "integer", "derive": "state.books.count(b, b.status == 'read')", "description": "Books you have read." },
+    "heading": {
+      "type": "string",
+      "internal": true,
+      "derive": "state.toRead == 0 ? 'Nothing to read' : `${state.toRead} to read`",
+      "description": "The title of the home screen, for the screen only."
+    }
+  },
+  "actions": {
+    "addBook": {
+      "description": "Put a book on your list, to read later.",
+      "input": {
+        "title": { "type": "string", "description": "The book's title." },
+        "author": { "type": "string", "description": "Who wrote it.", "default": "" }
+      },
+      "output": "string",
+      "require": [
+        { "that": "size(trim(input.title)) > 0", "message": "Give the book a title." }
+      ],
+      "steps": [
+        { "let": "id", "to": "=uuid()" },
+        { "append": "state.books", "value": { "id": "=id", "title": "=trim(input.title)", "author": "=trim(input.author)", "status": "toRead", "addedOn": "=env.today" } },
+        { "return": "=id" }
+      ]
+    },
+    "setStatus": {
+      "description": "Say whether you have not started a book, are reading it, or have read it.",
+      "input": {
+        "id": { "type": "string", "description": "Which book." },
+        "status": { "type": { "type": "string", "enum": ["toRead", "reading", "read"] }, "description": "toRead, reading or read." }
+      },
+      "require": [ { "that": "state.books.exists(b, b.id == input.id)", "message": "That book is not on your list." } ],
+      "steps": [ { "set": "state.books[id=input.id].status", "to": "=input.status" } ]
+    },
+    "editBook": {
+      "description": "Change the title or the author of a book on your list.",
+      "input": { "id": { "type": "string", "description": "Which book." }, "title": { "type": "string", "description": "The title." }, "author": { "type": "string", "description": "Who wrote it.", "default": "" } },
+      "require": [ { "that": "state.books.exists(b, b.id == input.id)", "message": "That book is not on your list." }, { "that": "size(trim(input.title)) > 0", "message": "Give the book a title." } ],
+      "steps": [ { "patch": "state.books", "where": "item.id == input.id", "with": { "title": "=trim(input.title)", "author": "=trim(input.author)" } } ]
+    },
+    "removeBook": {
+      "description": "Take a book off your list.",
+      "input": { "id": { "type": "string", "description": "Which book." } },
+      "confirm": { "message": "=`${state.books.find(b, b.id == input.id).title} is taken off your list.`" },
+      "steps": [ { "remove": "state.books", "where": "item.id == input.id" } ]
+    }
+  },
+  "rules": {
+    "allRead": {
+      "description": "When every book on the list has been read, let your agents know.",
+      "when": { "becomes": "size(state.books) > 0 && state.finished == size(state.books)" },
+      "do": [ { "emit": "allRead" } ]
+    }
+  },
+  "surfaces": {
+    "agent": {
+      "instructions": "Use addBook once per book, with the author when the person gives one. Read books to say what is on the list. removeBook asks the person to confirm.",
+      "tools": {
+        "include": ["addBook", "setStatus", "removeBook"],
+        "describe": { "setStatus": "Say whether the person has not started a book, is reading it, or has read it. Take its id from the books resource." }
+      },
+      "resources": { "include": ["books", "toRead"] },
+      "events": { "include": ["allRead"] }
+    },
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "=state.heading",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:grid",
+                "props": { "columns": 2 },
+                "children": [
+                  { "control": "core:stat", "props": { "label": "To read", "value": "=state.toRead" } },
+                  { "control": "core:stat", "props": { "label": "Read", "value": "=state.finished" } }
+                ]
+              },
+              { "control": "core:button", "props": { "label": "Add a book", "icon": "add", "emphasis": "high" }, "on": { "press": { "navigate": "addBook" } } },
+              {
+                "control": "core:table",
+                "props": {
+                  "label": "Books",
+                  "items": "=state.books",
+                  "columns": [
+                    { "field": "title", "label": "Title", "sortable": true },
+                    { "field": "author", "label": "Author", "sortable": true },
+                    { "field": "status", "label": "Status", "format": "custom" }
+                  ],
+                  "empty": "No books yet. Add the first one."
+                },
+                "slots": {
+                  "cell": { "control": "core:badge", "props": { "label": "=value == 'read' ? 'Read' : (value == 'reading' ? 'Reading' : 'To read')", "tone": "=value == 'read' ? 'success' : 'neutral'" } }
+                },
+                "on": { "select": { "navigate": "book", "with": { "id": "=event.item.id" } } }
+              }
+            ]
+          }
+        },
+        "addBook": {
+          "title": "Add a book",
+          "state": {
+            "title": { "type": "string?", "description": "The title being typed." },
+            "author": { "type": "string?", "description": "The author being typed." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "submitLabel": "Add", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "run": "addBook", "with": { "title": "=default(view.title, '')", "author": "=default(view.author, '')" } },
+                { "navigate": "back" }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [ { "control": "core:textInput", "props": { "label": "Title", "required": true }, "bind": { "value": "view.title" } }, { "control": "core:textInput", "props": { "label": "Author" }, "bind": { "value": "view.author" } } ]
+          }
+        },
+        "book": {
+          "title": "=default(state.books.find(b, b.id == view.id).title, 'Book')",
+          "input": { "id": { "type": "string", "description": "Which book to show." } },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:text", "when": "!state.books.exists(b, b.id == view.id)", "props": { "value": "This book is no longer on your list." } },
+              {
+                "control": "core:stack",
+                "each": { "in": "state.books.filter(b, b.id == view.id)", "as": "book", "key": "book.id" },
+                "children": [
+                  { "control": "core:text", "props": { "value": "=book.author == '' ? 'Author not given' : `By ${book.author}`" } },
+                  { "control": "core:text", "props": { "value": "=`Added ${formatDate(book.addedOn, 'long')}`", "style": "caption" } },
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Status",
+                      "value": "=book.status",
+                      "options": [ { "value": "toRead", "label": "To read" }, { "value": "reading", "label": "Reading" }, { "value": "read", "label": "Read" } ]
+                    },
+                    "on": { "change": { "run": "setStatus", "with": { "id": "=book.id", "status": "=event.value" } } }
+                  },
+                  { "control": "core:button", "props": { "label": "Change", "icon": "edit" }, "on": { "press": { "navigate": "editBook", "with": { "id": "=book.id" } } } },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Remove", "icon": "delete", "destructive": true },
+                    "on": { "press": [ { "run": "removeBook", "with": { "id": "=book.id" } }, { "navigate": "back" } ] }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "editBook": {
+          "title": "Change the book",
+          "input": { "id": { "type": "string", "description": "Which book to change." } },
+          "state": {
+            "title": { "type": "string?", "initial": "=state.books.find(b, b.id == view.id).title", "description": "The title being typed." },
+            "author": { "type": "string?", "initial": "=state.books.find(b, b.id == view.id).author", "description": "The author being typed." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "submitLabel": "Save", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [ { "run": "editBook", "with": { "id": "=view.id", "title": "=default(view.title, '')", "author": "=default(view.author, '')" } }, { "navigate": "back" } ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [ { "control": "core:textInput", "props": { "label": "Title", "required": true }, "bind": { "value": "view.title" } }, { "control": "core:textInput", "props": { "label": "Author" }, "bind": { "value": "view.author" } } ]
+          }
+        }
+      }
+    }
+  }
+}

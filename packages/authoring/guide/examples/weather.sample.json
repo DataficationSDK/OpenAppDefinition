@@ -1,0 +1,17 @@
+{
+  "weather": {
+    "get": {
+      "status": 200,
+      "headers": { "content-type": "application/json" },
+      "body": {
+        "city": "Lisbon",
+        "now": 18,
+        "days": [
+          { "date": "2026-11-13", "high": 19, "low": 12, "summary": "Sunny" },
+          { "date": "2026-11-14", "high": 17, "low": 11, "summary": "Showers" },
+          { "date": "2026-11-15", "high": 16, "low": 10, "summary": "Cloudy" }
+        ]
+      }
+    }
+  }
+}

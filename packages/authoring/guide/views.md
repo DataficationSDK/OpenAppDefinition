@@ -1,0 +1,140 @@
+# Views
+
+The visual surface is the app's screens. A view shows state through controls and starts actions from their events. It holds no logic of its own: what a button does is an action, which an agent can also call.
+
+## A view with a form
+
+```json example=reading#/surfaces/visual/views/addBook
+{
+  "title": "Add a book",
+  "state": {
+    "title": { "type": "string?", "description": "The title being typed." },
+    "author": { "type": "string?", "description": "The author being typed." }
+  },
+  "body": {
+    "control": "core:form",
+    "props": { "submitLabel": "Add", "cancelLabel": "Cancel" },
+    "on": {
+      "submit": [
+        { "run": "addBook", "with": { "title": "=default(view.title, '')", "author": "=default(view.author, '')" } },
+        { "navigate": "back" }
+      ],
+      "cancel": { "navigate": "back" }
+    },
+    "children": [
+      { "control": "core:textInput", "props": { "label": "Title", "required": true }, "bind": { "value": "view.title" } },
+      { "control": "core:textInput", "props": { "label": "Author" }, "bind": { "value": "view.author" } }
+    ]
+  }
+}
+```
+
+- `state` is view state: values that belong to this visit of the view, read and written as `view.title`. Each visit starts fresh, and the values are gone when the view closes. A view state entry has `type`, `description` and an optional `initial`, worked out as the view opens. Unlike a stored entry's `initial`, which reads only `env`, it may read `state`, `user`, `env` and the view's input, as `view.id`.
+- `bind` ties a control's value to a place: what the person types is written there, and the control shows what is there.
+- `on.submit` runs the action, then goes back. The form raises `submit` only when every input in it is acceptable (a `required` input is filled, a number is within `min` and `max`).
+- When the action fails, the handler stops: it does not go back, and the form shows the action's message, such as a `require` entry's. No error plumbing is needed.
+
+## The surface
+
+`surfaces.visual` has `start` (the first view), `views` (by name) and, optionally, `navigation`: the app's main sections, in order.
+
+```json example=timeoff#/surfaces/visual/navigation
+[
+  { "view": "mine", "label": "My time off" },
+  { "view": "decide", "label": "To decide", "when": "'approver' in user.roles" }
+]
+```
+
+A section's `when` decides whether it is offered, never what is allowed: guards on the actions decide that. A section's view must take no required input. Without `navigation` the app has no main sections.
+
+A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`).
+
+## Nodes
+
+The `body` is a tree of nodes. A node names a `control` from the catalog (see `controls`) and may have:
+
+| Field | What it is |
+| --- | --- |
+| `props` | The control's props: a literal, or `=` and an expression. |
+| `bind` | Props tied two-way to a path, or outputs written to one. |
+| `on` | Event name to a step or a list of steps. `event` holds the event's payload. |
+| `children` | Nodes inside, for controls that take children (`stack`, `grid`, `group`, `tabs`, `dialog`, `form`). |
+| `slots` | A node used as a template, such as a list's `item`. |
+| `when` | An expression: the node exists only while it is `true`. |
+| `each` | An object with `in` (a list), `as` (a name) and `key`: the node repeats once per element. |
+| `id` | A name for the node, unique in the view. |
+| `fallback` | A node to draw instead when a host lacks the control. |
+
+Every control takes the props `hidden` and `disabled` besides its own. Use `when` to leave a node out; `hidden` keeps its place and what was typed in it; `disabled` shows it but takes no input.
+
+A prop the control requires must be set or bound (`prop.missing`); a prop it does not have is `prop.unknown`.
+
+## Lists of things
+
+To show a list, give a `core:list` or `core:table` its `items`. A slot is the template for one element, with `item` the element, as in the groceries app in `start`. A button in a row keeps a short label, such as "Remove", since the row says which item it belongs to; the words of a `confirm` name the item, since a question is read on its own.
+
+A table shows `columns` of fields; a column with `"format": "custom"` is drawn by the table's `cell` slot, which reads `value` (the field's value), `item` and `column`.
+
+## One record opened from a list
+
+Most apps with records have a list of them and a view for one. Picking a row of the reading list's table raises `select` with `event.item`, the record, and opens the `book` view with its id:
+
+```json example=reading#/surfaces/visual/views/home/body/children/2/on
+{ "select": { "navigate": "book", "with": { "id": "=event.item.id" } } }
+```
+
+In a `core:list`, a button in the row does the same with `item.id`. The `book` view declares `id` under `input` and reads it as `view.id`. It shows the one record with a node's `each` over a list of one, which names it `book` for the nodes inside; when the book is removed, the list is empty and another node says so:
+
+```json example=reading#/surfaces/visual/views/book/body/children/1/each
+{ "in": "state.books.filter(b, b.id == view.id)", "as": "book", "key": "book.id" }
+```
+
+Its "Change" button opens the `editBook` view with the same id. There the form starts filled with the saved book, because each view state `initial` reads the record by the view's input:
+
+```json example=reading#/surfaces/visual/views/editBook/state
+{
+  "title": { "type": "string?", "initial": "=state.books.find(b, b.id == view.id).title", "description": "The title being typed." },
+  "author": { "type": "string?", "initial": "=state.books.find(b, b.id == view.id).author", "description": "The author being typed." }
+}
+```
+
+Its form runs `editBook`, which patches the book, then goes back. A host may show the opened record beside the list on a wide screen; you write nothing for that.
+
+## Handlers
+
+A handler is what an event does: one step, or a list. It may hold only steps that stay with the person and the view: `set`, `append`, `remove`, `patch`, `let`, `if`, `each`, `navigate`, `refresh` and `run`. Everything else (a `call`, `send`, `emit`, `code` or `return`) belongs in an action, which the handler runs (`view.handlerStep`).
+
+A handler writes view state and the person's own state directly, but never a `shared` entry: that is `write.sharedDirect`, and the fix is to run an action that writes it.
+
+Keep handlers short: usually a `run`, then perhaps a `navigate`. Pass the action what it needs in `with`; an action cannot read `view`.
+
+## Bindings
+
+`bind` maps a prop the control marks bindable (usually `value`) to a path: `view.<name>` for view state, or `state.<name>` for a stored entry that is not shared. A path may pick a list element with a selector: `state.books[id=view.id].status`. Bind outputs the same way: a form's `valid` output tells whether every input is acceptable.
+
+Bind to view state for a form whose result goes through an action. Bind to the person's own state for a setting that should take effect as soon as it changes, such as a toggle for a preference.
+
+## Navigation
+
+`{ "navigate": "book", "with": { "id": "=event.item.id" } }` opens a view with its input; `{ "navigate": "back" }` closes the current one. Opening a view that is already open with the same input returns to it.
+
+## Showing what can be done
+
+Show a button only to someone who can use it, with `can` or `canSend` (see `expressions`), so that the screen follows the guards instead of copying them:
+
+```json example=timeoff#/surfaces/visual/views/request/body/children/4/children/0
+{ "control": "core:button", "when": "canSend('approval', 'approve', request.id)", "props": { "label": "Approve", "emphasis": "high" }, "on": { "press": { "run": "approve", "with": { "id": "=request.id" } } } }
+```
+
+Use `grants.<name>.held` and `grants.<name>.declined` to show what depends on a permission, and `sources.<name>.status` to show loading and errors (see `state`).
+
+## Layout
+
+Lay out with `core:stack` (one after another, `direction` vertical or horizontal), `core:grid` (equal `columns`) and `core:group` (a titled section). Spacing, sizes and colors are the design system's: a definition names no pixels, fonts or colors. Give the one main action of a view `"emphasis": "high"`.
+
+## Next
+
+- `controls` for every control with its props and events.
+- `actions` for what handlers run.
+- `expressions` for props and `when`.
+- `agents` for what the same app gives an agent.

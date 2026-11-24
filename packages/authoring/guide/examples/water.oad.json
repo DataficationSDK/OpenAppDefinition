@@ -1,0 +1,51 @@
+{
+  "oad": "0.2",
+  "id": "com.example.water",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Water today",
+    "description": "Counts the glasses of water you drink today against a daily goal."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "state": {
+    "goal": { "type": "integer", "initial": 8, "description": "Glasses to drink each day." },
+    "glasses": { "type": "integer", "initial": 0, "description": "Glasses drunk on the day in countedOn." },
+    "countedOn": { "type": "date", "initial": "=env.today", "description": "The day the count belongs to." },
+    "today": {
+      "type": "integer",
+      "derive": "state.countedOn == env.today ? state.glasses : 0",
+      "description": "Glasses drunk today."
+    }
+  },
+  "actions": {
+    "drink": {
+      "description": "Count one more glass of water today.",
+      "steps": [
+        { "set": "state.glasses", "to": "=state.today + 1" },
+        { "set": "state.countedOn", "to": "=env.today" }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Water today",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:progress", "props": { "label": "Glasses today", "value": "=state.today", "max": "=state.goal" } },
+              { "control": "core:text", "props": { "value": "=`${state.today} of ${state.goal} glasses`" } },
+              { "control": "core:button", "props": { "label": "I drank a glass", "emphasis": "high" }, "on": { "press": { "run": "drink" } } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

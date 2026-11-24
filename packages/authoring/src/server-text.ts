@@ -1,0 +1,174 @@
+/**
+ * The words of the authoring tools: the server's instructions, each tool's
+ * description, and the parts of the results they share. A model reads these
+ * and nothing else, so each says what the tool does and what to do next.
+ */
+import { terminalText } from '@openappdefinition/host';
+import type { ToldChange } from './drafts.ts';
+import type { LookResult } from './look.ts';
+import type { Replaced } from './server-runs.ts';
+
+export const INSTRUCTIONS = [
+  'These tools write apps in Open App Definition (OAD), where one JSON document describes a whole app, and run them for the person on this computer, in their browser.',
+  'Call guide before you write anything, and follow it; a whole example close to what the person asked for is the fastest start.',
+  'Write the smallest app that does what the person asked, then change it in small steps with change_app, and check each step with look_at_app.',
+  'After create_app, give the person the address it returns, and tell them that the page updates by itself after each change.',
+  'What an app may reach outside itself is allowed by the person, in the app\'s page, and by nobody else: never say or suggest that the person allowed something, and never answer for them.',
+  'When a result lists changes under "Tell the person", tell the person each of them plainly before you go on.',
+].join(' ');
+
+export const DESCRIPTIONS = {
+  guide: [
+    'Read the guide for writing an app. Call it with no input before writing anything: it gives the first topic (what an app is, the smallest complete app, how to work), then the list of topics and the list of example apps.',
+    'Read a topic your app needs with { "topic": "<id>" }.',
+    'A whole example close to what the person asked for is the fastest start: { "example": "<name>" } gives its whole definition and, when it has one, its sample document, ready to adapt and pass to create_app.',
+    'Give topic or example, not both.',
+  ].join(' '),
+  create_app: [
+    'Create a new app from a whole definition and start it for the person.',
+    'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
+    'On success the result gives the address to give the person (it works while this server runs), what the person will be asked to allow in the app\'s page, the first screen, and the problems the look found, which you fix next with change_app.',
+    'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
+    'The name must be new; list_apps lists the names in use.',
+  ].join(' '),
+  change_app: [
+    'Change an app with a JSON Patch (RFC 6902), applied in order to its definition as it is now; read_app shows it, so read first and keep the patch small.',
+    'The patch is all or nothing: one that does not apply says which operation failed and why, and changes nothing.',
+    'When the patch leaves version as it was, its last number is raised by one.',
+    'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes.',
+    'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app\'s page, never by you), whether the open page is updating to the new version, and the problems the look found.',
+    'sample replaces the sample document and null removes it; a change of the sample alone takes the patch [].',
+  ].join(' '),
+  look_at_app: [
+    'See an app as a person would see it, as text, and use it: this is how you check that what you wrote works.',
+    'With no acts, each main section is shown once. With acts, they run in order (at most 40), and the screen is shown after each:',
+    '{ "section": "Plants" } goes to a main section, by its id or its label.',
+    '{ "press": "Add" } presses a button, a link, a tab or a form\'s submit, by its label. When the control is in a list or a table, name the row, item, card or group it is in with "in", by the whole of one text that place shows, exactly as the look prints it and not a part of that text: { "press": "Remove", "in": "Buy milk" }. "nth" picks among controls of the same name, from 1 in the order the look prints them: { "press": "Remove", "nth": 2 }.',
+    '{ "set": "Amount", "value": 25 } writes a value to the input with that label; a choice takes an option\'s value or its label. "in" and "nth" work as for press: { "set": "Done", "value": true, "in": "Buy milk" }.',
+    '{ "back": true } leaves the view on top.',
+    '{ "answer": "yes" } answers the confirmation the app asks for, with "yes" or "no".',
+    '{ "as": "ana" } goes on as another of the look\'s people: the same app, with what the others did to it, on that person\'s screen. Use it to see whether what one person adds reaches another. Name the people with people, the owner first; the owner holds every role the app declares, and roles may name only roles the app declares, so { "people": [{ "id": "olu", "name": "Olu" }, { "id": "ana", "name": "Ana", "roles": [] }] } shares the app between an owner and a member with no roles.',
+    '{ "wait": "P1D" } moves the clock forward by an ISO 8601 duration (PT2H, P1D, P1W) with nobody at a screen, letting what falls due in between happen; then the screen is read.',
+    'as opens the look on the screen of one of people, by id. decline lists permission requests to decline, by their key, to see the app without them; every other request is allowed in a look, which reaches nothing real (services answer from the sample document only).',
+    'The text holds: the app\'s id, name and version; looking as: whose screen it is and their roles; warnings: of the checks; asked: each permission request and how the look answered it; sections: the main sections; keeps: each stored value and whose each stored entry is (one for everyone, one for each person, one for each person on each device, or for the session only); each screen after what led to it, with a problem line for anything that draws as an error and for an act that could not be done; and notes: notifications the app sent, what still waits on the clock, and any limit the look reached.',
+    'A problem line that says a name fits several things gives a ready act for each.',
+  ].join('\n'),
+  read_app: [
+    'Read an app\'s definition as it is now, as JSON, with its version: the whole definition, or the value at a JSON pointer such as "/surfaces/visual/views/home".',
+    'Read before writing a patch, so its paths fit the definition as it is: the person may have edited the file by hand.',
+    'A long definition is cut at 200000 characters; then read it in parts with pointer.',
+  ].join(' '),
+  open_app: [
+    'Start an app when it is not running, and give its address for the person to open in their browser.',
+    'An address works while this server runs; after the server starts again, call open_app for the new one.',
+    'At most three apps run at once: opening a fourth stops the one used least recently.',
+  ].join(' '),
+  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running.',
+  undo_change: [
+    'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
+    'It never takes back the creation of the app. A change the person made by hand in the file since the last change counts as the last change.',
+    'When taking back widens what the app may do, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
+  ].join(' '),
+} as const;
+
+/** The longest text a tool returns, apart from read_app and the look's own. */
+export const MAX_RESULT_CHARS = 60_000;
+
+/** Characters JSON may hold in a text that a terminal or a reader could be misled by, written as escapes instead. */
+const UNSAFE_IN_JSON = new RegExp(
+  `[${(
+    [
+      [0x7f, 0x9f],
+      [0xad, 0xad],
+      [0x61c, 0x61c],
+      [0x115f, 0x1160],
+      [0x17b4, 0x17b5],
+      [0x180e, 0x180e],
+      [0x200b, 0x200f],
+      [0x2028, 0x202e],
+      [0x2060, 0x206f],
+      [0x3164, 0x3164],
+      [0xfe00, 0xfe0f],
+      [0xfeff, 0xfeff],
+      [0xffa0, 0xffa0],
+      [0xfff9, 0xfffb],
+    ] as const
+  )
+    .map(([a, b]) => `\\u{${a.toString(16)}}-\\u{${b.toString(16)}}`)
+    .join('')}]`,
+  'gu',
+);
+
+/** JSON text with every character a terminal would act on, or that hides or turns text, written as an escape: the same JSON, safe to show. */
+export function safeJson(value: unknown): string {
+  return JSON.stringify(value, null, 2).replace(UNSAFE_IN_JSON, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/** The lines that say what the person will be asked to allow, from a look. */
+export function askedLines(result: LookResult): string[] {
+  if (result.asked.length === 0) return ['The app asks for no permissions.'];
+  const lines = ['What the person will be asked to allow, in the app\'s page (only they can allow it):'];
+  for (const a of result.asked.slice(0, 30)) lines.push(`- ${a.required ? 'required, asked as the app first opens' : 'optional, asked when something first needs it'}: ${terminalText(a.key, 200)}: ${terminalText(a.text, 600)}`);
+  if (result.asked.length > 30) lines.push(`- and ${result.asked.length - 30} more`);
+  return lines;
+}
+
+/** The problem lines of every screen of a look, each once, at most 40. */
+export function problemLines(result: LookResult): string[] {
+  const seen = new Set<string>();
+  for (const s of result.screens) for (const p of s.problems) seen.add(terminalText(p, 800));
+  const all = [...seen];
+  if (all.length === 0) return [];
+  const lines = ['Problems the look found (fix them with change_app):', ...all.slice(0, 40).map((p) => `- ${p}`)];
+  if (all.length > 40) lines.push(`- and ${all.length - 40} more`);
+  return lines;
+}
+
+export function warningLines(result: LookResult): string[] {
+  const w = result.warnings ?? [];
+  if (w.length === 0) return [];
+  return ['Warnings of the checks:', ...w.map((d) => `- ${terminalText(d.code, 120)} at ${terminalText(d.pointer === '' ? '(the whole document)' : d.pointer, 300)}: ${terminalText(d.message, 600)}`)];
+}
+
+export function noteLines(result: LookResult): string[] {
+  if (result.notes.length === 0) return [];
+  return ['Notes:', ...result.notes.slice(0, 20).map((n) => `- ${terminalText(n, 800)}`)];
+}
+
+/** The section that names each change the person must be told about, under a heading of its own. */
+export function toldLines(told: readonly ToldChange[], unknown: string | undefined): string[] {
+  if (told.length === 0 && unknown === undefined) return ['Nothing in this change widens what the app may do.'];
+  const lines = ['Tell the person:'];
+  if (unknown !== undefined) lines.push(`- What this change widens could not be worked out (${unknown}). Tell the person to look over the app before they use it.`);
+  for (const c of told) {
+    const label = c.widens ? 'WIDER' : 'OUTSIDE';
+    lines.push(`- ${label}: ${c.text}`);
+    for (const d of c.details) lines.push(`    ${/^ */.exec(d)![0]}- ${d.trimStart()}`);
+    if (c.permission && c.widens) lines.push('    - The app\'s page asks the person about this when it needs it; only the person can allow it.');
+  }
+  lines.push('Tell the person each of these in plain words. The tools recorded who made the change and why, and not that anyone agreed to it.');
+  return lines;
+}
+
+/** What became of the open page after a change. */
+export function pageLines(replaced: Replaced, version: string): string[] {
+  switch (replaced.state) {
+    case 'replaced':
+      return [`The open page: the app now runs version ${terminalText(version, 40)}, and a page that is open loads it by itself, at the same address.`];
+    case 'not-running':
+      return ['The open page: the app is not running now; open_app starts it and gives the address.'];
+    case 'refused':
+      return [
+        `The open page: the host did not start the new version, in its words: ${replaced.words}`,
+        'The version before keeps running at the same address, and the app\'s files keep the change. Fix what the host says with change_app.',
+      ];
+    case 'stopped':
+      return [`The open page: the new version could not start after the version before had stopped, in the host's words: ${replaced.words}`, 'The app is not running now; open_app starts it.'];
+  }
+}
+
+/** Text cut to `max` characters with a line that says so. */
+export function cut(text: string, max: number, how: string): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}\n[cut at ${max} characters; ${how}]`;
+}

@@ -1,0 +1,128 @@
+/**
+ * The history of a draft: reading it with its bounds, telling whether it
+ * matches the definition file by digests alone, recording a change made
+ * outside the tools, and rolling it over when it would grow past its bounds.
+ */
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { digest } from '@openappdefinition/core';
+import type { History, HistoryAuthor, HistoryEntry } from '@openappdefinition/core';
+import { DraftFileError, readJsonBounded } from './drafts-files.ts';
+
+/** Entries a history holds at most, and the largest history file, in bytes. */
+export const MAX_HISTORY_ENTRIES = 200;
+export const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
+/** Histories moved aside by a roll-over that a draft keeps, at most. */
+export const MAX_ROLLED_OVER = 5;
+
+export const HISTORY_FILE = 'app.oad.history.json';
+export const BASE_FILE = 'app.oad.base.json';
+const ROLLED_PREFIX = 'app.oad.history.rolled-over-';
+const UNREADABLE_PREFIX = 'app.oad.history.unreadable-';
+
+/** The intent of the entry recorded for a change the person made to the file by hand. */
+export const OUTSIDE_INTENT = 'Changed outside the tool';
+
+/** Operations a history of the tools holds. A history with others was not written by them and is not replayed. */
+const REPLAYED_OPS = new Set(['add', 'remove', 'replace', 'test']);
+
+export type ReadHistory =
+  | { state: 'ok'; history: History; bytes: number }
+  | { state: 'missing' }
+  | { state: 'unreadable'; why: string };
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Why `value` is not a history the tools can keep using, or undefined when it is one. */
+function historyProblem(value: unknown, id: unknown): string | undefined {
+  if (!isObj(value)) return 'it is not an object';
+  if (value['oadHistory'] !== '0.2') return 'it is not a history of version 0.2';
+  if (typeof value['id'] !== 'string') return 'it names no app id';
+  if (value['id'] !== id) return 'it belongs to an app with another id';
+  const base = value['base'];
+  if (base !== undefined && (!isObj(base) || typeof base['digest'] !== 'string' || typeof base['version'] !== 'string')) return 'its base is not { version, digest }';
+  const entries = value['entries'];
+  if (!Array.isArray(entries)) return 'it has no list of entries';
+  if (entries.length > MAX_HISTORY_ENTRIES) return `it holds ${entries.length} entries, more than the ${MAX_HISTORY_ENTRIES} the tools keep`;
+  for (let i = 0; i < entries.length; i++) {
+    const e: unknown = entries[i];
+    if (!isObj(e) || typeof e['digest'] !== 'string' || typeof e['version'] !== 'string' || typeof e['intent'] !== 'string' || !Array.isArray(e['patch'])) return `entry ${i} is not a history entry`;
+    const by = e['by'];
+    if (!isObj(by) || (by['kind'] !== 'person' && by['kind'] !== 'agent') || typeof by['id'] !== 'string') return `entry ${i} names no author`;
+    const approvedBy = e['approvedBy'];
+    if (approvedBy !== undefined && (!isObj(approvedBy) || approvedBy['kind'] !== 'person' || typeof approvedBy['id'] !== 'string' || approvedBy['id'] === '')) return `entry ${i} has an approvedBy that is not a person`;
+    for (const op of e['patch'] as unknown[]) {
+      if (!isObj(op) || typeof op['op'] !== 'string' || !REPLAYED_OPS.has(op['op'])) return `entry ${i} holds an operation the tools do not write (only add, remove, replace and test are replayed)`;
+    }
+  }
+  return undefined;
+}
+
+/** Reads a draft's history; one that is too large, not JSON or not of the tools' shape is unreadable. */
+export async function readHistory(folder: string, id: unknown): Promise<ReadHistory> {
+  let read;
+  try {
+    read = await readJsonBounded(join(folder, HISTORY_FILE), MAX_HISTORY_BYTES, `The history ${HISTORY_FILE}`);
+  } catch (e) {
+    const why = e instanceof DraftFileError ? e.code : 'unreadable';
+    const words: Record<string, string> = { link: 'it is a symbolic link', 'not-file': 'it is not a file', 'too-large': `it is larger than ${MAX_HISTORY_BYTES} bytes`, unreadable: 'it could not be read', 'not-json': 'it is not valid JSON' };
+    return { state: 'unreadable', why: words[why] ?? 'it could not be read' };
+  }
+  if (read === undefined) return { state: 'missing' };
+  const problem = historyProblem(read.value, id);
+  if (problem !== undefined) return { state: 'unreadable', why: problem };
+  return { state: 'ok', history: read.value as History, bytes: Buffer.byteLength(read.text, 'utf8') };
+}
+
+/** The digest of the document the history ends at. */
+export async function headDigest(history: History): Promise<string> {
+  const last = history.entries[history.entries.length - 1];
+  if (last !== undefined) return last.digest;
+  if (history.base !== undefined) return history.base.digest;
+  return digest({});
+}
+
+/** The current time as a UTC datetime ending in `Z`, with milliseconds only when they are not zero. */
+export function nowUtc(now: Date = new Date()): string {
+  return now.toISOString().replace('.000Z', 'Z');
+}
+
+/** An entry whose patch replaces the whole document with `document`. */
+export async function wholeEntry(document: Record<string, unknown>, by: HistoryAuthor, intent: string, at: string, root: 'add' | 'replace'): Promise<HistoryEntry> {
+  return {
+    version: typeof document['version'] === 'string' ? document['version'] : '',
+    at,
+    by: { kind: by.kind, id: by.id },
+    intent,
+    patch: [{ op: root, path: '', value: document }],
+    digest: await digest(document),
+  };
+}
+
+/** The size in bytes a history has as compact JSON, which bounds the file the tools write. */
+export function historyBytes(history: History): number {
+  return Buffer.byteLength(JSON.stringify(history), 'utf8');
+}
+
+/** A time stamp for a file name, sortable and free of characters a file system treats specially. */
+function stamp(now: Date): string {
+  return now.toISOString().replace(/[:.]/g, '-');
+}
+
+/** A name for a history moved aside, which says why, and which no file of the folder holds yet. */
+export async function asideName(folder: string, why: 'rolled-over' | 'unreadable', now: Date): Promise<string> {
+  const prefix = why === 'rolled-over' ? ROLLED_PREFIX : UNREADABLE_PREFIX;
+  const names = new Set(await readdir(folder).catch(() => [] as string[]));
+  const first = `${prefix}${stamp(now)}`;
+  let name = `${first}.json`;
+  for (let n = 2; names.has(name); n++) name = `${first}-${n}.json`;
+  return name;
+}
+
+/** The histories a roll-over moved aside in a draft folder, oldest first. */
+export async function rolledOver(folder: string): Promise<string[]> {
+  const names = await readdir(folder).catch(() => [] as string[]);
+  return names.filter((n) => n.startsWith(ROLLED_PREFIX) && n.endsWith('.json')).sort();
+}

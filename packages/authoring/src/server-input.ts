@@ -1,0 +1,260 @@
+/**
+ * The inputs of the authoring tools: each tool's JSON Schema, and the checks
+ * that hold every input to it before anything is done with it. A model
+ * chooses every input, so each is bounded by size, count and shape, and an
+ * unknown field is refused.
+ */
+import { MAX_DRAFT_NAME, MAX_INTENT, MAX_PATCH_OPERATIONS, MAX_POINTER } from './drafts.ts';
+import type { LookAct, LookOptions } from './look.ts';
+import { terminalText } from '@openappdefinition/host';
+
+/** Bounds of a look's options, as the look itself holds them. */
+export const LOOK_BOUNDS = {
+  acts: 40,
+  actText: 500,
+  waitText: 64,
+  nth: 10_000,
+  setValueBytes: 64 * 1024,
+  people: 64,
+  personText: 200,
+  roles: 64,
+  roleText: 64,
+  decline: 100,
+  declineKey: 200,
+} as const;
+
+export type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
+
+const NAME_SCHEMA = { type: 'string', pattern: `^[a-z][a-z0-9-]{0,${MAX_DRAFT_NAME - 1}}$`, description: 'The app\'s name in the drafts folder: lower-case letters, digits and hyphens, starting with a letter, at most 40 characters, such as "water-tracker".' };
+const INTENT_SCHEMA = { type: 'string', minLength: 1, maxLength: MAX_INTENT, description: 'What the person asked for, in a sentence of their words. It is recorded in the app\'s history.' };
+
+const TEXT = (max: number, description?: string) => ({ type: 'string', maxLength: max, ...(description === undefined ? {} : { description }) });
+const IN_NTH = {
+  in: TEXT(LOOK_BOUNDS.actText, 'The row, item, card or group the control is in, named by the whole of one text it shows, exactly as the look prints it.'),
+  nth: { type: 'integer', minimum: 1, maximum: LOOK_BOUNDS.nth, description: 'Which of several controls with this name, counted from 1 in the order the look prints them.' },
+};
+
+const ACT_SCHEMA = {
+  oneOf: [
+    { type: 'object', properties: { section: TEXT(LOOK_BOUNDS.actText) }, required: ['section'], additionalProperties: false },
+    { type: 'object', properties: { press: TEXT(LOOK_BOUNDS.actText), ...IN_NTH }, required: ['press'], additionalProperties: false },
+    { type: 'object', properties: { set: TEXT(LOOK_BOUNDS.actText), value: {}, ...IN_NTH }, required: ['set', 'value'], additionalProperties: false },
+    { type: 'object', properties: { back: { const: true } }, required: ['back'], additionalProperties: false },
+    { type: 'object', properties: { answer: { enum: ['yes', 'no'] } }, required: ['answer'], additionalProperties: false },
+    { type: 'object', properties: { as: TEXT(LOOK_BOUNDS.actText) }, required: ['as'], additionalProperties: false },
+    { type: 'object', properties: { wait: TEXT(LOOK_BOUNDS.waitText) }, required: ['wait'], additionalProperties: false },
+  ],
+};
+
+const PATCH_OP_SCHEMA = {
+  type: 'object',
+  properties: {
+    op: { enum: ['add', 'remove', 'replace', 'move', 'copy', 'test'] },
+    path: TEXT(MAX_POINTER),
+    from: TEXT(MAX_POINTER),
+    value: {},
+  },
+  required: ['op', 'path'],
+  additionalProperties: false,
+};
+
+/** The input schema of each tool. */
+export const INPUT_SCHEMAS = {
+  guide: {
+    type: 'object',
+    properties: {
+      topic: { type: 'string', maxLength: 64, description: 'A topic id, such as "state" or "views". Leave out both topic and example to start.' },
+      example: { type: 'string', maxLength: 64, description: 'The name of a whole example app, such as "water".' },
+    },
+    additionalProperties: false,
+  },
+  create_app: {
+    type: 'object',
+    properties: {
+      name: NAME_SCHEMA,
+      definition: { type: 'object', description: 'The whole definition, as a JSON object (at most 1 MiB).' },
+      sample: { type: 'object', description: 'The sample document that answers for the services the app uses (at most 1 MiB), when it uses any.' },
+      intent: INTENT_SCHEMA,
+    },
+    required: ['name', 'definition', 'intent'],
+    additionalProperties: false,
+  },
+  change_app: {
+    type: 'object',
+    properties: {
+      name: NAME_SCHEMA,
+      patch: { type: 'array', maxItems: MAX_PATCH_OPERATIONS, items: PATCH_OP_SCHEMA, description: 'A JSON Patch (RFC 6902): at most 200 operations, applied in order to the definition as it is now.' },
+      intent: INTENT_SCHEMA,
+      sample: { type: ['object', 'null'], description: 'A new sample document that replaces the one the app has, or null to remove it. Leave it out to keep the sample as it is.' },
+    },
+    required: ['name', 'patch', 'intent'],
+    additionalProperties: false,
+  },
+  look_at_app: {
+    type: 'object',
+    properties: {
+      name: NAME_SCHEMA,
+      acts: { type: 'array', maxItems: LOOK_BOUNDS.acts, items: ACT_SCHEMA, description: 'What to do after the app opens, in order, at most 40. Leave out to see every main section once.' },
+      as: TEXT(LOOK_BOUNDS.personText, 'Whose screen to open on, by the id of one of people. Default: the owner.'),
+      people: {
+        type: 'array',
+        minItems: 1,
+        maxItems: LOOK_BOUNDS.people,
+        description: 'Who shares the app in this look, the owner first. Default: one owner who holds every role.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', minLength: 1, maxLength: LOOK_BOUNDS.personText },
+            name: TEXT(LOOK_BOUNDS.personText),
+            roles: { type: 'array', maxItems: LOOK_BOUNDS.roles, items: TEXT(LOOK_BOUNDS.roleText) },
+          },
+          required: ['id'],
+          additionalProperties: false,
+        },
+      },
+      decline: { type: 'array', maxItems: LOOK_BOUNDS.decline, items: TEXT(LOOK_BOUNDS.declineKey), description: 'Permission requests to decline, by their key in the definition, to see the app without them.' },
+    },
+    required: ['name'],
+    additionalProperties: false,
+  },
+  read_app: {
+    type: 'object',
+    properties: { name: NAME_SCHEMA, pointer: TEXT(MAX_POINTER, 'A JSON pointer to read one part, such as "/surfaces/visual/views/home". Leave out to read the whole definition.') },
+    required: ['name'],
+    additionalProperties: false,
+  },
+  open_app: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
+  list_apps: { type: 'object', properties: {}, additionalProperties: false },
+  undo_change: { type: 'object', properties: { name: NAME_SCHEMA }, required: ['name'], additionalProperties: false },
+} as const;
+
+export type ToolName = keyof typeof INPUT_SCHEMAS;
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** The arguments as an object with only the fields the tool takes; an unknown field is refused. */
+export function fieldsOf(tool: ToolName, args: unknown): Checked<Record<string, unknown>> {
+  if (args === undefined || args === null) args = {};
+  if (!isObj(args)) return { ok: false, message: `${tool} takes its input as an object.` };
+  const schema = INPUT_SCHEMAS[tool] as { properties: Record<string, unknown>; required?: readonly string[] };
+  const known = Object.keys(schema.properties);
+  const keys = Object.keys(args);
+  if (keys.length > 16) return { ok: false, message: `${tool} was given ${keys.length} fields; it takes ${known.length === 0 ? 'none' : known.join(', ')}.` };
+  for (const k of keys) {
+    if (!known.includes(k)) return { ok: false, message: `${tool} does not take the field "${terminalText(k, 40)}". It takes ${known.length === 0 ? 'no fields' : known.join(', ')}.` };
+  }
+  for (const k of schema.required ?? []) {
+    if (!Object.hasOwn(args, k)) return { ok: false, message: `${tool} needs ${k}.` };
+  }
+  return { ok: true, value: args };
+}
+
+/** A text field of at most `max` characters, or why it is not one. */
+export function textField(tool: string, field: string, value: unknown, max: number, optional = false): Checked<string | undefined> {
+  if (value === undefined && optional) return { ok: true, value: undefined };
+  if (typeof value !== 'string') return { ok: false, message: `${tool}: ${field} must be a text.` };
+  if (value.length > max) return { ok: false, message: `${tool}: ${field} is ${value.length} characters long; it is at most ${max}.` };
+  return { ok: true, value };
+}
+
+/** Whether `value` would be longer than `limit` characters as JSON, found without writing a longer one out. */
+function longerThan(value: unknown, limit: number): boolean {
+  let size = 0;
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop()!;
+    if (depth > 64) return true;
+    if (typeof v === 'string') size += v.length + 2;
+    else if (Array.isArray(v)) {
+      size += 2 + v.length;
+      for (const x of v) stack.push([x, depth + 1]);
+    } else if (isObj(v)) {
+      for (const [k, x] of Object.entries(v)) {
+        size += k.length + 4;
+        stack.push([x, depth + 1]);
+      }
+    } else size += 5;
+    if (size > limit) return true;
+  }
+  return false;
+}
+
+/** Checks one act against the shapes a look takes and their bounds, refusing anything else. */
+function checkAct(act: unknown, n: number): Checked<LookAct> {
+  const shapes = '{ "section" }, { "press", "in"?, "nth"? }, { "set", "value", "in"?, "nth"? }, { "back": true }, { "answer": "yes" | "no" }, { "as" } or { "wait" }';
+  if (!isObj(act)) return { ok: false, message: `look_at_app: act ${n} must be one of ${shapes}.` };
+  const keys = Object.keys(act);
+  const kind = ['section', 'press', 'set', 'back', 'answer', 'as', 'wait'].find((k) => Object.hasOwn(act, k));
+  const allowed: Record<string, string[]> = { section: ['section'], press: ['press', 'in', 'nth'], set: ['set', 'value', 'in', 'nth'], back: ['back'], answer: ['answer'], as: ['as'], wait: ['wait'] };
+  if (kind === undefined || keys.some((k) => !allowed[kind]!.includes(k))) return { ok: false, message: `look_at_app: act ${n} must be one of ${shapes}, with no other fields.` };
+  const text = (field: string, max: number): string | undefined => {
+    const v = act[field];
+    if (typeof v !== 'string') return `look_at_app: act ${n}: ${field} must be a text.`;
+    if (v.length > max) return `look_at_app: act ${n}: ${field} is ${v.length} characters long; it is at most ${max}.`;
+    return undefined;
+  };
+  let problem: string | undefined;
+  if (kind === 'back') problem = act['back'] === true ? undefined : `look_at_app: act ${n}: back must be true.`;
+  else if (kind === 'answer') problem = act['answer'] === 'yes' || act['answer'] === 'no' ? undefined : `look_at_app: act ${n}: answer must be "yes" or "no".`;
+  else problem = text(kind, kind === 'wait' ? LOOK_BOUNDS.waitText : LOOK_BOUNDS.actText);
+  if (problem === undefined && (kind === 'press' || kind === 'set')) {
+    if (act['in'] !== undefined) problem = text('in', LOOK_BOUNDS.actText);
+    const nth = act['nth'];
+    if (problem === undefined && nth !== undefined && !(Number.isInteger(nth) && (nth as number) >= 1 && (nth as number) <= LOOK_BOUNDS.nth)) problem = `look_at_app: act ${n}: nth must be a whole number from 1 to ${LOOK_BOUNDS.nth}.`;
+    if (problem === undefined && kind === 'set') {
+      if (!Object.hasOwn(act, 'value')) problem = `look_at_app: act ${n}: set needs a value.`;
+      else if (longerThan(act['value'], LOOK_BOUNDS.setValueBytes)) problem = `look_at_app: act ${n}: the value is larger than ${LOOK_BOUNDS.setValueBytes} characters as JSON.`;
+    }
+  }
+  if (problem !== undefined) return { ok: false, message: problem };
+  return { ok: true, value: act as LookAct };
+}
+
+/** The look's options from the tool's input, every bound held before the look is called. */
+export function lookOptionsOf(args: Record<string, unknown>): Checked<LookOptions> {
+  const out: LookOptions = {};
+  if (args['acts'] !== undefined) {
+    const acts = args['acts'];
+    if (!Array.isArray(acts)) return { ok: false, message: 'look_at_app: acts must be a list of acts.' };
+    if (acts.length > LOOK_BOUNDS.acts) return { ok: false, message: `look_at_app: acts lists ${acts.length} acts; a look does at most ${LOOK_BOUNDS.acts}. Look in several steps.` };
+    const checked: LookAct[] = [];
+    for (let i = 0; i < acts.length; i++) {
+      const c = checkAct(acts[i], i + 1);
+      if (!c.ok) return c;
+      checked.push(c.value);
+    }
+    out.acts = checked;
+  }
+  if (args['people'] !== undefined) {
+    const people = args['people'];
+    if (!Array.isArray(people) || people.length === 0 || people.length > LOOK_BOUNDS.people) return { ok: false, message: `look_at_app: people must list from 1 to ${LOOK_BOUNDS.people} people, the owner first.` };
+    const list: NonNullable<LookOptions['people']> = [];
+    for (let i = 0; i < people.length; i++) {
+      const p: unknown = people[i];
+      if (!isObj(p) || Object.keys(p).some((k) => k !== 'id' && k !== 'name' && k !== 'roles')) return { ok: false, message: `look_at_app: person ${i + 1} must be { "id", "name"?, "roles"? }.` };
+      if (typeof p['id'] !== 'string' || p['id'] === '' || p['id'].length > LOOK_BOUNDS.personText) return { ok: false, message: `look_at_app: person ${i + 1} needs an id of 1 to ${LOOK_BOUNDS.personText} characters.` };
+      if (p['name'] !== undefined && (typeof p['name'] !== 'string' || p['name'].length > LOOK_BOUNDS.personText)) return { ok: false, message: `look_at_app: the name of person ${i + 1} is a text of at most ${LOOK_BOUNDS.personText} characters.` };
+      const roles = p['roles'];
+      if (roles !== undefined && (!Array.isArray(roles) || roles.length > LOOK_BOUNDS.roles || !roles.every((r) => typeof r === 'string' && r.length <= LOOK_BOUNDS.roleText))) {
+        return { ok: false, message: `look_at_app: the roles of person ${i + 1} are a list of at most ${LOOK_BOUNDS.roles} role names of ${LOOK_BOUNDS.roleText} characters.` };
+      }
+      list.push({ id: p['id'], ...(p['name'] === undefined ? {} : { name: p['name'] as string }), ...(roles === undefined ? {} : { roles: roles as string[] }) });
+    }
+    out.people = list;
+  }
+  if (args['as'] !== undefined) {
+    const as = textField('look_at_app', 'as', args['as'], LOOK_BOUNDS.personText);
+    if (!as.ok) return as;
+    out.as = as.value!;
+  }
+  if (args['decline'] !== undefined) {
+    const decline = args['decline'];
+    if (!Array.isArray(decline) || decline.length > LOOK_BOUNDS.decline || !decline.every((k) => typeof k === 'string' && k.length <= LOOK_BOUNDS.declineKey)) {
+      return { ok: false, message: `look_at_app: decline is a list of at most ${LOOK_BOUNDS.decline} request keys of ${LOOK_BOUNDS.declineKey} characters.` };
+    }
+    out.decline = decline as string[];
+  }
+  return { ok: true, value: out };
+}

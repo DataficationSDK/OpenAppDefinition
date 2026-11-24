@@ -1,0 +1,290 @@
+{
+  "oad": "0.2",
+  "id": "com.example.dollarseuros",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Dollars to euros",
+    "description": "Shows today's US dollar to euro rate, converts amounts you type, keeps the conversions you did, and tells you when the rate rises above a number you choose."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Conversion": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "dollars": { "type": "number" },
+        "euros": { "type": "number" },
+        "rate": { "type": "number" }
+      },
+      "required": ["id", "at", "dollars", "euros", "rate"],
+      "additionalProperties": false
+    }
+  },
+  "capabilities": {
+    "rates": {
+      "contract": "core:http",
+      "description": "The exchange rates service that gives today's dollar to euro rate.",
+      "config": { "origin": "https://api.frankfurter.app" }
+    },
+    "notify": {
+      "contract": "core:notify",
+      "description": "Tells you when the dollar to euro rate rises above the number you chose."
+    },
+    "clock": {
+      "contract": "core:scheduler",
+      "description": "Checks the rate while the app is closed, so the alert comes even when you are not looking.",
+      "required": false
+    }
+  },
+  "grants": {
+    "readRates": {
+      "capability": "rates",
+      "scopes": ["http.read"],
+      "reason": "Read today's US dollar to euro rate from the rates service. Nothing about you or your conversions is sent.",
+      "where": "input.path == '/latest'",
+      "rate": { "count": 48, "per": "P1D" }
+    },
+    "rateAlerts": {
+      "capability": "notify",
+      "scopes": ["notify.self"],
+      "reason": "Tell you when one US dollar buys more euros than the number you chose, at most a few times a day.",
+      "rate": { "count": 5, "per": "P1D" },
+      "required": false
+    },
+    "checkWhileClosed": {
+      "capability": "clock",
+      "scopes": ["scheduler.background"],
+      "reason": "Check the rate while the app is closed, so your rate alert still comes.",
+      "required": false
+    }
+  },
+  "state": {
+    "rateResponse": {
+      "type": "core:HttpResponse",
+      "sensitive": false,
+      "description": "The rates service's answer for US dollars in euros.",
+      "source": {
+        "call": "rates.get",
+        "with": { "path": "/latest", "query": { "from": "USD", "to": "EUR" } },
+        "refresh": { "every": "PT1H" }
+      }
+    },
+    "rate": {
+      "type": "number?",
+      "sensitive": false,
+      "derive": "state.rateResponse != null && state.rateResponse.status == 200 ? state.rateResponse.body.rates.EUR : null",
+      "description": "How many euros one US dollar buys today."
+    },
+    "rateDate": {
+      "type": "string?",
+      "sensitive": false,
+      "derive": "state.rateResponse != null && state.rateResponse.status == 200 ? state.rateResponse.body.date : null",
+      "description": "The day the rate was published."
+    },
+    "amount": {
+      "type": "number?",
+      "initial": 100,
+      "description": "The amount in US dollars you are converting."
+    },
+    "converted": {
+      "type": "number?",
+      "derive": "state.rate != null && state.amount != null ? round(state.amount * state.rate, 2) : null",
+      "description": "The amount you typed, in euros at today's rate."
+    },
+    "alertAbove": {
+      "type": "number?",
+      "description": "Tell me when one US dollar buys more euros than this."
+    },
+    "conversions": {
+      "type": "Conversion[]",
+      "initial": [],
+      "description": "The conversions you kept, oldest first."
+    }
+  },
+  "actions": {
+    "keepConversion": {
+      "description": "Convert an amount of US dollars to euros at today's rate and keep it in your list of conversions.",
+      "input": {
+        "dollars": { "type": "number", "description": "The amount in US dollars." }
+      },
+      "require": [
+        { "that": "input.dollars > 0", "message": "Type an amount above zero." },
+        { "that": "state.rate != null", "message": "Today's rate has not arrived yet. Try again in a moment." }
+      ],
+      "steps": [
+        {
+          "append": "state.conversions",
+          "value": {
+            "id": "=uuid()",
+            "at": "=env.now",
+            "dollars": "=input.dollars",
+            "euros": "=round(input.dollars * state.rate, 2)",
+            "rate": "=state.rate"
+          }
+        }
+      ]
+    },
+    "setAlert": {
+      "description": "Choose the rate above which you are told: when one US dollar buys more euros than this, you get a notification.",
+      "input": {
+        "above": { "type": "number", "description": "Euros per US dollar." }
+      },
+      "require": [
+        { "that": "input.above > 0", "message": "Choose a rate above zero, such as 0.95." }
+      ],
+      "steps": [
+        { "set": "state.alertAbove", "to": "=input.above" },
+        {
+          "call": "notify.send",
+          "with": {
+            "title": "Rate alert is on",
+            "body": "=`You will be told when 1 US dollar buys more than ${input.above} euros.`",
+            "urgency": "low"
+          },
+          "onError": []
+        },
+        {
+          "call": "clock.wakeAt",
+          "with": { "key": "rateCheck", "at": "=atTime(addDays(env.today, 1), '09:00')" },
+          "onError": []
+        }
+      ]
+    },
+    "stopAlert": {
+      "description": "Stop telling you about the rate.",
+      "steps": [
+        { "set": "state.alertAbove", "to": null }
+      ]
+    }
+  },
+  "rules": {
+    "rateAbove": {
+      "description": "When one US dollar buys more euros than the number you chose, tell you.",
+      "when": { "becomes": "state.rate != null && state.alertAbove != null && state.rate > state.alertAbove" },
+      "do": [
+        {
+          "call": "notify.send",
+          "once": "=`rate:${state.rateDate}:${state.alertAbove}`",
+          "with": {
+            "title": "=`1 US dollar is now ${state.rate} euros`",
+            "body": "=`That is above the ${state.alertAbove} you chose.`",
+            "urgency": "high",
+            "view": "home"
+          },
+          "onError": []
+        }
+      ]
+    },
+    "dailyCheck": {
+      "description": "Each morning, read the rate again while the app is closed, so the alert can come.",
+      "when": { "event": "clock.wake" },
+      "do": [
+        { "refresh": "state.rateResponse" },
+        {
+          "call": "clock.wakeAt",
+          "with": { "key": "rateCheck", "at": "=atTime(addDays(env.today, 1), '09:00')" },
+          "onError": []
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Dollars to euros",
+          "state": {
+            "threshold": { "type": "number?", "initial": "=state.alertAbove", "description": "The alert rate being typed." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:stat",
+                "props": {
+                  "label": "1 US dollar today",
+                  "value": "=state.rate != null ? `${state.rate} euros` : (sources.rateResponse.status == 'error' ? 'Not available' : 'Loading')"
+                }
+              },
+              {
+                "control": "core:text",
+                "props": {
+                  "style": "caption",
+                  "value": "=sources.rateResponse.status == 'error' ? `The rates service could not be reached: ${default(sources.rateResponse.error.message, '')}` : (state.rateDate != null ? `Rate published ${state.rateDate}` : '')"
+                }
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Convert" },
+                "children": [
+                  { "control": "core:numberInput", "props": { "label": "Amount in US dollars", "min": 0 }, "bind": { "value": "state.amount" } },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=state.converted != null ? `${state.amount} US dollars is ${formatNumber(state.converted, {style: 'currency', currency: 'EUR'})}` : 'Type an amount to convert it.'"
+                    }
+                  },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Keep this conversion", "emphasis": "high" },
+                    "on": { "press": { "run": "keepConversion", "with": { "dollars": "=default(state.amount, 0)" } } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Rate alert" },
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=state.alertAbove != null ? `You are told when 1 US dollar buys more than ${state.alertAbove} euros.` : 'No alert is set.'"
+                    }
+                  },
+                  { "control": "core:numberInput", "props": { "label": "Alert me above (euros per dollar)", "min": 0 }, "bind": { "value": "view.threshold" } },
+                  {
+                    "control": "core:button",
+                    "props": { "label": "Set alert" },
+                    "on": { "press": { "run": "setAlert", "with": { "above": "=default(view.threshold, 0)" } } }
+                  },
+                  {
+                    "control": "core:button",
+                    "when": "state.alertAbove != null",
+                    "props": { "label": "Stop alert" },
+                    "on": { "press": { "run": "stopAlert" } }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Your conversions" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "items": "=reverse(state.conversions)", "itemKey": "id", "empty": "No conversions kept yet." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "direction": "horizontal" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=`${item.dollars} US dollars = ${formatNumber(item.euros, {style: 'currency', currency: 'EUR'})}`" } },
+                          { "control": "core:text", "props": { "style": "caption", "value": "=`at ${item.rate}, ${relativeTime(item.at)}`" } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

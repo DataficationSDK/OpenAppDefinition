@@ -1,0 +1,324 @@
+{
+  "oad": "0.2",
+  "id": "com.example.housechores",
+  "version": "1.0.0",
+  "meta": {
+    "name": "House chores",
+    "description": "The chores of a shared house: who does each one and by when. Each housemate ticks off their own; the person who set the app up adds, removes and hands out chores."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Chore": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "minLength": 1 },
+        "assigneeId": { "type": "string" },
+        "assigneeName": { "type": "string" },
+        "due": { "type": "string", "format": "date" },
+        "done": { "type": "boolean" }
+      },
+      "required": ["id", "title", "assigneeId", "assigneeName", "due", "done"],
+      "additionalProperties": false
+    },
+    "Housemate": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "required": ["id", "name"],
+      "additionalProperties": false
+    },
+    "Standing": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "left": { "type": "integer" }
+      },
+      "required": ["id", "name", "left"],
+      "additionalProperties": false
+    }
+  },
+  "roles": {
+    "organizer": { "description": "Sets up the house's chores: adds and removes them and decides who does each one." }
+  },
+  "state": {
+    "chores": {
+      "type": "Chore[]",
+      "initial": [],
+      "scope": "shared",
+      "conflict": "merge",
+      "key": "id",
+      "description": "Every chore of the house, with who does it and the day it is due."
+    },
+    "housemates": {
+      "type": "Housemate[]",
+      "initial": [],
+      "scope": "shared",
+      "conflict": "merge",
+      "key": "id",
+      "description": "The people of the house who have joined the chores list."
+    },
+    "joined": {
+      "type": "boolean",
+      "derive": "state.housemates.exists(h, h.id == user.person.id)",
+      "description": "Whether you are on the house's list of housemates."
+    },
+    "organizer": {
+      "type": "boolean",
+      "derive": "'organizer' in user.roles",
+      "description": "Whether you are the one who sets up the chores."
+    },
+    "myChores": {
+      "type": "Chore[]",
+      "derive": "state.chores.filter(c, c.assigneeId == user.person.id && !c.done).sortBy(c, c.due)",
+      "description": "Your chores that are not done yet, soonest first."
+    },
+    "allChores": {
+      "type": "Chore[]",
+      "derive": "state.chores.sortBy(c, c.due)",
+      "description": "Every chore of the house, soonest first."
+    },
+    "standings": {
+      "type": "Standing[]",
+      "derive": "state.housemates.map(h, {id: h.id, name: h.name, left: state.chores.count(c, c.assigneeId == h.id && !c.done)})",
+      "description": "For each housemate, how many of their chores are still to do."
+    }
+  },
+  "actions": {
+    "join": {
+      "description": "Put yourself on the house's list of housemates, so chores can be given to you.",
+      "require": [
+        { "that": "user.kind == 'person'", "message": "A housemate joins in person." },
+        { "that": "!state.housemates.exists(h, h.id == user.person.id)", "message": "You are already on the list." }
+      ],
+      "steps": [
+        { "append": "state.housemates", "value": { "id": "=user.person.id", "name": "=user.person.name" } }
+      ]
+    },
+    "addChore": {
+      "description": "Add a chore to the list, given to one housemate, due on a day.",
+      "input": {
+        "title": { "type": "string", "description": "What has to be done, such as Take out the bins." },
+        "assigneeId": { "type": "string", "description": "The id of the housemate who does it." },
+        "due": { "type": "date", "description": "The day it is due." }
+      },
+      "output": "string",
+      "require": [
+        { "that": "'organizer' in user.roles", "message": "Only the person who set up the chores can add one." },
+        { "that": "size(trim(input.title)) > 0", "message": "Say what the chore is." },
+        { "that": "state.housemates.exists(h, h.id == input.assigneeId)", "message": "Choose a housemate who has joined." }
+      ],
+      "steps": [
+        { "let": "id", "to": "=uuid()" },
+        { "append": "state.chores", "value": {
+          "id": "=id",
+          "title": "=trim(input.title)",
+          "assigneeId": "=input.assigneeId",
+          "assigneeName": "=state.housemates.find(h, h.id == input.assigneeId).name",
+          "due": "=input.due",
+          "done": false
+        } },
+        { "return": "=id" }
+      ]
+    },
+    "removeChore": {
+      "description": "Take a chore off the list.",
+      "input": { "id": { "type": "string", "description": "Which chore." } },
+      "confirm": { "message": "The chore is taken off the list for everyone." },
+      "require": [
+        { "that": "'organizer' in user.roles", "message": "Only the person who set up the chores can remove one." },
+        { "that": "state.chores.exists(c, c.id == input.id)", "message": "That chore is not on the list." }
+      ],
+      "steps": [
+        { "remove": "state.chores", "where": "item.id == input.id" }
+      ]
+    },
+    "reassignChore": {
+      "description": "Give a chore to a different housemate.",
+      "input": {
+        "id": { "type": "string", "description": "Which chore." },
+        "assigneeId": { "type": "string", "description": "The id of the housemate who does it from now on." }
+      },
+      "require": [
+        { "that": "'organizer' in user.roles", "message": "Only the person who set up the chores can give a chore to someone else." },
+        { "that": "state.chores.exists(c, c.id == input.id)", "message": "That chore is not on the list." },
+        { "that": "state.housemates.exists(h, h.id == input.assigneeId)", "message": "Choose a housemate who has joined." }
+      ],
+      "steps": [
+        { "patch": "state.chores", "where": "item.id == input.id", "with": {
+          "assigneeId": "=input.assigneeId",
+          "assigneeName": "=state.housemates.find(h, h.id == input.assigneeId).name"
+        } }
+      ]
+    },
+    "markDone": {
+      "description": "Mark one of your own chores as done.",
+      "input": { "id": { "type": "string", "description": "Which chore." } },
+      "require": [
+        { "that": "state.chores.exists(c, c.id == input.id && c.assigneeId == user.person.id)", "message": "You can only mark your own chores as done." },
+        { "that": "state.chores.exists(c, c.id == input.id && !c.done)", "message": "That chore is already done." }
+      ],
+      "steps": [
+        { "patch": "state.chores", "where": "item.id == input.id", "with": { "done": true } }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "House chores",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:alert",
+                "when": "!state.joined",
+                "props": { "title": "You are not on the list yet", "message": "Join so chores can be given to you.", "tone": "info" }
+              },
+              {
+                "control": "core:button",
+                "when": "!state.joined",
+                "props": { "label": "Join the house", "emphasis": "high", "icon": "user" },
+                "on": { "press": { "run": "join" } }
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "Who still has chores" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "items": "=state.standings", "label": "Chores left per housemate", "empty": "Nobody has joined yet." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "direction": "horizontal" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=item.name" } },
+                          { "control": "core:badge", "props": {
+                            "label": "=item.left == 0 ? 'All done' : `${item.left} to do`",
+                            "tone": "=item.left == 0 ? 'success' : 'warning'"
+                          } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "when": "state.joined",
+                "props": { "title": "My chores" },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": { "items": "=state.myChores", "label": "My chores to do", "empty": "Nothing left for you to do." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "direction": "horizontal" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=item.title" } },
+                          { "control": "core:text", "props": { "value": "=`due ${formatDate(item.due, 'medium')}`", "style": "caption" } },
+                          { "control": "core:button", "props": { "label": "Done", "icon": "check" }, "on": { "press": { "run": "markDone", "with": { "id": "=item.id" } } } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": { "title": "All chores" },
+                "children": [
+                  {
+                    "control": "core:button",
+                    "when": "state.organizer",
+                    "props": { "label": "Add a chore", "icon": "add" },
+                    "on": { "press": { "navigate": "addChore" } }
+                  },
+                  {
+                    "control": "core:list",
+                    "props": { "items": "=state.allChores", "label": "All chores", "empty": "No chores yet." },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": { "direction": "horizontal" },
+                        "children": [
+                          { "control": "core:text", "props": { "value": "=item.title" } },
+                          { "control": "core:text", "props": { "value": "=`${item.assigneeName}, due ${formatDate(item.due, 'medium')}`", "style": "caption" } },
+                          { "control": "core:badge", "props": { "label": "=item.done ? 'Done' : 'To do'", "tone": "=item.done ? 'success' : 'neutral'" } },
+                          { "control": "core:button", "when": "state.organizer", "props": { "label": "Give to someone else", "icon": "users" }, "on": { "press": { "navigate": "reassign", "with": { "id": "=item.id" } } } },
+                          { "control": "core:button", "props": { "label": "Remove", "icon": "delete", "destructive": true }, "on": { "press": { "run": "removeChore", "with": { "id": "=item.id" } } } }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "addChore": {
+          "title": "Add a chore",
+          "state": {
+            "title": { "type": "string?", "description": "The chore being typed." },
+            "assigneeId": { "type": "string?", "description": "The housemate chosen." },
+            "due": { "type": "string?", "initial": "=env.today", "description": "The day chosen." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "submitLabel": "Add", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "run": "addChore", "with": { "title": "=default(view.title, '')", "assigneeId": "=default(view.assigneeId, '')", "due": "=default(view.due, env.today)" } },
+                { "navigate": "back" }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "Chore", "required": true }, "bind": { "value": "view.title" } },
+              { "control": "core:choice", "props": { "label": "Who does it", "required": true, "options": "=state.housemates.map(h, {value: h.id, label: h.name})" }, "bind": { "value": "view.assigneeId" } },
+              { "control": "core:dateInput", "props": { "label": "Due", "required": true }, "bind": { "value": "view.due" } }
+            ]
+          }
+        },
+        "reassign": {
+          "title": "Give to someone else",
+          "input": { "id": { "type": "string", "description": "Which chore." } },
+          "state": {
+            "assigneeId": { "type": "string?", "description": "The housemate chosen." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:form",
+                "each": { "in": "state.chores.filter(c, c.id == view.id)", "as": "chore", "key": "chore.id" },
+                "props": { "label": "=`Who does ${chore.title} now? It is with ${chore.assigneeName}.`", "submitLabel": "Give it", "cancelLabel": "Cancel" },
+                "on": {
+                  "submit": [
+                    { "run": "reassignChore", "with": { "id": "=view.id", "assigneeId": "=default(view.assigneeId, '')" } },
+                    { "navigate": "back" }
+                  ],
+                  "cancel": { "navigate": "back" }
+                },
+                "children": [
+                  { "control": "core:choice", "props": { "label": "Who does it", "required": true, "options": "=state.housemates.map(h, {value: h.id, label: h.name})" }, "bind": { "value": "view.assigneeId" } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

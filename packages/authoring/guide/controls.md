@@ -1,0 +1,55 @@
+# Controls
+
+Controls are the parts a view is built from. They come from the core catalog, which the definition names under `uses.catalogs` (alias `core`), and a node names one as `core:button`. This topic says which control to reach for, then lists every control with its props, events and slots.
+
+## Which control
+
+| You want to | Use |
+| --- | --- |
+| Lay parts out one after another, or side by side | `core:stack` with `direction` |
+| Lay out equal columns, such as figures or cards | `core:grid` with `columns` |
+| Gather related parts under a title | `core:group` |
+| Show one of several panels | `core:tabs` (each child is a panel) |
+| Ask something on top of the view | `core:dialog`, with `open` bound to view state |
+| Show words | `core:text`, `core:heading` |
+| Show one key figure | `core:stat` |
+| Show progress toward a target | `core:progress` |
+| Mark a status or a count | `core:badge` with a `tone` |
+| Say that something failed, needs attention, or worked | `core:alert` with a `tone` |
+| Show a simple list | `core:list` with an `item` slot |
+| Show records to compare, sort and pick | `core:table` with `columns` |
+| Show how numbers compare or change | `core:chart` |
+| Let a person type text, a number or a date | `core:textInput`, `core:numberInput`, `core:dateInput` |
+| Let a person pick | `core:toggle` (on or off), `core:choice` (one option), `core:multiChoice` (several), `core:slider` (a number in a range) |
+| Let a person attach a file or take a photo | `core:fileInput` (needs no permission) |
+| Gather inputs that are sent together | `core:form`, with `submit` and `cancel` |
+| Start something | `core:button` |
+| Go to another view, or to a web address | `core:link` |
+| Draw a game or a custom picture | `core:canvas` |
+
+Things to know:
+
+- **Inputs.** Every input control has a bindable `value` and raises `change` with `event.value`. Bind `value` to view state inside a form, or handle `change` with a `run`.
+- **Labels.** Inputs, tables, charts and buttons need a `label`: it is what the person reads and what assistive technology announces.
+- **Numbers.** `stat`, `progress`, `numberInput`, `slider` and table columns take a `format` (`plain`, `currency`, `percent`). Percent values are fractions: `0.25` shows as 25%.
+- **Money.** Give `"format": "currency"` and leave `currency` out: the host uses the person's currency, `env.currency`, and shows a plain number when it knows none (the reference host never guesses one). Name a code only when the person named their currency, and never write `"=env.currency"` in a table column (see `mistakes`).
+- **Choices.** `options` is a list of maps with `value` and `label`. The bound value is the picked option's `value`, with its own type. Make the options from a list with `map`:
+
+```json quiet=groceries#/surfaces/visual/views/home/body/children/3
+{ "control": "core:choice", "props": { "label": "Item", "options": "=state.items.map(i, {value: i.id, label: i.name})" } }
+```
+
+- **Tables.** With `complete` true (the default) the host sorts and pages `items` itself. `selected` holds the `itemKey` values of picked rows.
+- **Images.** `core:image` `source` and a canvas `image` shape are remote props: a web address there needs a grant (see `capabilities`).
+- **Variants.** `variant` names a preset of props from the design system. You can always set the props themselves instead, which works with every design system.
+
+<!-- generated: icons -->
+
+## Every control
+
+<!-- generated: controls -->
+
+## Next
+
+- `views` for nodes, bindings and handlers.
+- `capabilities` for what the app uses outside the screen.

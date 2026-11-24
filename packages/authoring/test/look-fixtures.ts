@@ -1,0 +1,191 @@
+/**
+ * Small apps written for the tests of `look`, and helpers to see that a look
+ * leaves nothing behind.
+ */
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const here = dirname(fileURLToPath(import.meta.url));
+export const repo = resolve(here, '../../..');
+export const EXAMPLES = ['expense-agent', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game'];
+
+export function exampleDefinition(name: string): string {
+  return join(repo, 'examples', name, `${name}.oad.json`);
+}
+
+/** The source of an example as a look takes it: trip planner includes trip savings from the folder beside it, which a look reads only when it is in the registry. */
+export function exampleSource(name: string): { definition: string; registry?: string[] } {
+  const definition = exampleDefinition(name);
+  return name === 'trip-planner' ? { definition, registry: [join(repo, 'examples', 'trip-savings')] } : { definition };
+}
+
+export const CORE = { id: 'org.openappdefinition.core', version: '^0.2.0' };
+export const NOW = '2026-11-13T12:00:00Z';
+
+/** Writes a definition (and a sample document, when given) into a folder of its own, removed after the test. Returns the definition's path. */
+export function writeApp(t: { after(fn: () => void): void }, definition: unknown, sample?: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oad-look-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'app.oad.json');
+  writeFileSync(path, JSON.stringify(definition, null, 2));
+  if (sample !== undefined) writeFileSync(join(dir, 'sample-data.json'), JSON.stringify(sample));
+  return path;
+}
+
+/** The names in a folder, sorted. */
+export function listing(dir: string): string[] {
+  return readdirSync(dir).sort();
+}
+
+/** The resources that keep the event loop alive, counted by kind. */
+export function resources(): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of process.getActiveResourcesInfo()) out.set(r, (out.get(r) ?? 0) + 1);
+  return out;
+}
+
+/** Resources that are there now and were not before, after the loop has turned a few times. */
+export async function leftovers(before: Map<string, number>): Promise<string[]> {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  const out: string[] = [];
+  for (const [kind, n] of resources()) {
+    const extra = n - (before.get(kind) ?? 0);
+    if (extra > 0) out.push(`${extra} ${kind}`);
+  }
+  return out;
+}
+
+function view(title: string, children: unknown[]): Record<string, unknown> {
+  return { title, body: { control: 'core:stack', children } };
+}
+
+function button(label: string, action: string): Record<string, unknown> {
+  return { control: 'core:button', props: { label }, on: { press: { run: action } } };
+}
+
+/**
+ * An app that asks for the web and calls it, sends a notification, sets a
+ * wake-up and asks for a file to be chosen. Each act writes what happened
+ * into the line at the top.
+ */
+export function safetyApp(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.look-safety',
+    version: '1.0.0',
+    meta: { name: 'Errands', description: 'Fetches, notifies, reminds and picks files.' },
+    uses: { catalogs: { core: CORE } },
+    capabilities: {
+      web: { contract: 'core:http', description: 'A weather service.', config: { origin: 'https://api.example.com' } },
+      notify: { contract: 'core:notify', description: 'Tells you things.' },
+      clock: { contract: 'core:scheduler', description: 'Wakes the app at a time.' },
+      files: { contract: 'core:files', description: 'Your files.' },
+    },
+    grants: {
+      weather: { capability: 'web', scopes: ['http.read'], reason: 'Reads the weather.' },
+      tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you when it is done.', required: false },
+      wakeMe: { capability: 'clock', scopes: ['scheduler.background'], reason: 'Reminds you in an hour.', required: false },
+      myFiles: { capability: 'files', scopes: ['files.pick'], reason: 'Keeps a file you choose.' },
+    },
+    state: {
+      line: { type: 'string', initial: 'nothing yet', description: 'What happened last.' },
+    },
+    actions: {
+      fetch: { description: 'Read the weather.', steps: [{ call: 'web.get', with: { path: '/today' }, as: 'r', onError: [{ set: 'state.line', to: '=`web: ${error.message}`' }] }] },
+      tell: { description: 'Send a notification.', steps: [{ call: 'notify.send', with: { title: 'Done' } }, { set: 'state.line', to: 'notified' }] },
+      remind: { description: 'Remind me in an hour.', steps: [{ call: 'clock.wakeAt', with: { key: 'reminder', at: '=addDuration(env.now, "PT1H")' } }, { set: 'state.line', to: 'reminder set' }] },
+      choose: { description: 'Choose a file.', steps: [{ call: 'files.pick', with: {}, as: 'chosen' }, { set: 'state.line', to: '=`chose ${size(chosen)}`' }] },
+    },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: view('Errands', [
+            { control: 'core:text', props: { value: '=state.line' } },
+            button('Fetch', 'fetch'),
+            button('Notify', 'tell'),
+            button('Remind', 'remind'),
+            button('Choose', 'choose'),
+          ]),
+        },
+      },
+    },
+  };
+}
+
+/** An app with a module that never returns, run by a button, and a rule that keeps writing. */
+export function stuckApp(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.look-stuck',
+    version: '1.0.0',
+    meta: { name: 'Stuck', description: 'Never finishes.' },
+    uses: { catalogs: { core: CORE } },
+    grants: { spinning: { code: 'spin', reason: 'Runs a module that never ends.' } },
+    code: {
+      spin: { description: 'Never returns.', runtime: 'js', input: {}, output: 'integer', source: 'export default function () { for (;;) {} }', limits: { timeMs: 10000 } },
+    },
+    state: {
+      n: { type: 'integer', initial: 0, description: 'Counts.' },
+      spun: { type: 'integer', initial: 0, description: 'What the module gave.' },
+    },
+    actions: {
+      spin: { description: 'Run the module that never ends.', steps: [{ code: 'spin', with: {}, as: 'r' }, { set: 'state.spun', to: '=r' }] },
+      bump: { description: 'Count one.', steps: [{ set: 'state.n', to: '=state.n + 1' }] },
+    },
+    rules: {
+      again: { description: 'Counts again whenever the count changes.', when: { changes: 'state.n' }, do: [{ set: 'state.n', to: '=state.n + 1' }] },
+    },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: view('Stuck', [{ control: 'core:text', props: { value: '=`count ${state.n} spun ${state.spun}`' } }, button('Spin', 'spin'), button('Bump', 'bump')]),
+        },
+      },
+    },
+  };
+}
+
+/** An app whose one view lists `rows` rows of text. */
+export function longApp(rows: number): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.look-long',
+    version: '1.0.0',
+    meta: { name: 'Long', description: 'A very long list.' },
+    uses: { catalogs: { core: CORE } },
+    state: { rows: { type: 'integer', initial: rows, description: 'How many rows.' } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: view('Long', [{ control: 'core:text', each: { in: 'range(state.rows)', as: 'i' }, props: { value: '=`row ${i}`' } }]),
+        },
+      },
+    },
+  };
+}
+
+/** An app with a node whose text cannot be worked out, and a button whose action fails. */
+export function brokenApp(): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id: 'com.example.look-broken',
+    version: '1.0.0',
+    meta: { name: 'Broken', description: 'Draws an error.' },
+    uses: { catalogs: { core: CORE } },
+    state: { items: { type: { type: 'array', items: { type: 'string' } }, initial: [], description: 'Nothing in it.' } },
+    actions: { refuse: { description: 'Always fails.', steps: [{ fail: 'demo.refused', message: 'This always fails.' }] } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: view('Broken', [{ control: 'core:text', id: 'bad', props: { value: '=state.items[3]' } }, button('Refuse', 'refuse')]),
+        },
+      },
+    },
+  };
+}

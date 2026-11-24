@@ -1,0 +1,190 @@
+# @openappdefinition/authoring
+
+What a person or a model needs to write an Open App Definition app without the specification at hand: a guide in topics, each short enough to read on its own, whose every example is checked against the implementation; a way to look at an app's screens as text, without a browser; and a tool server through which a model in a chat product writes an app for a person and runs it.
+
+The guide is written for a reader who has never seen OAD and has nothing else: no specification, no examples folder, no source code. A reader with only the `start` topic should be able to write a small app that passes `oad validate` at the first or second try; one who also reads two or three more topics should be able to write an app with records, a form, a flow and a permission.
+
+## The guide
+
+```ts
+import { guideTopics, readGuide, guideExamples, guideExamplePath } from '@openappdefinition/authoring';
+
+guideTopics();          // [{ id: 'start', title, summary, bytes }, ...] in reading order
+readGuide('views');     // the topic as Markdown, generated parts in place
+guideExamples();        // [{ name: 'water', title, summary, definition, sample? }, ...]
+guideExamplePath('weather', 'sample'); // the file, for callers that need a path
+```
+
+| Export | What it does |
+| --- | --- |
+| `guideTopics(): GuideTopic[]` | Every topic in reading order, `start` first, with `id`, `title`, a one-sentence `summary` and its size in `bytes` as `readGuide` returns it. |
+| `readGuide(id): string` | The topic as Markdown. The reference parts are rendered from the core catalog, and the lines that only mark checks are left out. An unknown id throws an error that lists the ids. |
+| `guideTopicPath(id): string` | The topic's source file, marks included. |
+| `guideExamples(): GuideExample[]` | Every example app with its `name`, `title` and `summary` (the app's `meta.name` and `meta.description`), the text of its `definition`, and the text of its `sample` document when it uses a service. |
+| `guideExamplePath(name, file?): string` | The path of an example's definition, or of its sample document with `'sample'`. Throws for an unknown example. |
+| `iconNames(): string[]` | The icon names every host knows, as the core catalog lists them. |
+
+Everything is read synchronously from the files in `guide/` beside the sources, with no network access and no writing.
+
+### Topics
+
+| Topic | What it covers |
+| --- | --- |
+| `start` | What an app is, the smallest complete app, the keys of a definition, how to work, rules of thumb and the newcomer's mistakes. At most 12 KB. |
+| `state` | Stored, derived and sourced values, types, scopes, sensitivity. |
+| `expressions` | Where the `=` goes, operators, functions, list macros, the habits from other languages that break. |
+| `actions` | Input, `allow`, `require`, `confirm`, every step, failures, `once`. |
+| `views` | Views, nodes, bindings, handlers, view state, forms, navigation. |
+| `controls` | Which control to use, then every core control, generated from the catalog. |
+| `capabilities` | Capabilities, grant requests, when people are asked, then every core capability, generated from the catalog. |
+| `sample-data` | Sample documents that answer for a service. |
+| `mistakes` | The diagnostics a writer meets most, each with a wrong fragment, its code and the fix. |
+| `rules` | Triggers, edges, timers and who a rule acts as. |
+| `flows` | Collection and singleton flows, transitions, guards and timers. |
+| `people` | Several people on one app: roles, `user.person`, shared state. |
+| `agents` | Tools, resources, events and instructions on the agent surface. |
+| `changing` | Patches, changes that need a person's yes, history, versions, and people's data across an update. |
+
+Every topic other than `start` is at most 16 KB, except `controls`, a generated reference, which is at most 24 KB. Each topic ends with a "Next" section that names the topics a reader may want after it.
+
+### Examples
+
+Six small apps (each at most 10 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning:
+
+| Example | Shows |
+| --- | --- |
+| `water` | The smallest app: stored and derived state, one action, one view. |
+| `reading` | Records with a closed type, a form with view state, a table, a detail view, a selector write, `confirm`. |
+| `timeoff` | Shared records, a role, a collection flow with guarded transitions, sections offered by role, `canSend`. |
+| `weather` | A `core:http` source answered by `weather.sample.json`, loading and error states. |
+| `plants` | `core:scheduler` wakes, a rule on the `wake` event, `once`, and notification and schedule permissions asked at first use. |
+| `groceries` | A shared list with an agent surface, an internal helper, an emitted event and a `becomes` rule. |
+
+## The marks
+
+Nothing in the guide that looks like OAD is unchecked. The topics say what each block is in a way that still reads as plain Markdown:
+
+| Mark | Meaning | Checked by |
+| --- | --- | --- |
+| A fence `json example=reading` | The whole example file. | Parsed and compared with the file. |
+| A fence `json example=reading#/actions/addBook` | The value at that JSON Pointer of the example. | Compared with that value. |
+| A fence `json sample=weather` | The sample document, or a pointer into it. | Compared with the sample. |
+| A fence `json wrong=water#/oad expect=document.version` | A wrong fragment: put at that pointer in a copy of the example, it must make the check report that code. | `check` from `@openappdefinition/core`. |
+| A fence `json patch=water consent=no` | A JSON Patch to the example. | Applied; the result must pass the checks with nothing reported, and `explainChange` of `@openappdefinition/inspect` must find that it needs a person's consent exactly when `consent=yes`. |
+| A fence `expr` | One expression per line. | Parsed by `@openappdefinition/expr`. |
+| A fence `expr example=reading` | As above, and each line checked as a derived value of the example; with a pointer to a list of steps, as a `let` step at its start. | `check`, which must report nothing. |
+| A comment line `<!-- expr column=1 example=reading -->` before a table | The inline code in that column are expressions, checked as for an `expr` fence. | As above. |
+| A fence `sh` | Commands. | Each `oad` command and option must exist in the command line tool. |
+| Inline code anywhere | A name or an expression. | Each span must be a diagnostic or error code, a name from the core catalog, the definition schema or an example, a type reference, an expression or path over declared names, a JSON value, a duration, a file name or an `oad` command. |
+
+A JSON fence without a mark fails the tests, and so does any other fence language than `json`, `expr`, `sh` and `text`. `readGuide` leaves the comment lines out; the info strings stay, and tell a reader which example a block comes from.
+
+## The tests
+
+- `test/guide.test.ts`: the module's interface; the sizes of topics and examples; every example passes the checks with no diagnostics, and its sample passes `validateSample`; every mark as above; every code in the newcomer table of `start` is shown by a wrong block or is a runtime error code; no em dash anywhere; every topic ends with a "Next" section naming topics that exist; the reference parts name every core contract and are not typed into the topic source; every icon an example uses is one every host knows.
+- `test/guide-run.test.ts`: opens each example on the reference host for an owner who approves every request, with its sample document, both online and with the host offline, and goes to every section. A placeholder, a replaced control, a refused address, a handler failure or a view diagnostic fails the test, as does an app that does not open. It uses the drivers of `examples/test/drive.ts` and loopback sockets.
+- `test/guide-marks.ts` reads the marks, and `test/guide-names.ts` holds the names the inline code may use. The names are taken from the implementation: the diagnostic and error codes, the core catalog, the definition schema, the functions and macros of the expression package, and the guide's own examples.
+
+Run them inside this folder with `node --test test/guide*.test.ts`.
+
+## Adding a topic
+
+1. Write `guide/<id>.md`. Say what matters most first; a reader may stop early. End with a `## Next` section whose items each start with a topic id in code.
+2. Add the topic to the `TOPICS` list in `src/guide.ts`, in reading order, with a title and a one-sentence summary.
+3. Quote examples with marked fences, never by hand-copying fragments without a mark. Put a wrong fragment in a `wrong=` fence with the code it causes.
+4. Run the tests. An unknown name in inline code is reported with its line; use the name the implementation has, or say it in plain words.
+
+A reference part that comes from the catalog is a line `<!-- generated: <name> -->` in the topic, rendered by `renderGenerated` in `src/guide.ts`.
+
+## Adding an example
+
+1. Write `guide/examples/<name>.oad.json`, small (at most 10 KB) and something a person would want. Add `<name>.sample.json` when it uses `core:http`.
+2. Check it with `oad validate` until it reports nothing, and run it with `oad run` to see that it works.
+3. Add its name to the `EXAMPLES` list in `src/guide.ts`.
+4. Run the tests: the example is checked, and opened on the reference host in every section.
+
+## Looking at an app without a browser
+
+`look(source, options)` opens a definition as a person would see it, with no browser, and returns its screens as text; `lookText(result)` prints the result. It is made for a model that has just written an app, so the definition, the sample and every option are treated as chosen by someone hostile. `oad look <file>` is the same from a terminal.
+
+What it promises:
+
+- **Nothing real is reached.** A service answers from the sample document only. Notifications are kept in memory and reported in the notes. What is the person's to complete (choosing or saving a file, a photo, a recording, sharing) is answered as cancelled. A note names a sample entry the look does not use.
+- **Only the app's folder is read.** The load is confined (see the host's README): the app's folder is the folder of the definition's real path, the sample and every included definition must lie in it, and a `source` hint or a symbolic link that leads elsewhere is not followed, with a note. A caller that keeps its apps in one folder sets `source.within` to it: a definition elsewhere is then refused before anything of it is looked up. `within` is the caller's, never a model's.
+- **It ends in time.** The look runs in a thread of its own that is ended at `timeoutMs` (default 20000, from 3000 to 60000). Up to 4 looks run at once in a process and 16 more wait their turn.
+- **The text is bounded and clean.** `lookText(result)` is at most `maxChars` long (default 60000, from 2000 to 1000000), every line is fitted, and every text that comes from the definition is cleaned of control characters and cannot start a line of the look's own.
+- **The same input gives the same text.** The clock starts at `now` and only a `wait` act moves it.
+- **What it says is true of the app as the reference host would run it:** the people are checked and admitted as the host does, permissions are asked when the host would ask them, and what falls due during a wait happens as it would with nobody at a screen.
+
+Options: `people` (the owner first, at most 64; the owner holds every role the app and its parts declare unless roles are named), `as` (whose screen to open on), `decline` (requests to answer no to, by key; every other request is allowed when it is asked), `acts`, `now`, `maxChars`, `timeoutMs`, `allowOptional` and `show`. The comments in `src/look.ts` give every bound.
+
+Acts, at most 40, run in order, with the screen read after each:
+
+| Act | What it does |
+| --- | --- |
+| `{ "section": "Plants" }` | Goes to a main section, by id or label. |
+| `{ "press": "Add" }` | Presses a button, a link, a tab or a form's submit, by its label. |
+| `{ "set": "Amount", "value": 25 }` | Writes a value to the input with that label; a choice takes an option's value or its label. |
+| `{ "back": true }` | Leaves the view on top. |
+| `{ "answer": "yes" }` | Answers the confirmation the app asks for. |
+| `{ "as": "ana" }` | Goes on as another of the look's people (at most 4 screens are kept open), to see whether what one person does reaches another. |
+| `{ "wait": "P1D" }` | Moves the clock forward by an ISO 8601 duration with nobody at a screen, letting what falls due happen. |
+
+`press` and `set` may say where: `in` names a row, an item or a group by the whole of one text it shows itself, by the key the screen prints for it, or by a part of one of its texts (at least 3 characters) when exactly one place shows that part; `nth` (from 1) picks among controls of the same name. A text that fits a place and one nested in it names neither. A name that fits several things gives a problem line with a ready act for each, and the line of the screen always gives the whole text that was matched.
+
+An act that cannot be done ends the walk: its screen is shown with its problem line, the acts after it are not tried, and the result says how many (`actsNotTried`). An answer with no question waiting is passed over, and a press the app itself refuses is the app's doing; after both the walk goes on.
+
+The text holds, in order: the app; `checks:` (passed, and how many warnings); `looking as:` (whose screen, and their roles); `clock:`; `warnings:`; `asked:` (each permission request and how the look answered it); `sections:`; `keeps:` (each stored entry and whose it is: one for everyone, one for each person, one for each person on each device, or for the session only); each screen after what led to it, with a problem line for anything that draws as an error and for an act that could not be done; and `notes:` (what notifications said and to whom, what still waits on the clock, permissions nobody was asked, any limit the look reached, with a repeat counted). With `show: 'last'` only the last screen is printed whole.
+
+A value the page formats is printed as stored with its format named beside it, such as `value 15.5 (currency EUR)` or `columns: "Name" | "Last spoke" (date)`; the person sees it in their own notation. A currency format on a host that knows no currency (a look's host knows none) is shown as a plain number, and no format is named. A chart prints its records, at most 12.
+
+## Drafts on disk
+
+`openDrafts({ folder })` opens a drafts folder: one folder for each app a model writes for a person.
+
+    <drafts>/<name>/app.oad.json           the definition
+    <drafts>/<name>/sample-data.json       the sample document, when the app has one
+    <drafts>/<name>/app.oad.history.json   the history of its changes
+    <drafts>/<name>/app.oad.base.json      the document the history starts from, after a roll-over
+    <drafts>/<name>/.oad/                  the host's data directory for it
+
+- **Names.** A name is lower-case letters, digits and hyphens, starts with a letter and is at most 40 characters; `catalogs` is kept for the host, which searches a `catalogs` folder beside every app's folder. Nothing a caller passes is joined into a path before its name is checked. A draft folder that is a symbolic link, or whose files are, is refused, and files are read without following links.
+- **The trusted root.** The drafts folder is made readable by its owner only when it does not exist, and it may not be the root, the home folder or a folder above it. Every look and every run is given `within: <drafts folder>` (and is confined), so nothing outside it is read but the core catalog, whatever a definition says. No registry directory is ever passed.
+- **Bounds.** At most 200 drafts; a definition and a sample of at most 1 MiB of JSON each, nested at most 256 deep; a patch of at most 200 operations, whose copy operations copy at most 1 MiB in all; an intent of at most 2000 characters.
+- **Checked by looking.** A definition is accepted only when `look` opens it. When the checks fail, the diagnostics come back (code, JSON pointer and message, at most 40 and a count of the rest) and nothing is written. A look that opens the app but reports problem lines does not refuse the change.
+- **Creating** looks at the definition in a folder of its own inside the drafts folder and moves it into place with a new history whose first entry adds the whole definition. **Changing** applies an RFC 6902 patch; a version the patch leaves as it was has its last number raised by one. A change of the sample alone writes no history entry.
+- **History.** At most 200 entries and 8 MiB. A change that would pass either bound first rolls the history over: the full one is kept aside as `app.oad.history.rolled-over-<time>.json` (at most 5), the definition as it stood becomes `app.oad.base.json`, and a new history starts from it with the change. A history that cannot be read (too large, not JSON, of another app, or holding operations other than add, remove, replace and test) is kept aside as `app.oad.history.unreadable-<time>.json`, and a new one starts from the file as it stands, recorded as the person's. Whether a history matches the file is decided by digests alone. When the person edited `app.oad.json` by hand, the next change first records their change (`{ kind: 'person' }`, "Changed outside the tool").
+- **Undo** takes back the last recorded change, never the first entry, so right after a roll-over there is nothing to take back. A reversal that widens what the app may do is recorded as a change of its own; any other removes the last entry, so the history ends at the file again. Taking back again after a recorded reversal brings back what was taken back.
+- Every write is atomic, a change that fails at any step leaves the draft as it was, and operations on one draft run one at a time.
+
+## The tool server
+
+`createAuthoringServer({ drafts })` gives `{ server, drafts, close, closed }`, where `server` is an MCP server (`@modelcontextprotocol/sdk`) with these tools. `serveAuthoringStdio({ drafts, stdin, stdout, log })` serves it over standard input and output; standard output carries only the protocol.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `guide` | `topic?` or `example?` | The `start` topic with the lists of topics and examples; a topic; or a whole example with its sample document. |
+| `create_app` | `name`, `definition`, `sample?`, `intent` | The address for the person, what they will be asked to allow, the first screen, problems and notes; or the diagnostics. |
+| `change_app` | `name`, `patch`, `intent`, `sample?` | The new version, the change in plain words, what to tell the person, whether the open page is updating, and the look's problems. |
+| `look_at_app` | `name`, `acts?`, `as?`, `people?`, `decline?` | `lookText` of the draft as it is now. |
+| `read_app` | `name`, `pointer?` | The definition or a part of it as JSON, with the version, cut at 200000 characters. |
+| `open_app` | `name` | Starts the draft when it does not run and gives the address. |
+| `list_apps` | none | One line for each draft: name, the app's name and version, whether it runs. |
+| `undo_change` | `name` | What was taken back, and the version now. |
+
+- Every input schema refuses unknown fields, and every input is bounded before it is used (the acts as the look bounds them). A refusal is a tool result with `isError: true` and one message that says what to do next. Text from a definition, a sample or a file is cleaned of control characters; JSON is written with every character a terminal would act on as an escape.
+- At most 8 calls are under way at once; a further call is refused with a message to try again. A call on a draft that is busy waits; others are answered meanwhile.
+- The author recorded in the history is `{ kind: 'agent', id }`, with the client's name from `initialize` (cleaned, at most 64 characters), or `authoring-tools`.
+- **Running.** A draft runs on the reference host as its default owner, with the drafts folder as `within`, its `.oad` folder as data, and its log lines kept in memory (the last 200). At most three run at once; starting a fourth closes the one used least recently. After a change of a draft that runs, the new version is started in its place, so the open page becomes the new version at the same address; when the host refuses, the version before keeps running, the files keep the change, and the result says both. An address lives as long as the server process. When the server stops (its input ends, a signal, `close()`), every app it runs is closed.
+- **What runs where.** A definition is checked only by a look, in a thread the look ends at its time limit; the server loads a definition (for the change explanation, or to run it) only after a look opened it as it is. Patches, histories and digests are worked on only within the bounds above.
+
+## Who agrees to what
+
+- The line that is never crossed by the tool: **what an app may reach outside itself is allowed by the person, in the app's page, and by nobody else.** The runtime asks the person again whenever a permission request is new or changed. Nothing in this server answers a permission, pre-approves one, or passes an approval along. No tool has a parameter by which a model says that the person agreed.
+- A change that widens what the app may do in other ways (a check on who may act removed, a confirmation removed, more given to agents, and the rest of what `explainChange` marks as needing consent) is applied, because the model is building the draft at the person's request; but the result of the tool names each such change in plain words under a heading of its own and tells the model to tell the person. The history entry records the author and the intent and no `approvedBy`, because the tool did not see a person agree.
+
+## Connecting the Claude desktop app
+
+1. Print the entry for its configuration: `node packages/cli/src/bin.ts author --print-config` (add `--drafts <dir>` to keep the drafts elsewhere than `oad-drafts` in your home folder). Standard error says where the desktop app keeps its configuration on this computer: `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows.
+2. Add the `oad-author` entry to the `mcpServers` of that file, and restart the app.
+3. Ask for an app in your own words. The model reads the guide, writes the app, and gives you an address to open in your browser; the page updates by itself after each change. When the app asks to reach something outside itself, the page asks you, and only you can allow it.

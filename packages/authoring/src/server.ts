@@ -1,0 +1,321 @@
+/**
+ * The tool server that lets a model write an app for a person and see it
+ * running: a Model Context Protocol server over a drafts folder, with tools
+ * to read the guide, create an app, change it, look at it, read it, open it,
+ * list the apps and take a change back.
+ *
+ * What an app may reach outside itself is allowed by the person, in the
+ * app's page, and by nobody else: no tool answers a permission, approves one
+ * in advance or passes an approval along, and no tool takes a statement that
+ * the person agreed. A change that widens what the app may do in other ways
+ * is applied, since the model builds the draft at the person's request, and
+ * its result names each such change for the model to tell the person.
+ */
+import { readFileSync } from 'node:fs';
+import { Server } from '@modelcontextprotocol/sdk/server';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { parsePointer } from '@openappdefinition/core';
+import type { HistoryAuthor } from '@openappdefinition/core';
+import { terminalText } from '@openappdefinition/host';
+import type { RunOptions } from '@openappdefinition/host';
+import { draftNameProblem, openDrafts } from './drafts.ts';
+import type { DraftRefusal, Drafts } from './drafts.ts';
+import { guideExamples, guideTopics, readGuide } from './guide.ts';
+import { lookText } from './look.ts';
+import type { LookResult } from './look.ts';
+import { INPUT_SCHEMAS, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
+import type { ToolName } from './server-input.ts';
+import { DraftRuns } from './server-runs.ts';
+import type { Replaced } from './server-runs.ts';
+import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
+
+export { DESCRIPTIONS, INSTRUCTIONS } from './server-text.ts';
+
+/** Calls under way at once across the server, at most. */
+export const MAX_CALLS = 8;
+/** The longest text read_app returns. */
+export const MAX_READ_CHARS = 200_000;
+/** The author id recorded for a client that gives no name. */
+export const DEFAULT_AUTHOR_ID = 'authoring-tools';
+
+export interface AuthoringServerOptions {
+  /** The drafts folder, an absolute path: the one folder every look and every run of this server reads from. */
+  drafts: string;
+  /** Drafts that run at once, at most. Default 3. */
+  maxRunning?: number;
+  /** The time limit of each look, in milliseconds. Default: the look's own. */
+  lookTimeoutMs?: number;
+  /** Further options for the host that runs the drafts: its timeouts and limits. */
+  host?: Pick<RunOptions, 'timeouts' | 'limits'>;
+}
+
+export interface AuthoringServer {
+  /** The SDK server, to connect to a transport. */
+  server: Server;
+  drafts: Drafts;
+  /** Closes every draft that runs, then the server. */
+  close(): Promise<void>;
+  /** Resolves once everything is closed. */
+  closed: Promise<void>;
+}
+
+function version(): string {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown };
+    return typeof manifest.version === 'string' ? manifest.version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+function text(lines: readonly string[]): CallToolResult {
+  return { content: [{ type: 'text', text: cut(lines.join('\n'), MAX_RESULT_CHARS, 'the rest was left out') }] };
+}
+
+function refuse(message: string, extra: readonly string[] = []): CallToolResult {
+  return { content: [{ type: 'text', text: cut([message, ...extra].join('\n'), MAX_RESULT_CHARS, 'the rest was left out') }], isError: true };
+}
+
+function fromRefusal(r: DraftRefusal): CallToolResult {
+  const extra = r.diagnostics === undefined ? [] : ['Diagnostics:', ...r.diagnostics.map((d) => `- ${d}`)];
+  if (r.look !== undefined && r.diagnostics === undefined) extra.push(...noteLines(r.look));
+  return refuse(r.message, extra);
+}
+
+function indented(screen: string): string[] {
+  return screen.split('\n').map((l) => `  ${l}`);
+}
+
+/** Creates the authoring tool server over a drafts folder, which is made (readable by its owner only) when it does not exist. */
+export async function createAuthoringServer(options: AuthoringServerOptions): Promise<AuthoringServer> {
+  const drafts = await openDrafts({ folder: options.drafts, ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }) });
+  const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }) });
+  const server = new Server({ name: 'oad-author', version: version() }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+  let inFlight = 0;
+  let stopping = false;
+
+  const author = (): HistoryAuthor => {
+    const name = server.getClientVersion()?.name;
+    const id = typeof name === 'string' ? Array.from(terminalText(name.slice(0, 1000), 1000).trim()).slice(0, 64).join('').trim() : '';
+    return { kind: 'agent', id: id === '' ? DEFAULT_AUTHOR_ID : id };
+  };
+
+  const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: INPUT_SCHEMAS[name] as unknown as Tool['inputSchema'] }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
+
+  const nameOf = (tool: string, args: Record<string, unknown>): { ok: true; name: string } | { ok: false; result: CallToolResult } => {
+    const problem = draftNameProblem(args['name']);
+    return problem === undefined ? { ok: true, name: args['name'] as string } : { ok: false, result: refuse(`${tool}: ${problem}`) };
+  };
+
+  const guide = (args: Record<string, unknown>): CallToolResult => {
+    const topic = textField('guide', 'topic', args['topic'], 64, true);
+    if (!topic.ok) return refuse(topic.message);
+    const example = textField('guide', 'example', args['example'], 64, true);
+    if (!example.ok) return refuse(example.message);
+    if (topic.value !== undefined && example.value !== undefined) return refuse('guide takes a topic or an example, not both. Ask for one, then the other.');
+    const topics = guideTopics();
+    const examples = guideExamples();
+    if (example.value !== undefined) {
+      const found = examples.find((e) => e.name === example.value);
+      if (found === undefined) return refuse(`There is no example named "${terminalText(example.value, 64)}". The examples are: ${examples.map((e) => e.name).join(', ')}.`);
+      const lines = [`Example "${found.name}": ${found.title}. ${found.summary}`, found.definition.trimEnd()];
+      if (found.sample !== undefined) lines.push('', `The sample document of "${found.name}". It is saved as sample-data.json beside the definition; pass it as sample to create_app.`, found.sample.trimEnd());
+      return text(lines);
+    }
+    if (topic.value !== undefined) {
+      if (!topics.some((t) => t.id === topic.value)) return refuse(`There is no guide topic "${terminalText(topic.value, 64)}". The topics are: ${topics.map((t) => t.id).join(', ')}.`);
+      return text([readGuide(topic.value)]);
+    }
+    return text([
+      readGuide('start').trimEnd(),
+      '',
+      'Topics, read one with { "topic": "<id>" }:',
+      ...topics.map((t) => `- ${t.id}: ${t.title}. ${t.summary}`),
+      '',
+      'Examples, each a whole app; read one with { "example": "<name>" }:',
+      ...examples.map((e) => `- ${e.name}: ${e.title}. ${e.summary}`),
+    ]);
+  };
+
+  const createApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('create_app', args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    return drafts.exclusive(name, async () => {
+      const created = await drafts.createDraft({ name, definition: args['definition'], ...(args['sample'] === undefined ? {} : { sample: args['sample'] }), intent: args['intent'] as string, by: author() });
+      if (!created.ok) return fromRefusal(created);
+      const opened = await runs.open(name);
+      const look = created.look;
+      const lines = [`Created "${name}": ${created.app.name}, version ${created.app.version}.`];
+      if (opened.ok) {
+        lines.push(`Address for the person: ${opened.url}`, 'Give the person this address to open in their browser. The page updates by itself after each change. The address works while this server runs.');
+      } else lines.push(`The app could not be started: ${opened.message}`, 'Its files are kept; open_app tries again.');
+      lines.push('', ...askedLines(look), '');
+      const first = look.screens[0];
+      if (first !== undefined) lines.push('First screen:', ...indented(first.text));
+      const tail = [...warningLines(look), ...problemLines(look), ...noteLines(look)];
+      if (tail.length > 0) lines.push('', ...tail);
+      return text(lines);
+    });
+  };
+
+  const afterChange = async (name: string): Promise<Replaced> => runs.replace(name);
+
+  const changeApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('change_app', args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    return drafts.exclusive(name, async () => {
+      const changed = await drafts.changeDraft({ name, patch: args['patch'], intent: args['intent'] as string, by: author(), ...(args['sample'] === undefined ? {} : { sample: args['sample'] }) });
+      if (!changed.ok) return fromRefusal(changed);
+      const replaced = await afterChange(name);
+      const lines: string[] = [];
+      if (changed.definitionChanged) {
+        lines.push(`Changed "${name}" to version ${terminalText(changed.version, 40)}${changed.versionRaised ? `, raised by itself from ${terminalText(changed.previousVersion, 40)} since the patch left the version as it was` : ''}.`);
+      } else lines.push(`Changed the sample document of "${name}"; the definition stays at version ${terminalText(changed.version, 40)}.`);
+      if (changed.sample !== 'kept') lines.push(`The sample document was ${changed.sample}.`);
+      if (changed.recordedOutside) lines.push('The file had been changed by hand since the last change; that change is recorded in the history as the person\'s, before this one.');
+      if (changed.historyStarted?.why === 'rolled-over') lines.push('The history had reached its bounds, so it was kept aside and a new one started from the app as it was before this change.');
+      if (changed.historyStarted?.why === 'unreadable') lines.push(`The history could not be read (${terminalText(changed.historyStarted.detail ?? '', 200)}); it is kept aside, and a new one started from the app as it was before this change.`);
+      if (changed.historyStarted?.why === 'missing') lines.push('The app had no history; one was started from the app as it was before this change.');
+      if (changed.explanation !== undefined) lines.push('', 'The change in plain words:', changed.explanation);
+      if (changed.definitionChanged) lines.push('', ...toldLines(changed.told, changed.toldUnknown));
+      lines.push('', ...pageLines(replaced, changed.version));
+      const tail = [...warningLines(changed.look), ...problemLines(changed.look)];
+      if (tail.length > 0) lines.push('', ...tail);
+      return text(lines);
+    });
+  };
+
+  const undoChange = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('undo_change', args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    return drafts.exclusive(name, async () => {
+      const undone = await drafts.undoDraft({ name, by: author() });
+      if (!undone.ok) return fromRefusal(undone);
+      const replaced = await afterChange(name);
+      const by = `${undone.undone.by.kind} ${undone.undone.by.id}`;
+      const lines = [`Took back "${undone.undone.intent}" (version ${undone.undone.version}, by ${by}). "${name}" is now at version ${terminalText(undone.version, 40)}.`];
+      if (undone.recordedOutside) lines.push('That was a change made by hand in the file since the last change of the tools.');
+      if (undone.recorded) lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
+      if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
+      lines.push('', ...toldLines(undone.told, undone.toldUnknown), '', ...pageLines(replaced, undone.version));
+      const tail = [...warningLines(undone.look), ...problemLines(undone.look)];
+      if (tail.length > 0) lines.push('', ...tail);
+      return text(lines);
+    });
+  };
+
+  const lookAtApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('look_at_app', args);
+    if (!named.ok) return named.result;
+    const options = lookOptionsOf(args);
+    if (!options.ok) return refuse(options.message);
+    const result: LookResult | DraftRefusal = await drafts.lookDraft(named.name, options.value);
+    if ('message' in result) return fromRefusal(result);
+    const out: CallToolResult = { content: [{ type: 'text', text: lookText(result) }] };
+    if (!result.ok) out.isError = true;
+    return out;
+  };
+
+  const readApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('read_app', args);
+    if (!named.ok) return named.result;
+    const pointer = textField('read_app', 'pointer', args['pointer'], 2000, true);
+    if (!pointer.ok) return refuse(pointer.message);
+    const read = await drafts.readDraft(named.name);
+    if (!read.ok) return fromRefusal(read);
+    let value: unknown = read.definition;
+    const at = pointer.value;
+    if (at !== undefined && at !== '') {
+      let tokens: string[] | undefined;
+      try {
+        tokens = parsePointer(at);
+      } catch {
+        tokens = undefined;
+      }
+      if (tokens === undefined) return refuse(`read_app: "${terminalText(at, 200)}" is not a JSON pointer; one starts with a slash, such as "/state".`);
+      for (const t of tokens) {
+        if (Array.isArray(value) && /^(?:0|[1-9][0-9]*)$/.test(t) && Number(t) < value.length) value = value[Number(t)];
+        else if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, t)) value = (value as Record<string, unknown>)[t];
+        else return refuse(`read_app: there is no value at ${terminalText(at, 200)} in "${named.name}". Read the whole definition, or a part above it, to see the paths there are.`);
+      }
+    }
+    const head = at === undefined || at === '' ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
+    return { content: [{ type: 'text', text: `${head}\n${cut(safeJson(value), MAX_READ_CHARS, 'read a part of it with pointer, such as "/surfaces/visual/views"')}` }] };
+  };
+
+  const openApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
+    const named = nameOf('open_app', args);
+    if (!named.ok) return named.result;
+    const name = named.name;
+    return drafts.exclusive(name, async () => {
+      const opened = await runs.open(name);
+      if (!opened.ok) return fromRefusal(opened);
+      const lines = [`"${name}" ${opened.started ? 'was started and runs' : 'runs'} at ${opened.url}`, 'Give the person this address to open in their browser. It works while this server runs; after the server starts again, open_app gives a new one.'];
+      if (opened.note !== undefined) lines.push(opened.note);
+      return text(lines);
+    });
+  };
+
+  const listApps = async (): Promise<CallToolResult> => {
+    const all = await drafts.listDrafts();
+    if (all.length === 0) return text(['There are no apps yet. create_app makes one.']);
+    const lines = all.slice(0, 200).map((d) => {
+      const state = runs.isRunning(d.name) ? 'running' : 'not running';
+      return d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}, ${state}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'}), ${state}`;
+    });
+    if (all.length > 200) lines.push(`and ${all.length - 200} more`);
+    return text(lines);
+  };
+
+  const handlers: Record<ToolName, (args: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>> = {
+    guide,
+    create_app: createApp,
+    change_app: changeApp,
+    look_at_app: lookAtApp,
+    read_app: readApp,
+    open_app: openApp,
+    list_apps: listApps,
+    undo_change: undoChange,
+  };
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const tool: unknown = request.params.name;
+    if (typeof tool !== 'string' || !Object.hasOwn(handlers, tool)) return refuse(`There is no tool "${terminalText(tool, 64)}". The tools are: ${Object.keys(handlers).join(', ')}.`);
+    if (stopping) return refuse('The server is stopping; nothing more is done.');
+    if (inFlight >= MAX_CALLS) return refuse(`The server is working on ${MAX_CALLS} calls already. Try this one again in a moment.`);
+    const fields = fieldsOf(tool as ToolName, request.params.arguments);
+    if (!fields.ok) return refuse(fields.message);
+    inFlight++;
+    try {
+      return await handlers[tool as ToolName](fields.value);
+    } catch {
+      return refuse(`${tool} failed in a way the tools did not expect, and nothing more is known. Read the app with read_app or list_apps to see where it stands, and try again.`);
+    } finally {
+      inFlight--;
+    }
+  });
+
+  let closing: Promise<void> | undefined;
+  let resolveClosed!: () => void;
+  const closed = new Promise<void>((r) => (resolveClosed = r));
+  const close = (): Promise<void> => {
+    closing ??= (async () => {
+      stopping = true;
+      await runs.closeAll();
+      await server.close().catch(() => {});
+      resolveClosed();
+    })();
+    return closing;
+  };
+  const previous = server.onclose;
+  server.onclose = () => {
+    previous?.();
+    void close();
+  };
+  return { server, drafts, close, closed };
+}

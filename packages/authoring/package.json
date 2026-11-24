@@ -1,0 +1,24 @@
+{
+  "name": "@openappdefinition/authoring",
+  "version": "0.2.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openappdefinition/core": "0.2.0",
+    "@openappdefinition/expr": "0.2.0",
+    "@openappdefinition/host": "0.2.0",
+    "@openappdefinition/inspect": "0.2.0",
+    "@openappdefinition/providers": "0.2.0",
+    "@openappdefinition/runtime": "0.2.0",
+    "@openappdefinition/schema": "0.2.0",
+    "@openappdefinition/view": "0.2.0"
+  }
+}

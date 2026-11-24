@@ -1,0 +1,95 @@
+{
+  "oad": "0.2",
+  "id": "com.example.groceries",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Groceries",
+    "description": "A shopping list the whole household shares: add what to buy, tick it off, take it off."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Item": {
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "bought": { "type": "boolean" } },
+      "required": ["id", "name", "bought"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "items": {
+      "type": "Item[]",
+      "initial": [],
+      "scope": "shared",
+      "conflict": "merge",
+      "key": "id",
+      "description": "Everything on the household's list, bought or not."
+    },
+    "bought": { "type": "integer", "derive": "state.items.count(i, i.bought)", "description": "How many things are ticked off." }
+  },
+  "actions": {
+    "addItem": {
+      "description": "Put something on the shopping list.",
+      "input": { "name": { "type": "string", "description": "What to buy, such as milk." } },
+      "require": [ { "that": "size(trim(input.name)) > 0", "message": "Say what to buy." } ],
+      "steps": [ { "append": "state.items", "value": { "id": "=uuid()", "name": "=trim(input.name)", "bought": false } } ]
+    },
+    "tick": {
+      "description": "Tick something off as bought, or untick it.",
+      "input": { "id": { "type": "string", "description": "Which item, by its id." } },
+      "steps": [ { "patch": "state.items", "where": "item.id == input.id", "with": { "bought": "=!item.bought" } } ]
+    },
+    "removeItem": {
+      "description": "Take something off the list.",
+      "input": { "id": { "type": "string", "description": "Which item, by its id." } },
+      "confirm": { "message": "=`${state.items.find(i, i.id == input.id).name} is taken off the list for everyone.`" },
+      "steps": [ { "remove": "state.items", "where": "item.id == input.id" } ]
+    },
+    "clearBought": {
+      "description": "Take everything ticked off the list, after a shop.",
+      "confirm": { "message": "=`Everything ticked off (${state.bought}) is taken off the list for everyone.`" },
+      "steps": [ { "remove": "state.items", "where": "item.bought" } ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Groceries",
+          "state": { "name": { "type": "string?", "description": "What is being typed." } },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:form",
+                "props": { "submitLabel": "Add" },
+                "on": { "submit": [ { "run": "addItem", "with": { "name": "=default(view.name, '')" } }, { "set": "view.name", "to": null } ] },
+                "children": [ { "control": "core:textInput", "props": { "label": "Add to the list", "required": true }, "bind": { "value": "view.name" } } ]
+              },
+              {
+                "control": "core:list",
+                "props": { "label": "Shopping list", "items": "=state.items", "empty": "The list is empty." },
+                "slots": {
+                  "item": {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal" },
+                    "children": [
+                      { "control": "core:text", "props": { "value": "=item.bought ? `${item.name} (bought)` : item.name" } },
+                      { "control": "core:button", "props": { "label": "=item.bought ? 'Undo' : 'Bought'", "icon": "check" }, "on": { "press": { "run": "tick", "with": { "id": "=item.id" } } } },
+                      { "control": "core:button", "props": { "label": "Remove", "destructive": true, "emphasis": "low" }, "on": { "press": { "run": "removeItem", "with": { "id": "=item.id" } } } }
+                    ]
+                  }
+                }
+              },
+              { "control": "core:button", "when": "state.bought > 0", "props": { "label": "Clear ticked off", "emphasis": "low" }, "on": { "press": { "run": "clearBought" } } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

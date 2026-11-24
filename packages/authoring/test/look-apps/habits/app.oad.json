@@ -1,0 +1,145 @@
+{
+  "oad": "0.2",
+  "id": "com.example.habits",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Habits",
+    "description": "Keep a list of habits, tick each one off every day, and see how many days in a row you have kept it up."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Habit": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "done": { "type": "array", "items": { "type": "string", "format": "date" } },
+        "addedOn": { "type": "string", "format": "date" }
+      },
+      "required": ["id", "name", "done", "addedOn"],
+      "additionalProperties": false
+    },
+    "HabitRow": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "doneToday": { "type": "boolean" },
+        "streak": { "type": "integer" }
+      },
+      "required": ["id", "name", "doneToday", "streak"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "habits": {
+      "type": "Habit[]",
+      "initial": [],
+      "description": "Your habits, each with the days you kept it."
+    },
+    "rows": {
+      "type": "HabitRow[]",
+      "internal": true,
+      "derive": "state.habits.map(h, {id: h.id, name: h.name, doneToday: env.today in h.done, streak: let(start, env.today in h.done ? 0 : 1, default(range(366).find(i, !(addDays(env.today, 0 - (i + start)) in h.done)), 366))})",
+      "description": "Each habit with whether it is done today and its current run of days in a row."
+    }
+  },
+  "actions": {
+    "addHabit": {
+      "description": "Add a habit to keep up every day, such as 'Read 20 minutes'.",
+      "input": {
+        "name": { "type": "string", "description": "What the habit is." }
+      },
+      "output": "string",
+      "require": [
+        { "that": "size(trim(input.name)) > 0", "message": "Give the habit a name." }
+      ],
+      "steps": [
+        { "let": "id", "to": "=uuid()" },
+        { "append": "state.habits", "value": { "id": "=id", "name": "=trim(input.name)", "done": [], "addedOn": "=env.today" } },
+        { "return": "=id" }
+      ]
+    },
+    "toggleToday": {
+      "description": "Tick a habit off for today, or untick it if it was already ticked today.",
+      "input": {
+        "id": { "type": "string", "description": "Which habit." }
+      },
+      "require": [
+        { "that": "state.habits.exists(h, h.id == input.id)", "message": "There is no such habit." }
+      ],
+      "steps": [
+        { "patch": "state.habits", "where": "item.id == input.id", "with": { "done": "=env.today in item.done ? item.done.filter(d, d != env.today) : item.done + [env.today]" } }
+      ]
+    },
+    "removeHabit": {
+      "description": "Remove a habit and the days you kept it.",
+      "input": {
+        "id": { "type": "string", "description": "Which habit." }
+      },
+      "confirm": { "message": "The habit and its record of days are removed." },
+      "require": [
+        { "that": "state.habits.exists(h, h.id == input.id)", "message": "There is no such habit." }
+      ],
+      "steps": [
+        { "remove": "state.habits", "where": "item.id == input.id" }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Habits",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:list",
+                "props": { "items": "=state.rows", "label": "Your habits", "empty": "No habits yet. Add one to start." },
+                "slots": {
+                  "item": {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal" },
+                    "children": [
+                      { "control": "core:text", "props": { "value": "=item.name" } },
+                      { "control": "core:text", "props": { "value": "=`${item.streak} ${plural(item.streak, {one: 'day', other: 'days'})} in a row`", "style": "caption" } },
+                      { "control": "core:button", "props": { "label": "=item.doneToday ? 'Undo today' : 'Done today'", "icon": "check", "emphasis": "=item.doneToday ? 'low' : 'high'" }, "on": { "press": { "run": "toggleToday", "with": { "id": "=item.id" } } } },
+                      { "control": "core:button", "props": { "label": "Remove", "destructive": true }, "on": { "press": { "run": "removeHabit", "with": { "id": "=item.id" } } } }
+                    ]
+                  }
+                }
+              },
+              { "control": "core:button", "props": { "label": "Add a habit" }, "on": { "press": { "navigate": "addHabit" } } }
+            ]
+          }
+        },
+        "addHabit": {
+          "title": "Add a habit",
+          "state": {
+            "name": { "type": "string?", "description": "The habit being typed." }
+          },
+          "body": {
+            "control": "core:form",
+            "props": { "submitLabel": "Add", "cancelLabel": "Cancel" },
+            "on": {
+              "submit": [
+                { "run": "addHabit", "with": { "name": "=default(view.name, '')" } },
+                { "navigate": "back" }
+              ],
+              "cancel": { "navigate": "back" }
+            },
+            "children": [
+              { "control": "core:textInput", "props": { "label": "Habit", "required": true }, "bind": { "value": "view.name" } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
