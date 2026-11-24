@@ -314,6 +314,11 @@ function scheduleId(kind: 'rule' | 'source', node: AppNode, name: string): strin
   return JSON.stringify([kind, node.path, name]);
 }
 
+/** The id of a session's timer for an `every` rule. */
+function sessionRuleTimer(session: Session, node: AppNode, rule: string): string {
+  return `session:${session.id}:rule:${node.path.join('.')}:${rule}`;
+}
+
 function pathKey(node: AppNode, name: string): string {
   return `${node.path.join('.')}|${name}`;
 }
@@ -2763,14 +2768,15 @@ export class Instance implements Runtime {
           },
           fire: (firedFor) => {
             if (!unattended()) return;
-            this.claimThen(book, id, timerId, ms, firedFor, () =>
+            this.claimThen(book, id, timerId, ms, firedFor, () => {
+              this.ownerJoins(node, r, id, timerId, ms);
               this.queueOnce(`instance:rule:${JSON.stringify([node.path, r.name])}`, () =>
                 this.serial(this.ownerPlace, async (c) => {
                   c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, 'instance'), trigger: `every:${r.every}` });
                   return { ok: true };
                 }),
-              ),
-            );
+              );
+            });
           },
         });
       }
@@ -2825,7 +2831,11 @@ export class Instance implements Runtime {
    * refresh. Each rule starts from the moment kept for the session's person
    * (`$schedules` in their values): one that fell due since they were last
    * active fires once when the session becomes active, one not yet due
-   * waits for that moment rather than a whole interval.
+   * waits for that moment rather than a whole interval. For the owner, a
+   * rule that fired for the instance on their behalf while nobody was
+   * present has the instance's next moment kept (`ownerJoins`), so the
+   * owner's session takes up the instance's schedule instead of firing once
+   * more for a moment that already fired for them.
    */
   async startSessionTimers(session: Session): Promise<void> {
     const book = await this.personBook(session.place.key);
@@ -2838,7 +2848,7 @@ export class Instance implements Runtime {
         const stored = book.dueOf(id);
         // Once per interval in each active session, on behalf of that session's person.
         this.timers.add({
-          id: `session:${session.id}:rule:${node.path.join('.')}:${r.name}`,
+          id: sessionRuleTimer(session, node, r.name),
           every: r.every,
           gated: true,
           catchUp: true,
@@ -2858,6 +2868,25 @@ export class Instance implements Runtime {
     }
     // While any surface of the session is open, and for an agent's session while it lasts (its connection is the session), its environment moves on each minute.
     this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected() || (session.principal.kind === 'agent' && session.live()), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), () => this.queue.run(() => this.envTick(session))) });
+  }
+
+  /**
+   * An `every` rule fired for the instance, on behalf of the owner: the
+   * owner's schedule for the rule ran, so the instance's next moment becomes
+   * the owner's kept moment, in their `$schedules` and in each of their
+   * sessions that is not active. When the owner comes back their session
+   * fires next at that moment, not at once for a moment that already fired.
+   * Nothing changes for anyone else: what fired for the owner did not run on
+   * their behalf.
+   */
+  private ownerJoins(node: AppNode, r: RuleModel, id: string, timerId: string, ms: number): void {
+    const next = this.timers.dueOf(timerId);
+    if (next === undefined) return;
+    const owner = this.ownerPlace.key;
+    for (const s of this.sessions.values()) {
+      if (s.place.key === owner && !s.isActive()) this.timers.moveTo(sessionRuleTimer(s, node, r.name), next);
+    }
+    this.keep(this.personBook(owner).then((book) => (this.disposed ? undefined : book.arm(id, next, ms))));
   }
 
   /**
