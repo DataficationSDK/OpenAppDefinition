@@ -53,6 +53,10 @@ Commands:
   serve-mcp <file>        serve the app's agent surface over standard input
                           and output
   approve <file>          review the app's permission requests in the terminal
+  author                  serve the tools a model uses to write and run apps,
+                          over standard input and output
+  guide [<topic>]         print the guide for writing an app
+  look <file>             print an app's screens as text, without a browser
   help [<command>]        show help for a command
 
 Options:
@@ -467,5 +471,71 @@ Exit status:
   help: `Usage: oad help [<command>]
 
 Shows help for oad or for one command.
+`,
+  author: `Usage: oad author [options]
+
+Serves the tools a model uses to write apps for a person and run them (the
+guide, create_app, change_app, look_at_app, read_app, open_app, list_apps and
+undo_change) over standard input and output, for an MCP client that starts
+the command itself, such as a desktop chat app. Each app is a folder in the
+drafts folder, and nothing outside that folder is read but the core catalog.
+Standard output carries only the protocol; everything the command says goes
+to standard error. It stops when its input ends or on an interruption, and
+closes every app it runs.
+
+What an app may reach outside itself is allowed by the person, in the app's
+page, and by nobody else: no tool answers a permission.
+
+Options:
+  --drafts <dir>          the drafts folder (default: oad-drafts in your home
+                          folder; it is made, readable by you only, when it
+                          does not exist)
+  --print-config          print the entry for an MCP client's configuration
+                          and where the Claude desktop app keeps that file,
+                          instead of serving
+`,
+  guide: `Usage: oad guide [<topic>] [options]
+
+Prints a topic of the guide for writing an app, as Markdown. With no topic,
+lists the topics, each with one line that says what it covers, and then the
+example apps.
+
+Options:
+  --example <name>        print the whole definition of an example app
+  --sample                with --example, print its sample document instead
+
+Exit status: 0 printed, 1 the example has no sample document, 2 an unknown
+topic or example (the list is printed on standard error).
+`,
+  look: `Usage: oad look <file> [options]
+
+Opens the app as a person would see it, without a browser and without
+reaching anything real, and prints what they would see: what it asks to be
+allowed (every request is allowed, except those declined), its sections,
+what it keeps and for whom, each screen with its problem lines, and notes.
+With no acts, every main section is shown once.
+
+Options:
+  --sample <file>         sample document that answers for services (default:
+                          sample-data.json beside the definition, when present)
+  --no-sample             use no sample document
+${SOURCE_OPTIONS}
+  --as <id>               whose screen to look at (default: the owner)
+  --person <id>[:<name>[:<role,role>]]
+                          someone who shares the app, the owner first
+                          (repeatable; default: one owner with every role)
+  --decline <key>         decline this permission request (repeatable)
+  --acts <file>           a JSON list of acts to do in order, such as
+                          [{ "press": "Add" }, { "set": "Amount", "value": 5 }];
+                          - reads it from standard input
+  --press <name>          press the control with this name (repeatable; added
+                          after --acts, in the order given)
+  --section <name>        go to this main section (repeatable, as --press)
+  --now <time>            the moment the app's clock starts at, such as
+                          2026-11-24T09:00:00Z (default: now)
+  --json                  print the result as JSON
+
+Exit status: 0 the app opened and no screen had a problem line, 1 otherwise,
+2 the command was used wrongly.
 `,
 };

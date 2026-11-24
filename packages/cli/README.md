@@ -610,6 +610,74 @@ source options of `run`, `--approve-all` (for testing only) and `--json`.
 | 1 | the app cannot open yet: something it needs was not allowed or is not available here, or the app could not be read |
 | 2 | the command was used wrongly |
 
+### `oad author`
+
+Serves the tools a model uses to write apps for a person and run them, over
+standard input and output, for an MCP client that starts the command itself,
+such as the Claude desktop app. The tools are those of the authoring
+package (`guide`, `create_app`, `change_app`, `look_at_app`, `read_app`,
+`open_app`, `list_apps` and `undo_change`). Each app is a folder in the drafts
+folder (`--drafts <dir>`; by default `oad-drafts` in your home folder, made
+readable by you only when it does not exist), and nothing outside that folder
+is read but the core catalog. Standard output carries only the protocol;
+everything the command says goes to standard error. It stops when its input
+ends or on an interruption, and closes every app it runs.
+
+What an app may reach outside itself is allowed by you, in the app's page,
+and by nobody else: no tool answers a permission or approves one in advance.
+
+`oad author --print-config [--drafts <dir>]` prints, instead of serving, the
+entry for an MCP client's configuration, with the absolute paths of this
+node and of the command:
+
+```json
+{
+  "mcpServers": {
+    "oad-author": {
+      "command": "/usr/local/bin/node",
+      "args": ["/path/to/OpenAppDefinition/packages/cli/src/bin.ts", "author"]
+    }
+  }
+}
+```
+
+and, on standard error, where the Claude desktop app keeps that file on this
+platform (`~/Library/Application Support/Claude/claude_desktop_config.json`
+on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows). Add the
+entry to its `mcpServers` and restart the app.
+
+### `oad guide [<topic>]`
+
+Prints a topic of the guide for writing an app, as Markdown. With no topic it
+lists the topics, one per line with what each covers, and then the example
+apps. `--example <name>` prints the whole definition of an example, and with
+`--sample` its sample document instead (status 1 for an example without
+one). An unknown topic or example prints the list on standard error, with
+status 2.
+
+### `oad look <file>`
+
+Opens the app as a person would see it, without a browser and without
+reaching anything real, and prints what they would see: whose screen it is,
+what the app asks to be allowed (every request is allowed, except those
+declined), its sections, what it keeps and for whom, each screen with its
+problem lines, and notes.
+
+```console
+$ oad look water.oad.json --press "I drank a glass"
+```
+
+Options: `--sample <file>` and `--no-sample` (the sample document that
+answers for services; by default `sample-data.json` beside the definition),
+`--registry <dir>` (repeatable), `--as <id>` (whose screen to look at),
+`--person <id>[:<name>[:<role,role>]]` (repeatable, as `run` takes it; the
+owner first), `--decline <key>` (repeatable), `--acts <file>` (a JSON list of
+acts, such as `[{ "press": "Add" }, { "set": "Amount", "value": 5 }]`; `-`
+reads it from standard input), `--press <name>` and `--section <name>`
+(shorthands that add one act each, after those of `--acts`, in the order
+given), `--now <time>` and `--json`. The status is 0 when the app opened and
+no screen had a problem line, and 1 otherwise.
+
 ## Exit status
 
 | Status | Meaning |
@@ -728,7 +796,9 @@ const status = await main(['validate', 'app.oad.json'], processIo());
 error as functions, standard input as a stream, the working directory,
 whether each stream is a terminal, the environment) and resolves with the
 exit status. `io.host` replaces the host package, which is otherwise
-imported only when `run`, `serve-mcp` or `approve` needs it.
+imported only when `run`, `serve-mcp` or `approve` needs it, and
+`io.authoring` the authoring package, imported only when `author`, `guide`
+or `look` needs it.
 
 ## Known limits
 

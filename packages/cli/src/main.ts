@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { UsageError } from './args.ts';
 import { approveCommand, runCommand, serveMcpCommand } from './commands/host.ts';
+import { authorCommand, guideCommand, lookCommand } from './commands/author.ts';
 import { diffCommand, digestCommand, explainCommand, manifestCommand } from './commands/inspect.ts';
 import { catalogCommand } from './commands/catalog.ts';
 import { patchCommand, undoCommand } from './commands/patch.ts';
@@ -29,6 +30,9 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   run: runCommand,
   'serve-mcp': serveMcpCommand,
   approve: approveCommand,
+  author: authorCommand,
+  guide: guideCommand,
+  look: lookCommand,
 };
 
 /** The version of this package, from its manifest. */

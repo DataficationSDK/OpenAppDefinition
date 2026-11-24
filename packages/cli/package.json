@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@openappdefinition/authoring": "0.2.0",
     "@openappdefinition/core": "0.2.0",
     "@openappdefinition/expr": "0.2.0",
     "@openappdefinition/host": "0.2.0",

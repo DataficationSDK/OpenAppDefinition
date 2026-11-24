@@ -30,6 +30,8 @@ export interface Io {
   onSignal?: (listener: (signal: string) => void) => () => void;
   /** Opens an address in the default browser. Defaults to the platform launcher. */
   openUrl?: (url: string) => Promise<void>;
+  /** Loads the authoring package. Defaults to importing `@openappdefinition/authoring` when `author`, `guide` or `look` first needs it. */
+  authoring?: () => Promise<AuthoringModule>;
 }
 
 // The host package interface: the parts of `@openappdefinition/host` this
@@ -196,4 +198,25 @@ export interface HostModule {
   approveInTerminal(options: ApproveOptions): Promise<ApproveResult>;
   /** The host's error class, when it exports one. Errors are also recognised by name and code. */
   HostError?: abstract new (...args: never[]) => Error;
+}
+
+// The authoring package interface: the parts of `@openappdefinition/authoring`
+// that `author`, `guide` and `look` call, with its own names.
+
+/** One act of a look, as the authoring package takes it. */
+export type LookAct = Record<string, unknown>;
+
+export interface LookResult {
+  ok: boolean;
+  screens: { after: string; text: string; problems: string[] }[];
+  [key: string]: unknown;
+}
+
+export interface AuthoringModule {
+  look(source: { definition: string; sample?: string | false; registry?: string[] }, options?: { people?: { id: string; name?: string; roles?: string[] }[]; as?: string; decline?: string[]; acts?: LookAct[]; now?: string }): Promise<LookResult>;
+  lookText(result: LookResult): string;
+  guideTopics(): { id: string; title: string; summary: string }[];
+  readGuide(id: string): string;
+  guideExamples(): { name: string; title: string; summary: string; definition: string; sample?: string }[];
+  serveAuthoringStdio(options: { drafts: string; stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; log?: (line: string) => void }): Promise<{ close(): Promise<void>; closed: Promise<void> }>;
 }
