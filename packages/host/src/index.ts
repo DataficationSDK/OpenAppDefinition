@@ -25,7 +25,7 @@ export type { FileEntry, WaitingUploadsOptions } from './uploads.ts';
 export { WorkInFlight, watchedProviders, watchedRunner } from './work.ts';
 export { FileStateStorage, STATE_FORMAT } from './storage.ts';
 export type { StateFile } from './storage.ts';
-export { AGENT_FILE_BYTES, AgentFileRefs, StoppableClock, agentFiles, assembleHost, loadFailure, loadInstance, missingRequired, readConfig, servedSurfaces } from './assemble.ts';
+export { AGENT_FILE_BYTES, AgentFileRefs, StoppableClock, agentFiles, assembleHost, checkInstance, checkPeople, loadFailure, loadInstance, missingRequired, readConfig, servedSurfaces } from './assemble.ts';
 export type { AssembleOptions, Assembled, FileRefLike, HostBounds } from './assemble.ts';
 export { DEFAULT_AGENT, agentPrincipal, delegateToAgent, hasAgentSurface } from './agent.ts';
 export type { AgentOptions, Delegation } from './agent.ts';

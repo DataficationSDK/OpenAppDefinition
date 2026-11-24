@@ -23,12 +23,15 @@ export class HostError extends Error {
   readonly code: string;
   /** The checks that failed, for a definition that does not pass them. */
   readonly diagnostics?: Diagnostic[];
+  /** The problems a load had noted before it failed, such as a file it passed over, when the load got that far. */
+  readonly warnings?: string[];
 
-  constructor(code: HostErrorCode | string, message: string, options: { cause?: unknown; diagnostics?: Diagnostic[] } = {}) {
+  constructor(code: HostErrorCode | string, message: string, options: { cause?: unknown; diagnostics?: Diagnostic[]; warnings?: string[] } = {}) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'HostError';
     this.code = code;
     if (options.diagnostics !== undefined) this.diagnostics = options.diagnostics;
+    if (options.warnings !== undefined) this.warnings = options.warnings;
   }
 }
 

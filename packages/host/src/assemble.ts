@@ -226,13 +226,17 @@ export class StoppableClock implements Clock {
     return this.inner.now();
   }
 
-  setTimer(fn: () => void, delayMs: number): unknown {
+  setTimer(fn: () => void, delayMs: number, purpose?: string): unknown {
     if (this.stopped) return undefined;
     const box: { handle?: unknown } = {};
-    box.handle = this.inner.setTimer(() => {
-      this.timers.delete(box);
-      if (!this.stopped) fn();
-    }, delayMs);
+    box.handle = this.inner.setTimer(
+      () => {
+        this.timers.delete(box);
+        if (!this.stopped) fn();
+      },
+      delayMs,
+      purpose,
+    );
     this.timers.add(box);
     return box;
   }
@@ -251,6 +255,34 @@ export class StoppableClock implements Clock {
   }
 }
 
+/**
+ * The people of the host's directory: everyone the host was started with,
+ * with their id, their name and their roles as the host admits them. A
+ * member holds the roles given, or none; the owner holds the roles named,
+ * or those held since the app was set up in the data directory, or else
+ * every role the app declares. The list is that of the start.
+ */
+function directoryPeople(source: LoadedSource, data: AppData): { id: string; name: string; roles: string[] }[] {
+  const declared = declaredRoles(source.linked);
+  let ownerRoles = declared;
+  const owner = source.people[0];
+  if (owner?.roles !== undefined) ownerRoles = [...owner.roles];
+  else {
+    try {
+      const ref = { id: data.appId, instance: data.instance };
+      const stored = data.grants.owner(ref);
+      if (stored !== undefined) {
+        const access = data.grants.list({ kind: 'access', app: ref, holder: stored.id, valid: true }).find((g) => g.holder.kind === 'person' && g.holder.id === stored.id && g.issuer.id === stored.id);
+        const held = access?.roles;
+        if (held !== undefined && held !== '*') ownerRoles = [...held].sort();
+      }
+    } catch {
+      // A data directory that cannot say leaves the owner with every role, as for a first set up.
+    }
+  }
+  return source.people.map((p) => ({ id: p.id, name: p.name, roles: p.owner ? ownerRoles : [...(p.roles ?? [])] }));
+}
+
 /** Builds the runtime host for a loaded source and its data directory. */
 export function assembleHost(source: LoadedSource, data: AppData, options: AssembleOptions): Assembled {
   const clock = new StoppableClock(options.clock ?? new SystemClock());
@@ -259,9 +291,14 @@ export function assembleHost(source: LoadedSource, data: AppData, options: Assem
   const files: FileStore = new FileStore({ clock, check: membersShare(() => files, source.people[0]?.id ?? source.person.id) });
   data.files.attach(files, () => data.changed());
   const people = options.people;
-  const notify = people === undefined ? {} : { canNotify: (to: string, from: { id: string }) => to === from.id || people().includes(to) };
+  // The people directory lists the people the host was started with, unless the caller gives its own.
+  const ownDirectory = options.providers?.directory === undefined;
+  // Listing them in the directory does not widen whom a notification may reach: without `people`, only the sender, as before.
+  const notify =
+    people !== undefined ? { canNotify: (to: string, from: { id: string }) => to === from.id || people().includes(to) } : ownDirectory ? { canNotify: (to: string, from: { id: string }) => to === from.id } : {};
   const providers = providersFor(source.linked, {
     ...options.providers,
+    ...(ownDirectory ? { directory: { people: directoryPeople(source, data) } } : {}),
     notify: { ...notify, ...options.providers?.notify },
     clock,
     newId: () => randomUUID(),

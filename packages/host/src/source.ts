@@ -10,10 +10,22 @@
  * entry. The definition's own folder is not searched below its top level,
  * so running a definition kept in a large folder (a home directory) does
  * not read everything under it.
+ *
+ * A confined load (`AppSource.confined`) is for a definition no person has
+ * read. Its options cannot widen what it reads: the app's folder is the
+ * folder of the definition's real path, and must not be the root of the
+ * file system, the home folder or a folder above it; the sample and every
+ * included definition must lie inside that folder; a directory in
+ * `registry` supplies registry documents found inside it and nothing else.
+ * With `AppSource.within`, the folder the caller keeps its apps in, a
+ * definition elsewhere is refused before anything is looked up for it.
  */
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { lstat, open, opendir, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
+import { constants, existsSync, statSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { MemoryRegistry, check } from '@openappdefinition/core';
 import type { Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } from '@openappdefinition/core/node';
@@ -55,6 +67,37 @@ export interface AppSource {
    * is false, and leaving out a required one fails the load.
    */
   without?: string[];
+  /**
+   * Read only what belongs to the app, whatever the other options say. The
+   * app's folder is the folder of the definition's real path (symbolic links
+   * resolved); the load is refused with `host.options` when that folder, or
+   * a directory in `registry`, is the root of the file system, the home
+   * folder or a folder above it. The sample must lie inside the app's folder,
+   * or the load stops with `host.options`. A `source` hint is followed only
+   * when it lies inside the app's folder both as written and by its real
+   * path; any other hint is passed over with a warning, and one that lies
+   * outside as written is not looked up at all. A directory in `registry`
+   * supplies the registry documents found inside it (at most
+   * `MAX_CONFINED_ENTRIES` entries looked at and `MAX_CONFINED_DEPTH`
+   * folders deep) and makes nothing else readable. The `catalogs` folder
+   * beside the app's folder is searched only when it is not a symbolic link.
+   * Messages name files as the options give them or by their base name, and
+   * never quote a file. Default false.
+   */
+  confined?: boolean;
+  /**
+   * With `confined` only: the absolute path of the folder the caller keeps
+   * its apps in, the one option of a confined load that is trusted. A
+   * definition whose path, as written, does not lie inside it (as written or
+   * by its real path) is refused with `host.options` before anything is
+   * looked up for it; the app's folder must lie inside its real path or be
+   * it, and so must every directory in `registry` (inside, not the folder
+   * itself). A load with `within` reads nothing outside that folder except
+   * the core catalog. The folder, by its real path, must not be the root of
+   * the file system, the home folder or a folder above it. At most 4096
+   * characters.
+   */
+  within?: string;
 }
 
 /** An app read from disk and checked, ready to be loaded on a host. */
@@ -201,6 +244,9 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
   }
 }
 
+/** A `source` hint that names an address rather than a file. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
 /** Adds the files named by relative `source` hints of `uses.definitions`, following the hints of what they add. */
 async function addSourceHints(registry: MemoryRegistry, definition: unknown, base: string, warnings: string[]): Promise<void> {
   const seen = new Set<string>();
@@ -212,7 +258,7 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
     for (const ref of Object.values(defs as Record<string, unknown>)) {
       const source = (ref as { source?: unknown } | null)?.source;
       // Only a relative reference to a definition file; anything with a scheme is a fetch this host does not make.
-      if (typeof source !== 'string' || source === '' || /^[a-z][a-z0-9+.-]*:/i.test(source) || isAbsolute(source) || !source.endsWith('.oad.json')) continue;
+      if (typeof source !== 'string' || source === '' || SCHEME.test(source) || isAbsolute(source) || !source.endsWith('.oad.json')) continue;
       let decoded: string;
       try {
         decoded = decodeURIComponent(source);
@@ -270,6 +316,376 @@ export async function buildRegistry(path: string, definition: unknown, extra: re
   return registry;
 }
 
+// A confined load. Every helper below names files only as the options give
+// them or by a path inside the folder they were found in, and never repeats
+// what a file holds or what the file system said about it.
+
+/** Most entries a confined load looks at in one directory it searches for registry documents, its folders included. */
+export const MAX_CONFINED_ENTRIES = 2000;
+/** Most levels of folders below such a directory that a confined load enters. */
+export const MAX_CONFINED_DEPTH = 8;
+/** Longest part of a `source` hint that a warning repeats. */
+const MAX_SHOWN_HINT = 200;
+/** The version of the documents this host reads. */
+const OAD_VERSION = '0.2';
+/** Opens a file without following a final symbolic link and without waiting for a writer when it is a pipe. */
+const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+function isMissing(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+}
+
+/** Whether `path` lies inside `folder`, below it and not the folder itself. Both are absolute and normalized. */
+function within(path: string, folder: string): boolean {
+  return path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+}
+
+/** The home folders of the person running the process: as the environment names it and as the account names it, each also by its real path. */
+async function homeFolders(): Promise<string[]> {
+  const out: string[] = [];
+  const add = async (dir: string | undefined): Promise<void> => {
+    if (typeof dir !== 'string' || dir === '') return;
+    const at = resolve(dir);
+    out.push(at);
+    try {
+      out.push(await realpath(at));
+    } catch {
+      // A home folder that cannot be resolved is still refused by its name.
+    }
+  };
+  await add(homedir());
+  try {
+    await add(userInfo().homedir);
+  } catch {
+    // Some systems have no account entry for the process.
+  }
+  return out;
+}
+
+/**
+ * What `folder` is when it is too wide to be the folder of one app or of
+ * its registry documents: the root of the file system, the home folder or a
+ * folder above it. Undefined when it is narrower. Compared without regard
+ * to case, so a file system that ignores case is not a way around it.
+ */
+function tooWide(folder: string, homes: readonly string[]): string | undefined {
+  if (parse(folder).root === folder) return 'the root of the file system';
+  const f = folder.toLowerCase();
+  for (const home of homes) {
+    const h = home.toLowerCase();
+    if (h === f) return 'the home folder';
+    if (within(h, f)) return 'a folder above the home folder';
+  }
+  return undefined;
+}
+
+/** Longest `within` a load accepts. */
+const MAX_WITHIN_LENGTH = 4096;
+
+/** The folder `within` names, as written and by its real path; refused when it is missing, not a folder, or too wide. */
+async function keptIn(written: string, homes: readonly string[]): Promise<{ written: string; real: string }> {
+  const at = resolve(written);
+  let real: string;
+  try {
+    real = await realpath(at);
+  } catch (e) {
+    throw new HostError('host.options', `within names ${written}, which ${isMissing(e) ? 'does not exist' : 'could not be read'}.`);
+  }
+  const wide = tooWide(real, homes) ?? tooWide(at, homes);
+  if (wide !== undefined) throw new HostError('host.options', `within names ${written}, which is ${wide}. Name the folder the apps are kept in.`);
+  if (!(await isRealDirectory(real))) throw new HostError('host.options', `within names ${written}, which is not a folder.`);
+  return { written: at, real };
+}
+
+type Inside = { bytes: Buffer } | { problem: 'missing' | 'not a file' | 'too large' | 'unreadable' };
+
+/** Reads a regular file by its real path, at most `MAX_DOCUMENT_BYTES`; a link, a pipe, a device or a folder is not read. */
+async function readInside(real: string): Promise<Inside> {
+  try {
+    const s = await lstat(real);
+    if (!s.isFile()) return { problem: 'not a file' };
+    if (s.size > MAX_DOCUMENT_BYTES) return { problem: 'too large' };
+  } catch (e) {
+    return { problem: isMissing(e) ? 'missing' : 'unreadable' };
+  }
+  let handle: FileHandle;
+  try {
+    handle = await open(real, OPEN_FLAGS);
+  } catch (e) {
+    return { problem: isMissing(e) ? 'missing' : 'unreadable' };
+  }
+  try {
+    if (!(await handle.stat()).isFile()) return { problem: 'not a file' };
+    const chunks: Buffer[] = [];
+    const chunk = Buffer.alloc(64 * 1024);
+    let total = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_DOCUMENT_BYTES) return { problem: 'too large' };
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
+    }
+    return { bytes: Buffer.concat(chunks, total) };
+  } catch {
+    return { problem: 'unreadable' };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+/** The definition or the sample of a confined load, by its real path, named `name` in every message. */
+async function readConfinedJson(real: string, what: string, name: string, code: 'host.definition' | 'host.sample'): Promise<unknown> {
+  const read = await readInside(real);
+  if ('problem' in read) {
+    const why = { missing: 'does not exist', 'not a file': 'is not a file', 'too large': `is larger than ${MAX_DOCUMENT_BYTES} bytes`, unreadable: 'could not be read' }[read.problem];
+    throw new HostError(code, `The ${what} ${name} ${why}.`);
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes);
+  } catch {
+    throw new HostError(code, `The ${what} ${name} could not be read as UTF-8 text.`);
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new HostError(code, `The ${what} ${name} is not valid JSON.`);
+  }
+}
+
+/** Adds a registry document read by its real path, named `name` in warnings. The document, or undefined when it was not added. */
+async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[]): Promise<unknown> {
+  const read = await readInside(real);
+  if ('problem' in read) {
+    if (read.problem === 'too large') warnings.push(`${name} is larger than ${MAX_DOCUMENT_BYTES} bytes and was not read`);
+    else if (read.problem !== 'not a file') warnings.push(`${name} could not be read`);
+    return undefined;
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(read.bytes.toString('utf8')) as unknown;
+  } catch {
+    warnings.push(`${name} is not valid JSON`);
+    return undefined;
+  }
+  if (!registry.tryAdd(doc)) {
+    warnings.push(`${name} is not ${kind} with an id and a version`);
+    return undefined;
+  }
+  return doc;
+}
+
+/** The entries of a folder, sorted by name, looking at no more than `budget` of them: `'too many'` when it holds more. */
+async function listBounded(dir: string, budget: number): Promise<Dirent[] | 'too many' | 'unreadable'> {
+  const out: Dirent[] = [];
+  try {
+    for await (const entry of await opendir(dir)) {
+      if (out.length >= budget) return 'too many';
+      out.push(entry);
+    }
+  } catch {
+    return 'unreadable';
+  }
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** Folders never searched for registry documents: dependency trees and hidden folders. */
+function skipped(name: string): boolean {
+  return name === 'node_modules' || name.startsWith('.');
+}
+
+/**
+ * The registry documents below the real folder `root`, in path order, as
+ * the registry walk finds them: symbolic links are not followed, and
+ * `node_modules` and hidden folders are not entered. The walk stops with a
+ * warning once it would look at more than `MAX_CONFINED_ENTRIES` entries or
+ * enter a folder more than `MAX_CONFINED_DEPTH` levels below `root`; what it
+ * found before is kept.
+ */
+async function walkBounded(root: string, what: string, name: (inside: string) => string, warnings: string[]): Promise<string[]> {
+  const files: string[] = [];
+  let left = MAX_CONFINED_ENTRIES;
+  const visit = async (dir: string, depth: number): Promise<boolean> => {
+    const entries = await listBounded(dir, left);
+    if (entries === 'unreadable') {
+      warnings.push(dir === root ? `${what} could not be read` : `the folder ${name(relative(root, dir))} could not be read`);
+      return true;
+    }
+    if (entries === 'too many') {
+      warnings.push(`the search of ${what} stopped after ${MAX_CONFINED_ENTRIES} entries, so what lies beyond them was not read`);
+      return false;
+    }
+    left -= entries.length;
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (skipped(entry.name)) continue;
+        if (depth >= MAX_CONFINED_DEPTH) {
+          warnings.push(`the search of ${what} stopped at a folder more than ${MAX_CONFINED_DEPTH} levels deep, so what lies beyond it was not read`);
+          return false;
+        }
+        if (!(await visit(path, depth + 1))) return false;
+      } else if (entry.isFile() && SUFFIXES.some((s) => entry.name.endsWith(s))) files.push(path);
+    }
+    return true;
+  };
+  await visit(root, 0);
+  return files;
+}
+
+/** Adds the registry documents of the walk of `dir`, each read only when its real path lies inside the real path of `dir`. */
+async function addWalked(registry: MemoryRegistry, dir: string, what: string, name: (inside: string) => string, warnings: string[]): Promise<void> {
+  let root: string;
+  try {
+    root = await realpath(dir);
+  } catch {
+    warnings.push(`${what} could not be read`);
+    return;
+  }
+  for (const file of await walkBounded(root, what, name, warnings)) {
+    const shown = name(relative(root, file));
+    let real: string;
+    try {
+      real = await realpath(file);
+    } catch {
+      warnings.push(`${shown} could not be read`);
+      continue;
+    }
+    if (!within(real, root)) {
+      warnings.push(`${shown} leads outside ${what} and was not read`);
+      continue;
+    }
+    await addConfinedDocument(registry, real, shown, 'a catalog, definition or design system', warnings);
+  }
+}
+
+/** The registry documents directly in the app's folder, each read only when its real path lies inside that folder. */
+async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, warnings: string[]): Promise<void> {
+  const entries = await listBounded(folder, MAX_CONFINED_ENTRIES);
+  if (entries === 'unreadable') {
+    warnings.push("the app's folder could not be read");
+    return;
+  }
+  if (entries === 'too many') {
+    warnings.push(`the app's folder holds more than ${MAX_CONFINED_ENTRIES} entries, so the documents beside the definition were not read; put the definition in a folder of its own`);
+    return;
+  }
+  for (const { name } of entries) {
+    if (!SUFFIXES.some((s) => name.endsWith(s))) continue;
+    let real: string;
+    try {
+      real = await realpath(join(folder, name));
+    } catch {
+      continue;
+    }
+    if (!within(real, folder)) {
+      warnings.push(`${name} lies outside the app's folder and was not read`);
+      continue;
+    }
+    await addConfinedDocument(registry, real, name, 'a catalog, definition or design system', warnings);
+  }
+}
+
+/**
+ * Adds the files named by relative `source` hints, following the hints of
+ * what they add. A hint whose path, made absolute against the folder of the
+ * document that holds it, lies outside the app's folder is passed over
+ * before anything on disk is looked up for it; one inside is read only when
+ * its real path lies inside too.
+ */
+async function addConfinedHints(registry: MemoryRegistry, definition: unknown, folder: string, warnings: string[]): Promise<void> {
+  const seen = new Set<string>();
+  const queue: { doc: unknown; base: string }[] = [{ doc: definition, base: folder }];
+  while (queue.length > 0 && seen.size < MAX_SOURCE_HINTS) {
+    const { doc, base } = queue.shift()!;
+    const defs = (doc as { uses?: { definitions?: unknown } } | null)?.uses?.definitions;
+    if (defs === null || typeof defs !== 'object') continue;
+    for (const ref of Object.values(defs as Record<string, unknown>)) {
+      if (seen.size >= MAX_SOURCE_HINTS) break;
+      const source = (ref as { source?: unknown } | null)?.source;
+      if (typeof source !== 'string' || source === '') continue;
+      const shown = source.length > MAX_SHOWN_HINT ? `${source.slice(0, MAX_SHOWN_HINT)}...` : source;
+      const passOver = (why: string): void => {
+        warnings.push(`the included definition ${shown} ${why} and was not read`);
+      };
+      if (SCHEME.test(source) || isAbsolute(source)) {
+        // Counted with the hints, so that a definition cannot fill the warnings.
+        if (seen.has(`\0${source}`)) continue;
+        seen.add(`\0${source}`);
+        passOver(SCHEME.test(source) ? 'is an address, not a file in the app\'s folder,' : "is not a path relative to the app's folder,");
+        continue;
+      }
+      if (!source.endsWith('.oad.json')) continue;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(source);
+      } catch {
+        continue;
+      }
+      const path = resolve(base, decoded);
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (!within(path, folder)) {
+        passOver("lies outside the app's folder");
+        continue;
+      }
+      let real: string;
+      try {
+        real = await realpath(path);
+      } catch (e) {
+        warnings.push(`the included definition ${shown} ${isMissing(e) ? 'does not exist' : 'could not be read'}`);
+        continue;
+      }
+      if (!within(real, folder)) {
+        passOver("leads outside the app's folder");
+        continue;
+      }
+      const included = await addConfinedDocument(registry, real, `the included definition ${shown}`, 'a definition', warnings);
+      if (included !== undefined) queue.push({ doc: included, base: dirname(real) });
+    }
+  }
+}
+
+/** Whether `path` is a folder itself, not a symbolic link to one. */
+async function isRealDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** A directory of `registry` as the options give it and by its real path. */
+interface Listed {
+  written: string;
+  real: string;
+}
+
+/** The registry of a confined load, in the order `buildRegistry` uses. With `kept`, the real path of `within`, the catalogs folder beside the app is searched only when it lies inside it. */
+async function confinedRegistry(folder: string, definition: unknown, listed: readonly Listed[], warnings: string[], kept?: string): Promise<MemoryRegistry> {
+  try {
+    await realpath(CORE_CATALOG_DIRECTORY);
+  } catch {
+    throw new HostError('host.registry', 'The core catalog could not be read.');
+  }
+  const registry = new MemoryRegistry();
+  const copy = (from: MemoryRegistry): void => {
+    for (const doc of from.documents()) registry.tryAdd(doc);
+  };
+  const core = new MemoryRegistry();
+  await addWalked(core, CORE_CATALOG_DIRECTORY, 'the core catalog', (inside) => basename(inside), warnings);
+  copy(core);
+  await addConfinedTopLevel(registry, folder, warnings);
+  const after = new MemoryRegistry();
+  const catalogs = join(dirname(folder), 'catalogs');
+  if (catalogs !== folder && (kept === undefined || within(catalogs, kept)) && (await isRealDirectory(catalogs))) await addWalked(after, catalogs, 'the catalogs folder beside the app', (inside) => basename(inside), warnings);
+  for (const dir of listed) await addWalked(after, dir.real, `the registry directory ${dir.written}`, (inside) => join(dir.written, inside), warnings);
+  copy(after);
+  await addConfinedHints(registry, definition, folder, warnings);
+  return registry;
+}
+
 function describeDiagnostics(diagnostics: readonly Diagnostic[]): string {
   const errors = diagnostics.filter((d) => d.severity === 'error');
   const shown = (errors.length > 0 ? errors : diagnostics).slice(0, 20);
@@ -289,6 +705,133 @@ function readWithout(value: unknown): string[] {
   return [...new Set(value as string[])];
 }
 
+/** The same error, carrying the warnings the load had noted before it failed. */
+function withWarnings(e: unknown, warnings: readonly string[]): unknown {
+  if (!(e instanceof HostError) || e.warnings !== undefined) return e;
+  return new HostError(e.code, e.message, { ...(e.cause === undefined ? {} : { cause: e.cause }), ...(e.diagnostics === undefined ? {} : { diagnostics: e.diagnostics }), warnings: [...warnings] });
+}
+
+/** What a load read from disk, before the checks. */
+interface Read {
+  definition: object;
+  registry: MemoryRegistry;
+  warnings: string[];
+  sample: SampleDocument | undefined;
+  samplePath: string | undefined;
+  /** How messages name the definition. */
+  name: string;
+}
+
+/** Reads the definition, its registry and its sample as a load that is not confined does. */
+async function readOpen(source: AppSource, path: string): Promise<Read> {
+  const definition = await readJsonFile(path, 'definition file', 'host.definition');
+  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
+  const warnings: string[] = [];
+  const registry = await buildRegistry(path, definition, source.registry ?? [], warnings);
+
+  let sample: SampleDocument | undefined;
+  let samplePath: string | undefined;
+  try {
+    if (source.sample !== false) {
+      const explicit = typeof source.sample === 'string';
+      const candidate = explicit ? resolve(source.sample as string) : join(dirname(path), 'sample-data.json');
+      if (explicit || existsSync(candidate)) {
+        const value = await readJsonFile(candidate, 'sample document', 'host.sample');
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new HostError('host.sample', `The sample document ${candidate} does not hold an object.`);
+        sample = value as SampleDocument;
+        samplePath = candidate;
+      }
+    }
+  } catch (e) {
+    throw withWarnings(e, warnings);
+  }
+  return { definition, registry, warnings, sample, samplePath, name: path };
+}
+
+/** Reads the definition, its registry and its sample as a confined load does. */
+async function readConfined(source: AppSource, path: string): Promise<Read> {
+  const homes = await homeFolders();
+  const name = source.definition;
+  const kept = source.within === undefined ? undefined : await keptIn(source.within, homes);
+  // A definition that lies elsewhere as written is not looked up at all.
+  if (kept !== undefined && !within(path, kept.written) && !within(path, kept.real)) {
+    throw new HostError('host.options', `The definition file ${name} lies outside the folder the apps are kept in (within), so it was not opened.`);
+  }
+  // Every folder is judged before any file is read.
+  const listed: Listed[] = [];
+  for (const written of source.registry ?? []) {
+    const refuse = (wide: string): HostError => new HostError('host.options', `The registry directory ${written} is ${wide}, which is too wide to search. Name a folder that holds only registry documents.`);
+    const elsewhere = (): HostError => new HostError('host.options', `The registry directory ${written} lies outside the folder the apps are kept in (within), so it was not searched.`);
+    const at = resolve(written);
+    if (kept !== undefined && !within(at, kept.written) && !within(at, kept.real)) throw elsewhere();
+    const wide = tooWide(at, homes);
+    if (wide !== undefined) throw refuse(wide);
+    let real: string;
+    try {
+      real = await realpath(at);
+    } catch (e) {
+      throw new HostError('host.registry', `The registry directory ${written} ${isMissing(e) ? 'does not exist' : 'could not be read'}.`);
+    }
+    const wideReal = tooWide(real, homes);
+    if (wideReal !== undefined) throw refuse(wideReal);
+    if (kept !== undefined && !within(real, kept.real)) throw elsewhere();
+    if (!(await isRealDirectory(real))) throw new HostError('host.registry', `The registry directory ${written} is not a directory.`);
+    if (!listed.some((l) => l.real === real)) listed.push({ written, real });
+  }
+  const notOwn = (wide: string): HostError => new HostError('host.options', `The definition file ${name} is in ${wide}, which is not a folder of the app's own, so it was not read. Put the definition in a folder of its own.`);
+  const wide = tooWide(dirname(path), homes);
+  if (wide !== undefined) throw notOwn(wide);
+  let real: string;
+  try {
+    real = await realpath(path);
+  } catch (e) {
+    throw new HostError('host.definition', `The definition file ${name} ${isMissing(e) ? 'does not exist' : 'could not be read'}.`);
+  }
+  // The app's folder is the folder of the definition's real path.
+  const folder = dirname(real);
+  const wideReal = tooWide(folder, homes);
+  if (wideReal !== undefined) throw notOwn(wideReal);
+  // The same real path is checked here and read below.
+  if (kept !== undefined && folder !== kept.real && !within(folder, kept.real)) {
+    throw new HostError('host.options', `The definition file ${name} leads outside the folder the apps are kept in (within), so it was not opened.`);
+  }
+  const definition = await readConfinedJson(real, 'definition file', name, 'host.definition');
+  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${name} does not hold a definition object.`);
+  // The checks of a document that is not a definition would repeat what it holds.
+  if ((definition as { oad?: unknown }).oad !== OAD_VERSION) throw new HostError('host.definition', `The definition file ${name} is not an OAD ${OAD_VERSION} definition: its oad field is not "${OAD_VERSION}".`);
+  const warnings: string[] = [];
+  const registry = await confinedRegistry(folder, definition, listed, warnings, kept?.real);
+
+  let sample: SampleDocument | undefined;
+  let samplePath: string | undefined;
+  try {
+    if (source.sample !== false) {
+      const explicit = typeof source.sample === 'string';
+      const shown = explicit ? (source.sample as string) : 'sample-data.json';
+      const candidate = explicit ? resolve(source.sample as string) : join(folder, 'sample-data.json');
+      const outside = (): HostError => new HostError('host.options', `The sample document ${shown} lies outside the app's folder, so it was not read.`);
+      // A path that lies elsewhere as written is not looked up.
+      if (explicit && !within(candidate, folder) && !within(candidate, dirname(path))) throw outside();
+      let at: string | undefined;
+      try {
+        at = await realpath(candidate);
+      } catch (e) {
+        if (explicit) throw new HostError('host.sample', `The sample document ${shown} ${isMissing(e) ? 'does not exist' : 'could not be read'}.`);
+      }
+      if (at !== undefined) {
+        if (!within(at, folder)) throw outside();
+        const value = await readConfinedJson(at, 'sample document', shown, 'host.sample');
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new HostError('host.sample', `The sample document ${shown} does not hold an object.`);
+        sample = value as SampleDocument;
+        samplePath = candidate;
+      }
+    }
+  } catch (e) {
+    throw withWarnings(e, warnings);
+  }
+  return { definition, registry, warnings, sample, samplePath, name };
+}
+
 /** Reads and checks an app from disk. Every failure is a `HostError` with a message a person can act on. */
 export async function loadSource(source: AppSource): Promise<LoadedSource> {
   if (source === null || typeof source !== 'object' || typeof source.definition !== 'string' || source.definition === '') {
@@ -301,75 +844,71 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
     throw new HostError('host.options', 'sample must be the path of a sample document, or false for none.');
   }
   if (source.data !== undefined && (typeof source.data !== 'string' || source.data === '')) throw new HostError('host.options', 'data must be a directory path.');
+  if (source.confined !== undefined && typeof source.confined !== 'boolean') throw new HostError('host.options', 'confined must be true or false.');
+  if (source.within !== undefined) {
+    if (source.confined !== true) throw new HostError('host.options', 'within needs confined: true; it names the folder a confined load keeps to.');
+    if (typeof source.within !== 'string' || source.within.length > MAX_WITHIN_LENGTH || !isAbsolute(source.within) || source.within.includes('\0')) {
+      throw new HostError('host.options', `within must be the absolute path of a folder, at most ${MAX_WITHIN_LENGTH} characters.`);
+    }
+  }
   const without = readWithout(source.without);
   const people = peopleOf(source);
   const person = people[0]!.principal;
   const config = readConfig(source.config);
   const path = resolve(source.definition);
-  const definition = await readJsonFile(path, 'definition file', 'host.definition');
-  if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) throw new HostError('host.definition', `The definition file ${path} does not hold a definition object.`);
-  const warnings: string[] = [];
-  const registry = await buildRegistry(path, definition, source.registry ?? [], warnings);
+  const confined = source.confined === true;
+  const { definition, registry, warnings, sample, samplePath, name: named } = confined ? await readConfined(source, path) : await readOpen(source, path);
 
-  let sample: SampleDocument | undefined;
-  let samplePath: string | undefined;
-  if (source.sample !== false) {
-    const explicit = typeof source.sample === 'string';
-    const candidate = explicit ? resolve(source.sample as string) : join(dirname(path), 'sample-data.json');
-    if (explicit || existsSync(candidate)) {
-      const value = await readJsonFile(candidate, 'sample document', 'host.sample');
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new HostError('host.sample', `The sample document ${candidate} does not hold an object.`);
-      sample = value as SampleDocument;
-      samplePath = candidate;
-    }
-  }
-
-  let checked: ReturnType<typeof check>;
   try {
-    checked = check(definition, registry);
+    let checked: ReturnType<typeof check>;
+    try {
+      checked = check(definition, registry);
+    } catch (e) {
+      throw new HostError('host.definition', confined ? `The definition ${named} could not be checked.` : `The definition ${named} could not be checked: ${messageOf(e)}`, confined ? {} : { cause: e });
+    }
+    if (!checked.ok || checked.linked === undefined) {
+      throw new HostError('host.definition', `The definition ${named} does not pass its checks:\n${describeDiagnostics(checked.diagnostics)}`, { diagnostics: checked.diagnostics });
+    }
+    const linked = checked.linked;
+    const bindings = treeBindings(linked);
+    const declared = bindings.map((b) => [...b.path, b.alias].join('.'));
+    // Configuration only for a capability the app declares, and only for a field its contract has.
+    for (const key of Object.keys(config)) {
+      const at = key.lastIndexOf('.');
+      const capability = key.slice(0, at);
+      const field = key.slice(at + 1);
+      const binding = bindings.find((b) => [...b.path, b.alias].join('.') === capability);
+      if (binding === undefined) {
+        throw new HostError('host.options', `The configuration value ${key} is for ${capability}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
+      }
+      const fields = Object.keys((binding.contract.interface as { config?: Record<string, unknown> }).config ?? {}).sort();
+      if (!fields.includes(field)) {
+        throw new HostError('host.options', `The configuration value ${key} names ${field}, which the capability ${capability} has no setting for. Its settings are: ${fields.length === 0 ? 'none' : fields.join(', ')}.`);
+      }
+    }
+    for (const name of without) {
+      const known = name.includes('.') ? declared.includes(name) : declared.some((d) => d === name || d.endsWith(`.${name}`));
+      if (!known) throw new HostError('host.options', `without names ${name}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
+    }
+    if (sample !== undefined) {
+      for (const p of validateSample(linked, sample)) warnings.push(`sample document: ${p.path === '' ? '' : `${p.path}: `}${p.message}`);
+    }
+    return {
+      path,
+      definition: linked.definition,
+      linked,
+      registry,
+      sample,
+      ...(samplePath === undefined ? {} : { samplePath }),
+      dataDir: resolve(source.data ?? '.oad'),
+      person,
+      people,
+      config,
+      without,
+      warnings,
+      diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),
+    };
   } catch (e) {
-    throw new HostError('host.definition', `The definition ${path} could not be checked: ${messageOf(e)}`, { cause: e });
+    throw withWarnings(e, warnings);
   }
-  if (!checked.ok || checked.linked === undefined) {
-    throw new HostError('host.definition', `The definition ${path} does not pass its checks:\n${describeDiagnostics(checked.diagnostics)}`, { diagnostics: checked.diagnostics });
-  }
-  const linked = checked.linked;
-  const bindings = treeBindings(linked);
-  const declared = bindings.map((b) => [...b.path, b.alias].join('.'));
-  // Configuration only for a capability the app declares, and only for a field its contract has.
-  for (const key of Object.keys(config)) {
-    const at = key.lastIndexOf('.');
-    const capability = key.slice(0, at);
-    const field = key.slice(at + 1);
-    const binding = bindings.find((b) => [...b.path, b.alias].join('.') === capability);
-    if (binding === undefined) {
-      throw new HostError('host.options', `The configuration value ${key} is for ${capability}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
-    }
-    const fields = Object.keys((binding.contract.interface as { config?: Record<string, unknown> }).config ?? {}).sort();
-    if (!fields.includes(field)) {
-      throw new HostError('host.options', `The configuration value ${key} names ${field}, which the capability ${capability} has no setting for. Its settings are: ${fields.length === 0 ? 'none' : fields.join(', ')}.`);
-    }
-  }
-  for (const name of without) {
-    const known = name.includes('.') ? declared.includes(name) : declared.some((d) => d === name || d.endsWith(`.${name}`));
-    if (!known) throw new HostError('host.options', `without names ${name}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
-  }
-  if (sample !== undefined) {
-    for (const p of validateSample(linked, sample)) warnings.push(`sample document: ${p.path === '' ? '' : `${p.path}: `}${p.message}`);
-  }
-  return {
-    path,
-    definition: linked.definition,
-    linked,
-    registry,
-    sample,
-    ...(samplePath === undefined ? {} : { samplePath }),
-    dataDir: resolve(source.data ?? '.oad'),
-    person,
-    people,
-    config,
-    without,
-    warnings,
-    diagnostics: checked.diagnostics.filter((d) => d.severity !== 'error'),
-  };
 }
