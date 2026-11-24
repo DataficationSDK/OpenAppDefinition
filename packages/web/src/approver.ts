@@ -309,7 +309,7 @@ function tagsOf(r: ApprovalRequest): Mark[] {
     out.push({ text: changed.length === 0 ? CHANGED_MARK : changed.length === 1 ? (changed[0] as string) : `${changed[0] as string}, and more` });
   }
   if ('code' in r.target) out.push({ text: 'Runs its own code' });
-  else if (r.sensitivity === 'high') out.push({ text: 'Reads sensitive data' });
+  else if (r.sensitivity === 'high') out.push({ text: 'Sensitive permission' });
   if (r.traits?.egress === true) {
     const place = placeOf(r);
     out.push(place === undefined ? { text: 'Sends data out of this computer' } : { text: SENDS_TO, place });

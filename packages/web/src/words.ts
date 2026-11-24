@@ -162,6 +162,19 @@ export function quotedText(text: unknown, max = 2000): string {
   return `\u201c${unquoted(clean(text, max))}\u201d`;
 }
 
+/** The one line a page shows while its host stops in order to start again, until the page opens again by itself. */
+export const RETURNING_WORDS = 'Updating. This page opens again by itself.';
+
+/**
+ * The one line a page shows once it stopped looking for its app without
+ * finding it at its address. It does not invite a reload: by then another
+ * program may answer at that address.
+ */
+export const STOPPED_LOOKING_WORDS = 'The app did not come back at this address. Open it again from where you started it.';
+
+/** The line a page shows while the connection to its host is lost and it looks for the app again. */
+export const CONNECTION_LOST_WORDS = 'The connection to this app was lost. Trying again\u2026';
+
 /**
  * Why a session ended, in the host's words. The reasons are the
  * presenter's (`surface.end.reason`, from the runtime): `disposed`,

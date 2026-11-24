@@ -139,7 +139,7 @@ test('a row leads with what it lets the app do, its limits as short phrases and 
   const row = sheet(root).row('readSavings');
   assert.equal(row.querySelector('.oad-request-title')?.textContent, 'See deposits into your savings accounts');
   const chips = Array.from(row.querySelectorAll('.oad-request-chips > li')).map((x) => x.textContent);
-  assert.deepEqual(chips, ['Changed since you last allowed it', 'Reads sensitive data', 'Sends data to https://bank.example.com', 'Can cost money', 'Runs while the app is closed', 'With limits', 'Ends after 9 months', 'At most 8 times a day']);
+  assert.deepEqual(chips, ['Changed since you last allowed it', 'Sensitive permission', 'Sends data to https://bank.example.com', 'Can cost money', 'Runs while the app is closed', 'With limits', 'Ends after 9 months', 'At most 8 times a day']);
   // The condition is one step away, in the inspect package's words; up front there is only the mark.
   const details = row.querySelector('.oad-request-details') as HTMLElement;
   assert.equal(details.hidden, true);

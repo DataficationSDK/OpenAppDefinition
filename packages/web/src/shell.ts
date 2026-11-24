@@ -34,7 +34,7 @@ import { installFonts } from './paint/fonts.ts';
 import type { FileAccess, FileRefLike, MountOptions, Mounted, SimplifiedPart } from './paint/types.ts';
 import { ACTIVATION_DELAY_MS, createHostRoot } from './root.ts';
 import type { AnchorRect, HostRoot, HostRootOptions } from './root.ts';
-import { endedWords, quotedName, titleCase } from './words.ts';
+import { CONNECTION_LOST_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, titleCase } from './words.ts';
 
 /** The app's own name and semantic icon, for the shell and for the page's title and icon. */
 export interface AppIdentity {
@@ -100,7 +100,14 @@ export interface Shell {
   connect(session: ViewSession, info?: AppInfoSource, paint?: MountOptions): void;
   /** The app did not open, or stays closed: says so in the host's words. */
   showClosed(text: string): void;
-  /** Whether the connection to the app's host is up. A slim banner shows only while it is lost. */
+  /**
+   * Whether the connection to the app's host is up. A slim banner shows only
+   * while it is lost. Once it is lost, the view that stays on screen is held
+   * inert and loads nothing more: an image not loaded yet loses its address
+   * and shows its alternative, and a link to the page's own origin cannot be
+   * followed. The region is used again once a view, or a notice of the host,
+   * is drawn in it after the connection is up again.
+   */
   setConnection(online: boolean): void;
   /** Opens App info at one of its parts. */
   openInfo(part?: InfoPart): void;
@@ -112,6 +119,21 @@ export interface Shell {
    * and the app's region stays inert.
    */
   showEnded(reason?: string | null): void;
+  /**
+   * The host stops in order to start again: one quiet line says so
+   * (`RETURNING_WORDS`) in place of the closed notice, and the app's region
+   * is held inert, since nothing is sent until the page opens again. The
+   * connection banner does not replace the line.
+   */
+  showReturning(): void;
+  /**
+   * The page stopped looking for its app without finding it (after
+   * `showReturning`, or after its connection was lost for good): the one
+   * line says so (`STOPPED_LOOKING_WORDS`), in place of the line about the
+   * app returning or the connection, and the app's region is held inert.
+   * The connection banner does not replace it.
+   */
+  showStoppedLooking(): void;
   /**
    * The app did not open because permissions it needs are turned off. Names
    * each that this person may turn on (`title`, as the permission sheet words
@@ -182,6 +204,9 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   let sectionKey = '';
   let disposed = false;
   let ended = false;
+  let returning = false;
+  /** The connection to the app's host is lost: the app's region is held until a view is drawn again over a connection. */
+  let lost = false;
   let pressed: { el: Element; at: number } | undefined;
   const agentQuestions = new Map<string, AbortController>();
 
@@ -289,12 +314,52 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     }
   };
 
+  /**
+   * Once the page is no longer connected to its app, nothing on it asks for
+   * more: every image that has not finished loading loses its address (it
+   * would otherwise be fetched later, when scrolled near, from whatever then
+   * answers at the page's origin) and shows its alternative, and a link to
+   * the page's own origin can no longer be followed. The next view drawn
+   * over a connection draws its own images again.
+   */
+  const stopLoading = (): void => {
+    let origin: string | undefined;
+    try {
+      origin = new URL(root.document.baseURI).origin;
+    } catch {
+      origin = undefined;
+    }
+    for (const part of [root.app, root.layer]) {
+      for (const img of Array.from(part.querySelectorAll('img'))) {
+        if ((img as HTMLImageElement).complete === true && (img.getAttribute('src') ?? '') !== '') continue;
+        if (!img.hasAttribute('src') && !img.hasAttribute('srcset')) continue;
+        img.removeAttribute('srcset');
+        img.removeAttribute('src');
+        // The control that drew it shows its alternative, as for an image that could not load.
+        const PlainEvent = root.document.defaultView?.Event;
+        if (PlainEvent !== undefined) img.dispatchEvent(new PlainEvent('error'));
+      }
+      for (const a of Array.from(part.querySelectorAll('a[href]'))) {
+        let at: string | undefined;
+        try {
+          at = new URL(a.getAttribute('href') ?? '', root.document.baseURI).origin;
+        } catch {
+          at = undefined;
+        }
+        if (at === undefined || at === origin) a.removeAttribute('href');
+      }
+    }
+  };
+
   const showEnded = (reason?: string | null): void => {
     if (ended || disposed) return;
     ended = true;
+    // The one line about the app returning no longer holds once the app is no longer available.
+    if (returning) banner.hidden = true;
     frame.setAttribute('data-state', 'ended');
     // Inert from now on: a host dialog that opens and closes afterwards does not undo it.
     root.holdApp(true);
+    stopLoading();
     for (const c of agentQuestions.values()) c.abort();
     agentQuestions.clear();
     notice.replaceChildren(
@@ -394,9 +459,15 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   };
   infoButton.addEventListener('click', () => openInfo());
 
+  /** What the host draws in the app's region over a connection can be used again. */
+  const release = (): void => {
+    if (!lost && !ended && !returning) root.holdApp(false);
+  };
+
   const showClosed = (text: string): void => {
     if (disposed) return;
     frame.setAttribute('data-state', 'closed');
+    release();
     main.replaceChildren(h('div', { class: 'oad-shell-closed oad-hosted' }, hostLine(e, 'Shown by this computer'), h('p', { class: 'oad-shell-closed-text' }, clean(text, 600))));
   };
 
@@ -439,6 +510,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       box.append(h('div', { class: 'oad-shell-closed-actions' }, keep, on));
     }
     main.replaceChildren(box);
+    release();
     // Focus starts on the declining choice, as for every approving button.
     try {
       keep?.focus({ preventScroll: true });
@@ -495,8 +567,33 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     showClosed: (text) => showClosed(text),
     showTurnedOff: (needed, turnOn, others) => showTurnedOff(needed, turnOn, others),
     setConnection(online) {
-      banner.replaceChildren(online ? '' : 'The connection to this app was lost. Trying again…');
+      if (!disposed && !online) {
+        // The view that stays on screen is inert and loads nothing more until a view is drawn again over a connection.
+        lost = true;
+        root.holdApp(true);
+        stopLoading();
+      } else lost = false;
+      if (returning) return;
+      banner.replaceChildren(online ? '' : CONNECTION_LOST_WORDS);
       banner.hidden = online;
+    },
+    showReturning() {
+      if (ended || disposed) return;
+      returning = true;
+      frame.setAttribute('data-state', 'returning');
+      root.holdApp(true);
+      stopLoading();
+      banner.replaceChildren(RETURNING_WORDS);
+      banner.hidden = false;
+    },
+    showStoppedLooking() {
+      if (ended || disposed) return;
+      returning = true;
+      frame.setAttribute('data-state', 'returning');
+      root.holdApp(true);
+      stopLoading();
+      banner.replaceChildren(STOPPED_LOOKING_WORDS);
+      banner.hidden = false;
     },
     openInfo,
     showEnded: (reason) => showEnded(reason),

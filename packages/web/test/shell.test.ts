@@ -265,6 +265,157 @@ test('the connection banner shows only while the connection is lost', () => {
   t.shell.dispose();
 });
 
+function pictures(): { shell: Shell; root: HostRoot; asked: string[]; surface: ResolvedSurface; q(sel: string): HTMLElement | null } {
+  const w = new Window({ url: 'http://127.0.0.1:4000/person/' });
+  windows.push(w);
+  const doc = w.document as unknown as Document;
+  const container = doc.createElement('div');
+  doc.body.appendChild(container);
+  const asked: string[] = [];
+  const files = { url: (uri: string) => (asked.push(uri), `http://127.0.0.1:4000/person/files/${encodeURIComponent(uri)}`) };
+  const shell = createShell(container, { mode: 'light', app: { name: 'Photos', icon: null }, activationDelayMs: 0, paint: { files } });
+  const surface = view(
+    node('stack', {}, {
+      key: '/',
+      children: [
+        node('image', { source: 'oad-file:1', alt: 'A kept photo' }, { key: '/pic' }),
+        node('link', { label: 'Here', url: 'http://127.0.0.1:4000/elsewhere' }, { key: '/here' }),
+        node('link', { label: 'Away', url: 'https://example.com/away' }, { key: '/away' }),
+        node('button', { label: 'Go' }, { key: '/go', events: ['press'], handled: ['press'] }),
+      ],
+    }),
+  );
+  return { shell, root: shell.root, asked, surface, q: (sel) => shell.root.element.querySelector<HTMLElement>(sel) };
+}
+
+/** An image the browser has not loaded yet, as one below the fold that loads when scrolled near. */
+const notLoaded = (img: Element | null): HTMLImageElement => {
+  assert.ok(img !== null, 'the image is drawn');
+  Object.defineProperty(img, 'complete', { value: false, configurable: true });
+  return img as HTMLImageElement;
+};
+
+test('once the connection is lost, the view that stays is inert and loads nothing more; a view drawn after it returns loads its pictures and can be used', async () => {
+  const t = pictures();
+  const first = new ScriptedSession(t.surface);
+  t.shell.connect(first, undefined, { inputDelayMs: 0, onRenderError: () => {} });
+  await settle();
+  const img = notLoaded(t.q('[data-oad-key="/pic"] img'));
+  assert.equal(img.getAttribute('src'), 'http://127.0.0.1:4000/person/files/oad-file%3A1');
+  img.setAttribute('srcset', 'http://127.0.0.1:4000/person/files/oad-file%3A1 2x');
+  assert.equal(t.q('[data-oad-key="/here"] a')?.getAttribute('href'), 'http://127.0.0.1:4000/elsewhere');
+
+  t.shell.setConnection(false);
+  assert.ok(t.root.app.hasAttribute('inert'), 'nothing in the view can be pressed, followed or focused');
+  assert.equal(img.hasAttribute('src'), false, 'the picture not loaded yet has no address left to fetch');
+  assert.equal(img.hasAttribute('srcset'), false);
+  assert.equal(t.q('[data-oad-key="/pic"] img'), null);
+  const alt = t.q('[data-oad-key="/pic"] [role="img"]');
+  assert.equal(alt?.hidden, false, 'its alternative is shown');
+  assert.equal(alt?.textContent, 'A kept photo');
+  assert.equal(t.q('[data-oad-key="/here"] a')?.hasAttribute('href'), false, 'a link to the page\'s own origin cannot be followed');
+  assert.equal(t.q('[data-oad-key="/away"] a')?.getAttribute('href'), 'https://example.com/away');
+  assert.equal(t.root.element.querySelector('.oad-shell')?.getAttribute('data-state'), 'open', 'the look does not change');
+
+  // The connection is up again, but the old view stays held until a view is drawn over it.
+  t.shell.setConnection(true);
+  assert.ok(t.root.app.hasAttribute('inert'));
+  const next = new ScriptedSession(t.surface);
+  t.shell.connect(next, undefined, { inputDelayMs: 0, onRenderError: () => {} });
+  await settle();
+  assert.equal(t.root.app.hasAttribute('inert'), false);
+  assert.equal(t.q('[data-oad-key="/pic"] img')?.getAttribute('src'), 'http://127.0.0.1:4000/person/files/oad-file%3A1', 'the new view draws its picture again');
+  assert.deepEqual(t.asked, ['oad-file:1', 'oad-file:1']);
+  assert.equal(t.q('[data-oad-key="/here"] a')?.getAttribute('href'), 'http://127.0.0.1:4000/elsewhere');
+  const go = t.q('[data-oad-key="/go"]');
+  (go?.matches('button') === true ? go : go?.querySelector('button'))?.click();
+  await settle();
+  assert.deepEqual(first.calls, []);
+  assert.equal(next.calls.length, 1, 'a press works again');
+  t.shell.dispose();
+});
+
+test('a notice drawn while the connection is lost stays inert; one drawn after it returns can be used', async () => {
+  const t = pictures();
+  t.shell.connect(new ScriptedSession(t.surface), undefined, { inputDelayMs: 0, onRenderError: () => {} });
+  await settle();
+  t.shell.setConnection(false);
+  t.shell.showClosed('"Photos" did not open.');
+  assert.ok(t.root.app.hasAttribute('inert'));
+  t.shell.setConnection(true);
+  t.shell.showTurnedOff([{ key: 'files.read', title: 'See your files' }], () => {});
+  assert.equal(t.root.app.hasAttribute('inert'), false);
+  t.shell.dispose();
+});
+
+test('a page whose app returns, or that stopped looking for it, loads nothing more from the view it keeps', async () => {
+  for (const stop of ['returning', 'stopped', 'ended'] as const) {
+    const t = pictures();
+    t.shell.connect(new ScriptedSession(t.surface), undefined, { inputDelayMs: 0, onRenderError: () => {} });
+    await settle();
+    const img = notLoaded(t.q('[data-oad-key="/pic"] img'));
+    if (stop === 'returning') t.shell.showReturning();
+    else if (stop === 'stopped') t.shell.showStoppedLooking();
+    else t.shell.showEnded('stopped');
+    assert.equal(img.hasAttribute('src'), false, stop);
+    assert.equal(t.q('[data-oad-key="/here"] a')?.hasAttribute('href'), false, stop);
+    assert.ok(t.root.app.hasAttribute('inert'), stop);
+    t.shell.dispose();
+  }
+});
+
+test('a host that stops in order to start again is said in one quiet line, which the connection banner does not replace', () => {
+  const t = setup(view(null));
+  const banner = t.root.layer.querySelector('.oad-host-banner') as HTMLElement;
+  t.shell.showReturning();
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.textContent, 'Updating. This page opens again by itself.');
+  assert.ok(t.root.app.hasAttribute('inert'), 'nothing is sent meanwhile');
+  const notice = t.root.layer.querySelector('.oad-host-notice') as HTMLElement;
+  assert.equal(notice.hidden, true, 'no closed notice');
+  t.shell.setConnection(false);
+  assert.equal(banner.textContent, 'Updating. This page opens again by itself.');
+  t.shell.dispose();
+});
+
+test('a page that stopped looking for its app says so in the same one line, without inviting a reload, and the app stays inert', () => {
+  const words = 'The app did not come back at this address. Open it again from where you started it.';
+  const t = setup(view(null));
+  const banner = t.root.layer.querySelector('.oad-host-banner') as HTMLElement;
+  t.shell.showReturning();
+  t.shell.showStoppedLooking();
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.textContent, words);
+  assert.ok(!/reload/i.test(banner.textContent ?? ''), 'not an invitation to reload');
+  assert.ok(t.root.app.hasAttribute('inert'));
+  t.shell.setConnection(true);
+  t.shell.setConnection(false);
+  assert.equal(banner.textContent, words, 'the connection banner does not replace it');
+  t.shell.dispose();
+  // After the connection was lost for good, without the host having said it returns.
+  const lost = setup(view(null));
+  const line = lost.root.layer.querySelector('.oad-host-banner') as HTMLElement;
+  lost.shell.setConnection(false);
+  lost.shell.showStoppedLooking();
+  assert.equal(line.textContent, words, 'in place of the connection-lost line');
+  assert.ok(lost.root.app.hasAttribute('inert'));
+  lost.shell.setConnection(true);
+  assert.equal(line.textContent, words);
+  lost.shell.dispose();
+});
+
+test('a page whose address answered as nobody\'s shows that access ended, and no longer that the app returns', () => {
+  const t = setup(view(null));
+  const banner = t.root.layer.querySelector('.oad-host-banner') as HTMLElement;
+  t.shell.showReturning();
+  t.shell.showEnded('access');
+  assert.equal(banner.hidden, true, 'the line about returning is gone');
+  const notice = t.root.layer.querySelector('.oad-host-notice') as HTMLElement;
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent ?? '', /Your access to it ended\./);
+  t.shell.dispose();
+});
+
 const INFO: AppInfoSource & { you: string; turned: [string, boolean][] } = {
   you: 'alice',
   turned: [],

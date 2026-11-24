@@ -47,4 +47,4 @@ export { activityLine, infoPanel, limitPhrases, permissionTitle, shortTime } fro
 export type { ActivityPage, AppInfoSource, InfoPart, PeoplePage, PermissionEntry, PersonEntry } from './info.ts';
 export { createInteractionHost, hostLine } from './interactions.ts';
 export type { InteractionOptions, SavedFile } from './interactions.ts';
-export { endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';
+export { CONNECTION_LOST_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';
