@@ -90,6 +90,19 @@ test('oad look prints the screens, does the acts in the order given, and says by
   assert.equal((await run(['look'])).code, 2);
 });
 
+test('oad look --show last prints only the last screen whole, and --show takes all or last', async () => {
+  const last = await run(['look', water, '--now', NOW, '--press', 'I drank a glass', '--press', 'I drank a glass', '--show', 'last']);
+  assert.equal(last.code, 0, last.stderr);
+  assert.equal(last.stdout.match(/\(not printed: with show "last", only the last screen is printed whole\)/g)?.length, 2);
+  assert.match(last.stdout, /screen 3: press "I drank a glass"\n[\s\S]*"2 of 8 glasses"/);
+  const all = await run(['look', water, '--now', NOW, '--press', 'I drank a glass', '--show', 'all']);
+  assert.doesNotMatch(all.stdout, /not printed/);
+  const wrong = await run(['look', water, '--show', 'first']);
+  assert.equal(wrong.code, 2);
+  assert.match(wrong.stderr, /--show takes all or last/);
+  assert.match((await run(['help', 'look'])).stdout, /--show <all\|last>/);
+});
+
 test('oad look takes people, whose screen to show, and the requests to decline', async () => {
   const groceries = join(examples, 'groceries.oad.json');
   const r = await run(['look', groceries, '--now', NOW, '--person', 'olu:Olu', '--person', 'ana:Ana:', '--as', 'ana', '--decline', 'nothing', '--json']);

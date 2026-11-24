@@ -53,6 +53,7 @@ export const LOOK_OPTIONS: OptionSpecs = {
   press: { value: true, repeat: true },
   section: { value: true, repeat: true },
   now: { value: true },
+  show: { value: true },
   json: {},
 };
 
@@ -231,7 +232,7 @@ export async function lookCommand(argv: readonly string[], ctx: Context): Promis
   const registry = all(parsed, 'registry');
   if (registry.length > 0) source.registry = registry.map((d) => ctx.path(d));
 
-  const options: Parameters<AuthoringModule['look']>[1] & {} = {};
+  const options: NonNullable<Parameters<AuthoringModule['look']>[1]> = {};
   const as = one(parsed, 'as');
   if (as !== undefined) options.as = as;
   const people = all(parsed, 'person');
@@ -240,6 +241,11 @@ export async function lookCommand(argv: readonly string[], ctx: Context): Promis
   if (decline.length > 0) options.decline = decline;
   const now = one(parsed, 'now');
   if (now !== undefined) options.now = now;
+  const show = one(parsed, 'show');
+  if (show !== undefined) {
+    if (show !== 'all' && show !== 'last') throw new UsageError('--show takes all or last');
+    options.show = show;
+  }
   const acts: LookAct[] = [];
   const actsFile = one(parsed, 'acts');
   if (actsFile !== undefined) {

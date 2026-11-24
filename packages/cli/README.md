@@ -675,8 +675,10 @@ owner first), `--decline <key>` (repeatable), `--acts <file>` (a JSON list of
 acts, such as `[{ "press": "Add" }, { "set": "Amount", "value": 5 }]`; `-`
 reads it from standard input), `--press <name>` and `--section <name>`
 (shorthands that add one act each, after those of `--acts`, in the order
-given), `--now <time>` and `--json`. The status is 0 when the app opened and
-no screen had a problem line, and 1 otherwise.
+given), `--now <time>`, `--show <all|last>` (every screen printed whole, the
+default, or only the last, each one before it as a line) and `--json`. The
+status is 0 when the app opened and no screen had a problem line, and 1
+otherwise.
 
 ## Exit status
 

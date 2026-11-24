@@ -533,6 +533,8 @@ ${SOURCE_OPTIONS}
   --section <name>        go to this main section (repeatable, as --press)
   --now <time>            the moment the app's clock starts at, such as
                           2026-11-24T09:00:00Z (default: now)
+  --show <all|last>       print every screen whole (all, the default), or only
+                          the last, each one before it as a line
   --json                  print the result as JSON
 
 Exit status: 0 the app opened and no screen had a problem line, 1 otherwise,
