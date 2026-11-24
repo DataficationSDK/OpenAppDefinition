@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_DRAFTS, MAX_INTENT, MAX_PATCH_OPERATIONS, draftNameProblem, raiseVersion } from '../src/drafts.ts';
+import { MAX_DRAFTS, MAX_INTENT, MAX_PATCH_OPERATIONS, draftNameProblem, openDrafts, raiseVersion } from '../src/drafts.ts';
 import type { DraftRefusal } from '../src/drafts.ts';
 import { AGENT, broken, counter, listing, readDefinition, readHistoryFile, tempDrafts } from './drafts-fixtures.ts';
 
@@ -269,4 +269,55 @@ test('operations on one draft run one at a time', async (t) => {
   const def = readDefinition(folder, 'counter');
   assert.equal((def['state'] as { count: { initial: number } }).count.initial, 1);
   assert.equal((def['meta'] as { name: string }).name, 'Tally');
+});
+
+test('a folder with nothing in it is not an app: the list leaves it out, and create takes its name', async (t) => {
+  const { folder, drafts } = await tempDrafts(t);
+  mkdirSync(join(folder, 'counter'));
+  assert.deepEqual(await drafts.listDrafts(), []);
+  const created = await drafts.createDraft({ name: 'counter', definition: counter(), intent: 'Count presses', by: AGENT });
+  assert.ok(created.ok, JSON.stringify(created));
+  assert.deepEqual(listing(folder), ['counter']);
+  assert.deepEqual(listing(join(folder, 'counter')), ['app.oad.history.json', 'app.oad.json']);
+  assert.equal(statSync(join(folder, 'counter')).mode & 0o777, 0o700);
+  assert.deepEqual(await drafts.listDrafts(), [{ name: 'counter', app: { name: 'Counter', version: '1.0.0' } }]);
+  // An empty folder does not count against the most a folder holds when its own name is taken.
+  for (let i = 0; i < MAX_DRAFTS - 2; i++) mkdirSync(join(folder, `app-${i}`));
+  mkdirSync(join(folder, 'last'));
+  assert.ok((await drafts.createDraft({ name: 'last', definition: counter(), intent: 'x', by: AGENT })).ok);
+});
+
+test('a folder that holds something but no definition stays listed, and its name is refused without pointing to change_app', async (t) => {
+  const { folder, drafts } = await tempDrafts(t);
+  mkdirSync(join(folder, 'notes'));
+  writeFileSync(join(folder, 'notes', 'kept.txt'), 'the person keeps this');
+  const listed = await drafts.listDrafts();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0]!.name, 'notes');
+  assert.match(listed[0]!.problem ?? '', /has no app\.oad\.json/);
+  const r = refused(await drafts.createDraft({ name: 'notes', definition: counter(), intent: 'x', by: AGENT }));
+  assert.equal(r.message, 'A folder named "notes" in the drafts folder holds no app the tools can read. Choose another name.');
+  assert.doesNotMatch(r.message, /change_app/);
+  assert.deepEqual(listing(join(folder, 'notes')), ['kept.txt']);
+  assert.deepEqual(listing(folder), ['notes']);
+});
+
+test('two creates at once, from two stores, under the name of an empty folder leave exactly one app', async (t) => {
+  const { folder } = await tempDrafts(t);
+  const first = await openDrafts({ folder, lockWaitMs: 60_000 });
+  const second = await openDrafts({ folder, lockWaitMs: 60_000 });
+  mkdirSync(join(folder, 'counter'));
+  const results = await Promise.all([
+    first.createDraft({ name: 'counter', definition: counter({ meta: { name: 'First', description: 'x' } }), intent: 'one', by: AGENT }),
+    second.createDraft({ name: 'counter', definition: counter({ meta: { name: 'Second', description: 'x' } }), intent: 'two', by: AGENT }),
+  ]);
+  const made = results.filter((r) => r.ok);
+  assert.equal(made.length, 1, JSON.stringify(results).slice(0, 600));
+  const other = refused(results.find((r) => !r.ok)!);
+  assert.match(other.message, /exists already/);
+  const winner = made[0]!.ok ? made[0]!.app.name : '';
+  assert.equal((readDefinition(folder, 'counter')['meta'] as { name: string }).name, winner);
+  assert.equal(readHistoryFile(folder, 'counter').entries.length, 1);
+  assert.deepEqual(listing(folder), ['counter']);
+  assert.deepEqual(listing(join(folder, 'counter')), ['app.oad.history.json', 'app.oad.json']);
 });

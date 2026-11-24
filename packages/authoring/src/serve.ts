@@ -36,7 +36,8 @@ export interface ServedAuthoring {
 
 export async function serveAuthoringStdio(options: AuthoringStdioOptions): Promise<ServedAuthoring> {
   const log = options.log ?? (() => {});
-  const served = await createAuthoringServer(options);
+  // The record of calls is kept unless the caller turns it off.
+  const served = await createAuthoringServer({ ...options, recordCalls: options.recordCalls ?? true });
   const input = (options.stdin ?? process.stdin) as Readable;
   const output = (options.stdout ?? process.stdout) as Writable;
   // A message longer than the bound is refused here, as it streams, and the server goes on; the transport sees only lines within it.

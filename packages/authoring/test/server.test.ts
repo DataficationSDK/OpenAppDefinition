@@ -15,6 +15,8 @@ import { addressIn, connected, named, statusAt } from './server-helpers.ts';
 test('the whole walk: guide, create, the page, change, the same page with the new version, look, read, list, undo', async (t) => {
   const c = await connected(t);
   assert.equal(c.client.getInstructions(), INSTRUCTIONS);
+  // The person gets the address first, before any checking.
+  assert.match(INSTRUCTIONS, /After create_app succeeds, give the person the address it returns in your reply at once, before you check or improve anything, and tell them that the page updates by itself after each change; go on checking after that\./);
   const { tools } = await c.client.listTools();
   assert.deepEqual(tools.map((x) => x.name), ['guide', 'create_app', 'change_app', 'look_at_app', 'read_app', 'open_app', 'list_apps', 'undo_change']);
   for (const tool of tools) {
@@ -34,6 +36,7 @@ test('the whole walk: guide, create, the page, change, the same page with the ne
   assert.match(created.text, /The app asks for no permissions\./);
   assert.match(created.text, /First screen:\n/);
   const url = addressIn(created.text);
+  assert.match(created.text, /\nAddress for the person: http:\/\/\S+\nGive the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change\. It works while this server runs\.\n/);
   assert.deepEqual(readHistoryFile(c.folder, 'counter').entries[0]!.by, { kind: 'agent', id: 'test-client' });
   const first = await pageDataAt(url);
   assert.equal(first?.['name'], 'Counter');

@@ -19,7 +19,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readdir, realpath, rename, stat } from 'node:fs/promises';
+import { mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, parsePointer } from '@openappdefinition/core';
@@ -205,6 +205,21 @@ function unwritable(folder: string, creating = false): DraftRefusal {
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** Whether `path` is a folder, not a link, that holds no entries at all: in the drafts folder, such a folder is not an app, and its name is free. */
+async function emptyFolder(path: string): Promise<boolean> {
+  if ((await entryKind(path)) !== 'folder') return false;
+  try {
+    const dir = await opendir(path);
+    try {
+      return (await dir.read()) === null;
+    } finally {
+      await dir.close().catch(() => {});
+    }
+  } catch {
+    return false;
+  }
 }
 
 /** The diagnostics of a look as lines, each with its code, pointer and message, at most `max` and a count of the rest. */
@@ -699,8 +714,13 @@ export class Drafts {
       sampleText = documentText(input.sample, MAX_LOOK_FILE_BYTES);
     }
     const files = this.files(name);
-    if ((await entryKind(files.folder)) !== 'missing') return refusal(`An app named "${name}" exists already. Change it with change_app, or choose another name.`);
-    const count = (await this.names()).length;
+    const kind = await entryKind(files.folder);
+    if (kind !== 'missing' && !(await emptyFolder(files.folder))) {
+      if (kind === 'folder' && (await entryKind(files.definition)) === 'missing') return refusal(`A folder named "${name}" in the drafts folder holds no app the tools can read. Choose another name.`);
+      return refusal(`An app named "${name}" exists already. Change it with change_app, or choose another name.`);
+    }
+    // An empty folder of this name is not counted: the app takes its place.
+    const count = (await this.names()).filter((n) => n !== name).length;
     if (count >= MAX_DRAFTS) return refusal(`The drafts folder holds ${count} apps, the most it keeps. The person can remove apps they no longer want from ${terminalText(this.folder, 300)}.`);
 
     const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
@@ -718,8 +738,15 @@ export class Drafts {
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.intent, nowUtc(), 'add'));
       if (!(await written(() => writeAtomic(join(staging, HISTORY_FILE), documentText(history, MAX_HISTORY_BYTES))))) return unwritable(this.folder, true);
-      if ((await entryKind(files.folder)) !== 'missing') return refusal(`An app named "${name}" appeared while this one was checked. Choose another name.`);
-      if (!(await written(() => rename(staging, files.folder)))) return unwritable(this.folder, true);
+      const appeared = refusal(`An app named "${name}" appeared while this one was checked. Choose another name.`);
+      if ((await entryKind(files.folder)) !== 'missing' && !(await emptyFolder(files.folder))) return appeared;
+      // A folder that is still empty is replaced by the new one in the same step; one that has filled meanwhile is not.
+      try {
+        await rename(staging, files.folder);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        return code === 'ENOTEMPTY' || code === 'EEXIST' ? appeared : unwritable(this.folder, true);
+      }
       this.looked.set(name, await digest(definition));
       return {
         ok: true,
@@ -1141,6 +1168,8 @@ export class Drafts {
       } catch {
         key = 'missing';
       }
+      // A folder with nothing in it is not an app.
+      if (key === 'missing' && (await emptyFolder(files.folder))) continue;
       const cached = this.listCache.get(name);
       if (cached !== undefined && cached.key === key) {
         cache.set(name, cached);

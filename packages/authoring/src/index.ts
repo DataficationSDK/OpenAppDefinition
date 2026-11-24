@@ -8,3 +8,5 @@ export * from './look.ts';
 export * from './drafts.ts';
 export * from './server.ts';
 export * from './serve.ts';
+export { CALLS_FILE, KEPT_CALLS_FILE, MAX_CALLS_FILE_BYTES } from './server-journal.ts';
+export type { CallRecord, StartRecord } from './server-journal.ts';

@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolRequest, CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parsePointer } from '@openappdefinition/core';
 import type { HistoryAuthor } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
@@ -26,6 +26,7 @@ import { lookText } from './look.ts';
 import type { LookResult } from './look.ts';
 import { INPUT_SCHEMAS, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
 import type { ToolName } from './server-input.ts';
+import { CallJournal, callRecord } from './server-journal.ts';
 import { DraftRuns, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
@@ -55,6 +56,17 @@ export interface AuthoringServerOptions {
   maxStartCheckMs?: number;
   /** Further options for the host that runs the drafts: its timeouts and limits. */
   host?: Pick<RunOptions, 'timeouts' | 'limits'>;
+  /**
+   * Whether the server appends a line to `.calls.jsonl` in the drafts folder
+   * as it starts and as each call ends: the tool, how long the call took, how
+   * large its input and its answer were, and nothing a caller wrote. Default
+   * false here; `serveAuthoringStdio` keeps the record unless this is false.
+   */
+  recordCalls?: boolean;
+  /** The size of `.calls.jsonl`, in bytes, past which it is moved to `.calls.1.jsonl` and begun again. Default 1 MiB. */
+  maxCallsFileBytes?: number;
+  /** The clock the record times calls by, in milliseconds since 1970. Default `Date.now`. */
+  clock?: () => number;
 }
 
 export interface AuthoringServer {
@@ -102,7 +114,10 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     ...(options.explainTimeoutMs === undefined ? {} : { explainTimeoutMs: options.explainTimeoutMs }),
   });
   const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
-  const server = new Server({ name: 'oad-author', version: version() }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+  const serverVersion = version();
+  const server = new Server({ name: 'oad-author', version: serverVersion }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+  const clock = options.clock ?? Date.now;
+  const journal = options.recordCalls === true ? new CallJournal(drafts.folder, options.maxCallsFileBytes === undefined ? {} : { maxBytes: options.maxCallsFileBytes }) : undefined;
   let inFlight = 0;
   let stopping = false;
 
@@ -161,7 +176,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const look = created.look;
       const lines = [`Created "${name}": ${created.app.name}, version ${created.app.version}.`];
       if (opened.ok) {
-        lines.push(`Address for the person: ${opened.url}`, 'Give the person this address to open in their browser. The page updates by itself after each change. The address works while this server runs.');
+        lines.push(`Address for the person: ${opened.url}`, 'Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. It works while this server runs.');
         if (opened.stopped.length > 0) lines.push(stoppedWords(opened.stopped, runs.maxRunning));
       } else lines.push(`The app could not be started: ${opened.message}`, 'Its files are kept; open_app tries again.');
       lines.push('', ...askedLines(look), '');
@@ -307,7 +322,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     undo_change: undoChange,
   };
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const answer = async (request: CallToolRequest): Promise<CallToolResult> => {
     const tool: unknown = request.params.name;
     if (typeof tool !== 'string' || !Object.hasOwn(handlers, tool)) return refuse(`There is no tool "${terminalText(tool, 64)}". The tools are: ${Object.keys(handlers).join(', ')}.`);
     if (stopping) return refuse('The server is stopping; nothing more is done.');
@@ -322,7 +337,23 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     } finally {
       inFlight--;
     }
+  };
+
+  const toolNames = Object.keys(handlers);
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const arrived = clock();
+    const result = await answer(request);
+    if (journal !== undefined) {
+      const ended = clock();
+      const { name, arguments: args } = request.params;
+      journal.add(() => callRecord({ tool: name, args, arrived, ended, result, tools: toolNames, topics: () => guideTopics().map((t) => t.id), examples: () => guideExamples().map((e) => e.name) }));
+    }
+    return result;
   });
+  if (journal !== undefined) {
+    const started = clock();
+    journal.add(() => ({ at: new Date(started).toISOString(), pid: process.pid, event: 'start', version: serverVersion }));
+  }
 
   let closing: Promise<void> | undefined;
   let resolveClosed!: () => void;
@@ -332,6 +363,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       stopping = true;
       await runs.closeAll();
       await server.close().catch(() => {});
+      // The last lines of the record are waited for, a short while at most.
+      if (journal !== undefined) await Promise.race([journal.settled(), new Promise<void>((r) => setTimeout(r, 2000).unref())]);
       resolveClosed();
     })();
     return closing;
