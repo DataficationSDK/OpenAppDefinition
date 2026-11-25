@@ -1,24 +1,66 @@
 /**
- * The time limit holds where it once failed: a definition whose checks take
- * tens of seconds is ended at the shortest limit, three seconds, the caller's
- * thread stays responsive while it runs, and nothing of the look runs after
- * it returned.
+ * The time limit holds on an app that takes far longer than any limit to
+ * open: the look is ended at the shortest limit, three seconds, and says so,
+ * the caller's thread stays responsive while it runs, and nothing of the look
+ * runs after it returned.
+ *
+ * The app works out hundreds of derived values as it opens, each within its
+ * cost budget and each taking tenths of a second. The budget bounds
+ * each value alone, so only the look's own limit bounds the whole. How long
+ * the app would take with no limit is measured here first, on a few of its
+ * entries in this thread, and the tests are skipped, saying what was
+ * measured, when it is less than ten times the limit: they test the limit
+ * only while the look cannot end without it.
  */
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { look } from '../src/look.ts';
-import { CORE, NOW, leftovers, resources, writeApp } from './look-fixtures.ts';
+import { runLook } from '../src/look-run.ts';
+import { NOW, leftovers, resources, slowToOpenApp, writeApp } from './look-fixtures.ts';
 
-/**
- * A definition that fails its checks thousands of times over. The time the
- * checks take grows with the square of the faults: about 8 seconds at 4000
- * entries and over 30 at 8000 on a quiet machine, all of it without a pause.
- */
-function slowToCheck(): Record<string, unknown> {
-  const state: Record<string, unknown> = {};
-  for (let i = 0; i < 8000; i++) state[`s${i}`] = { type: 'nosuchtype', description: 'd' };
-  return { oad: '0.2', id: 'com.example.look-slow', version: '1.0.0', meta: { name: 'Slow', description: 'Slow to check.' }, uses: { catalogs: { core: CORE } }, state };
+/** The time limit of every look here, the shortest a look takes. */
+const LIMIT = 3000;
+/** Derived entries of the app looked at. */
+const ENTRIES = 400;
+/** Entries of the app measured with no limit, to know how long one takes. */
+const SAMPLE = 4;
+
+const cleanups: (() => void)[] = [];
+const scratch = { after: (fn: () => void) => cleanups.push(fn) };
+after(() => {
+  for (const fn of cleanups) fn();
+});
+
+/** Milliseconds one entry adds to opening the app, measured in this thread with no thread to end the work. */
+let perEntry = 0;
+
+/** Opens `slowToOpenApp(entries)` in this thread, where nothing ends it early, and gives the milliseconds it took. */
+async function unbounded(entries: number): Promise<number> {
+  const path = writeApp(scratch, slowToOpenApp(entries));
+  const started = performance.now();
+  const r = await runLook({ definition: path }, { now: NOW, timeoutMs: 60_000 });
+  const took = performance.now() - started;
+  assert.equal(r.ok, true, r.failure ?? r.notes.join('\n'));
+  // Each value was worked out to its end: a value whose evaluation ran past its budget would show as nothing, and quickly.
+  const shown = r.screens[0]?.text.match(/^ {2}- paragraph \(text\) "false"$/gm) ?? [];
+  assert.equal(shown.length, entries, r.screens[0]?.text);
+  return took;
+}
+
+before(async () => {
+  // The first opening in a process also loads and compiles what every later one uses.
+  await unbounded(0);
+  const base = await unbounded(0);
+  const sample = await unbounded(SAMPLE);
+  perEntry = Math.max(0, (sample - base) / SAMPLE);
+});
+
+/** Why the app is not slow enough to test the limit, or undefined when it is. */
+function tooFast(): string | undefined {
+  const whole = perEntry * ENTRIES;
+  if (whole >= 10 * LIMIT) return undefined;
+  return `one entry took ${Math.round(perEntry)} ms to work out, so the app of ${ENTRIES} entries would open in about ${Math.round(whole)} ms with no limit, less than ten times the limit of ${LIMIT} ms; give it more entries`;
 }
 
 /** Milliseconds of processor time this process uses over the next `ms` of real time. */
@@ -29,32 +71,40 @@ async function cpuOver(ms: number): Promise<number> {
   return (used.user + used.system) / 1000;
 }
 
-test('a definition whose checks take tens of seconds is ended at the shortest limit, and the failure says how long starting took', async (t) => {
-  const path = writeApp(t, slowToCheck());
-  const started = Date.now();
-  const r = await look({ definition: path }, { now: NOW, timeoutMs: 3000 });
-  const took = Date.now() - started;
+const ENDED = new RegExp(`^The app did not open within the time limit of ${LIMIT} ms; starting the look took (\\d+) ms of it\\.$`);
+
+test('an app that would take over ten times the limit to open is ended at the limit, and the failure says how long starting took', async (t) => {
+  const why = tooFast();
+  if (why !== undefined) return t.skip(why);
+  const path = writeApp(t, slowToOpenApp(ENTRIES));
+  const started = performance.now();
+  const r = await look({ definition: path }, { now: NOW, timeoutMs: LIMIT });
+  const took = performance.now() - started;
+  t.diagnostic(`one entry took ${Math.round(perEntry)} ms with no limit, so the app would open in about ${Math.round(perEntry * ENTRIES)} ms; the look returned after ${Math.round(took)} ms`);
+  // The look ran until its limit and returned soon after it, long before the app would have opened.
+  assert.ok(took >= LIMIT - 50, `the look returned after ${Math.round(took)} ms, before its limit of ${LIMIT} ms`);
+  assert.ok(took < LIMIT + 5000, `the look returned after ${Math.round(took)} ms; with no limit the app would open in about ${Math.round(perEntry * ENTRIES)} ms`);
   assert.equal(r.ok, false);
   // The look's thread was ready before the limit, so the part of it that starting took is known and told.
-  const words = /^The app did not open within the time limit of 3000 ms; starting the look took (\d+) ms of it\.$/.exec(r.failure ?? '');
+  const words = ENDED.exec(r.failure ?? '');
   assert.ok(words !== null, r.failure);
   const start = Number(words[1]);
-  assert.ok(start < 3000, r.failure);
-  assert.ok(r.notes.includes(`the look reached its time limit of 3000 ms and stopped before the app had opened; starting the look took ${start} ms of it`), r.notes.join('\n'));
-  // Unbounded, the checks take over thirty seconds; the look returns at its limit, within a wide band.
-  assert.ok(took < 20_000, `the look took ${took} ms`);
+  assert.ok(start < LIMIT, r.failure);
+  assert.ok(r.notes.includes(`the look reached its time limit of ${LIMIT} ms and stopped before the app had opened; starting the look took ${start} ms of it`), r.notes.join('\n'));
 });
 
-test("the caller's thread stays responsive while such a look runs", async (t) => {
-  const path = writeApp(t, slowToCheck());
+test("the caller's thread stays responsive while such a look runs to its limit", async (t) => {
+  const why = tooFast();
+  if (why !== undefined) return t.skip(why);
+  const path = writeApp(t, slowToOpenApp(ENTRIES));
   const ticks: number[] = [];
   const timer = setInterval(() => ticks.push(performance.now()), 10);
   const from = performance.now();
   let to = from;
+  let r: Awaited<ReturnType<typeof look>>;
   try {
-    const r = await look({ definition: path }, { now: NOW, timeoutMs: 3000 });
+    r = await look({ definition: path }, { now: NOW, timeoutMs: LIMIT });
     to = performance.now();
-    assert.equal(r.ok, false);
   } finally {
     clearInterval(timer);
   }
@@ -62,8 +112,10 @@ test("the caller's thread stays responsive while such a look runs", async (t) =>
   const moments = [from, ...ticks, to];
   let longest = 0;
   for (let i = 1; i < moments.length; i++) longest = Math.max(longest, moments[i]! - moments[i - 1]!);
-  // A free thread pauses for a few milliseconds at most; one held by the checks for a second would show that second.
+  // A free thread pauses for a few milliseconds at most; one held by the app's values would show the seconds they took.
   assert.ok(longest < 250, `the caller's thread went ${Math.round(longest)} ms without its timer firing`);
+  assert.equal(r.ok, false);
+  assert.match(r.failure ?? '', ENDED, 'the look ran until its limit');
 });
 
 /** The threads of this process, as the system lists them. */
@@ -72,16 +124,19 @@ function threads(): number {
 }
 
 test('nothing of a look runs after it returned at its limit: no handle, no thread, no processor time', async (t) => {
-  const path = writeApp(t, slowToCheck());
+  const why = tooFast();
+  if (why !== undefined) return t.skip(why);
+  const path = writeApp(t, slowToOpenApp(ENTRIES));
   // A first look starts the threads a process keeps once it used them (the file system's pool among them).
-  await look({ definition: path }, { now: NOW, timeoutMs: 3000 });
-  const before = resources();
+  await look({ definition: path }, { now: NOW, timeoutMs: LIMIT });
+  const held = resources();
   const threadsBefore = threads();
-  const r = await look({ definition: path }, { now: NOW, timeoutMs: 3000 });
+  const r = await look({ definition: path }, { now: NOW, timeoutMs: LIMIT });
   assert.equal(r.ok, false);
-  assert.deepEqual(await leftovers(before), [], 'no handle is left');
+  assert.match(r.failure ?? '', ENDED, 'the look ran until its limit');
+  assert.deepEqual(await leftovers(held), [], 'no handle is left');
   assert.ok(threads() <= threadsBefore, 'the look thread is gone');
-  // Checks still running would use about a thousand milliseconds of processor time each second.
+  // The app's values still being worked out would use about a thousand milliseconds of processor time each second.
   const cpu = await cpuOver(1000);
   assert.ok(cpu < 500, `the process used ${cpu} ms of processor time in the second after the look returned`);
 });

@@ -228,3 +228,34 @@ export function offers(line: string): string[] {
   }
   return out;
 }
+
+/** The text each entry of `slowToOpenApp` matches against: a million characters, the most an entry's budget can pay to build and match. */
+const SLOW_TEXT_LENGTH = 1_000_000;
+
+/**
+ * An app with `entries` derived entries, each shown on the first screen,
+ * each of which builds a text of a million characters and matches a pattern
+ * of weight 24 against it. One evaluation costs about 96000 of its budget of
+ * 100000 units, so it is allowed and runs to its end; the budget bounds each
+ * evaluation alone, and nothing but the time limit bounds how many there
+ * are. The time the app takes to open grows with the number of entries, all
+ * of it in one thread without a pause.
+ */
+export function slowToOpenApp(entries: number): Record<string, unknown> {
+  const state: Record<string, unknown> = {};
+  const children: unknown[] = [];
+  for (let i = 0; i < entries; i++) {
+    // Each entry pads a text of its own, so no two evaluations are the same.
+    state[`m${i}`] = { type: 'boolean', derive: `matches(padStart('${i}', ${SLOW_TEXT_LENGTH}, 'a'), 'a{23}c')`, description: 'Whether a long text holds the pattern.' };
+    children.push({ control: 'core:text', props: { value: `=string(state.m${i})` } });
+  }
+  return {
+    oad: '0.2',
+    id: 'com.example.look-slow-to-open',
+    version: '1.0.0',
+    meta: { name: 'Slow to open', description: 'Works out many costly values as it opens.' },
+    uses: { catalogs: { core: CORE } },
+    state,
+    surfaces: { visual: { start: 'home', views: { home: view('Slow to open', children) } } },
+  };
+}
