@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lutimesSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { makeContext } from '../src/context.ts';
 import { KEEPS_RUNNING, START_AGAIN_AFTER_MS, STAYS_STOPPED, WatchedRun, newAddresses, readVersion, watchFiles, watchedFolders } from '../src/watch.ts';
@@ -518,12 +518,29 @@ test('a symbolic link pointed at another file is seen, on a real disk', async (t
   let changes = 0;
   const watch = watchFiles([link], () => changes++, { quietMs: 20 });
   t.after(() => watch.close());
+  const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // The system starts watching a folder a moment after it is asked to, and a change made before that is never
+  // reported; on a busy machine the moment is long. So the link's own times are touched, which changes neither
+  // where it points nor either file, until a touch is seen: the folder of the link is watched from then on.
+  for (let i = 0; i < 300 && changes === 0; i++) {
+    const now = new Date();
+    lutimesSync(link, now, now);
+    for (let j = 0; j < 20 && changes === 0; j++) await settle(5);
+  }
+  assert.ok(changes > 0, 'the watch began');
+  // Every report of the touches is in before the link is pointed elsewhere.
+  for (let seen = changes, quiet = 0; quiet < 10; ) {
+    await settle(20);
+    quiet = changes === seen ? quiet + 1 : 0;
+    seen = changes;
+  }
+  const before = changes;
   // As `ln -sf` does: the link is made again, pointing at the other file, in its own folder; neither target changes.
   unlinkSync(link);
   symlinkSync(join(real, 'v2.oad.json'), link);
   // The limit only stops a hang.
-  for (let i = 0; i < 3000 && changes === 0; i++) await new Promise((r) => setTimeout(r, 5));
-  assert.ok(changes > 0, 'the change of the link was seen');
+  for (let i = 0; i < 3000 && changes === before; i++) await settle(5);
+  assert.ok(changes > before, 'the change of the link was seen');
 });
 
 test('under --watch, a start after one that failed goes on the port asked for with --port, and otherwise on any free port', async () => {
