@@ -166,8 +166,12 @@ test('the definition schema marks every expression, path and dynamic value posit
     'part/with/additionalProperties dynamicValue',
     'grantAttenuation/where expression',
     'exports/inputs/additionalProperties statePath',
-    'navigationEntry/label dynamicValue',
-    'navigationEntry/when expression',
+    'navigationSection/label dynamicValue',
+    'navigationSection/when expression',
+    'navigationSection/with dynamicValue',
+    'navigationSection/count dynamicValue',
+    'navigationGroup/group dynamicValue',
+    'navigationGroup/when expression',
     'view/title dynamicValue',
     'viewStateEntry/initial dynamicValue',
     'controlNode/props/additionalProperties dynamicValue',
@@ -706,7 +710,27 @@ test('the visual surface may list 1 to 12 main sections, each a view, a label, a
   assert.deepEqual(nav([{ view: 'Not A Name', label: 'Home' }]), ['/surfaces/visual/navigation/0/view']);
   assert.deepEqual(nav([{ view: 'v0', label: 'Home', icon: 3 }]), ['/surfaces/visual/navigation/0/icon']);
   assert.deepEqual(nav([{ view: 'v0', label: 'Home', when: true }]), ['/surfaces/visual/navigation/0/when']);
-  assert.deepEqual(nav([{ view: 'v0', label: 'Home', with: {} }]), ['/surfaces/visual/navigation/0/with']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', nope: {} }]), ['/surfaces/visual/navigation/0/nope']);
+});
+
+test('a main section may open its view with input, show a count and repeat for each element of a list; a group holds 1 to 12 of them under a heading and no group', () => {
+  const views = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`v${i}`, { body: { control: 'core:text' } }]));
+  const nav = (navigation: unknown): string[] =>
+    validateDocument('definition', minimal({ surfaces: { visual: { start: 'v0', views, navigation } } })).issues.map((i) => i.pointer);
+  const repeated = { each: { in: 'state.channels', as: 'c', indexAs: 'i', key: 'c.id' }, view: 'v1', with: { id: '=c.id' }, label: '=c.name', count: '=c.unread' };
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', with: { tab: 'all' }, count: 3 }, repeated]), []);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home' }, { group: 'Channels', when: 'size(state.channels) > 0', sections: [repeated, { view: 'v2', label: 'New channel', icon: 'add' }] }]), []);
+  assert.deepEqual(nav([{ group: '=state.heading', sections: Array.from({ length: 12 }, (_, i) => ({ view: `v${i}`, label: `S${i}` })) }]), []);
+  assert.deepEqual(nav([{ group: 'G', sections: Array.from({ length: 13 }, (_, i) => ({ view: `v${i}`, label: `S${i}` })) }]), ['/surfaces/visual/navigation/0/sections']);
+  assert.deepEqual(nav([{ group: 'G', sections: [] }]), ['/surfaces/visual/navigation/0/sections']);
+  assert.deepEqual(nav([{ group: 'G' }]), ['/surfaces/visual/navigation/0']);
+  const nested = nav([{ group: 'Outer', sections: [{ group: 'Inner', sections: [{ view: 'v0', label: 'Home' }] }] }]);
+  assert.ok(nested.length > 0 && nested.every((p) => p.startsWith('/surfaces/visual/navigation/0/sections/0')) && nested.includes('/surfaces/visual/navigation/0/sections/0/group'), `a group in a group is refused at the inner group: ${nested.join(', ')}`);
+  assert.deepEqual(nav([{ group: 'G', view: 'v0', label: 'Home', sections: [{ view: 'v0', label: 'Home' }] }]), ['/surfaces/visual/navigation/0']);
+  assert.deepEqual(nav([{ group: 'G', icon: 'star', sections: [{ view: 'v0', label: 'Home' }] }]), ['/surfaces/visual/navigation/0/icon']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', each: { as: 'c' } }]), ['/surfaces/visual/navigation/0/each']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', each: { in: 'state.channels', as: 'Not A Name' } }]), ['/surfaces/visual/navigation/0/each/as']);
+  assert.deepEqual(nav([{ view: 'v0', label: 'Home', when: 'true', each: { in: 'state.x', nope: 1 } }]), ['/surfaces/visual/navigation/0/each/nope']);
 });
 
 // Strings built from a pattern's own alphabet: long runs of one construct,
