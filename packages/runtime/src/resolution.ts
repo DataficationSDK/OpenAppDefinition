@@ -30,6 +30,7 @@ import { Auditor } from './audit.ts';
 import type { Clock } from './clock.ts';
 import { withTimeout } from './clock.ts';
 import { compileNode } from './compile.ts';
+import { DEFAULT_INTERACTIVE_TIMEOUT_MS } from './gate.ts';
 import type { NodeModel } from './compile.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import { Instance, isDynamic } from './instance.ts';
@@ -1263,6 +1264,7 @@ async function buildInstance(
     approver: h.config.approver,
     hostEnv: h.env,
     timeoutMs: h.config.callTimeoutMs ?? 30_000,
+    interactiveTimeoutMs: h.config.interactiveTimeoutMs ?? DEFAULT_INTERACTIVE_TIMEOUT_MS,
     minIntervalMs: h.config.minIntervalMs ?? 16,
     maxSteps: h.config.maxSteps ?? 100_000,
     maxWriteWork: h.config.maxWriteWork ?? 10_000_000,

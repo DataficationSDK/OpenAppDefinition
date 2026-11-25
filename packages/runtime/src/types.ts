@@ -303,8 +303,16 @@ export interface HostConfig {
   audit?: AuditLog;
   /** Device id of a session that names none. Default `device`. */
   device?: string;
-  /** Longest wait for a provider call or provider connection, in ms. Default 30000. */
+  /** Longest wait for a provider call or provider connection, in ms. A call of an interactive operation has `interactiveTimeoutMs` instead. Default 30000. */
   callTimeoutMs?: number;
+  /**
+   * Longest wait for a call of an operation whose contract marks it
+   * `interactive`, in ms: a step the person takes (choosing, saving or
+   * sharing a file, a capture), which waits on them and not on a provider
+   * alone. Beyond it the call fails as a call past `callTimeoutMs` fails.
+   * Default 600000.
+   */
+  interactiveTimeoutMs?: number;
   /** Shortest interval for `every` timers, in ms. Default 16. */
   minIntervalMs?: number;
   /** Most steps one outermost unit may execute. Default 100000. */

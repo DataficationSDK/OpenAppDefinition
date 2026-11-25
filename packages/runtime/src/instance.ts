@@ -106,6 +106,8 @@ export interface InstanceOptions {
   /** The host's environment; the instance reads it when it makes the environment of work with no session. */
   hostEnv: EnvConfig;
   timeoutMs: number;
+  /** The time limit of a call of an interactive operation. */
+  interactiveTimeoutMs: number;
   minIntervalMs: number;
   maxSteps: number;
   maxWriteWork: number;
@@ -365,6 +367,7 @@ export class Instance implements Runtime {
   readonly codeRunner: CodeRunner | undefined;
   readonly approver: Approver | undefined;
   readonly timeoutMs: number;
+  readonly interactiveTimeoutMs: number;
   readonly maxSteps: number;
   readonly maxWriteWork: number;
   readonly confirmTimeoutMs: number;
@@ -463,6 +466,7 @@ export class Instance implements Runtime {
     this.codeRunner = o.codeRunner;
     this.approver = o.approver;
     this.timeoutMs = o.timeoutMs;
+    this.interactiveTimeoutMs = o.interactiveTimeoutMs;
     this.maxSteps = o.maxSteps;
     this.maxWriteWork = o.maxWriteWork;
     this.confirmTimeoutMs = o.confirmTimeoutMs;

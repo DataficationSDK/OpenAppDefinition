@@ -35,6 +35,9 @@ export const MAX_CODE_MEMORY_MB = 256;
 
 export { withTimeout };
 
+/** The longest a call of an interactive operation waits by default, in ms (`HostConfig.interactiveTimeoutMs`). */
+export const DEFAULT_INTERACTIVE_TIMEOUT_MS = 600_000;
+
 /** A call refused for want of a grant, which a request might still cover. */
 export interface SeekGrant {
   node: AppNode;
@@ -54,7 +57,10 @@ export interface GateHost {
   readonly grants: GrantStore;
   readonly auditor: Auditor;
   readonly clock: Clock;
+  /** The time limit of a provider call (`HostConfig.callTimeoutMs`). */
   readonly timeoutMs: number;
+  /** The time limit of a call of an interactive operation, which waits on the person (`HostConfig.interactiveTimeoutMs`). */
+  readonly interactiveTimeoutMs: number;
   readonly codeRunner: CodeRunner | undefined;
   /** Whether the person (or the principal standing in) of a place has an active surface. */
   personActive(placeKey: string): boolean;
@@ -394,13 +400,15 @@ export class Gate {
     // Where the call stands in its cascade travels in `about`, so that an event that follows from it is a level of that cascade.
     const chain: CallChain = { level: opts.chain?.level ?? 0, root: opts.chain?.root ?? opts.cause };
     const callCtx = { principal: opts.principal, person, signal: controller.signal, about: aboutOf(node, opts.place, { ...chain, at: this.host.clock.now() }), ...(opts.once === undefined ? {} : { once: opts.once.key }) };
-    // The provider's answer, as data that matches the contract, within the call's time limit.
+    // The provider's answer, as data that matches the contract, within the call's time limit: a step the person
+    // takes has a limit of its own, since it waits on them and not on the provider alone.
+    const limitMs = op.interactive === true ? this.host.interactiveTimeoutMs : this.host.timeoutMs;
     const answer = async (work: Promise<unknown>): Promise<unknown> => {
       let raw: unknown;
       try {
-        raw = await withTimeout(this.host.clock, this.host.timeoutMs, work, () => {
+        raw = await withTimeout(this.host.clock, limitMs, work, () => {
           controller.abort(new RuntimeError('capability.failed', 'the call timed out'));
-          return new RuntimeError('capability.failed', `${ref} did not answer within ${this.host.timeoutMs} ms`);
+          return new RuntimeError('capability.failed', `${ref} did not answer within ${limitMs} ms`);
         });
       } catch (e) {
         // A provider that cannot carry the operation out on this host says so with `capability.unavailable`; every other failure is `capability.failed`.
