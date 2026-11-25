@@ -95,6 +95,11 @@ export const LINK_LINE = `This preview does not open links. The app itself does:
 /** Shown in the place of an app whose data is larger than the page accepts. */
 export const TOO_LARGE = `This app is too large to preview here. Press "${OPEN_BUTTON}".`;
 
+/** Shown in the place of an app whose newest change could not be started, when the page cannot show the version that runs. */
+export function notStartedLine(name: unknown): string {
+  return `The newest change to ${quoted(name, MAX_NAME)} could not be started, so there is nothing to show here. Ask in the chat to try again.`;
+}
+
 /** The line for an app that names a catalog, a design system or an included definition the page does not hold. */
 export const BEYOND_LINE = `This preview cannot show an app that uses catalogs, designs or parts beyond the built-in ones. The app itself runs: press "${OPEN_BUTTON}".`;
 
@@ -103,12 +108,82 @@ export function cannotStart(name: unknown): string {
   return `This chat cannot start the app from here. Ask in the chat to open ${quoted(name, MAX_NAME)} in your browser.`;
 }
 
+/** The line after the page asked the chat product to open the address an earlier result held: the app there may no longer run. */
+export function ifNotOpenLine(name: unknown): string {
+  return `If the app does not open, ask in the chat to open ${quoted(name, MAX_NAME)} in your browser.`;
+}
+
 /** The line when `open_app` answered, with an error or with no address of this computer. Nothing of the answer is shown: it is written partly from a definition. */
 export const COULD_NOT_OPEN = 'The app could not be opened from here. Ask in the chat to open it in your browser.';
 
 /** The line when no answer to `open_app` arrived within the wait, or the chat product refused the call. */
 export function toolsDidNotAnswer(name: unknown): string {
   return `The tools did not answer. Ask in the chat to open ${quoted(name, MAX_NAME)} in your browser.`;
+}
+
+// The words of the page when it shows the app that runs on this computer.
+
+/** The caption of the app that runs on this computer. */
+export const CAPTION_LIVE = 'This is the app itself. What it saves is kept on this computer.';
+/** The accessible name of the strip of that app. */
+export const CAPTION_LIVE_LABEL = 'About this app';
+/** Shown while the page waits for the first answer. */
+export const OPENING = 'Opening…';
+/** The one line of a page that a later one in the chat took over from. */
+export const NEWER_SHOWN = 'A newer version of this app is shown in this chat.';
+export const SHOW_HERE_BUTTON = 'Show here';
+/** The line when the app is not running. */
+export const PAUSED = 'This app is paused.';
+export const OPEN_PAUSED_BUTTON = 'Open';
+export const TRY_AGAIN_BUTTON = 'Try again';
+/** The line when a newer version of the definition exists but could not be started, so the one before runs. */
+export const NOT_CURRENT = 'The newest change could not be started, so the version before it is shown.';
+/** The line when the calls stopped being answered. */
+export const STOPPED_ANSWERING = `The app stopped answering. Press "${TRY_AGAIN_BUTTON}", or ask in the chat to open it.`;
+/** The line for a link of the app that leaves it. */
+export const LIVE_LINK_LINE = `Links are not opened from here. The app in your browser opens them: press "${OPEN_BUTTON}".`;
+/** The line for a picture the app names by an address on the internet. */
+export const LIVE_PICTURES_LINE = `Pictures from the internet are not shown here. The app in your browser shows them: press "${OPEN_BUTTON}".`;
+/** The line when a screen of the app is too large to be sent to the page. */
+export const LIVE_TOO_LARGE = `This screen of the app is too large to show here. Press "${OPEN_BUTTON}".`;
+/** The line when the app says it did not open for this person (a permission it needs, or a failure). */
+export const LIVE_NOT_OPEN = `The app did not open here. Press "${OPEN_BUTTON}" to see why.`;
+/** The line for anything else the host said that was too large to be carried to the page. */
+export const LIVE_PART_TOO_LARGE = `The app said something that cannot be shown here. Press "${OPEN_BUTTON}" to see it.`;
+/** What the painter is told when a press of the person's did not reach the app. */
+export const LIVE_NOT_SENT = 'This did not reach the app. Try again in a moment.';
+/** Longest message of the tools the page shows. */
+export const MAX_REFUSAL = 300;
+
+export const CANCEL_BUTTON = 'Cancel';
+
+/** The notice while a step of the person's waits (choosing a file, taking a photo, saving, sharing), which cannot be taken in the chat. */
+export function stepWaitingLine(step: unknown): string {
+  const name = typeof step === 'string' && Object.prototype.hasOwnProperty.call(STEP_NAMES, step) ? STEP_NAMES[step]! : UNKNOWN_STEP;
+  return `The app is waiting for you to ${name}. That cannot be done in the chat.`;
+}
+
+/** The notice while a permission request waits that is answered in the browser, not here. */
+export const ASK_IN_BROWSER = 'The app is asking for your permission. Answer it in your browser.';
+
+/** The notice while a request of the app's to the person waits that this page cannot show (too large to be carried here, or one the sheet cannot show). */
+export const ASK_NOT_SHOWN = 'The app is asking you something that cannot be shown here. Answer it in your browser.';
+
+/** The line when the tools refused an answer because its question no longer waits. */
+export const NO_LONGER_WAITING = 'That question is no longer waiting.';
+
+/** The line for a notification the app sent: the app's title and body, joined and quoted. */
+export function liveNotificationLine(title: unknown, body?: unknown): string {
+  const t = cleanText(title, MAX_LINE);
+  const b = cleanText(body, MAX_LINE);
+  const joined = b === '' ? t : t === '' ? b : /[.!?:]$/u.test(t) ? `${t} ${b}` : `${t}. ${b}`;
+  return `The app sent a notification: ${quoted(joined)}`;
+}
+
+/** The tools' own words for a refusal, cleaned and cut; a fixed sentence when they gave none. */
+export function refusalLine(message: unknown): string {
+  const m = cleanText(message, MAX_REFUSAL);
+  return m === '' ? 'The app could not be reached from here.' : m;
 }
 
 /** The text of one of the page's own lines. */
@@ -127,4 +202,13 @@ export function lineText(line: ScreenLine): string {
     default:
       return '';
   }
+}
+
+/** What the page says after a refusal of the tools that trying again from here cannot help: the app is not one this page may show any more. */
+export const ASK_TO_OPEN = 'Ask in the chat to open it.';
+
+/** The tools' own words for such a refusal, then what to do; nothing is added to words that already say what to ask in the chat. */
+export function cannotRetryLine(message: string): string {
+  if (/\bask in the chat\b/iu.test(message)) return message;
+  return /[.!?]$/u.test(message) ? `${message} ${ASK_TO_OPEN}` : `${message}. ${ASK_TO_OPEN}`;
 }

@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CANNOT_SHOW, packScript, screenPage } from '../src/screen-page.ts';
-import { checkApp, checkCannot, checkPolicy, checkQuiet, framedDocument, withChrome } from './screen-browser-host.ts';
+import { checkApp, checkCannot, checkPolicy, checkQuiet, FAKE_ADDRESS, framedDocument, withChrome } from './screen-browser-host.ts';
 import type { AppCase } from './screen-browser-host.ts';
 
 const CHROME = process.env['OAD_CHROME'];
@@ -77,8 +77,8 @@ export function longList(): Record<string, unknown> {
 }
 
 const CASES: AppCase[] = [
-  { name: 'a small app', data: { oadScreen: 1, app: 'counter', definition: counter(), version: '1' }, expect: 'Count 0', press: 'Add one', after: 'Count 1', tall: false },
-  { name: 'a long app', data: { oadScreen: 1, app: 'long-list', definition: longList(), version: '1' }, expect: 'Row number 80', press: 'Mark all', after: 'Marked yes', tall: true },
+  { name: 'a small app', data: { oadScreen: 1, app: 'counter', definition: counter(), version: '1', address: FAKE_ADDRESS }, expect: 'Count 0', press: 'Add one', after: 'Count 1', tall: false },
+  { name: 'a long app', data: { oadScreen: 1, app: 'long-list', definition: longList(), version: '1', address: FAKE_ADDRESS }, expect: 'Row number 80', press: 'Mark all', after: 'Marked yes', tall: true },
 ];
 
 test('the screen in a real browser draws the app, sends only what it may, and keeps its own words in view', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 100_000 }, async (t) => {

@@ -17,7 +17,7 @@ import { explainChange, renderChange, renderText } from '@openappdefinition/insp
 import type { Change, ChangeExplanation, Line } from '@openappdefinition/inspect';
 import { readBounded } from './drafts-files.ts';
 import { MAX_THREADS, ThreadPool } from './drafts-threads.ts';
-import type { Ended } from './drafts-threads.ts';
+import type { Ended, FollowUp, WaitBudget } from './drafts-threads.ts';
 import { LOOK_HEAP_MB } from './look-thread.ts';
 import { MAX_LOOK_FILE_BYTES } from './look.ts';
 
@@ -269,8 +269,44 @@ export interface ThreadOptions {
   signal?: AbortSignal;
   /** How long the job waits for a thread, at most, in milliseconds. Default the pool's. */
   waitMs?: number;
+  /** A budget of waiting for a thread the job shares with the other jobs of one call. */
+  budget?: WaitBudget;
+  /**
+   * A time over this, in milliseconds, taken in the first job a thread ran,
+   * is taken once more in the same thread, and only that second time is
+   * given: a new thread is many times slower at its first job than a warm
+   * one. Default none.
+   */
+  retimeOverMs?: number;
   /** Told once the thread has begun the job. */
   started?: () => void;
+}
+
+/** The options of a job for the pool, as far as the job's kind does not decide them. */
+function poolOptions(options: ThreadOptions): { waitMs?: number; signal?: AbortSignal; budget?: WaitBudget } {
+  return {
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.budget === undefined ? {} : { budget: options.budget }),
+  };
+}
+
+/** Whether a time is one to take again by `retimeOverMs`. */
+function overBound(timed: Timed | undefined, options: ThreadOptions): boolean {
+  return options.retimeOverMs !== undefined && typeof timed === 'object' && timed.ms > options.retimeOverMs;
+}
+
+/** A check job of the files given, as a follow-up whose time is given to `withTime`. */
+function retime<T>(input: CheckInput, withTime: (timed: Timed) => T): FollowUp<T> {
+  return {
+    job: 'check',
+    input,
+    handle: (m) => {
+      const timed = m['kind'] === 'checked' ? timedOf(m) : undefined;
+      return { result: withTime(timed ?? 'not-in-time'), clean: timed !== undefined };
+    },
+    ended: (why) => withTime(untimed(why)),
+  };
 }
 
 /**
@@ -294,9 +330,10 @@ export async function explainInThread(input: ExplainInput, timeoutMs: number, op
     job: 'explain',
     input,
     timeoutMs,
-    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...poolOptions(options),
     ...(options.started === undefined ? {} : { started: options.started }),
+    // The version after is timed once more when its time from a new thread is over the bound: what was worked out is kept, and the second time is given.
+    again: (r) => (overBound(r.timed, options) ? retime({ definition: input.after, sample: input.afterSample ?? false, within: input.within, data: input.data }, (t) => ({ ...r, timed: t })) : undefined),
     handle: (m) => {
       // The thread says when the version before has loaded, then how long the version after took to load and check.
       if (m['kind'] === 'before-loaded') return undefined;
@@ -340,13 +377,13 @@ export function checkInThread(input: CheckInput, timeoutMs: number, options: Thr
     job: 'check',
     input,
     timeoutMs,
-    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...poolOptions(options),
     handle: (m) => {
       const timed = m['kind'] === 'checked' ? timedOf(m) : undefined;
       return { result: timed ?? 'not-in-time', clean: timed !== undefined };
     },
     ended: untimed,
+    again: (r) => (overBound(r, options) ? retime(input, (t) => t) : undefined),
   });
 }
 
@@ -366,8 +403,7 @@ export function undoInThread(input: { history: History; current: unknown; base?:
     job: 'undo',
     input,
     timeoutMs,
-    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...poolOptions(options),
     handle: (m) =>
       m['kind'] === 'undone' && isHistory(m['history'])
         ? { result: { ok: true, history: m['history'], document: m['document'] }, clean: true }

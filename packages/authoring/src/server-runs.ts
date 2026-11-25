@@ -10,8 +10,8 @@ import { DEFAULT_PERSON, HostError, runApp, terminalText } from '@openappdefinit
 import type { RunOptions, RunningApp } from '@openappdefinition/host';
 import { draftNameProblem } from './drafts.ts';
 import type { DraftRefusal, Drafts, StartCopy } from './drafts.ts';
-import { BROWSER_DEVICE, CHAT_DEVICE, OwnerRecords, sameDigests } from './server-owner.ts';
-import type { FileDigests, RunRecord } from './server-owner.ts';
+import { BROWSER_DEVICE, CHAT_DEVICE, OwnerRecords, heldWords, sameDigests } from './server-owner.ts';
+import type { FileDigests, HeldBack, RunRecord } from './server-owner.ts';
 
 /** Drafts that run at once, at most, by default. */
 export const MAX_RUNNING = 3;
@@ -25,6 +25,19 @@ export const MAX_START_CHECK_MS = 2000;
 export const MAX_LOG_LINES = 200;
 /** How often the drafts that run here are looked at for a change written by another process, in milliseconds. */
 export const FOLLOW_MS = 1000;
+/**
+ * When a version whose checks could not be timed in time is timed again by
+ * the follower, in milliseconds after each such timing: after the first,
+ * then after the second; after the third it is left until its files change
+ * or an `open` asks.
+ */
+export const NOT_IN_TIME_AGAIN_MS: readonly number[] = Object.freeze([5000, 30_000]);
+/**
+ * The longest `locate` waits, in milliseconds, for a draft's app that is
+ * between two versions at that moment: the one before has stopped serving
+ * and the one started in its place does not serve, or has no record, yet.
+ */
+export const BETWEEN_VERSIONS_MS = 2000;
 
 /** What became of a running draft after a change. */
 export type Replaced =
@@ -34,8 +47,13 @@ export type Replaced =
   | { state: 'stopped'; words: string }
   /** The version was not started, since its checks took `ms` milliseconds, more than `max`, or were not timed: see `NotTimed`. */
   | { state: 'too-slow'; ms: number | NotTimed; max: number }
-  /** The app runs in another process on the same drafts folder, which starts the version on disk by itself. */
-  | { state: 'elsewhere' };
+  /**
+   * The app runs in another process on the same drafts folder, which starts
+   * the version on disk by itself: `started` once it runs the files on disk,
+   * `held` once it held them back, and neither when it had not looked at them
+   * within a bounded wait, so that nothing is known either way.
+   */
+  | { state: 'elsewhere'; started?: true; held?: HeldBack };
 
 /**
  * Why a version's checks were not timed: 'not-in-time' when the thread was
@@ -91,13 +109,26 @@ interface Run {
   digest: string;
   /** The key of the definition and sample document this run was started with, as its time was kept. */
   key: string;
+  /** When the app was last used through these tools, in milliseconds of `Date.now()`, the clock the host keeps `lastActed` by. */
   used: number;
-  /** The record written for it in the draft's data folder. */
+  /** When the app was started, not in place, as an ISO time: kept by every start in place. */
+  started: string;
+  /** The record written for it in the draft's data folder; written again by the follower while it could not be written. */
   record?: RunRecord;
+  /** Why the files of `seen` do not run, when they were held back. */
+  held?: HeldBack;
   /** The draft's files that run, and the draft's files as last looked at, by their digests. */
   ran?: FileDigests;
   seen?: FileDigests;
+  /** The files of `seen`, held back since their checks could not be timed in time: how many timings said so, and when the follower times them again. */
+  again?: { seen: FileDigests; tries: number; at: number | undefined };
 }
+
+/** Why no app is started while the tools close, in words for a model. */
+export const STOPPING_WORDS = 'These tools are closing, so no app is started.';
+
+/** How a note begins that says an address serves an older version, whether its definition or its sample data changed since. */
+const BEFORE_NOTE = 'This address serves the version that ran before, with the definition and sample data it started with:';
 
 /** Whether a start failed since another process holds the draft's data. */
 function inUse(e: unknown): boolean {
@@ -108,9 +139,8 @@ function inUse(e: unknown): boolean {
 export function slowWords(ms: number | NotTimed, max: number): string {
   if (ms === 'busy') return 'the tools were busy with other work, so its checks were not timed yet; open_app times them and starts it in a moment';
   if (ms === 'changed') return 'its files changed while its checks were timed; open_app times them again';
-  const took = ms === 'not-in-time' ? 'it could not be checked in time' : `checking it took ${ms} ms`;
-  const next = ms === 'not-in-time' ? 'open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app' : 'make the definition smaller or simpler with change_app';
-  return `${took} in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${max} ms; ${next}`;
+  if (ms === 'not-in-time') return 'it could not be checked in time; open_app checks it again and starts it when that is quick enough, or make the definition or its sample data smaller or simpler with change_app';
+  return `checking it took ${ms} ms, and an app is started only when that takes at most ${max} ms; make the definition or its sample data smaller or simpler with change_app`;
 }
 
 /** What a start stopped to make room, in words for a model. */
@@ -145,12 +175,15 @@ export class DraftRuns {
   private readonly maxCheck: number;
   private readonly runs = new Map<string, Run>();
   private readonly logs = new Map<string, string[]>();
-  private uses = 0;
+  /** The last time given to a use: each later use gets a later one, even within one millisecond. */
+  private lastUse = 0;
   private stopping = false;
   /** Starts happen one at a time, so the count of drafts that run is never passed. */
   private starts: Promise<void> = Promise.resolve();
   /** Starts in place of a running draft that are under way, which closing waits for. */
   private readonly pending = new Set<Promise<Replaced>>();
+  /** For each draft whose start in place is past its timing and under way, a promise that settles once it ended and the record of what runs then is written. */
+  private readonly between = new Map<string, { done: Promise<void>; end: () => void }>();
   /** The records of who runs each draft, shared with the other processes on the drafts folder. */
   readonly owners: OwnerRecords;
   private ticker: ReturnType<typeof setInterval> | undefined;
@@ -180,9 +213,41 @@ export class DraftRuns {
     return (await this.owners.live(name)) !== undefined ? 'elsewhere' : 'nowhere';
   }
 
-  /** The digest of the definition the running version of the draft was started with, or undefined when it does not run. */
-  startedDigest(name: string): string | undefined {
-    return this.runs.get(name)?.digest;
+  /**
+   * Whether the draft runs here as its files are on disk now: the definition
+   * and the sample document that run are, byte for byte, the files there now
+   * (so their key is the files' key too). Read from a `stat` of each file,
+   * and the files themselves only when a `stat` changed; it never waits for
+   * work on the draft.
+   */
+  async current(name: string): Promise<boolean> {
+    const run = this.runs.get(name);
+    return run !== undefined && sameDigests(await this.owners.digests(name), run.ran);
+  }
+
+  /**
+   * Counts a use of the draft's app that runs here: the person acted in it
+   * through the chat's page (pressed, typed, answered, uploaded). A start
+   * that needs room closes the app used least recently, where an app is
+   * used when it was started or opened by a tool, or acted in so, or when
+   * the person last acted in any page of it, the one in their browser
+   * included, as the host says (`lastActed`). A poll is no use.
+   */
+  noteUse(name: string): void {
+    const run = this.runs.get(name);
+    if (run !== undefined) run.used = this.useNow();
+  }
+
+  /** The time of a use now, by `Date.now()`, and always later than the use before. */
+  private useNow(): number {
+    this.lastUse = Math.max(Date.now(), this.lastUse + 1);
+    return this.lastUse;
+  }
+
+  /** When a run was last used: through these tools, or by the person in any page of the app, whichever is later. */
+  private static lastUsed(run: Run): number {
+    const acted = run.running.lastActed;
+    return Math.max(run.used, typeof acted === 'number' && Number.isFinite(acted) ? acted : 0);
   }
 
   /** The names of the drafts that run. */
@@ -251,18 +316,19 @@ export class DraftRuns {
    * it: afterwards the time kept for its files says whether a start would go
    * ahead. The files are copied as a start copies them, the copy is looked at
    * unless a look already opened the definition, timed in a thread unless a
-   * time is kept for exactly those files, and removed. Run it inside the
-   * draft's `exclusive`.
+   * time is kept for exactly those files, and removed. `timed` is what the
+   * timing gave: a time, or why there is none. Run it inside the draft's
+   * `exclusive`.
    */
-  async timeForStart(name: string): Promise<{ ok: true; digest: string; key: string } | DraftRefusal> {
+  async timeForStart(name: string): Promise<{ ok: true; digest: string; key: string; timed: number | NotTimed | 'closed' } | DraftRefusal> {
     const checked = await this.drafts.check(name);
     if (!checked.ok) return checked;
     const prepared = await this.drafts.copyForStart(name);
     if (!prepared.ok) return prepared;
     const copy = prepared.copy;
     try {
-      await this.drafts.timeStart(name, copy, true);
-      return { ok: true, digest: copy.digest, key: copy.key };
+      const timed = await this.drafts.timeStart(name, copy, true);
+      return { ok: true, digest: copy.digest, key: copy.key, timed };
     } finally {
       await copy.dispose();
     }
@@ -284,7 +350,7 @@ export class DraftRuns {
    * refuses the same way.
    */
   async open(name: string): Promise<Opened | (DraftRefusal & { measured?: true })> {
-    if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
+    if (this.stopping) return { ok: false, message: STOPPING_WORDS };
     // Another process that runs the draft is answered for: nothing is started here.
     const other = this.runs.has(name) ? undefined : await this.foundElsewhere(name);
     if (other !== undefined) return other;
@@ -297,17 +363,18 @@ export class DraftRuns {
     try {
       const run = this.runs.get(name);
       if (run !== undefined && run.running.serving !== false) {
-        run.used = ++this.uses;
-        if (run.digest === copy.digest) return { ok: true, url: run.running.url, started: false, current: true, stopped: [] };
+        run.used = this.useNow();
+        // What runs is named by its key: the definition and the sample document it was started with.
+        if (run.key === copy.key) return { ok: true, url: run.running.url, started: false, current: true, stopped: [] };
         const replaced = await this.tracked(this.replaceRecorded(name, prepared, true));
         const now = this.runs.get(name);
-        if (replaced.state === 'replaced' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: true, note: 'The app was started again with the definition as it is now; the open page follows by itself.', stopped: [] };
-        if (replaced.state === 'refused' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: false, note: `This address serves the version that ran before: the host did not start the definition as it is now, in its words: ${replaced.words}`, stopped: [] };
-        if (replaced.state === 'too-slow' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: false, note: `This address serves the version that ran before: the definition as it is now was not started, since ${slowWords(replaced.ms, replaced.max)}.`, stopped: [] };
+        if (replaced.state === 'replaced' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: true, note: 'The app was started again as its files are now; the open page follows by itself.', stopped: [] };
+        if (replaced.state === 'refused' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: false, note: `${BEFORE_NOTE} the host did not start the app as its files are now, in its words: ${replaced.words}`, stopped: [] };
+        if (replaced.state === 'too-slow' && now !== undefined) return { ok: true, url: now.running.url, started: false, current: false, note: `${BEFORE_NOTE} the app as its files are now was not started, since ${slowWords(replaced.ms, replaced.max)}.`, stopped: [] };
       }
       // A version whose checks were never timed in this process, or could not be timed in time, is timed here, in a thread: only then may it start.
       const ms = this.tooSlow(await this.drafts.timeStart(name, copy, true));
-      if (ms === 'closed') return { ok: false, message: 'The server is stopping, so no app is started.' };
+      if (ms === 'closed') return { ok: false, message: STOPPING_WORDS };
       if (ms !== undefined) return { ok: false, message: `The app "${name}" was not started, since ${slowWords(ms, this.maxCheck)}.`, ...(typeof ms === 'number' ? { measured: true as const } : {}) };
       const gone = this.runs.get(name);
       this.runs.delete(name);
@@ -347,19 +414,29 @@ export class DraftRuns {
     const live = wait ? await this.owners.waitForLive(name) : await this.owners.live(name);
     if (live === undefined) return undefined;
     const r = (await this.owners.caughtUp(name)) ?? live;
-    const current = sameDigests(await this.owners.digests(name), r.runs);
-    return { ok: true, url: r.browser, started: false, current, stopped: [], elsewhere: true, ...(current ? {} : { note: 'This address serves the version that ran before: the app runs in another copy of these tools, which has not started the definition as it is now.' }) };
+    const disk = await this.owners.digests(name);
+    const current = sameDigests(disk, r.runs);
+    if (current) return { ok: true, url: r.browser, started: false, current, stopped: [], elsewhere: true };
+    // The reason the process that runs it gives, in the words a model is given there, when it held back the files as they are now.
+    const held = sameDigests(disk, r.seen) ? r.held : undefined;
+    const note =
+      held === undefined
+        ? `${BEFORE_NOTE} the app as its files are now has not been started yet.`
+        : held.state === 'refused'
+          ? `${BEFORE_NOTE} the host did not start the app as its files are now, in its words: ${held.words}`
+          : `${BEFORE_NOTE} the app as its files are now was not started, since ${held.words}.`;
+    return { ok: true, url: r.browser, started: false, current, stopped: [], elsewhere: true, note };
   }
 
   /** Starts a start copy of the draft here, making room first; `inUse`, with the drafts stopped to make room, when another process holds its data. */
   private startHere(name: string, prepared: Prepared): Promise<Opened | DraftRefusal | { inUse: string[] }> {
     const copy = prepared.copy;
     return this.oneStart(async (): Promise<Opened | DraftRefusal | { inUse: string[] }> => {
-      if (this.stopping) return { ok: false, message: 'The server is stopping, so no app is started.' };
+      if (this.stopping) return { ok: false, message: STOPPING_WORDS };
       const stopped: string[] = [];
       while (this.runs.size >= this.max) {
         let oldest: [string, Run] | undefined;
-        for (const entry of this.runs) if (oldest === undefined || entry[1].used < oldest[1].used) oldest = entry;
+        for (const entry of this.runs) if (oldest === undefined || DraftRuns.lastUsed(entry[1]) < DraftRuns.lastUsed(oldest[1])) oldest = entry;
         if (oldest === undefined) break;
         // Taken out of the list first, so that a change of it meanwhile finds it not running.
         this.runs.delete(oldest[0]);
@@ -375,34 +452,62 @@ export class DraftRuns {
         const also = stopped.length === 0 ? '' : ` ${stoppedWords(stopped, this.max)}`;
         return { ok: false, message: `The app "${name}" could not be started. The host's words: ${hostWords(e, undefined, this.copyWords(name, copy))}${also}` };
       }
-      const run: Run = { running, digest: copy.digest, key: copy.key, used: ++this.uses };
-      await this.recorded(name, run, prepared, new Date().toISOString());
+      const run: Run = { running, digest: copy.digest, key: copy.key, used: this.useNow(), started: new Date().toISOString() };
       this.runs.set(name, run);
+      await this.recorded(name, run, prepared);
       this.startFollowing();
       return { ok: true, url: running.url, started: true, current: true, stopped };
     });
   }
 
-  /** Keeps what a run was started from, by the digests of the draft's files, and writes its record for the other processes on the drafts folder. */
-  private async recorded(name: string, run: Run, prepared: Prepared, started: string): Promise<void> {
+  /**
+   * Keeps what a run was started from, by the digests of the draft's files,
+   * and writes its record for the other processes on the drafts folder. When
+   * the digests could not be read or the record could not be written, the
+   * follower does it at its next look.
+   */
+  private async recorded(name: string, run: Run, prepared: Prepared): Promise<void> {
     const seen = prepared.seen;
     if (seen === undefined) return;
     if (prepared.ran !== undefined) run.ran = prepared.ran;
     run.seen = seen;
-    const record = await this.owners.recordFor(run.running, started, prepared.ran ?? seen, seen);
-    if (record === undefined) return;
-    run.record = record;
-    await this.owners.write(name, record);
+    await this.writeRecord(name, run);
   }
 
-  /** A version that was not started in place of the one that runs: the files as they were looked at are kept, so that they are not tried again until they change. */
-  private async heldBack(name: string, run: Run, seen: FileDigests | undefined): Promise<void> {
+  /** Writes the record of a run that runs here, with its proof read from its own chat address; nothing when that address did not answer, or the files were never read. */
+  private async writeRecord(name: string, run: Run): Promise<void> {
+    if (run.seen === undefined) return;
+    const made = await this.owners.recordFor(name, run.running, run.started, run.ran ?? run.seen, run.seen);
+    // A run closed meanwhile gets no record.
+    if (made === undefined || this.stopping || this.runs.get(name) !== run) return;
+    const record: RunRecord = run.held === undefined ? made : { ...made, held: run.held };
+    if (await this.owners.write(name, record)) run.record = record;
+  }
+
+  /**
+   * A version that was not started in place of the one that runs: the files
+   * as they were looked at are kept, so that they are not tried again until
+   * they change, and the record says why they do not run (`held`), in the
+   * words a model is given here. Without `held`, the files looked at are the
+   * ones that run, and the record says nothing is held back.
+   */
+  private async heldBack(name: string, run: Run, seen: FileDigests | undefined, held?: HeldBack): Promise<void> {
     if (seen === undefined) return;
     run.seen = seen;
+    if (held === undefined) delete run.held;
+    else run.held = held;
     if (run.record !== undefined) {
-      run.record = { ...run.record, seen };
+      const { held: _was, ...rest } = run.record;
+      run.record = { ...rest, seen, ...(held === undefined ? {} : { held }) };
       await this.owners.write(name, run.record);
     }
+  }
+
+  /** Why a version was held back, as a record keeps it, from what its start in place gave; undefined for one that was not judged. */
+  private heldOf(replaced: Replaced): HeldBack | undefined {
+    if (replaced.state === 'refused') return { state: 'refused', words: heldWords(replaced.words, this.drafts.folder) };
+    if (replaced.state !== 'too-slow' || replaced.ms === 'busy' || replaced.ms === 'changed') return undefined;
+    return { state: replaced.ms === 'not-in-time' ? 'not-in-time' : 'too-slow', words: heldWords(slowWords(replaced.ms, replaced.max), this.drafts.folder) };
   }
 
   /** The digest and key of the definition and sample document the running version of a draft was started with; undefined when it does not run. */
@@ -429,28 +534,74 @@ export class DraftRuns {
     return pending;
   }
 
+  /**
+   * What became of the files on disk in another process that runs the
+   * draft, after a bounded wait for it to have looked at them: started, held
+   * back (with the reason its record gives), or not known. Not running when
+   * no process runs it.
+   */
+  private async replacedElsewhere(name: string): Promise<Replaced> {
+    if (draftNameProblem(name) !== undefined || !(await this.drafts.check(name)).ok) return { state: 'not-running' };
+    const r = await this.owners.caughtUp(name);
+    if (r === undefined) return { state: 'not-running' };
+    const disk = await this.owners.digests(name);
+    if (sameDigests(disk, r.runs)) return { state: 'elsewhere', started: true };
+    if (sameDigests(disk, r.seen) && r.held !== undefined) return { state: 'elsewhere', held: r.held };
+    return { state: 'elsewhere' };
+  }
+
+  /** After a version was held back: one that could not be timed in time is timed again by the follower, a bounded number of times; any other is left until its files change. */
+  private timeAgainLater(run: Run, held: HeldBack, seen: FileDigests | undefined): void {
+    if (held.state !== 'not-in-time' || seen === undefined) {
+      run.again = undefined;
+      return;
+    }
+    const tries = run.again !== undefined && sameDigests(run.again.seen, seen) ? run.again.tries + 1 : 1;
+    const wait = NOT_IN_TIME_AGAIN_MS[tries - 1];
+    run.again = { seen, tries, at: wait === undefined ? undefined : Date.now() + wait };
+  }
+
   /** Starts the start copy given, or one made now, in place of the running version, and keeps the draft's record true. */
   private async replaceRecorded(name: string, given: Prepared | undefined, again: boolean): Promise<Replaced> {
     const before = this.runs.get(name);
-    if (before === undefined) return !this.stopping && (await this.where(name)) === 'elsewhere' ? { state: 'elsewhere' } : { state: 'not-running' };
+    if (before === undefined) return this.stopping ? { state: 'not-running' } : this.replacedElsewhere(name);
     if (this.stopping) return { state: 'not-running' };
     let prepared = given;
     if (prepared === undefined) {
       const made = await this.prepare(name);
       if (!made.ok) {
-        await this.heldBack(name, before, made.seen);
-        return { state: 'refused', words: made.refusal.message };
+        const refused: Replaced = { state: 'refused', words: made.refusal.message };
+        await this.heldBack(name, before, made.seen, this.heldOf(refused));
+        before.again = undefined;
+        return refused;
       }
       prepared = made.prepared;
     }
     try {
-      const replaced = await this.replaceNow(name, prepared.copy, again);
-      const now = this.runs.get(name);
-      if (replaced.state === 'replaced' && now !== undefined && now !== before) await this.recorded(name, now, prepared, before.record?.started ?? new Date().toISOString());
-      // Held back: the version before keeps running. A version that got no thread, or whose files changed while they were timed, was not judged, and is tried again.
-      else if (now === before && (replaced.state === 'refused' || (replaced.state === 'too-slow' && replaced.ms !== 'busy' && replaced.ms !== 'changed'))) await this.heldBack(name, before, prepared.seen);
-      else if (now === undefined) await this.forget(name, before);
-      return replaced;
+      if (prepared.copy.key === before.key && prepared.ran !== undefined) {
+        // The files hold what runs (written again, in another layout, or not known until now): nothing is started, and the record says so.
+        before.ran = prepared.ran;
+        await this.heldBack(name, before, prepared.seen);
+        before.again = undefined;
+        if (before.record === undefined) await this.writeRecord(name, before);
+        return { state: 'replaced', version: terminalText(before.running.version ?? '', 40) };
+      }
+      try {
+        const replaced = await this.replaceNow(name, prepared.copy, again);
+        const now = this.runs.get(name);
+        const held = this.heldOf(replaced);
+        if (replaced.state === 'replaced' && now !== undefined && now !== before) await this.recorded(name, now, prepared);
+        // Held back: the version before keeps running. A version that got no thread, or whose files changed while they were timed, was not judged, and is tried again at the next look.
+        else if (now === before && held !== undefined) {
+          await this.heldBack(name, before, prepared.seen, held);
+          this.timeAgainLater(before, held, prepared.seen);
+        } else if (now === undefined) await this.forget(name, before);
+        return replaced;
+      } finally {
+        // The start in place has ended and what runs now has its record, or never will by this start: `locate` waits no longer.
+        this.between.get(name)?.end();
+        this.between.delete(name);
+      }
     } finally {
       if (given === undefined) await prepared.copy.dispose();
     }
@@ -463,6 +614,9 @@ export class DraftRuns {
     const ms = this.tooSlow(await this.drafts.timeStart(name, copy, again));
     if (ms === 'closed') return { state: 'not-running' };
     if (ms !== undefined) return { state: 'too-slow', ms, max: this.maxCheck };
+    // From here until what runs has its record, `locate` may find the app between two versions, and waits for this.
+    let end!: () => void;
+    this.between.set(name, { done: new Promise<void>((r) => (end = r)), end });
     let next: RunningApp;
     try {
       next = await runApp({ ...this.options(name, copy), replaces: run.running });
@@ -476,7 +630,12 @@ export class DraftRuns {
       this.runs.delete(name);
       return { state: 'not-running' };
     }
-    this.runs.set(name, { running: next, digest: copy.digest, key: copy.key, used: ++this.uses });
+    // The draft was closed meanwhile, to make room or for good: what was started in its place is closed too, and does not come back.
+    if (this.runs.get(name) !== run) {
+      await next.close().catch(() => {});
+      return { state: 'not-running' };
+    }
+    this.runs.set(name, { running: next, digest: copy.digest, key: copy.key, used: this.useNow(), started: run.started });
     return { state: 'replaced', version: terminalText(next.version ?? '', 40) };
   }
 
@@ -488,35 +647,81 @@ export class DraftRuns {
    */
   async follow(name: string): Promise<void> {
     const run = this.runs.get(name);
-    if (run === undefined || this.stopping || run.seen === undefined) return;
-    if (sameDigests(await this.owners.digests(name), run.seen)) return;
+    if (run === undefined || this.stopping) return;
+    if (run.seen !== undefined && run.record !== undefined && sameDigests(await this.owners.digests(name), run.seen) && !this.dueAgain(run)) return;
     await this.drafts.exclusive(name, async () => {
       const now = this.runs.get(name);
-      if (now === undefined || this.stopping || now.seen === undefined) return;
+      if (now === undefined || this.stopping) return;
       const disk = await this.owners.digests(name);
-      if (disk === undefined || sameDigests(disk, now.seen)) return;
+      if (disk === undefined || now.seen === undefined) {
+        // Files that could not be read are looked at again at the next look. Files never read since the start are started in place once they can be, which needs no start when they hold what runs.
+        if (disk !== undefined) await this.replace(name);
+        else if (now.record === undefined) await this.writeRecord(name, now);
+        return;
+      }
+      if (sameDigests(disk, now.seen)) {
+        // A version held back since its checks could not be timed in time is timed again when that is due.
+        if (this.dueAgain(now)) await this.tracked(this.replaceRecorded(name, undefined, true));
+        else if (now.record === undefined) await this.writeRecord(name, now);
+        return;
+      }
       if (sameDigests(disk, now.ran)) {
-        // Written again as it was: nothing to start.
+        // Written again as it was: nothing to start, and nothing is held back.
         await this.heldBack(name, now, disk);
+        now.again = undefined;
+        if (now.record === undefined) await this.writeRecord(name, now);
         return;
       }
       await this.replace(name);
-    });
+      // No time of its own to wait for a thread: a timing that finds none is tried again at the next look, and a caller waiting for the draft never waits for the follower's wait.
+    }, 0);
   }
 
-  /** The draft's app as the chat's page reaches it: here, after a change on disk was followed, or in another process once it has looked at the files on disk. */
-  async locate(name: string): Promise<AppAt | undefined> {
+  /** Whether the follower times again the files a run held back as not timed in time. */
+  private dueAgain(run: Run): boolean {
+    return run.again !== undefined && run.again.at !== undefined && Date.now() >= run.again.at && sameDigests(run.again.seen, run.seen);
+  }
+
+  /**
+   * The draft's app as the chat's page reaches it: here, after a change on
+   * disk was followed, or in another process once it has looked at the files
+   * on disk. With `poll`, nothing is waited for: the answer is what is known
+   * now. `current` compares what runs with the files on disk now, so it is
+   * false while a newer version waits to be started or was held back.
+   *
+   * An app that runs here and is between two versions at this moment, since
+   * a start in place has closed the one before and the next does not serve
+   * yet or has no record yet, is not "nothing runs": that is waited for, a
+   * poll too, for at most `BETWEEN_VERSIONS_MS`, and the answer is what runs
+   * then. A poll never waits while the next version is timed or checked,
+   * since the one before serves meanwhile.
+   */
+  async locate(name: string, options: { poll?: boolean } = {}): Promise<AppAt | undefined> {
+    const poll = options.poll === true;
     if (this.runs.has(name)) {
-      await this.follow(name);
+      // A poll never waits for a change on disk to be started; the follower starts it by itself.
+      if (!poll) await this.follow(name);
+      await this.betweenVersions(name);
       const run = this.runs.get(name);
       const r = run?.record;
       if (run === undefined || r === undefined || run.running.serving === false) return undefined;
-      return { here: true, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, version: r.version, current: sameDigests(run.ran, run.seen) };
+      return { here: true, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, version: r.version, current: sameDigests(run.ran, await this.owners.digests(name)) };
     }
     if (draftNameProblem(name) !== undefined || !(await this.drafts.check(name)).ok) return undefined;
-    const r = await this.owners.caughtUp(name);
+    // A poll is answered with what the record says now; any other call first waits a bounded time for the other process to look at the files.
+    const r = poll ? await this.owners.live(name) : await this.owners.caughtUp(name);
     if (r === undefined) return undefined;
-    return { here: false, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, version: r.version, current: sameDigests(r.runs, r.seen) };
+    return { here: false, browser: r.browser, chat: r.chat, mark: r.mark, run: r.run, version: r.version, current: sameDigests(r.runs, await this.owners.digests(name)) };
+  }
+
+  /** Waits, for at most `BETWEEN_VERSIONS_MS`, while the draft's app here is between two versions: a start in place is under way and what runs does not serve or has no record. */
+  private async betweenVersions(name: string): Promise<void> {
+    const pending = this.between.get(name)?.done;
+    const run = this.runs.get(name);
+    if (pending === undefined || run === undefined || (run.record !== undefined && run.running.serving !== false)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([pending, new Promise<void>((r) => (timer = setTimeout(r, BETWEEN_VERSIONS_MS)))]);
+    clearTimeout(timer);
   }
 
   /** Looks at the drafts that run here for a change on disk, about once a second, while any runs. */

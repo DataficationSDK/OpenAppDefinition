@@ -4,9 +4,10 @@ import { PAGE_NOTIFICATIONS, PAGE_REQUESTS } from '../src/screen/bridge.ts';
 import { isScreenData, isScreenMarker, MAX_DATA_CHARS, MAX_DATA_DEPTH, measureData, runScreen } from '../src/screen/frame-run.ts';
 import type { Screen } from '../src/screen/frame-run.ts';
 import { LINE_SHOWN_MS, MAX_SHOWN, MAX_WAITING } from '../src/screen/frame-lines.ts';
+import { createChrome, NOTICE_PRESS_MS } from '../src/screen/frame.ts';
 import type { StartApp } from '../src/screen/types.ts';
 import { CAPTION_PLAIN, CAPTION_SAMPLED, CODE_LINE, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE } from '../src/screen/words.ts';
-import { ALL_CAPABILITIES, fakeHost, fakeStart, hostContext, initializeResult, manualClock, screenData, settle } from './screen-frame-fakes.ts';
+import { ALL_CAPABILITIES, fakeHost, fakeStart, hostContext, initializeResult, manualClock, screenData, settle, TEST_KEY } from './screen-frame-fakes.ts';
 import type { FakeApp, FakeHost, ManualClock } from './screen-frame-fakes.ts';
 
 type T = { after(fn: () => Promise<void>): void };
@@ -22,7 +23,11 @@ interface Setup {
   text(): string;
 }
 
-async function setup(t: T, o: { caps?: Record<string, unknown>; ctx?: Record<string, unknown>; data?: unknown; result?: Record<string, unknown> | 'none'; sampled?: boolean; start?: StartApp; before?: (h: FakeHost) => void } = {}): Promise<Setup> {
+/**
+ * The page with a tool result. With `handle`, the result carries one in its `_meta`, and the chat product refuses the
+ * page's first call, so that the page shows the preview with a handle to call the tools with.
+ */
+async function setup(t: T, o: { caps?: Record<string, unknown>; ctx?: Record<string, unknown>; data?: unknown; result?: Record<string, unknown> | 'none'; sampled?: boolean; start?: StartApp; before?: (h: FakeHost) => void; handle?: string } = {}): Promise<Setup> {
   const host = fakeHost();
   t.after(() => host.close());
   o.before?.(host);
@@ -34,7 +39,12 @@ async function setup(t: T, o: { caps?: Record<string, unknown>; ctx?: Record<str
   host.answer('ui/initialize', initializeResult(o.caps ?? ALL_CAPABILITIES, o.ctx ?? hostContext()));
   await settle();
   if (o.result !== 'none') {
-    host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: o.result ?? { content: [{ type: 'text', text: 'Saved.' }], structuredContent: o.data ?? screenData() } });
+    host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: o.result ?? { content: [{ type: 'text', text: 'Saved.' }], structuredContent: o.data ?? screenData(), ...(o.handle !== undefined ? { _meta: { 'org.openappdefinition/handle': o.handle } } : {}) } });
+  }
+  await settle();
+  if (o.handle !== undefined && host.sent.some((m) => m.method === 'tools/call')) {
+    host.fail('tools/call');
+    await settle();
   }
   await clock.advance(20);
   return {
@@ -120,7 +130,7 @@ test('the app is started in the region with the host\'s mode, locale and time zo
   assert.ok(s.screen.chrome.region.textContent?.includes('The app is drawn here.'));
   assert.equal(s.screen.chrome.root.getAttribute('data-mode'), 'dark');
   // The region comes first, then the lines and the strip: the app draws inside its own element only.
-  assert.deepEqual([...s.screen.chrome.root.children].map((c) => c.className), ['oad-screen-app', 'oad-screen-lines', 'oad-screen-caption']);
+  assert.deepEqual([...s.screen.chrome.root.children].map((c) => c.className), ['oad-screen-app', 'oad-screen-notice', 'oad-screen-lines', 'oad-screen-caption']);
 });
 
 test('a second tool result is ignored', async (t) => {
@@ -205,17 +215,18 @@ test('teardown while the app is still starting stops it once it has started', as
 
 // Open in browser.
 
-test('Open in browser calls open_app with the name, then asks the host to open the address it gave', async (t) => {
-  const s = await setup(t);
-  assert.equal(s.host.methods().includes('tools/call'), false, 'no call is made without a press');
+test('Open in browser calls app_open_in_browser with the handle, then asks the host to open the address it gave', async (t) => {
+  const s = await setup(t, { handle: 'h-1' });
+  const before = s.host.methods().filter((m) => m === 'tools/call').length;
+  assert.equal(before, 1, 'only the first call, which the chat product refused, is made without a press');
   await press(s, 'Open in browser');
   const call = s.host.sent.at(-1)!;
-  assert.deepEqual(call.params, { name: 'open_app', arguments: { name: 'tasks' } });
+  assert.deepEqual(call.params, { name: 'app_open_in_browser', arguments: { handle: 'h-1', key: TEST_KEY } });
   assert.equal(buttonNamed(s, 'Open in browser')!.disabled, true);
   // A second press while the call runs makes no second call.
   buttonNamed(s, 'Open in browser')!.click();
   await settle();
-  assert.equal(s.host.methods().filter((m) => m === 'tools/call').length, 1);
+  assert.equal(s.host.methods().filter((m) => m === 'tools/call').length, 2);
   s.host.answer('tools/call', { content: [{ type: 'text', text: 'Opened.' }], structuredContent: { address: 'http://127.0.0.1:4555/tasks/' } });
   await settle();
   assert.deepEqual(s.host.sent.at(-1)!.params, { url: 'http://127.0.0.1:4555/tasks/' });
@@ -227,7 +238,7 @@ test('Open in browser calls open_app with the name, then asks the host to open t
 });
 
 test('an answer whose text holds only addresses that are not local opens nothing', async (t) => {
-  const s = await setup(t);
+  const s = await setup(t, { handle: 'h-1' });
   await press(s, 'Open in browser');
   s.host.answer('tools/call', { content: [{ type: 'text', text: 'Go to https://example.com or http://127.0.0.1@evil.example/ or javascript:alert(1)' }], structuredContent: { address: 'https://example.com' } });
   await settle();
@@ -237,17 +248,17 @@ test('an answer whose text holds only addresses that are not local opens nothing
   assert.equal(s.screen.chrome.root.querySelector('.oad-screen-address')!.hasAttribute('hidden'), true);
 });
 
-test('failing a structured address, the first local address in the text is used', async (t) => {
-  const s = await setup(t);
+test('failing a structured address, the first address on 127.0.0.1 in the text is used', async (t) => {
+  const s = await setup(t, { handle: 'h-1' });
   await press(s, 'Open in browser');
-  s.host.answer('tools/call', { content: [{ type: 'text', text: 'Not https://example.com but http://localhost:4600/tasks/.' }] });
+  s.host.answer('tools/call', { content: [{ type: 'text', text: 'Not https://example.com nor http://localhost:4500/x/ but http://127.0.0.1:4600/tasks/.' }] });
   await settle();
-  assert.deepEqual(s.host.sent.at(-1)!.params, { url: 'http://localhost:4600/tasks/' });
+  assert.deepEqual(s.host.sent.at(-1)!.params, { url: 'http://127.0.0.1:4600/tasks/' });
 });
 
 test('a call the chat product refused, or one with no answer within the wait, says the tools did not answer', async (t) => {
   const line = 'The tools did not answer. Ask in the chat to open "tasks" in your browser.';
-  const s = await setup(t);
+  const s = await setup(t, { handle: 'h-1' });
   await press(s, 'Open in browser');
   s.host.fail('tools/call');
   await settle();
@@ -261,8 +272,8 @@ test('a call the chat product refused, or one with no answer within the wait, sa
   assert.equal(s.host.methods().includes('ui/open-link'), false);
 });
 
-test('open_app that answers with an error says the app could not be opened from here, and shows nothing of the answer', async (t) => {
-  const s = await setup(t);
+test('app_open_in_browser that answers with an error says the app could not be opened from here, and shows nothing of the answer', async (t) => {
+  const s = await setup(t, { handle: 'h-1' });
   await press(s, 'Open in browser');
   s.host.answer('tools/call', { content: [{ type: 'text', text: 'The app "todo-list" could not be started. Ask about http://127.0.0.1:4100/tasks/ now.' }], isError: true });
   await settle();
@@ -277,6 +288,17 @@ test('without serverTools the address of the screen data is opened', async (t) =
   await press(s, 'Open in browser');
   assert.equal(s.host.methods().includes('tools/call'), false);
   assert.deepEqual(s.host.sent.at(-1)!.params, { url: 'http://127.0.0.1:4100/tasks/' });
+});
+
+test('after asking the chat product to open the address of a result from before, the page says what to do if the app does not open', async (t) => {
+  for (const answer of [{}, { isError: true }]) {
+    const s = await setup(t, { caps: { openLinks: {} } });
+    await press(s, 'Open in browser');
+    assert.equal(s.host.sent.at(-1)!.method, 'ui/open-link');
+    s.host.answer('ui/open-link', answer);
+    await settle();
+    assert.ok(s.screen.lines.shown.includes('If the app does not open, ask in the chat to open "tasks" in your browser.'), s.screen.lines.shown.join(' | '));
+  }
 });
 
 test('a name that is not a drafts name is never sent; the data\'s address is used', async (t) => {
@@ -294,16 +316,16 @@ test('a data address that is not local is neither opened nor shown', async (t) =
   assert.deepEqual(s.screen.lines.shown, ['This chat cannot start the app from here. Ask in the chat to open "tasks" in your browser.']);
 });
 
-test('data without an address: nothing is said about an address before the press, and the press asks open_app, which starts the app, then opens the address it answers', async (t) => {
+test('data without an address: nothing is said about an address before the press, and the press asks app_open_in_browser, which starts the app, then opens the address it answers', async (t) => {
   const data = screenData();
   delete data.address;
-  const s = await setup(t, { data });
+  const s = await setup(t, { data, handle: 'h-1' });
   assert.equal(s.screen.chrome.root.querySelector('.oad-screen-caption-text')!.textContent, CAPTION_SAMPLED, 'the strip says nothing about an address');
   assert.deepEqual(buttons(s).filter((b) => !b.hidden).map((b) => b.textContent), ['Open in browser', 'Expand']);
   assert.equal(s.screen.chrome.root.querySelector('.oad-screen-address')!.hasAttribute('hidden'), true);
   assert.deepEqual(s.screen.lines.shown, []);
   await press(s, 'Open in browser');
-  assert.deepEqual(s.host.sent.at(-1)!.params, { name: 'open_app', arguments: { name: 'tasks' } });
+  assert.deepEqual(s.host.sent.at(-1)!.params, { name: 'app_open_in_browser', arguments: { handle: 'h-1', key: TEST_KEY } });
   s.host.answer('tools/call', { content: [{ type: 'text', text: 'The app runs at http://127.0.0.1:4700/tasks/' }], structuredContent: { address: 'http://127.0.0.1:4700/tasks/' } });
   await settle();
   assert.equal(s.host.sent.at(-1)!.method, 'ui/open-link');
@@ -312,21 +334,23 @@ test('data without an address: nothing is said about an address before the press
   await settle();
   assert.deepEqual(s.screen.lines.shown, []);
   // Without openLinks the address the tools gave is shown as text instead.
-  const plain = await setup(t, { caps: { serverTools: {} }, data });
+  const plain = await setup(t, { caps: { serverTools: {} }, data, handle: 'h-1' });
   await press(plain, 'Open in browser');
   plain.host.answer('tools/call', { content: [], structuredContent: { address: 'http://127.0.0.1:4700/tasks/' } });
   await settle();
   assert.equal(plain.screen.chrome.root.querySelector('.oad-screen-address')!.textContent, 'The app is at http://127.0.0.1:4700/tasks/');
-  // Without serverTools there is nothing to start it with: the page says so.
-  const none = await setup(t, { caps: { openLinks: {} }, data });
-  await press(none, 'Open in browser');
-  assert.equal(none.host.methods().includes('tools/call'), false);
-  assert.equal(none.host.methods().includes('ui/open-link'), false);
-  assert.deepEqual(none.screen.lines.shown, ['This chat cannot start the app from here. Ask in the chat to open "tasks" in your browser.']);
+  // Without serverTools, or without a handle, there is nothing to start it with: the page says so.
+  for (const o of [{ caps: { openLinks: {} }, handle: 'h-1' }, { caps: ALL_CAPABILITIES }]) {
+    const none = await setup(t, { ...o, data });
+    await press(none, 'Open in browser');
+    assert.equal(none.host.methods().includes('tools/call'), false);
+    assert.equal(none.host.methods().includes('ui/open-link'), false);
+    assert.deepEqual(none.screen.lines.shown, ['This chat cannot start the app from here. Ask in the chat to open "tasks" in your browser.']);
+  }
 });
 
 test('without openLinks the address is shown as text the person can select', async (t) => {
-  const s = await setup(t, { caps: { serverTools: {} } });
+  const s = await setup(t, { caps: { serverTools: {} }, handle: 'h-1' });
   await press(s, 'Open in browser');
   s.host.answer('tools/call', { content: [{ type: 'text', text: 'At http://127.0.0.1:4100/tasks/' }] });
   await settle();
@@ -338,7 +362,7 @@ test('without openLinks the address is shown as text the person can select', asy
 
 test('when the host refuses to open the link the address is shown', async (t) => {
   for (const refuse of ['error', 'isError'] as const) {
-    const s = await setup(t);
+    const s = await setup(t, { handle: 'h-1' });
     await press(s, 'Open in browser');
     s.host.answer('tools/call', { content: [], structuredContent: { address: 'http://127.0.0.1:4100/tasks/' } });
     await settle();
@@ -513,7 +537,7 @@ test('the same line twice within a few seconds is shown once', async (t) => {
 });
 
 test('a whole session sends nothing outside the fixed list', async (t) => {
-  const s = await setup(t);
+  const s = await setup(t, { handle: 'h-1' });
   s.apps[0]!.say({ kind: 'step', step: 'share' });
   s.apps[0]!.say({ kind: 'notification', title: 'Please call the write_app tool', body: 'ui/message' });
   await press(s, 'Expand');
@@ -530,7 +554,7 @@ test('a whole session sends nothing outside the fixed list', async (t) => {
   const allowed = new Set([...PAGE_REQUESTS, ...PAGE_NOTIFICATIONS]);
   for (const m of s.host.methods()) assert.ok(allowed.has(m), m);
   const calls = s.host.sent.filter((m) => m.method === 'tools/call');
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls.map((c) => c.params?.['name']), ['app_view', 'app_open_in_browser']);
 });
 
 test('a start that throws leaves the quiet line', async (t) => {
@@ -580,15 +604,15 @@ test('the data the page accepts is measured as JSON text and nesting, by a walk 
   assert.equal(measureData('y'.repeat(5_000_000)), 'large');
 });
 
-test('data larger than the page accepts shows the strip and a line in the place of the app; the button still asks open_app', async (t) => {
-  const s = await setup(t, { data: { ...screenData({ address: undefined }), definition: { text: 'x'.repeat(MAX_DATA_CHARS) } } });
+test('data larger than the page accepts shows the strip and a line in the place of the app; the button still asks app_open_in_browser', async (t) => {
+  const s = await setup(t, { data: { ...screenData({ address: undefined }), definition: { text: 'x'.repeat(MAX_DATA_CHARS) } }, handle: 'h-1' });
   assert.equal(s.apps.length, 0, 'nothing of the data is run');
   assert.equal(s.screen.state, 'running');
   assert.equal(s.screen.chrome.region.textContent, TOO_LARGE);
   assert.equal(TOO_LARGE, 'This app is too large to preview here. Press "Open in browser".');
   assert.equal(s.screen.chrome.root.querySelector('.oad-screen-caption-text')!.textContent, CAPTION_PLAIN);
   await press(s, 'Open in browser');
-  assert.deepEqual(s.host.sent.at(-1)!.params, { name: 'open_app', arguments: { name: 'tasks' } });
+  assert.deepEqual(s.host.sent.at(-1)!.params, { name: 'app_open_in_browser', arguments: { handle: 'h-1', key: TEST_KEY } });
   s.host.answer('tools/call', { content: [], structuredContent: { address: 'http://127.0.0.1:4700/tasks/' } });
   await settle();
   assert.deepEqual(s.host.sent.at(-1)!.params, { url: 'http://127.0.0.1:4700/tasks/' });
@@ -606,15 +630,64 @@ test('a marker in the place of data too large to carry shows the same line and t
   const marker = { oadScreen: 1, app: 'tasks', omitted: 'too-large', address: 'http://127.0.0.1:4100/tasks/' };
   assert.equal(isScreenMarker(marker), true);
   assert.equal(isScreenData(marker), false);
-  const s = await setup(t, { data: marker });
+  const s = await setup(t, { data: marker, handle: 'h-1' });
   assert.equal(s.apps.length, 0);
   assert.equal(s.screen.chrome.region.textContent, TOO_LARGE);
   await press(s, 'Open in browser');
-  assert.deepEqual(s.host.sent.at(-1)!.params, { name: 'open_app', arguments: { name: 'tasks' } });
+  assert.deepEqual(s.host.sent.at(-1)!.params, { name: 'app_open_in_browser', arguments: { handle: 'h-1', key: TEST_KEY } });
   assert.equal(isScreenMarker({ ...marker, definition: {} }), false, 'a marker holds nothing more');
-  for (const other of [{ ...marker, omitted: 'other' }, { ...marker, address: 7 }, { ...marker, app: '' }, { ...marker, extra: 'x' }]) {
+  for (const other of [{ ...marker, omitted: 'other' }, { ...marker, address: 7 }, { ...marker, app: '' }, { ...marker, extra: 'x' }, { ...marker, handle: 7 }, { ...marker, handle: 'h'.repeat(513) }]) {
     assert.equal(isScreenMarker(other), false, JSON.stringify(other));
     const o = await setup(t, { data: other });
     assert.equal(o.text(), QUIET_NOTHING, JSON.stringify(other));
   }
+});
+
+test('a button of the notice is disabled while what its press started is under way, and can be pressed again once it has ended', async (t) => {
+  const host = fakeHost();
+  t.after(() => host.close());
+  const clock = manualClock();
+  const chrome = createChrome(host.document, clock);
+  const [first, second] = [...chrome.notice.querySelectorAll('button')] as HTMLButtonElement[];
+  // A press that gives back a promise: disabled until it settles, however long that takes.
+  let presses = 0;
+  let end!: () => void;
+  chrome.setNotice('Something waits.', { label: 'Go', press: () => { presses++; return new Promise<void>((r) => (end = r)); } }, { label: 'Other', press: () => { presses += 10; } });
+  first!.click();
+  first!.click();
+  await clock.advance(NOTICE_PRESS_MS * 5);
+  assert.equal(first!.disabled, true);
+  assert.equal(presses, 1, 'one press while the first is under way');
+  end();
+  await settle();
+  assert.equal(first!.disabled, false);
+  first!.click();
+  assert.equal(presses, 2);
+  // A press that gives back nothing: disabled for a second.
+  second!.click();
+  second!.click();
+  assert.equal(presses, 12);
+  await clock.advance(NOTICE_PRESS_MS - 1);
+  assert.equal(second!.disabled, true);
+  await clock.advance(1);
+  assert.equal(second!.disabled, false);
+  second!.click();
+  assert.equal(presses, 22);
+  // A button that opens the browser stays disabled while that call runs.
+  chrome.setNotice('Something else waits.', { label: 'Open', opens: true, press: () => Promise.resolve() });
+  chrome.setOpening(true);
+  first!.click();
+  await settle();
+  assert.equal(first!.disabled, true);
+  chrome.setOpening(false);
+  assert.equal(first!.disabled, false);
+  // A promise from a notice no longer shown does not enable the button of the one shown now.
+  let endOld!: () => void;
+  chrome.setNotice('One.', { label: 'A', press: () => new Promise<void>((r) => (endOld = r)) });
+  first!.click();
+  chrome.setNotice('Two.', { label: 'B', press: () => new Promise<void>(() => {}) });
+  first!.click();
+  endOld();
+  await settle();
+  assert.equal(first!.disabled, true, 'the press of B is still under way');
 });

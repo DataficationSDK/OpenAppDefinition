@@ -1,14 +1,16 @@
 /**
- * The screen's own chrome around the app: the app's region, the page's own
+ * The screen's own chrome around the app: the app's region, the page's
+ * notice (one line that stays, with at most two buttons), the page's own
  * lines, and a slim caption strip pinned to the bottom edge of the frame.
  * Built from elements and text nodes only.
  *
- * Layout. The page root is a column: the app's region, then the lines, then
- * the strip. The region is its own scroll container, stacking context and
+ * Layout. The page root is a column: the app's region, then the notice,
+ * then the lines, then the strip. The region is its own scroll container, stacking context and
  * containing block (`overflow: auto; contain: layout paint; isolation:
  * isolate`), so nothing the app draws, fixed or absolutely placed, can paint
  * outside it; the lines and the strip are its siblings in the flow, below
- * it, so the app can neither cover nor imitate them in place. The root's
+ * it, so the app can neither cover nor imitate them in place; the notice
+ * is such a sibling too. The root's
  * height is capped in the inline display mode, and past the cap the region
  * scrolls while the strip stays in view. In full screen the root fills the
  * frame.
@@ -18,7 +20,8 @@
  * (to nothing, if need be), then the lines. Should even the strip not fit,
  * the column is packed against the bottom edge, so what is cut is above it.
  */
-import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
+import type { Clock } from './bridge.ts';
+import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_LIVE, CAPTION_LIVE_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
 
 const CSS = `
 html,body{margin:0;padding:0}
@@ -31,7 +34,15 @@ html{background:Canvas}
 .oad-screen[data-display=fullscreen]{height:100vh;max-height:none}
 .oad-screen-app{flex:0 1 auto;min-height:0;overflow:auto;position:relative;z-index:0;isolation:isolate;contain:layout paint}
 .oad-screen[data-display=fullscreen] .oad-screen-app{flex:1 1 auto}
-.oad-screen-lines,.oad-screen-caption,.oad-screen-quiet{position:relative;z-index:1;flex:none;font:12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--oad-screen-muted)}
+.oad-screen-app[hidden],.oad-screen-notice[hidden]{display:none}
+.oad-screen-app[data-held]{opacity:.6}
+.oad-screen-notice{display:flex;align-items:center;gap:4px 10px;padding:6px 10px}
+.oad-screen-notice-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oad-screen-notice button{font:inherit;color:inherit;background:transparent;border:1px solid var(--oad-screen-hairline);border-radius:4px;padding:1px 8px;cursor:pointer;flex:none}
+.oad-screen-notice button[hidden]{display:none}
+.oad-screen-notice button:disabled{opacity:.6;cursor:default}
+.oad-screen-notice button:focus-visible{outline:1px solid var(--oad-screen-muted);outline-offset:1px}
+.oad-screen-notice,.oad-screen-lines,.oad-screen-caption,.oad-screen-quiet{position:relative;z-index:1;flex:none;font:12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--oad-screen-muted)}
 .oad-screen-lines:empty{display:none}
 .oad-screen-lines{flex:0 0.001 auto;min-height:0;max-height:5.4em;overflow:hidden;padding:4px 10px 0}
 .oad-screen-line{margin:0 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -49,6 +60,22 @@ html{background:Canvas}
 
 export type ColourMode = 'light' | 'dark';
 
+/** How long a button of the notice stays disabled after a press whose `press` gave back no promise. */
+export const NOTICE_PRESS_MS = 1000;
+
+/**
+ * A button of the notice: its label, and what a press of it does. `press`
+ * may give back a promise of what the press started; the button is
+ * disabled until it settles, or for `NOTICE_PRESS_MS` when it gave back
+ * none. A button with `opens` is also disabled while the `Open in browser`
+ * call runs (`setOpening`).
+ */
+export interface NoticeButton {
+  label: string;
+  press: (event: Event) => unknown;
+  opens?: boolean;
+}
+
 export interface Chrome {
   /** The page root. */
   readonly root: HTMLElement;
@@ -62,8 +89,24 @@ export interface Chrome {
   quiet(text: string): void;
   /** Whether the page shows only a quiet line. */
   readonly isQuiet: boolean;
+  /** The page's notice, between the region and the lines. */
+  readonly notice: HTMLElement;
   /** Shows the strip with the caption for an app with or without a sample. */
   showCaption(sampled: boolean): void;
+  /** Shows the strip with the caption of the app that runs on this computer. */
+  showLiveCaption(): void;
+  /**
+   * Shows one line that stays, with a button when `button` is given and a
+   * second one after it when `second` is, or removes it (`text` undefined).
+   * Each button calls its `press` with the press's own event, once per
+   * press, and is disabled while what the press started is under way (see
+   * `NoticeButton`); it can then be pressed again.
+   */
+  setNotice(text: string | undefined, button?: NoticeButton, second?: NoticeButton): void;
+  /** Hides the app's region, or shows it again. */
+  setRegionHidden(hidden: boolean): void;
+  /** Holds the app's region: inert and dimmed, as the page dims what cannot be pressed; or releases it. */
+  setRegionHeld(held: boolean): void;
   /** Shows the `Expand` button, or hides it. */
   setExpandable(expandable: boolean): void;
   /** Lays the page out for a display mode; the button says `Shrink` in full screen. */
@@ -77,7 +120,7 @@ export interface Chrome {
   setInsets(insets: { top: number; right: number; bottom: number; left: number } | undefined): void;
   /** Shows the app's address as text the person can select. */
   showAddress(address: string): void;
-  /** Disables the `Open in browser` button while its call runs. */
+  /** Disables the `Open in browser` button, and each button of the notice that opens the app in the browser, while its call runs. */
   setOpening(busy: boolean): void;
   /** Disables the `Expand` button while the host answers. */
   setSwitching(busy: boolean): void;
@@ -102,8 +145,12 @@ function button(doc: Document, label: string): HTMLButtonElement {
   return b;
 }
 
-/** Builds the chrome and puts it, with its style, into the document's body. */
-export function createChrome(doc: Document): Chrome {
+/** Builds the chrome and puts it, with its style, into the document's body. `clock` times the notice's buttons; the window's timers do without one. */
+export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): Chrome {
+  const later = (fn: () => void, ms: number): void => {
+    if (clock !== undefined) clock.setTimeout(fn, ms);
+    else doc.defaultView?.setTimeout(fn, ms);
+  };
   const style = doc.createElement('style');
   style.textContent = CSS;
   (doc.head ?? doc.documentElement).appendChild(style);
@@ -123,7 +170,42 @@ export function createChrome(doc: Document): Chrome {
   caption.setAttribute('role', 'contentinfo');
   caption.setAttribute('aria-label', CAPTION_LABEL);
   caption.hidden = true;
-  const root = el(doc, 'div', 'oad-screen', region, lines, caption);
+  const noticeText = el(doc, 'span', 'oad-screen-notice-text');
+  const noticeButtons = [button(doc, ''), button(doc, '')] as const;
+  // What each button of the notice shows now, and whether a press of it is under way.
+  const onNotice: (NoticeButton | undefined)[] = [undefined, undefined];
+  const pressing = [false, false];
+  let openBusy = false;
+  const refresh = (i: number): void => {
+    noticeButtons[i]!.disabled = pressing[i]! || (openBusy && onNotice[i]?.opens === true);
+  };
+  noticeButtons.forEach((b, i) => {
+    b.hidden = true;
+    b.addEventListener('click', (event) => {
+      const given = onNotice[i];
+      if (b.disabled || given === undefined) return;
+      pressing[i] = true;
+      refresh(i);
+      // Pressable again once what the press started has ended, while the notice still shows this button.
+      const release = (): void => {
+        if (onNotice[i] !== given) return;
+        pressing[i] = false;
+        refresh(i);
+      };
+      let started: unknown;
+      try {
+        started = given.press(event);
+      } catch {
+        started = undefined;
+      }
+      if (typeof (started as { then?: unknown } | null)?.then === 'function') (started as PromiseLike<unknown>).then(release, release);
+      else later(release, NOTICE_PRESS_MS);
+    });
+  });
+  const notice = el(doc, 'div', 'oad-screen-notice', noticeText, ...noticeButtons);
+  notice.setAttribute('role', 'status');
+  notice.hidden = true;
+  const root = el(doc, 'div', 'oad-screen', region, notice, lines, caption);
   root.setAttribute('data-display', 'inline');
   doc.body.appendChild(root);
 
@@ -152,10 +234,50 @@ export function createChrome(doc: Document): Chrome {
     get isQuiet() {
       return quietNow;
     },
+    notice,
     showCaption(sampled) {
       if (quietNow) return;
       captionText.textContent = sampled ? CAPTION_SAMPLED : CAPTION_PLAIN;
+      caption.setAttribute('aria-label', CAPTION_LABEL);
       caption.hidden = false;
+    },
+    showLiveCaption() {
+      if (quietNow) return;
+      captionText.textContent = CAPTION_LIVE;
+      caption.setAttribute('aria-label', CAPTION_LIVE_LABEL);
+      caption.hidden = false;
+    },
+    setNotice(text, first, second) {
+      if (quietNow) return;
+      const given = text === undefined ? [undefined, undefined] : [first, second];
+      noticeButtons.forEach((b, i) => {
+        const g = given[i];
+        onNotice[i] = g;
+        pressing[i] = false;
+        b.hidden = g === undefined;
+        refresh(i);
+        b.textContent = g?.label ?? '';
+      });
+      if (text === undefined) {
+        notice.hidden = true;
+        noticeText.textContent = '';
+        return;
+      }
+      noticeText.textContent = cleanText(text, MAX_LINE);
+      notice.title = noticeText.textContent;
+      notice.hidden = false;
+    },
+    setRegionHidden(hidden) {
+      region.hidden = hidden;
+    },
+    setRegionHeld(held) {
+      if (held) {
+        region.setAttribute('inert', '');
+        region.setAttribute('data-held', '');
+      } else {
+        region.removeAttribute('inert');
+        region.removeAttribute('data-held');
+      }
     },
     setExpandable(expandable) {
       expand.hidden = !expandable;
@@ -186,6 +308,9 @@ export function createChrome(doc: Document): Chrome {
       open.disabled = busy;
       if (busy) open.setAttribute('aria-busy', 'true');
       else open.removeAttribute('aria-busy');
+      openBusy = busy;
+      refresh(0);
+      refresh(1);
     },
     setSwitching(busy) {
       expand.disabled = busy;

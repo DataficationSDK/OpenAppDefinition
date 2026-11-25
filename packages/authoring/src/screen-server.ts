@@ -5,6 +5,7 @@
  * tool result carries for it. Names and shapes follow the MCP Apps extension
  * (`io.modelcontextprotocol/ui`, version 2026-01-26).
  */
+import { createHash } from 'node:crypto';
 import type { ScreenData } from './screen/types.ts';
 
 /** The extension's identifier. */
@@ -19,6 +20,17 @@ export const SCREEN_SERVER_CAPABILITIES: { extensions: Record<string, object> } 
 }) as { extensions: Record<string, object> };
 
 const URI_PREFIX = 'ui://oad-author/screen-';
+
+/** The element of the built page that the page key is written into, as the page is built: once, in its head, with nothing in it. */
+export const PAGE_KEY_SLOT = '<meta name="oad-page-key" content="">';
+const KEY_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+
+/** How often the built page holds `PAGE_KEY_SLOT`: 0, 1, or 2 for two or more. */
+export function keySlots(html: string): 0 | 1 | 2 {
+  const first = html.indexOf(PAGE_KEY_SLOT);
+  if (first < 0) return 0;
+  return html.indexOf(PAGE_KEY_SLOT, first + PAGE_KEY_SLOT.length) < 0 ? 1 : 2;
+}
 const URI_PATTERN = /^ui:\/\/oad-author\/screen-[A-Za-z0-9_-]{12}\.html$/;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -71,13 +83,24 @@ export interface ScreenResource {
  * The screen's resource for a built page. The address holds the start of
  * the page's hash, so a host's cache never serves an old page under it. The
  * page asks for nothing: no `domain`, no `csp`, no `permissions`.
+ *
+ * With `key`, the page key, and a page that holds `PAGE_KEY_SLOT` exactly
+ * once, the key is written into that element, and the address holds the
+ * start of a SHA-256 of the page's hash and the key instead, so that a
+ * cache never serves a page that holds another folder's key or an earlier
+ * one. A page that holds the element not at all, or more than once, is the
+ * page as it was built, under the address it has without a key.
  */
-export function screenResource(page: ScreenPage): ScreenResource {
+export function screenResource(page: ScreenPage, key?: string): ScreenResource {
   if (!isRecord(page) || typeof page.html !== 'string' || page.html.length === 0) throw new TypeError('the screen page has no HTML');
   // A digest written as `sha256-<base64url>` is named by its digest, not by the name of its algorithm.
   const digest = typeof page.hash === 'string' ? page.hash.replace(/^sha(?:256|384|512)-/, '') : '';
   if (!/^[A-Za-z0-9_-]{12}/.test(digest)) throw new TypeError('the screen page needs a hash of at least 12 letters, digits, hyphens or underscores');
-  const uri = `${URI_PREFIX}${digest.slice(0, 12)}.html`;
+  if (key !== undefined && !KEY_SHAPE.test(key)) throw new TypeError('the page key is not 43 letters, digits, hyphens or underscores');
+  const keyed = key !== undefined && keySlots(page.html) === 1;
+  const html = keyed ? page.html.replace(PAGE_KEY_SLOT, () => `<meta name="oad-page-key" content="${key}">`) : page.html;
+  const name = keyed ? createHash('sha256').update(`${page.hash}\n${key}`, 'utf8').digest('base64url') : digest;
+  const uri = `${URI_PREFIX}${name.slice(0, 12)}.html`;
   const meta = (): { ui: { prefersBorder: true } } => ({ ui: { prefersBorder: true } });
   return {
     uri,
@@ -85,11 +108,11 @@ export function screenResource(page: ScreenPage): ScreenResource {
       uri,
       name: 'oad-screen',
       title: 'App screen',
-      description: 'Shows the app a tool answered with, running in the chat with sample data in place of its services.',
+      description: 'Shows the app a tool answered with.',
       mimeType: SCREEN_MIME_TYPE,
       _meta: meta(),
     },
-    read: { contents: [{ uri, mimeType: SCREEN_MIME_TYPE, text: page.html, _meta: meta() }] },
+    read: { contents: [{ uri, mimeType: SCREEN_MIME_TYPE, text: html, _meta: meta() }] },
   };
 }
 
@@ -180,6 +203,6 @@ export function fallbackScreenHtml(reason: unknown): string {
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>App screen</title>' +
     '<style>:root{color-scheme:light dark}body{margin:0;padding:12px 16px;font:13px/1.4 system-ui,sans-serif;color:#6b6f76}p{margin:0}.why{margin-top:4px;font-size:11px;opacity:.8;overflow-wrap:anywhere}</style>' +
-    `</head><body><p>The app's screen could not be drawn here. The app itself is at the address in the chat.</p>${reasonLine}</body></html>`
+    `</head><body><p>The app's screen could not be drawn here. Ask in the chat to open the app in your browser.</p>${reasonLine}</body></html>`
   );
 }

@@ -1,8 +1,9 @@
 /**
- * For a client that is shown the app in the chat, the chat is where the app
- * is: create_app, change_app and undo_change start nothing and name no
- * address, and only open_app opens the app in the person's browser. A
- * client that draws nothing gets the answers it always got.
+ * For a client that is shown the app in the chat, the chat is where the
+ * person sees the app: create_app, change_app and
+ * undo_change start nothing and name no address, and only open_app opens the
+ * app in the person's browser. A client that draws nothing gets the answers
+ * it always got.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,6 +17,7 @@ import { CHANGED_SENTENCE, DESCRIPTIONS, OPENED_SENTENCE, SCREEN_SENTENCE, SHOWN
 import { isScreenData } from '../src/screen/frame-run.ts';
 import { ADD_PERMISSION, counter } from './drafts-fixtures.ts';
 import { DRAWS_SCREENS, addressIn, connectedWith, statusAt } from './server-helpers.ts';
+import { handleOf } from './server-page-fixtures.ts';
 
 const examples = new URL('../guide/examples/', import.meta.url);
 const weather = JSON.parse(readFileSync(new URL('weather.oad.json', examples), 'utf8')) as Record<string, unknown>;
@@ -58,10 +60,10 @@ test('for a client that draws screens, create_app opens no listener, carries the
   assert.ok(words.endsWith(`\n\n${SCREEN_SENTENCE}`), words);
   assert.doesNotMatch(words.slice(0, -SCREEN_SENTENCE.length), ELSEWHERE);
   assert.match(words, /^Created "weather": /);
-  // What the person will be asked to allow is asked once the app is opened, not in the chat's preview.
-  assert.match(words, /\nWhat the person will be asked to allow once the app is opened with open_app \(only they can allow it; the preview in the chat asks for none of it and reaches nothing\):\n- required, asked as the app first opens: /);
-  assert.doesNotMatch(words, /stopped|make room/);
-  assert.equal((await raw(c.client, 'list_apps', {})).content[0]!.text, 'weather: "Weather", version 1.0.0, not open in a browser');
+  // What the person will be asked to allow is asked in the app, wherever they use it.
+  assert.match(words, /\nWhat the person will be asked to allow, in the app where they use it \(only they can allow it\):\n- required, asked as the app first opens: /);
+  assert.doesNotMatch(words, /stopped|make room|preview|is kept|sample data/);
+  assert.equal((await raw(c.client, 'list_apps', {})).content[0]!.text, 'weather: "Weather", version 1.0.0');
 
   // The listener count above is a measure that sees a start: open_app opens one.
   const opened = await raw(c.client, 'open_app', { name: 'weather' });
@@ -83,8 +85,9 @@ test('for a client that draws screens, change_app and undo_change of an app show
   assert.ok(words.endsWith(`\n\n${CHANGED_SENTENCE}`), words);
   assert.doesNotMatch(words, ELSEWHERE);
   assert.doesNotMatch(words, /The open page/);
-  // The permission is asked once the app is opened; the preview asks for nothing.
-  assert.match(words, /\n {4}- Once the app is opened with open_app, its page asks the person about this when it needs it; the preview in the chat asks for nothing\. Only the person can allow it\.\n/);
+  // The permission is asked in the app, wherever the person uses it.
+  assert.match(words, /\n {4}- The app asks the person about this, where they use it, when it needs it; only the person can allow it\.\n/);
+  assert.doesNotMatch(words, /preview|once the app is opened/);
 
   const undone = await raw(c.client, 'undo_change', { name: 'counter' });
   assert.equal(undone.isError, undefined, textOf(undone));
@@ -98,12 +101,12 @@ test('for a client that draws screens, change_app and undo_change of an app show
   assert.equal(listeners(), before);
 });
 
-test('open_app starts an app that was never started and gives its address, which the page opens; a later change replaces the running version and says the open page follows', async (t) => {
+test('open_app starts an app that was never started and gives its address, which the page opens; a later change replaces the running version, which the chat follows without a word of the browser', async (t) => {
   const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
   const before = listeners();
   await raw(c.client, 'create_app', { name: 'counter', definition: counter(), intent: 'Count my presses' });
   assert.equal(listeners(), before);
-  // What the page's button sends: open_app with the app's name.
+  // What the model calls when the person asks for the app in their browser.
   const opened = await raw(c.client, 'open_app', { name: 'counter' });
   assert.equal(opened.isError, undefined, textOf(opened));
   assert.equal(listeners(), before + 1);
@@ -116,36 +119,37 @@ test('open_app starts an app that was never started and gives its address, which
   assert.ok(words.endsWith(`\n\n${OPENED_SENTENCE}`), words);
   assert.doesNotMatch(words, /this server runs|server starts again/);
   assert.doesNotMatch(words, new RegExp(SCREEN_SENTENCE.slice(0, 40)));
-  assert.equal((await raw(c.client, 'list_apps', {})).content[0]!.text, 'counter: "Counter", version 1.0.0, open in a browser');
+  assert.equal((await raw(c.client, 'list_apps', {})).content[0]!.text, 'counter: "Counter", version 1.0.0');
 
   const changed = await raw(c.client, 'change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/name', value: 'Tally' }], intent: 'Call it Tally' });
   assert.equal(changed.isError, undefined, textOf(changed));
-  assert.match(textOf(changed), /\nIn the person's browser: the app now runs version 1\.0\.1, and the page open there loads it by itself\.\n/);
+  assert.doesNotMatch(textOf(changed), /In the person's browser|The open page|server|running/);
+  assert.ok(textOf(changed).endsWith(`\n\n${CHANGED_SENTENCE}`), textOf(changed));
   assert.ok(isScreenData(changed.structuredContent));
   assert.equal(changed.structuredContent.address, url);
   assert.equal((await pageDataAt(url))?.['name'], 'Tally');
   assert.equal(listeners(), before + 1);
 });
 
-test('an app too large for the chat\'s preview is started and its address given, with the sentence that says why the chat does not show it', async (t) => {
+test('an app too large to carry in the result is started nowhere and names no address: a marker says why, with the handle the page opens the app by, and the sentence says so', async (t) => {
   const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
   const before = listeners();
   const big = await raw(c.client, 'create_app', { name: 'counter', definition: counter(), sample: { pad: 'x'.repeat(MAX_SCREEN_CONTENT_CHARS) }, intent: 'x' });
   assert.equal(big.isError, undefined, textOf(big));
-  assert.equal(listeners(), before + 1);
+  assert.equal(listeners(), before);
   const words = textOf(big);
-  const url = addressIn(words);
-  // In the app's place the result carries only why the chat shows none, with the address for the page's button.
-  assert.deepEqual(big.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large', address: url });
-  assert.equal(await statusAt(url), 200);
-  assert.ok(words.startsWith(`Created "counter": Counter, version 1.0.0.\n${notShownSentence('app')}\nAddress for the person: ${url}\nGive the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. Tell them it stays open there until this chat app is closed`), words);
-  assert.doesNotMatch(words, /this server runs/);
+  const handle = handleOf(big);
+  // In the app's place the result carries only why, and the handle by which the page opens the app itself.
+  assert.deepEqual(big.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large', handle });
+  assert.ok(words.startsWith(`Created "counter": Counter, version 1.0.0.\n${notShownSentence('app', 'too-large')}\n\nThe app asks for no permissions.`), words);
+  assert.doesNotMatch(words, /http:\/\/|server|browser|address/);
   assert.equal(words.includes(SCREEN_SENTENCE), false);
 
-  // A change that keeps it too large says the same, and that the open page follows.
+  // A change that keeps it too large says the same of the version.
   const changed = await raw(c.client, 'change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/name', value: 'Tally' }], intent: 'Call it Tally' });
-  assert.deepEqual(changed.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large', address: url });
-  assert.match(textOf(changed), new RegExp(`\\n\\n${notShownSentence('version').replace(/[.()]/g, '\\$&')}\\n\\nIn the person's browser: the app now runs version 1\\.0\\.1, and the page open there loads it by itself\\.$`));
+  assert.deepEqual(changed.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large', handle: handleOf(changed) });
+  assert.ok(textOf(changed).endsWith(`\n\n${notShownSentence('version', 'too-large')}`), textOf(changed));
+  assert.equal(listeners(), before);
 });
 
 test('tools/list gives a client that draws screens the descriptions of the chat, and a client that draws nothing the descriptions it always had', async (t) => {
@@ -155,18 +159,29 @@ test('tools/list gives a client that draws screens the descriptions of the chat,
   for (const c of [plain, off]) {
     for (const tool of (await c.client.listTools()).tools) assert.equal(tool.description, DESCRIPTIONS[tool.name as keyof typeof DESCRIPTIONS], tool.name);
   }
-  const shown = new Map((await drawing.client.listTools()).tools.map((x) => [x.name, x.description ?? '']));
+  // The tools of the app's page are described in server-page-tools.test.ts.
+  const shown = new Map((await drawing.client.listTools()).tools.filter((x) => !x.name.startsWith('app_')).map((x) => [x.name, x.description ?? '']));
   assert.deepEqual(Object.keys(SHOWN_DESCRIPTIONS).sort(), ['change_app', 'create_app', 'list_apps', 'open_app', 'undo_change']);
   for (const [name, description] of shown) assert.equal(description, SHOWN_DESCRIPTIONS[name as keyof typeof DESCRIPTIONS] ?? DESCRIPTIONS[name as keyof typeof DESCRIPTIONS], name);
   const create = shown.get('create_app')!;
-  assert.match(create, /^Create a new app from a whole definition\. The person sees it in the chat, under this call, as a preview on sample data/);
+  assert.match(create, /^Create a new app from a whole definition\. The person sees this app in the chat, under this call; nothing is opened anywhere else\./);
   assert.doesNotMatch(create, /address|three apps|run at once|this server/);
   const open = shown.get('open_app')!;
-  assert.match(open, /Call it only when the person asks to use the app in their browser, or wants to keep what they enter, or wants the app to reach anything outside the chat/);
+  assert.match(open, /Call it only when the person asks for the app in their browser: they see it in the chat already\./);
+  // A newer result draws the app again under its call; the one shown above folds to one line and does not follow.
+  for (const name of ['change_app', 'undo_change']) {
+    assert.match(shown.get(name)!, /the app shown above it in the conversation folds to one line, and the page in their browser follows by itself when the app is open there\./, name);
+    assert.doesNotMatch(shown.get(name)!, /shown above it in the conversation follows/, name);
+  }
+  // Nothing says the person uses the app in the chat: a chat product that does not pass the page's calls shows a preview.
+  for (const name of Object.keys(SHOWN_DESCRIPTIONS)) assert.doesNotMatch(shown.get(name)!, /\buses? (it|this app|the app)\b|sees and uses|see and use/, name);
   assert.match(open, /until this chat app is closed/);
   assert.match(open, /Never speak to the person of a server, a port or stopping anything/);
-  assert.match(shown.get('list_apps')!, /whether it is open in a browser/);
-  assert.doesNotMatch(shown.get('list_apps')!, /running in this server/);
+  assert.equal(shown.get('list_apps')!, 'List the apps in the drafts folder, one line each: its name, and the app\'s name and version.');
+  // Nothing tells the model that the app in the chat is a preview, or that what the person enters there is not kept.
+  for (const name of Object.keys(SHOWN_DESCRIPTIONS)) assert.doesNotMatch(shown.get(name)!, /preview|nothing they enter is kept|keeps nothing|sample data|reaches nothing/, name);
+  // A permission is asked of the person in the app, where they see it, and never by the model.
+  for (const name of ['create_app', 'change_app']) assert.match(shown.get(name)!, /in the app, where they see it, in the chat or in their browser, and never by you/, name);
   for (const name of ['change_app', 'undo_change']) assert.doesNotMatch(shown.get(name)!, /start the version before it in place of the running one|whether the open page is updating/, name);
 });
 

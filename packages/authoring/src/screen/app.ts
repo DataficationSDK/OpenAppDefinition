@@ -408,6 +408,8 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
       sections: sectionsOf(definition),
       // The page's region is the frame's; dialogs stay inside it.
       dialogs: 'contained',
+      // The frame's window gains the focus at the press made in it: a mouse that was already inside counts from when it came in.
+      countFromPointerEntry: true,
       appInfo: false,
       bar: 'sections',
       ...(options.mode === 'light' || options.mode === 'dark' ? { mode: options.mode } : {}),

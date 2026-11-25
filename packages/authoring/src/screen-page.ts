@@ -46,6 +46,13 @@ export interface ScreenPageOptions {
   pack?: boolean;
 }
 
+/**
+ * The element of the built page's head that carries the page's key, empty.
+ * The server that serves the page writes its key into it: the page reads
+ * the key as it starts and sends it with each of its own tool calls.
+ */
+export const PAGE_KEY_ELEMENT = '<meta name="oad-page-key" content="">';
+
 /** The line the packed page shows when it cannot unpack or start its script. */
 export const CANNOT_SHOW = 'This screen cannot be shown here.';
 
@@ -149,6 +156,7 @@ function documentWith(script: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+${PAGE_KEY_ELEMENT}
 <title>App</title>
 <style>
 ${SCREEN_CSS}

@@ -2,12 +2,16 @@
  * The tool server that lets a model write an app for a person and see it
  * running: a Model Context Protocol server over a drafts folder, with tools
  * to read the guide, create an app, change it, look at it, read it, open it,
- * list the apps and take a change back.
+ * list the apps and take a change back. For a client that draws pages under
+ * tool calls, the page shows the app itself, and the tools of the page
+ * (server-page-tools.ts) reach the one running instance of it, in this
+ * process or in another one on the same drafts folder.
  *
  * What an app may reach outside itself is allowed by the person, in the
- * app's page, and by nobody else: no tool answers a permission, approves one
- * in advance or passes an approval along, and no tool takes a statement that
- * the person agreed. A change that widens what the app may do in other ways
+ * app's page, and by nobody else: no tool of the model answers a permission,
+ * approves one in advance or passes an approval along, and no tool takes a
+ * statement that the person agreed. The page's tool that gives the person's
+ * answer takes none on a connection that carried a call of a model's tool. A change that widens what the app may do in other ways
  * is applied, since the model builds the draft at the person's request, and
  * its result names each such change for the model to tell the person.
  */
@@ -26,13 +30,17 @@ import { lookText } from './look.ts';
 import type { LookResult } from './look.ts';
 import { INPUT_SCHEMAS, fieldsOf, lookOptionsOf, textField } from './server-input.ts';
 import type { ToolName } from './server-input.ts';
-import { CallJournal, callRecord } from './server-journal.ts';
-import { DraftRuns, MAX_START_CHECK_MS, stoppedWords } from './server-runs.ts';
+import { createAppRoad } from './app-road.ts';
+import { PageHandles } from './page-handle.ts';
+import { CallJournal, IdleCalls, callRecord } from './server-journal.ts';
+import { createPageTools, isPageTool, pageCallRecord, pageToolList } from './server-page-tools.ts';
+import type { PageCall } from './server-page-tools.ts';
+import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
 import type { Replaced } from './server-runs.ts';
 import { DESCRIPTIONS, INSTRUCTIONS, MAX_RESULT_CHARS, SHOWN_DESCRIPTIONS, askedLines, cut, noteLines, pageLines, problemLines, safeJson, toldLines, warningLines } from './server-text.ts';
-import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
+import { CHANGED_SENTENCE, CREATED_OPEN_SENTENCE, ELSEWHERE_SENTENCE, OPENED_SENTENCE, SCREEN_SENTENCE, closedWords, notShownSentence } from './server-text.ts';
 import { SCREEN_SERVER_CAPABILITIES } from './screen-server.ts';
-import { wireScreen } from './server-screen.ts';
+import { omittedOf, wireScreen } from './server-screen.ts';
 import type { ScreenBuilder } from './server-screen.ts';
 
 export { DESCRIPTIONS, INSTRUCTIONS } from './server-text.ts';
@@ -75,9 +83,9 @@ export interface AuthoringServerOptions {
   clock?: () => number;
   /**
    * Whether the server carries the app's screen for a client that draws
-   * pages under tool calls: a preview of the app on its sample data, shown
-   * in the chat. A client that does not say it draws them sees no
-   * difference. Default true.
+   * pages under tool calls: the page shows the app in the chat, and reaches
+   * its running instance through the tools of the page. A client that does
+   * not say it draws them sees no difference. Default true.
    */
   screen?: boolean;
   /** The server's own lines, such as why the screen's page could not be built. Never written to the protocol stream. Default: standard error. */
@@ -121,6 +129,13 @@ function fromRefusal(r: DraftRefusal): CallToolResult {
   return refuse(r.message, extra);
 }
 
+/** `to` with the screen's data or marker and the handle `from` carries. */
+function carried(from: CallToolResult, to: CallToolResult): CallToolResult {
+  if (from.structuredContent !== undefined) to.structuredContent = from.structuredContent;
+  if (from._meta !== undefined) to._meta = from._meta;
+  return to;
+}
+
 function indented(screen: string): string[] {
   return screen.split('\n').map((l) => `  ${l}`);
 }
@@ -132,6 +147,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     ...(options.lookTimeoutMs === undefined ? {} : { lookTimeoutMs: options.lookTimeoutMs }),
     ...(options.explainTimeoutMs === undefined ? {} : { explainTimeoutMs: options.explainTimeoutMs }),
     ...(options.threadEntry === undefined ? {} : { threadEntry: options.threadEntry }),
+    // The store times a start's checks by the same bound the server starts a version by.
+    ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }),
   });
   const runs = new DraftRuns({ drafts, ...(options.maxRunning === undefined ? {} : { maxRunning: options.maxRunning }), ...(options.host === undefined ? {} : { host: options.host }), ...(options.maxStartCheckMs === undefined ? {} : { maxStartCheckMs: options.maxStartCheckMs }) });
   const serverVersion = version();
@@ -142,7 +159,15 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   let inFlight = 0;
   let stopping = false;
   const log = options.log ?? ((line: string): void => void process.stderr.write(`${line}\n`));
-  const screen = screenOn ? wireScreen(server, drafts, { log, ...(options.screenBuilder === undefined ? {} : { builder: options.screenBuilder }), ...(options.screenWaitMs === undefined ? {} : { waitMs: options.screenWaitMs }) }) : undefined;
+  // The handles that name a draft for the page, and the page key that only the page's own document carries.
+  const handles = screenOn ? new PageHandles(drafts, { log }) : undefined;
+  const screen = screenOn ? wireScreen(server, drafts, { log, ...(handles === undefined ? {} : { pageKey: () => handles.pageKey() }), ...(options.screenBuilder === undefined ? {} : { builder: options.screenBuilder }), ...(options.screenWaitMs === undefined ? {} : { waitMs: options.screenWaitMs }) }) : undefined;
+  // The road to each draft's running app, and the page's tools, for a client that draws screens.
+  const road = screenOn ? createAppRoad({ runs, drafts }) : undefined;
+  const pageTools = road !== undefined && handles !== undefined ? createPageTools({ road, handles }) : undefined;
+  const idle = journal !== undefined ? new IdleCalls(journal) : undefined;
+  /** Makes a handle for the draft's page, when a result carries the app. */
+  const minter = (name: string) => async (): Promise<string | undefined> => handles?.mint(name);
   // The address of each draft this server started, for the screen's data; only drafts that run are kept.
   const addresses = new Map<string, string>();
   const started = (name: string, url: string): void => {
@@ -158,18 +183,25 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const drawable = async (name: string, replaced: Replaced): Promise<boolean> => {
     if (screen?.draws() !== true) return false;
     if (replaced.state === 'replaced') return true;
-    if (replaced.state !== 'not-running') return false;
+    // A draft another process runs starts the version on disk by itself, under the same bound, once it sees it; one it held back is not given to a page.
+    if (replaced.state !== 'not-running' && replaced.state !== 'elsewhere') return false;
+    if (replaced.state === 'elsewhere' && replaced.held !== undefined) return false;
     const looked = await drafts.ensureLooked(name);
     if (!looked.ok) return false;
     const ms = drafts.checkTime(name, looked.digest, looked.key);
     return typeof ms === 'number' && ms <= (options.maxStartCheckMs ?? MAX_START_CHECK_MS);
   };
-  /** The result of a tool that carries the screen, with the screen's data for a client that draws screens. */
-  const withScreen = async (result: CallToolResult, name: string, address: string | undefined, sentence?: string): Promise<CallToolResult> => (screen?.draws() === true ? screen.carry(result, name, address, sentence, (digest) => startable(name, digest, address !== undefined)) : result);
-  /** Whether the definition with `digest` is the one this server started (when the draft runs), or looked at and timed as quick enough to start (when it does not). */
-  const startable = (name: string, digest: string, running: boolean): boolean => {
-    if (running) return runs.startedDigest(name) === digest;
-    const ms = drafts.checkTime(name, digest);
+  /** The result of a tool that carries the screen, with the screen's data, or a marker in its place, and the handle, for a client that draws screens. */
+  const withScreen = async (result: CallToolResult, name: string, address: string | undefined, sentence?: string): Promise<CallToolResult> => (screen?.draws() === true ? screen.carry(result, name, address, sentence, (digest, key) => startable(name, digest, key, runs.isRunning(name)), minter(name)) : result);
+  /** The result with a marker that says the newest version was not started, and the handle, for a client that draws screens. */
+  const notStarted = async (result: CallToolResult, name: string, address: string | undefined): Promise<CallToolResult> => (screen?.draws() === true ? screen.notStarted(result, name, address, minter(name)) : result);
+  /**
+   * Whether the definition with `digest` and the sample whose key with it is `key` are what this server started
+   * (when the draft runs), or were looked at and timed as quick enough to start (when it does not).
+   */
+  const startable = (name: string, digest: string, key: string, running: boolean): boolean => {
+    if (running) return runs.startedWith(name)?.key === key;
+    const ms = drafts.checkTime(name, digest, key);
     return drafts.lookedDigest(name) === digest && typeof ms === 'number' && ms <= (options.maxStartCheckMs ?? MAX_START_CHECK_MS);
   };
   /** Whether the client is shown apps in the chat: it draws pages under tool calls, and this server carries the screen. */
@@ -190,7 +222,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const tools: Tool[] = (Object.keys(INPUT_SCHEMAS) as ToolName[]).map((name) => ({ name, description: DESCRIPTIONS[name], inputSchema: INPUT_SCHEMAS[name] as unknown as Tool['inputSchema'] }));
   // A client that is shown apps in the chat reads of the chat where the others read of an address.
   const shownTools: Tool[] = tools.map((t) => ({ ...t, description: SHOWN_DESCRIPTIONS[t.name as ToolName] ?? t.description }));
-  server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools) } : { tools }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => (screen?.draws() === true ? { tools: await screen.tools(shownTools, pageToolList()) } : { tools }));
 
   const nameOf = (tool: string, args: Record<string, unknown>): { ok: true; name: string } | { ok: false; result: CallToolResult } => {
     const problem = draftNameProblem(args['name']);
@@ -246,52 +278,63 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       };
       const lines = [head];
       if (showsApps()) {
-        // The chat is where the app is: it is started nowhere. Its checks are timed first, as for a start, so that a page is never given a version this server would not start.
+        // The chat is where the app is: nothing is started here. Its checks are timed first, as for a start, so that a page is never given a version that would not start.
         const ready = await runs.timeForStart(name);
+        let shown: CallToolResult;
         if (ready.ok && (await drawable(name, { state: 'not-running' }))) {
-          const shown = await withScreen(text([head, ...rest(true)]), name, undefined, SCREEN_SENTENCE);
+          shown = await withScreen(text([head, ...rest(true)]), name, undefined, SCREEN_SENTENCE);
           if (carries(shown)) return shown;
-        }
-        // A result that does not carry the app says so, whatever the reason.
+        } else shown = await notStarted(text([]), name, undefined);
+        const why = omittedOf(shown);
+        // A result that carries a marker in the app's place says why; the page under this call opens the app itself when it can.
+        if (why !== undefined) return carried(shown, text([head, notShownSentence('app', why), ...(why === 'not-started' ? whyNotStarted(name, ready) : []), ...rest(true)]));
+        // The notice is served in the page's place, so the chat shows nothing: the app is opened in the person's browser.
         lines.push(notShownSentence('app'));
       }
-      // Any other case: the app is started for the person's browser, and its address given.
       const opened = await runs.open(name);
       if (opened.ok) started(name, opened.url);
       if (opened.ok) {
-        lines.push(`Address for the person: ${opened.url}`, showsApps() ? CREATED_OPEN_SENTENCE : 'Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. It works while this server runs.');
+        lines.push(`Address for the person: ${opened.url}`, showsApps() ? CREATED_OPEN_SENTENCE : `Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. ${opened.elsewhere === true ? ELSEWHERE_SENTENCE : 'It works while this server runs.'}`);
         if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
       } else lines.push(`The app could not be started: ${opened.message}`, opened.measured === true ? 'Its files are kept.' : 'Its files are kept; open_app tries again.');
       lines.push(...rest(false));
-      if (!showsApps() || !opened.ok) return text(lines);
-      // The page under this call then says why it shows no app, when that is known, and its button opens the address.
-      const marked = await withScreen(text(lines), name, opened.url);
-      return carries(marked) ? text(lines) : marked;
+      return text(lines);
     });
+  };
+
+  /** Why a created app was not started, from the timing of its checks. */
+  const whyNotStarted = (name: string, ready: Awaited<ReturnType<DraftRuns['timeForStart']>>): string[] => {
+    if (!ready.ok) return [`It could not be started: ${ready.message}`, 'Its files are kept.'];
+    // The reason the timing itself gave: a timing that got no thread was not slow.
+    if (ready.timed === 'closed') return ['It was not started, since the tools are closing.', 'Its files are kept.'];
+    const ms = ready.timed;
+    const max = options.maxStartCheckMs ?? MAX_START_CHECK_MS;
+    if (typeof ms === 'number' && ms <= max) return ['Its files are kept.'];
+    return [`It was not started, since ${slowWords(ms, max)}.`, 'Its files are kept.'];
   };
 
   const afterChange = async (name: string): Promise<Replaced> => runs.replace(name);
 
   /**
    * The result of a change or of taking one back. For a client that is shown apps: the changed app in the chat,
-   * with lines true for what the person sees there; and when the result cannot carry the app, a sentence that
-   * says so, and no word of where the app runs. For any other client: the lines as the version's start went.
-   * `body(unopened)` gives the lines up to the page's, `unopened` when the client is shown apps and this one is
-   * open in no browser; `after` gives the lines that follow.
+   * with lines true for what the person sees there wherever the app runs; and when the result cannot carry the
+   * app, a marker in its place and a sentence that says why. For any other client: the lines as the version's
+   * start went. `body(shown)` gives the lines up to the page's, `shown` when the client is shown apps; `after`
+   * gives the lines that follow.
    */
-  const changedResult = async (name: string, replaced: Replaced, version: string, body: (unopened: boolean) => string[], after: readonly string[]): Promise<CallToolResult> => {
-    const build = (how: 'plain' | 'shown' | 'not-shown'): string[] => {
+  const changedResult = async (name: string, replaced: Replaced, version: string, body: (shown: boolean) => string[], after: readonly string[]): Promise<CallToolResult> => {
+    const build = (how: 'plain' | 'shown' | 'not-shown', why?: 'too-large' | 'not-started'): string[] => {
       const page = pageLines(replaced, version, how);
-      return [...body(how !== 'plain' && replaced.state === 'not-running'), ...(how === 'not-shown' ? ['', notShownSentence('version')] : []), ...(page.length > 0 ? ['', ...page] : []), ...(after.length > 0 ? ['', ...after] : [])];
+      return [...body(how !== 'plain'), ...(how === 'not-shown' ? ['', notShownSentence('version', why)] : []), ...(page.length > 0 ? ['', ...page] : []), ...(after.length > 0 ? ['', ...after] : [])];
     };
     if (!showsApps()) return text(build('plain'));
+    let shown: CallToolResult;
     if (await drawable(name, replaced)) {
-      const shown = await withScreen(text(build('shown')), name, runningAt(name), CHANGED_SENTENCE);
+      shown = await withScreen(text(build('shown')), name, runningAt(name), CHANGED_SENTENCE);
       if (carries(shown)) return shown;
-    }
-    // The page under this call then says why it shows no app, when that is known.
-    const marked = await withScreen(text(build('not-shown')), name, runningAt(name));
-    return carries(marked) ? text(build('not-shown')) : marked;
+    } else shown = await notStarted(text([]), name, runningAt(name));
+    // The page under this call then has what it needs to show the app that runs, and says why it shows no newer one.
+    return carried(shown, text(build('not-shown', omittedOf(shown))));
   };
 
   const changeApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {
@@ -328,7 +371,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (changed.historyStarted?.why === 'unreadable') lines.push(`The history could not be read (${terminalText(changed.historyStarted.detail ?? '', 200)}); it is kept aside, and a new one started from the app as it was before this change.`);
       if (changed.historyStarted?.why === 'missing') lines.push('The app had no history; one was started from the app as it was before this change.');
       if (changed.explanation !== undefined) lines.push('', 'The change in plain words:', changed.explanation);
-      const body = (unopened: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, unopened)] : lines);
+      const body = (shown: boolean): string[] => (changed.definitionChanged ? [...lines, '', ...toldLines(changed.told, changed.toldUnknown, shown)] : lines);
       return changedResult(name, replaced, changed.version, body, [...warningLines(changed.look), ...problemLines(changed.look)]);
     });
   };
@@ -349,7 +392,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (undone.recordedWhy === 'widens') lines.push('Taking it back widens what the app may do, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back.');
       else if (undone.recorded) lines.push('Whether taking it back widens what the app may do could not be worked out, so it is recorded in the history as a change of its own; taking back again would bring back what was just taken back. Tell the person to look over the app before they use it.');
       if (undone.explanation !== undefined) lines.push('', 'The change in plain words:', undone.explanation);
-      const body = (unopened: boolean): string[] => [...lines, '', ...toldLines(undone.told, undone.toldUnknown, unopened)];
+      const body = (shown: boolean): string[] => [...lines, '', ...toldLines(undone.told, undone.toldUnknown, shown)];
       return changedResult(name, replaced, undone.version, body, [...warningLines(undone.look), ...problemLines(undone.look)]);
     });
   };
@@ -402,13 +445,17 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       if (!opened.ok) return fromRefusal(opened);
       started(name, opened.url);
       const lines = [`"${name}" ${opened.started ? 'was started and runs' : 'runs'} at ${opened.url}`];
-      if (!showsApps()) lines.push('Give the person this address to open in their browser. It works while this server runs; after the server starts again, open_app gives a new one.');
+      if (!showsApps()) lines.push(`Give the person this address to open in their browser. ${opened.elsewhere === true ? ELSEWHERE_SENTENCE : 'It works while this server runs; after the server starts again, open_app gives a new one.'}`);
       if (opened.note !== undefined) lines.push(opened.note);
       if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
+      if (!showsApps()) return text(lines);
       // For a client that is shown apps, what to tell the person ends the text.
-      if (showsApps()) lines.push('', OPENED_SENTENCE);
-      // An address that still serves the version before carries no screen: the screen would show the version that does not run.
-      return opened.current ? withScreen(text(lines), name, opened.url) : text(lines);
+      lines.push('', OPENED_SENTENCE);
+      // An address that still serves the version before carries no definition: the page shows the version that runs, and says the newest was not started.
+      if (!opened.current) return notStarted(text(lines), name, opened.url);
+      // An app another process runs carries its definition once it was looked at and timed here as a start would be.
+      if (opened.elsewhere === true && !(await drawable(name, { state: 'elsewhere' }))) return notStarted(text(lines), name, opened.url);
+      return withScreen(text(lines), name, opened.url);
     });
   };
 
@@ -416,13 +463,19 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     const all = await drafts.listDrafts();
     if (all.length === 0) return text(['There are no apps yet. create_app makes one.']);
     const shows = showsApps();
-    const lines = all.slice(0, 200).map((d) => {
+    const lines: string[] = [];
+    for (const d of all.slice(0, 200)) {
+      // For a client that is shown apps, the line says nothing of running: the person sees an app in the chat wherever it runs.
+      if (shows) {
+        lines.push(d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'})`);
+        continue;
+      }
       const run = runs.isRunning(d.name) ? runs.startedWith(d.name) : undefined;
-      // The version that runs is not the files' when the newest version was not started.
-      const behind = run !== undefined && run.version !== '' && d.app !== undefined && run.version !== d.app.version;
-      const state = shows ? (run === undefined ? 'not open in a browser' : 'open in a browser') : run === undefined ? 'not running in this server' : behind ? `running version ${run.version}, not the version its files hold` : 'running';
-      return d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}, ${state}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'}), ${state}`;
-    });
+      // What runs is what the files hold only when the definition and the sample that run are the files' own: a change of either that was not started leaves it behind.
+      const behind = run !== undefined && !(await runs.current(d.name));
+      const state = run !== undefined ? (behind ? `running${run.version === '' ? '' : ` version ${run.version}`}, but not the app as its files are now: the newest change of its definition or sample data was not started` : 'running') : (await runs.where(d.name)) === 'elsewhere' ? 'running in another copy of these tools' : 'not running in this server';
+      lines.push(d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}, ${state}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'}), ${state}`);
+    }
     if (all.length > 200) lines.push(`and ${all.length - 200} more`);
     return text(lines);
   };
@@ -441,8 +494,8 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const answer = async (request: CallToolRequest): Promise<CallToolResult> => {
     const tool: unknown = request.params.name;
     if (typeof tool !== 'string' || !Object.hasOwn(handlers, tool)) return refuse(`There is no tool "${terminalText(tool, 64)}". The tools are: ${Object.keys(handlers).join(', ')}.`);
-    if (stopping) return refuse('The server is stopping; nothing more is done.');
-    if (inFlight >= MAX_CALLS) return refuse(`The server is working on ${MAX_CALLS} calls already. Try this one again in a moment.`);
+    if (stopping) return refuse('These tools are closing; nothing more is done.');
+    if (inFlight >= MAX_CALLS) return refuse(`These tools are working on ${MAX_CALLS} calls already. Try this one again in a moment.`);
     const fields = fieldsOf(tool as ToolName, request.params.arguments);
     if (!fields.ok) return refuse(fields.message);
     inFlight++;
@@ -455,9 +508,24 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     }
   };
 
+  /** A call of a tool of the app's page, for a client that draws screens: recorded as the page's, and a poll that got nothing new only counted. */
+  const pageCall = async (tool: Parameters<typeof pageCallRecord>[0]['tool'], args: unknown, arrived: number): Promise<CallToolResult> => {
+    const done: PageCall = stopping ? { result: { content: [{ type: 'text', text: 'The app is closing.' }], isError: true, structuredContent: { oadApp: 1, refused: 'stopping', message: 'The app is closing.' } }, idle: false } : await pageTools!.call(tool, args);
+    if (journal !== undefined) {
+      const ended = clock();
+      if (done.idle && done.app !== undefined) idle?.count(done.app, arrived, ended - arrived);
+      else journal.add(() => pageCallRecord({ tool, args, arrived, ended, done }));
+    }
+    return done.result;
+  };
+
   const toolNames = Object.keys(handlers);
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const arrived = clock();
+    // A connection that carried a call of a model's tool never answers what the app asks the person, whatever comes after.
+    if (Object.hasOwn(handlers, request.params.name)) pageTools?.closeAnswers();
+    // The page's tools exist only for a client that draws screens; for any other they are unknown tools.
+    if (pageTools !== undefined && isPageTool(request.params.name) && screen?.draws() === true) return pageCall(request.params.name, request.params.arguments, arrived);
     const result = await answer(request);
     if (journal !== undefined) {
       const ended = clock();
@@ -477,9 +545,11 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
   const close = (): Promise<void> => {
     closing ??= (async () => {
       stopping = true;
+      await road?.close();
       await runs.closeAll();
       await server.close().catch(() => {});
-      // The last lines of the record are waited for, a short while at most.
+      // The polls counted since the last line are written, and the last lines of the record waited for, a short while at most.
+      idle?.close();
       if (journal !== undefined) await Promise.race([journal.settled(), new Promise<void>((r) => setTimeout(r, 2000).unref())]);
       resolveClosed();
     })();

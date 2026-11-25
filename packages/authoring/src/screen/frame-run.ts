@@ -1,9 +1,23 @@
 /**
- * The screen as a whole: the bridge to the host, the chrome, and the app
- * started in the chrome's region. Everything takes its window, its
- * `startApp` and its clock as values, so tests drive it without a browser.
+ * The screen as a whole: the bridge to the host, the chrome, and the app in
+ * the chrome's region. Everything takes its window, its `startApp` and its
+ * clock as values, so tests drive it without a browser.
+ *
+ * Which app the page shows is chosen once, when the tool result came. With
+ * a handle in the result and a host that passes tool calls, the page paints
+ * the app that runs on this computer (`live.ts`), when the first call is
+ * answered as the tools answer. Otherwise, or when the host refuses that
+ * call, fails it, or does not answer it within `FIRST_CALL_WAIT_MS`, the
+ * page runs the preview from the data (`app.ts`), or, for a result that
+ * holds no definition, says why there is nothing to show. The page never
+ * goes from the app that runs to the preview after that.
+ *
+ * The page's key is in its own document, put there by the server that
+ * served the page (`takePageKey`). It is read and its element removed
+ * before anything else is drawn, and it is given to the bridge only. A page
+ * whose document held no key of the right shape calls no tool.
  */
-import { addressFromToolResult, APP_NAME, createBridge, localAddress } from './bridge.ts';
+import { APP_NAME, createBridge, localAddress, PAGE_KEY, PAGE_KEY_NAME } from './bridge.ts';
 import type { Bridge, HostContext, MessageTarget } from './bridge.ts';
 import { createChrome } from './frame.ts';
 import type { Chrome } from './frame.ts';
@@ -11,8 +25,10 @@ import { capFor, heightReporter } from './frame-height.ts';
 import type { HeightReporter, ScreenClock } from './frame-height.ts';
 import { createLines } from './frame-lines.ts';
 import type { Lines } from './frame-lines.ts';
+import { startLive } from './live.ts';
+import type { LiveApp, LiveOptions } from './live.ts';
 import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
-import { cannotStart, cleanText, COULD_NOT_OPEN, lineText, MAX_LINE, MAX_NAME, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
+import { cannotStart, cleanText, COULD_NOT_OPEN, ifNotOpenLine, lineText, MAX_LINE, MAX_NAME, notStartedLine, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
 
 export interface ScreenOptions {
   window: Window;
@@ -20,6 +36,8 @@ export interface ScreenOptions {
   clock: ScreenClock;
   /** The window that drew the page. Default: the window's parent, or none when the page is not in a frame. */
   parent?: MessageTarget | null;
+  /** Paints the app that runs on this computer. Default `startLive`. */
+  startLive?: (options: LiveOptions) => Promise<LiveApp | undefined>;
 }
 
 export type ScreenState = 'waiting' | 'running' | 'quiet' | 'stopped';
@@ -29,8 +47,10 @@ export interface Screen {
   readonly bridge: Bridge;
   readonly chrome: Chrome;
   readonly lines: Lines;
-  /** The app, once started. */
+  /** The app, once started in the page as a preview. */
   readonly app: RunningApp | undefined;
+  /** The app that runs on this computer, once painted. */
+  readonly live: LiveApp | undefined;
   /** Whether the app is resting now. */
   readonly paused: boolean;
 }
@@ -95,12 +115,13 @@ export function measureData(value: unknown, maxChars: number = MAX_DATA_CHARS, m
   return walk(value, 0);
 }
 
-/** Whether a value is a marker a tool result carries in the place of data too large to carry. */
+/** Whether a value is a marker a tool result carries in the place of the screen's data: too large to carry, or of a version that could not be started. */
 export function isScreenMarker(v: unknown): v is ScreenMarker {
-  if (!isPlain(v) || v['oadScreen'] !== 1 || v['omitted'] !== 'too-large') return false;
+  if (!isPlain(v) || v['oadScreen'] !== 1 || (v['omitted'] !== 'too-large' && v['omitted'] !== 'not-started')) return false;
   if (typeof v['app'] !== 'string' || v['app'].length === 0 || v['app'].length > 256) return false;
   if (v['address'] !== undefined && (typeof v['address'] !== 'string' || v['address'].length > 2048)) return false;
-  return Object.keys(v).every((k) => k === 'oadScreen' || k === 'app' || k === 'omitted' || k === 'address');
+  if (v['handle'] !== undefined && (typeof v['handle'] !== 'string' || v['handle'].length === 0 || v['handle'].length > 512)) return false;
+  return Object.keys(v).every((k) => k === 'oadScreen' || k === 'app' || k === 'omitted' || k === 'address' || k === 'handle');
 }
 
 /** Whether a value names a draft of the screen's (`oadScreen` and an `app` name), whatever else it holds. */
@@ -117,6 +138,24 @@ export function isScreenData(v: unknown): v is ScreenData {
   if (v['version'] !== undefined && typeof v['version'] !== 'string') return false;
   if (v['address'] !== undefined && typeof v['address'] !== 'string') return false;
   return true;
+}
+
+/**
+ * The page's key from its document: the `content` of its one
+ * `<meta name="oad-page-key">`, when that is a key of the right shape.
+ * Every such element is removed, whatever it held, so that no element of
+ * the document holds the key once the page has started.
+ */
+export function takePageKey(doc: Document): string | undefined {
+  let found: Element[];
+  try {
+    found = [...doc.querySelectorAll(`meta[name="${PAGE_KEY_NAME}"]`)];
+  } catch {
+    return undefined;
+  }
+  const value = found.length === 1 ? found[0]!.getAttribute('content') : null;
+  for (const e of found) e.remove();
+  return value !== null && PAGE_KEY.test(value) ? value : undefined;
 }
 
 /** The real clock of a window. */
@@ -144,8 +183,11 @@ function defaultParent(win: Window): MessageTarget | null {
 /** Starts the screen in the window's document: speaks to the host and draws the first tool result it hears. */
 export function runScreen(options: ScreenOptions): Screen {
   const { window: win, startApp, clock } = options;
+  const live = options.startLive ?? startLive;
   const doc = win.document;
   const parent = options.parent === undefined ? defaultParent(win) : options.parent;
+  // Read before anything is drawn; from here on only the bridge holds it.
+  const key = takePageKey(doc);
   const chrome = createChrome(doc);
   const heights: HeightReporter = heightReporter({ clock, measure: () => chrome.height(), send: (h) => bridge.sizeChanged(h) });
   // No height goes out before the page has drawn something, the app or a quiet line: `heights.begin()` is called then.
@@ -153,6 +195,8 @@ export function runScreen(options: ScreenOptions): Screen {
   const lines = createLines(chrome.lines, clock, measureSoon);
   let state: ScreenState = 'waiting';
   let app: RunningApp | undefined;
+  let liveApp: LiveApp | undefined;
+  let living: Promise<LiveApp | undefined> | undefined;
   let starting: Promise<RunningApp | undefined> | undefined;
   let data: ScreenData | undefined;
   let colour: 'light' | 'dark' | undefined;
@@ -162,6 +206,8 @@ export function runScreen(options: ScreenOptions): Screen {
   let opening = false;
   let switching = false;
   const cleanups: (() => void)[] = [];
+  /** Fired at teardown: a page still waiting to be seen then makes no call. */
+  const ending = new AbortController();
 
   function quiet(text: string): void {
     if (state === 'stopped') return;
@@ -177,6 +223,7 @@ export function runScreen(options: ScreenOptions): Screen {
       colour = ctx.theme;
       chrome.setColourMode(colour);
       app?.setMode(colour);
+      liveApp?.setMode(colour);
     }
     chrome.setInsets(ctx.safeAreaInsets);
     const cap = capFor(ctx.containerDimensions);
@@ -248,13 +295,13 @@ export function runScreen(options: ScreenOptions): Screen {
     opening = true;
     chrome.setOpening(true);
     try {
-      // The tools start the app and answer with its address; the data's own address, when it has one, is only for a chat
-      // that cannot call the tools from the page.
+      // The tools start the app and answer with its address; the data's own address, when it has one, is only for a page
+      // that cannot call the tools.
       let address: string | undefined;
       let failed: string;
-      if (bridge.capabilities.serverTools === true && APP_NAME.test(data.app)) {
-        const answer = await bridge.openApp(data.app);
-        address = answer.ok ? addressFromToolResult(answer.result) : undefined;
+      if (bridge.canCall) {
+        const answer = await bridge.openInBrowser();
+        address = answer.ok ? answer.address : undefined;
         // The tools answered, with an error or with no address of this computer; or no answer came at all.
         failed = answer.ok ? COULD_NOT_OPEN : toolsDidNotAnswer(shownName());
       } else {
@@ -266,11 +313,14 @@ export function runScreen(options: ScreenOptions): Screen {
         lines.add(failed);
         return;
       }
-      const opened = bridge.capabilities.openLinks ? await bridge.openLink(address) : false;
+      const asked = bridge.capabilities.openLinks;
+      const opened = asked ? await bridge.openLink(address) : false;
       if (!opened && state === 'running') {
         chrome.showAddress(address);
         measureSoon();
       }
+      // An address from an earlier result may be of an app that no longer runs there.
+      if (asked && !bridge.canCall && state === 'running') lines.add(ifNotOpenLine(shownName()));
     } finally {
       opening = false;
       if (state === 'running') chrome.setOpening(false);
@@ -297,6 +347,7 @@ export function runScreen(options: ScreenOptions): Screen {
    * local address, the address are kept.
    */
   function showWithout(d: { app: string; address?: unknown }, line: string): void {
+    if (state === 'stopped') return;
     const address = localAddress(d.address);
     data = { oadScreen: 1, app: d.app, definition: {}, ...(address === undefined ? {} : { address }) };
     state = 'running';
@@ -340,9 +391,52 @@ export function runScreen(options: ScreenOptions): Screen {
     heights.begin();
   }
 
+  /**
+   * Paints the app that runs on this computer, for data or a marker with a
+   * handle; `instead` is what the page shows when that cannot be.
+   */
+  async function goLive(d: { app: string; definition?: unknown; address?: unknown }, instead: () => void): Promise<void> {
+    const address = localAddress(d.address);
+    data = { oadScreen: 1, app: d.app, definition: isPlain(d.definition) ? d.definition : {}, ...(address === undefined ? {} : { address }) };
+    const ctx = bridge.context;
+    heights.begin();
+    living = live({
+      window: win,
+      bridge,
+      chrome,
+      lines,
+      clock,
+      app: d.app,
+      ...(isPlain(d.definition) ? { definition: d.definition } : {}),
+      ...(colour !== undefined ? { mode: colour } : {}),
+      ...(ctx.locale !== undefined ? { locale: ctx.locale } : {}),
+      ...(ctx.timeZone !== undefined ? { timeZone: ctx.timeZone } : {}),
+      changed: measureSoon,
+      openInBrowser: () => void openPressed(),
+      signal: ending.signal,
+    }).catch(() => undefined);
+    const started = await living;
+    if (state === 'stopped') {
+      await started?.stop();
+      return;
+    }
+    if (started === undefined) {
+      instead();
+      return;
+    }
+    liveApp = started;
+    state = 'running';
+    if (colour !== undefined) started.setMode(colour);
+    chrome.onOpen(() => void openPressed());
+    chrome.onSwitch(() => void switchPressed());
+    watchSize();
+    heights.begin();
+  }
+
   async function teardown(): Promise<void> {
     const was = state;
     state = 'stopped';
+    ending.abort();
     lines.clear();
     heights.stop();
     for (const c of cleanups.splice(0)) {
@@ -354,12 +448,15 @@ export function runScreen(options: ScreenOptions): Screen {
     }
     const running = app ?? (was === 'waiting' && starting !== undefined ? await starting : undefined);
     if (running !== undefined) await running.stop().catch(() => {});
+    const painted = liveApp ?? (was === 'waiting' && living !== undefined ? await living : undefined);
+    if (painted !== undefined) await painted.stop().catch(() => {});
   }
 
   const bridge: Bridge = createBridge({
     window: win,
     parent,
     clock,
+    ...(key === undefined ? {} : { key }),
     handlers: {
       ready: (_caps, ctx) => applyContext(ctx),
       noHost: () => {
@@ -371,12 +468,17 @@ export function runScreen(options: ScreenOptions): Screen {
           return;
         }
         const sc = result['structuredContent'];
+        const canLive = bridge.canCall;
         if (!isScreenData(sc)) {
-          if (isScreenMarker(sc) || (namesApp(sc) && measureData(sc) === 'large')) showWithout(sc, TOO_LARGE);
-          else quiet(QUIET_NOTHING);
+          if (isScreenMarker(sc) || (namesApp(sc) && measureData(sc) === 'large')) {
+            const line = isScreenMarker(sc) && sc.omitted === 'not-started' ? notStartedLine(sc.app) : TOO_LARGE;
+            if (canLive) void goLive({ app: sc.app, address: sc.address }, () => showWithout(sc, line));
+            else showWithout(sc, line);
+          } else quiet(QUIET_NOTHING);
           return;
         }
-        void start(sc);
+        if (canLive) void goLive(sc, () => void start(sc));
+        else void start(sc);
       },
       toolCancelled: () => quiet(QUIET_CANCELLED),
       contextChanged: (ctx) => {
@@ -395,6 +497,9 @@ export function runScreen(options: ScreenOptions): Screen {
     lines,
     get app() {
       return app;
+    },
+    get live() {
+      return liveApp;
     },
     get paused() {
       return paused;

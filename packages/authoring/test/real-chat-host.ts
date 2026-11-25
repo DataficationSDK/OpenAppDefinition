@@ -1,0 +1,609 @@
+/**
+ * Plays the chat product for the real tools in headless Chrome. A
+ * conversation is one host page on 127.0.0.1; each tool result that carries
+ * the screen is drawn below the ones before it, in a `sandbox="allow-scripts"`
+ * frame by `srcdoc`, with the extension's default policy first in its head,
+ * and is given the whole result of the model's call. The page itself is the
+ * one the page's process (U) gives for `resources/read`. A frame's
+ * `tools/call` goes to U over its standard input, refused when U's
+ * `tools/list` did not mark the tool for the page, and U's answer goes back
+ * to the frame. Every message a frame sends, and every request any frame's
+ * document makes, is recorded. Presses are the browser's own input events.
+ */
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { HOST_CAPABILITIES, framedDocument, hostContext, until } from './screen-browser-host.ts';
+import type { FrameState } from './screen-browser-host.ts';
+import type { ListedTool, Served, ToolResult } from './real-chat-server.ts';
+
+export { until };
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export interface Logged {
+  from: 'host' | 'page';
+  at: number;
+  msg: { jsonrpc?: string; id?: string | number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: unknown };
+}
+
+/** One `tools/call` a frame made, as the chat product passed it on or refused it. */
+export interface Relayed {
+  frame: number;
+  name: string;
+  args: Record<string, unknown>;
+  sentAt: number;
+  ms: number;
+  /** The chat product refused it: the tool is not marked for the page. */
+  refusedByChat: boolean;
+  result?: ToolResult;
+  error?: string;
+}
+
+export interface Frame {
+  readonly index: number;
+  text(): Promise<string>;
+  waitText(part: string, limitMs?: number): Promise<string>;
+  /** A real press on the visible button with this label. */
+  press(label: string): Promise<void>;
+  /** A real press at the point an expression in the frame gives, or false when it gives null. */
+  pressAt(expression: string): Promise<boolean>;
+  type(text: string): Promise<void>;
+  inFrame<T>(expression: string): Promise<T>;
+  log(): Promise<Logged[]>;
+  fromPage(): Promise<Logged['msg'][]>;
+  /** Addresses the frame asked the chat product to open. */
+  opened(): Promise<string[]>;
+  /** When the chat product gave the frame its tool result (`Date.now()`), or null before. */
+  givenAt(): Promise<number | null>;
+  state(): Promise<FrameState>;
+  /** The frame element's height in the conversation. */
+  height(): Promise<number>;
+  /** Moves the mouse, in steps, from where it is onto the visible button with this label; false when there is none. */
+  moveTo(label: string): Promise<boolean>;
+  /** A real press where the mouse is now, without moving it. */
+  pressHere(): Promise<void>;
+  /** The frame's whole document as markup, shadow roots included. */
+  markup(): Promise<string>;
+}
+
+export interface DrawnCall {
+  tool: string;
+  args: Record<string, unknown>;
+  result: ToolResult;
+}
+
+export interface Conversation {
+  /** Draws the page of a tool result below every frame drawn before; `top` puts that much room above it first, as a long conversation does. */
+  draw(call: DrawnCall, options?: { top?: number }): Promise<Frame>;
+  /** The page as U served it for this conversation, before the chat product put its policy in. */
+  readonly served: string;
+  /** The person types in the chat: the focus goes to the chat's own text field, above the frames, and the mouse rests on it. */
+  typingInChat(): Promise<void>;
+  /** Runs an expression in the chat product's own page. */
+  onTop<T>(expression: string): Promise<T>;
+  readonly frames: Frame[];
+  /** Every `tools/call` of every frame, in the order they arrived. */
+  readonly relayed: Relayed[];
+  /** Every request a frame's document made, and every request the chat product's own server was sent beyond its own. */
+  requests(): string[];
+  /** Page errors seen in any frame. */
+  errors(): string[];
+  /** Windows or tabs a frame opened. */
+  windows(): string[];
+  /** Waits until no frame has moved or changed its height for a while, as a person waits for a page to stop moving before pressing. */
+  settle(): Promise<void>;
+}
+
+export interface Tab {
+  /** The address the tab shows. */
+  readonly url: string;
+  text(): Promise<string>;
+  /** A real press on the visible button with this label in the tab, the tab brought to the front first. */
+  press(label: string): Promise<void>;
+  /** Moves the mouse onto the visible button with this label in the tab, in steps; false when there is none. */
+  moveTo(label: string): Promise<boolean>;
+  /** A real press where the mouse is now. */
+  pressHere(): Promise<void>;
+  /** Runs an expression in the tab. */
+  inTab<T>(expression: string): Promise<T>;
+  /** Presses the button with this label, which opens the browser's file chooser, and chooses this file in it as a person does. */
+  chooseFile(label: string, path: string): Promise<void>;
+  waitText(part: string, limitMs?: number): Promise<string>;
+  close(): Promise<void>;
+}
+
+export interface Chat {
+  /**
+   * A conversation drawn anew, whose frames reach the tools through `u`. The
+   * page is read from `u` as the chat product reads it, unless `page` gives
+   * one the chat product kept from before.
+   */
+  conversation(u: Served, options?: { page?: string }): Promise<Conversation>;
+  /** Opens an address in a tab of the same browser, as the person's browser opens a link. */
+  tab(url: string): Promise<Tab>;
+  /** The person goes back to the chat: its tab comes to the front. */
+  backToChat(): Promise<void>;
+}
+
+interface CdpMessage {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: { message: string };
+  sessionId?: string;
+}
+
+const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>chat</title><link rel="icon" href="data:,">
+<style>html,body{margin:0;background:#30302e}iframe{display:block;width:735px;height:150px;border:0;margin:0 0 24px 0}</style></head>
+<body><script>
+window.__frames = [];
+function post(rec, msg) { rec.log.push({ from: 'host', at: Date.now(), msg: msg }); rec.el.contentWindow.postMessage(msg, '*'); }
+window.__add = function (cfg) {
+  return fetch('/page').then(function (r) { return r.text(); }).then(function (html) {
+    if (cfg.top) { var room = document.createElement('div'); room.style.height = cfg.top + 'px'; document.body.appendChild(room); }
+    var f = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts');
+    var rec = { el: f, cfg: cfg, log: [], opened: [], givenAt: null, index: window.__frames.length, nextId: 1 };
+    f.title = 'app ' + rec.index;
+    window.__frames.push(rec);
+    f.srcdoc = html;
+    document.body.appendChild(f);
+    return rec.index;
+  });
+};
+window.__log = function (i) { return window.__frames[i].log; };
+window.__opened = function (i) { return window.__frames[i].opened; };
+window.__given = function (i) { return window.__frames[i].givenAt; };
+window.addEventListener('message', function (e) {
+  var rec = null;
+  for (var i = 0; i < window.__frames.length; i++) if (window.__frames[i].el.contentWindow === e.source) rec = window.__frames[i];
+  if (rec === null) return;
+  var m = e.data;
+  rec.log.push({ from: 'page', at: Date.now(), msg: m });
+  if (!m || typeof m !== 'object') return;
+  var cfg = rec.cfg;
+  if (m.method === 'ui/initialize') {
+    post(rec, { jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'chat-product', version: '1.0.0' }, hostCapabilities: cfg.capabilities, hostContext: cfg.context } });
+  } else if (m.method === 'ui/notifications/initialized') {
+    post(rec, { jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: cfg.input } });
+    rec.givenAt = Date.now();
+    post(rec, { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: cfg.result });
+  } else if (m.method === 'ui/notifications/size-changed') {
+    if (m.params && typeof m.params.height === 'number') rec.el.style.height = Math.min(m.params.height, 5000) + 'px';
+  } else if (m.method === 'ui/request-display-mode') {
+    post(rec, { jsonrpc: '2.0', id: m.id, result: { mode: 'inline' } });
+  } else if (m.method === 'tools/call') {
+    fetch('/tool', { method: 'POST', body: JSON.stringify({ frame: rec.index, params: m.params }) }).then(function (r) { return r.ok ? r.json() : null; }).then(function (a) {
+      if (a && a.result) post(rec, { jsonrpc: '2.0', id: m.id, result: a.result });
+      else post(rec, { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: (a && a.error) || 'The tool did not answer.' } });
+    }, function () { post(rec, { jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'The tool did not answer.' } }); });
+  } else if (m.method === 'ui/open-link') {
+    rec.opened.push(m.params && m.params.url);
+    post(rec, { jsonrpc: '2.0', id: m.id, result: {} });
+  } else if (m.id !== undefined && m.method !== undefined) {
+    post(rec, { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
+  }
+});
+</script></body></html>`;
+
+// Text of a document as a person sees it: text nodes outside script and style, shadow roots included, hidden parts left out.
+const TEXT = `(() => { const out = []; const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 3) out.push(c.nodeValue); else if (c.nodeType === 1 && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.tagName !== 'NOSCRIPT' && !c.hidden && getComputedStyle(c).display !== 'none') { if (c.shadowRoot) walk(c.shadowRoot); walk(c); } } }; if (document.body) walk(document.body); return out.join(' ').replace(/\\s+/g, ' ').trim(); })()`;
+const FIND = (label: string) =>
+  `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(label)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const b = all.find((b) => b.matches('button, [role=button]') && !b.disabled && t(b) === want && b.getClientRects().length > 0); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
+const STATE = `(() => { const root = document.querySelector('.oad-screen'); const cap = document.querySelector('.oad-screen-caption'); const region = document.querySelector('.oad-screen-app'); let stripOnTop = null; if (cap && !cap.hidden) { const r = cap.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2); stripOnTop = hit !== null && cap.contains(hit); } return { rootHeight: root ? root.getBoundingClientRect().height : null, mode: root ? root.getAttribute('data-mode') : null, display: root ? root.getAttribute('data-display') : null, caption: cap && !cap.hidden ? cap.textContent : null, stripOnTop, regionScrolls: region ? region.scrollHeight > region.clientHeight + 1 : null, innerHeight: window.innerHeight, violations: window.__violations || [], scriptsByAddress: [...document.querySelectorAll('script')].filter((e) => e.hasAttribute('src')).map((e) => e.getAttribute('src')), loaded: performance.getEntriesByType('resource').map((e) => e.name) }; })()`;
+
+// The whole document as markup, every shadow root's included.
+const MARKUP = `(() => { const out = [document.documentElement.outerHTML]; const walk = (n) => { for (const c of n.querySelectorAll('*')) if (c.shadowRoot) { out.push(c.shadowRoot.innerHTML); walk(c.shadowRoot); } }; walk(document); return out.join('\\n'); })()`;
+
+/** The tools `tools/list` marked for the page: visible to the app and not to the model. */
+export function pageTools(tools: readonly ListedTool[]): Set<string> {
+  return new Set(tools.filter((t) => t._meta?.ui?.visibility?.includes('app') === true).map((t) => t.name));
+}
+
+/** The page's resource, read as a chat product reads it: the address a screen tool names, then `resources/read`. */
+export async function readPage(u: Served, tools: readonly ListedTool[]): Promise<string> {
+  const uri = tools.find((t) => t.name === 'create_app')?._meta?.ui?.resourceUri;
+  if (uri === undefined) throw new Error('create_app names no page');
+  const read = await u.request('resources/read', { uri }, 90_000);
+  if (read.error !== undefined) throw new Error(`the page could not be read: ${read.error.message}`);
+  const c = (read.result as { contents: { mimeType: string; text: string }[] }).contents[0]!;
+  if (c.mimeType !== 'text/html;profile=mcp-app') throw new Error(`the page is ${c.mimeType}`);
+  return c.text;
+}
+
+/** Starts headless Chrome with a profile in the temporary folder, runs `fn`, and always ends Chrome and removes the profile. */
+export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<void>): Promise<void> {
+  const profile = mkdtempSync(join(tmpdir(), 'oad-real-chat-chrome-'));
+  let chrome: ChildProcess | undefined;
+  let server: Server | undefined;
+  let ws: WebSocket | undefined;
+  const tabs: WebSocket[] = [];
+  let page = '';
+  let relay: ((frame: number, params: Record<string, unknown>) => Promise<{ result?: unknown; error?: string }>) | undefined;
+  const served: string[] = [];
+  const fetched: string[] = [];
+  const opened: { id: string; url: string }[] = [];
+  let cdpPort = '';
+  try {
+    server = createServer((req, res) => {
+      if (req.url === '/tool' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          let body: { frame?: number; params?: Record<string, unknown> } = {};
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof body;
+          } catch {
+            // Answered as no answer below.
+          }
+          const answering = relay === undefined || typeof body.frame !== 'number' || body.params === undefined ? Promise.resolve({ error: 'The tool did not answer.' }) : relay(body.frame, body.params).catch((e: Error) => ({ error: e.message }));
+          void answering.then((answer) => {
+            res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+            res.end(JSON.stringify(answer));
+          });
+        });
+        return;
+      }
+      if (!(req.url === '/page' || req.url?.startsWith('/?visit=') === true)) served.push(String(req.url).slice(0, 300));
+      if (req.url?.startsWith('/?') === true) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(HOST_PAGE);
+      } else if (req.url === '/page') {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(page);
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('the chat page has no port');
+    const url = `http://127.0.0.1:${address.port}/`;
+    chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--window-size=1000,1000', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
+    const portFile = join(profile, 'DevToolsActivePort');
+    cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 30_000);
+    const newTab = (address: string) =>
+      until('a tab', async () => {
+        try {
+          const r = await fetch(`http://127.0.0.1:${cdpPort}/json/new?${address}`, { method: 'PUT' });
+          return r.ok ? ((await r.json()) as { webSocketDebuggerUrl: string; id: string }) : null;
+        } catch {
+          return null;
+        }
+      });
+    const tab = await newTab('about:blank');
+    const mainTarget = tab.id;
+    const socket = new WebSocket(tab.webSocketDebuggerUrl);
+    ws = socket;
+    await new Promise<void>((resolve, reject) => {
+      socket.onopen = () => resolve();
+      socket.onerror = () => reject(new Error('could not reach Chrome'));
+    });
+    let nextId = 1;
+    const waiting = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    const contexts = new Map<string, { id: number; session: string | undefined }>();
+    const errors: string[] = [];
+    const framesSeen = new Set<string>();
+    const ownTabs = new Set<string>();
+    let visits = 0;
+    const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        waiting.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params, ...(sessionId !== undefined ? { sessionId } : {}) }));
+      });
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(String(event.data)) as CdpMessage;
+      if (msg.id !== undefined) {
+        const w = waiting.get(msg.id);
+        waiting.delete(msg.id);
+        if (w !== undefined) {
+          if (msg.error !== undefined) w.reject(new Error(msg.error.message));
+          else w.resolve(msg.result ?? {});
+        }
+        return;
+      }
+      const p = msg.params ?? {};
+      if (msg.method === 'Runtime.executionContextCreated') {
+        const c = p['context'] as { id: number; auxData?: { isDefault?: boolean; frameId?: string } };
+        if (c.auxData?.isDefault === true && c.auxData.frameId !== undefined) contexts.set(c.auxData.frameId, { id: c.id, session: msg.sessionId });
+      } else if (msg.method === 'Runtime.executionContextDestroyed') {
+        // A frame's first document gives way to its own: the context of the one that went is forgotten.
+        const gone = p['executionContextId'] as number;
+        for (const [frame, c] of contexts) if (c.id === gone && c.session === msg.sessionId) contexts.delete(frame);
+      } else if (msg.method === 'Target.attachedToTarget') {
+        const sid = p['sessionId'] as string;
+        void send('Runtime.enable', {}, sid).catch(() => {});
+        void send('Network.enable', {}, sid).catch(() => {});
+        void send('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => {});
+      } else if (msg.method === 'Network.requestWillBeSent') {
+        const u = String((p['request'] as { url?: unknown } | undefined)?.url ?? '');
+        if (!(u === `${url}page` || u === `${url}tool` || u.startsWith(`${url}?visit=`) || u === 'data:,')) fetched.push(u.slice(0, 300));
+      } else if (msg.method === 'Target.targetCreated') {
+        const info = p['targetInfo'] as { type?: string; url?: string; targetId?: string };
+        if (info.type === 'page' && info.targetId !== mainTarget) opened.push({ id: String(info.targetId), url: String(info.url ?? '').slice(0, 300) });
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        const d = p['exceptionDetails'] as { text?: string; exception?: { description?: string } };
+        errors.push(String(d.exception?.description ?? d.text ?? 'an exception').slice(0, 500));
+      }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Network.enable');
+    await send('Target.setDiscoverTargets', { discover: true });
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
+    const onTop = async <T>(expression: string): Promise<T> => {
+      const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (r['exceptionDetails'] !== undefined) throw new Error(`the chat page threw: ${JSON.stringify(r['exceptionDetails']).slice(0, 300)}`);
+      return (r['result'] as { value: T }).value;
+    };
+    // Where the mouse is in the chat page, as the last move left it.
+    let mouseAt = { x: 0, y: 0 };
+    const glide = async (to: { x: number; y: number }, steps = 8): Promise<void> => {
+      const from = mouseAt;
+      for (let i = 1; i <= steps; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps, button: 'none', buttons: 0 });
+      mouseAt = to;
+    };
+    const pressHere = async (): Promise<void> => {
+      const { x, y } = mouseAt;
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    };
+    const mouse = async (x: number, y: number): Promise<void> => {
+      mouseAt = { x, y };
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    };
+
+    await fn({
+      async conversation(u, options = {}) {
+        const listed = await u.list();
+        const forPage = pageTools(listed);
+        // The page as U served it: the policy goes first in its head and nothing else is put in, the key least of all.
+        const servedPage = options.page ?? (await readPage(u, listed));
+        page = framedDocument(servedPage, null);
+        errors.length = 0;
+        served.length = 0;
+        fetched.length = 0;
+        opened.length = 0;
+        const relayed: Relayed[] = [];
+        relay = async (frame, params) => {
+          const name = String(params['name']);
+          const args = (params['arguments'] ?? {}) as Record<string, unknown>;
+          const entry: Relayed = { frame, name, args, sentAt: Date.now(), ms: 0, refusedByChat: false };
+          relayed.push(entry);
+          if (!forPage.has(name)) {
+            entry.refusedByChat = true;
+            entry.error = 'This tool is not for the page.';
+            return { error: entry.error };
+          }
+          try {
+            const a = await u.request('tools/call', { name, arguments: args }, 70_000);
+            entry.ms = Date.now() - entry.sentAt;
+            if (a.error !== undefined) {
+              entry.error = a.error.message;
+              return { error: a.error.message };
+            }
+            entry.result = a.result as ToolResult;
+            return { result: a.result };
+          } catch (e) {
+            entry.ms = Date.now() - entry.sentAt;
+            entry.error = (e as Error).message;
+            return { error: 'The tool did not answer.' };
+          }
+        };
+        const visit = `?visit=${++visits}`;
+        await send('Page.navigate', { url: url + visit });
+        await until('the chat page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__add === "function"`).catch(() => false), 20_000);
+        const frames: Frame[] = [];
+        return {
+          frames,
+          relayed,
+          served: servedPage,
+          onTop,
+          async typingInChat() {
+            await send('Page.bringToFront');
+            const at = await onTop<{ x: number; y: number; focused: boolean }>(`(() => { let i = document.getElementById('chat'); if (!i) { i = document.createElement('input'); i.id = 'chat'; i.style.cssText = 'position:fixed;left:8px;bottom:8px;width:300px;height:24px;z-index:1'; document.body.appendChild(i); } i.focus(); const r = i.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2, focused: document.activeElement === i }; })()`);
+            if (!at.focused) throw new Error('the chat\'s text field did not take the focus');
+            await mouse(at.x, at.y);
+          },
+          requests: () => [...fetched, ...served.map((s) => `server ${s}`)],
+          errors: () => [...errors],
+          windows: () => opened.filter((o) => !ownTabs.has(o.id)).map((o) => o.url),
+          async settle() {
+            const rects = () => onTop<string>(`JSON.stringify([...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return [r.top + scrollY, r.height]; }))`);
+            let last = await rects();
+            let still = 0;
+            await until('the frames to stop moving', async () => {
+              await sleep(150);
+              const now = await rects();
+              still = now === last ? still + 1 : 0;
+              last = now;
+              return still >= 2;
+            }, 15_000);
+          },
+          async draw(call, options = {}) {
+            const cfg = { capabilities: HOST_CAPABILITIES, context: hostContext({ theme: 'light', toolInfo: { id: frames.length + 1, tool: { name: call.tool, inputSchema: { type: 'object' } } } }), input: call.args, result: call.result, top: options.top ?? 0 };
+            const index = await onTop<number>(`window.__add(${JSON.stringify(cfg)})`);
+            const frameId = await until(`the frame ${index}`, async () => {
+              const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };
+              const inTree = tree.frameTree.childFrames?.map((c) => c.frame.id).find((id) => !framesSeen.has(id));
+              if (inTree !== undefined) return inTree;
+              const targets = (await send('Target.getTargets')) as { targetInfos: { targetId: string; type: string; attached: boolean }[] };
+              return targets.targetInfos.find((x) => x.type === 'iframe' && x.attached && !framesSeen.has(x.targetId))?.targetId;
+            }, 20_000);
+            framesSeen.add(frameId);
+            await until(`the frame ${index} to run script`, () => contexts.get(frameId), 20_000);
+            const inFrame = async <T>(expression: string): Promise<T> => {
+              let r: Record<string, unknown> | undefined;
+              // While the frame's first document gives way to its own, its context is gone for a moment: the evaluation waits for the new one.
+              for (let tries = 0; r === undefined; tries++) {
+                const ctx = await until(`the frame ${index} to run script`, () => contexts.get(frameId), 10_000);
+                try {
+                  r = await send('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true }, ctx.session);
+                } catch (e) {
+                  if (tries >= 20 || !/Cannot find context/.test((e as Error).message)) throw e;
+                  if (contexts.get(frameId) === ctx) contexts.delete(frameId);
+                  await sleep(100);
+                }
+              }
+              if (r['exceptionDetails'] !== undefined) throw new Error(`the frame threw: ${JSON.stringify(r['exceptionDetails']).slice(0, 300)}`);
+              return (r['result'] as { value: T }).value;
+            };
+            const text = () => inFrame<string>(TEXT);
+            const log = () => onTop<Logged[]>(`window.__log(${index})`);
+            // The point in the chat page's viewport of a point in the frame, after the chat page is scrolled to show it.
+            const toPage = async (at: { x: number; y: number }): Promise<{ x: number; y: number }> => {
+              return onTop<{ x: number; y: number }>(`(() => { const f = document.querySelectorAll('iframe')[${index}]; let r = f.getBoundingClientRect(); const y = r.top + ${at.y}; if (y < 20 || y > innerHeight - 20) { window.scrollBy(0, y - innerHeight / 2); r = f.getBoundingClientRect(); } return { x: r.left + ${at.x}, y: r.top + ${at.y} }; })()`);
+            };
+            const frame: Frame = {
+              index,
+              text,
+              waitText: (part, limitMs = 15_000) => until(`frame ${index} to show ${JSON.stringify(part)}`, async () => ((await text()).includes(part) ? text() : null), limitMs),
+              async press(label) {
+                const at = await until(`a button "${label}" in frame ${index}`, () => inFrame<{ x: number; y: number } | null>(FIND(label)), 8000);
+                const p = await toPage(at);
+                await mouse(p.x, p.y);
+              },
+              async pressAt(expression) {
+                const at = await inFrame<{ x: number; y: number } | null>(expression);
+                if (at === null) return false;
+                const p = await toPage(at);
+                await mouse(p.x, p.y);
+                return true;
+              },
+              async type(t) {
+                await send('Input.insertText', { text: t });
+              },
+              inFrame,
+              log,
+              fromPage: async () => (await log()).filter((l) => l.from === 'page').map((l) => l.msg),
+              opened: () => onTop<string[]>(`window.__opened(${index})`),
+              givenAt: () => onTop<number | null>(`window.__given(${index})`),
+              state: () => inFrame<FrameState>(STATE),
+              height: () => onTop<number>(`document.querySelectorAll('iframe')[${index}].getBoundingClientRect().height`),
+              async moveTo(label) {
+                const at = await inFrame<{ x: number; y: number } | null>(FIND(label));
+                if (at === null) return false;
+                await glide(await toPage(at));
+                return true;
+              },
+              pressHere,
+              markup: () => inFrame<string>(MARKUP),
+            };
+            frames.push(frame);
+            return frame;
+          },
+        };
+      },
+      async tab(address) {
+        const created = await newTab('about:blank');
+        ownTabs.add(created.id);
+        const t = new WebSocket(created.webSocketDebuggerUrl);
+        tabs.push(t);
+        await new Promise<void>((resolve, reject) => {
+          t.onopen = () => resolve();
+          t.onerror = () => reject(new Error('could not reach the tab'));
+        });
+        let n = 1;
+        const w = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+        const choosers: { backendNodeId: number }[] = [];
+        t.onmessage = (event) => {
+          const m = JSON.parse(String(event.data)) as CdpMessage;
+          if (m.id !== undefined) {
+            const k = w.get(m.id);
+            w.delete(m.id);
+            if (m.error !== undefined) k?.reject(new Error(m.error.message));
+            else k?.resolve(m.result ?? {});
+          } else if (m.method === 'Page.fileChooserOpened') choosers.push(m.params as { backendNodeId: number });
+        };
+        const tsend = (method: string, params: Record<string, unknown> = {}) =>
+          new Promise<Record<string, unknown>>((resolve, reject) => {
+            const id = n++;
+            w.set(id, { resolve, reject });
+            t.send(JSON.stringify({ id, method, params }));
+          });
+        await tsend('Page.enable');
+        await tsend('Emulation.setDeviceMetricsOverride', { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
+        await tsend('Page.bringToFront');
+        await tsend('Page.navigate', { url: address });
+        const inTab = async <T>(expression: string): Promise<T> => {
+          const r = await tsend('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+          if (r['exceptionDetails'] !== undefined) throw new Error(`the tab threw: ${JSON.stringify(r['exceptionDetails']).slice(0, 300)}`);
+          return (r['result'] as { value: T }).value;
+        };
+        const text = async () => String((await inTab<unknown>(TEXT).catch(() => '')) ?? '');
+        let at = { x: 0, y: 0 };
+        const moveTo = async (label: string): Promise<boolean> => {
+          await tsend('Page.bringToFront');
+          const to = await inTab<{ x: number; y: number } | null>(FIND(label));
+          if (to === null) return false;
+          for (let i = 1; i <= 8; i++) await tsend('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + ((to.x - at.x) * i) / 8, y: at.y + ((to.y - at.y) * i) / 8, button: 'none', buttons: 0 });
+          at = to;
+          return true;
+        };
+        const pressHere = async (): Promise<void> => {
+          await tsend('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 1 });
+          await tsend('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', buttons: 0, clickCount: 1 });
+        };
+        return {
+          url: address,
+          text,
+          inTab,
+          moveTo,
+          pressHere,
+          async press(label) {
+            await until(`a button "${label}" in the tab`, () => moveTo(label), 10_000);
+            await pressHere();
+          },
+          async chooseFile(label, path) {
+            await tsend('Page.setInterceptFileChooserDialog', { enabled: true });
+            const before = choosers.length;
+            await until(`a button "${label}" in the tab`, () => moveTo(label), 10_000);
+            await pressHere();
+            const chooser = await until('the file chooser to open', () => choosers[before], 10_000);
+            await tsend('DOM.setFileInputFiles', { files: [path], backendNodeId: chooser.backendNodeId });
+          },
+          waitText: (part, limitMs = 15_000) => until(`the tab to show ${JSON.stringify(part)}`, async () => ((await text()).includes(part) ? text() : null), limitMs),
+          async close() {
+            t.close();
+            await fetch(`http://127.0.0.1:${cdpPort}/json/close/${created.id}`).catch(() => {});
+            await send('Page.bringToFront').catch(() => {});
+          },
+        };
+      },
+      async backToChat() {
+        await send('Page.bringToFront');
+      },
+    });
+  } finally {
+    for (const t of [ws, ...tabs]) {
+      try {
+        t?.close();
+      } catch {
+        // Already closed.
+      }
+    }
+    if (chrome !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
+      chrome.kill('SIGTERM');
+      await until('Chrome to end', () => chrome!.exitCode !== null || chrome!.signalCode !== null, 3000).catch(() => {
+        chrome!.kill('SIGKILL');
+      });
+    }
+    if (server !== undefined) {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server!.close(() => r()));
+    }
+    await sleep(200);
+    rmSync(profile, { recursive: true, force: true });
+  }
+}

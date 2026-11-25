@@ -13,6 +13,7 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { TEST_KEY } from './screen-frame-fakes.ts';
 
 /** The policy the extension gives a page that declares none. */
 export const POLICY = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none';";
@@ -38,8 +39,13 @@ export function hostContext(extra: Record<string, unknown> = {}): Record<string,
 
 export const HOST_CAPABILITIES = { openLinks: {}, downloadFile: {}, updateModelContext: { text: {} }, message: { text: {} }, serverTools: {}, serverResources: {}, logging: {}, sandbox: {} };
 
-/** The screen's document with the policy first in its head and a recorder of policy violations after it. */
-export function framedDocument(html: string): string {
+/**
+ * The screen's document with the policy first in its head and a recorder of
+ * policy violations after it, and the page's key written in as the server
+ * writes it (`key`, by default the test key; null leaves the element empty).
+ */
+export function framedDocument(html: string, key: string | null = TEST_KEY): string {
+  if (key !== null) html = html.replace('<meta name="oad-page-key" content="">', () => `<meta name="oad-page-key" content="${key}">`);
   const watcher = "<script>window.__violations=[];document.addEventListener('securitypolicyviolation',function(e){window.__violations.push(e.effectiveDirective+' '+(e.blockedURI||'inline'))});</script>";
   const head = `<meta http-equiv="Content-Security-Policy" content="${POLICY}">${watcher}`;
   const m = /<head[^>]*>/i.exec(html);
@@ -58,15 +64,24 @@ export interface HostConfig {
   openAppAnswer?: Record<string, unknown>;
   /** The frame's `sandbox` attribute. Default `allow-scripts`, as a chat product gives it. */
   sandbox?: string;
+  /**
+   * Passes each `tools/call` on to this function in the test, as a chat
+   * product passes it to the tool server, and gives its answer back; an
+   * answer of undefined is given as an error, as a chat product does when
+   * the tool server does not answer. Without it, `openAppAnswer` answers.
+   */
+  tools?: (params: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
+  /** How far down the stand-in chat page the frame is drawn, in pixels: far enough, and it starts out of view. Default 0. */
+  top?: number;
 }
 
 /** A frame laxer than a chat product gives: same origin as the host page, and allowed to open windows. */
 export const LAX_SANDBOX = 'allow-scripts allow-same-origin allow-popups';
 
-const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>host</title>
+const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>host</title><link rel="icon" href="data:,">
 <style>html,body{margin:0;background:#30302e}iframe{display:block;width:735px;height:150px;border:0}iframe.full{position:fixed;left:0;top:0;width:100%;height:100%}</style></head>
 <body><script>
-window.__log = []; window.__opened = []; window.__mode = 'inline';
+window.__log = []; window.__opened = []; window.__mode = 'inline'; window.__answers = [];
 var frame = null, cfg = null, nextId = 1000;
 function post(msg) { window.__log.push({ from: 'host', at: performance.now(), msg: msg }); frame.contentWindow.postMessage(msg, '*'); }
 window.__send = post;
@@ -77,6 +92,7 @@ window.__start = function (c) {
     frame = document.createElement('iframe');
     frame.setAttribute('sandbox', cfg.sandbox || 'allow-scripts');
     frame.title = 'app';
+    if (cfg.top) frame.style.marginTop = cfg.top + 'px';
     frame.srcdoc = html;
     document.body.appendChild(frame);
     return true;
@@ -106,6 +122,13 @@ window.addEventListener('message', function (e) {
     apply(m.params.mode);
     post({ jsonrpc: '2.0', id: m.id, result: { mode: m.params.mode } });
     post({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { displayMode: m.params.mode } });
+  } else if (m.method === 'tools/call' && cfg.relay) {
+    var sent = performance.now();
+    fetch('/tool', { method: 'POST', body: JSON.stringify(m.params) }).then(function (r) { return r.ok ? r.json() : null; }).then(function (answer) {
+      window.__answers.push({ id: m.id, sent: sent, at: performance.now() });
+      if (answer) post({ jsonrpc: '2.0', id: m.id, result: answer });
+      else post({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'The tool did not answer.' } });
+    }, function () { post({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'The tool did not answer.' } }); });
   } else if (m.method === 'tools/call') {
     post({ jsonrpc: '2.0', id: m.id, result: cfg.openAppAnswer || { content: [{ type: 'text', text: 'no answer set' }], isError: true } });
   } else if (m.method === 'ui/open-link') {
@@ -187,6 +210,14 @@ export interface HostPage {
   errors(): string[];
   /** A real mouse press at the point an expression in the frame gives (`{ x, y }` in the frame, or null), with this button and these modifiers (1 Alt, 2 Ctrl, 4 Meta, 8 Shift). */
   pressAt(expression: string, button?: 'left' | 'middle', modifiers?: number): Promise<boolean>;
+  /** Gives the browser window the focus, as the window of a chat a person types in has it. */
+  focusWindow(): Promise<void>;
+  /** Moves the mouse to a point of the host page, outside the frame or in it, as one move. */
+  moveOnHost(x: number, y: number): Promise<void>;
+  /** Moves the mouse from where it is, in small steps as a hand moves it, to the point an expression in the frame gives (`{ x, y }` in the frame, or null). */
+  moveTo(expression: string, steps?: number): Promise<boolean>;
+  /** A press of the mouse where it is, without moving it: down, then up. A pen presses as a pen. */
+  pressHere(pointerType?: 'mouse' | 'pen'): Promise<void>;
   /** A real key press, to whatever has the focus. */
   key(key: string, code: string, keyCode: number): Promise<void>;
   /** Text typed into whatever has the focus. */
@@ -220,12 +251,37 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
   let server: Server | undefined;
   let ws: WebSocket | undefined;
   let page = '';
+  let tools: HostConfig['tools'];
   // What was asked of the test's server, what the browser fetched, and what windows it opened, since the visit began.
   const served: string[] = [];
   const fetched: string[] = [];
   const opened: string[] = [];
   try {
     server = createServer((req, res) => {
+      if (req.url === '/tool' && req.method === 'POST') {
+        // The chat product's own road to the tool server: not a request of the page.
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          let params: Record<string, unknown> = {};
+          try {
+            params = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+          } catch {
+            // Answered as no answer below.
+          }
+          const answering = tools === undefined ? Promise.resolve(undefined) : tools(params).catch(() => undefined);
+          void answering.then((answer) => {
+            if (answer === undefined) {
+              res.writeHead(503);
+              res.end();
+              return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+            res.end(JSON.stringify(answer));
+          });
+        });
+        return;
+      }
       if (!(req.url === '/page' || req.url === '/' || req.url?.startsWith('/?visit=') === true)) served.push(String(req.url).slice(0, 300));
       if (req.url === '/' || req.url?.startsWith('/?') === true) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -296,7 +352,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
         void send('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => {});
       } else if (msg.method === 'Network.requestWillBeSent') {
         const u = String((p['request'] as { url?: unknown } | undefined)?.url ?? '');
-        if (!(u === `${url}page` || u.startsWith(`${url}?visit=`))) fetched.push(u.slice(0, 300));
+        if (!(u === `${url}page` || u === `${url}tool` || u.startsWith(`${url}?visit=`))) fetched.push(u.slice(0, 300));
       } else if (msg.method === 'Target.targetCreated') {
         const info = p['targetInfo'] as { type?: string; url?: string; targetId?: string };
         if (info.type === 'page' && info.targetId !== mainTarget) opened.push(String(info.url ?? '').slice(0, 300));
@@ -322,6 +378,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
       origin: url.slice(0, -1),
       async open(html, config) {
         page = html;
+        tools = config.tools;
         errors.length = 0;
         served.length = 0;
         fetched.length = 0;
@@ -330,7 +387,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
         const visit = `?visit=${++visits}`;
         await send('Page.navigate', { url: url + visit });
         await until('the host page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__start === "function"`).catch(() => false));
-        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null, sandbox: config.sandbox ?? null };
+        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null, sandbox: config.sandbox ?? null, relay: config.tools !== undefined, top: config.top ?? 0 };
         await onTop(`window.__start(${JSON.stringify(cfg)})`);
         const frameId = await until(`the frame of page ${visits}`, async () => {
           const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };
@@ -348,6 +405,8 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           return (r['result'] as { value: T }).value;
         };
         const text = () => inFrame<string>(TEXT);
+        // Where the mouse is, in the host page, as the moves of `moveOnHost` and `moveTo` left it.
+        let mouseAt = { x: 0, y: 0 };
         const log = () => onTop<Logged[]>('window.__log');
         return {
           text,
@@ -382,6 +441,32 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
               await send('Input.dispatchMouseEvent', { type, x: box.x + at.x, y: box.y + at.y, button: type === 'mouseMoved' ? 'none' : button, buttons: type === 'mousePressed' ? (button === 'left' ? 1 : 4) : 0, clickCount: 1, modifiers });
             }
             return true;
+          },
+          async focusWindow() {
+            await send('Page.bringToFront');
+          },
+          async moveOnHost(x, y) {
+            mouseAt = { x, y };
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+          },
+          async moveTo(expression, steps = 8) {
+            const at = await inFrame<{ x: number; y: number } | null>(expression);
+            if (at === null) return false;
+            const box = await onTop<{ x: number; y: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+            const from = mouseAt;
+            const to = { x: box.x + at.x, y: box.y + at.y };
+            for (let i = 1; i <= steps; i++) {
+              const x = from.x + ((to.x - from.x) * i) / steps;
+              const y = from.y + ((to.y - from.y) * i) / steps;
+              await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+            }
+            mouseAt = to;
+            return true;
+          },
+          async pressHere(pointerType = 'mouse') {
+            const { x, y } = mouseAt;
+            await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType });
+            await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType });
           },
           async key(key, code, keyCode) {
             for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) });
@@ -418,7 +503,7 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
 /** Methods the screen may send. */
 export const ALLOWED_METHODS = ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'ui/request-display-mode', 'ui/open-link', 'tools/call'];
 
-/** The address the fake `open_app` answers with. */
+/** The address the screen's data names, which the preview opens. */
 export const FAKE_ADDRESS = 'http://127.0.0.1:4100/tasks/';
 
 export interface AppCase {
@@ -436,14 +521,14 @@ export interface AppCase {
   tall: boolean;
 }
 
-/** Every message the page sent is on the list, the only tool it called is open_app, and the policy saw nothing to refuse. */
+/** Every message the page sent is on the list, it called none of the tools (a preview whose data has no handle has none to call), and the policy saw nothing to refuse. */
 async function checkSent(host: HostPage, name: string): Promise<void> {
   const sent = await host.fromPage();
   for (const m of sent) {
     if (m.method === undefined) {
       assert.ok(m.id !== undefined && (m.result !== undefined || m.error !== undefined), `${name}: the page sent something that is neither a message on the list nor an answer: ${JSON.stringify(m).slice(0, 200)}`);
     } else assert.ok(ALLOWED_METHODS.includes(m.method), `${name}: the page sent ${m.method}`);
-    if (m.method === 'tools/call') assert.equal((m.params as { name?: string }).name, 'open_app', `${name}: the page called another tool`);
+    assert.notEqual(m.method, 'tools/call', `${name}: the page called a tool: ${String(JSON.stringify(m.params)).slice(0, 200)}`);
   }
   const state = await host.state();
   // The apps run here name no image or other address, so every refusal would be the page's own.
@@ -517,8 +602,8 @@ export async function checkApp(browser: Browser, html: string, c: AppCase): Prom
 
   await host.press('Open in browser');
   await until(`${c.name}: the address opened`, async () => (await host.opened()).includes(FAKE_ADDRESS), 5000);
-  const call = (await host.fromPage()).find((m) => m.method === 'tools/call');
-  assert.deepEqual(call?.params, { name: 'open_app', arguments: { name: c.data['app'] } });
+  // With no handle in the data there are no tools to call: the address of the data is opened.
+  assert.equal((await host.fromPage()).some((m) => m.method === 'tools/call'), false, `${c.name}: the page called a tool`);
 
   const answer = await host.teardown();
   assert.deepEqual(answer.result, {}, `${c.name}: teardown was not answered`);

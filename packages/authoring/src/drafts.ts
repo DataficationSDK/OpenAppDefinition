@@ -19,15 +19,16 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
+import { lstat, mkdir, opendir, readdir, realpath, rename, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { PatchError, appendHistory, applyPatch, createHistory, deepEqualJson, digest, parsePointer } from '@openappdefinition/core';
 import type { History, HistoryAuthor, HistoryEntry, PatchOperation } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import { lockPath, takeLock } from './drafts-lock.ts';
 import { checkInThread, explainInThread, threads, timeKey, undoInThread } from './drafts-explain.ts';
 import type { Explained, ThreadOptions, Timed, ToldChange } from './drafts-explain.ts';
+import { MAX_THREAD_WAIT_MS, WaitBudget } from './drafts-threads.ts';
 import { DraftFileError, documentText, emptyContainer, entryKind, jsonFloor, measureJson, memberFloor, moveFile, oneMember, readBounded, readJsonBounded, removeFile, removeFolder, writeAtomic } from './drafts-files.ts';
 import {
   BASE_FILE,
@@ -193,8 +194,29 @@ export interface DraftsOptions {
   threadEntry?: URL;
   /** How old a draft's lock file must be, in milliseconds, to be taken over whoever holds it. Default ten minutes. */
   lockStaleMs?: number;
-  /** How long a job waits for one of the threads, in milliseconds, before it is answered as busy. Default `MAX_THREAD_WAIT_MS`. */
+  /**
+   * How long the jobs of one operation wait for the threads, in milliseconds,
+   * all of them together, before the next is answered as busy. An operation
+   * is all that runs inside one `exclusive`, with what it calls. Default
+   * `MAX_THREAD_WAIT_MS`.
+   */
   threadWaitMs?: number;
+  /**
+   * The longest the checks of a version may take for a start, in
+   * milliseconds: a time over it that a thread took as the first job it ran
+   * is taken once more in that thread, and only the second is kept. Default
+   * 2000, the server's own bound.
+   */
+  maxStartCheckMs?: number;
+}
+
+/** The bound a start's checks are held to by default, in milliseconds. */
+const DEFAULT_START_CHECK_MS = 2000;
+
+/** What one operation holds: the drafts it runs exclusive of others, and what it may still wait for the threads. */
+interface Held {
+  names: ReadonlySet<string>;
+  budget: WaitBudget;
 }
 
 /**
@@ -269,12 +291,108 @@ export function diagnosticLines(diagnostics: readonly unknown[], max = 40): stri
   return lines;
 }
 
-/** Why a look did not open the app, as a refusal that says what to do next. */
-function lookRefusal(result: LookResult, what: string): DraftRefusal {
-  if (result.diagnostics !== undefined && result.diagnostics.length > 0) {
-    return refusal(`${what} does not pass its checks, so nothing was written. Fix each diagnostic below and try again; the guide topic "mistakes" explains the common ones.`, { diagnostics: diagnosticLines(result.diagnostics), look: result });
+/**
+ * How old a private copy in a draft's folder must be, in milliseconds, for a
+ * start, a change or a reversal to remove it: ten minutes, far longer than
+ * any of them keeps one. Only a process that was ended before it could
+ * remove its copy leaves one that long.
+ */
+export const STALE_COPY_MS = 10 * 60_000;
+/** Private copies removed at most by one start, change or reversal. */
+export const MAX_STALE_REMOVED = 64;
+/** Entries of a draft's folder looked at, at most, for private copies to remove. */
+const MAX_SWEPT_ENTRIES = 2000;
+/** The name of a private copy of a draft's file, as a start, a change or a reversal makes one. */
+const COPY_NAME = /^\.(?:start|candidate)-[0-9a-f]{16}\.(?:oad|sample)\.json$/;
+
+/**
+ * Removes private copies older than `STALE_COPY_MS` from a draft's folder,
+ * by their time of last change, so that one another process made a moment
+ * ago is never touched: at most `MAX_STALE_REMOVED` at a time. A copy that
+ * cannot be removed is left; nothing else in the folder is touched.
+ */
+async function removeStaleCopies(folder: string): Promise<void> {
+  const now = Date.now();
+  let seen = 0;
+  let removed = 0;
+  try {
+    for await (const entry of await opendir(folder)) {
+      if (++seen > MAX_SWEPT_ENTRIES || removed >= MAX_STALE_REMOVED) break;
+      if (!entry.isFile() || !COPY_NAME.test(entry.name)) continue;
+      const path = join(folder, entry.name);
+      try {
+        const s = await lstat(path);
+        if (!s.isFile() || now - s.mtimeMs < STALE_COPY_MS) continue;
+        removed++;
+        await removeFile(path);
+      } catch {
+        // A copy that cannot be removed now is tried again by the next start or change.
+      }
+    }
+  } catch {
+    // A folder that cannot be read is no reason to refuse the work.
   }
-  return refusal(`${what} did not open, so nothing was written: ${terminalText(result.failure ?? 'the look gave no reason', 1500)}`, { look: result });
+}
+
+/** A private copy of a draft's file, by its path, and the path of the draft's own file it stands for. */
+type CopyOf = readonly [copy: string, own: string];
+
+/** `text` with each private copy named as the draft's own file: by its path, and by its base name, as a look names a file of its folder. */
+function ownNames(text: string, copies: readonly CopyOf[]): string {
+  let out = text;
+  for (const [copy, own] of copies) out = out.split(copy).join(own).split(basename(copy)).join(basename(own));
+  return out;
+}
+
+/** `value` with every text in it named as `ownNames` does; `value` itself when no text names a copy. */
+function withOwnNames<T>(value: T, copies: readonly CopyOf[]): T {
+  if (copies.length === 0) return value;
+  const json = JSON.stringify(value) ?? '';
+  if (!copies.some(([copy]) => json.includes(basename(copy)))) return value;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return ownNames(v, copies);
+    if (Array.isArray(v)) return v.map(walk);
+    if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(value) as T;
+}
+
+/**
+ * What a refused look was for, to say it: the draft, the definition looked
+ * at in words, and the work refused. A start writes nothing; a change or a
+ * reversal that is refused writes nothing either.
+ */
+interface LookFor {
+  name: string;
+  what: string;
+  work: 'start' | 'create' | 'change' | 'undo';
+}
+
+/**
+ * Why a look did not open the app, as a refusal that says what to do next.
+ * A look that failed on reading the sample document blames the sample, not
+ * the definition. The look's words must already name the draft's own files.
+ */
+function lookRefusal(result: LookResult, tried: LookFor): DraftRefusal {
+  const outcome = tried.work === 'start' ? 'the app was not started' : 'nothing was written';
+  if (result.diagnostics !== undefined && result.diagnostics.length > 0) {
+    const fix = tried.work === 'start' ? 'Fix each diagnostic below with change_app and open the app again' : 'Fix each diagnostic below and try again';
+    return refusal(`${tried.what} does not pass its checks, so ${outcome}. ${fix}; the guide topic "mistakes" explains the common ones.`, { diagnostics: diagnosticLines(result.diagnostics), look: result });
+  }
+  const failure = terminalText(result.failure ?? 'the look gave no reason', 1500);
+  // Every way the host refuses a sample document names its file, and nothing else a look refuses does.
+  if (result.failure !== undefined && result.failure.includes(SAMPLE_FILE)) {
+    const replace = 'A change_app with the patch [] and a new sample replaces it, and one with null as sample removes it';
+    const words: Record<LookFor['work'], string> = {
+      start: `The sample document of "${tried.name}" as it is now could not be used, so ${outcome}: ${failure} ${replace}.`,
+      create: `The sample document could not be used, so ${outcome}: ${failure}`,
+      change: `The sample document of "${tried.name}" could not be used with the changed definition, so ${outcome}: ${failure} Call change_app again with a new sample to replace it, or with null as sample to remove it.`,
+      undo: `The sample document of "${tried.name}" could not be used with the app as it was before the last change, so ${outcome}: ${failure} ${replace}; then call undo_change again.`,
+    };
+    return refusal(words[tried.work], { look: result });
+  }
+  return refusal(`${tried.what} did not open, so ${outcome}: ${failure}`, { look: result });
 }
 
 function inputProblem(field: string, problem: string): DraftRefusal {
@@ -625,7 +743,7 @@ export class Drafts {
   /** The digest of the last definition a look opened in this process, for each draft. */
   private readonly looked = new Map<string, string>();
   private readonly tails = new Map<string, Promise<void>>();
-  private readonly held = new AsyncLocalStorage<ReadonlySet<string>>();
+  private readonly held = new AsyncLocalStorage<Held>();
   private listCache = new Map<string, { key: string; summary: DraftSummary }>();
   private readonly explainTimeoutMs: number;
   private explainsRunning = 0;
@@ -639,6 +757,7 @@ export class Drafts {
   /** For each draft, the digest of its definition and the key of its files as this store read them last for a start or a look. */
   private readonly lastRead = new Map<string, { digest: string; key: string }>();
   private readonly threadWaitMs: number | undefined;
+  private readonly maxStartCheckMs: number;
   /** Aborted once the store's threads are ended: each still running is ended at once, and none is started after. */
   private readonly ending = new AbortController();
 
@@ -650,11 +769,23 @@ export class Drafts {
     this.lockStaleMs = options.lockStaleMs;
     this.threadEntry = options.threadEntry;
     this.threadWaitMs = options.threadWaitMs;
+    this.maxStartCheckMs = options.maxStartCheckMs ?? DEFAULT_START_CHECK_MS;
   }
 
-  /** Where this store's jobs run, and how long each waits for a thread. */
+  /**
+   * Where this store's jobs run, how long each waits for a thread (inside an
+   * `exclusive`, what is left of the operation's budget), and the time over
+   * which a thread's first timing is taken again.
+   */
   private threadOptions(): ThreadOptions {
-    return { signal: this.ending.signal, ...(this.threadEntry === undefined ? {} : { entry: this.threadEntry }), ...(this.threadWaitMs === undefined ? {} : { waitMs: this.threadWaitMs }) };
+    const budget = this.held.getStore()?.budget;
+    return {
+      signal: this.ending.signal,
+      retimeOverMs: this.maxStartCheckMs,
+      ...(this.threadEntry === undefined ? {} : { entry: this.threadEntry }),
+      ...(this.threadWaitMs === undefined ? {} : { waitMs: this.threadWaitMs }),
+      ...(budget === undefined ? {} : { budget }),
+    };
   }
 
   /**
@@ -718,6 +849,7 @@ export class Drafts {
       const read = await this.sampleText(at.files, name);
       if (typeof read === 'object') return read;
       const sampleText = read === false ? undefined : read;
+      await removeStaleCopies(at.files.folder);
       const suffix = randomBytes(8).toString('hex');
       const definition = join(at.files.folder, `.start-${suffix}.oad.json`);
       const sample = sampleText === undefined ? false : join(at.files.folder, `.start-${suffix}.sample.json`);
@@ -732,10 +864,10 @@ export class Drafts {
       }
       const digestNow = cur.current.digest;
       if (this.looked.get(name) !== digestNow) {
-        const result = await this.lookAt(definition, sample, { acts: [] });
+        const result = await this.lookAt(definition, sample, { acts: [] }, at.files);
         if (!result.ok) {
           await dispose();
-          return lookRefusal(result, `The definition of "${name}" as it is now`);
+          return lookRefusal(result, { name, what: `The definition of "${name}" as it is now`, work: 'start' });
         }
         this.looked.set(name, digestNow);
       }
@@ -782,11 +914,16 @@ export class Drafts {
   /**
    * Runs `fn` while no other operation on the draft `name` runs; a second
    * one waits for the first. Calls of this store made inside `fn` for the
-   * same name do not wait again.
+   * same name do not wait again. What runs inside the outermost `exclusive`
+   * is one operation: its jobs wait for the threads `threadWaitMs` in all,
+   * however many it runs, so that one call waits for them once. `waitMs`
+   * gives an outermost one a budget of its own instead, such as none for
+   * work that is tried again by itself soon and must not hold the draft
+   * while it waits.
    */
-  async exclusive<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  async exclusive<T>(name: string, fn: () => Promise<T>, waitMs?: number): Promise<T> {
     const held = this.held.getStore();
-    if (held?.has(name) === true) return fn();
+    if (held?.names.has(name) === true) return fn();
     const previous = this.tails.get(name) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((r) => (release = r));
@@ -794,7 +931,7 @@ export class Drafts {
     this.tails.set(name, tail);
     await previous;
     try {
-      return await this.held.run(new Set([...(held ?? []), name]), fn);
+      return await this.held.run({ names: new Set([...(held?.names ?? []), name]), budget: held?.budget ?? new WaitBudget(waitMs ?? this.threadWaitMs ?? MAX_THREAD_WAIT_MS) }, fn);
     } finally {
       release();
       if (this.tails.get(name) === tail) this.tails.delete(name);
@@ -861,9 +998,19 @@ export class Drafts {
     return this.lookTimeoutMs === undefined ? options : { timeoutMs: this.lookTimeoutMs, ...options };
   }
 
-  /** Looks at a definition file of a draft, within the drafts folder. */
-  private lookAt(definition: string, sample: string | false, options?: LookOptions): Promise<LookResult> {
-    return look({ definition, sample, within: this.folder }, this.lookOptions(options));
+  /**
+   * Looks at a definition file of a draft, within the drafts folder. When the
+   * files looked at are private copies of the draft `of`, every word of the
+   * result names the draft's own file in place of a copy, since the copies
+   * are not the person's files and are gone once the work is done.
+   */
+  private async lookAt(definition: string, sample: string | false, options?: LookOptions, of?: DraftFiles): Promise<LookResult> {
+    const result = await look({ definition, sample, within: this.folder }, this.lookOptions(options));
+    if (of === undefined) return result;
+    const copies: CopyOf[] = [];
+    if (definition !== of.definition) copies.push([definition, of.definition]);
+    if (sample !== false && sample !== of.sample) copies.push([sample, of.sample]);
+    return withOwnNames(result, copies);
   }
 
   /** The digest of the last definition a look opened for `name` in this process. */
@@ -888,7 +1035,7 @@ export class Drafts {
       this.lastRead.set(name, { digest: cur.current.digest, key });
       if (this.looked.get(name) === cur.current.digest) return { ok: true, digest: cur.current.digest, key };
       const result = await this.lookAt(at.files.definition, (await this.hasSample(at.files)) ? at.files.sample : false, { acts: [] });
-      if (!result.ok) return lookRefusal(result, `The definition of "${name}" as it is now`);
+      if (!result.ok) return lookRefusal(result, { name, what: `The definition of "${name}" as it is now`, work: 'start' });
       this.looked.set(name, cur.current.digest);
       return { ok: true, digest: cur.current.digest, key, look: result };
     });
@@ -993,7 +1140,7 @@ export class Drafts {
       if (!(await written(() => writeAtomic(join(staging, DEFINITION_FILE), documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(this.folder, true);
       if (sampleText !== undefined && !(await written(() => writeAtomic(join(staging, SAMPLE_FILE), sampleText)))) return unwritable(this.folder, true);
       const result = await this.lookAt(join(staging, DEFINITION_FILE), sampleText === undefined ? false : join(staging, SAMPLE_FILE));
-      if (!result.ok) return lookRefusal(result, 'The definition');
+      if (!result.ok) return lookRefusal(result, { name, what: 'The definition', work: 'create' });
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.intent, nowUtc(), 'add'));
       const historyFile = historyText(history);
@@ -1241,6 +1388,7 @@ export class Drafts {
       }
     }
     let definition = after as Record<string, unknown>;
+    await removeStaleCopies(files.folder);
     const suffix = randomBytes(8).toString('hex');
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
@@ -1257,8 +1405,8 @@ export class Drafts {
         sampleForLook = copied.path;
         keptSampleText = copied.text;
       }
-      let result = await this.lookAt(definitionChanged ? candidate : files.definition, sampleForLook);
-      if (!result.ok) return lookRefusal(result, definitionChanged ? 'The changed definition' : 'The definition with the new sample');
+      let result = await this.lookAt(definitionChanged ? candidate : files.definition, sampleForLook, undefined, files);
+      if (!result.ok) return lookRefusal(result, { name, what: definitionChanged ? 'The changed definition' : 'The definition with the new sample', work: 'change' });
       let afterDigest = await digest(definition);
       const sample: ChangeResult['sample'] = sampleText !== undefined ? (hadSample ? 'replaced' : 'added') : input.sample === null && hadSample ? 'removed' : 'kept';
       const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
@@ -1287,8 +1435,8 @@ export class Drafts {
         // The change removes what others may rely on: the major number goes up instead, and that version is looked at as every version is.
         definition = { ...definition, version: major };
         if (!(await written(() => writeAtomic(candidate, documentText(definition, MAX_LOOK_FILE_BYTES))))) return unwritable(files.folder);
-        result = await this.lookAt(candidate, sampleForLook);
-        if (!result.ok) return lookRefusal(result, 'The changed definition');
+        result = await this.lookAt(candidate, sampleForLook, undefined, files);
+        if (!result.ok) return lookRefusal(result, { name, what: 'The changed definition', work: 'change' });
         afterDigest = await digest(definition);
         majorRaised = true;
       }
@@ -1400,6 +1548,7 @@ export class Drafts {
     const document = undone.document;
     if (!isObj(document) || measureJson(document, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH).fit !== 'ok') return refusal(`The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
     if (!deepEqualJson(current.value['id'], document['id'])) return refusal(`Taking back the last change of "${name}" would give the app another id, so nothing was taken back. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Make the change you want with change_app instead, leaving id as it is.`);
+    await removeStaleCopies(files.folder);
     const suffix = randomBytes(8).toString('hex');
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
     const candidateSample = join(files.folder, `.candidate-${suffix}.sample.json`);
@@ -1408,8 +1557,8 @@ export class Drafts {
       // The sample is looked at, timed and compared with as a private copy, so that the time is kept for the sample it was timed with.
       const sampleNow = await this.candidateSample(files, name, candidateSample);
       if (!sampleNow.ok) return sampleNow;
-      const result = await this.lookAt(candidate, sampleNow.path);
-      if (!result.ok) return lookRefusal(result, 'The app as it was before the last change');
+      const result = await this.lookAt(candidate, sampleNow.path, undefined, files);
+      if (!result.ok) return lookRefusal(result, { name, what: 'The app as it was before the last change', work: 'undo' });
       const afterDigest = await digest(document);
       const explained = await this.explain(name, files, current, candidate, sampleNow.path, afterDigest);
       if (explained.busy === true) return this.busyRefusal('undo', name);

@@ -251,3 +251,25 @@ test('a sample document answers for the services, and the app says it is sampled
   assert.equal(page.app.sampled, true);
   await until('the sample shows', () => /Lisbon/.test(page.text()));
 });
+
+test('in the chat\'s frame, the first press of a mouse that came in and stayed for the delay answers the app\'s question, though that press gives the frame its focus', async () => {
+  const page = await open(probe({ wipe: { description: 'Wipe the note.', confirm: true, steps: [{ set: 'state.said', to: 'Wiped.' }] } }));
+  await until('the view is drawn', () => page.text().includes('Nothing yet.'));
+  page.button('wipe').click();
+  await until('the question is asked', () => page.shadow().querySelector('.oad-ask [data-action="confirm"]') !== null);
+  const yes = page.shadow().querySelector('.oad-ask [data-action="confirm"]') as HTMLButtonElement;
+  const w = page.root.ownerDocument.defaultView as unknown as Window;
+  const own = <E extends Event>(e: E): E => {
+    Object.defineProperty(e, 'isTrusted', { value: true });
+    return e;
+  };
+  const at = { pointerType: 'mouse', clientX: 30, clientY: 30, bubbles: true, composed: true };
+  page.root.ownerDocument.body.dispatchEvent(own(new w.PointerEvent('pointerover', at) as unknown as Event));
+  // The mouse rests in the frame for longer than the delay; the press that follows gives the frame its focus.
+  await new Promise((r) => setTimeout(r, 700));
+  page.root.ownerDocument.body.dispatchEvent(own(new w.PointerEvent('pointerdown', at) as unknown as Event));
+  (w as unknown as EventTarget).dispatchEvent(own(new w.FocusEvent('focus') as unknown as Event));
+  page.root.ownerDocument.body.dispatchEvent(own(new w.PointerEvent('pointerup', at) as unknown as Event));
+  yes.dispatchEvent(own(new w.MouseEvent('click', { bubbles: true, composed: true }) as unknown as Event));
+  await until('the action runs', () => page.text().includes('Wiped.'), 5000);
+});

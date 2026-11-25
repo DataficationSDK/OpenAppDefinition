@@ -9,12 +9,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { MAX_HOST_ENTRIES, MAX_IN_FLIGHT, MAX_MESSAGE_CHARS, MAX_TREE_CHARS, pageMessage } from '../src/app-road.ts';
+import { MAX_HOST_ENTRIES, MAX_IN_FLIGHT, MAX_MESSAGE_CHARS, MAX_ROAD_STATES, MAX_TREE_CHARS, pageMessage } from '../src/app-road.ts';
 import { OwnerRecords, RECORD_FILE } from '../src/server-owner.ts';
 import { ADD_PERMISSION, counter, tempRoot } from './drafts-fixtures.ts';
 import { HELLO, createDraft, eventually, inThisProcess, press, running, textsOf } from './server-owner-helpers.ts';
@@ -184,7 +184,7 @@ async function standing(t: { after(fn: () => void | Promise<void>): void }, call
   t.after(() => void other.kill('SIGKILL'));
   const disk = (await new OwnerRecords(h.drafts).digests('counter'))!;
   mkdirSync(join(drafts, 'counter', '.oad'), { recursive: true, mode: 0o700 });
-  writeFileSync(join(drafts, 'counter', '.oad', RECORD_FILE), JSON.stringify({ pid: other.pid, started: new Date().toISOString(), browser: s.browser, chat: s.chat, mark: s.mark, run: 1, version: '1.0.0', runs: disk, seen: disk }), { mode: 0o600 });
+  writeFileSync(join(drafts, 'counter', '.oad', RECORD_FILE), JSON.stringify({ draft: 'counter', pid: other.pid, started: new Date().toISOString(), browser: s.browser, chat: s.chat, mark: s.mark, run: 1, version: '1.0.0', runs: disk, seen: disk }), { mode: 0o600 });
   return { h, s };
 }
 
@@ -329,4 +329,142 @@ test("a file the person chose goes to the app within the host's own limits, and 
   assert.equal(!huge.ok && huge.code, 'too-large');
   const shapeless = await h.road.upload('counter', { name: 5, mediaType: 'image/png', data: '' } as never);
   assert.equal(!shapeless.ok && shapeless.code, 'bad-message');
+});
+
+test('a start that needs room closes the app used least recently, where the person acting in it through the road is use and a poll is not', async (t) => {
+  const { drafts } = tempRoot(t);
+  const h = await inThisProcess(t, drafts, { maxRunning: 3 });
+  for (const n of ['a', 'b', 'c', 'd']) await createDraft(h.drafts, n, counter({ id: `com.example.${n}` }));
+  for (const n of ['a', 'b', 'c']) assert.ok((await h.drafts.exclusive(n, () => h.runs.open(n))).ok);
+  // The person presses in "a", the app opened first; "b" is only polled.
+  const hello = running(await h.road.view('a', { since: -1, message: HELLO }));
+  const pressed = running(await h.road.view('a', { since: hello.revision!, message: press(hello.tree, 'Add one', 1) }));
+  assert.match(textsOf(pressed.tree), /Count 1/);
+  running(await h.road.view('b', { since: -1, message: HELLO }));
+  for (let i = 0; i < 3; i++) running(await h.road.view('b', { since: -1 }));
+  const started = running(await h.road.view('d', { since: -1, message: HELLO, start: true }));
+  assert.equal(started.started, true);
+  assert.deepEqual(h.runs.running().sort(), ['a', 'c', 'd']);
+  assert.deepEqual(await h.road.view('b', { since: -1 }), { ok: true, state: 'asleep' });
+});
+
+test('the road keeps nothing for a name that is not a draft\'s, drops a state with no link and nothing under way at once, and keeps at most MAX_ROAD_STATES', async (t) => {
+  const { drafts } = tempRoot(t);
+  const h = await inThisProcess(t, drafts);
+  await createDraft(h.drafts, 'a', counter());
+  for (let i = 0; i < 500; i++) {
+    const r = await h.road.view(`x${i.toString(36)}`, { since: 0 });
+    assert.deepEqual(r, { ok: false, code: 'unknown-app', message: 'There is no app by this name.' });
+  }
+  assert.equal(h.road.states(), 0);
+  assert.deepEqual(await h.road.view('a', { since: -1 }), { ok: true, state: 'asleep' });
+  assert.equal(h.road.states(), 0);
+  // Drafts whose starts all wait for the draft: each holds a call under way, and one more than the bound is refused as busy.
+  const names = Array.from({ length: MAX_ROAD_STATES + 1 }, (_, i) => `d${i}`);
+  for (const n of names) {
+    mkdirSync(join(drafts, n));
+    writeFileSync(join(drafts, n, 'app.oad.json'), 'not an app');
+  }
+  const releases: (() => void)[] = [];
+  const held = names.map((n) => h.drafts.exclusive(n, () => new Promise<void>((r) => releases.push(r))));
+  await eventually(() => releases.length === names.length, 'every draft to be held');
+  const calls = names.slice(0, MAX_ROAD_STATES).map((n) => h.road.view(n, { since: -1, start: true }));
+  await eventually(() => h.road.states() === MAX_ROAD_STATES, 'a state for each call under way');
+  assert.equal((await h.road.view(names.at(-1)!, { since: -1, start: true }) as { code?: string }).code, 'busy');
+  assert.equal(h.road.states(), MAX_ROAD_STATES);
+  for (const r of releases) r();
+  await Promise.all(held);
+  for (const r of await Promise.all(calls)) assert.equal((r as { code?: string }).code, 'not-started');
+  assert.equal(h.road.states(), 0);
+});
+
+test('a message the road would send on longer than the session takes is refused as too large at once, and the words of a refusal say what is so: no app only where there is none', async (t) => {
+  const { drafts } = tempRoot(t);
+  const h = await inThisProcess(t, drafts, { callWaitMs: 20_000 });
+  await createDraft(h.drafts, 'counter', counter());
+  const v = running(await h.road.view('counter', { since: -1, message: HELLO, start: true }));
+  const base = JSON.parse(press(v.tree, 'Add one', 0)) as Record<string, unknown>;
+  // Lone surrogates are written six times longer as JSON: within the bound as sent, beyond it as sent on.
+  const message = JSON.stringify({ ...base, payload: '\ud800'.repeat(11_000) }).replace(/\\ud800/g, '\ud800');
+  assert.ok(message.length < MAX_MESSAGE_CHARS);
+  const at = Date.now();
+  const r = await h.road.view('counter', { since: -1, message });
+  assert.deepEqual(r, { ok: false, code: 'too-large', message: 'That was too large to send to the app.' });
+  assert.ok(Date.now() - at < 10_000);
+  // The folder of a running app moved away: its files cannot be read, and it is not said that there is no app.
+  renameSync(join(drafts, 'counter'), join(drafts, 'moved'));
+  try {
+    assert.deepEqual(await h.road.view('counter', { since: -1 }), { ok: false, code: 'unreachable', message: 'The app\'s files cannot be read just now. Try again in a moment.' });
+  } finally {
+    renameSync(join(drafts, 'moved'), join(drafts, 'counter'));
+  }
+});
+
+test('the road connects only to an address of this computer of the form a start gives, whatever where the app runs says', async (t) => {
+  const { drafts } = tempRoot(t);
+  const h = await inThisProcess(t, drafts);
+  await createDraft(h.drafts, 'counter', counter());
+  // A server on this computer that counts every request: had the check been passed, the road would have come here and nowhere else.
+  let reached = 0;
+  const server = createServer((_req, res) => {
+    reached++;
+    res.writeHead(503);
+    res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  t.after(() => new Promise<void>((r) => server.close(() => r())));
+  const port = (server.address() as AddressInfo).port;
+  for (const address of [`http://127.0.0.1:${port}/short/`, `http://127.0.0.1:${port}/${'A'.repeat(43)}/more/`, `http://127.0.0.1:${port}/${'A'.repeat(43)}`]) {
+    Object.assign(h.runs, { locate: async () => ({ here: false, browser: address, chat: address, mark: 'M'.repeat(43), run: 1, version: '1.0.0', current: true }) });
+    assert.deepEqual(await h.road.view('counter', { since: -1, message: HELLO }), { ok: false, code: 'unreachable', message: 'The app cannot be reached just now. Try again in a moment.' }, address);
+    assert.equal((await h.road.browserAddress('counter')).ok, false, address);
+  }
+  assert.equal(reached, 0);
+});
+
+/** A step the host puts to the person, as the host's stream carries it. */
+const stepOf = (id: string): string => JSON.stringify({ type: 'request', id, kind: 'interaction', request: { interaction: { kind: 'pickFiles', accept: ['any'], multiple: false }, app: { id: 'com.example.papers', instance: 'i', name: 'Papers' }, alias: 'files', part: [], person: { id: 'owner', name: 'Owner' }, agent: null } });
+
+test('a press whose act puts a step to the person is answered when the step is put: the app as it is, the step in its listing, and no result', async (t) => {
+  // The road's own bound on a result, as it is in use.
+  const { h, s } = await standing(t);
+  s.onConnect.push(`event: view\ndata: ${treeOf(1, 'Count 0')}\n\n`);
+  running(await h.road.view('counter', { since: -1, message: HELLO }));
+  const pending = h.road.view('counter', { since: 1, message: JSON.stringify({ v: 2, type: 'event', id: 7, key: 'k1', name: 'press' }) });
+  await eventually(() => s.posted.length === 1, 'the press to reach the app');
+  const sent = JSON.parse(s.posted[0]!) as { id: number };
+  const put = Date.now();
+  s.push('view', treeOf(2, 'Choosing'));
+  s.push('host', stepOf('step-1'));
+  const answered = running(await pending);
+  const took = Date.now() - put;
+  assert.ok(took < 5_000, `answered ${took} ms after the step was put, long before the bound of a result`);
+  assert.equal(answered.id, 7, 'the answer is to what the page sent');
+  assert.equal('result' in answered, false, 'no result is given for what was sent');
+  assert.equal(answered.waitsOnStep, true);
+  assert.deepEqual((answered.host as { id: string; kind: string }[]).map((m) => [m.id, m.kind]), [['step-1', 'interaction']]);
+  // The step is in the listing as a poll gives it, until it is withdrawn; the result that follows needs no delivery.
+  const poll = running(await h.road.view('counter', { since: answered.revision ?? 1 }));
+  assert.deepEqual((poll.host as { id: string }[]).map((m) => m.id), ['step-1']);
+  s.push('host', JSON.stringify({ type: 'withdrawn', id: 'step-1' }));
+  s.push('view', treeOf(3, 'Count 1'));
+  s.push('view', JSON.stringify({ v: 2, type: 'result', id: sent.id, result: { ok: true } }));
+  await eventually(async () => {
+    const r = running(await h.road.view('counter', { since: 2 }));
+    assert.equal(r.id, undefined);
+    return r.revision === 3 && !(r.host ?? []).some((m) => (m as { type: string }).type === 'request');
+  }, 'the step to end and the app to go on');
+});
+
+test('a press whose act never ends is still answered no-answer at the bound, and a permission asked meanwhile does not answer it', async (t) => {
+  const { h, s } = await standing(t, 1500);
+  s.onConnect.push(`event: view\ndata: ${treeOf(1, 'Count 0')}\n\n`);
+  running(await h.road.view('counter', { since: -1, message: HELLO }));
+  const sentAt = Date.now();
+  const pending = h.road.view('counter', { since: 1, message: JSON.stringify({ v: 2, type: 'event', id: 8, key: 'k1', name: 'press' }) });
+  await eventually(() => s.posted.length === 1, 'the press to reach the app');
+  s.push('host', JSON.stringify({ type: 'request', id: 'ask-1', kind: 'approve', requests: [{ key: 'k', reason: 'r' }] }));
+  const r = await pending;
+  assert.equal(!r.ok && r.code, 'no-answer');
+  assert.ok(Date.now() - sentAt >= 1500, 'not before the bound');
 });

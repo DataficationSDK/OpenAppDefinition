@@ -67,10 +67,10 @@ export const DESCRIPTIONS = {
   ].join(' '),
   open_app: [
     'Start an app when it is not running, and give its address for the person to open in their browser.',
-    'An address works while this server runs; after the server starts again, call open_app for the new one.',
+    'An address works while the copy of these tools that runs the app keeps running; when that ends, open_app starts it again and gives the new one.',
     'At most three apps run at once: opening a fourth stops the one used least recently, and the result names it.',
   ].join(' '),
-  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running in this server. An app another server runs from the same folder is not running in this one; open_app starts it here.',
+  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is running in this server, running in another copy of these tools on the same folder, or not running. open_app gives the address of an app another copy runs, and starts one that runs nowhere.',
   undo_change: [
     'Take back the last change of an app\'s definition, and start the version before it in place of the running one; the open page follows by itself.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
@@ -80,14 +80,16 @@ export const DESCRIPTIONS = {
 
 /**
  * The descriptions that differ for a client that shows the app in the chat,
- * under the call: there the chat is where the app is, and it is opened in the
- * person's browser only when they ask for that.
+ * under the call: there the chat is where the person sees the app, and it
+ * is opened in the person's browser only when they ask for that. A newer
+ * result draws the app again under its call, and the app shown above it
+ * folds to one line.
  */
 export const SHOWN_DESCRIPTIONS: Partial<Record<keyof typeof DESCRIPTIONS, string>> = {
   create_app: [
-    'Create a new app from a whole definition. The person sees it in the chat, under this call, as a preview on sample data where nothing they enter is kept; nothing is opened anywhere else.',
+    'Create a new app from a whole definition. The person sees this app in the chat, under this call; nothing is opened anywhere else.',
     'The definition is checked by opening it as a person would see it. When the checks fail, nothing is made and the result lists each diagnostic with its code, its JSON pointer and its message: fix them and call again.',
-    'On success the result gives what the person will be asked to allow once the app is opened with open_app, the first screen, and the problems the look found, which you fix next with change_app.',
+    'On success the result gives what the person will be asked to allow (they are asked in the app, where they see it, in the chat or in their browser, and never by you), the first screen, and the problems the look found, which you fix next with change_app.',
     'Give sample only when the app uses a service: the sample document answers for it, so the app runs without the real one.',
     'The definition and the sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
     'The name must be new; list_apps lists the names in use.',
@@ -97,20 +99,20 @@ export const SHOWN_DESCRIPTIONS: Partial<Record<keyof typeof DESCRIPTIONS, strin
     'The patch is all or nothing: one that does not apply says which operation failed and why, and changes nothing.',
     'When the patch leaves version as it was, it is raised by itself: its last number, above every version the app\'s history holds; or its major number when the change removes or renames an action, an input of an action, an export or a value agents can read, since the standard asks for a new major version then. When you set version yourself, raise its major number for such a change.',
     'The changed definition is checked by looking at it, as create_app does; when the checks fail, nothing changes.',
-    'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app\'s page once it is opened with open_app, never by you), and the problems the look found.',
-    'The person sees the changed app in the chat, under this call; when the app is open in their browser, that page follows by itself.',
+    'On success the result gives the new version, the change in plain words, the changes you must tell the person about (anything that widens what the app may do; a permission is asked of the person in the app, where they see it, in the chat or in their browser, and never by you), and the problems the look found.',
+    'The person sees the changed app in the chat, under this call; the app shown above it in the conversation folds to one line, and the page in their browser follows by itself when the app is open there.',
     'sample replaces the sample document and null removes it; a change of the sample alone takes the patch [].',
     'A patch has at most 200 operations, the definition it makes and a sample are each at most 1 MiB as JSON, and the whole call at most 4 MiB; a longer call is refused unread.',
   ].join(' '),
   open_app: [
     'Open an app in the person\'s browser, and give its address for them to open.',
-    'Call it only when the person asks to use the app in their browser, or wants to keep what they enter, or wants the app to reach anything outside the chat: the preview in the chat keeps nothing and reaches nothing.',
+    'Call it only when the person asks for the app in their browser: they see it in the chat already.',
     'The app stays open in the browser until this chat app is closed; after that, call open_app again for a new address. Never speak to the person of a server, a port or stopping anything: nothing needs stopping.',
-    'At most three apps are open in a browser at once: opening a fourth closes the one used least recently, and the result names it.',
+    'At most three apps are open at once: opening a fourth closes the one used least recently, and the result names it.',
   ].join(' '),
-  list_apps: 'List the apps in the drafts folder, one line each: its name, the app\'s name and version, and whether it is open in a browser; open_app opens one there.',
+  list_apps: 'List the apps in the drafts folder, one line each: its name, and the app\'s name and version.',
   undo_change: [
-    'Take back the last change of an app\'s definition. The person sees the version before it in the chat, under this call; when the app is open in their browser, that page follows by itself.',
+    'Take back the last change of an app\'s definition. The person sees the version before it in the chat, under this call; the app shown above it in the conversation folds to one line, and the page in their browser follows by itself when the app is open there.',
     'It never takes back the creation of the app. When the file differs from the end of its history (it was changed outside these tools, or a change was not finished), that difference counts as the last change.',
     'When taking back widens what the app may do, or whether it does could not be worked out, it is recorded in the history as a change of its own, the result lists what to tell the person, and taking back again would bring back what was just taken back.',
   ].join(' '),
@@ -155,12 +157,12 @@ export function safeJson(value: unknown, within: number): string {
 
 /**
  * The lines that say what the person will be asked to allow, from a look.
- * `shown`: the app is shown in the chat and not opened anywhere else, so
- * nothing is asked until it is opened with open_app.
+ * `shown`: the client is shown apps in the chat, so the person is asked in
+ * the app wherever they use it, in the chat or in their browser.
  */
 export function askedLines(result: LookResult, shown = false): string[] {
   if (result.asked.length === 0) return ['The app asks for no permissions.'];
-  const lines = [shown ? 'What the person will be asked to allow once the app is opened with open_app (only they can allow it; the preview in the chat asks for none of it and reaches nothing):' : 'What the person will be asked to allow, in the app\'s page (only they can allow it):'];
+  const lines = [shown ? 'What the person will be asked to allow, in the app where they use it (only they can allow it):' : 'What the person will be asked to allow, in the app\'s page (only they can allow it):'];
   for (const a of result.asked.slice(0, 30)) lines.push(`- ${a.required ? 'required, asked as the app first opens' : 'optional, asked when something first needs it'}: ${terminalText(a.key, 200)}: ${terminalText(a.text, 600)}`);
   if (result.asked.length > 30) lines.push(`- and ${result.asked.length - 30} more`);
   return lines;
@@ -201,7 +203,7 @@ export function toldLines(told: readonly ToldChange[], unknown: string | undefin
     const label = c.widens ? 'WIDER' : 'OUTSIDE';
     lines.push(`- ${label}: ${c.text}`);
     for (const d of c.details) lines.push(`    ${/^ */.exec(d)![0]}- ${d.trimStart()}`);
-    if (c.permission && c.widens) lines.push(shown ? '    - Once the app is opened with open_app, its page asks the person about this when it needs it; the preview in the chat asks for nothing. Only the person can allow it.' : '    - The app\'s page asks the person about this when it needs it; only the person can allow it.');
+    if (c.permission && c.widens) lines.push(shown ? '    - The app asks the person about this, where they use it, when it needs it; only the person can allow it.' : '    - The app\'s page asks the person about this when it needs it; only the person can allow it.');
   }
   lines.push('Tell the person each of these in plain words. The tools recorded who made the change and why, and not that anyone agreed to it.');
   return lines;
@@ -210,29 +212,43 @@ export function toldLines(told: readonly ToldChange[], unknown: string | undefin
 /**
  * What became of the open page after a change. `how` is 'plain' for a client
  * that is shown no apps. For a client that is shown apps in the chat it is
- * 'shown' when the result shows the changed app there, so that an app that is
- * not open in a browser needs no word at all, and 'not-shown' when it does not.
+ * 'shown' when the result shows the changed app there and 'not-shown' when
+ * it does not; either way the app in the chat follows a version that starts
+ * by itself, wherever it runs, so only a version that did not start needs a
+ * word, and none names where the app runs. A version that another process
+ * on the same folder held back is said in the same words as one held back
+ * here.
  */
 export function pageLines(replaced: Replaced, version: string, how: 'plain' | 'shown' | 'not-shown' = 'plain'): string[] {
+  const shown = how !== 'plain';
+  // Held back here or by the process that runs the app: the host's words, or why its checks were not quick enough.
+  const refusedLines = (words: string): string[] =>
+    shown
+      ? [`The new version was not started, in the host's words: ${words}`, 'The app the person sees stays at the version before, and the app\'s files keep the change. Fix what the host says with change_app.']
+      : [`The open page: the host did not start the new version, in its words: ${words}`, 'The version before keeps running at the same address, and the app\'s files keep the change. Fix what the host says with change_app.'];
+  const slowLines = (why: string): string[] =>
+    shown
+      ? [`The new version was not started, since ${why}.`, 'The app the person sees stays at the version before, and the app\'s files keep the change.']
+      : [`The open page: the new version was not started, since ${why}.`, 'The version before keeps running at the same address, and the app\'s files keep the change.'];
   switch (replaced.state) {
     case 'replaced':
-      if (how !== 'plain') return [`In the person's browser: the app now runs version ${terminalText(version, 40)}, and the page open there loads it by itself.`];
+      if (shown) return [];
       return [`The open page: the app now runs version ${terminalText(version, 40)}, and a page that is open loads it by itself, at the same address.`];
     case 'not-running':
-      if (how === 'shown') return [];
-      if (how === 'not-shown') return ['The app is not open in the person\'s browser: open_app opens it there.'];
+      if (shown) return [];
       return ['The open page: the app is not running in this server; open_app starts it here and gives the address.'];
     case 'refused':
-      return [
-        `The open page: the host did not start the new version, in its words: ${replaced.words}`,
-        'The version before keeps running at the same address, and the app\'s files keep the change. Fix what the host says with change_app.',
-      ];
+      return refusedLines(replaced.words);
     case 'stopped':
+      if (shown) return [`The new version could not start after the version before had closed, in the host's words: ${replaced.words}`, 'The app is closed now, and the app\'s files keep the change. Fix what the host says with change_app.'];
       return [`The open page: the new version could not start after the version before had stopped, in the host's words: ${replaced.words}`, 'The app is not running in this server now; open_app starts it here.'];
     case 'too-slow':
-      return [`The open page: the new version was not started, since ${slowWords(replaced.ms, replaced.max)}.`, 'The version before keeps running at the same address, and the app\'s files keep the change.'];
+      return slowLines(slowWords(replaced.ms, replaced.max));
     case 'elsewhere':
-      return ['The open page: the app runs in another copy of these tools, which starts the new version by itself.'];
+      if (replaced.held !== undefined) return replaced.held.state === 'refused' ? refusedLines(replaced.held.words) : slowLines(replaced.held.words);
+      if (shown) return [];
+      if (replaced.started === true) return [`The open page: the app now runs version ${terminalText(version, 40)}, and a page that is open loads it by itself, at the same address.`];
+      return ['The open page: the app runs in another copy of these tools on the same folder, which starts a new version by itself once it has looked at it; it had not yet looked at this one when this answer was given, so open_app tells whether it runs.'];
   }
 }
 
@@ -244,32 +260,43 @@ export function cut(text: string, max: number, how: string): string {
 
 /** The sentence that ends a created app's text when the result shows the app in the chat, under the call. */
 export const SCREEN_SENTENCE = [
-  'The person sees this app in the chat, under this call: a preview on sample data, where nothing they enter is kept.',
+  'The person sees this app in the chat, under this call.',
   'Do not describe the screen; say in one sentence what the app does. Do not mention an address, a server or a browser on your own.',
-  'When the person wants to keep what they enter, to have the app reach anything outside the chat, or to use it in their browser, offer to open it in their browser, and call open_app when they ask for that or agree.',
+  'When the person asks for the app in their browser, call open_app.',
 ].join(' ');
 
 /** The sentence that ends a changed app's text when the result shows the app in the chat. */
-export const CHANGED_SENTENCE = 'The person sees the app as it is now in the chat, under this call. Do not describe the screen.';
+export const CHANGED_SENTENCE = 'The person sees the app as it is now in the chat, under this call, and the app shown above it in the conversation folds to one line. Do not describe the screen.';
 
 /** How long an app opened in the person's browser stays open, in words a model passes on. */
 const OPEN_UNTIL = 'Tell them it stays open there until this chat app is closed, and that after that they can ask you to open it again. Do not speak of a server, a port or stopping anything: nothing needs stopping, since everything closes by itself with this chat app.';
 
 /** The sentence that ends `open_app`'s text for a client that shows apps in the chat. */
-export const OPENED_SENTENCE = `Give the person this address to open the app in their browser, where what they enter is kept. ${OPEN_UNTIL}`;
+export const OPENED_SENTENCE = `Give the person this address to open the app in their browser: it is the same app they see in the chat. ${OPEN_UNTIL}`;
 
 /** What `create_app` says of the address when it opened the app in the browser for a client that shows apps in the chat. */
 export const CREATED_OPEN_SENTENCE = `Give the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. ${OPEN_UNTIL}`;
 
-/** Why the chat does not show an app that a client that shows apps would otherwise see under the call. */
-export function notShownSentence(what: 'app' | 'version'): string {
-  return `The chat does not show this ${what === 'app' ? 'app' : 'version of the app'} under this call: it is too large for the chat's preview, or the preview could not be prepared.`;
+/** What a client that is shown no apps is told of an address that another copy of the tools serves. */
+export const ELSEWHERE_SENTENCE = 'It works while the other copy of these tools that runs it is open; when that ends, open_app starts it here.';
+
+/**
+ * Why a result for a client that shows apps does not carry the app under the
+ * call: `too-large` when the app is too large to carry in the result,
+ * `not-started` when the newest version was not started, and undefined when
+ * the chat's page for it could not be prepared. With a reason, the page
+ * under the call is given what it needs to open the app itself, and says so
+ * when it cannot.
+ */
+export function notShownSentence(what: 'app' | 'version', why?: 'too-large' | 'not-started'): string {
+  const it = what === 'app' ? 'This app' : 'This version of the app';
+  if (why === 'too-large') return `${it} is too large to carry in this result: the page under this call shows the app itself when it can open it, and says so when it cannot.`;
+  if (why === 'not-started') return what === 'app' ? 'This app was not started, so the page under this call cannot show it yet, and says so.' : 'This version of the app was not started: the page under this call shows the version that runs, when one does, and says that the newest change could not be started.';
+  return `The chat does not show this ${what === 'app' ? 'app' : 'version of the app'} under this call: its page could not be prepared.`;
 }
 
-/** What was closed in the browser to make room, for a client that shows apps in the chat. */
+/** What was closed to make room, for a client that shows apps in the chat. */
 export function closedWords(closed: readonly string[], max: number): string {
   const names = closed.map((n) => `"${n}"`).join(', ');
-  return closed.length === 1
-    ? `${names} was closed in the browser to make room, since at most ${max} apps are open in a browser at once: its page there no longer answers, and open_app opens it again.`
-    : `${names} were closed in the browser to make room, since at most ${max} apps are open in a browser at once: their pages there no longer answer, and open_app opens each again.`;
+  return closed.length === 1 ? `${names} was closed to make room, since at most ${max} apps are open at once; open_app opens it again.` : `${names} were closed to make room, since at most ${max} apps are open at once; open_app opens each again.`;
 }

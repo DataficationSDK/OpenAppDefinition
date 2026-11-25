@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { Window } from 'happy-dom';
 import { bundleScript, codeFromStrings } from '@openappdefinition/host';
-import { CANNOT_SHOW, bootstrap, inlineScript, packScript, screenPage } from '../src/screen-page.ts';
+import { CANNOT_SHOW, PAGE_KEY_ELEMENT, bootstrap, inlineScript, packScript, screenPage } from '../src/screen-page.ts';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const WATER = fileURLToPath(new URL('../guide/examples/water.oad.json', import.meta.url));
@@ -180,6 +180,16 @@ test('the same sources give the same page and digest, packed and plain', async (
   assert.ok(a.html === b.html);
   assert.equal(c.hash, d.hash);
   assert.notEqual(a.hash, c.hash);
+});
+
+test('the screen\'s own page holds the empty element of its key exactly once, in its head, packed and plain', async () => {
+  assert.equal(PAGE_KEY_ELEMENT, '<meta name="oad-page-key" content="">');
+  for (const page of [await screenPage(), await screenPage({ pack: false })]) {
+    assert.equal(page.html.split(PAGE_KEY_ELEMENT).length - 1, 1);
+    const head = page.html.slice(page.html.indexOf('<head>'), page.html.indexOf('</head>'));
+    assert.ok(head.includes(PAGE_KEY_ELEMENT), 'in the head');
+    assert.match(page.html, HEAD);
+  }
 });
 
 test('the screen\'s own page, packed, stays under its size bound, compiles no code from strings and holds no Node built-in', async () => {

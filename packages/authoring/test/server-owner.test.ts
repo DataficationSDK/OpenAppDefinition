@@ -9,11 +9,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { MAX_RECORD_BYTES, OwnerRecords, RECORD_FILE, recordOf } from '../src/server-owner.ts';
+import { MAX_HELD_WORDS_BYTES, MAX_HELD_WORDS_CHARS, MAX_RECORD_BYTES, OwnerRecords, RECORD_FILE, boundedWords, heldWords, recordOf } from '../src/server-owner.ts';
 import type { RunRecord } from '../src/server-owner.ts';
 import { counter, tempRoot } from './drafts-fixtures.ts';
 import { addressIn } from './server-helpers.ts';
@@ -64,6 +64,7 @@ test('two processes that start one draft at the same moment give one running app
 function record(over: Partial<RunRecord>): RunRecord {
   const token = 'A'.repeat(43);
   return {
+    draft: 'counter',
     pid: process.pid,
     started: new Date().toISOString(),
     browser: `http://127.0.0.1:1/${token}/`,
@@ -85,7 +86,7 @@ async function deadPid(): Promise<number> {
   return pid;
 }
 
-test('a record is believed only when it proves itself: a dead pid, a live pid of another program, an address that is not loopback or where nothing or something else answers, a file cut short or too large are no record', async (t) => {
+test('a record is believed only when it proves itself: a dead pid, a live pid of another program, an address that is not loopback or where nothing or something else answers, a file cut short or too large, and a record that names another draft or none are no record', async (t) => {
   const { drafts } = tempRoot(t);
   const here = await inThisProcess(t, drafts);
   await createDraft(here.drafts, 'counter', counter());
@@ -132,11 +133,33 @@ test('a record is believed only when it proves itself: a dead pid, a live pid of
   assert.ok(real.ok);
   const realRecord = await new OwnerRecords(here.drafts).read('other');
   assert.ok(realRecord !== undefined);
-  write(JSON.stringify({ ...realRecord, pid: other.pid!, mark: 'Z'.repeat(43) }));
+  write(JSON.stringify({ ...realRecord, draft: 'counter', pid: other.pid!, mark: 'Z'.repeat(43) }));
   assert.equal(await here.runs.where('counter'), 'nowhere', 'a live pid whose address does not prove the mark');
   // With its own mark the same record is believed: the proof is the mark at the address, with a live pid.
-  write(JSON.stringify({ ...realRecord, pid: other.pid! }));
+  write(JSON.stringify({ ...realRecord, draft: 'counter', pid: other.pid! }));
   assert.equal(await here.runs.where('counter'), 'elsewhere');
+  // The same record is believed only for the draft it names: one that names another draft, or none, is no record, though it proves itself.
+  const { draft: _named, ...unnamed } = realRecord;
+  assert.equal(realRecord.draft, 'other');
+  const misnamed: [string, Record<string, unknown>, 'other' | undefined][] = [
+    ['a record of another draft', { ...realRecord, pid: other.pid! }, 'other'],
+    ['a record that names no draft, as one written before records named theirs', { ...unnamed, pid: other.pid! }, undefined],
+    ['a record whose draft is not a text', { ...realRecord, draft: 7, pid: other.pid! }, undefined],
+    ['a record whose draft is null', { ...realRecord, draft: null, pid: other.pid! }, undefined],
+    ['a record whose draft is no name a draft can have', { ...realRecord, draft: 'c'.repeat(500), pid: other.pid! }, undefined],
+    ['a record whose draft is empty', { ...realRecord, draft: '', pid: other.pid! }, undefined],
+  ];
+  for (const [what, r, shape] of misnamed) {
+    write(JSON.stringify(r));
+    assert.equal(await here.runs.where('counter'), 'nowhere', what);
+    assert.equal(await here.runs.owners.live('counter'), undefined, what);
+    assert.equal(await here.runs.owners.read('counter'), undefined, what);
+    // Read for its shape alone, only the record of another draft is a record, and it is that draft's.
+    assert.equal(shape === undefined ? recordOf(r) : recordOf(r)?.draft, shape, what);
+  }
+  // The same record with a pid that is no more is no record, though its address still proves the mark.
+  write(JSON.stringify({ ...realRecord, draft: 'counter', pid: dead }));
+  assert.equal(await here.runs.where('counter'), 'nowhere', 'a dead pid whose address proves the mark');
 
   // A stale record is replaced by the next start, here.
   write(JSON.stringify(record({ pid: dead, browser: at(port, 'A'), chat: at(port, 'B') })));
@@ -146,4 +169,78 @@ test('a record is believed only when it proves itself: a dead pid, a live pid of
   const mine = await new OwnerRecords(here.drafts).read('counter');
   assert.equal(mine?.pid, process.pid);
   assert.equal(await here.runs.where('counter'), 'here');
+});
+
+test('a start that loses the race for the data to another process waits for that process\'s record and answers with its address', async (t) => {
+  const { drafts } = tempRoot(t);
+  const m = await serverProcess(t, drafts);
+  const created = await m.call('create_app', { name: 'counter', definition: counter(), intent: 'Count presses' });
+  assert.equal(created.isError, false, created.text);
+  const address = addressIn(created.text);
+  // The record is not there when this process first asks for it, as when the other process has not written it yet; it comes once it has asked.
+  const path = recordPath(drafts, 'counter');
+  renameSync(path, `${path}.aside`);
+  const u = await inThisProcess(t, drafts);
+  const live = u.runs.owners.live.bind(u.runs.owners);
+  let asked = 0;
+  Object.assign(u.runs.owners, {
+    live: async (...a: Parameters<typeof live>) => {
+      const r = await live(...a);
+      if (asked++ === 0) renameSync(`${path}.aside`, path);
+      return r;
+    },
+  });
+  const opened = await u.drafts.exclusive('counter', () => u.runs.open('counter'));
+  assert.ok(opened.ok, opened.ok ? '' : opened.message);
+  assert.equal(opened.url, address);
+  assert.equal(opened.elsewhere, true);
+  assert.equal(opened.started, false);
+  assert.equal(u.runs.isRunning('counter'), false);
+  assert.ok(asked >= 2, 'the record was asked for again after the start found the data in use');
+});
+
+test('the words a record gives for a version held back reach a note cleaned and bounded, whoever wrote the record', async (t) => {
+  const { drafts } = tempRoot(t);
+  const here = await inThisProcess(t, drafts);
+  await createDraft(here.drafts, 'counter', counter());
+  await createDraft(here.drafts, 'other', counter({ id: 'com.example.other' }));
+  const real = await here.drafts.exclusive('other', () => here.runs.open('other'));
+  assert.ok(real.ok);
+  const realRecord = (await here.runs.owners.read('other'))!;
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+  t.after(() => other.kill('SIGKILL'));
+  const disk = (await here.runs.owners.digests('counter'))!;
+  // Escapes, a bell, a null, an address and far more words than these tools write, in a record that proves itself and says the files on disk were held back.
+  const raw = `Bad \u001b[2J\u001b]0;title\u0007words\u0000 at http://127.0.0.1:1/${'T'.repeat(43)}/ ${'and more '.repeat(700)}`;
+  assert.ok(Array.from(raw).length > MAX_HELD_WORDS_CHARS && Buffer.byteLength(JSON.stringify(raw)) > MAX_HELD_WORDS_BYTES);
+  const text = JSON.stringify({ ...realRecord, draft: 'counter', pid: other.pid!, seen: disk, held: { state: 'refused', words: raw } });
+  assert.ok(Buffer.byteLength(text) <= MAX_RECORD_BYTES);
+  mkdirSync(join(drafts, 'counter', '.oad'), { recursive: true, mode: 0o700 });
+  writeFileSync(recordPath(drafts, 'counter'), text, { mode: 0o600 });
+
+  const read = (await here.runs.owners.live('counter'))!;
+  assert.ok(read !== undefined, 'the record proves itself');
+  const words = read.held!.words;
+  assert.equal(words, boundedWords(raw));
+  assert.ok(Array.from(words).length <= MAX_HELD_WORDS_CHARS, `${Array.from(words).length} characters`);
+  assert.ok(Buffer.byteLength(JSON.stringify(words)) <= MAX_HELD_WORDS_BYTES);
+  // eslint-disable-next-line no-control-regex
+  assert.doesNotMatch(words, /[\u0000-\u001f\u007f-\u009f]/);
+  assert.doesNotMatch(words, /https?:|127\.0\.0\.1/);
+  assert.match(words, /^Bad words at <address> and more /);
+
+  const opened = await here.drafts.exclusive('counter', () => here.runs.open('counter'));
+  assert.ok(opened.ok && opened.elsewhere === true && opened.current === false, JSON.stringify(opened).slice(0, 400));
+  assert.equal(opened.note, `This address serves the version that ran before, with the definition and sample data it started with: the host did not start the app as its files are now, in its words: ${words}`);
+});
+
+test('words held back are bounded as they are written, and cleaning them again changes nothing', () => {
+  const folder = '/drafts/folder';
+  const raw = `In ${folder}/counter: \u001b[31mred\u001b[0m ${'é'.repeat(4000)}`;
+  const words = heldWords(raw, folder);
+  assert.match(words, /^In the drafts folder\/counter: red é/);
+  assert.ok(Array.from(words).length <= MAX_HELD_WORDS_CHARS);
+  assert.ok(Buffer.byteLength(JSON.stringify(words)) <= MAX_HELD_WORDS_BYTES);
+  assert.equal(boundedWords(words), words);
+  assert.equal(boundedWords('\u0000\u0007'), 'no reason was given');
 });

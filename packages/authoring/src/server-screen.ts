@@ -13,11 +13,11 @@ import { Worker } from 'node:worker_threads';
 import type { Server } from '@modelcontextprotocol/sdk/server';
 import { ListResourceTemplatesRequestSchema, ListResourcesRequestSchema, McpError, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { MAX_SAMPLE_BYTES } from './drafts.ts';
+import { MAX_SAMPLE_BYTES, timeKey } from './drafts.ts';
 import type { Drafts } from './drafts.ts';
-import { readJsonBounded } from './drafts-files.ts';
-import { clientDrawsScreens, fallbackScreenHtml, isScreenUri, screenContent, screenResource, screenToolMeta } from './screen-server.ts';
-import type { ScreenResource } from './screen-server.ts';
+import { entryKind, readJsonBounded } from './drafts-files.ts';
+import { clientDrawsScreens, fallbackScreenHtml, isScreenUri, keySlots, screenContent, screenResource, screenToolMeta } from './screen-server.ts';
+import type { ScreenPage, ScreenResource } from './screen-server.ts';
 import type { ScreenData, ScreenMarker } from './screen/types.ts';
 
 /** The tools whose results carry the screen. */
@@ -44,7 +44,15 @@ const MAX_BUILDS = 2;
 
 interface Build {
   promise: Promise<void>;
+  /** The page as it was built, and its resource without a key. */
+  source?: ScreenPage;
   page?: ScreenResource;
+  /** Whether the built page holds the element the page key is written into exactly once. */
+  slot?: boolean;
+  /** The page with the key it was last served with. */
+  keyed?: { key: string; page: ScreenResource };
+  /** Whether a line was written about a page that has no place for its key. */
+  toldSlot?: boolean;
   failed?: string;
   /** Settles when the build settled or when the first wait for it ended, whichever comes first. */
   waited?: Promise<void>;
@@ -81,7 +89,10 @@ class ScreenLoader {
     const build: Build = { promise: Promise.resolve(), told: false };
     build.promise = (async () => {
       try {
-        build.page = screenResource(await this.builder());
+        const built = await this.builder();
+        build.page = screenResource(built);
+        build.source = { html: built.html, hash: built.hash };
+        build.slot = keySlots(built.html) === 1;
       } catch (e) {
         build.failed = reasonOf(e);
       }
@@ -95,9 +106,32 @@ class ScreenLoader {
     return this.builds.some((b) => b.page === served);
   }
 
+  /**
+   * `served` as it is served with the page key `key`: the key written into
+   * the built page, and the address that goes with it. The notice served in
+   * the page's place, a page with no key, and a built page that has no one
+   * place for the key are served as they are; for the last, `log` is told
+   * once in the life of the process. The page is copied once for each new
+   * key, never on a read with the key it was last served with.
+   */
+  keyed(served: ScreenResource, key: string | undefined, log: (line: string) => void): ScreenResource {
+    const build = this.builds.find((b) => b.page === served);
+    if (build?.source === undefined || key === undefined) return served;
+    if (build.slot !== true) {
+      if (build.toldSlot !== true) {
+        build.toldSlot = true;
+        log("The app's screen was built without exactly one place for the key that lets it reach the running app, so it is served as it was built: the chat shows a preview of the app on its sample data, which keeps nothing, and not the running app.");
+      }
+      return served;
+    }
+    if (build.keyed?.key !== key) build.keyed = { key, page: screenResource(build.source, key) };
+    return build.keyed.page;
+  }
+
   private fallbackFor(reason: string): ScreenResource {
     if (this.fallback?.reason !== reason) {
-      const html = fallbackScreenHtml(reason);
+      // The reason is the server's own, for its log; the person reading the notice is told what to do.
+      const html = fallbackScreenHtml(undefined);
       this.fallback = { reason, page: screenResource({ html, hash: digestOf(html) }) };
     }
     return this.fallback.page;
@@ -132,7 +166,7 @@ class ScreenLoader {
     if (!build.told) {
       build.told = true;
       const why = Array.from(reason.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ').trim()).slice(0, 500).join('');
-      log(`The app's screen could not be prepared, so a short notice is served in its place, and while it is, no result carries a preview or says that the chat shows one; the tools work otherwise as before. Why: ${why}`);
+      log(`The app's screen could not be prepared, so a short notice is served in its place, and while it is, no result carries the app or says that the chat shows it; the tools work otherwise as before. Why: ${why}`);
     }
     return this.fallbackFor(reason);
   }
@@ -200,42 +234,108 @@ export interface ScreenWiringOptions {
   waitMs?: number;
   /** Where the line about a page that could not be built goes. */
   log: (line: string) => void;
+  /** The page key the served page carries; undefined when there is none. Default: none. */
+  pageKey?: () => Promise<string | undefined>;
 }
 
 export interface ScreenWiring {
   /** Whether the connected client said it draws screens. */
   draws(): boolean;
-  /** The tools as `tools/list` gives them to a client that draws screens. */
-  tools(tools: readonly Tool[]): Promise<Tool[]>;
+  /**
+   * The tools as `tools/list` gives them to a client that draws screens:
+   * each of `tools` marked as the model's, the four that carry the screen
+   * also with the screen's page, and then `pageTools`, the tools of the
+   * app's page, as they are given.
+   */
+  tools(tools: readonly Tool[], pageTools: readonly Tool[]): Promise<Tool[]>;
   /**
    * `result` with the screen's data for a client that draws screens: the
    * draft's definition and sample as they are stored now, read once within
    * their bounds. Run it inside the draft's `exclusive`. With `sentence`,
-   * the text also ends with that sentence, when the data was added. Nothing
-   * is added when the data cannot be read, or when `startable` says no of the digest
-   * of the definition read: another process may have changed the draft
-   * since this call started or timed it. Nothing is added either while the
-   * page served is the notice in its place. Data longer than
-   * `MAX_SCREEN_CONTENT_CHARS` is replaced by a `ScreenMarker`, without the
-   * sentence.
+   * the text also ends with that sentence, when the data was added. When
+   * the data cannot be read, or `startable` says no of the digest of the
+   * definition read and the key of that definition with the sample text
+   * read (another process may have changed the draft since this call
+   * started or timed it), a `ResultMarker` that says the version was
+   * not started is carried in its place; data longer than
+   * `MAX_SCREEN_CONTENT_CHARS` is replaced by one that says it is too large.
+   * Neither marker comes with the sentence. Either way the result also
+   * carries the handle `mint` gives, when it gives one. Nothing at all is
+   * added while the page served is the notice in its place.
    */
-  carry(result: CallToolResult, name: string, address: string | undefined, sentence: string | undefined, startable: (digest: string) => boolean): Promise<CallToolResult>;
+  carry(result: CallToolResult, name: string, address: string | undefined, sentence: string | undefined, startable: (digest: string, key: string) => boolean, mint: () => Promise<string | undefined>): Promise<CallToolResult>;
+  /** `result` with a marker that says the newest version was not started, and the handle `mint` gives; nothing while the notice is served. */
+  notStarted(result: CallToolResult, name: string, address: string | undefined, mint: () => Promise<string | undefined>): Promise<CallToolResult>;
+}
+
+/** The key of a result's `_meta` that holds the handle for the app's page. */
+export const HANDLE_META_KEY = 'org.openappdefinition/handle';
+
+/** Whether the handle is also given as `structuredContent.handle`, beside the result's `_meta`, for a chat product that does not give a page the result's `_meta`. */
+export const HANDLE_IN_CONTENT = true;
+
+/**
+ * What a result carries in the app's place when it cannot carry the app:
+ * `too-large` when the data is longer than the bound, `not-started` when
+ * the newest version was not started, so no definition is carried.
+ */
+export interface ResultMarker {
+  oadScreen: 1;
+  app: string;
+  omitted: 'too-large' | 'not-started';
+  address?: string;
+  handle?: string;
+}
+
+/** Why a result carries a marker in the app's place, or undefined when it carries the app or nothing. */
+export function omittedOf(result: CallToolResult): ResultMarker['omitted'] | undefined {
+  const sc = result.structuredContent;
+  if (sc === undefined || !('omitted' in sc)) return undefined;
+  return sc['omitted'] === 'too-large' || sc['omitted'] === 'not-started' ? sc['omitted'] : undefined;
+}
+
+/** `result` with the handle in the two places a page looks for it. */
+function withHandle(result: CallToolResult, handle: string | undefined): CallToolResult {
+  if (handle === undefined) return result;
+  result._meta = { ...(result._meta ?? {}), [HANDLE_META_KEY]: handle };
+  if (HANDLE_IN_CONTENT && result.structuredContent !== undefined) result.structuredContent = { ...result.structuredContent, handle };
+  return result;
+}
+
+/**
+ * A draft's definition and sample document as they are read now, with the
+ * definition's digest and the key a time of their checks is kept under
+ * (see `timeKey`), taken from the very text of the sample that was read: a
+ * sample that is not a plain file counts as none, as it does for a start.
+ * Undefined when either cannot be read.
+ */
+export async function filesNow(drafts: Drafts, name: string): Promise<{ definition: Record<string, unknown>; version: string; digest: string; key: string; sample?: { value: unknown } } | undefined> {
+  try {
+    const read = await drafts.readDraft(name);
+    if (!read.ok) return undefined;
+    const path = drafts.files(name).sample;
+    const sample = (await entryKind(path)) === 'file' ? await readJsonBounded(path, MAX_SAMPLE_BYTES, 'sample-data.json') : undefined;
+    return { definition: read.definition, version: read.version, digest: read.digest, key: timeKey(read.digest, sample?.text), ...(sample === undefined ? {} : { sample: { value: sample.value } }) };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * The screen's data for a draft; a marker in its place when the data is
  * longer than `MAX_SCREEN_CONTENT_CHARS`; or undefined when it cannot be
- * read or is not the version `startable` accepts by its digest. Run it
- * inside the draft's `exclusive`.
+ * read or is not the version `startable` accepts by the definition's digest
+ * and the key of the definition with the sample carried. Run it inside the
+ * draft's `exclusive`.
  */
-export async function screenDataOf(drafts: Drafts, name: string, address: string | undefined, startable: (digest: string) => boolean = () => false): Promise<ScreenData | ScreenMarker | undefined> {
+export async function screenDataOf(drafts: Drafts, name: string, address: string | undefined, startable: (digest: string, key: string) => boolean = () => false): Promise<ScreenData | ScreenMarker | undefined> {
   try {
-    const read = await drafts.readDraft(name);
-    if (!read.ok || !startable(read.digest)) return undefined;
-    const sample = await readJsonBounded(drafts.files(name).sample, MAX_SAMPLE_BYTES, 'sample-data.json');
+    const read = await filesNow(drafts, name);
+    if (read === undefined || !startable(read.digest, read.key)) return undefined;
+    const sample = read.sample;
     const data = screenContent({ app: name, definition: read.definition, version: read.version, ...(sample === undefined ? {} : { sample: sample.value }), ...(address === undefined ? {} : { address }) });
     if (JSON.stringify(data).length <= MAX_SCREEN_CONTENT_CHARS) return data;
-    return { oadScreen: 1, app: name, omitted: 'too-large', ...(address === undefined ? {} : { address }) };
+    return marker(name, 'too-large', address) as ScreenMarker;
   } catch {
     return undefined;
   }
@@ -251,9 +351,17 @@ export function wireScreen(server: Server, drafts: Drafts, options: ScreenWiring
   const loader = loaderFor(options.builder ?? defaultBuilder);
   loader.start();
   const waitMs = options.waitMs ?? SCREEN_WAIT_MS;
-  const page = (): Promise<ScreenResource> => loader.page(waitMs, options.log);
+  const pageKey = options.pageKey ?? (async (): Promise<string | undefined> => undefined);
+  // The page as it is served: the built page with this drafts folder's key in it, or the notice in its place.
+  const page = async (): Promise<ScreenResource> => {
+    const built = await loader.page(waitMs, options.log);
+    if (!loader.isBuilt(built)) return built;
+    return loader.keyed(built, await pageKey().catch(() => undefined), options.log);
+  };
+  // Whether the page is the built one, with or without its key; not the notice in its place.
+  const isBuilt = async (): Promise<boolean> => loader.isBuilt(await loader.page(waitMs, options.log));
   const draws = (): boolean => clientDrawsScreens(server.getClientCapabilities());
-  const notFound = (): McpError => new McpError(RESOURCE_NOT_FOUND, 'There is no resource at that address. The only resource of this server is its screen, for a client that draws screens.');
+  const notFound = (): McpError => new McpError(RESOURCE_NOT_FOUND, 'There is no resource at that address. The only resource here is the app\'s screen, for a client that draws screens.');
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => (draws() ? { resources: [(await page()).entry] } : { resources: [] }));
   server.setRequestHandler(ListResourceTemplatesRequestSchema, () => ({ resourceTemplates: [] }));
@@ -267,20 +375,30 @@ export function wireScreen(server: Server, drafts: Drafts, options: ScreenWiring
 
   return {
     draws,
-    tools: async (tools) => {
+    tools: async (tools, pageTools) => {
       const meta = screenToolMeta((await page()).uri);
-      return tools.map((t) => (SCREEN_TOOLS.includes(t.name) ? { ...t, _meta: { ...meta, ui: { ...meta.ui } } } : t));
+      // The model's tools are marked as the model's, so that a chat product that honours the mark refuses a page's call of them.
+      const marked = tools.map((t) => (SCREEN_TOOLS.includes(t.name) ? { ...t, _meta: { ...meta, ui: { ...meta.ui, visibility: ['model'] } } } : { ...t, _meta: { ui: { visibility: ['model'] } } }));
+      return [...marked, ...pageTools];
     },
-    carry: async (result, name, address, sentence, startable) => {
-      // While the notice is served in the page's place, the chat shows no preview, so none is carried or said.
-      if (!loader.isBuilt(await page())) return result;
-      const data = await screenDataOf(drafts, name, address, startable);
-      if (data === undefined) return result;
+    carry: async (result, name, address, sentence, startable, mint) => {
+      // While the notice is served in the page's place, the chat shows no app, so none is carried or said.
+      if (!(await isBuilt())) return result;
+      const data = (await screenDataOf(drafts, name, address, startable)) ?? marker(name, 'not-started', address);
       const first = result.content[0];
-      // A marker shows no preview of the app, so the sentence that says one is shown is left out with it.
+      // A marker shows no app, so the sentence that says one is shown is left out with it.
       if (sentence !== undefined && !('omitted' in data) && first?.type === 'text') result.content[0] = { ...first, text: `${first.text}\n\n${sentence}` };
       result.structuredContent = data as unknown as Record<string, unknown>;
-      return result;
+      return withHandle(result, await mint());
+    },
+    notStarted: async (result, name, address, mint) => {
+      if (!(await isBuilt())) return result;
+      result.structuredContent = marker(name, 'not-started', address) as unknown as Record<string, unknown>;
+      return withHandle(result, await mint());
     },
   };
+}
+
+function marker(name: string, omitted: ResultMarker['omitted'], address: string | undefined): ResultMarker {
+  return { oadScreen: 1, app: name, omitted, ...(address === undefined ? {} : { address }) };
 }

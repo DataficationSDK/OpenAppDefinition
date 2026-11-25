@@ -1,0 +1,1260 @@
+/**
+ * The app that runs on this computer, painted in the page. The page holds
+ * no runtime here: the instance runs in the process of the tools, with its
+ * data on disk, as it runs for the browser version. The page draws the
+ * trees the instance sends and carries each press back, with the web
+ * package's shell and a session over a transport that sends each session
+ * message as one `app_view` call through the chat product
+ * (`LiveTransport` below), as the browser page does over HTTP.
+ *
+ * The tools cannot call the page, so the page asks (`app_view` with no
+ * message): once a second while it can be seen and something happened in
+ * the last two minutes, every five seconds otherwise, every thirty seconds
+ * while the app is paused (one answer that says paused while the app ran
+ * is asked again after a second, and only a second one shows the pause),
+ * never while the document is hidden, the frame
+ * is out of view or the page is folded, and at once when it is seen
+ * again. A page nobody is looking at asks for nothing: a frame that is out
+ * of view when it starts makes its first call, which may start the app,
+ * only once it comes into view (or the person presses or types in it), and
+ * shows nothing but its strip until then. At most one such call is in
+ * flight; a press is sent at once,
+ * whatever is in flight. Answers may come back in any order: a tree is
+ * drawn only when it is newer than the one drawn, each result goes to the
+ * request it answers, and an answer from a run of the app the page has
+ * left is dropped.
+ *
+ * What the host asks the person comes in the answers (`host`). A permission
+ * request is put to the person with the web package's sheet, and its answer
+ * goes back only after a press of the person's own on the sheet (see
+ * `bridge.ts`, rule 6): any press on the sheet that is not the person's
+ * (an event the page made itself) is stopped before the sheet sees it. A
+ * sheet whose request was withdrawn, or whose run of the app the page left,
+ * closes at once with nothing answered. So does every sheet when the page
+ * takes the app as paused: what was asked is forgotten, no sheet is shown
+ * while it is paused, and once it runs again what still waits is shown
+ * again, as every answer for a running app lists it. A step the page cannot take
+ * (choosing, saving or sharing a file, a photo, a recording) is put to every
+ * page of the person, so the page never answers it by itself: its notice
+ * says that the step waits, with `Open in browser` (a page of the app opened
+ * there is asked the same step) and `Cancel`, whose press answers it as not
+ * taken. A request this page cannot show (too large to be carried here, or
+ * one the sheet cannot show) is never answered from here: its notice says it
+ * waits, with `Open in browser`, until it is withdrawn or the run is left.
+ * A button of the notice is disabled while what its press started is under
+ * way, and can be pressed again once that has ended.
+ *
+ * Each answer of `app_view` for a running app says where answers are given
+ * (`answers`): `here`, or `browser` when the tools would refuse them on this
+ * connection. Anything else is read as `browser`, and so is every answer
+ * after an `app_answer` refused as `not-here`. While answers are given in
+ * the browser, the page shows no sheet and offers no `Cancel`: its notice
+ * says what waits, with `Open in browser`.
+ *
+ * The page keeps what it does for hostile content in the preview: no
+ * element holds an address the app chose; links that leave the app are
+ * held and pictures from the internet are not loaded, each said once.
+ */
+import { connectSession } from '@openappdefinition/view';
+import type { RemoteSession, ViewSession, ViewTransport } from '@openappdefinition/view';
+import { createShell, sectionsOf } from '@openappdefinition/web';
+import type { FileAccess, MountOptions, Shell } from '@openappdefinition/web';
+import { holdPresses } from './app.ts';
+import type { Answer, Bridge } from './bridge.ts';
+import { NOTICE_PRESS_MS } from './frame.ts';
+import type { Chrome, NoticeButton } from './frame.ts';
+import type { ScreenClock } from './frame-height.ts';
+import type { Lines } from './frame-lines.ts';
+import { measureData } from './frame-run.ts';
+import {
+  ASK_NOT_SHOWN,
+  LIVE_PART_TOO_LARGE,
+  LIVE_LINK_LINE,
+  LIVE_NOT_OPEN,
+  LIVE_NOT_SENT,
+  LIVE_PICTURES_LINE,
+  LIVE_TOO_LARGE,
+  liveNotificationLine,
+  ASK_IN_BROWSER,
+  CANCEL_BUTTON,
+  NEWER_SHOWN,
+  NO_LONGER_WAITING,
+  NOT_CURRENT,
+  OPEN_BUTTON,
+  OPEN_PAUSED_BUTTON,
+  OPENING,
+  PAUSED,
+  refusalLine,
+  SHOW_HERE_BUTTON,
+  STOPPED_ANSWERING,
+  stepWaitingLine,
+  TRY_AGAIN_BUTTON,
+  cleanText,
+  cannotRetryLine,
+  MAX_LINE,
+} from './words.ts';
+
+/** How long the page waits for the answer to its first call before it shows the preview instead. */
+export const FIRST_CALL_WAIT_MS = 20_000;
+/** How long the page waits for the answer to any later call before it says the app stopped answering. */
+export const CALL_WAIT_MS = 30_000;
+/** How often the page asks while it can be seen and something happened lately. */
+export const FAST_POLL_MS = 1000;
+/** How often the page asks otherwise. */
+export const SLOW_POLL_MS = 5000;
+/** How long something that happened keeps the fast pace. */
+export const ACTIVE_MS = 120_000;
+/** How often the page asks while the app is paused. */
+export const ASLEEP_POLL_MS = 30_000;
+/**
+ * How long after one answer that says the app is paused, while it ran,
+ * the page asks again: only when that answer says paused too does it take
+ * the app as paused, since an app between two versions is answered so for
+ * a moment.
+ */
+export const PAUSE_CHECK_MS = 1000;
+/** How long the page waits to be told whether its frame is in view before it takes it as in view. */
+export const SIGHT_WAIT_MS = 1000;
+/** Longest tree, written as JSON, the page draws. */
+export const MAX_TREE_CHARS = 4_000_000;
+/** Deepest a tree the page draws may be nested. */
+export const MAX_TREE_DEPTH = 512;
+/** Most items of one answer's `host` the page reads. */
+export const MAX_HOST_ITEMS = 32;
+/** Runs of the app the page remembers it left, so that late answers from them are dropped. */
+const MAX_LEFT = 16;
+/** Media types of pictures the page shows from `app_file`. */
+export const PICTURE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp'];
+/** Longest picture, in base64 characters, the page shows from `app_file` (about 768 KB). */
+export const MAX_PICTURE_BASE64 = 1_048_576;
+/** Most pictures the page keeps. */
+export const MAX_PICTURES = 32;
+
+const HELLO = '{"v":2,"type":"hello"}';
+const REFUSED_CODES = new Set(['unknown-app', 'not-started', 'busy', 'too-large', 'bad-message', 'no-answer', 'unreachable', 'stopping', 'bad-handle', 'not-here']);
+/** Most steps of the person's the page keeps as waiting. */
+const MAX_STEPS = 16;
+/** Refusals of the tools that trying again from here cannot help: the handle names no app this page may show. */
+const FINAL_CODES = new Set(['bad-handle', 'unknown-app']);
+
+type Plain = Record<string, unknown>;
+
+function isPlain(v: unknown): v is Plain {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+/** What the tools answered, read: a view of the app, a refusal in their own words, or something the page cannot read. */
+export type ViewAnswer =
+  | { kind: 'running'; sc: Plain }
+  | { kind: 'asleep'; newest: boolean }
+  | { kind: 'refused'; code: string; message: string }
+  | { kind: 'unreadable' };
+
+/** Reads the answer of an `app_view` call. */
+export function readViewAnswer(result: Plain): ViewAnswer {
+  const sc = result['structuredContent'];
+  if (!isPlain(sc) || sc['oadApp'] !== 1) return { kind: 'unreadable' };
+  if (result['isError'] === true) {
+    const code = sc['refused'];
+    if (typeof code !== 'string' || !REFUSED_CODES.has(code)) return { kind: 'unreadable' };
+    return { kind: 'refused', code, message: refusalLine(sc['message']) };
+  }
+  if (sc['state'] === 'asleep') return { kind: 'asleep', newest: sc['newest'] !== false };
+  if (sc['state'] === 'running' && typeof sc['epoch'] === 'string' && sc['epoch'].length > 0 && sc['epoch'].length <= 256) return { kind: 'running', sc };
+  return { kind: 'unreadable' };
+}
+
+/** The tree of an answer, when it is one the page may draw. */
+function treeOf(sc: Plain): Plain | undefined {
+  const tree = sc['tree'];
+  if (!isPlain(tree) || typeof tree['revision'] !== 'number' || !Number.isSafeInteger(tree['revision'])) return undefined;
+  return measureData(tree, MAX_TREE_CHARS, MAX_TREE_DEPTH) === 'ok' ? tree : undefined;
+}
+
+export interface LiveOptions {
+  window: Window;
+  bridge: Bridge;
+  chrome: Chrome;
+  lines: Lines;
+  clock: ScreenClock;
+  /** The app's name and icon as its definition gives them, and its sections; the definition when the data held one. */
+  definition?: unknown;
+  /** The name of the app in the drafts folder, for an app whose data holds no definition. */
+  app: string;
+  mode?: 'light' | 'dark';
+  locale?: string;
+  timeZone?: string;
+  /** Called after the page changed what it shows, so that its height is sent. */
+  changed: () => void;
+  /** Called when the person presses a button of a notice that opens the app in the browser; may give back a promise that settles when the opening has ended. */
+  openInBrowser: () => void | Promise<unknown>;
+  /** When it fires before the first call was made, no call is made and `startLive` gives undefined. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Settles once the page can be seen: at once without an observer of
+ * sight; otherwise when the observer says the frame is in view, when the
+ * person presses or types in the page, or when the observer said nothing
+ * within `SIGHT_WAIT_MS` of the document being visible. A hidden document
+ * waits to be shown first, and that wait counts only while the document is
+ * visible: the observer has `SIGHT_WAIT_MS` again from each time it is
+ * shown. Gives false when `signal` fired first.
+ */
+function untilSeen(options: LiveOptions): Promise<boolean> {
+  const { window: win, chrome, clock, signal } = options;
+  const doc = win.document;
+  const IO = (win as unknown as { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver;
+  return new Promise((resolve) => {
+    let finished = false;
+    let timer: unknown;
+    let observer: IntersectionObserver | undefined;
+    let told = false;
+    let inView = typeof IO !== 'function';
+    const finish = (seen: boolean): void => {
+      if (finished) return;
+      finished = true;
+      clock.clearTimeout(timer);
+      observer?.disconnect();
+      for (const t of ['pointerdown', 'keydown']) win.removeEventListener(t, onUse, true);
+      doc.removeEventListener('visibilitychange', onVisibility);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(seen);
+    };
+    const check = (): void => {
+      if (inView && doc.visibilityState !== 'hidden') finish(true);
+    };
+    const onUse = (event: Event): void => {
+      if (event.isTrusted === true) finish(true);
+    };
+    const onAbort = (): void => finish(false);
+    // The wait for the observer runs only while the document is visible, from the start each time it is shown.
+    const arm = (): void => {
+      clock.clearTimeout(timer);
+      timer = undefined;
+      if (finished || told || observer === undefined || doc.visibilityState === 'hidden') return;
+      timer = clock.setTimeout(() => {
+        timer = undefined;
+        if (!told && doc.visibilityState !== 'hidden') {
+          inView = true;
+          check();
+        }
+      }, SIGHT_WAIT_MS);
+    };
+    const onVisibility = (): void => {
+      arm();
+      check();
+    };
+    if (signal?.aborted === true) {
+      finish(false);
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    for (const t of ['pointerdown', 'keydown']) win.addEventListener(t, onUse, true);
+    doc.addEventListener('visibilitychange', onVisibility);
+    if (typeof IO === 'function') {
+      try {
+        observer = new IO((entries) => {
+          const last = entries[entries.length - 1];
+          if (last === undefined) return;
+          told = true;
+          inView = last.isIntersecting;
+          check();
+        });
+        observer.observe(chrome.root);
+        arm();
+      } catch {
+        observer = undefined;
+        inView = true;
+      }
+    }
+    check();
+  });
+}
+
+/** The app that runs on this computer, painted in the page. */
+export interface LiveApp {
+  /** What the page shows now. */
+  readonly shows: 'opening' | 'app' | 'folded' | 'paused' | 'refused' | 'stopped';
+  /** The shell, once the app was drawn. */
+  readonly shell: Shell | undefined;
+  /** The number of `app_view` calls the page made. */
+  readonly calls: number;
+  /** The revision of the newest tree the current session was given, -1 for none. */
+  readonly revision: number;
+  /** The current session, through which the painter speaks to the app. */
+  readonly session: ViewSession | undefined;
+  setMode(mode: 'light' | 'dark'): void;
+  /** Ends everything: no more calls, nothing more drawn. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Makes the page's first call and, when the chat product answered it as the
+ * tools would, paints the app that runs and gives the `LiveApp`; gives
+ * undefined, with nothing changed on the page, when the chat product
+ * refused the call, failed it, or did not answer within `FIRST_CALL_WAIT_MS`
+ * (the page then shows its preview).
+ */
+export async function startLive(options: LiveOptions): Promise<LiveApp | undefined> {
+  const { window: win, bridge, chrome, lines, clock } = options;
+  const doc = win.document;
+  // Until the frame is seen, only its strip.
+  chrome.showLiveCaption();
+  options.changed();
+  if (!(await untilSeen(options))) return undefined;
+  const opening = doc.createElement('p');
+  opening.className = 'oad-screen-quiet';
+  opening.textContent = OPENING;
+  chrome.region.appendChild(opening);
+  options.changed();
+
+  const sentAt = clock.now();
+  const first = await bridge.view({ since: -1, message: HELLO, start: true }, FIRST_CALL_WAIT_MS);
+  const took = Math.max(0, Math.round(clock.now() - sentAt));
+  const read = first.ok ? readViewAnswer(first.result) : ({ kind: 'unreadable' } as const);
+  if (read.kind === 'unreadable') {
+    opening.remove();
+    options.changed();
+    return undefined;
+  }
+  const live = new Live(options, opening, took);
+  live.firstAnswer(read);
+  return live;
+}
+
+interface Sheet {
+  id: string;
+  abort: AbortController;
+  /** The request as the host put it. */
+  item: Plain;
+}
+
+class Live implements LiveApp {
+  private readonly o: LiveOptions;
+  private readonly doc: Document;
+  private opening: HTMLElement | undefined;
+  shell: Shell | undefined;
+  private current: RemoteSession | undefined;
+  /** The number of the session; answers to a session's own messages go to that session only. */
+  private generation = 0;
+  private deliver: ((text: string) => void) | undefined;
+  private epoch: string | undefined;
+  private readonly left: string[] = [];
+  /** The revision of the newest tree given to the current session, -1 for none. */
+  private held = -1;
+  /** A tree an answer brought for the session about to begin, given in answer to its hello. */
+  private primed: Plain | undefined;
+  private took: number | undefined;
+  calls = 0;
+  private stopped = false;
+  // What the page shows besides the app.
+  private folded = false;
+  private keptHere = false;
+  private asleep = false;
+  /** Whether one answer said the app is paused while it ran, and the next is waited for before anything is said. */
+  private pauseDoubted = false;
+  private notCurrent = false;
+  private refused: string | undefined;
+  /** Whether the refusal shown is one that trying again cannot help. */
+  private refusedFinal = false;
+  /** The tools' words when they refused the person's answer to a sheet that is shown again. */
+  private answerRefused: string | undefined;
+  private answerRefusedFinal = false;
+  private notAnswering = false;
+  private tooLarge = false;
+  private notOpen = false;
+  /** Whether the page began a new session because a call was refused as the app was being started again. */
+  private renewing = false;
+  /** What the notice shows now; undefined makes the next `render` set it again, with its button enabled. */
+  private noticeKey: string | undefined = '';
+  // Asking.
+  private timer: unknown;
+  private timerAt = Infinity;
+  private polling = false;
+  private lastActivity: number;
+  private hidden = false;
+  private outOfView = false;
+  // What the host asks.
+  private readonly sheets: Sheet[] = [];
+  private sheetOpen: Sheet | undefined;
+  /** While a press on a sheet is handled: the time the bridge was shown it at, which the sheet's own delay reads too. */
+  private pressTime: number | undefined;
+  private readonly seen = new Set<string>();
+  /** Steps of the person's that wait, oldest first. */
+  private readonly steps: { id: string; kind: unknown }[] = [];
+  /** Requests that wait and that this page cannot show (too large to be carried here, or not shown by the sheet), oldest first. */
+  private readonly unshown = new Set<string>();
+  /** Whether the last answer of the tools said that answers are given here. */
+  private answersHere = false;
+  /** Set for good once the tools refused an answer as `not-here`. */
+  private answersLost = false;
+  private linkSaid = false;
+  private picturesSaid = false;
+  private readonly pictures = new Map<string, Promise<string | undefined>>();
+  private readonly cleanups: (() => void)[] = [];
+  private mode: 'light' | 'dark' | undefined;
+
+  constructor(options: LiveOptions, opening: HTMLElement, took: number) {
+    this.o = options;
+    this.doc = options.window.document;
+    this.opening = opening;
+    this.took = took;
+    this.calls = 1;
+    this.mode = options.mode;
+    this.lastActivity = options.clock.now();
+    this.watch();
+  }
+
+  get revision(): number {
+    return this.held;
+  }
+
+  /** Whether the person's answers are given in this page. */
+  private get here(): boolean {
+    return this.answersHere && !this.answersLost;
+  }
+
+  get session(): ViewSession | undefined {
+    return this.current;
+  }
+
+  get shows(): LiveApp['shows'] {
+    if (this.refused !== undefined) return 'refused';
+    if (this.notAnswering) return 'stopped';
+    if (this.folded) return 'folded';
+    if (this.asleep) return 'paused';
+    return this.shell === undefined ? 'opening' : 'app';
+  }
+
+  firstAnswer(read: ViewAnswer): void {
+    this.take(read, this.generation);
+    this.render();
+    this.schedule();
+  }
+
+  setMode(mode: 'light' | 'dark'): void {
+    this.mode = mode;
+    if (!this.stopped) this.shell?.root.setMode(mode);
+  }
+
+  async stop(): Promise<void> {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.clearTimer();
+    for (const s of this.sheets.splice(0)) s.abort.abort();
+    this.sheetOpen?.abort.abort();
+    for (const c of this.cleanups.splice(0)) {
+      try {
+        c();
+      } catch {
+        // Nothing to undo.
+      }
+    }
+    this.deliver = undefined;
+    const session = this.current;
+    this.current = undefined;
+    this.shell?.root.holdApp(true);
+    try {
+      await session?.dispose();
+    } catch {
+      // Ending is best effort; nothing more is sent whatever happens.
+    }
+  }
+
+  // Calls.
+
+  /** Sends one `app_view` call for the session `generation` and takes its answer. */
+  private async call(args: { message?: string; start?: true }, generation: number): Promise<void> {
+    if (this.stopped) return;
+    const sentAt = this.o.clock.now();
+    const since = this.held;
+    const answer = await this.o.bridge.view({ since, ...args, ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
+    this.calls++;
+    if (this.stopped) return;
+    this.took = Math.max(0, Math.round(this.o.clock.now() - sentAt));
+    const id = args.message === undefined ? undefined : messageId(args.message);
+    if (!answer.ok) {
+      this.pauseDoubted = false;
+      this.notAnswering = true;
+      if (id !== undefined && generation === this.generation) this.fail(id, LIVE_NOT_SENT);
+      this.render();
+      return;
+    }
+    const read = readViewAnswer(answer.result);
+    if (read.kind !== 'asleep') this.pauseDoubted = false;
+    if (read.kind === 'unreadable') {
+      this.notAnswering = true;
+      if (id !== undefined && generation === this.generation) this.fail(id, LIVE_NOT_SENT);
+    } else if (read.kind === 'refused' && read.code === 'stopping' && !this.renewing && this.shell !== undefined) {
+      // The app was being started again while the call was under way: a new session, once, before anything is said.
+      this.notAnswering = false;
+      this.renewing = true;
+      if (id !== undefined && generation === this.generation) this.fail(id, LIVE_NOT_SENT);
+      if (generation === this.generation) this.begin(undefined);
+    } else if (read.kind === 'refused') {
+      this.notAnswering = false;
+      this.renewing = false;
+      if (read.code === 'too-large') this.tooLarge = true;
+      else this.refuse(read);
+      if (id !== undefined && generation === this.generation) this.fail(id, read.code === 'too-large' ? LIVE_TOO_LARGE : read.message);
+    } else {
+      this.take(read, generation);
+    }
+    this.render();
+  }
+
+  /** Shows a refusal of the tools: their words, with Try again unless trying again cannot help. */
+  private refuse(read: { code: string; message: string }): void {
+    if (read.code === 'not-here') {
+      // The tools' words say where to answer; trying again here cannot help.
+      this.refusedFinal = true;
+      this.refused = read.message;
+      return;
+    }
+    this.refusedFinal = FINAL_CODES.has(read.code);
+    this.refused = this.refusedFinal ? cannotRetryLine(read.message) : read.message;
+  }
+
+  /** Takes an answer the tools gave: the state, the tree, the result for the session that sent it, and what the host asks. */
+  private take(read: ViewAnswer, generation: number): void {
+    this.notAnswering = false;
+    this.refused = undefined;
+    if (read.kind !== 'asleep') this.pauseDoubted = false;
+    if (read.kind === 'refused') {
+      if (read.code === 'too-large') this.tooLarge = true;
+      else this.refuse(read);
+      return;
+    }
+    if (read.kind === 'asleep') {
+      if (!read.newest) this.fold();
+      // One such answer while the app ran says nothing yet: it is asked again after PAUSE_CHECK_MS, and only a second
+      // answer in a row that says paused shows the pause. A page that starts on a paused app says so at once.
+      if (!this.asleep && this.shell !== undefined && !this.pauseDoubted) {
+        this.pauseDoubted = true;
+        // A folded frame asks again only once it is shown here; what it asked is forgotten now, so that showing it
+        // shows no sheet of before, and the answer it then gets lists what still waits.
+        if (this.folded) this.leaveRun();
+        this.schedule();
+        return;
+      }
+      this.pauseDoubted = false;
+      this.pause();
+      return;
+    }
+    if (read.kind !== 'running') return;
+    this.renewing = false;
+    const sc = read.sc;
+    const epoch = sc['epoch'] as string;
+    // An answer from a run of the app the page has left behind says nothing about the app now.
+    if (this.left.includes(epoch)) return;
+    const wasHere = this.here;
+    this.answersHere = sc['answers'] === 'here';
+    if (this.asleep) {
+      this.asleep = false;
+      this.shell?.root.holdApp(false);
+      this.o.chrome.setRegionHeld(false);
+      // Nothing asked before the pause is kept: this answer lists every request that still waits, which is shown again.
+      this.leaveRun();
+    }
+    if (sc['newest'] === false) this.fold();
+    this.notCurrent = sc['current'] === false;
+    const tree = treeOf(sc);
+    if (this.shell === undefined) {
+      this.epoch = epoch;
+      this.paint(tree);
+      generation = this.generation;
+    } else if (epoch !== this.epoch) {
+      // The app was started again: a new session from its first tree, asked for with a hello of its own.
+      if (this.epoch !== undefined) {
+        this.left.push(this.epoch);
+        while (this.left.length > MAX_LEFT) this.left.shift();
+      }
+      this.epoch = epoch;
+      this.leaveRun();
+      this.begin(undefined);
+      this.host(sc['host']);
+      this.followAnswers(wasHere);
+      return;
+    }
+    else if (tree !== undefined) this.give(tree);
+    if (tree !== undefined) this.tooLarge = false;
+    const id = sc['id'];
+    if (typeof id === 'number' && Number.isSafeInteger(id) && generation === this.generation && isPlain(sc['result'])) {
+      this.deliver?.(JSON.stringify({ v: 2, type: 'result', id, result: sc['result'] }));
+    } else if (typeof id === 'number' && Number.isSafeInteger(id) && generation === this.generation && sc['waitsOnStep'] === true) {
+      // The app acts on what was sent, and waits on a step the person takes in the browser: nothing here waits on it, and no result follows.
+      this.deliver?.(JSON.stringify({ v: 2, type: 'result', id, result: { ok: true } }));
+    }
+    this.host(sc['host']);
+    this.followAnswers(wasHere);
+  }
+
+  /** What the page asks of the person follows where answers are given now. */
+  private followAnswers(wasHere: boolean): void {
+    if (wasHere && !this.here) this.toBrowser();
+    else if (!wasHere && this.here) this.nextSheet();
+  }
+
+  /** Answers are given in the browser from now: the open sheet closes, unanswered, and its request waits with the rest. */
+  private toBrowser(): void {
+    const open = this.sheetOpen;
+    if (open === undefined) return;
+    this.sheetOpen = undefined;
+    this.sheets.unshift({ id: open.id, abort: new AbortController(), item: open.item });
+    open.abort.abort();
+  }
+
+  /**
+   * The app is taken as paused: it looks paused and nothing in it can be
+   * pressed, and since nothing it asked can be answered while it is paused,
+   * the open sheet closes unanswered and what it asked is forgotten.
+   */
+  private pause(): void {
+    this.asleep = true;
+    this.shell?.root.holdApp(true);
+    this.o.chrome.setRegionHeld(true);
+    this.leaveRun();
+  }
+
+  /** The app was started again, or is paused: what it asked is forgotten, and the open sheet closes unanswered. */
+  private leaveRun(): void {
+    for (const s of this.sheets.splice(0)) s.abort.abort();
+    const open = this.sheetOpen;
+    this.sheetOpen = undefined;
+    open?.abort.abort();
+    this.seen.clear();
+    this.steps.length = 0;
+    this.unshown.clear();
+    this.answerRefused = undefined;
+  }
+
+  /** Gives the session a tree, when it is newer than the newest it holds. */
+  private give(tree: Plain): void {
+    const revision = tree['revision'] as number;
+    if (revision <= this.held || this.deliver === undefined) return;
+    let text: string;
+    try {
+      text = JSON.stringify({ v: 2, type: 'tree', tree });
+    } catch {
+      return;
+    }
+    this.held = revision;
+    this.activity();
+    this.deliver(text);
+  }
+
+  /** Tells the session that a request of its own did not reach the app. */
+  private fail(id: number, message: string): void {
+    this.deliver?.(JSON.stringify({ v: 2, type: 'result', id, result: { ok: false, error: { code: 'action.failed', message: cleanText(message, MAX_LINE) } } }));
+  }
+
+  // Painting.
+
+  private paint(tree: Plain | undefined): void {
+    this.opening?.remove();
+    this.opening = undefined;
+    const definition = this.o.definition;
+    const { name, icon } = nameOf(definition, this.o.app);
+    let shell: Shell;
+    try {
+      shell = createShell(this.o.chrome.region, {
+        app: { name, icon },
+        sections: sectionsOf(definition),
+        dialogs: 'contained',
+        appInfo: false,
+        bar: 'sections',
+        // The frame's window gains the focus at the press made in it: a mouse that was already inside counts from when it came in.
+        countFromPointerEntry: true,
+        // One clock for the sheet's delay and the bridge's, read at one moment for a press (`guardSheets`).
+        now: () => this.pressTime ?? this.o.clock.now(),
+        ...(this.mode !== undefined ? { mode: this.mode } : {}),
+      });
+    } catch {
+      this.refusedFinal = false;
+      this.refused = refusalLine('');
+      return;
+    }
+    this.shell = shell;
+    const say = (): void => {
+      if (!this.linkSaid) {
+        this.linkSaid = true;
+        this.o.lines.add(LIVE_LINK_LINE);
+      }
+    };
+    // A second guard behind the painter's held links, for the life of the region.
+    this.cleanups.push(holdPresses(this.o.chrome.region, say));
+    this.o.chrome.showLiveCaption();
+    this.begin(tree);
+  }
+
+  /** Begins a session: a new one over the transport, with `tree` given in answer to its hello when the page holds one. */
+  private begin(tree: Plain | undefined): void {
+    const shell = this.shell;
+    if (shell === undefined || this.stopped) return;
+    const old = this.current;
+    this.generation++;
+    this.held = -1;
+    this.deliver = undefined;
+    this.primed = tree;
+    const generation = this.generation;
+    const transport: ViewTransport = {
+      send: (text) => this.send(text, generation),
+      listen: (handler) => {
+        if (generation === this.generation) this.deliver = handler;
+        return () => {
+          if (this.deliver === handler) this.deliver = undefined;
+        };
+      },
+    };
+    const session = connectSession(transport, { maxMessageLength: MAX_TREE_CHARS + 64, maxRequestLength: 65_536 });
+    this.current = session;
+    shell.connect(session, undefined, this.paintOptions());
+    if (old !== undefined) void old.dispose().catch(() => {});
+  }
+
+  private send(text: string, generation: number): void {
+    if (this.stopped || generation !== this.generation) return;
+    if (text === HELLO && this.primed !== undefined) {
+      const tree = this.primed;
+      this.primed = undefined;
+      this.give(tree);
+      return;
+    }
+    this.activity();
+    void this.call({ message: text }, generation);
+  }
+
+  private paintOptions(): MountOptions {
+    const files: FileAccess = { url: (uri) => this.picture(uri) };
+    return {
+      files,
+      ...(this.o.locale !== undefined ? { locale: this.o.locale } : {}),
+      ...(this.o.timeZone !== undefined ? { timeZone: this.o.timeZone } : {}),
+      holdLinks: () => {
+        if (!this.linkSaid) {
+          this.linkSaid = true;
+          this.o.lines.add(LIVE_LINK_LINE);
+        }
+      },
+      holdPictures: () => {
+        if (!this.picturesSaid) {
+          this.picturesSaid = true;
+          this.o.lines.add(LIVE_PICTURES_LINE);
+        }
+      },
+    };
+  }
+
+  /** A picture the instance holds, as a `data:` address, through `app_file`. */
+  private picture(uri: string): Promise<string | undefined> {
+    const known = this.pictures.get(uri);
+    if (known !== undefined) return known;
+    if (this.pictures.size >= MAX_PICTURES) this.pictures.delete(this.pictures.keys().next().value as string);
+    const p = this.o.bridge.file(uri).then((answer: Answer) => {
+      if (!answer.ok || answer.result['isError'] === true) return undefined;
+      const sc = answer.result['structuredContent'];
+      if (!isPlain(sc) || sc['oadApp'] !== 1) return undefined;
+      const type = sc['mediaType'];
+      const data = sc['base64'];
+      if (typeof type !== 'string' || !PICTURE_TYPES.includes(type)) return undefined;
+      if (typeof data !== 'string' || data.length === 0 || data.length > MAX_PICTURE_BASE64 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(data)) return undefined;
+      return `data:${type};base64,${data}`;
+    });
+    this.pictures.set(uri, p);
+    void p.then((u) => {
+      // A picture that could not be had is asked for again when it is drawn again.
+      if (u === undefined && this.pictures.get(uri) === p) this.pictures.delete(uri);
+    });
+    return p;
+  }
+
+  // What the page shows besides the app.
+
+  private fold(): void {
+    if (this.keptHere || this.folded) return;
+    this.folded = true;
+    this.clearTimer();
+    this.o.chrome.setRegionHidden(true);
+  }
+
+  private render(): void {
+    if (this.stopped) return;
+    let key: string;
+    let text: string | undefined;
+    let button: NoticeButton | undefined;
+    let second: NoticeButton | undefined;
+    const open: NoticeButton = { label: OPEN_BUTTON, opens: true, press: () => this.underWay(this.o.openInBrowser()) };
+    if (this.refused !== undefined) {
+      key = `refused:${this.refused}`;
+      text = this.refused;
+      // Trying again cannot help a refusal that names no app this page may show: the words say what to do instead.
+      if (!this.refusedFinal) button = { label: TRY_AGAIN_BUTTON, press: (e) => this.tryAgain(e) };
+    } else if (this.answerRefused !== undefined) {
+      key = `answer:${this.answerRefused}`;
+      text = this.answerRefused;
+      if (!this.answerRefusedFinal) button = { label: TRY_AGAIN_BUTTON, press: (e) => this.tryAgain(e) };
+    } else if (this.notAnswering) {
+      key = 'stopped';
+      text = STOPPED_ANSWERING;
+      button = { label: TRY_AGAIN_BUTTON, press: (e) => this.tryAgain(e) };
+    } else if (this.folded) {
+      key = 'folded';
+      text = NEWER_SHOWN;
+      button = { label: SHOW_HERE_BUTTON, press: () => this.showHere() };
+    } else if (!this.here && (this.sheetOpen !== undefined || this.sheets.length > 0)) {
+      key = 'ask-in-browser';
+      text = ASK_IN_BROWSER;
+      button = open;
+    } else if (this.unshown.size > 0) {
+      key = 'ask-not-shown';
+      text = ASK_NOT_SHOWN;
+      button = open;
+    } else if (this.steps.length > 0) {
+      const step = this.steps[0]!;
+      const here = this.here;
+      key = `step:${step.id}:${here}`;
+      text = stepWaitingLine(step.kind);
+      button = open;
+      if (here) second = { label: CANCEL_BUTTON, press: (e) => this.cancelStep(step.id, e) };
+    } else if (this.asleep) {
+      key = 'paused';
+      text = PAUSED;
+      button = { label: OPEN_PAUSED_BUTTON, press: (e) => this.wake(e) };
+    } else if (this.tooLarge) {
+      key = 'large';
+      text = LIVE_TOO_LARGE;
+      button = open;
+    } else if (this.notOpen) {
+      key = 'not-open';
+      text = LIVE_NOT_OPEN;
+    } else if (this.notCurrent) {
+      key = 'not-current';
+      text = NOT_CURRENT;
+    } else {
+      key = '';
+      text = undefined;
+    }
+    if (key === this.noticeKey) return;
+    this.noticeKey = key;
+    this.o.chrome.setNotice(text, button, second);
+    if (this.opening !== undefined && text !== undefined) {
+      this.opening.remove();
+      this.opening = undefined;
+    }
+    this.o.changed();
+  }
+
+  /** What a press of a notice's button started, as a promise: the one given, or one that settles `NOTICE_PRESS_MS` from now on the page's clock. */
+  private underWay(started: unknown): Promise<unknown> {
+    if (typeof (started as { then?: unknown } | null)?.then === 'function') return Promise.resolve(started);
+    return new Promise((resolve) => this.o.clock.setTimeout(() => resolve(undefined), NOTICE_PRESS_MS));
+  }
+
+  private tryAgain(event: Event): Promise<void> | undefined {
+    if (this.stopped) return undefined;
+    this.noticeKey = undefined;
+    this.refused = undefined;
+    this.answerRefused = undefined;
+    this.notAnswering = false;
+    this.activity();
+    const start = this.o.bridge.allowStart(event);
+    if (this.shell === undefined) return this.firstAgain(start);
+    return this.call(start ? { start: true } : {}, this.generation).then(() => this.schedule());
+  }
+
+  /** The first call once more, after the tools refused it. */
+  private async firstAgain(start: boolean): Promise<void> {
+    const sentAt = this.o.clock.now();
+    const answer = await this.o.bridge.view({ since: -1, message: HELLO, ...(start ? { start: true as const } : {}), ...(this.took !== undefined ? { took: this.took } : {}) }, CALL_WAIT_MS);
+    this.calls++;
+    if (this.stopped) return;
+    this.took = Math.max(0, Math.round(this.o.clock.now() - sentAt));
+    const read = answer.ok ? readViewAnswer(answer.result) : ({ kind: 'unreadable' } as const);
+    if (read.kind === 'unreadable') this.notAnswering = true;
+    else this.take(read, this.generation);
+    this.render();
+    this.schedule();
+  }
+
+  private showHere(): void {
+    if (this.stopped) return;
+    this.folded = false;
+    this.keptHere = true;
+    this.o.chrome.setRegionHidden(false);
+    // The person's own press: the ordinary pace, fast while they use it.
+    this.activity();
+    this.render();
+    this.poll();
+  }
+
+  private wake(event: Event): Promise<void> | undefined {
+    if (this.stopped) return undefined;
+    this.noticeKey = undefined;
+    this.activity();
+    const start = this.o.bridge.allowStart(event);
+    return this.call(start ? { start: true } : {}, this.generation).then(() => {
+      this.render();
+      this.schedule();
+    });
+  }
+
+  // What the host asks.
+
+  private host(list: unknown): void {
+    if (!Array.isArray(list)) return;
+    let notOpen = this.notOpen;
+    for (const item of list.slice(0, MAX_HOST_ITEMS)) {
+      if (!isPlain(item)) continue;
+      const type = item['type'];
+      if (item['tooLarge'] === true) {
+        // Too large to be carried here: never shown in part and never answered from this page. A request is said in
+        // the notice for as long as it waits.
+        const id = item['id'];
+        if (type === 'request' && typeof id === 'string' && id.length > 0 && id.length <= 128) {
+          if (!this.seen.has(id)) {
+            this.remember(id);
+            this.cannotShow(id);
+          }
+        } else this.o.lines.add(LIVE_PART_TOO_LARGE);
+        continue;
+      }
+      if (type === 'status') {
+        const state = item['state'];
+        if (state === 'ready' || state === 'loading') notOpen = false;
+        else if (state === 'waiting' || state === 'declined' || state === 'unanswered' || state === 'failed') notOpen = true;
+      } else if (type === 'notification') {
+        const title = item['title'];
+        const body = item['body'];
+        if (typeof title === 'string' || typeof body === 'string') this.o.lines.add(liveNotificationLine(title, body));
+      } else if (type === 'withdrawn') {
+        this.withdraw(item['id']);
+      } else if (type === 'request') {
+        const id = item['id'];
+        if (typeof id !== 'string' || id.length === 0 || id.length > 128 || this.seen.has(id)) continue;
+        this.remember(id);
+        if (item['kind'] === 'approve') this.ask(id, item);
+        else if (item['kind'] === 'interaction') this.stepWaits(id, item);
+      }
+    }
+    this.notOpen = notOpen;
+  }
+
+  private remember(id: string): void {
+    if (this.seen.size >= 256) this.seen.delete(this.seen.values().next().value as string);
+    this.seen.add(id);
+  }
+
+  /** A request this page cannot show: it waits, said in the notice with `Open in browser`, until it is withdrawn or the run is left. */
+  private cannotShow(id: string): void {
+    if (this.unshown.size >= 256) this.unshown.delete(this.unshown.values().next().value as string);
+    this.unshown.add(id);
+  }
+
+  /** A step of the person's the page cannot take: it waits, said in the notice, until it is withdrawn or the person cancels it here. */
+  private stepWaits(id: string, item: Plain): void {
+    const request = isPlain(item['request']) ? item['request'] : {};
+    const interaction = isPlain(request['interaction']) ? request['interaction'] : {};
+    if (this.steps.length >= MAX_STEPS) this.steps.shift();
+    this.steps.push({ id, kind: interaction['kind'] });
+  }
+
+  /** The person's press on `Cancel` for a step that waits: answered as not taken, through the bridge, which sends it only for that press. */
+  private cancelStep(id: string, event: Event): Promise<void> | undefined {
+    if (this.stopped || !this.here || !this.steps.some((s) => s.id === id)) return undefined;
+    if (!this.o.bridge.allowStep(id, event)) {
+      this.noticeKey = undefined;
+      this.render();
+      return undefined;
+    }
+    // Cancel stays disabled until the answer was taken or refused; refused, it can be pressed again.
+    return this.o.bridge.answerRequest(id, { done: false }).then((sent) => {
+      if (this.stopped) return;
+      const read = sent.ok && sent.result['isError'] === true ? readViewAnswer(sent.result) : undefined;
+      if (sent.ok && read === undefined) this.dropStep(id);
+      else if (read?.kind === 'refused' && read.code === 'not-here') this.answersLost = true;
+      else if (read?.kind === 'refused' && read.code === 'bad-message') {
+        this.dropStep(id);
+        this.o.lines.add(NO_LONGER_WAITING);
+      } else if (read !== undefined) this.o.lines.add(read.kind === 'refused' ? read.message : refusalLine(''));
+      this.noticeKey = undefined;
+      this.render();
+    });
+  }
+
+  private dropStep(id: string): void {
+    const i = this.steps.findIndex((s) => s.id === id);
+    if (i >= 0) this.steps.splice(i, 1);
+  }
+
+  private ask(id: string, item: Plain): void {
+    this.sheets.push({ id, abort: new AbortController(), item });
+    this.nextSheet();
+  }
+
+  private withdraw(id: unknown): void {
+    if (typeof id !== 'string') return;
+    this.seen.delete(id);
+    this.dropStep(id);
+    this.unshown.delete(id);
+    const i = this.sheets.findIndex((s) => s.id === id);
+    if (i >= 0) this.sheets.splice(i, 1);
+    // The sheet closes at once and answers nothing; the app is released.
+    if (this.sheetOpen?.id === id) this.sheetOpen.abort.abort();
+    if (this.answerRefused !== undefined && this.sheetOpen === undefined && this.sheets.length === 0) this.answerRefused = undefined;
+  }
+
+  /** Puts the next waiting permission request to the person, one at a time, while answers are given here. */
+  private nextSheet(): void {
+    const shell = this.shell;
+    // A paused app shows no sheet: nothing can be answered while it is paused.
+    if (this.sheetOpen !== undefined || shell === undefined || this.stopped || !this.here || this.asleep) return;
+    const sheet = this.sheets.shift();
+    if (sheet === undefined) return;
+    this.sheetOpen = sheet;
+    const item = sheet.item;
+    const meta = isPlain(item['meta']) ? item['meta'] : { name: '', description: '' };
+    let shown = false;
+    let decided: Promise<unknown>;
+    try {
+      decided = shell.approver.decide(item['requests'] as never, {
+        app: item['app'] as never,
+        principal: item['principal'] as never,
+        meta: meta as never,
+        ...(typeof item['moment'] === 'string' ? { moment: item['moment'] as never } : {}),
+        signal: sheet.abort.signal,
+        // Noted when the sheet is put on the screen, before its own delay starts: the bridge's delay then never counts
+        // from later than the sheet's does.
+        shown: () => {
+          shown = true;
+          this.o.bridge.sheetShown(sheet.id);
+        },
+        appInfoInBrowser: true,
+      });
+    } catch {
+      decided = Promise.resolve(undefined);
+    }
+    const aborted = new Promise<undefined>((resolve) => sheet.abort.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
+    void Promise.race([decided, aborted]).then(async (answer) => {
+      if (this.sheetOpen === sheet) this.sheetOpen = undefined;
+      // Withdrawn, left with its run, or moved to the browser: whoever closed it has already said what waits.
+      if (sheet.abort.signal.aborted || this.stopped) {
+        this.nextSheet();
+        return;
+      }
+      if (!shown) {
+        // The sheet could not show this request: it is never answered from here, and waits in the notice.
+        this.cannotShow(sheet.id);
+        this.render();
+        this.nextSheet();
+        return;
+      }
+      if (isPlain(answer)) {
+        // The bridge sends it only after the person's own press on this sheet; a sheet closed any other way leaves the request waiting.
+        const sent = await this.o.bridge.answerRequest(sheet.id, answer);
+        if (this.stopped) return;
+        const read = sent.ok && sent.result['isError'] === true ? readViewAnswer(sent.result) : undefined;
+        if (!sent.ok && sent.unsent === true) {
+          // Closed by a press the bridge does not count (made too soon after the sheet was shown): nothing was
+          // answered, so the sheet is shown again at once rather than look answered until the next listing.
+          this.sheets.unshift({ id: sheet.id, abort: new AbortController(), item });
+        } else if (!sent.ok) this.seen.delete(sheet.id);
+        else if (read === undefined) {
+          if (this.answerRefused !== undefined) {
+            this.answerRefused = undefined;
+            this.render();
+          }
+        } else if (read.kind === 'refused' && read.code === 'not-here') {
+          // Answers are given in the browser from now: the request waits there, and the notice says so.
+          this.answersLost = true;
+          this.sheets.unshift({ id: sheet.id, abort: new AbortController(), item });
+          this.render();
+        } else if (read.kind === 'refused' && read.code === 'bad-message') {
+          // The question no longer waits (answered elsewhere, timed out, or of a run that ended): it is not shown again.
+          this.answerRefused = undefined;
+          this.o.lines.add(NO_LONGER_WAITING);
+          this.render();
+        } else {
+          // The tools refused the answer (the app no longer runs, or the answer is too large): the sheet is shown again,
+          // with their words and Try again beside it.
+          this.answerRefusedFinal = read.kind === 'refused' && FINAL_CODES.has(read.code);
+          this.answerRefused = read.kind !== 'refused' ? refusalLine('') : this.answerRefusedFinal ? cannotRetryLine(read.message) : read.message;
+          this.sheets.unshift({ id: sheet.id, abort: new AbortController(), item });
+          this.render();
+        }
+      } else this.seen.delete(sheet.id);
+      this.nextSheet();
+    });
+  }
+
+  /** Stops every press on a sheet that is not the person's own, and lets the bridge send the answer of one that is. */
+  private guardSheets(): void {
+    const types = ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'keypress', 'submit', 'input', 'change'];
+    const guard = (event: Event): void => {
+      let path: readonly EventTarget[];
+      try {
+        path = event.composedPath();
+      } catch {
+        path = [];
+      }
+      const onSheet = path.some((n) => {
+        const c = (n as { classList?: { contains?: (name: string) => boolean } }).classList;
+        return typeof c?.contains === 'function' && (c.contains('oad-sheet-dialog') || c.contains('oad-prompt-dialog'));
+      });
+      if (!onSheet) return;
+      if (event.isTrusted !== true) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      const sheet = this.sheetOpen;
+      if (sheet === undefined) return;
+      if (event.type === 'click' || (event.type === 'keydown' && ((event as KeyboardEvent).key === 'Escape' || (event as KeyboardEvent).key === 'Esc'))) {
+        // The sheet's own delay is read at the same moment as the bridge's, for this press: with the bridge's counted
+        // from no later than the sheet's (`nextSheet`) and the two delays equal, a press the sheet counts is one the
+        // bridge counted too, so the sheet never closes on an answer the bridge then holds back.
+        const at = this.o.clock.now();
+        this.pressTime = at;
+        this.o.bridge.allowAnswer(sheet.id, event);
+        this.o.clock.setTimeout(() => {
+          if (this.pressTime === at) this.pressTime = undefined;
+        }, 0);
+      }
+    };
+    // Once the press has reached the sheet, the clock runs again.
+    const handled = (): void => {
+      this.pressTime = undefined;
+    };
+    const win = this.o.window;
+    for (const t of types) win.addEventListener(t, guard, true);
+    win.addEventListener('click', handled);
+    win.addEventListener('keydown', handled);
+    this.cleanups.push(() => {
+      for (const t of types) win.removeEventListener(t, guard, true);
+      win.removeEventListener('click', handled);
+      win.removeEventListener('keydown', handled);
+    });
+  }
+
+  // Asking.
+
+  private watch(): void {
+    this.guardSheets();
+    const doc = this.doc;
+    const onVisibility = (): void => {
+      const was = this.hidden;
+      this.hidden = doc.visibilityState === 'hidden';
+      if (this.hidden) this.clearTimer();
+      else if (was) this.poll();
+    };
+    doc.addEventListener('visibilitychange', onVisibility);
+    this.cleanups.push(() => doc.removeEventListener('visibilitychange', onVisibility));
+    this.hidden = doc.visibilityState === 'hidden';
+    const IO = (this.o.window as unknown as { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver;
+    if (typeof IO === 'function') {
+      try {
+        const io = new IO((entries) => {
+          const last = entries[entries.length - 1];
+          if (last === undefined) return;
+          if (last.isIntersecting) this.cameIntoView();
+          else {
+            this.outOfView = true;
+            this.clearTimer();
+          }
+        });
+        io.observe(this.o.chrome.root);
+        this.cleanups.push(() => io.disconnect());
+      } catch {
+        // Without the observer only a hidden document stops the page asking.
+      }
+    }
+    // The person's own press or keystroke anywhere in the page says it is seen, whatever the observer said.
+    const win = this.o.window;
+    const onSeen = (event: Event): void => {
+      if (event.isTrusted === true) this.cameIntoView();
+    };
+    for (const t of ['pointerdown', 'keydown']) win.addEventListener(t, onSeen, true);
+    this.cleanups.push(() => {
+      for (const t of ['pointerdown', 'keydown']) win.removeEventListener(t, onSeen, true);
+    });
+    // The person's own presses and keystrokes in the app keep the fast pace.
+    const region = this.o.chrome.region;
+    const onUse = (event: Event): void => {
+      if (event.isTrusted === true) this.activity();
+    };
+    for (const t of ['pointerdown', 'keydown', 'input']) region.addEventListener(t, onUse, true);
+    this.cleanups.push(() => {
+      for (const t of ['pointerdown', 'keydown', 'input']) region.removeEventListener(t, onUse, true);
+    });
+  }
+
+  private activity(): void {
+    this.lastActivity = this.o.clock.now();
+    // A slow wait already set is cut short.
+    if (this.timer !== undefined && this.timerAt - this.o.clock.now() > FAST_POLL_MS) this.schedule();
+  }
+
+  /** How long until the next question, or undefined when the page must not ask now. */
+  private pace(): number | undefined {
+    if (this.stopped || this.folded || this.hidden || this.outOfView) return undefined;
+    if (this.pauseDoubted) return PAUSE_CHECK_MS;
+    if (this.asleep) return ASLEEP_POLL_MS;
+    return this.o.clock.now() - this.lastActivity < ACTIVE_MS ? FAST_POLL_MS : SLOW_POLL_MS;
+  }
+
+  /** The frame was seen again: asks at once. */
+  private cameIntoView(): void {
+    if (!this.outOfView) return;
+    this.outOfView = false;
+    this.poll();
+  }
+
+  private clearTimer(): void {
+    if (this.timer !== undefined) this.o.clock.clearTimeout(this.timer);
+    this.timer = undefined;
+    this.timerAt = Infinity;
+  }
+
+  private schedule(): void {
+    this.clearTimer();
+    if (this.polling) return;
+    const wait = this.pace();
+    if (wait === undefined) return;
+    this.timerAt = this.o.clock.now() + wait;
+    this.timer = this.o.clock.setTimeout(() => {
+      this.timer = undefined;
+      this.timerAt = Infinity;
+      this.poll();
+    }, wait);
+  }
+
+  /** Asks at once, unless a question is in flight; the next one is set when it is answered. */
+  private poll(): void {
+    if (this.polling || this.pace() === undefined) return;
+    this.clearTimer();
+    this.polling = true;
+    void this.call({}, this.generation).then(() => {
+      this.polling = false;
+      this.schedule();
+    });
+  }
+}
+
+/** The id of a session message the page sends, when it has one. */
+function messageId(text: string): number | undefined {
+  try {
+    const m = JSON.parse(text) as unknown;
+    const id = isPlain(m) ? m['id'] : undefined;
+    return typeof id === 'number' && Number.isSafeInteger(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function nameOf(definition: unknown, app: string): { name: string; icon: string | null } {
+  const meta = isPlain(definition) && isPlain(definition['meta']) ? definition['meta'] : undefined;
+  const raw = typeof meta?.['name'] === 'string' ? cleanText(meta['name'], 120) : '';
+  return { name: raw === '' ? cleanText(app, 64) || 'App' : raw, icon: typeof meta?.['icon'] === 'string' ? cleanText(meta['icon'], 60) : null };
+}

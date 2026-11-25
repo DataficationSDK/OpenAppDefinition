@@ -3,14 +3,19 @@
  * one drafts folder (a chat product may start two from one entry of its
  * settings), and a draft's data can be open in one process only. The
  * process that starts a draft's app writes a record of it in the draft's
- * private data folder, `<draft>/.oad/run.json`: its pid, when the app
- * started, the owner's address for the browser and the address of the
- * chat's page, what the chat's address proves itself with, the run number
+ * private data folder, `<draft>/.oad/run.json`: the draft's name, its
+ * pid, when the app started, the owner's address for the browser and the
+ * address of the chat's page, what the chat's address proves itself with, the run number
  * of the start, and the digests of the definition and sample that run and
- * of the files on disk the process last looked at. Another process that is
- * asked for the app finds it there instead of starting a second one.
+ * of the files on disk the process last looked at, and, while the newest
+ * version is not the one that runs because it was held back, why, in the
+ * words a model is given for it. Another process that is asked for the app
+ * finds it there instead of starting a second one.
  *
- * A record is believed only when it proves itself: both addresses are
+ * A record is believed only for the draft it names, so that one carried
+ * along when a draft's folder is copied (as Finder's Duplicate or `cp -R`
+ * copy it) is no record for the copy. It is believed only when it proves
+ * itself: both addresses are
  * exactly `http://127.0.0.1:<port>/<token>/` on one port, the pid is alive
  * and not this process's, and the chat's address answers, within a bounded
  * wait, with the app's page and the mark the record names. The mark is made
@@ -20,7 +25,10 @@
  * Anything else is no record: it is left for the next start to replace.
  *
  * Reading a record never throws: a file that is missing, a link, cut short,
- * of another shape or larger than `MAX_RECORD_BYTES` is no record. A record
+ * of another shape, larger than `MAX_RECORD_BYTES`, or of a record that
+ * names no draft or another one is no record. The words a record holds for
+ * a version held back are cleaned and bounded as it is read, as they are
+ * when it is written, whoever wrote the file. A record
  * is written whole to a name of its own and renamed into place, readable by
  * its owner only.
  */
@@ -29,13 +37,19 @@ import { constants } from 'node:fs';
 import { lstat, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join } from 'node:path';
+import { terminalText } from '@openappdefinition/host';
 import type { RunningApp } from '@openappdefinition/host';
+import { draftNameProblem } from './drafts.ts';
 import type { Drafts } from './drafts.ts';
 
 /** The record's file in a draft's data folder. */
 export const RECORD_FILE = 'run.json';
 /** The largest record read, in bytes. A larger file is no record. */
-export const MAX_RECORD_BYTES = 4096;
+export const MAX_RECORD_BYTES = 8192;
+/** The longest words of a version held back that a record holds, in bytes of their JSON text. */
+export const MAX_HELD_WORDS_BYTES = 3000;
+/** The longest words of a version held back that a record holds, in characters. */
+export const MAX_HELD_WORDS_CHARS = 1500;
 /** The longest wait for a record's address to answer as the running app, in milliseconds. */
 export const PROOF_WAIT_MS = 2000;
 /** How long a start that found the draft's data in use waits for the other process's record, in milliseconds. */
@@ -53,8 +67,22 @@ export interface FileDigests {
   sample: string | null;
 }
 
+/**
+ * Why the newest version of a draft is not the one that runs: its checks
+ * took longer than a start allows (`too-slow`), they could not be timed in
+ * time (`not-in-time`), or the host refused it (`refused`). `words` are
+ * those a model is given for it where the app runs: cleaned, bounded, and
+ * never an address, a token or a path outside the draft.
+ */
+export interface HeldBack {
+  state: 'too-slow' | 'not-in-time' | 'refused';
+  words: string;
+}
+
 /** A record of the process that runs a draft's app. */
 export interface RunRecord {
+  /** The name of the draft whose app it is: a record in another draft's folder is no record there. */
+  draft: string;
   pid: number;
   /** When the app was started, not in place, as an ISO time. */
   started: string;
@@ -72,6 +100,8 @@ export interface RunRecord {
   runs: FileDigests;
   /** The files on disk as the process last looked at them: other than `runs` when that version was held back. */
   seen: FileDigests;
+  /** Why the files of `seen` do not run, when they were held back. */
+  held?: HeldBack;
 }
 
 const ADDRESS = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/[A-Za-z0-9_-]{43}\/$/;
@@ -97,9 +127,13 @@ function isDigests(v: unknown): v is FileDigests {
 export function recordOf(value: unknown): RunRecord | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const r = value as Record<string, unknown>;
-  const keys = ['pid', 'started', 'browser', 'chat', 'mark', 'run', 'version', 'runs', 'seen'];
-  if (Object.keys(r).length !== keys.length || !keys.every((k) => Object.hasOwn(r, k))) return undefined;
-  const { pid, started, browser, chat, mark, run, version, runs, seen } = r;
+  const keys = ['draft', 'pid', 'started', 'browser', 'chat', 'mark', 'run', 'version', 'runs', 'seen'];
+  const hasHeld = Object.hasOwn(r, 'held');
+  if (Object.keys(r).length !== keys.length + (hasHeld ? 1 : 0) || !keys.every((k) => Object.hasOwn(r, k))) return undefined;
+  const { draft, pid, started, browser, chat, mark, run, version, runs, seen } = r;
+  if (typeof draft !== 'string' || draftNameProblem(draft) !== undefined) return undefined;
+  const held = hasHeld ? heldOf(r['held']) : undefined;
+  if (hasHeld && held === undefined) return undefined;
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1) return undefined;
   if (typeof started !== 'string' || started.length > 40 || Number.isNaN(Date.parse(started))) return undefined;
   const port = loopbackPort(browser);
@@ -108,7 +142,43 @@ export function recordOf(value: unknown): RunRecord | undefined {
   if (typeof run !== 'number' || !Number.isSafeInteger(run) || run < 1) return undefined;
   if (typeof version !== 'string' || version.length > 200) return undefined;
   if (!isDigests(runs) || !isDigests(seen)) return undefined;
-  return { pid, started, browser: browser as string, chat: chat as string, mark, run, version, runs, seen };
+  return { draft, pid, started, browser: browser as string, chat: chat as string, mark, run, version, runs, seen, ...(held === undefined ? {} : { held }) };
+}
+
+function heldOf(v: unknown): HeldBack | undefined {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const h = v as Record<string, unknown>;
+  if (Object.keys(h).length !== 2 || (h['state'] !== 'too-slow' && h['state'] !== 'not-in-time' && h['state'] !== 'refused')) return undefined;
+  const words = h['words'];
+  if (typeof words !== 'string' || words === '') return undefined;
+  // Cleaned as they were when written, so that a file written by anything else gives no more than these tools would have written.
+  return { state: h['state'], words: boundedWords(words) };
+}
+
+/**
+ * Words as a record holds them: control characters taken out, every
+ * address written as `<address>`, no space at either end, at most
+ * `MAX_HELD_WORDS_CHARS` characters, and cut at a whole character so that
+ * their JSON text is at most `MAX_HELD_WORDS_BYTES`. Words given back by it
+ * are given back the same by it again.
+ */
+export function boundedWords(text: string): string {
+  let words = terminalText(text, Number.POSITIVE_INFINITY).replace(/\bhttps?:\/\/\S+/g, '<address>').trim();
+  let chars = Array.from(words);
+  if (chars.length > MAX_HELD_WORDS_CHARS) {
+    chars = chars.slice(0, MAX_HELD_WORDS_CHARS - 3);
+    words = `${chars.join('')}...`;
+  }
+  while (chars.length > 0 && Buffer.byteLength(JSON.stringify(words)) > MAX_HELD_WORDS_BYTES) {
+    chars.splice(Math.max(0, chars.length - Math.ceil(chars.length / 8)));
+    words = `${chars.join('')}...`;
+  }
+  return words === '' ? 'no reason was given' : words;
+}
+
+/** Words of a version held back as a record may hold them (see `boundedWords`), with the drafts folder's path named as such. */
+export function heldWords(text: string, folder: string): string {
+  return boundedWords(text.split(folder).join('the drafts folder'));
 }
 
 /** Whether a process with this pid is alive (one of another user's counts). */
@@ -224,8 +294,13 @@ export class OwnerRecords {
     return { definition, sample };
   }
 
-  /** The record of the draft as it is on disk, checked for shape; never throws. */
+  /** The record of the draft as it is on disk, checked for shape and that it names this draft; never throws. */
   async read(name: string): Promise<RunRecord | undefined> {
+    const r = await this.readFile(name);
+    return r?.draft === name ? r : undefined;
+  }
+
+  private async readFile(name: string): Promise<RunRecord | undefined> {
     try {
       const handle = await open(this.path(name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
@@ -267,10 +342,12 @@ export class OwnerRecords {
   /**
    * The record of another process that runs the draft, when it proves
    * itself (see the module's head); undefined for none, for a stale one,
-   * and for one of this process, which knows its own apps.
+   * for one that names another draft, and for one of this process, which
+   * knows its own apps.
    */
   async live(name: string, waitMs = PROOF_WAIT_MS): Promise<RunRecord | undefined> {
     const r = await this.read(name);
+    // `read` gives only a record that names this draft.
     if (r === undefined || r.pid === process.pid || !pidAlive(r.pid)) return undefined;
     const proof = await pageProof(r.chat, waitMs);
     if (proof === undefined || proof.mark !== r.mark) return undefined;
@@ -312,14 +389,14 @@ export class OwnerRecords {
     return r;
   }
 
-  /** A record for an app this process started, with its proof read from its own chat address. Undefined when that address did not answer. */
-  async recordFor(running: RunningApp, started: string, runs: FileDigests, seen: FileDigests): Promise<RunRecord | undefined> {
+  /** A record for the app of the draft `draft` that this process started, with its proof read from its own chat address. Undefined when that address did not answer. */
+  async recordFor(draft: string, running: RunningApp, started: string, runs: FileDigests, seen: FileDigests): Promise<RunRecord | undefined> {
     const owner = running.people[0];
     const chat = owner?.urls[CHAT_DEVICE];
     const browser = owner?.urls[BROWSER_DEVICE];
     if (chat === undefined || browser === undefined) return undefined;
     const proof = await pageProof(chat);
     if (proof === undefined) return undefined;
-    return { pid: process.pid, started, browser, chat, mark: proof.mark, run: proof.run, version: running.version.slice(0, 200), runs, seen };
+    return { draft, pid: process.pid, started, browser, chat, mark: proof.mark, run: proof.run, version: running.version.slice(0, 200), runs, seen };
   }
 }

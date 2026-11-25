@@ -15,7 +15,6 @@ import workerThreads from 'node:worker_threads';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { MAX_EXPLAINING, threads } from '../src/drafts.ts';
-import { MAX_START_CHECK_MS } from '../src/server-runs.ts';
 import { createAuthoringServer } from '../src/server.ts';
 import type { AuthoringServerOptions } from '../src/server.ts';
 import { AGENT, counter, readDefinition } from './drafts-fixtures.ts';
@@ -23,9 +22,9 @@ import { RELEASED_FILE, REPORTS_SAMPLE, STALLS_HELD, STALLS_TIMED } from './draf
 import { addressIn, connected, named, statusAt } from './server-helpers.ts';
 
 const STAND_IN = new URL('./drafts-thread-entry.ts', import.meta.url);
-const TOO_SLOW = "The app \"counter\" was not started, since checking it took 7777 ms in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most 5000 ms; make the definition smaller or simpler with change_app.";
+const TOO_SLOW = 'The app "counter" was not started, since checking it took 7777 ms, and an app is started only when that takes at most 5000 ms; make the definition or its sample data smaller or simpler with change_app.';
 /** Why a version whose checks were never timed is not started, at the default bound. */
-const UNTIMED = `The app "counter" was not started, since it could not be checked in time in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${MAX_START_CHECK_MS} ms; open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app.`;
+const UNTIMED = 'The app "counter" was not started, since it could not be checked in time; open_app checks it again and starts it when that is quick enough, or make the definition or its sample data smaller or simpler with change_app.';
 
 /** Counts the threads started from the stand-in, and how many are alive at once at most, until `restore`. */
 function countThreads(): { started: () => number; alive: () => number; most: () => number; restore(): void } {

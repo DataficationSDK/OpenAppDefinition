@@ -11,6 +11,10 @@
  *                        took 7777 ms when a sample document is given and 1111 ms when none is
  *     STALLS_HELD        timing its checks waits until a file named "released" is in the app's folder, then runs as
  *                        the tools' own thread does
+ *     SLOW_WHEN_COLD     working it out or timing its checks says they took 7777 ms in the first job the thread
+ *                        runs, and runs as the tools' own thread does in any later job
+ *     SLOW_EVERY_TIME    working it out or timing its checks says they took 7000 ms plus the number of jobs the
+ *                        thread has run, this one included
  *
  * Any other job runs as the tools' own thread runs it. Four jobs of its own
  * are for the tests of the threads themselves:
@@ -31,6 +35,8 @@ export const STALLS_TIMED = 'Stalls when its checks are timed.';
 export const STALLS_TAKEN_BACK = 'Stalls when a change of it is taken back.';
 export const REPORTS_SAMPLE = 'Says whether its checks were given a sample.';
 export const STALLS_HELD = 'Waits to be released when its checks are timed.';
+export const SLOW_WHEN_COLD = 'Is slow only in the first job of a thread.';
+export const SLOW_EVERY_TIME = 'Is slow in every job of a thread.';
 /** The file that releases the timing of an app described as STALLS_HELD, in its folder. */
 export const RELEASED_FILE = 'released';
 
@@ -76,6 +82,9 @@ async function standIn(job: unknown, data: unknown, post: Post): Promise<void> {
   }
   if (job === 'undo' && descriptionOf(input['current']) === STALLS_TAKEN_BACK) return never();
   const reports = (job === 'explain' && describedIn(input['after']) === REPORTS_SAMPLE) || (job === 'check' && describedIn(input['definition']) === REPORTS_SAMPLE);
+  const described = job === 'explain' ? describedIn(input['after']) : job === 'check' ? describedIn(input['definition']) : undefined;
+  const slow = described === SLOW_EVERY_TIME ? 7000 + ran : described === SLOW_WHEN_COLD && ran === 1 ? 7777 : undefined;
+  if (slow !== undefined) return runJob(job, data, (m) => post(m['kind'] === 'loaded' || m['kind'] === 'checked' ? { ...m, checkMs: slow } : m));
   if (reports) {
     const ms = typeof (job === 'explain' ? input['afterSample'] : input['sample']) === 'string' ? 7777 : 1111;
     return runJob(job, data, (m) => post(m['kind'] === 'loaded' || m['kind'] === 'checked' ? { ...m, checkMs: ms } : m));

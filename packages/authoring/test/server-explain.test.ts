@@ -6,15 +6,22 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_START_CHECK_MS } from '../src/server-runs.ts';
+import { createHash } from 'node:crypto';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { counter, readDefinition, readHistoryFile, slow, until } from './drafts-fixtures.ts';
 import { REPORTS_SAMPLE, STALLS_TAKEN_BACK, STALLS_TIMED, STALLS_WORKED_OUT } from './drafts-thread-entry.ts';
-import { addressIn, connected, statusAt } from './server-helpers.ts';
+import { DRAWS_SCREENS, addressIn, connected, connectedWith, statusAt } from './server-helpers.ts';
 
 /** A stand-in for the thread a draft's work runs in, which stalls as a test asks. */
 const STAND_IN = new URL('./drafts-thread-entry.ts', import.meta.url);
+/** A page that stands in for the screen's own, built at once. */
+const STAND_IN_PAGE = (() => {
+  const html = '<!doctype html><title>stand-in</title><p>the screen</p>';
+  return { html, hash: `sha256-${createHash('sha256').update(html).digest('base64url')}` };
+})();
 /** Why a version whose checks were never timed is not started, at the default bound. */
-const UNTIMED = `it could not be checked in time in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${MAX_START_CHECK_MS} ms; open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app`;
+const UNTIMED = 'it could not be checked in time; open_app checks it again and starts it when that is quick enough, or make the definition or its sample data smaller or simpler with change_app';
 
 test('while a change of a definition built to be slow is worked out, the server answers other calls', async (t) => {
   const c = await connected(t);
@@ -71,7 +78,7 @@ test('a version whose checks could not be timed is started by open_app once they
   assert.ok(changed.text.includes(`The open page: the new version was not started, since ${UNTIMED}.`), changed.text);
   const opened = await c.call('open_app', { name: 'counter' });
   assert.equal(opened.isError, false, opened.text);
-  assert.match(opened.text, /The app was started again with the definition as it is now; the open page follows by itself\./);
+  assert.match(opened.text, /The app was started again as its files are now; the open page follows by itself\./);
   assert.equal(addressIn(opened.text), url);
 
   // Never timed: open_app tries, and the version before keeps running.
@@ -79,7 +86,7 @@ test('a version whose checks could not be timed is started by open_app once they
   assert.equal((await d.call('create_app', { name: 'counter', definition: counter(), intent: 'count' })).isError, false);
   assert.equal((await d.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: STALLS_TIMED }], intent: 'stall' })).isError, false);
   const tried = await d.call('open_app', { name: 'counter' });
-  assert.ok(tried.text.includes(`This address serves the version that ran before: the definition as it is now was not started, since ${UNTIMED}.`), tried.text);
+  assert.ok(tried.text.includes(`This address serves the version that ran before, with the definition and sample data it started with: the app as its files are now was not started, since ${UNTIMED}.`), tried.text);
   assert.equal((readDefinition(d.folder, 'counter')['meta'] as { description: string }).description, STALLS_TIMED);
 });
 
@@ -90,11 +97,36 @@ test('a changed version whose checks took longer in their thread than a start al
   const url = addressIn(made.text);
   const changed = await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], sample: {}, intent: 'start at five' });
   assert.equal(changed.isError, false, changed.text.slice(0, 400));
-  assert.match(changed.text, /The open page: the new version was not started, since checking it took 7777 ms in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most 5000 ms; make the definition smaller or simpler with change_app\.\nThe version before keeps running at the same address, and the app's files keep the change\./);
+  assert.match(changed.text, /The open page: the new version was not started, since checking it took 7777 ms, and an app is started only when that takes at most 5000 ms; make the definition or its sample data smaller or simpler with change_app\.\nThe version before keeps running at the same address, and the app's files keep the change\./);
   assert.equal(await statusAt(url), 200);
   const opened = await c.call('open_app', { name: 'counter' });
-  assert.match(opened.text, /This address serves the version that ran before: the definition as it is now was not started, since checking it took 7777 ms/);
+  assert.match(opened.text, /This address serves the version that ran before, with the definition and sample data it started with: the app as its files are now was not started, since checking it took 7777 ms/);
   assert.equal((readDefinition(c.folder, 'counter')['state'] as { count: { initial: number } }).count.initial, 5);
+});
+
+test('what runs is named by the definition and sample it started with: a running app whose sample alone changed and was held back is said to serve the version before, by open_app, list_apps and the result a client shown apps gets', async (t) => {
+  // The stand-in says the checks took 1111 ms without a sample document and 7777 ms with one.
+  const c = await connected(t, { threadEntry: STAND_IN, maxStartCheckMs: 5000 });
+  await c.call('create_app', { name: 'counter', definition: counter({ meta: { name: 'Counter', description: REPORTS_SAMPLE } }), intent: 'count' });
+  const changed = await c.call('change_app', { name: 'counter', patch: [], sample: { marker: 'a sample' }, intent: 'add a sample' });
+  assert.match(changed.text, /The open page: the new version was not started, since checking it took 7777 ms/);
+  const opened = await c.call('open_app', { name: 'counter' });
+  assert.match(opened.text, /This address serves the version that ran before, with the definition and sample data it started with: the app as its files are now was not started, since checking it took 7777 ms/);
+  assert.match((await c.call('list_apps')).text, /^counter: "Counter", version 1\.0\.0, running version 1\.0\.0, but not the app as its files are now: the newest change of its definition or sample data was not started$/);
+  // With the sample gone again, the files are what runs.
+  rmSync(join(c.folder, 'counter', 'sample-data.json'));
+  const again = await c.call('open_app', { name: 'counter' });
+  assert.equal(again.text.includes('ran before'), false, again.text);
+  assert.match((await c.call('list_apps')).text, /^counter: "Counter", version 1\.0\.0, running$/);
+  // A client shown apps is given no data of a pair that was held back: a marker says the newest was not started.
+  const shown = await connectedWith(t, DRAWS_SCREENS, { threadEntry: STAND_IN, maxStartCheckMs: 5000, screenBuilder: async () => STAND_IN_PAGE });
+  await shown.call('create_app', { name: 'counter', definition: counter({ meta: { name: 'Counter', description: REPORTS_SAMPLE } }), intent: 'count' });
+  assert.equal((await shown.call('open_app', { name: 'counter' })).isError, false);
+  writeFileSync(join(shown.folder, 'counter', 'sample-data.json'), JSON.stringify({ marker: 'written by hand' }));
+  const carried = (await shown.client.callTool({ name: 'open_app', arguments: { name: 'counter' } })) as { content: { text: string }[]; structuredContent?: Record<string, unknown> };
+  assert.match(carried.content[0]!.text, /This address serves the version that ran before/);
+  assert.equal(carried.structuredContent?.['omitted'], 'not-started');
+  assert.equal('sample' in (carried.structuredContent ?? {}), false);
 });
 
 test('a change taken back whose comparison could not be worked out is recorded for that reason, and never said to widen', async (t) => {

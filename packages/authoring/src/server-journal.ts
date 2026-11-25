@@ -8,6 +8,14 @@
  * guide topic or example only when the guide has it, a tool only when it is
  * one of the server's own.
  *
+ * A call of a tool of the app's page in the chat is written with
+ * `"via": "page"`: the tool, the app its handle named once it was found
+ * right, how long it took, its sizes, and what the page said of its own
+ * time and of where it found its handle; never the handle and never what a
+ * message held. A poll of the page that sends nothing and gets nothing new
+ * is not written line by line: such polls are counted for each app and
+ * written as one line a minute at most, and once more as the server closes.
+ *
  * Writing the record never fails a call and never makes one wait: a line is
  * written after the answer is on its way, one append for each line, and
  * every error is dropped. When the file is larger than its bound before a
@@ -50,6 +58,42 @@ export interface CallRecord {
   out: number;
   /** False when the answer is an error. */
   ok: boolean;
+}
+
+/** The line written when a call of a tool of the app's page ends. */
+export interface PageCallRecord {
+  at: string;
+  pid: number;
+  via: 'page';
+  tool: string;
+  /** The app the call's handle names, when the handle was found right. */
+  app?: string;
+  ms: number;
+  /** Bytes of the arguments as JSON. */
+  in: number;
+  /** Characters of the text answered. */
+  out: number;
+  /** Characters of the data answered, as JSON. */
+  data: number;
+  ok: boolean;
+  /** The refusal's code, when it was refused. */
+  refused?: string;
+  /** Whole milliseconds the page measured for its call before this one, as it said. */
+  pageMs?: number;
+  /** Where the page found its handle, as it said on its first call: in the result's `_meta` or in its data. */
+  from?: 'meta' | 'content';
+}
+
+/** The line that counts a page's polls of one app that sent nothing and got nothing new. */
+export interface IdleRecord {
+  /** When the first of them arrived. */
+  at: string;
+  pid: number;
+  event: 'idle';
+  app: string;
+  calls: number;
+  /** Whole milliseconds they took, together. */
+  ms: number;
 }
 
 /** The line written when the server starts. */
@@ -128,7 +172,7 @@ export class CallJournal {
    * the caller answers; returns at once and never throws. Lines are written
    * in the order they were added.
    */
-  add(make: () => CallRecord | StartRecord): void {
+  add(make: () => CallRecord | StartRecord | PageCallRecord | IdleRecord): void {
     if (this.waiting >= MAX_WAITING) return;
     this.waiting++;
     this.last = new Promise<void>((resolve) => {
@@ -199,3 +243,59 @@ export class CallJournal {
     }
   }
 }
+
+/** How often the counted polls of each app are written, at most, in milliseconds. */
+export const IDLE_LINE_MS = 60_000;
+
+/**
+ * The page's polls that sent nothing and got nothing new, counted for each
+ * app and written to `journal` as one line a minute at most. At most
+ * `MAX_IDLE_APPS` apps are counted at once; a poll of another is written
+ * when the next line is.
+ */
+export class IdleCalls {
+  private readonly journal: CallJournal;
+  private readonly counts = new Map<string, { at: number; calls: number; ms: number }>();
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  constructor(journal: CallJournal) {
+    this.journal = journal;
+  }
+
+  /** Counts one poll of `app` that arrived at `at` and took `ms`. */
+  count(app: string, at: number, ms: number): void {
+    let c = this.counts.get(app);
+    if (c === undefined) {
+      if (this.counts.size >= MAX_IDLE_APPS) return;
+      c = { at, calls: 0, ms: 0 };
+      this.counts.set(app, c);
+    }
+    c.calls++;
+    c.ms += ms;
+    if (this.timer === undefined) {
+      this.timer = setInterval(() => this.flush(), IDLE_LINE_MS);
+      this.timer.unref();
+    }
+  }
+
+  /** Writes a line for each app counted since the last one, and stops the timer when there was none. */
+  flush(): void {
+    if (this.counts.size === 0) {
+      if (this.timer !== undefined) clearInterval(this.timer);
+      this.timer = undefined;
+      return;
+    }
+    for (const [app, c] of this.counts) this.journal.add(() => ({ at: new Date(c.at).toISOString(), pid: process.pid, event: 'idle', app, calls: c.calls, ms: Math.max(0, Math.round(c.ms)) }));
+    this.counts.clear();
+  }
+
+  /** Writes what is counted and stops counting. */
+  close(): void {
+    this.flush();
+    if (this.timer !== undefined) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+}
+
+/** Apps whose polls are counted at once, at most. */
+export const MAX_IDLE_APPS = 64;

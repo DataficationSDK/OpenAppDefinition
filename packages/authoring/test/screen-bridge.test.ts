@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addressFromToolResult, addressInText, createBridge, localAddress, MAX_PENDING, PAGE_NOTIFICATIONS, PAGE_REQUESTS } from '../src/screen/bridge.ts';
 import type { Bridge, BridgeHandlers, HostContext } from '../src/screen/bridge.ts';
-import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, settle } from './screen-frame-fakes.ts';
+import { ALL_CAPABILITIES, fakeHost, hostContext, initializeResult, manualClock, settle, TEST_KEY } from './screen-frame-fakes.ts';
 import type { FakeHost, ManualClock } from './screen-frame-fakes.ts';
 
 interface Heard {
@@ -35,7 +35,7 @@ function started(t: { after(fn: () => Promise<void>): void }, opts: { parent?: '
       heard.events.push('teardown ends');
     },
   };
-  const bridge = createBridge({ window: host.window as unknown as Window, parent: opts.parent === 'none' ? null : host.parent, clock, handlers });
+  const bridge = createBridge({ window: host.window as unknown as Window, parent: opts.parent === 'none' ? null : host.parent, clock, handlers, key: TEST_KEY });
   return { host, clock, bridge, heard };
 }
 
@@ -97,35 +97,72 @@ test('the sending function refuses every method outside the fixed list', async (
 
 test('the sending function holds every allowed method to its own shape', async (t) => {
   const { host, bridge } = await ready(t);
+  host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [], structuredContent: { oadScreen: 1, app: 'tasks', definition: {}, address: 'http://127.0.0.1:4100/tasks/' }, _meta: { 'org.openappdefinition/handle': 'h-1' } } });
+  await settle();
+  // A request of the page's own that is still waiting: its id is one the rules let through, so every refusal below is for the shape.
+  void bridge.view({ since: -1 });
+  await settle();
+  const id = host.sent.at(-1)!.id as number;
+  assert.equal(typeof id, 'number');
   const before = host.sent.length;
+  // The page's key goes with every call unless a case names its own.
+  const call = (name: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { key: TEST_KEY, ...args }, ...extra } });
+  const keyless = (name: string, args: Record<string, unknown>) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
   const refused: unknown[] = [
-    // open_app with a name that is not a drafts name, with more arguments, or with more members.
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_app', arguments: { name: 'Tasks' } } },
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_app', arguments: { name: 'a'.repeat(65) } } },
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_app', arguments: { name: 'tasks', also: 'x' } } },
-    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_app', arguments: { name: 'tasks' }, _meta: {} } },
+    // A call without the page's key, with another key, or with the key anywhere else as well.
+    keyless('app_view', { handle: 'h-1', since: 0 }),
+    keyless('app_open_in_browser', { handle: 'h-1' }),
+    call('app_view', { handle: 'h-1', since: 0, key: 'x'.repeat(43) }),
+    call('app_view', { handle: 'h-1', since: 0, key: '' }),
+    call('app_view', { handle: 'h-1', since: 0, key: 7 }),
+    call('app_view', { handle: 'h-1', since: 0, message: `{"v":2,"type":"hello","k":"${TEST_KEY}"}` }),
+    call('app_file', { handle: 'h-1', uri: `file:${TEST_KEY}` }),
+    // A tool the page may not call, or one of its own with the wrong handle, more members, or members out of shape.
+    call('open_app', { name: 'tasks' }),
+    call('write_app', { handle: 'h-1' }),
+    call('app_view', { since: -1 }),
+    call('app_view', { handle: 'h-2', since: -1 }),
+    call('app_view', { handle: 'h-1', since: -2 }),
+    call('app_view', { handle: 'h-1', since: 1.5 }),
+    call('app_view', { handle: 'h-1', since: 0, also: 'x' }),
+    call('app_view', { handle: 'h-1', since: 0, message: '' }),
+    call('app_view', { handle: 'h-1', since: 0, start: true }),
+    call('app_view', { handle: 'h-1', since: 0, took: -1 }),
+    call('app_view', { handle: 'h-1', since: 0 }, { _meta: {} }),
+    call('app_answer', { handle: 'h-1', id: 'q1', answer: {} }),
+    call('app_file', { handle: 'h-1', uri: '' }),
+    call('app_file', { handle: 'h-1', uri: 'x'.repeat(2049) }),
+    call('app_open_in_browser', { handle: 'h-1', also: 1 }),
     // A request whose id the page did not make, or sent as a notification.
     { jsonrpc: '2.0', id: 77, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } },
-    { jsonrpc: '2.0', method: 'tools/call', params: { name: 'open_app', arguments: { name: 'tasks' } } },
-    // Links that are not plain local http with a port.
-    { jsonrpc: '2.0', id: 1, method: 'ui/open-link', params: { url: 'https://example.com' } },
-    { jsonrpc: '2.0', id: 1, method: 'ui/open-link', params: { url: 'http://127.0.0.1@evil.example/' } },
-    { jsonrpc: '2.0', id: 1, method: 'ui/open-link', params: { url: 'javascript:alert(1)' } },
+    { jsonrpc: '2.0', method: 'tools/call', params: { name: 'app_view', arguments: { handle: 'h-1', since: 0 } } },
+    // Links that are not an address the page was given, plain local http with a port.
+    { jsonrpc: '2.0', id, method: 'ui/open-link', params: { url: 'https://example.com' } },
+    { jsonrpc: '2.0', id, method: 'ui/open-link', params: { url: 'http://127.0.0.1@evil.example/' } },
+    { jsonrpc: '2.0', id, method: 'ui/open-link', params: { url: 'javascript:alert(1)' } },
+    { jsonrpc: '2.0', id, method: 'ui/open-link', params: { url: 'http://127.0.0.1:4100/tasks/', also: 1 } },
     // Sizes that are not numbers, and other display modes.
     { jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 'tall' } },
     { jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 100, note: 'x' } },
-    { jsonrpc: '2.0', id: 1, method: 'ui/request-display-mode', params: { mode: 'pip' } },
+    { jsonrpc: '2.0', id, method: 'ui/request-display-mode', params: { mode: 'pip' } },
+    { jsonrpc: '2.0', id, method: 'ui/request-display-mode', params: { mode: 'fullscreen', also: 1 } },
+    // A request the page may not send at all, and a second ui/initialize.
+    { jsonrpc: '2.0', id, method: 'ui/message', params: { role: 'user', content: [] } },
+    { jsonrpc: '2.0', id, method: 'ui/initialize', params: {} },
     // Answers to requests the host did not make.
     { jsonrpc: '2.0', id: 42, result: {} },
     // Not messages of the protocol.
     { jsonrpc: '1.0', method: 'ui/notifications/size-changed', params: { height: 1 } },
+    { jsonrpc: '2.0', id, method: 'ui/request-display-mode', params: { mode: 'fullscreen' }, extra: 1 },
     'ui/notifications/size-changed',
     [{ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 1 } }],
     { jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: [100] },
   ];
-  for (const m of refused) assert.equal(bridge.send(m), false, JSON.stringify(m));
+  for (const m of refused) assert.equal(bridge.send(m), false, JSON.stringify(m).slice(0, 200));
   assert.equal(host.sent.length, before);
-  // The same rules let the allowed shapes through.
+  // The same rules, with the same id, let the allowed shapes through.
+  assert.equal(bridge.send({ jsonrpc: '2.0', id, method: 'ui/request-display-mode', params: { mode: 'fullscreen' } }), true);
+  assert.equal(bridge.send(call('app_view', { handle: 'h-1', since: 0 })), true);
   assert.equal(bridge.sizeChanged(320), true);
   assert.deepEqual(host.sent.at(-1), { jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 320 } });
 });
@@ -135,27 +172,38 @@ test('the fixed list is exactly the one the page needs', () => {
   assert.deepEqual([...PAGE_NOTIFICATIONS].sort(), ['ui/notifications/initialized', 'ui/notifications/size-changed']);
 });
 
+/** A tool result with a handle and an address, as the tools give the page. */
+const WITH_HANDLE = { content: [], structuredContent: { oadScreen: 1, app: 'tasks', definition: {}, address: 'http://127.0.0.1:4100/tasks/' }, _meta: { 'org.openappdefinition/handle': 'h-1' } };
+
 test('without serverTools the page never calls a tool, and without openLinks it never asks to open one', async (t) => {
   const { host, bridge } = await ready(t, { openLinks: {} });
-  const a = await bridge.openApp('tasks');
-  assert.equal(a.ok, false);
+  host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: WITH_HANDLE });
+  await settle();
+  assert.equal(bridge.canCall, false);
+  assert.equal((await bridge.openInBrowser()).ok, false);
+  assert.equal((await bridge.view({ since: -1, start: true })).ok, false);
   assert.ok(!host.methods().includes('tools/call'));
   const other = await ready(t, { serverTools: {} });
+  other.host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: WITH_HANDLE });
+  await settle();
   assert.equal(await other.bridge.openLink('http://127.0.0.1:4100/tasks/'), false);
   assert.equal(other.bridge.send({ jsonrpc: '2.0', id: 1, method: 'ui/open-link', params: { url: 'http://127.0.0.1:4100/tasks/' } }), false);
   assert.ok(!other.host.methods().includes('ui/open-link'));
 });
 
-test('open_app goes out with the name only, and its answer comes back', async (t) => {
+test('app_open_in_browser goes out with the handle and the key only, and its answer comes back with the address', async (t) => {
   const { host, bridge } = await ready(t);
-  const call = bridge.openApp('tasks');
+  host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: WITH_HANDLE });
+  await settle();
+  const call = bridge.openInBrowser();
   await settle();
   const sent = host.sent.at(-1)!;
-  assert.deepEqual(sent.params, { name: 'open_app', arguments: { name: 'tasks' } });
-  host.answer('tools/call', { content: [{ type: 'text', text: 'Open http://127.0.0.1:4100/tasks/' }] });
+  assert.deepEqual(sent.params, { name: 'app_open_in_browser', arguments: { handle: 'h-1', key: TEST_KEY } });
+  host.answer('tools/call', { content: [{ type: 'text', text: 'Open http://127.0.0.1:4200/tasks/' }], structuredContent: { oadApp: 1, address: 'http://127.0.0.1:4200/tasks/' } });
   const a = await call;
   assert.equal(a.ok, true);
-  assert.equal(addressFromToolResult(a.ok ? a.result : undefined), 'http://127.0.0.1:4100/tasks/');
+  assert.equal(a.ok ? a.address : undefined, 'http://127.0.0.1:4200/tasks/');
+  assert.equal(addressFromToolResult(a.ok ? a.result : undefined), 'http://127.0.0.1:4200/tasks/');
 });
 
 test('messages from any window but the parent are ignored', async (t) => {

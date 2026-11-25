@@ -79,12 +79,54 @@ export interface FakeHost {
   fail(method: string): void;
   /** Methods the page sent, in order. */
   methods(): string[];
+  /** Puts the frame in view or out of it, as a browser's observer of sight tells it. */
+  setInView(inView: boolean): void;
+  /** Hides the document or shows it, as a browser does when its tab is left or come back to. */
+  setHidden(hidden: boolean): void;
   close(): Promise<void>;
 }
 
-export function fakeHost(): FakeHost {
+/** The key the stand-in server writes into the page's document, and the stand-in tools take. */
+export const TEST_KEY = 'TestPageKey_0123456789-abcdefghijklmnopqrst';
+
+/**
+ * A host window whose document holds the page's key as the server writes it:
+ * `key` by default, none for null, or any other text as it is. `hidden`
+ * starts the document hidden; a `silent` observer of sight says nothing until
+ * `setInView` is called.
+ */
+export function fakeHost(opts: { key?: string | null; inView?: boolean; hidden?: boolean; observer?: 'tells' | 'silent' } = {}): FakeHost {
   const window = new Window({ url: 'http://localhost/' });
   const document = window.document as unknown as Document;
+  let hidden = opts.hidden ?? false;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  // An observer of sight as a browser gives one: it tells each new observer, soon after it observes, whether the frame is in view, and tells again on each change.
+  let inView = opts.inView ?? true;
+  const observers = new Set<(entries: { isIntersecting: boolean }[]) => void>();
+  (window as unknown as Record<string, unknown>)['IntersectionObserver'] = class {
+    private readonly cb: (entries: { isIntersecting: boolean }[]) => void;
+    constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+      this.cb = cb;
+    }
+    observe(): void {
+      observers.add(this.cb);
+      if (opts.observer === 'silent') return;
+      queueMicrotask(() => {
+        if (observers.has(this.cb)) this.cb([{ isIntersecting: inView }]);
+      });
+    }
+    disconnect(): void {
+      observers.delete(this.cb);
+    }
+  };
+  const key = opts.key === undefined ? TEST_KEY : opts.key;
+  if (key !== null) {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'oad-page-key');
+    meta.setAttribute('content', key);
+    document.head.appendChild(meta);
+  }
   const sent: Sent[] = [];
   const parent = {
     postMessage(message: unknown) {
@@ -114,6 +156,14 @@ export function fakeHost(): FakeHost {
       deliver({ jsonrpc: '2.0', id: lastRequest(method).id, error: { code: -32000, message: 'refused' } });
     },
     methods: () => sent.filter((s) => s.method !== undefined).map((s) => s.method!),
+    setInView(v) {
+      inView = v;
+      for (const cb of [...observers]) cb([{ isIntersecting: v }]);
+    },
+    setHidden(h) {
+      hidden = h;
+      document.dispatchEvent(new window.Event('visibilitychange') as unknown as Event);
+    },
     close: async () => {
       await window.happyDOM.close();
     },

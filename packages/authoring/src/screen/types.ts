@@ -1,9 +1,11 @@
 /**
- * The screen: one page that runs a whole app inside a frame a chat product
- * draws under a tool call. The page holds the runtime, the presenter and the
- * painter; nothing is behind it. These are the names its parts share: what a
- * tool result carries for the page, and what the part that runs the app
- * gives the part that talks to the chat product.
+ * The screen: one page that shows a whole app inside a frame a chat product
+ * draws under a tool call. It paints the app that runs on this computer
+ * when it can (`live.ts`), and otherwise runs a preview of the app in the
+ * page, with the runtime, the presenter and the painter and nothing behind
+ * them (`app.ts`). These are the names its parts share: what a tool result
+ * carries for the page, and what the part that runs the preview gives the
+ * part that talks to the chat product.
  */
 
 /** What a tool result carries for the screen, in its `structuredContent`. */
@@ -20,20 +22,24 @@ export interface ScreenData {
   version?: string;
   /** Where the running app is served on this computer, when it is running. */
   address?: string;
+  /** The name of this app for the tools the page calls, when the result's `_meta` does not carry it. */
+  handle?: string;
 }
 
 /**
- * What a tool result carries in the place of the screen's data when the
- * data is too large to carry: the app's name and, when it runs, its
- * address, so that the page can say why there is no preview and still
- * offer to open the app.
+ * What a tool result carries in the place of the screen's data when there
+ * is no definition to carry: the data is too large, or the newest version
+ * of the app could not be started. It holds the app's name and, when it
+ * runs, its address and handle, so that the page can show the app that runs,
+ * or say why there is nothing to show and still offer to open the app.
  */
 export interface ScreenMarker {
   oadScreen: 1;
   app: string;
-  /** Why the data was left out. */
-  omitted: 'too-large';
+  /** Why the definition was left out. */
+  omitted: 'too-large' | 'not-started';
   address?: string;
+  handle?: string;
 }
 
 /** Something the page says in its own words, outside the app's region. */

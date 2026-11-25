@@ -4,21 +4,78 @@
  * (`io.modelcontextprotocol/ui`) describes it. Written by hand, with no
  * dependency.
  *
- * What the page may send is a fixed list, and `send` is the one function that
- * posts anything: it refuses every other method, every other tool, and every
- * address it cannot prove local, whoever asks. The definition shown in the
- * page was written by a model that may have been misled, so nothing in the
- * page may speak to the model or to the tools except the one call to
- * `open_app` that the person's press on the page's own button makes.
+ * The definition and the data the page shows were written by a model that
+ * may have been misled, so what the page may send is a closed list, and
+ * `send` is the one function that posts anything. Each rule below is checked
+ * there, whoever asks:
+ *
+ * 1. The page posts only to the window that drew it, and only the requests
+ *    `ui/initialize`, `ui/request-display-mode`, `ui/open-link` and
+ *    `tools/call`, the notifications `ui/notifications/initialized` and
+ *    `ui/notifications/size-changed`, and answers to requests of the host
+ *    that it still owes. It never sends `ui/message`,
+ *    `ui/update-model-context`, `ui/download-file`, `sampling/createMessage`,
+ *    `resources/read`, `tools/list`, or anything else.
+ * 2. `ui/initialize` goes out once, first; `ui/notifications/initialized`
+ *    once, after its answer; nothing else goes out before that answer.
+ * 3. `ui/open-link` names only an address that the data of the page's tool
+ *    result held or that an answer of `app_open_in_browser` gave, written as
+ *    plain `http` on `127.0.0.1` with a port and no credentials, and only
+ *    when the host said it opens links.
+ * 4. `tools/call` names only `app_view`, `app_answer`, `app_file` or
+ *    `app_open_in_browser`, only when the host said it passes tool calls,
+ *    the page's tool result gave a handle and the page's own document gave
+ *    it its key, and its arguments are the handle of that result, the key
+ *    as `key`, and the members the tool takes, each of its type and within
+ *    its bounds, and nothing more. The key goes out in no other place: a
+ *    message that holds its text anywhere else is not sent.
+ * 5. `app_view` sets `start` only on the page's first call of it, and on a
+ *    call made within `ANSWER_WINDOW_MS` of a press of the person's own (a
+ *    trusted event) on one of the page's buttons, one call per press. It
+ *    sets `from` only on the first call.
+ * 6. `app_answer` answers only a request that an answer of `app_view`
+ *    listed and that is still waiting, one answer per press: a permission
+ *    request only within `ANSWER_WINDOW_MS` of a trusted press on its sheet
+ *    made at least `ANSWER_DELAY_MS` after the sheet was shown; a step of
+ *    the person's only with `{ done: false }`, the answer of someone who did
+ *    not take it, and only within `ANSWER_WINDOW_MS` of a trusted press on
+ *    the page's own button for that step (`allowStep`). The page answers
+ *    nothing by itself.
+ * 7. Nothing the page shows, and nothing in a tree or an answer it was
+ *    given, can add to this list: the rules read only the bridge's own
+ *    state.
  */
 
 /** The version of the extension's protocol this page speaks. */
 export const PROTOCOL_VERSION = '2026-01-26';
 
-/** The one tool the page may call. */
-export const OPEN_APP_TOOL = 'open_app';
+/** The tools the page may call. */
+export const PAGE_TOOLS: readonly string[] = ['app_view', 'app_answer', 'app_file', 'app_open_in_browser'];
 
-/** A name the page may send to `open_app`: 1 to 64 lower-case letters, digits and hyphens. */
+/** Where a tool result carries the handle of the app it shows, in its `_meta`. */
+export const HANDLE_KEY = 'org.openappdefinition/handle';
+/** Longest handle the page accepts. */
+export const MAX_HANDLE = 512;
+/** The name of the element of the page's document that carries the page's key. */
+export const PAGE_KEY_NAME = 'oad-page-key';
+/** What a page key is: 43 characters of base64url. */
+export const PAGE_KEY = /^[A-Za-z0-9_-]{43}$/;
+/** Longest session message the page sends in one `app_view` call. */
+export const MAX_VIEW_MESSAGE = 65_536;
+/** Longest file reference the page asks `app_file` for. */
+export const MAX_URI = 2048;
+/** Longest answer, written as JSON, the page sends with `app_answer`. */
+export const MAX_ANSWER_CHARS = 65_536;
+/** Longest request id the page answers. */
+export const MAX_REQUEST_ID = 128;
+/** Most requests of the tools the page keeps track of at once. */
+export const MAX_REQUESTS = 64;
+/** How long a permission sheet must have been shown before a press on it counts. */
+export const ANSWER_DELAY_MS = 500;
+/** How long after the person's press on a sheet its answer may go out. */
+export const ANSWER_WINDOW_MS = 2000;
+
+/** A name of an app as the drafts folder writes it: 1 to 64 lower-case letters, digits and hyphens. */
 export const APP_NAME = /^[a-z0-9-]{1,64}$/;
 
 /** Requests the page may send. */
@@ -33,7 +90,7 @@ export const HOST_WAIT_MS = 3000;
 export const DISPLAY_MODE_WAIT_MS = 10_000;
 /** How long the page waits for the host to open a link (the host may ask the person first). */
 export const OPEN_LINK_WAIT_MS = 120_000;
-/** How long the page waits for the answer of `open_app`. Hosts cut such a call off after 60 seconds. */
+/** How long the page waits for the answer of a tool call by default. Hosts cut such a call off after 60 seconds. */
 export const TOOL_CALL_WAIT_MS = 65_000;
 /** Most requests of the page waiting for an answer at once. */
 export const MAX_PENDING = 8;
@@ -98,12 +155,26 @@ export interface BridgeOptions {
   handlers: BridgeHandlers;
   /** The name and version the page gives the host. */
   appInfo?: { name: string; version: string };
+  /** The page's key, as its document held it; without one of the right shape the page calls no tool. */
+  key?: string;
 }
 
 export type BridgeState = 'starting' | 'ready' | 'no-host' | 'closed';
 
-/** The answer to a request: its result, or that it failed or was not answered. */
-export type Answer = { ok: true; result: Record<string, unknown> } | { ok: false };
+/** What the page passes to `app_view`, besides the handle and `from`. */
+export interface ViewArgs {
+  /** The revision of the newest tree the page holds, or -1. */
+  since: number;
+  /** One message of the view session protocol. */
+  message?: string;
+  /** Start the app when nothing runs it. */
+  start?: true;
+  /** Whole milliseconds the page measured for its previous call. */
+  took?: number;
+}
+
+/** The answer to a request: its result, or that it failed or was not answered; `unsent` when it never left the page, because the rules above do not allow it or the host could not be reached. */
+export type Answer = { ok: true; result: Record<string, unknown> } | { ok: false; unsent?: true };
 
 export interface Bridge {
   readonly state: BridgeState;
@@ -118,8 +189,31 @@ export interface Bridge {
   requestDisplayMode(mode: DisplayMode): Promise<DisplayMode | undefined>;
   /** Asks the host to open a local address; true when the host says it did. */
   openLink(url: string): Promise<boolean>;
-  /** Calls `open_app` with the app's name. */
-  openApp(name: string): Promise<Answer>;
+  /** The handle the page's tool result gave, once it came; never shown and never sent but in the page's own tool calls. */
+  readonly handle: string | undefined;
+  /** Where the handle was found: the result's `_meta`, or its `structuredContent`. */
+  readonly handleFrom: 'meta' | 'content' | undefined;
+  /** Whether the page can call the tools: the host passes tool calls, the result gave a handle and the document gave a key. */
+  readonly canCall: boolean;
+  /**
+   * Calls `app_view` with the handle. `from` is added on the first call; `start` is sent only where rule 5 allows it,
+   * and a call that asks for it where it is not allowed is not sent at all. The answer's requests are noted for rule 6.
+   */
+  view(args: ViewArgs, waitMs?: number): Promise<Answer>;
+  /** Calls `app_answer`, which goes out only where rule 6 allows it. */
+  answerRequest(id: string, answer: Record<string, unknown>): Promise<Answer>;
+  /** Calls `app_file` for one file reference. */
+  file(uri: string): Promise<Answer>;
+  /** Calls `app_open_in_browser`; the address it answers with may then be opened. */
+  openInBrowser(): Promise<{ ok: false } | { ok: true; address: string | undefined; result: Record<string, unknown> }>;
+  /** Lets the next `app_view` call start the app, when `event` is a press of the person's own. */
+  allowStart(event: { isTrusted?: unknown } | undefined): boolean;
+  /** Notes that the sheet for a permission request is shown from now. */
+  sheetShown(id: string): void;
+  /** Lets the answer to a permission request go out, when `event` is a press of the person's own on its sheet, made late enough. */
+  allowAnswer(id: string, event: { isTrusted?: unknown } | undefined): boolean;
+  /** Lets the answer `{ done: false }` to a step of the person's go out, when `event` is a press of the person's own on the page's button for that step. */
+  allowStep(id: string, event: { isTrusted?: unknown } | undefined): boolean;
   /** Tells the host the page's height. */
   sizeChanged(height: number): boolean;
   /** Stops listening and sending. */
@@ -168,37 +262,48 @@ export function localAddress(value: unknown): string | undefined {
   return url.href;
 }
 
-/** The first address in `text` that passes `localAddress`. */
-export function addressInText(text: unknown): string | undefined {
+/** The address as `localAddress` gives it, when its host is `127.0.0.1`: the only addresses the page asks the host to open. */
+export function loopbackAddress(value: unknown): string | undefined {
+  const a = localAddress(value);
+  return a !== undefined && new URL(a).hostname === '127.0.0.1' ? a : undefined;
+}
+
+function validHandle(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= MAX_HANDLE;
+}
+
+/** The first address in `text` that passes `pick` (by default `localAddress`). */
+export function addressInText(text: unknown, pick: (value: unknown) => string | undefined = localAddress): string | undefined {
   if (typeof text !== 'string') return undefined;
   const pattern = /http:\/\/[^\s<>"'`]+/giu;
   let tries = 0;
   for (const m of text.slice(0, 20_000).matchAll(pattern)) {
     if (++tries > 50) break;
     const candidate = m[0].replace(/[.,;:!?)\]}]+$/u, '');
-    const ok = localAddress(candidate);
+    const ok = pick(candidate);
     if (ok !== undefined) return ok;
   }
   return undefined;
 }
 
 /**
- * The address in the answer of `open_app`: its `structuredContent.address`
- * when that passes `localAddress`, failing that the first address in its
- * text that does. Undefined for an error result or one with no such address.
+ * The address in the answer of `app_open_in_browser`: its
+ * `structuredContent.address` when that passes `pick` (by default
+ * `localAddress`), failing that the first address in its text that does.
+ * Undefined for an error result or one with no such address.
  */
-export function addressFromToolResult(result: unknown): string | undefined {
+export function addressFromToolResult(result: unknown, pick: (value: unknown) => string | undefined = localAddress): string | undefined {
   if (!isPlain(result) || result['isError'] === true) return undefined;
   const structured = result['structuredContent'];
   if (isPlain(structured)) {
-    const a = localAddress(structured['address']);
+    const a = pick(structured['address']);
     if (a !== undefined) return a;
   }
   const content = result['content'];
   if (!Array.isArray(content)) return undefined;
   for (const block of content.slice(0, 20)) {
     if (isPlain(block) && block['type'] === 'text') {
-      const a = addressInText(block['text']);
+      const a = addressInText(block['text'], pick);
       if (a !== undefined) return a;
     }
   }
@@ -252,6 +357,8 @@ interface Pending {
 /** Starts the conversation with the host: sends `ui/initialize` at once. */
 export function createBridge(options: BridgeOptions): Bridge {
   const { window: win, parent, clock, handlers } = options;
+  /** The page's key: never shown, and never sent but as `key` in the page's own tool calls. */
+  const key = typeof options.key === 'string' && PAGE_KEY.test(options.key) ? options.key : undefined;
   const appInfo = options.appInfo ?? { name: 'oad-screen', version: '0.2.0' };
   let state: BridgeState = 'starting';
   let capabilities: HostCapabilities = { openLinks: false, serverTools: false };
@@ -264,6 +371,15 @@ export function createBridge(options: BridgeOptions): Bridge {
   const pending = new Map<number, Pending>();
   const owed = new Set<string | number>();
   const teardownIds: (string | number)[] = [];
+  let handle: string | undefined;
+  let handleFrom: 'meta' | 'content' | undefined;
+  /** Addresses the page may ask the host to open (rule 3). */
+  const addresses = new Set<string>();
+  let viewsSent = 0;
+  /** When the person's last press that may start the app was made, until a call used it. */
+  let startPressedAt: number | undefined;
+  /** Requests of the tools still waiting, by id (rule 6). */
+  const requests = new Map<string, { kind: 'approve' | 'interaction'; shownAt?: number; pressedAt?: number }>();
 
   // Every rule of what may leave the page is here, and only here.
   function allowed(message: unknown): boolean {
@@ -305,26 +421,97 @@ export function createBridge(options: BridgeOptions): Bridge {
       case 'ui/request-display-mode':
         return state === 'ready' && Object.keys(p).length === 1 && (p['mode'] === 'inline' || p['mode'] === 'fullscreen');
       case 'ui/open-link':
-        return state === 'ready' && capabilities.openLinks && Object.keys(p).length === 1 && localAddress(p['url']) === p['url'];
+        return state === 'ready' && capabilities.openLinks && Object.keys(p).length === 1 && typeof p['url'] === 'string' && addresses.has(p['url']) && loopbackAddress(p['url']) === p['url'];
       case 'tools/call': {
-        if (state !== 'ready' || !capabilities.serverTools) return false;
-        if (Object.keys(p).length !== 2 || p['name'] !== OPEN_APP_TOOL) return false;
+        if (state !== 'ready' || !capabilities.serverTools || handle === undefined || key === undefined) return false;
+        if (Object.keys(p).length !== 2 || typeof p['name'] !== 'string' || !PAGE_TOOLS.includes(p['name'])) return false;
         const args = p['arguments'];
-        return isPlain(args) && Object.keys(args).length === 1 && typeof args['name'] === 'string' && APP_NAME.test(args['name']);
+        if (!isPlain(args) || args['handle'] !== handle || args['key'] !== key) return false;
+        return argumentsAllowed(p['name'], args);
       }
       default:
         return false;
     }
   }
 
+  /** Rules 4 to 6 for the arguments of one tool, the handle and the key already checked. */
+  function argumentsAllowed(tool: string, args: Plain): boolean {
+    const keys = Object.keys(args);
+    const only = (allowedKeys: readonly string[]): boolean => keys.every((k) => allowedKeys.includes(k));
+    switch (tool) {
+      case 'app_view': {
+        if (!only(['handle', 'key', 'since', 'message', 'start', 'from', 'took'])) return false;
+        const since = args['since'];
+        if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < -1) return false;
+        if (hasOwn(args, 'message') && (typeof args['message'] !== 'string' || args['message'].length === 0 || args['message'].length > MAX_VIEW_MESSAGE)) return false;
+        if (hasOwn(args, 'start') && (args['start'] !== true || (viewsSent > 0 && (startPressedAt === undefined || clock.now() - startPressedAt > ANSWER_WINDOW_MS)))) return false;
+        if (hasOwn(args, 'from') && (viewsSent > 0 || args['from'] !== handleFrom)) return false;
+        if (hasOwn(args, 'took') && (typeof args['took'] !== 'number' || !Number.isSafeInteger(args['took']) || args['took'] < 0 || args['took'] > 600_000)) return false;
+        return true;
+      }
+      case 'app_answer': {
+        if (keys.length !== 4 || !only(['handle', 'key', 'id', 'answer'])) return false;
+        const id = args['id'];
+        const answer = args['answer'];
+        if (typeof id !== 'string' || !isPlain(answer)) return false;
+        const r = requests.get(id);
+        if (r === undefined) return false;
+        if (r.pressedAt === undefined || clock.now() - r.pressedAt > ANSWER_WINDOW_MS) return false;
+        if (r.kind === 'interaction') return Object.keys(answer).length === 1 && answer['done'] === false;
+        let text: string;
+        try {
+          text = JSON.stringify(answer);
+        } catch {
+          return false;
+        }
+        return text.length <= MAX_ANSWER_CHARS;
+      }
+      case 'app_file':
+        return keys.length === 3 && only(['handle', 'key', 'uri']) && typeof args['uri'] === 'string' && args['uri'].length > 0 && args['uri'].length <= MAX_URI;
+      case 'app_open_in_browser':
+        return keys.length === 2;
+      default:
+        return false;
+    }
+  }
+
+  /** What sending an allowed message uses up. */
+  function spent(m: Plain): void {
+    if (m['method'] !== 'tools/call') return;
+    const p = m['params'] as Plain;
+    const args = p['arguments'] as Plain;
+    if (p['name'] === 'app_view') {
+      if (args['start'] === true && viewsSent > 0) startPressedAt = undefined;
+      viewsSent++;
+    } else if (p['name'] === 'app_answer') {
+      // One answer per press.
+      const r = requests.get(args['id'] as string);
+      if (r !== undefined) r.pressedAt = undefined;
+    }
+  }
+
+  /** Whether the key's text is in the message only where rule 4 puts it: once, as the `key` of a tool call. */
+  function keyOnlyAsKey(message: Plain): boolean {
+    if (key === undefined) return true;
+    let text: string;
+    try {
+      text = JSON.stringify(message);
+    } catch {
+      return false;
+    }
+    const times = text.split(key).length - 1;
+    return times === (message['method'] === 'tools/call' ? 1 : 0);
+  }
+
   function send(message: unknown): boolean {
-    if (!allowed(message)) return false;
+    if (!allowed(message) || !keyOnlyAsKey(message as Plain)) return false;
     try {
       parent!.postMessage(message, '*');
     } catch {
       return false;
     }
     const m = message as Plain;
+    spent(m);
     if (m['method'] === 'ui/initialize') initializeSent = true;
     if (m['method'] === 'ui/notifications/initialized') initializedSent = true;
     if (!hasOwn(m, 'method')) owed.delete(m['id'] as string | number);
@@ -350,7 +537,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       };
       pending.set(id, entry);
       entry.timer = clock.setTimeout(() => entry.done({ ok: false }), waitMs);
-      if (!send({ jsonrpc: '2.0', id, method, params })) entry.done({ ok: false });
+      if (!send({ jsonrpc: '2.0', id, method, params })) entry.done({ ok: false, unsent: true });
     });
   }
 
@@ -408,6 +595,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       case 'ui/notifications/tool-result':
         if (resultSeen || !isPlain(params)) return;
         resultSeen = true;
+        takeHandle(params);
         handlers.toolResult(params);
         return;
       case 'ui/notifications/tool-cancelled':
@@ -426,6 +614,41 @@ export function createBridge(options: BridgeOptions): Bridge {
       default:
         // Tool input, whole or partial, and anything unknown: the page draws only what the server answered.
         return;
+    }
+  }
+
+  /** The handle and the address of the page's one tool result, each kept only when it is well formed. */
+  function takeHandle(result: Plain): void {
+    const meta = result['_meta'];
+    const structured = result['structuredContent'];
+    const fromMeta = isPlain(meta) ? meta[HANDLE_KEY] : undefined;
+    const fromContent = isPlain(structured) ? structured['handle'] : undefined;
+    if (validHandle(fromMeta)) {
+      handle = fromMeta;
+      handleFrom = 'meta';
+    } else if (fromMeta === undefined && validHandle(fromContent)) {
+      handle = fromContent;
+      handleFrom = 'content';
+    }
+    if (isPlain(structured)) {
+      const a = loopbackAddress(structured['address']);
+      if (a !== undefined) addresses.add(a);
+    }
+  }
+
+  /** Notes the requests an answer of `app_view` lists, and forgets those it says were withdrawn. */
+  function noteRequests(result: Plain): void {
+    const sc = result['structuredContent'];
+    if (!isPlain(sc) || !Array.isArray(sc['host'])) return;
+    for (const item of sc['host'].slice(0, MAX_REQUESTS)) {
+      if (!isPlain(item) || typeof item['id'] !== 'string' || item['id'].length === 0 || item['id'].length > MAX_REQUEST_ID) continue;
+      const id = item['id'];
+      if (item['type'] === 'withdrawn') requests.delete(id);
+      else if (item['type'] === 'request' && (item['kind'] === 'approve' || item['kind'] === 'interaction') && !requests.has(id)) {
+        // The oldest is forgotten first: requests of a run the app has left are never withdrawn one by one.
+        if (requests.size >= MAX_REQUESTS) requests.delete(requests.keys().next().value as string);
+        requests.set(id, { kind: item['kind'] });
+      }
     }
   }
 
@@ -506,14 +729,75 @@ export function createBridge(options: BridgeOptions): Bridge {
       return set === 'inline' || set === 'fullscreen' ? set : undefined;
     },
     async openLink(url) {
-      const local = localAddress(url);
-      if (local === undefined || !capabilities.openLinks) return false;
+      const local = loopbackAddress(url);
+      if (local === undefined || !addresses.has(local) || !capabilities.openLinks) return false;
       const a = await request('ui/open-link', { url: local }, OPEN_LINK_WAIT_MS);
       return a.ok && a.result['isError'] !== true;
     },
-    async openApp(name) {
-      if (!APP_NAME.test(name)) return { ok: false };
-      return request('tools/call', { name: OPEN_APP_TOOL, arguments: { name } }, TOOL_CALL_WAIT_MS);
+    get handle() {
+      return handle;
+    },
+    get handleFrom() {
+      return handleFrom;
+    },
+    get canCall() {
+      return state === 'ready' && capabilities.serverTools && handle !== undefined && key !== undefined;
+    },
+    async view(args, waitMs = TOOL_CALL_WAIT_MS) {
+      if (handle === undefined || key === undefined) return { ok: false };
+      const a: Plain = { handle, key, since: args.since };
+      if (args.message !== undefined) a['message'] = args.message;
+      if (args.start === true) a['start'] = true;
+      if (viewsSent === 0 && handleFrom !== undefined) a['from'] = handleFrom;
+      if (args.took !== undefined) a['took'] = args.took;
+      const answer = await request('tools/call', { name: 'app_view', arguments: a }, waitMs);
+      if (answer.ok) noteRequests(answer.result);
+      return answer;
+    },
+    async answerRequest(id, answer) {
+      if (handle === undefined || key === undefined) return { ok: false };
+      const a = await request('tools/call', { name: 'app_answer', arguments: { handle, key, id, answer } }, TOOL_CALL_WAIT_MS);
+      // A request the tools took the answer of is done; one they refused may be answered again, after another press.
+      if (a.ok && a.result['isError'] !== true) requests.delete(id);
+      return a;
+    },
+    async file(uri) {
+      if (handle === undefined || key === undefined) return { ok: false };
+      return request('tools/call', { name: 'app_file', arguments: { handle, key, uri } }, TOOL_CALL_WAIT_MS);
+    },
+    async openInBrowser() {
+      if (handle === undefined || key === undefined) return { ok: false };
+      const answer = await request('tools/call', { name: 'app_open_in_browser', arguments: { handle, key } }, TOOL_CALL_WAIT_MS);
+      if (!answer.ok) return { ok: false };
+      const address = addressFromToolResult(answer.result, loopbackAddress);
+      if (address !== undefined && addresses.size < 16) addresses.add(address);
+      return { ok: true, address: address !== undefined && addresses.has(address) ? address : undefined, result: answer.result };
+    },
+    allowStart(event) {
+      if (event?.isTrusted !== true) return false;
+      startPressedAt = clock.now();
+      return true;
+    },
+    sheetShown(id) {
+      const r = requests.get(id);
+      if (r !== undefined && r.kind === 'approve') {
+        r.shownAt = clock.now();
+        r.pressedAt = undefined;
+      }
+    },
+    allowAnswer(id, event) {
+      const r = requests.get(id);
+      if (event?.isTrusted !== true || r === undefined || r.kind !== 'approve' || r.shownAt === undefined) return false;
+      const now = clock.now();
+      if (now - r.shownAt < ANSWER_DELAY_MS) return false;
+      r.pressedAt = now;
+      return true;
+    },
+    allowStep(id, event) {
+      const r = requests.get(id);
+      if (event?.isTrusted !== true || r === undefined || r.kind !== 'interaction') return false;
+      r.pressedAt = clock.now();
+      return true;
     },
     sizeChanged(height) {
       return send({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height } });

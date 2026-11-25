@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { SCREEN_EXTENSION, SCREEN_MIME_TYPE, SCREEN_SERVER_CAPABILITIES, clientDrawsScreens, fallbackScreenHtml, isScreenUri, screenContent, screenResource, screenToolMeta } from '../src/screen-server.ts';
+import { PAGE_KEY_SLOT, SCREEN_EXTENSION, SCREEN_MIME_TYPE, SCREEN_SERVER_CAPABILITIES, clientDrawsScreens, fallbackScreenHtml, isScreenUri, keySlots, screenContent, screenResource, screenToolMeta } from '../src/screen-server.ts';
 
 const PAGE = { html: '<!doctype html><html><head><meta charset="utf-8"><title>screen</title></head><body><script>1</script></body></html>', hash: '0123456789abcdef0123' };
 
@@ -123,10 +124,37 @@ test('the screen data is plain JSON with undefined members left out', () => {
 test('the fallback page says what happened, shows the reason cleaned, and holds no script', () => {
   const html = fallbackScreenHtml('<script>alert(1)</script>\u202e bad\nline ' + 'x'.repeat(1000));
   assert.match(html, /^<!doctype html>/);
-  assert.ok(html.includes("The app's screen could not be drawn here. The app itself is at the address in the chat."));
+  assert.ok(html.includes("The app's screen could not be drawn here. Ask in the chat to open the app in your browser."));
   assert.equal(/<script/i.test(html), false);
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.equal(html.includes('\u202e'), false);
   assert.ok(html.length < 1500);
   assert.equal(fallbackScreenHtml(undefined).includes('class="why"'), false);
+});
+
+test('with a page key, the one place for it in the page is filled and the address is named by the page\'s hash and the key; a page with no place or two is left as built', () => {
+  const page = { html: `<!doctype html><head>${PAGE_KEY_SLOT}</head><p>a`, hash: 'sha256-Ab3_-xYz0123456789qwerty' };
+  const key = 'k'.repeat(43);
+  const keyed = screenResource(page, key);
+  assert.equal(keyed.read.contents[0].text, `<!doctype html><head><meta name="oad-page-key" content="${key}"></head><p>a`);
+  assert.equal(keyed.uri, `ui://oad-author/screen-${createHash('sha256').update(`${page.hash}\n${key}`).digest('base64url').slice(0, 12)}.html`);
+  assert.equal(isScreenUri(keyed.uri), true);
+  assert.notEqual(keyed.uri, screenResource(page).uri);
+  assert.notEqual(keyed.uri, screenResource(page, 'j'.repeat(43)).uri);
+  // The address is named by the key and the hash, not by the page's text.
+  assert.equal(screenResource({ ...page, html: `${page.html}b` }, key).uri, keyed.uri);
+  // The entry says nothing of the key, and only what is true wherever the page is drawn.
+  assert.equal(JSON.stringify(keyed.entry).includes(key), false);
+  assert.equal(keyed.entry.description, 'Shows the app a tool answered with.');
+  // Without a key, as before; with no place or two, the page as built under that same address.
+  assert.equal(screenResource(page).read.contents[0].text, page.html);
+  assert.equal(screenResource(page).uri, 'ui://oad-author/screen-Ab3_-xYz0123.html');
+  for (const html of ['<p>none', `${PAGE_KEY_SLOT}${PAGE_KEY_SLOT}`, `${PAGE_KEY_SLOT}<p>${PAGE_KEY_SLOT}`]) {
+    const r = screenResource({ html, hash: page.hash }, key);
+    assert.equal(r.read.contents[0].text, html);
+    assert.equal(r.uri, 'ui://oad-author/screen-Ab3_-xYz0123.html');
+  }
+  assert.deepEqual([keySlots('<p>'), keySlots(PAGE_KEY_SLOT), keySlots(PAGE_KEY_SLOT.repeat(3))], [0, 1, 2]);
+  // A key of another shape is never written into a page.
+  for (const bad of ['short', `${key}x`, `${key.slice(0, 42)}"`]) assert.throws(() => screenResource(page, bad), TypeError);
 });

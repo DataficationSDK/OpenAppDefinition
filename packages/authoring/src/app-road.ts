@@ -29,7 +29,9 @@ import type { IncomingMessage } from 'node:http';
 import { terminalText } from '@openappdefinition/host';
 import { draftNameProblem } from './drafts.ts';
 import type { Drafts } from './drafts.ts';
+import { entryKind } from './drafts-files.ts';
 import { loopbackPort } from './server-owner.ts';
+import { STOPPING_WORDS } from './server-runs.ts';
 import type { AppAt, DraftRuns } from './server-runs.ts';
 
 /** Why a call of the road was refused. `message` is shown to a person in the page: plain words, no server, port, process or thread. */
@@ -60,6 +62,8 @@ export type ViewAnswer =
       /** The answer to `message`, when it asked for one. */
       id?: number;
       result?: unknown;
+      /** Beside `id` and with no `result`: what was sent waits on a step the app put to the person (in `host`), and no result for it follows. */
+      waitsOnStep?: true;
       /** The newest tree, only when its revision is above `since`. */
       tree?: unknown;
       /** The revision of `tree`, beside it. */
@@ -83,21 +87,25 @@ export interface AppRoad {
   upload(name: string, file: { name: string; mediaType: string; data: string }): Promise<{ ok: true; value: unknown } | RoadRefusal>;
   /** The address of the owner's browser page. Starts the app when nothing runs it. */
   browserAddress(name: string): Promise<{ ok: true; url: string; started: boolean } | RoadRefusal>;
+  /** How many drafts the road keeps a state for now: each with a link or a call under way, at most `MAX_ROAD_STATES`. */
+  states(): number;
   /** Ends every link of this process. The apps it runs are closed by `DraftRuns`. */
   close(): Promise<void>;
 }
 
-/** The longest message of the session protocol a page may send, in characters. */
+/** The longest message of the session protocol a page may send, in characters, and the longest the road sends on after it rewrote it: the session's own bound. */
 export const MAX_MESSAGE_CHARS = 65_536;
+/** Drafts the road keeps a state for at once, at most: one with a link or a call under way. A state with neither is dropped at once. */
+export const MAX_ROAD_STATES = 32;
 /** Calls of the road under way at once for one draft, at most. */
 export const MAX_IN_FLIGHT = 8;
 /** The longest a call waits for its result, a start included, in milliseconds. */
 export const CALL_WAIT_MS = 30_000;
-/** The largest tree returned, in characters of JSON. */
-export const MAX_TREE_CHARS = 100_000;
+/** The largest tree returned, in characters of JSON as the app sent it: a to-do list of a few thousand items fits. */
+export const MAX_TREE_CHARS = 1_000_000;
 /** The most entries of `host` in one answer. */
 export const MAX_HOST_ENTRIES = 32;
-/** The largest entry of `host`, in characters of JSON; a larger one is given as its type, id and kind, with `tooLarge`. */
+/** The largest entry of `host`, in characters of JSON; a larger one is given as its type, id and kind, with `tooLarge`. So `host` holds at most 32 entries of 16,384 characters, 524,320 characters of JSON in all. */
 export const MAX_HOST_ENTRY_CHARS = 16_384;
 /** A link no call has used for this long is ended, in milliseconds. */
 export const LINK_IDLE_MS = 30 * 60_000;
@@ -132,6 +140,9 @@ const WORDS: Record<RoadRefusal['code'], string> = {
   unreachable: 'The app cannot be reached just now. Try again in a moment.',
   stopping: 'The app is closing.',
 };
+
+/** Said of an app whose folder or files are there but cannot be read now (a link, a folder moved while it runs). */
+const FILES_UNREADABLE = 'The app\'s files cannot be read just now. Try again in a moment.';
 
 function refuse(code: RoadRefusal['code'], message = WORDS[code]): RoadRefusal {
   return { ok: false, code, message };
@@ -269,6 +280,8 @@ class Link {
   private readonly results = new Map<number, (result: unknown) => void>();
   private readonly treeWaiters = new Set<() => void>();
   private readonly endWaiters = new Set<() => void>();
+  /** Told when the host puts a step of the person's own to them (an interaction request) on this link. */
+  private readonly stepWaiters = new Set<() => void>();
   private nextId = 1;
   private req: ReturnType<typeof request> | undefined;
   private readonly waitMs: number;
@@ -301,6 +314,8 @@ class Link {
         }
         res.setEncoding('utf8');
         let buffer = '';
+        // Where the search for the end of an event goes on from, so that a long event is searched once.
+        let searched = 0;
         let skipping: string | undefined;
         res.on('data', (chunk: string) => {
           let text = chunk;
@@ -317,13 +332,16 @@ class Link {
             buffer += text;
             text = '';
             let at: number;
-            while ((at = buffer.indexOf('\n\n')) >= 0) {
+            while ((at = buffer.indexOf('\n\n', searched)) >= 0) {
               this.block(buffer.slice(0, at), false, mark, settle);
               buffer = buffer.slice(at + 2);
+              searched = 0;
             }
+            searched = Math.max(0, buffer.length - 1);
             if (buffer.length > MAX_EVENT_CHARS) {
               skipping = buffer.slice(0, HEAD_CHARS);
               buffer = '';
+              searched = 0;
             }
           }
         });
@@ -340,6 +358,8 @@ class Link {
         settle('failed');
         this.end();
       });
+      // The stream never keeps this process alive: a process whose input ended ends, whatever links it holds. A call under way keeps it alive by its own bounded wait.
+      req.on('socket', (socket) => socket.unref());
       req.end();
       this.req = req;
     });
@@ -429,6 +449,8 @@ class Link {
       if (this.waiting.size < MAX_HOST_ENTRIES) this.waiting.set(id, m);
       // A page waiting for its first tree is answered now: the person has something to answer first.
       for (const w of [...this.treeWaiters]) w();
+      // A step of the person's own may be what a call under way waits on: that call is answered now.
+      if (m['kind'] === 'interaction') for (const w of [...this.stepWaiters]) w();
       return;
     }
     if (m['type'] === 'withdrawn' && id !== undefined) this.waiting.delete(id);
@@ -452,27 +474,39 @@ class Link {
     });
   }
 
-  /** Sends one checked message with an id of the link's own and waits for its result: 'ended' when the link ended first. */
-  async send(message: Record<string, unknown>): Promise<{ result: unknown } | 'ended' | 'no-answer' | 'refused'> {
+  /**
+   * Sends one checked message with an id of the link's own and waits for its
+   * result: 'ended' when the link ended first, and 'step' when the host put a
+   * step of the person's own to them first. What was sent then waits on that
+   * step, which may take the person minutes: the app is acting on it, and its
+   * result, when it comes, is not waited for.
+   */
+  async send(message: Record<string, unknown>): Promise<{ result: unknown } | 'ended' | 'step' | 'no-answer' | 'refused' | 'too-large'> {
     if (this.ended) return 'ended';
     const id = this.nextId++;
     const text = JSON.stringify({ v: 2, ...message, id });
+    // Measured as it is sent on: the session ignores a longer message, which would leave the call waiting for nothing.
+    if (text.length > MAX_MESSAGE_CHARS) return 'too-large';
     return new Promise((resolve) => {
       let done = false;
-      const finish = (v: { result: unknown } | 'ended' | 'no-answer' | 'refused'): void => {
+      const finish = (v: { result: unknown } | 'ended' | 'step' | 'no-answer' | 'refused' | 'too-large'): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
         this.results.delete(id);
         this.endWaiters.delete(onEnd);
+        this.stepWaiters.delete(onStep);
         resolve(v);
       };
       const onEnd = (): void => finish('ended');
+      const onStep = (): void => finish('step');
       const timer = setTimeout(() => finish('no-answer'), this.waitMs);
       this.results.set(id, (result) => finish({ result }));
       this.endWaiters.add(onEnd);
+      this.stepWaiters.add(onStep);
       void call(`${this.chat}view/${encodeURIComponent(this.connection)}`, 'POST', text, 4096).then((r) => {
         if (r === undefined || r === 'too-large') finish(this.ended ? 'ended' : 'no-answer');
+        else if (r.status === 413) finish('too-large');
         else if (r.status !== 204) finish(r.status === 404 ? 'ended' : 'refused');
       });
     });
@@ -523,36 +557,66 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
   const states = new Map<string, DraftState>();
   let closed = false;
 
-  const stateOf = (name: string): DraftState => {
+  /** The state of a draft that is known to be one: made when there is none, and refused (undefined) while every one of `MAX_ROAD_STATES` has a call under way. */
+  const stateOf = (name: string): DraftState | undefined => {
     let s = states.get(name);
-    if (s === undefined) {
-      s = { link: undefined, inFlight: 0, idle: undefined };
+    if (s !== undefined) {
+      // Kept in the order of use, so that the one used least recently is the first.
+      states.delete(name);
       states.set(name, s);
+      return s;
     }
+    while (states.size >= MAX_ROAD_STATES) {
+      const idle = [...states.entries()].find(([, v]) => v.inFlight === 0);
+      if (idle === undefined) return undefined;
+      drop(idle[0], idle[1]);
+    }
+    s = { link: undefined, inFlight: 0, idle: undefined };
+    states.set(name, s);
     return s;
   };
 
-  /** Counts a call for a draft while it is under way, and keeps its link for `LINK_IDLE_MS` after. */
+  const drop = (name: string, s: DraftState): void => {
+    if (s.idle !== undefined) clearTimeout(s.idle);
+    s.idle = undefined;
+    s.link?.end();
+    s.link = undefined;
+    if (states.get(name) === s) states.delete(name);
+  };
+
+  /** Why a call for a draft that did not pass the check is refused: there is no app by this name only when there is none. */
+  const notADraft = async (name: string): Promise<RoadRefusal> => {
+    const kind = await entryKind(drafts.files(name).folder).catch(() => 'other' as const);
+    if (!runs.isRunning(name) && kind !== 'folder' && kind !== 'link') return refuse('unknown-app');
+    return refuse('unreachable', FILES_UNREADABLE);
+  };
+
+  /**
+   * Counts a call for a draft while it is under way, and keeps its link for
+   * `LINK_IDLE_MS` after. Nothing is kept for a name that is not a draft's,
+   * and a state with no link and no call under way is dropped at once.
+   */
   const counted = async <T>(name: string, fn: (s: DraftState) => Promise<T | RoadRefusal>): Promise<T | RoadRefusal> => {
     if (closed) return refuse('stopping');
     if (draftNameProblem(name) !== undefined) return refuse('unknown-app');
+    if (!(await drafts.check(name)).ok) return notADraft(name);
+    if (closed) return refuse('stopping');
     const s = stateOf(name);
-    if (s.inFlight >= MAX_IN_FLIGHT) return refuse('busy');
+    if (s === undefined || s.inFlight >= MAX_IN_FLIGHT) return refuse('busy');
     s.inFlight++;
     if (s.idle !== undefined) clearTimeout(s.idle);
+    s.idle = undefined;
     try {
       return await fn(s);
     } catch {
       return refuse('unreachable');
     } finally {
       s.inFlight--;
-      if (s.idle !== undefined) clearTimeout(s.idle);
-      s.idle = setTimeout(() => {
-        s.link?.end();
-        s.link = undefined;
-        if (s.inFlight === 0) states.delete(name);
-      }, LINK_IDLE_MS);
-      s.idle.unref();
+      if (s.inFlight === 0 && (s.link === undefined || s.link.ended)) drop(name, s);
+      else if (s.inFlight === 0) {
+        s.idle = setTimeout(() => drop(name, s), LINK_IDLE_MS);
+        s.idle.unref();
+      }
     }
   };
 
@@ -563,16 +627,15 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       waitMs,
     );
     if (opened === undefined) return refuse('no-answer', 'The app is taking long to open. Try again in a moment.');
-    if (!opened.ok) return refuse(opened.message.startsWith('The server is stopping') ? 'stopping' : 'not-started');
+    if (!opened.ok) return refuse(opened.message === STOPPING_WORDS ? 'stopping' : 'not-started');
     return { ok: true, started: opened.started, url: opened.url };
   };
 
   /** The draft's running app and a link to it that serves now, started first when `wanted`; 'asleep' when nothing runs it. */
-  const reach = async (name: string, s: DraftState, wanted: boolean): Promise<{ at: AppAt; link: Link; started: boolean } | 'asleep' | RoadRefusal> => {
-    if (!(await drafts.check(name)).ok) return refuse('unknown-app');
+  const reach = async (name: string, s: DraftState, wanted: boolean, poll = false): Promise<{ at: AppAt; link: Link; started: boolean } | 'asleep' | RoadRefusal> => {
     let started = false;
     for (let attempt = 0; attempt < 2; attempt++) {
-      let at = await runs.locate(name);
+      let at = await runs.locate(name, { poll });
       if (at === undefined) {
         if (!wanted) return 'asleep';
         const opened = await start(name);
@@ -627,25 +690,33 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         message = pageMessage(input.message);
         if (message === undefined) return refuse('bad-message');
       }
-      const reached = await reach(name, s, input.start === true);
+      // A poll sends nothing: it is answered with what is known now, never after a wait for the app to catch up with its files.
+      const reached = await reach(name, s, input.start === true, message === undefined);
       if (reached === 'asleep') return { ok: true, state: 'asleep' };
       if ('code' in reached) return reached;
       const { at, link, started } = reached;
       let id: number | undefined;
       let result: unknown;
+      let step = false;
       let fresh = false;
       if (message !== undefined && message.type === 'hello') {
         // Beginning again: the current tree whatever `since` says, once there is one.
         await link.firstTree(FIRST_TREE_MS);
         fresh = true;
       } else if (message !== undefined) {
+        // The person acted in the app: it counts as used, so that a start that needs room closes another first.
+        if (at.here) runs.noteUse(name);
         const { id: theirs, type, ...fields } = message;
         const sent = await link.send({ type, ...fields });
-        if (sent === 'ended') return refuse('stopping', 'The app started again while this was under way. Try again.');
+        if (sent === 'ended') return cutShort(name);
         if (sent === 'no-answer') return refuse('no-answer');
+        if (sent === 'too-large') return refuse('too-large', 'That was too large to send to the app.');
         if (sent === 'refused') return refuse('unreachable');
         id = theirs;
-        result = sent.result;
+        // What was sent waits on a step put to the person: answered with the app as it is now and the step in
+        // its listing, and with no result for what was sent.
+        if (sent === 'step') step = true;
+        else result = sent.result;
       } else if (since === -1) {
         await link.firstTree(FIRST_TREE_MS);
       }
@@ -658,7 +729,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         epoch: epochOf(at.chat, link.run),
         version: at.version,
         current: at.current,
-        ...(id === undefined ? {} : { id, result }),
+        ...(id === undefined ? {} : step ? { id, waitsOnStep: true as const } : { id, result }),
         ...(give ? { tree: JSON.parse(tree.text!) as unknown, revision: tree.revision } : {}),
         ...(started ? { started: true as const } : {}),
       };
@@ -666,6 +737,13 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       if (host !== undefined) answer.host = host;
       return answer;
     });
+
+  /** What became of the app when a call for it was cut short: started again, closed, or its files cannot be read now. */
+  const cutShort = async (name: string): Promise<RoadRefusal> => {
+    if (!(await drafts.check(name)).ok) return refuse('unreachable', FILES_UNREADABLE);
+    const at = await runs.locate(name, { poll: true });
+    return at !== undefined ? refuse('stopping', 'The app was started again while this was under way. Try again.') : refuse('stopping', 'The app was closed while this was under way, and is paused now. Open it again to go on.');
+  };
 
   /** A link to the draft's app that runs, never starting one. */
   const linked = async (name: string, s: DraftState): Promise<{ at: AppAt; link: Link } | RoadRefusal> => {
@@ -682,6 +760,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       if (body === undefined) return refuse('too-large', 'That answer was too large to send to the app.');
       const got = await linked(name, s);
       if ('code' in got) return got;
+      if (got.at.here) runs.noteUse(name);
       const r = await call(`${got.link.chat}answer`, 'POST', body, 4096);
       if (r === undefined || r === 'too-large') return refuse('no-answer');
       if (r.status === 204) {
@@ -689,6 +768,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
         return { ok: true as const };
       }
       if (r.status === 409) return refuse('bad-message', 'That question is no longer waiting for an answer.');
+      if (r.status === 413) return refuse('too-large', 'That answer was too large to send to the app.');
       return refuse('unreachable');
     });
 
@@ -703,6 +783,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       if (r === 'too-large') return refuse('too-large');
       if (r === undefined) return refuse('no-answer');
       if (r.status === 400) return refuse('bad-message');
+      if (r.status === 413) return refuse('too-large', 'That question was too large to send to the app.');
       if (r.status !== 200) return refuse('unreachable');
       const json = r.body.toString('utf8');
       if (json.length > MAX_INFO_CHARS) return refuse('too-large');
@@ -735,6 +816,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
       if (f.data.length > MAX_UPLOAD_CHARS) return refuse('too-large', 'The file is larger than this app accepts.');
       const got = await linked(name, s);
       if ('code' in got) return got;
+      if (got.at.here) runs.noteUse(name);
       const r = await call(`${got.link.chat}upload`, 'POST', JSON.stringify({ name: f.name, mediaType: f.mediaType, data: f.data }), 64 * 1024);
       if (r === undefined || r === 'too-large') return refuse('no-answer');
       if (r.status === 200) {
@@ -751,8 +833,11 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
 
   const browserAddress = (name: string): Promise<{ ok: true; url: string; started: boolean } | RoadRefusal> =>
     counted(name, async () => {
-      if (!(await drafts.check(name)).ok) return refuse('unknown-app');
       const at = await runs.locate(name);
+      // Only an address of this computer, of the form a start gives, is ever given to the page.
+      if (at !== undefined && loopbackPort(at.browser) === undefined) return refuse('unreachable');
+      // The person asked for the app in their browser: a use of it.
+      if (at?.here === true) runs.noteUse(name);
       if (at !== undefined) return { ok: true as const, url: at.browser, started: false };
       return start(name);
     });
@@ -764,6 +849,7 @@ export function createAppRoad(options: AppRoadOptions): AppRoad {
     file,
     upload,
     browserAddress,
+    states: () => states.size,
     async close(): Promise<void> {
       closed = true;
       for (const s of states.values()) {

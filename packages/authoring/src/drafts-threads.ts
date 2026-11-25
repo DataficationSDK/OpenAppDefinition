@@ -12,7 +12,11 @@
  * is never used again; a fresh one takes its place. A thread that had no job
  * for `idleMs` is ended. A job that waits for a thread waits in the order
  * jobs asked, for `waitMs` at most, and is then answered as busy, which is
- * not a result of its own work.
+ * not a result of its own work. Jobs that share a `WaitBudget` wait for
+ * what is left of it at most, all of them together. A job may ask for one
+ * more in the same thread right after it, when it was the first job that
+ * thread ran, within its own time limit: a thread's first job is slower
+ * than the same job in a warm one, so a time it took can be taken again.
  *
  * What a thread keeps between jobs is what the modules it loaded keep: the
  * schema validators compiled for the standard's own schemas, keyed by those
@@ -28,12 +32,15 @@ import { Worker } from 'node:worker_threads';
 export interface ThreadClock {
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+  /** The time now, in milliseconds. Default `performance.now()`. */
+  now?(): number;
 }
 
 /** The system's timers, which never keep the process alive by themselves. */
 export const SYSTEM_CLOCK: ThreadClock = {
   setTimeout: (fn, ms) => setTimeout(fn, Math.max(0, ms)).unref(),
   clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+  now: () => performance.now(),
 };
 
 /** Threads alive at once in a process, at most. */
@@ -53,6 +60,39 @@ const STACK_MB = 4;
  */
 export type Ended = 'limit' | 'memory' | 'failed' | 'unreadable' | 'closed' | 'busy';
 
+/**
+ * The time that several jobs, run one after another, may wait for a thread
+ * in all, in milliseconds: each waits at most what is left, and the time it
+ * waited is taken from what is left.
+ */
+export class WaitBudget {
+  readonly ms: number;
+  private spent = 0;
+  constructor(ms: number) {
+    this.ms = ms;
+  }
+
+  /** What is left to wait, in milliseconds. */
+  get left(): number {
+    return Math.max(0, this.ms - this.spent);
+  }
+
+  /** Takes `ms` that a job waited from what is left. */
+  spend(ms: number): void {
+    if (Number.isFinite(ms) && ms > 0) this.spent += ms;
+  }
+}
+
+/** A job run once more in the thread that ran the one before, right after it and within that job's time limit. */
+export interface FollowUp<T> {
+  job: string;
+  input: unknown;
+  /** As `ThreadJob.handle`: its result is the result of the job before. */
+  handle(m: Record<string, unknown>): { result: T; clean: boolean } | undefined;
+  /** The result when the follow-up gave none of its own. */
+  ended(why: Ended): T;
+}
+
 /** One job for a thread. */
 export interface ThreadJob<T> {
   /** The module the thread is started from. Threads are kept for the entry they were started from. */
@@ -63,6 +103,14 @@ export interface ThreadJob<T> {
   timeoutMs: number;
   /** How long the job waits for a thread, at most, in milliseconds. Default `MAX_THREAD_WAIT_MS`. */
   waitMs?: number;
+  /** A budget of waiting the job shares with others: it waits no longer than what is left of it, and takes what it waited from it. */
+  budget?: WaitBudget;
+  /**
+   * Told the clean result of the job when it was the first job its thread
+   * ran: a follow-up to run in the same thread, whose result is the job's
+   * result then, or undefined for none. At most one follow-up runs.
+   */
+  again?(result: T): FollowUp<T> | undefined;
   /** Ends the job at once, and its thread, when aborted. */
   signal?: AbortSignal;
   /** Takes a message the job's thread posted: the job's result once it is the last one, and whether the thread may be used again. */
@@ -77,6 +125,8 @@ interface Thread {
   worker: Worker;
   entry: string;
   state: 'starting' | 'busy' | 'idle' | 'ending';
+  /** How many jobs the thread has begun. */
+  jobs: number;
   /** True once the thread has loaded its modules, false when it ended before. */
   ready: Promise<boolean>;
   idle?: unknown;
@@ -151,7 +201,10 @@ export class ThreadPool {
   /** Runs one job in a thread of the pool. Never rejects. */
   async run<T>(job: ThreadJob<T>): Promise<T> {
     if (job.signal?.aborted === true) return job.ended('closed');
-    const thread = await this.acquire(job.entry, job.waitMs ?? MAX_THREAD_WAIT_MS, job.signal);
+    const now = (): number => this.clock.now?.() ?? performance.now();
+    const asked = now();
+    const thread = await this.acquire(job.entry, Math.min(job.waitMs ?? MAX_THREAD_WAIT_MS, job.budget?.left ?? Infinity), job.signal);
+    job.budget?.spend(now() - asked);
     if (typeof thread === 'string') return job.ended(thread);
     return this.runOn(thread, job);
   }
@@ -161,12 +214,14 @@ export class ThreadPool {
     for (const t of [...this.threads]) if (t.state === 'idle') void this.end(t);
   }
 
-  private acquire(entry: URL, waitMs: number, signal?: AbortSignal): Promise<Thread | 'busy' | 'closed' | 'failed'> | Thread | 'failed' {
+  private acquire(entry: URL, waitMs: number, signal?: AbortSignal): Promise<Thread | 'busy' | 'closed' | 'failed'> | Thread | 'busy' | 'failed' {
     // A job is never given a thread before one that asked earlier.
     if (this.queue.length === 0) {
       const now = this.take(entry);
       if (now !== undefined) return now;
     }
+    // A job that may wait no longer does not join the queue.
+    if (waitMs <= 0) return 'busy';
     return new Promise((resolve) => {
       let settled = false;
       const settle = (r: Thread | 'busy' | 'closed' | 'failed'): void => {
@@ -235,7 +290,7 @@ export class ThreadPool {
     }
     let ready!: (ok: boolean) => void;
     let ended!: () => void;
-    const thread: Thread = { worker, entry: entry.href, state: 'starting', ready: new Promise<boolean>((r) => (ready = r)), ended: new Promise<void>((r) => (ended = r)) };
+    const thread: Thread = { worker, entry: entry.href, state: 'starting', jobs: 0, ready: new Promise<boolean>((r) => (ready = r)), ended: new Promise<void>((r) => (ended = r)) };
     this.threads.add(thread);
     this.made++;
     this.most = Math.max(this.most, this.threads.size);
@@ -289,6 +344,8 @@ export class ThreadPool {
     return new Promise<T>((resolve) => {
       let settled = false;
       let timer: unknown;
+      // What takes the thread's answers and says why none came: the job's own, then its follow-up's once that is posted.
+      let current: Pick<FollowUp<T>, 'handle' | 'ended'> = job;
       const finish = (result: T, clean: boolean): void => {
         if (settled) return;
         settled = true;
@@ -301,23 +358,38 @@ export class ThreadPool {
           resolve(result);
         } else void this.end(thread).then(() => resolve(result));
       };
-      const closed = (): void => finish(job.ended('closed'), false);
+      const closed = (): void => finish(current.ended('closed'), false);
       job.signal?.addEventListener('abort', closed, { once: true });
-      thread.trouble = (why) => finish(job.ended(why), false);
-      const begin = (): void => {
-        if (settled) return;
-        thread.state = 'busy';
+      thread.trouble = (why) => finish(current.ended(why), false);
+      /** Posts a job to the thread under a number of its own; false when it could not be posted. */
+      const post = (name: string, input: unknown): boolean => {
         const id = ++this.ids;
         // Only a message of this job is taken: one a thread posts for an earlier job is not this job's answer.
         thread.listener = (m) => {
           if (m['id'] !== id) return;
-          const r = job.handle(m);
-          if (r !== undefined) finish(r.result, r.clean && m['reuse'] === true);
+          const r = current.handle(m);
+          if (r === undefined) return;
+          const clean = r.clean && m['reuse'] === true;
+          const next = clean && first && current === job ? job.again?.(r.result) : undefined;
+          if (next === undefined) return finish(r.result, clean);
+          current = next;
+          if (!post(next.job, next.input)) finish(next.ended('failed'), false);
         };
-        timer = this.clock.setTimeout(() => finish(job.ended('limit'), false), job.timeoutMs);
         try {
-          thread.worker.postMessage({ kind: 'job', id, job: job.job, input: job.input });
+          thread.worker.postMessage({ kind: 'job', id, job: name, input });
+          return true;
         } catch {
+          return false;
+        }
+      };
+      let first = false;
+      const begin = (): void => {
+        if (settled) return;
+        thread.state = 'busy';
+        first = thread.jobs++ === 0;
+        // The time limit counts from here, for the job and a follow-up of it together.
+        timer = this.clock.setTimeout(() => finish(current.ended('limit'), false), job.timeoutMs);
+        if (!post(job.job, job.input)) {
           finish(job.ended('failed'), false);
           return;
         }

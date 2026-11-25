@@ -11,8 +11,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXPLAIN_HEAP_MB } from '../src/drafts.ts';
-import { ThreadPool } from '../src/drafts-threads.ts';
-import type { Ended, ThreadClock, ThreadJob } from '../src/drafts-threads.ts';
+import { ThreadPool, WaitBudget } from '../src/drafts-threads.ts';
+import type { Ended, FollowUp, ThreadClock, ThreadJob } from '../src/drafts-threads.ts';
 import { counter, tempRoot } from './drafts-fixtures.ts';
 
 const STAND_IN = new URL('./drafts-thread-entry.ts', import.meta.url);
@@ -29,6 +29,7 @@ function manualClock(): { clock: ThreadClock; advance(ms: number): void } {
         return timer;
       },
       clearTimeout: (handle) => void timers.delete(handle as { at: number; fn: () => void }),
+      now: () => now,
     },
     advance: (ms) => {
       now += ms;
@@ -165,5 +166,46 @@ test('jobs of two apps in one thread each read their own files and take only the
   assert.equal(((await p.run(job('late'))) as Record<string, unknown>)['description'], 'late');
   const b = (await p.run(job('describe', { definition: paths[1] }))) as Record<string, unknown>;
   assert.equal(b['description'], 'The app b.', 'the answer posted again for the job before was not taken');
+  assert.equal(p.started, 1);
+});
+
+test('jobs that share a budget wait for a thread for what is left of it, all of them together', async (t) => {
+  const { pool: p, advance } = pool(t, { max: 1 });
+  const budget = new WaitBudget(500);
+  const short = held({ timeoutMs: 300 });
+  const shortRun = p.run(short.job);
+  await until(short.begun);
+  const first = p.run(job('count', {}, { budget }));
+  assert.equal(p.waiting, 1);
+  // The job that held the thread reaches its limit after 300 ms, and the first job gets the next thread: it waited 300 ms of the 500.
+  advance(300);
+  assert.equal(await shortRun, 'limit');
+  assert.equal(((await first) as Record<string, unknown>)['kind'], 'counted');
+  const long = held({ timeoutMs: 10_000 });
+  const longRun = p.run(long.job);
+  await until(long.begun);
+  const second = p.run(job('count', {}, { budget }));
+  let settled = false;
+  void second.then(() => (settled = true));
+  advance(199);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(settled, false, 'the second job waits for what is left');
+  advance(1);
+  assert.equal(await second, 'busy', 'and no longer');
+  // Nothing is left: a third job is busy at once, without joining the queue.
+  const third = p.run(job('count', {}, { budget }));
+  assert.equal(p.waiting, 0);
+  assert.equal(await third, 'busy');
+  advance(10_000);
+  assert.equal(await longRun, 'limit');
+});
+
+test('a follow-up runs right after the first job of a new thread, in that thread, and never after a later job', async (t) => {
+  const { pool: p } = pool(t, { max: 1 });
+  const follow = (): FollowUp<Answer> => ({ job: 'count', input: {}, handle: (m) => (m['kind'] === 'counted' ? { result: m, clean: true } : undefined), ended: (why) => why });
+  const first = (await p.run(job('count', {}, { again: follow }))) as Record<string, unknown>;
+  assert.deepEqual([first['loads'], first['ran']], [1, 2], 'the follow-up is the thread\'s second job, its modules loaded once');
+  const later = (await p.run(job('count', {}, { again: follow }))) as Record<string, unknown>;
+  assert.deepEqual([later['loads'], later['ran']], [1, 3], 'a later job has no follow-up');
   assert.equal(p.started, 1);
 });
