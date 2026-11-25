@@ -35,6 +35,8 @@ export { HostRequests } from './requests.ts';
 export type { AskOptions, RequestKind, RequestsOptions } from './requests.ts';
 export { interactionMessage, interactionResult, pageInteractions } from './interactions.ts';
 export type { PageInteractionsOptions } from './interactions.ts';
+export { DEVICE_WORDS, NO_ABILITIES, abilitiesSaid, copyOutcome, pageDevices, pasteOutcome, positionOutcome, readAbilities } from './device.ts';
+export type { DeviceAbility, PageAbilities, PageDevices, PageDevicesOptions } from './device.ts';
 export { INFO_PARTS, answerInfo } from './info.ts';
 export type { InfoOptions, InfoPart } from './info.ts';
 export { validateDecisions } from './decisions.ts';

@@ -16,8 +16,10 @@
  *   GET  /<token>/icon.svg                  the app's icon
  *   GET  /<token>/oad/fonts/<file>          the bundled typefaces
  *   GET  /<token>/events                    server-sent events: `connection`, `view`, `host`
+ *   GET  /<token>/events/<can>              the same, for a page that says what it can do: `position`, `copy`, `paste`, joined by `+`
  *   POST /<token>/view/<connection>         one view session protocol message
- *   POST /<token>/answer                    `{ id, answer }` for a request to this person
+ *   POST /<token>/answer                    `{ id, answer, connection? }` for a request to this person
+ *   POST /<token>/device/<connection>       `{ position, clipboardWrite, clipboardRead }`: what the page can do, said after it connected
  *   POST /<token>/info                      `{ part, ... }`: App info, read as this person
  *   POST /<token>/reopen                    `{ allow }`: open again with declined requests allowed
  *   GET  /<token>/files/<uri>               a stored file this instance was given
@@ -51,6 +53,8 @@ import { jsonCopy, validateDecisions } from './decisions.ts';
 import { HostError, messageOf } from './errors.ts';
 import { SECURITY_HEADERS, Secret, discardBody, headerChecks, isJsonContentType, json, listen, notFound, plain, readBody } from './http.ts';
 import type { Listening } from './http.ts';
+import { NO_ABILITIES, abilitiesSaid, pageDevices, readAbilities } from './device.ts';
+import type { DeviceAbility, PageAbilities } from './device.ts';
 import { answerInfo } from './info.ts';
 import { pageInteractions } from './interactions.ts';
 import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
@@ -186,6 +190,16 @@ export interface RunOptions extends AppSource {
    * is written within the delay of writes (250 ms).
    */
   writeBeforeResult?: boolean;
+  /**
+   * Whose clipboard the app copies to and pastes from. `device` (the
+   * default): the clipboard of the device on which a page of the person the
+   * call is made for is open, asked through that page (see "The person's
+   * device" in the README). `memory`: one clipboard per person kept in this
+   * process's memory and nowhere else, for a program that embeds the host
+   * and wants no page asked, and for tests. A capability a sample document
+   * answers for is answered from it either way.
+   */
+  clipboard?: 'device' | 'memory';
   /**
    * A running app of this process to start this one in place of, on the
    * same listener: the same app (`id`) on the same data directory, with
@@ -325,6 +339,11 @@ const DEFAULT_HEADERS_CHECK_MS = 1_000;
 const HEARTBEAT_MS = 15_000;
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/webm', 'video/mp4', 'video/webm']);
 const MAX_ALLOW = 64;
+/** Longest text copied or pasted, in UTF-16 code units: the clipboard provider's own default. */
+const CLIPBOARD_MAX_TEXT = 1024 * 1024;
+/** The name a person is shown for the clipboard when it is their device's. */
+const DEVICE_CLIPBOARD_NAME = "This device's clipboard";
+const DEVICE_LOG_WORDS: Record<DeviceAbility, string> = { position: 'tell where the device is', clipboardWrite: 'copy', clipboardRead: 'paste' };
 
 function positiveInt(v: unknown, fallback: number, what: string): number {
   if (v === undefined) return fallback;
@@ -415,6 +434,12 @@ interface Connection {
   handler?: (text: string) => void;
   heartbeat: ReturnType<typeof setInterval>;
   closed: boolean;
+  /** What the page said its browser lets it do; nothing until it says. */
+  can: PageAbilities;
+  /** When the person last acted in this page, in the order of the host's acts; 0 before any. */
+  acted: number;
+  /** When the page connected, in the same order, for pages the person has not acted in. */
+  opened: number;
 }
 
 type SeatState = 'idle' | 'waiting' | 'loading' | 'ready' | 'declined' | 'failed' | 'ended' | 'unanswered';
@@ -651,6 +676,10 @@ class AppServer {
   private readonly closeMs: number;
   private readonly headersMs: number;
   private readonly headersCheckMs: number;
+  /** Counts the person's acts and pages connecting, so that the page acted in most recently can be told. */
+  private order = 0;
+  /** Longest text read from a person's clipboard, as the clipboard provider takes it. */
+  private readonly maxClipboardText: number;
 
   constructor(parts: {
     source: LoadedSource;
@@ -673,6 +702,7 @@ class AppServer {
     headersMs?: number;
     headersCheckMs?: number;
     takeover?: Takeover;
+    clipboard?: 'device' | 'memory';
   }) {
     const takeover = parts.takeover;
     this.source = parts.source;
@@ -751,8 +781,25 @@ class AppServer {
         const text = JSON.stringify(m);
         for (const conn of this.pagesOf(person)) this.send(conn, 'host', text);
       },
+      sendTo: (person, page, m) => {
+        const conn = this.pagesOf(person).find((c) => c.id === page);
+        if (conn === undefined) return false;
+        this.send(conn, 'host', JSON.stringify(m));
+        return !conn.closed;
+      },
       log: this.log,
     });
+    this.maxClipboardText = CLIPBOARD_MAX_TEXT;
+    // The position and the clipboard are those of the device a page of the person is open on, asked through that page.
+    const devices = pageDevices({
+      requests: this.requests,
+      pageFor: (person, what) => this.pageFor(person, what),
+      appName: this.appName,
+      timeoutMs: parts.interactionMs,
+      maxText: this.maxClipboardText,
+      log: this.log,
+    });
+    const deviceClipboard = parts.clipboard !== 'memory';
     const approver: Approver = { decide: (requests, ctx) => this.approve(requests, ctx) };
     const people = this.source.people;
     this.assembled = assembleHost(this.source, this.data, {
@@ -782,6 +829,11 @@ class AppServer {
       ...(people.length > 1 ? { askOptional: 'load' as const } : {}),
       uploads: { timeoutMs: parts.interactionMs, maxFiles: this.limits.waitingUploads, maxBytes: this.limits.waitingUploadBytes, log: this.log },
       agentSessions: this.limits.agentSessions,
+      providers: {
+        location: { source: devices.source },
+        // The in-memory clipboard, when it is asked for, keeps the provider's own name, which says the host keeps it.
+        clipboard: deviceClipboard ? { clipboard: devices.clipboard, name: DEVICE_CLIPBOARD_NAME, maxText: this.maxClipboardText } : { maxText: this.maxClipboardText },
+      },
     });
     this.data.audit.onAppend((record) => {
       // Access may have changed: tell the agent adapters once the grant store has finished.
@@ -793,6 +845,21 @@ class AppServer {
     const out: Connection[] = [];
     for (const seat of this.seats) if (seat.person.id === person && seat.state !== 'ended') out.push(...seat.pages.values());
     return out;
+  }
+
+  /**
+   * The page of `person` to ask for what their device does: among their
+   * pages that said they can do `what`, the one they most recently acted
+   * in, and among pages they have not acted in, the one that connected
+   * last. Undefined when no page of theirs said it can.
+   */
+  private pageFor(person: string, what: DeviceAbility): string | undefined {
+    let best: Connection | undefined;
+    for (const conn of this.pagesOf(person)) {
+      if (conn.closed || conn.can[what] !== true) continue;
+      if (best === undefined || conn.acted > best.acted || (conn.acted === best.acted && conn.opened > best.opened)) best = conn;
+    }
+    return best?.id;
   }
 
   urlOf(seat: Seat): string {
@@ -1313,6 +1380,8 @@ class AppServer {
     }
     this.connections.delete(conn.id);
     conn.seat.pages.delete(conn.id);
+    // What was asked of this page's device is refused: no other page answers for it.
+    this.requests.pageGone(conn.id);
     try {
       conn.res.end();
     } catch {
@@ -1322,6 +1391,18 @@ class AppServer {
       this.log(`a page disconnected for ${conn.seat.person.name} (${conn.seat.pages.size} open)`);
       this.pagesChanged(conn.seat);
     }
+  }
+
+  /**
+   * The largest answer an address may send: the usual bound, or, while a
+   * page there is asked for what is on its clipboard, room for the longest
+   * text the clipboard provider takes, written out as JSON.
+   */
+  private answerBytes(seat: Seat): number {
+    for (const conn of seat.pages.values()) {
+      if (this.requests.waitingAt(conn.id).some((m) => (m['device'] as { what?: unknown } | undefined)?.what === 'paste')) return Math.max(this.limits.bodyBytes, 6 * this.maxClipboardText + 4096);
+    }
+    return this.limits.bodyBytes;
   }
 
   /** What the addresses of everyone but the owner hold together, so that no member can keep the owner out. */
@@ -1346,7 +1427,13 @@ class AppServer {
     return true;
   }
 
-  private openStream(seat: Seat, req: IncomingMessage, res: ServerResponse): void {
+  /** One line of the log for what a page said it can do. */
+  private logAbilities(conn: Connection): void {
+    const said = (['position', 'clipboardWrite', 'clipboardRead'] as const).filter((k) => conn.can[k]);
+    this.log(`a page of ${conn.seat.person.name} can ${said.length === 0 ? 'do none of position, copy and paste' : said.map((k) => DEVICE_LOG_WORDS[k]).join(', ')}`);
+  }
+
+  private openStream(seat: Seat, req: IncomingMessage, res: ServerResponse, can: PageAbilities = NO_ABILITIES): void {
     if (seat.pages.size >= this.limits.streamsPerAddress || (!seat.person.owner && this.membersHold((s) => s.pages.size) >= this.limits.streams)) {
       plain(res, 503, 'Too many pages are open for this app. Close one and reload.');
       return;
@@ -1358,6 +1445,10 @@ class AppServer {
       seat,
       res,
       closed: false,
+      // What the page said in the address of its stream is known before anything is done for it; nothing, unless it said.
+      can,
+      acted: 0,
+      opened: ++this.order,
       heartbeat: setInterval(() => {
         if (!conn.closed) res.write(': keep-alive\n\n');
       }, HEARTBEAT_MS),
@@ -1372,6 +1463,7 @@ class AppServer {
     this.send(conn, 'host', JSON.stringify(seat.status));
     if (seat.state !== 'ended') for (const m of this.requests.waiting(seat.person.id)) this.send(conn, 'host', JSON.stringify(m));
     this.log(`a page connected for ${seat.person.name} (${seat.pages.size} open)`);
+    if (can !== NO_ABILITIES) this.logAbilities(conn);
     this.pagesChanged(seat);
   }
 
@@ -1410,7 +1502,8 @@ class AppServer {
     const method = req.method;
     const route = rest.join('/');
     // An event stream is counted as a page; every other request while it is under way, so that no address can hold the connections open.
-    if (!(method === 'GET' && route === 'events') && !this.admitRequest(seat, res)) return;
+    const stream = method === 'GET' && rest[0] === 'events' && rest.length <= 2;
+    if (!stream && !this.admitRequest(seat, res)) return;
     if (method === 'GET') {
       if (rest.length === 1 && rest[0] === '') return this.page(seat, res);
       if (this.statics.has(route)) {
@@ -1420,11 +1513,16 @@ class AppServer {
         return;
       }
       if (route === 'events') return this.openStream(seat, req, res);
+      if (stream) {
+        // A page that says what it can do says it here, so that it is known before the app does anything for the page.
+        const can = abilitiesSaid(rest[1]!);
+        return can === undefined ? notFound(res) : this.openStream(seat, req, res, can);
+      }
       if (rest.length === 2 && rest[0] === 'files') return this.file(seat, rest[1]!, res);
       return notFound(res);
     }
     if (method === 'POST') {
-      const kind = rest.length === 2 && rest[0] === 'view' ? 'view' : rest.length === 1 && ['answer', 'upload', 'info', 'reopen'].includes(rest[0]!) ? rest[0]! : undefined;
+      const kind = rest.length === 2 && (rest[0] === 'view' || rest[0] === 'device') ? rest[0] : rest.length === 1 && ['answer', 'upload', 'info', 'reopen'].includes(rest[0]!) ? rest[0]! : undefined;
       if (kind === undefined) return notFound(res);
       if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.');
       void this.post(seat, kind, rest[1], req, res).catch((e: unknown) => {
@@ -1468,7 +1566,7 @@ class AppServer {
 
   private async post(seat: Seat, kind: string, param: string | undefined, req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (kind === 'upload') return this.upload(seat, req, res);
-    const body = await readBody(req, this.limits.bodyBytes);
+    const body = await readBody(req, kind === 'answer' ? this.answerBytes(seat) : this.limits.bodyBytes);
     // An address ended while the body arrived answers as every ended address does.
     if (seat.state === 'ended') return notFound(res);
     if (!body.ok) {
@@ -1478,7 +1576,10 @@ class AppServer {
       // A connection is answered only through the address it was opened at.
       const conn = param === undefined ? undefined : this.connections.get(param);
       if (conn === undefined || conn.seat !== seat) return notFound(res);
-      if (conn.handler !== undefined && ACTED_MESSAGES.has(messageType(body.text) ?? '')) this.lastActed = Date.now();
+      if (conn.handler !== undefined && ACTED_MESSAGES.has(messageType(body.text) ?? '')) {
+        this.lastActed = Date.now();
+        conn.acted = ++this.order;
+      }
       conn.handler?.(body.text);
       res.writeHead(204, SECURITY_HEADERS);
       res.end();
@@ -1492,8 +1593,22 @@ class AppServer {
     }
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return plain(res, 400, 'The request is not an object.');
     const v = value as Record<string, unknown>;
+    if (kind === 'device') {
+      // What a page can do is said only over its own address, for itself.
+      const conn = param === undefined ? undefined : this.connections.get(param);
+      if (conn === undefined || conn.seat !== seat) return notFound(res);
+      conn.can = readAbilities(v);
+      this.logAbilities(conn);
+      res.writeHead(204, SECURITY_HEADERS);
+      res.end();
+      return;
+    }
     if (kind === 'answer') {
-      if (!this.requests.answer(seat.person.id, v['id'], v['answer'])) return plain(res, 409, 'That request is not waiting for an answer.');
+      // The page an answer came over, when it names one of this address.
+      const named = typeof v['connection'] === 'string' ? this.connections.get(v['connection']) : undefined;
+      const conn = named !== undefined && named.seat === seat ? named : undefined;
+      if (!this.requests.answer(seat.person.id, v['id'], v['answer'], conn?.id)) return plain(res, 409, 'That request is not waiting for an answer.');
+      if (conn !== undefined) conn.acted = ++this.order;
       this.lastActed = Date.now();
       res.writeHead(204, SECURITY_HEADERS);
       res.end();
@@ -1895,6 +2010,7 @@ async function startApp(options: RunOptions, old: AppServer | undefined): Promis
   if (headersMs > 60_000 || headersCheckMs > 60_000) throw new HostError('host.options', 'timeouts.headersMs and timeouts.headersCheckMs must be at most 60000 ms, the time a whole request may take.');
   if (options.online !== undefined && typeof options.online !== 'boolean') throw new HostError('host.options', 'online must be true or false.');
   if (options.developer !== undefined && typeof options.developer !== 'boolean') throw new HostError('host.options', 'developer must be true or false.');
+  if (options.clipboard !== undefined && options.clipboard !== 'device' && options.clipboard !== 'memory') throw new HostError('host.options', 'clipboard must be "device" or "memory".');
   const log = safeLog(options.log);
   const loaded = await loadSource(options);
   if (old !== undefined) {
@@ -2007,6 +2123,7 @@ async function startApp(options: RunOptions, old: AppServer | undefined): Promis
       headersMs: kept?.headersMs ?? headersMs,
       headersCheckMs: kept?.headersCheckMs ?? headersCheckMs,
       ...(takeover === undefined ? {} : { takeover }),
+      ...(options.clipboard === undefined ? {} : { clipboard: options.clipboard }),
     });
     if (takeover === undefined) await server.listen(port);
   } catch (e) {

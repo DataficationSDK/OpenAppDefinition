@@ -167,14 +167,17 @@ export class HeadlessPage {
   private req: ClientRequest | undefined;
   private handler: ((text: string) => void) | undefined;
   private readonly waiters = new Set<() => void>();
+  private readonly says: string;
 
-  private constructor(url: string) {
+  private constructor(url: string, says: string) {
     this.url = new URL(url);
     this.port = Number(this.url.port);
+    this.says = says;
   }
 
-  static async open(url: string): Promise<HeadlessPage> {
-    const page = new HeadlessPage(url);
+  /** Opens the stream; `says` is what the page says it can do with the device in the stream's address (such as `position+copy`), nothing by default. */
+  static async open(url: string, says = ''): Promise<HeadlessPage> {
+    const page = new HeadlessPage(url, says);
     await page.connect();
     return page;
   }
@@ -186,7 +189,7 @@ export class HeadlessPage {
   private connect(): Promise<void> {
     return new Promise((resolveConnected, reject) => {
       const req = request(
-        { host: '127.0.0.1', port: this.port, method: 'GET', path: `${this.url.pathname}events`, headers: { host: `127.0.0.1:${this.port}`, accept: 'text/event-stream' }, agent: false, setHost: false },
+        { host: '127.0.0.1', port: this.port, method: 'GET', path: `${this.url.pathname}events${this.says === '' ? '' : `/${this.says}`}`, headers: { host: `127.0.0.1:${this.port}`, accept: 'text/event-stream' }, agent: false, setHost: false },
         (res) => {
           if (res.statusCode !== 200) {
             reject(new Error(`the event stream answered ${res.statusCode}`));

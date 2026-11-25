@@ -6,7 +6,10 @@
  * POST requests back) and carries over that channel the view session
  * protocol, App info as this person reads it, and what the host asks this
  * person: the permission sheet and the person's own steps (choosing a file,
- * saving one, a capture, sharing).
+ * saving one, a capture, sharing). In the address of its stream the page
+ * tells the host which of the device's position, copying and pasting its
+ * browser lets it do, and it answers the host's questions to the device
+ * through the shell (`shell.device`).
  *
  * Every address is relative to the page, whose path carries this person's
  * token, so no request leaves without it and none can name another origin
@@ -310,6 +313,14 @@ function onStatus(msg: Record<string, unknown>): void {
 
 const shown = new Set<string>();
 const withdrawals = new Map<string, AbortController>();
+/** The questions to the device over the stream open now: they end with it, since only that stream's connection can answer them. */
+const deviceQuestions = new Set<string>();
+
+/** Ends every question to the device still open: the stream they came over is gone. */
+function endDeviceQuestions(): void {
+  for (const id of [...deviceQuestions]) onWithdrawn(id);
+  deviceQuestions.clear();
+}
 
 /** The person's own step, carried out in the shell; its result goes back to the host as it travels. */
 async function interaction(msg: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
@@ -337,6 +348,8 @@ async function onRequest(msg: Record<string, unknown>): Promise<void> {
   // The host withdraws a request that timed out or was cancelled; what shows it then closes as a refusal.
   const controller = new AbortController();
   withdrawals.set(id, controller);
+  // A question to the device is answered over the connection it came over, and only there.
+  const over = msg['kind'] === 'device' ? connection : undefined;
   let answer: unknown;
   try {
     if (msg['kind'] === 'approve') {
@@ -345,13 +358,19 @@ async function onRequest(msg: Record<string, unknown>): Promise<void> {
       answer = await Promise.race([decided, new Promise((resolve) => controller.signal.addEventListener('abort', () => resolve({}), { once: true }))]);
     } else if (msg['kind'] === 'interaction') {
       answer = await interaction(msg, controller.signal).catch(() => ({ done: false }));
+    } else if (msg['kind'] === 'device') {
+      if (over === undefined) return;
+      deviceQuestions.add(id);
+      answer = await shell.device.answer(msg['device'], { app: msg['app'] as never, agent: msg['agent'] as never, signal: controller.signal });
     } else return;
   } finally {
     withdrawals.delete(id);
+    deviceQuestions.delete(id);
   }
   if (!shown.has(id) || controller.signal.aborted) return;
   shown.delete(id);
-  await post('answer', JSON.stringify({ id, answer })).catch(() => {});
+  // The connection the answer comes over tells the host which page the person acted in.
+  await post('answer', JSON.stringify({ id, answer, ...(connection === undefined ? {} : { connection }) })).catch(() => {});
 }
 
 function onWithdrawn(id: unknown): void {
@@ -374,7 +393,11 @@ function onHost(text: string): void {
   else if (msg['type'] === 'withdrawn') onWithdrawn(msg['id']);
 }
 
-const events = new EventSource(at('events'));
+// What this browser lets the page do with the device is said in the address of the stream itself, so the host knows it
+// from the first moment of every connection, also for what the app does as it opens. A page that can do none says nothing.
+const can = shell.device.can();
+const said = [can.position ? 'position' : '', can.clipboardWrite ? 'copy' : '', can.clipboardRead ? 'paste' : ''].filter((word) => word !== '').join('+');
+const events = new EventSource(at(said === '' ? 'events' : `events/${said}`));
 events.addEventListener('open', () => {
   // Nothing on a stream is acted on, and nothing is sent, until its first event proved it the host's; the connection
   // is shown as back only then.
@@ -395,6 +418,7 @@ events.addEventListener('connection', (event) => {
   if (typeof id !== 'string') return;
   // A new stream is a new connection: the session starts again over it once the host says the app is open.
   stopSession();
+  endDeviceQuestions();
   connection = id;
   lastState = undefined;
   putBackManifest();
@@ -417,6 +441,7 @@ events.addEventListener('error', () => {
   // The session over that stream is over: a new one starts once another stream's first event proved it and the host
   // says the app is open.
   stopSession();
+  endDeviceQuestions();
   connection = undefined;
   // Nothing is shown about the connection until it is lost. From now on the view that stays is inert and loads nothing
   // more, until a view is drawn again over a stream that proved itself.
