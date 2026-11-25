@@ -160,15 +160,63 @@ export interface HostDiagnostic extends ViewDiagnostic {
   detail?: string;
 }
 
-/** One main section of the app, as the definition's `navigation` lists it, while it is offered. */
+/**
+ * One main section of the app while it is offered: a section the
+ * definition's `navigation` lists, or one of those a repeated section offers
+ * for the elements of its list.
+ */
 export interface Section {
+  /**
+   * What `chooseSection` takes. For a section that has neither `each` nor
+   * `with`, the name of its view; otherwise a key of the session's own that
+   * stays the same while the section's element keeps its `each` key.
+   */
+  key: string;
   view: string;
   /** The evaluated label, or the view's name when it cannot be evaluated. */
   label: string;
   /** A semantic icon name, or `null`. */
   icon: string | null;
-  /** Whether the section's view is at the bottom of the navigation stack. */
+  /** How many things wait in the section, a whole number not below zero, or `null`. A painter shows it when it is above zero. */
+  count: number | null;
+  /**
+   * Whether this is the section to mark: its view is at the bottom of the
+   * navigation stack with an input equal to the one it opens with. At most
+   * one section is current, the first such.
+   */
   current: boolean;
+}
+
+/**
+ * What one declared section or repeated section offers, as places in
+ * `ResolvedSurface.sections`, in order: one for a section, any number for a
+ * repeated section.
+ */
+export interface NavigationSectionItem {
+  kind: 'section';
+  sections: number[];
+  /**
+   * How many of what it would offer were left out because the navigation
+   * offers at most 200 sections, or because the cost of resolving the
+   * navigation was spent: for a repeated section, the elements of its list
+   * not looked at; for a section, 1 when it was left out.
+   */
+  leftOut: number;
+}
+
+/** A group of sections under a heading, offered while its `when` holds, also when none of its sections is offered. */
+export interface NavigationGroupItem {
+  kind: 'group';
+  /** The evaluated heading, or an empty text when it cannot be evaluated. */
+  heading: string;
+  items: NavigationSectionItem[];
+}
+
+/** How the offered sections are arranged: the declared entries that offer something, in order. */
+export interface ResolvedNavigation {
+  items: (NavigationSectionItem | NavigationGroupItem)[];
+  /** How many sections were left out in all, so a painter can say that there are more. */
+  leftOut: number;
 }
 
 /** One view of the navigation stack that is shown. */
@@ -237,8 +285,10 @@ export interface ResolvedSurface {
   ended: boolean;
   /** Why the session ended, once it has; `null` while it goes on. */
   end: ViewEnd | null;
-  /** The app's main sections that are offered, in order, or `null` when the app declares no `navigation`. */
+  /** The app's main sections that are offered, in order, inside groups too, or `null` when the app declares no `navigation`. */
   sections: Section[] | null;
+  /** How `sections` are arranged in groups and what was left out, or `null` when the app declares no `navigation`. */
+  navigation: ResolvedNavigation | null;
   /** The views shown, bottom first; the last is the top of the navigation stack. */
   views: ShownView[];
   /** How many views the navigation stack holds. */
@@ -277,8 +327,12 @@ export interface ViewSession {
   input(key: string, prop: string, value: unknown): Promise<SessionResult>;
   /** The person asked to go back to the previous view. */
   back(): Promise<SessionResult>;
-  /** The person chose one of the offered sections: the navigation stack is replaced by its view. */
-  chooseSection(view: string): Promise<SessionResult>;
+  /**
+   * The person chose one of the offered sections, named by its `key`: the
+   * navigation stack is replaced by its view, opened with its input. A key
+   * that is no longer offered changes nothing and is refused.
+   */
+  chooseSection(key: string): Promise<SessionResult>;
   /** The person answered a pending question. */
   answer(question: string, yes: boolean): Promise<SessionResult>;
   /** The painter shows this many views of the stack at a time, 1 to 3. */

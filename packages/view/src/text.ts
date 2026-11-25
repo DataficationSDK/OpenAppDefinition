@@ -4,7 +4,7 @@
  * a browser. The output depends only on the tree, so it is deterministic.
  */
 import { isObject } from './json.ts';
-import type { Json, Question, ResolvedSurface, ViewNode } from './types.ts';
+import type { Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
 
 const CORE = 'org.openappdefinition.core:';
 
@@ -378,11 +378,37 @@ function index(node: ViewNode, byKey: Map<string, ViewNode>): void {
   for (const c of node.children) index(c, byKey);
 }
 
+/**
+ * The offered sections on one line, in order: each with its label, view,
+ * icon and a count above zero, the current one marked with `*`; a group as
+ * its heading in square brackets before its sections; and how many more
+ * were left out.
+ */
+function sectionsText(surface: ResolvedSurface): string {
+  const sections = surface.sections ?? [];
+  const one = (s: Section): string => `${s.current ? '*' : ''}${q(s.label)} (${word(s.view)}${s.icon === null ? '' : `, icon ${word(s.icon)}`}${typeof s.count === 'number' && s.count > 0 ? `, count ${s.count}` : ''})`;
+  const nav = surface.navigation;
+  const parts: string[] = [];
+  if (nav === null || nav === undefined || !Array.isArray(nav.items)) parts.push(...sections.map(one));
+  else {
+    const items = (list: NavigationSectionItem[]): string[] => list.flatMap((item) => item.sections.map((i) => sections[i]).filter((s): s is Section => s !== undefined).map(one));
+    for (const item of nav.items) {
+      if (item.kind === 'group') {
+        const inner = items(item.items);
+        parts.push(`[${q(item.heading)}]${inner.length === 0 ? '' : ` ${inner.join(', ')}`}`);
+      } else parts.push(...items([item]));
+    }
+  }
+  if (parts.length === 0) parts.push('(none offered)');
+  const more = nav?.leftOut ?? 0;
+  return `${parts.join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+}
+
 /** Renders a resolved surface as an indented plain-text outline: the sections, every shown view, waiting questions and diagnostics. */
 export function renderText(surface: ResolvedSurface): string {
   const out: string[] = [];
   if (surface.ended) out.push(surface.end === null ? 'session ended' : `session ended (${word(surface.end.reason)})`);
-  if (surface.sections !== null) out.push(`sections: ${surface.sections.length === 0 ? '(none offered)' : surface.sections.map((s) => `${s.current ? '*' : ''}${q(s.label)} (${word(s.view)}${s.icon === null ? '' : `, icon ${word(s.icon)}`})`).join(', ')}`);
+  if (surface.sections !== null) out.push(`sections: ${sectionsText(surface)}`);
   const views = surface.views;
   const header = (i: number): string => {
     const v = views[i]!;

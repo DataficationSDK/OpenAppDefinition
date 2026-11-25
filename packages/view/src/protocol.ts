@@ -11,7 +11,7 @@
  *   { v, type: 'event', id, key, name, payload? }
  *   { v, type: 'input', id, key, prop, value }
  *   { v, type: 'back', id }
- *   { v, type: 'section', id, view }
+ *   { v, type: 'section', id, key }
  *   { v, type: 'answer', id, question, yes }
  *   { v, type: 'shown', id, count }
  *   { v, type: 'mode', id, mode }
@@ -39,7 +39,7 @@ export type ClientMessage =
   | { v: 2; type: 'event'; id: number; key: string; name: string; payload?: unknown }
   | { v: 2; type: 'input'; id: number; key: string; prop: string; value: unknown }
   | { v: 2; type: 'back'; id: number }
-  | { v: 2; type: 'section'; id: number; view: string }
+  | { v: 2; type: 'section'; id: number; key: string }
   | { v: 2; type: 'answer'; id: number; question: string; yes: boolean }
   | { v: 2; type: 'shown'; id: number; count: number }
   | { v: 2; type: 'mode'; id: number; mode: string | null };
@@ -181,9 +181,9 @@ export function serveSession(session: ViewSession, transport: ViewTransport, opt
         answer(id, () => session.back());
         return;
       case 'section': {
-        const view = msg['view'];
-        if (!boundedString(view, MAX_NAME)) return malformed();
-        answer(id, () => session.chooseSection(view));
+        const key = msg['key'];
+        if (!boundedString(key, MAX_KEY)) return malformed();
+        answer(id, () => session.chooseSection(key));
         return;
       }
       case 'answer': {
@@ -259,6 +259,7 @@ export function emptySurface(): ResolvedSurface {
     ended: false,
     end: null,
     sections: null,
+    navigation: null,
     views: [],
     depth: 0,
     canGoBack: false,
@@ -276,6 +277,7 @@ function isSurface(v: unknown): v is ResolvedSurface {
     typeof v['ended'] === 'boolean' &&
     (v['end'] === null || (isObject(v['end']) && END_REASONS.includes(v['end']['reason'] as never))) &&
     (v['sections'] === null || Array.isArray(v['sections'])) &&
+    (v['navigation'] === undefined || v['navigation'] === null || (isObject(v['navigation']) && Array.isArray(v['navigation']['items']))) &&
     Array.isArray(v['views']) &&
     v['views'].every((x) => isObject(x) && (x['root'] === null || isObject(x['root']))) &&
     Array.isArray(v['questions']) &&
@@ -347,8 +349,8 @@ export class RemoteSession implements ViewSession {
     return this.request((id) => ({ v: 2, type: 'back', id }));
   }
 
-  chooseSection(view: string): Promise<SessionResult> {
-    return this.request((id) => ({ v: 2, type: 'section', id, view }));
+  chooseSection(key: string): Promise<SessionResult> {
+    return this.request((id) => ({ v: 2, type: 'section', id, key }));
   }
 
   answer(question: string, yes: boolean): Promise<SessionResult> {

@@ -60,8 +60,8 @@ test('sections: the offered ones in order, with evaluated labels, icons and the 
   const { app, session } = await open(desk);
   let s = session.current().sections;
   assert.deepEqual(s, [
-    { view: 'tickets', label: 'Tickets', icon: 'chat', current: true },
-    { view: 'settings', label: 'settings', icon: null, current: false },
+    { key: 'tickets', view: 'tickets', label: 'Tickets', icon: 'chat', count: null, current: true },
+    { key: 'settings', view: 'settings', label: 'settings', icon: null, count: null, current: false },
   ]);
   // Sections follow state as a title does.
   assert.equal(code(await app.invoke('promote', {}, { surface: null })), 'ok');

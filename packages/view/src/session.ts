@@ -1,7 +1,7 @@
 /**
  * A visual session for one person: the current surface, a subscription that
  * fires after it changes, and the things a person can do. Every request
- * names a node by key, a section by its view, or a question by its id, and
+ * names a node by key, a section by its key, or a question by its id, and
  * is checked against what the presenter itself recorded; the painter never
  * supplies locals, pointers, steps or state paths. Requests run one at a
  * time, in order, and each returns a plain result.
@@ -14,10 +14,12 @@ import { cutToFit, deepFreeze, isObject, messageOf, own, toJson } from './json.t
 import type { ControlModel, EventContext, EventNode, EventOutcome, ModelServices } from './model.ts';
 import { Evaluator, bindingContext, errorText, inputDefaults, resolveView } from './resolver.ts';
 import type { NodeRecord, OutputWrite } from './resolver.ts';
+import { resolveNavigation } from './navigation.ts';
+import type { NavigationResult } from './navigation.ts';
 import { NavigationStack } from './stack.ts';
 import type { StackEntry } from './stack.ts';
 import { SupportDecider } from './support.ts';
-import type { FileRefLike, HostDiagnostic, Json, NodeError, Question, ResolvedSurface, Section, SessionLimits, SessionOptions, SessionResult, ShownView, ViewDiagnostic, ViewEndReason, ViewError, ViewSession } from './types.ts';
+import type { FileRefLike, HostDiagnostic, Json, NodeError, Question, ResolvedSurface, SessionLimits, SessionOptions, SessionResult, ShownView, ViewDiagnostic, ViewEndReason, ViewError, ViewSession } from './types.ts';
 
 export const DEFAULT_LIMITS: Required<SessionLimits> = { maxNodes: 10000, maxInstances: 2000, maxPending: 256, maxStack: 64, maxDepth: 128, maxWork: 50000 };
 
@@ -25,8 +27,6 @@ export const DEFAULT_LIMITS: Required<SessionLimits> = { maxNodes: 10000, maxIns
 export const MAX_SHOWN = 3;
 /** Most confirmations waiting for an answer at once; a further one is declined. */
 export const MAX_QUESTIONS = 4;
-/** Most main sections read from `navigation`. */
-const MAX_SECTIONS = 12;
 /** Longest action input carried with a question, as JSON text with its cut marks. Long texts are cut to fit; an input that does not fit even so is declined. */
 const MAX_QUESTION_INPUT = 16384;
 const MAX_QUESTION_TEXT = 2048;
@@ -34,6 +34,8 @@ const MAX_QUESTION_TEXT = 2048;
 const MODE = /^[a-z][a-zA-Z0-9]*$/;
 const MAX_KEY = 16384;
 const MAX_NAME = 128;
+/** Longest section key: a view's name, or the place of a section and an element's key text. */
+const MAX_SECTION_KEY = 512;
 const MAX_NOTES = 10;
 
 /** The refusals the session makes in its own words, never the app's, told apart by `LocalSession.refusedHere`. */
@@ -293,14 +295,17 @@ export class LocalSession implements ViewSession {
     });
   }
 
-  chooseSection(view: string): Promise<SessionResult> {
+  chooseSection(key: string): Promise<SessionResult> {
     return this.serialize(true, async () => {
-      if (typeof view !== 'string' || view.length > MAX_NAME) return refuse('a section is named by its view');
-      // `when` decides what is offered: only an offered section can be chosen.
-      if (!(this.sections() ?? []).some((s) => s.view === view)) return refuse('that is not a section the app offers now');
-      const checked = this.checkInput(view, {});
-      if (!checked.ok) return refuse(checked.message, 'action.invalidInput');
-      this.stack.choose(view, checked.input);
+      if (typeof key !== 'string' || key.length > MAX_SECTION_KEY) return refuse('a section is named by its key');
+      // `when` decides what is offered: only a section offered now can be chosen, with the input it opens with now.
+      const target = this.navigation()?.targets.get(key);
+      if (target === undefined) {
+        // A key no longer offered changes nothing; the painter is sent the navigation as it is now.
+        this.resolveNow();
+        return refuse('that section is not offered now');
+      }
+      this.stack.choose(target.view, target.input);
       this.viewChanged();
       this.resolveNow();
       return { ok: true };
@@ -751,14 +756,14 @@ export class LocalSession implements ViewSession {
    * Checks a view's input against its field map. A failure's `message` names the view only when it is one
    * of the app's views; `detail`, which may name values, goes to the host only.
    */
-  private checkInput(view: string, input: unknown): { ok: true; input: Record<string, Json> } | { ok: false; message: string; detail: string } {
+  private checkInput(view: string, input: unknown, quiet = false): { ok: true; input: Record<string, Json> } | { ok: false; message: string; detail: string } {
     const v = own(own(own(own(this.app.definition, 'surfaces'), 'visual'), 'views'), view);
     if (typeof view !== 'string' || !isObject(v)) return { ok: false, message: 'the app has no such view', detail: `view: ${String(view).slice(0, 64)}` };
     const fields = isObject(v['input']) ? v['input'] : {};
     const given = input === undefined || input === null ? {} : input;
     if (!isObject(given)) return { ok: false, message: `the input of ${view} must be an object`, detail: `the input of ${view} must be an object` };
     const extra = new Set(Object.keys(given).filter((k) => !Object.hasOwn(fields, k)));
-    if (extra.size > 0) this.note('view.navigate', `${view} was given input it does not take; it is dropped`, `fields: ${[...extra].join(', ').slice(0, 128)}`);
+    if (extra.size > 0 && !quiet) this.note('view.navigate', `${view} was given input it does not take; it is dropped`, `fields: ${[...extra].join(', ').slice(0, 128)}`);
     const checked = checkFields(this.app.linked, fields as Record<string, never>, given, extra);
     if (!checked.ok) return { ok: false, message: `${view} cannot open: its input does not fit`, detail: `${view} cannot open: ${checked.message}` };
     return { ok: true, input: { ...inputDefaults(fields), ...checked.value } };
@@ -824,27 +829,18 @@ export class LocalSession implements ViewSession {
     }
   }
 
-  /** The offered main sections, or `null` when the app declares no navigation. */
-  private sections(): Section[] | null {
-    const nav = own(own(own(this.app.definition, 'surfaces'), 'visual'), 'navigation');
-    if (!Array.isArray(nav)) return null;
-    const views = own(own(own(this.app.definition, 'surfaces'), 'visual'), 'views');
-    const bottom = this.stack.bottom()?.view;
-    const scope = { surface: 'visual' as const };
-    const out: Section[] = [];
-    for (const item of nav.slice(0, MAX_SECTIONS)) {
-      if (!isObject(item) || typeof item['view'] !== 'string' || !isObject(own(views, item['view']))) continue;
-      const view = item['view'];
-      // A when that cannot be evaluated counts as not true; a label that cannot be evaluated is the view's name.
-      if (Object.hasOwn(item, 'when')) {
-        const w = this.evaluator.expression(this.app, item, 'when', scope);
-        if (!w.ok || w.value !== true) continue;
-      }
-      const l = Object.hasOwn(item, 'label') ? this.evaluator.value(this.app, item, 'label', scope) : undefined;
-      const label = l?.ok === true && (typeof l.value === 'string' || typeof l.value === 'number' || typeof l.value === 'boolean') ? String(l.value) : view;
-      out.push({ view, label: label.slice(0, 256), icon: typeof item['icon'] === 'string' ? item['icon'].slice(0, 64) : null, current: view === bottom });
-    }
-    return out;
+  /** The main navigation as it is now, or `null` when the app declares none. */
+  private navigation(): NavigationResult | null {
+    const bottom = this.stack.bottom();
+    return resolveNavigation({
+      app: this.app,
+      evaluator: this.evaluator,
+      bottom: bottom === undefined ? undefined : { view: bottom.view, input: bottom.input },
+      open: (view, input) => {
+        const checked = this.checkInput(view, input, true);
+        return checked.ok ? checked.input : undefined;
+      },
+    });
   }
 
   private currency(): string | null {
@@ -860,6 +856,7 @@ export class LocalSession implements ViewSession {
       ended: false,
       end: null,
       sections: null,
+      navigation: null,
       views,
       depth: this.stack?.depth ?? 0,
       canGoBack: (this.stack?.depth ?? 0) > 1,
@@ -920,7 +917,14 @@ export class LocalSession implements ViewSession {
     views.push(...resolved.reverse());
     this.records = records;
     for (const k of [...this.errors.keys()]) if (!records.has(k)) this.errors.delete(k);
-    const body = { ...this.body(0, views, diagnostics), sections: this.sections() };
+    let nav: NavigationResult | null = null;
+    try {
+      nav = this.navigation();
+    } catch (e) {
+      this.note('view.failed', 'the navigation could not be resolved', messageOf(e));
+    }
+    if (nav !== null) diagnostics.push(...nav.diagnostics);
+    const body = { ...this.body(0, views, diagnostics), sections: nav?.sections ?? null, navigation: nav?.navigation ?? null };
     const text = JSON.stringify(body);
     if (text !== this.text) {
       this.text = text;
