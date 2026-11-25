@@ -1,0 +1,47 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Steps that wait on a person, each before every change of its work."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [
+    {
+      "name": "read",
+      "kind": "capability",
+      "reason": "Show your items.",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.read",
+          "description": "Read your items.",
+          "sensitivity": "low"
+        }
+      ]
+    },
+    {
+      "name": "write",
+      "kind": "capability",
+      "reason": "Keep your items.",
+      "required": true,
+      "personal": false,
+      "capability": "store",
+      "contract": "com.example.semantic-test:store",
+      "scopes": [
+        {
+          "name": "store.write",
+          "description": "Change your items.",
+          "sensitivity": "medium"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

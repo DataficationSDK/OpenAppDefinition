@@ -1,0 +1,215 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-fixture”, version “1.0.0”.
+- Its author describes it as: “Steps that wait on a person, each before every change of its work.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers 8 actions.
+- On its own: it fetches items from outside services by itself, at the moments listed with each.
+- Outside services: store (required).
+- Permissions: it asks for 2 permissions.
+- It can change data held by: store (save).
+- People use it on 2 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Picked
+    - Stored. It starts as nothing.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds any value.
+
+* Count
+    - Stored. It starts as 0.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a whole number.
+
+* Items
+    - Fetched by asking store to list.
+    - It is fetched again when someone opens the app and when a value it is fetched with changes.
+    - Each person who uses the app has their own copy, fetched on their behalf. The app cannot change it; it shows what the service returned last.
+    - It holds any value.
+
+WHAT IT CAN DO (8)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Choose
+    Described as: “Pick an item and keep it.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Call store to pick, keeping the result as chosen
+        - Set picked to chosen
+
+* Choose two
+    Described as: “Pick two items in a row, then keep the second.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Call store to pick, keeping the result as first
+        - Call store to pick, keeping the result as chosen
+        - Set picked to chosen
+
+* Look then choose
+    Described as: “Read the items, then pick one.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Call store to list, keeping the result as all
+        - Keep all as known for the steps that follow
+        - Ask for items to be fetched again now, without waiting for it
+        - Call store to pick, keeping the result as chosen
+        - Set picked to chosen
+
+* Choose unless many
+    Described as: “Pick an item unless there are many; counting ends the work.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - If count is more than 9:
+            - Set count to count plus 1
+            - Finish, giving back nothing
+        - Call store to pick, keeping the result as chosen
+        - Set picked to chosen
+
+* Choose or note
+    Described as: “Pick an item; when that fails, count it.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Call store to pick, keeping the result as chosen
+            - If that fails:
+                - Set count to count plus 1
+                - Then it carries on with the next step, with chosen set to nothing.
+        - Set picked to chosen
+
+* Bump
+    Described as: “Count one more.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set count to count plus 1
+
+* Reset
+    Described as: “Start counting again.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking, with the app’s own words: “This sets the count back to zero.”
+    - What it does:
+        - Set count to 0
+
+* Confirmed choose
+    Described as: “Confirm, then pick.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It asks a person to confirm before it runs: always when an agent starts it, and normally when a person does. The person is shown the action, its input and who is asking.
+    - What it does:
+        - Call store to pick, keeping the result as chosen
+        - Set picked to chosen
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules, but it still fetches values from outside services by itself, as described with each.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE (1)
+-----------------------------
+
+Each outside service is named by what it does, not by who provides it. Your host connects a provider, and the app can use a service only as far as the permissions below allow.
+
+* Store
+    Described as: “Your items.”
+    - Its contract “t:store” is for: “Keep items in a remote collection.”
+    - Required: the app does not load without it.
+    - It is set up with:
+        - Collection: “items”
+    - The app uses it to:
+        - List (only reads), for fetching items and the action look then choose.
+        - Pick (only reads), asking you each time, for the action choose, the action choose two, the action look then choose, the action choose unless many, the action choose or note and the action confirmed choose.
+    - Permissions asked for on it: read and write.
+
+WHAT IT ASKS PERMISSION FOR (2)
+-------------------------------
+
+These are requests, not permissions already given: you or your host approve them, and the host can give less than asked but never more.
+
+* Read
+    Reason given: “Show your items.”
+    - It asks to use store for:
+        - “store.read”: “Read your items.” Sensitivity: low.
+    - This lets it:
+        - List (only reads): “List items.”
+        - Page (only reads): “List items one page at a time.”
+        - Pick (only reads): “Ask the person to pick an item.”
+    - It also lets the app be told when: changed.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+* Write
+    Reason given: “Keep your items.”
+    - It asks to use store for:
+        - “store.write”: “Change your items.” Sensitivity: medium.
+    - This lets it:
+        - Save (changes data the service holds): “Save an item.”
+    - It also lets the app be told when: saved.
+    - No limit on how often is asked for.
+    - No time limit is asked for.
+    - The app’s owner answers it once for everyone who uses this copy of the app; other people who use it are shown it but not asked.
+    - Required: it is asked before the app opens, and if it is declined, the app does not load.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (2)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* The screen home
+    - This is the first screen.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Busy: yes or no (it starts as false).
+    - From here you can start: choose and bump.
+
+* The screen start
+    - From here you can start: reset and bump.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+Outside services are connected by the host, which decides how they reach the network.
+
+ROLES
+-----
+
+It names no roles.

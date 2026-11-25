@@ -272,12 +272,13 @@ test('the person\'s own question leaves the surface when the work that asked it 
   assert.equal(state(app)['wiped'], false);
   await session.dispose();
   // A handler that asks twice: the first question, unanswered in time, leaves the surface while the handler goes on to ask the second.
+  // A person is asked only before the work changes anything, so the first action, which the handler runs before the second, changes nothing.
   const twice = viewDef(
     { control: 'core:button', id: 'both', props: { label: 'Both' }, on: { press: [{ run: 'wipe', as: 'w', orElse: null }, { run: 'sell', with: { buyer: 'Ann' } }] } },
     {
       state: { stock: { type: 'integer', initial: 2 }, wiped: { type: 'boolean', initial: false } },
       actions: {
-        wipe: { description: 'Wipe everything.', confirm: true, steps: [{ set: 'state.wiped', to: true }] },
+        wipe: { description: 'Look at everything before wiping it.', confirm: true, steps: [] },
         sell: { description: 'Sell one item.', input: { buyer: { type: 'string', description: 'Who buys.' } }, confirm: true, steps: [{ set: 'state.stock', to: '=state.stock - 1' }] },
       },
     },

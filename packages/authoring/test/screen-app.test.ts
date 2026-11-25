@@ -207,9 +207,10 @@ test('the first call of a code module in the life of the page is said once; the 
 });
 
 test('lines said are bounded: a burst of steps says at most a few in a second', async () => {
-  const steps = Array.from({ length: 10 }, () => ({ call: 'files.save', with: { name: 'n.txt', content: 'x', as: 'text' } }));
+  // Steps that need the person come before every change of their work, so the burst is of choices, which change nothing.
+  const steps = Array.from({ length: 10 }, () => ({ call: 'files.pick' }));
   const page = await open(
-    probe({ many: { description: 'Save many.', steps: [...steps, { set: 'state.said', to: 'Done.' }] } }, { capabilities: { files: { contract: 'core:files', description: 'Save files.' } }, grants: { save: { capability: 'files', scopes: ['files.save'], reason: 'Save.', required: false } } }),
+    probe({ many: { description: 'Choose many.', steps: [...steps, { set: 'state.said', to: 'Done.' }] } }, { capabilities: { files: { contract: 'core:files', description: 'Choose files.' } }, grants: { pick: { capability: 'files', scopes: ['files.pick'], reason: 'Choose.', required: false } } }),
   );
   await until('drawn', () => page.text().includes('many'));
   page.button('many').click();
