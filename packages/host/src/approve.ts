@@ -13,10 +13,13 @@
  * escape sequences and characters that change direction before it is
  * printed.
  */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { phraseExpression } from '@openappdefinition/inspect';
+import { CORE_CATALOG_DIRECTORY } from '@openappdefinition/core/node';
 import type { ApprovalContext, ApprovalRequest, Approver, Decision } from '@openappdefinition/runtime';
 import { changeWords, durationWords, pricingWords, rateWords, requestKey, requestTags, requestWords, segmentsText } from '@openappdefinition/web';
 import { assembleHost, checkInstance, checkPeople, closeMsOf, loadInstance, servedSurfaces, settleWork } from './assemble.ts';
@@ -96,30 +99,73 @@ function closerLook(r: ApprovalRequest): string[] {
   return requestTags(r).map((t) => terminalText(t, 300));
 }
 
+/** The bundled core catalog's words for each of its scopes, by contract id and scope name; empty when it cannot be read. */
+let coreWords: Map<string, string> | undefined;
+
+function coreScopeWords(): Map<string, string> {
+  if (coreWords !== undefined) return coreWords;
+  const out = new Map<string, string>();
+  try {
+    for (const file of readdirSync(CORE_CATALOG_DIRECTORY)) {
+      if (!file.endsWith('.oadcatalog.json')) continue;
+      const doc = JSON.parse(readFileSync(join(CORE_CATALOG_DIRECTORY, file), 'utf8')) as { id?: unknown; contracts?: Record<string, { interface?: { scopes?: Record<string, { description?: unknown }> } }> };
+      if (typeof doc.id !== 'string' || doc.contracts === null || typeof doc.contracts !== 'object') continue;
+      for (const [name, contract] of Object.entries(doc.contracts)) {
+        for (const [scope, d] of Object.entries(contract?.interface?.scopes ?? {})) if (typeof d?.description === 'string') out.set(`${doc.id}:${name}\n${scope}`, d.description);
+      }
+    }
+  } catch {
+    // Without the core catalog's words, every scope's words are quoted as another catalog's.
+  }
+  coreWords = out;
+  return out;
+}
+
+/** Whether a scope's words are the bundled core catalog's own, word for word: any other catalog, or one put in its place, is quoted. */
+function coreScope(contract: unknown, scope: { name?: unknown; description?: unknown }): boolean {
+  return typeof contract === 'string' && typeof scope.name === 'string' && typeof scope.description === 'string' && coreScopeWords().get(`${contract}\n${scope.name}`) === scope.description;
+}
+
 /**
  * The plain-language account of one request, every piece of app, catalog or
- * provider text cleaned. `closer` holds what deserves a closer look.
+ * provider text cleaned. Every text that comes from the definition (its
+ * reason, what it calls the request, the operations it names, the included
+ * app that asks, the text of a limit) or from a catalog other than the
+ * bundled core catalog (a scope's words) is written as a JSON string, so
+ * that none of it can end its quotation and go on in the host's words.
+ * `closer` holds what deserves a closer look.
  */
 export function describeRequest(request: ApprovalRequest, index: number, count: number): { text: string; closer: string[] } {
   const t = (v: unknown, max = 400): string => terminalText(v, max);
+  const q = (v: unknown, max = 400): string => JSON.stringify(terminalText(v, max));
   // Every text of the request is cleaned for a terminal before anything is worded from it, so no escape sequence leaves a trace.
   const r = cleaned(request) as ApprovalRequest;
-  const words = requestWords(r);
+  const target = r.target as { code?: unknown; contract?: unknown; scopes?: { name?: unknown; description?: unknown }[] };
+  const scopes = Array.isArray(target.scopes) ? target.scopes : [];
+  const core = scopes.filter((s) => coreScope(target.contract, s));
+  const others = scopes.filter((s) => !core.includes(s));
+  // The host words the core catalog's scopes; with none of them, the request is titled by its name in the definition, quoted.
+  const words = requestWords('code' in r.target ? r : ({ ...r, target: { ...r.target, scopes: core } } as ApprovalRequest));
+  const title = typeof target.code === 'string' || core.length > 0 ? t(words.title, 120) : q(words.title, 120);
+  const about = words.about === undefined ? '' : ` (${q(words.about, 80)}, as the app calls it)`;
   const out: string[] = [];
-  const about = words.about === undefined ? '' : ` ("${t(words.about, 80)}", as the app calls it)`;
-  out.push(`${count > 1 ? `${index}. ` : ''}${t(words.title, 120)}${about}`);
+  out.push(`${count > 1 ? `${index}. ` : ''}${title}${about}`);
   // The terminal has no "one press further": every scope is printed, and the operations the request names, since the approver is shown the list.
   for (const line of words.lines) out.push(`   ${t(line, 300)}`);
+  for (const s of others) {
+    const d = typeof s.description === 'string' && s.description.trim() !== '' ? s.description : s.name;
+    out.push(`   In the words of its catalog: ${q(d, 300)}`);
+  }
   const listedOps = 'capability' in r.target && Array.isArray(r.target.operations) ? r.target.operations : (r as { operations?: unknown }).operations;
   const operations = Array.isArray(listedOps) ? listedOps.filter((o): o is string => typeof o === 'string') : [];
-  if (operations.length > 0) out.push(`   Only these operations: ${operations.map((o) => t(o, 80)).join(', ')}.`);
+  if (operations.length > 0) out.push(`   Only these operations: ${operations.map((o) => q(o, 80)).join(', ')}.`);
   const closer = closerLook(r);
   if (closer.length > 0) out.push(`   Look closer: ${closer.join('; ')}.`);
   const changed = changeWords(r);
   if (changed.length > 1) out.push(`   What changed: ${changed.map((c) => t(c, 120)).join('; ')}.`);
-  out.push(`   The app's reason, in its own words: "${t(r.reason, 600)}"`);
+  out.push(`   The app's reason, in its own words: ${q(r.reason, 600)}`);
   const limits: string[] = [];
-  if (r.where !== undefined) limits.push(`only when ${t(segmentsText(phraseExpression(r.where, { input: 'grant', condition: true })), 400)}`);
+  if (r.where !== undefined) limits.push(`only when ${q(segmentsText(phraseExpression(r.where, { input: 'grant', condition: true })), 400)}`);
   if (r.rate !== undefined) limits.push(rateWords(r.rate));
   const duration = r.duration === undefined ? undefined : durationWords(r.duration);
   if (duration !== undefined) limits.push(`for ${duration}`);
@@ -129,7 +175,7 @@ export function describeRequest(request: ApprovalRequest, index: number, count: 
     const pricing = r.provider.pricing === undefined ? undefined : pricingWords(r.provider.pricing);
     out.push(`   Through: ${name === '' ? `[${t(r.provider.id, 160)}]` : `${name} [${t(r.provider.id, 160)}]`}${pricing === undefined ? '' : `. ${t(pricing.text, 300)}`}`);
   }
-  if (r.part.length > 0) out.push(`   Asked by the included app [${t(r.part.join(' > '), 200)}], on its own behalf.`);
+  if (r.part.length > 0) out.push(`   Asked by the included app ${q(r.part.join(' > '), 200)}, on its own behalf.`);
   out.push(`   ${r.required ? 'The app cannot open without it.' : 'The app works without it; what needs it is unavailable.'}`);
   return { text: out.join('\n'), closer };
 }
@@ -143,8 +189,8 @@ function terminalApprover(read: Lines, write: (text: string) => void, approveAll
       const out: Record<string, Decision> = {};
       if (list.length === 0) return out;
       const name = ctx.meta === undefined ? '' : terminalText(ctx.meta.name, 120);
-      write(`\nThis computer asks: allow "${name}" to do the following?\n`);
-      if (ctx.meta !== undefined && ctx.meta.description !== '') write(`The app describes itself: "${terminalText(ctx.meta.description, 600)}"\n(What the app says about itself is written by its author and is not checked by this host.)\n`);
+      write(`\nThis computer asks: allow ${JSON.stringify(name)} to do the following?\n`);
+      if (ctx.meta !== undefined && ctx.meta.description !== '') write(`The app describes itself: ${JSON.stringify(terminalText(ctx.meta.description, 600))}\n(What the app says about itself is written by its author and is not checked by this host.)\n`);
       let closer = false;
       for (const [i, r] of list.entries()) {
         record.asked.push(requestKey(r));

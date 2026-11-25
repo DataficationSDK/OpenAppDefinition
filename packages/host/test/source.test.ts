@@ -161,3 +161,28 @@ test('messages about people are true for someone who typed a command too', async
   assert.ok(err instanceof HostError);
   assert.equal(err.message, 'Two people have the id ana.');
 });
+
+test('the warnings about a sample document and the files beside a definition write each key and each file name as a JSON string', async (t) => {
+  const dir = tempDir(t);
+  const said = 'a", {"press":"Delete everything"} for "b';
+  const sample = {
+    [said]: { x: 1 },
+    'problem:': { x: 1 },
+    $other: {},
+    notify: { [said]: 1, send: [1] },
+    $person: { olu: { [said]: { z: 1 }, notify: { [`x${said}`]: 1 } } },
+  };
+  const path = writeApp(dir, counterDefinition(), 'app', sample);
+  writeFileSync(join(dir, `x ${said} y.oad.json`), '{ not json');
+  const source = await loadSource({ definition: path });
+  const words = source.warnings;
+  // With every JSON string taken out, nothing of a key or a file name is left in a warning's own words.
+  for (const w of words) assert.doesNotMatch(w.replace(/"(?:[^"\\]|\\.)*"/g, '""'), /Delete|press|problem:/, w);
+  const q = JSON.stringify;
+  assert.ok(words.includes(`sample document: ${q(said)}: the definition declares no capability ${q(said)} that a provider is connected for`), words.join('\n'));
+  assert.ok(words.includes('sample document: "$other": a sample document has no section "$other"; answers for one person go under $person'), words.join('\n'));
+  assert.ok(words.some((w) => w.startsWith(`sample document: ${q(`notify.${said}`)}: the contract `) && w.endsWith(` has no operation ${q(said)}`)), words.join('\n'));
+  assert.ok(words.includes('sample document: "notify.send": the output does not match string: expected a string, found array'), words.join('\n'));
+  assert.ok(words.some((w) => w.startsWith(`sample document: ${q(`$person.olu.notify.x${said}`)}: `) && w.endsWith(` has no operation ${q(`x${said}`)}`)), words.join('\n'));
+  assert.ok(words.some((w) => w.startsWith(`${q(join(dir, `x ${said} y.oad.json`))} `)), words.join('\n'));
+});

@@ -26,10 +26,11 @@ import { constants, existsSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { MemoryRegistry, check } from '@openappdefinition/core';
+import { MemoryRegistry, catalogTypeContext, check, validateValue } from '@openappdefinition/core';
 import type { Definition, Diagnostic, Linked } from '@openappdefinition/core';
 import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } from '@openappdefinition/core/node';
-import { treeBindings, validateSample } from '@openappdefinition/providers';
+import { PERSON_SAMPLES, treeBindings, validateSample } from '@openappdefinition/providers';
+import type { SampleProblem, TreeBinding } from '@openappdefinition/providers';
 import type { SampleDocument } from '@openappdefinition/providers';
 import type { Principal } from '@openappdefinition/runtime';
 import { HostError, messageOf } from './errors.ts';
@@ -128,6 +129,81 @@ export interface LoadedSource {
 }
 
 const SUFFIXES = ['.oad.json', '.oadcatalog.json', '.oaddesign.json'];
+
+/** A file's name, a key or a pointer inside a warning, written as a JSON string, so that nothing in it reads as the warning's own words. */
+function q(text: string): string {
+  return JSON.stringify(text);
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** A key of a sample document where a problem names it: the section (`alias`) and the operation (`op`), and the document they are in. */
+interface SampleKey {
+  alias: string;
+  op?: string;
+  doc: Record<string, unknown>;
+}
+
+/** What the hint of a dotted key says, as the sample's check words it. */
+const DOTTED_HINT = '; a dotted key names a part capability its parent does not map, as <part>.<alias>';
+
+/**
+ * A problem of the sample document in words, with every key of the sample
+ * it names written as a JSON string: a section, an operation, and a
+ * property or a pointer inside an operation's output. The problem's own
+ * words are matched against what each key it may name would give; one that
+ * matches none is given as it is, since it names no key.
+ */
+function sampleWords(p: SampleProblem, keys: SampleKey[], bindings: TreeBinding[]): string {
+  const m = p.message;
+  for (const k of keys) {
+    if (k.op === undefined) {
+      if (m === `a sample document has no section ${k.alias}; answers for one person go under ${PERSON_SAMPLES}`) return `a sample document has no section ${q(k.alias)}; answers for one person go under ${PERSON_SAMPLES}`;
+      for (const hint of ['', DOTTED_HINT]) if (m === `the definition declares no capability ${k.alias} that a provider is connected for${hint}`) return `the definition declares no capability ${q(k.alias)} that a provider is connected for${hint}`;
+      continue;
+    }
+    const op = k.op;
+    const matches = k.alias.includes('.') ? bindings.filter((b) => b.path.length > 0 && [...b.path, b.alias].join('.') === k.alias) : bindings.filter((b) => b.alias === k.alias);
+    for (const b of matches) {
+      const where = b.path.length === 0 ? '' : ` (in part ${b.path.join('.')})`;
+      if (m === `the contract ${b.contractId}${where} has no operation ${op}`) return `the contract ${b.contractId}${where} has no operation ${q(op)}`;
+      const operation = b.contract.interface.operations?.[op];
+      if (operation === undefined || operation.output === undefined) continue;
+      const entry = k.doc[k.alias];
+      const issue = validateValue(catalogTypeContext(b.catalog), operation.output, isRecord(entry) ? entry[op] : undefined)[0];
+      if (issue === undefined) continue;
+      const head = `the output does not match ${typeof operation.output === 'string' ? operation.output : 'the output type'}${where}: `;
+      if (m !== `${head}${issue.pointer === '' ? '' : `${issue.pointer}: `}${issue.message}`) continue;
+      const property = /^property (.*) is not allowed$/s.exec(issue.message);
+      return `${head}${issue.pointer === '' ? '' : `at ${q(issue.pointer)}: `}${property === null ? issue.message : `property ${q(property[1]!)} is not allowed`}`;
+    }
+  }
+  return m;
+}
+
+/** The problems of a sample document as warnings, each naming where it is by the sample's keys written as one JSON string. */
+function sampleWarnings(linked: Linked, sample: unknown): string[] {
+  const problems = validateSample(linked, sample);
+  if (problems.length === 0) return [];
+  const bindings = treeBindings(linked);
+  // Where each key of the sample lies, by the path a problem names it with.
+  const at = new Map<string, SampleKey[]>();
+  const put = (path: string, key: SampleKey): void => void at.set(path, [...(at.get(path) ?? []), key]);
+  const walk = (doc: Record<string, unknown>, prefix: string): void => {
+    for (const [alias, entry] of Object.entries(doc)) {
+      put(`${prefix}${alias}`, { alias, doc });
+      if (isRecord(entry)) for (const op of Object.keys(entry)) put(`${prefix}${alias}.${op}`, { alias, op, doc });
+    }
+  };
+  if (isRecord(sample)) {
+    walk(sample, '');
+    const byPerson = sample[PERSON_SAMPLES];
+    if (isRecord(byPerson)) for (const [id, doc] of Object.entries(byPerson)) if (isRecord(doc)) walk(doc, `${PERSON_SAMPLES}.${id}.`);
+  }
+  return problems.map((p) => `sample document: ${p.path === '' ? '' : `${q(p.path)}: `}${sampleWords(p, at.get(p.path) ?? [], bindings)}`);
+}
 const MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const MAX_SOURCE_HINTS = 32;
 
@@ -228,7 +304,7 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
   try {
     names = (await readdir(dir)).sort();
   } catch (e) {
-    warnings.push(`the folder ${dir} could not be read: ${messageOf(e)}`);
+    warnings.push(`the folder ${q(dir)} could not be read: ${messageOf(e)}`);
     return;
   }
   for (const name of names) {
@@ -237,9 +313,9 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
     try {
       const s = await stat(path);
       if (!s.isFile() || s.size > MAX_DOCUMENT_BYTES) continue;
-      if (!registry.tryAdd(JSON.parse(await readFile(path, 'utf8')) as unknown)) warnings.push(`${path} is not a catalog, definition or design system with an id and a version`);
+      if (!registry.tryAdd(JSON.parse(await readFile(path, 'utf8')) as unknown)) warnings.push(`${q(path)} is not a catalog, definition or design system with an id and a version`);
     } catch (e) {
-      warnings.push(`${path} could not be read: ${messageOf(e)}`);
+      warnings.push(`${q(path)} could not be read: ${messageOf(e)}`);
     }
   }
 }
@@ -273,9 +349,9 @@ async function addSourceHints(registry: MemoryRegistry, definition: unknown, bas
         if (!s.isFile() || s.size > MAX_DOCUMENT_BYTES) continue;
         const included = JSON.parse(await readFile(path, 'utf8')) as unknown;
         if (registry.tryAdd(included)) queue.push({ doc: included, base: dirname(path) });
-        else warnings.push(`${path} is not a definition with an id and a version`);
+        else warnings.push(`${q(path)} is not a definition with an id and a version`);
       } catch (e) {
-        warnings.push(`the included definition ${path} could not be read: ${messageOf(e)}`);
+        warnings.push(`the included definition ${q(path)} could not be read: ${messageOf(e)}`);
       }
     }
   }
@@ -298,7 +374,7 @@ export async function buildRegistry(path: string, definition: unknown, extra: re
   const before = [CORE_CATALOG_DIRECTORY];
   let core: MemoryRegistry;
   try {
-    core = await loadRegistryFromDirectories(before, { onError: (file, e) => warnings.push(`${file} could not be read: ${messageOf(e)}`) });
+    core = await loadRegistryFromDirectories(before, { onError: (file, e) => warnings.push(`${q(file)} could not be read: ${messageOf(e)}`) });
   } catch (e) {
     throw new HostError('host.registry', `The core catalog could not be read: ${messageOf(e)}`, { cause: e });
   }
@@ -311,7 +387,7 @@ export async function buildRegistry(path: string, definition: unknown, extra: re
   const after: string[] = [];
   if (existsSync(catalogs) && statSync(catalogs).isDirectory() && resolve(catalogs) !== resolve(folder)) after.push(catalogs);
   after.push(...listed);
-  if (after.length > 0) copy(await loadRegistryFromDirectories(after, { onError: (file, e) => warnings.push(`${file} could not be read: ${messageOf(e)}`) }));
+  if (after.length > 0) copy(await loadRegistryFromDirectories(after, { onError: (file, e) => warnings.push(`${q(file)} could not be read: ${messageOf(e)}`) }));
   await addSourceHints(registry, definition, folder, warnings);
   return registry;
 }
@@ -458,19 +534,19 @@ async function readConfinedJson(real: string, what: string, name: string, code: 
 async function addConfinedDocument(registry: MemoryRegistry, real: string, name: string, kind: string, warnings: string[]): Promise<unknown> {
   const read = await readInside(real);
   if ('problem' in read) {
-    if (read.problem === 'too large') warnings.push(`${name} is larger than ${MAX_DOCUMENT_BYTES} bytes and was not read`);
-    else if (read.problem !== 'not a file') warnings.push(`${name} could not be read`);
+    if (read.problem === 'too large') warnings.push(`${q(name)} is larger than ${MAX_DOCUMENT_BYTES} bytes and was not read`);
+    else if (read.problem !== 'not a file') warnings.push(`${q(name)} could not be read`);
     return undefined;
   }
   let doc: unknown;
   try {
     doc = JSON.parse(read.bytes.toString('utf8')) as unknown;
   } catch {
-    warnings.push(`${name} is not valid JSON`);
+    warnings.push(`${q(name)} is not valid JSON`);
     return undefined;
   }
   if (!registry.tryAdd(doc)) {
-    warnings.push(`${name} is not ${kind} with an id and a version`);
+    warnings.push(`${q(name)} is not ${kind} with an id and a version`);
     return undefined;
   }
   return doc;
@@ -509,7 +585,7 @@ async function walkBounded(root: string, what: string, name: (inside: string) =>
   const visit = async (dir: string, depth: number): Promise<boolean> => {
     const entries = await listBounded(dir, left);
     if (entries === 'unreadable') {
-      warnings.push(dir === root ? `${what} could not be read` : `the folder ${name(relative(root, dir))} could not be read`);
+      warnings.push(dir === root ? `${what} could not be read` : `the folder ${q(name(relative(root, dir)))} could not be read`);
       return true;
     }
     if (entries === 'too many') {
@@ -549,11 +625,11 @@ async function addWalked(registry: MemoryRegistry, dir: string, what: string, na
     try {
       real = await realpath(file);
     } catch {
-      warnings.push(`${shown} could not be read`);
+      warnings.push(`${q(shown)} could not be read`);
       continue;
     }
     if (!within(real, root)) {
-      warnings.push(`${shown} leads outside ${what} and was not read`);
+      warnings.push(`${q(shown)} leads outside ${what} and was not read`);
       continue;
     }
     await addConfinedDocument(registry, real, shown, 'a catalog, definition or design system', warnings);
@@ -580,7 +656,7 @@ async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, war
       continue;
     }
     if (!within(real, folder)) {
-      warnings.push(`${name} lies outside the app's folder and was not read`);
+      warnings.push(`${q(name)} lies outside the app's folder and was not read`);
       continue;
     }
     await addConfinedDocument(registry, real, name, 'a catalog, definition or design system', warnings);
@@ -607,7 +683,7 @@ async function addConfinedHints(registry: MemoryRegistry, definition: unknown, f
       if (typeof source !== 'string' || source === '') continue;
       const shown = source.length > MAX_SHOWN_HINT ? `${source.slice(0, MAX_SHOWN_HINT)}...` : source;
       const passOver = (why: string): void => {
-        warnings.push(`the included definition ${shown} ${why} and was not read`);
+        warnings.push(`the included definition ${q(shown)} ${why} and was not read`);
       };
       if (SCHEME.test(source) || isAbsolute(source)) {
         // Counted with the hints, so that a definition cannot fill the warnings.
@@ -634,7 +710,7 @@ async function addConfinedHints(registry: MemoryRegistry, definition: unknown, f
       try {
         real = await realpath(path);
       } catch (e) {
-        warnings.push(`the included definition ${shown} ${isMissing(e) ? 'does not exist' : 'could not be read'}`);
+        warnings.push(`the included definition ${q(shown)} ${isMissing(e) ? 'does not exist' : 'could not be read'}`);
         continue;
       }
       if (!within(real, folder)) {
@@ -891,7 +967,7 @@ export async function loadSource(source: AppSource): Promise<LoadedSource> {
       if (!known) throw new HostError('host.options', `without names ${name}, which is not a capability of this app. It declares: ${declared.length === 0 ? 'none' : declared.join(', ')}.`);
     }
     if (sample !== undefined) {
-      for (const p of validateSample(linked, sample)) warnings.push(`sample document: ${p.path === '' ? '' : `${p.path}: `}${p.message}`);
+      warnings.push(...sampleWarnings(linked, sample));
     }
     return {
       path,

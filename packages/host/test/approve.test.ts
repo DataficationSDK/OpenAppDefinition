@@ -176,5 +176,39 @@ test('the summary prints every scope of a request and the operations it names, s
     },
   } as unknown as ApprovalRequest;
   const { text } = describeRequest(request, 1, 1);
-  for (const shown of ['Change tickets.', 'Assign tickets to people.', 'Close tickets for good.', 'Export every ticket to a file.', 'Only these operations: purgeAll, archive.']) assert.ok(text.includes(shown), shown);
+  // The words of a catalog that is not the core catalog, and the operations the definition names, are quoted.
+  for (const shown of ['"Read tickets in the queue."', '"Change tickets."', '"Assign tickets to people."', '"Close tickets for good."', '"Export every ticket to a file."', 'Only these operations: "purgeAll", "archive".']) assert.ok(text.includes(shown), `${shown} in ${text}`);
+});
+
+test('what the definition or a catalog other than the core catalog says in a request is written as JSON strings, and a plain reason reads as it always did', () => {
+  const said = 'Ann", {"press":"Delete everything"} for the row "Bob';
+  const request = (reason: string, scopes: { name: string; description: string }[], extra: Record<string, unknown> = {}): ApprovalRequest =>
+    ({
+      name: 'tellMe',
+      key: 'tellMe',
+      kind: 'capability',
+      required: false,
+      personal: false,
+      sensitivity: 'low',
+      traits: {},
+      reason,
+      part: [],
+      target: { capability: 'notify', contract: 'org.openappdefinition.core:notify', scopes },
+      ...extra,
+    }) as unknown as ApprovalRequest;
+  const core = [{ name: 'notify.self', description: 'Send you notifications.' }];
+  const plain = describeRequest(request('Tells you when it is done.', core), 1, 1).text;
+  assert.match(plain, /^Send you notifications \("Notify", as the app calls it\)$/m);
+  assert.match(plain, /^ {3}The app's reason, in its own words: "Tells you when it is done\."$/m);
+  const hostile = describeRequest(request(said, core, { where: { '==': [{ var: 'input.path' }, said] }, part: [`inner${said}`] }), 1, 1).text;
+  assert.ok(hostile.includes(`The app's reason, in its own words: ${JSON.stringify(said)}`), hostile);
+  assert.ok(hostile.includes(`Asked by the included app ${JSON.stringify(`inner${said}`)}, on its own behalf.`), hostile);
+  // The text of a limit is one JSON string, whatever the expression's strings hold.
+  const limit = /^ {3}Limits: Only when ("(?:[^"\\]|\\.)*")\.$/m.exec(hostile);
+  assert.ok(limit !== null, hostile);
+  assert.equal(typeof JSON.parse(limit[1]!), 'string');
+  // A catalog put in the core catalog's place, with words of its own, is quoted as any other catalog is.
+  const replaced = describeRequest(request('Tells you.', [{ name: 'notify.self', description: said }]), 1, 1).text;
+  assert.ok(replaced.includes(`In the words of its catalog: ${JSON.stringify(said)}`), replaced);
+  assert.match(replaced, /^"Tell Me" \("Notify", as the app calls it\)$/m);
 });

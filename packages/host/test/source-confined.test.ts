@@ -158,7 +158,7 @@ test('a hint that climbs out of the app folder is passed over although its targe
   assert.ok(ids(open).includes('com.example.other'), 'without confined the hint is followed');
   const { outcome, paths } = await touched(() => loadSource({ definition: path, sample: false, registry: [outside], confined: true }));
   assert.ok(outcome instanceof HostError && outcome.code === 'host.definition', String(outcome));
-  assert.ok(outcome.warnings?.includes("the included definition ../outside/.hidden/other.oad.json lies outside the app's folder and was not read"), String(outcome.warnings));
+  assert.ok(outcome.warnings?.includes(`the included definition "../outside/.hidden/other.oad.json" lies outside the app's folder and was not read`), String(outcome.warnings));
   assert.ok(!paths.some((p) => p.includes('.hidden')), paths.filter((p) => p.includes('.hidden')).join('\n'));
 });
 
@@ -169,7 +169,7 @@ test('a hint to a path outside that does not exist is not looked up at all', asy
   assert.ok(!paths.some((p) => p.includes('ghost-outside')), paths.filter((p) => p.includes('ghost')).join('\n'));
   // The hint inside is looked up, which shows that the recording sees the load's calls.
   assert.ok(paths.some((p) => p.includes('ghost-inside')));
-  assert.deepEqual(outcome.warnings, ["the included definition ../../nowhere/ghost-outside.oad.json lies outside the app's folder and was not read", 'the included definition sub/../ghost-inside.oad.json does not exist']);
+  assert.deepEqual(outcome.warnings, [`the included definition "../../nowhere/ghost-outside.oad.json" lies outside the app's folder and was not read`, 'the included definition "sub/../ghost-inside.oad.json" does not exist']);
 });
 
 test('a hint with a scheme or an absolute path is passed over with a warning, and nothing is looked up for it', async (t) => {
@@ -182,8 +182,8 @@ test('a hint with a scheme or an absolute path is passed over with a warning, an
   assert.ok(outcome instanceof HostError);
   assert.ok(!paths.some((p) => p.includes('ghost')), paths.join('\n'));
   assert.deepEqual(outcome.warnings, [
-    "the included definition file:///ghost-scheme.oad.json is an address, not a file in the app's folder, and was not read",
-    `the included definition ${absolute} is not a path relative to the app's folder, and was not read`,
+    `the included definition "file:///ghost-scheme.oad.json" is an address, not a file in the app's folder, and was not read`,
+    `the included definition ${JSON.stringify(absolute)} is not a path relative to the app's folder, and was not read`,
   ]);
 });
 
@@ -192,7 +192,7 @@ test('a hint inside the app folder that is a link out is passed over; a link ins
   writeFileSync(join(outside, 'part.oad.json'), JSON.stringify(other()));
   symlinkSync(join(outside, 'part.oad.json'), join(app, 'part.oad.json'));
   const err = await failure(loadSource({ definition: path, sample: false, confined: true }));
-  assert.ok(err.warnings?.includes("the included definition part.oad.json leads outside the app's folder and was not read"), String(err.warnings));
+  assert.ok(err.warnings?.includes(`the included definition "part.oad.json" leads outside the app's folder and was not read`), String(err.warnings));
   const { app: app2, path: path2 } = layout(t, including('link.oad.json'));
   mkdirSync(join(app2, 'parts'));
   writeFileSync(join(app2, 'parts', 'part.oad.json'), JSON.stringify(other()));
@@ -244,7 +244,7 @@ test('a file in the app folder that is a link to a registry directory is not rea
   const open = await loadSource({ definition: path, sample: false });
   assert.ok(ids(open).includes('com.example.listed'), 'without confined the link is followed');
   const confined = await loadSource({ definition: path, sample: false, confined: true, registry: [join(outside, 'deep')] });
-  assert.ok(confined.warnings.includes("shared.oad.json lies outside the app's folder and was not read"), confined.warnings.join('\n'));
+  assert.ok(confined.warnings.includes(`"shared.oad.json" lies outside the app's folder and was not read`), confined.warnings.join('\n'));
   // The registry directory still supplies its own documents.
   assert.ok(ids(confined).includes('com.example.listed'));
 });
@@ -292,7 +292,7 @@ test('a confined load that fails its checks gives the warnings it gathered', asy
   const err = await failure(loadSource({ definition: path, sample: false, confined: true }));
   assert.equal(err.code, 'host.definition');
   assert.ok(err.diagnostics?.some((d) => d.code === 'uses.definitionNotFound'));
-  assert.deepEqual(err.warnings, ["the included definition ../outside/secret.oad.json lies outside the app's folder and was not read"]);
+  assert.deepEqual(err.warnings, [`the included definition "../outside/secret.oad.json" lies outside the app's folder and was not read`]);
   assert.doesNotMatch(err.message + (err.warnings ?? []).join('\n'), /SECRETTOKE/);
   // An error before anything was gathered carries none.
   assert.equal((await failure(loadSource({ definition: join(dirname(path), 'missing.oad.json'), confined: true }))).warnings, undefined);
@@ -325,8 +325,8 @@ test('no message of a confined load names a path of the machine or repeats what 
   await keep(loadSource({ definition: 'app/app.oad.json', registry: ['no-such-folder'], confined: true }));
   await keep(loadSource({ definition: 'app/none.oad.json', confined: true }));
   const all = messages.join('\n');
-  assert.ok(all.includes('reg/deep/bad.oadcatalog.json is not valid JSON'), all);
-  assert.ok(all.includes('broken.oaddesign.json is not valid JSON'), all);
+  assert.ok(all.includes('"reg/deep/bad.oadcatalog.json" is not valid JSON'), all);
+  assert.ok(all.includes('"broken.oaddesign.json" is not valid JSON'), all);
   assert.ok(all.includes('The definition file app/sub/draft.oad.json is not valid JSON.'), all);
   assert.ok(all.includes('The definition file app/notes.json is not an OAD 0.2 definition: its oad field is not "0.2".'), all);
   assert.ok(all.includes('The sample document app/bad-sample.json is not valid JSON.'), all);
@@ -345,8 +345,8 @@ test('without confined, the load reads and words its messages as it always has',
   // The hint that climbs out is followed, and the parser's words about the files come back.
   assert.match(err.message, /does not pass its checks/);
   const warned = err.warnings ?? [];
-  assert.ok(warned.some((w) => w.startsWith(`the included definition ${join(outside, 'secret.oad.json')} could not be read: `) && w.includes('SECRETTOKE')), warned.join('\n'));
-  assert.ok(warned.some((w) => w.startsWith(`${join(app, 'broken.oaddesign.json')} could not be read: `) && w.includes('SECRETDESI')), warned.join('\n'));
+  assert.ok(warned.some((w) => w.startsWith(`the included definition ${JSON.stringify(join(outside, 'secret.oad.json'))} could not be read: `) && w.includes('SECRETTOKE')), warned.join('\n'));
+  assert.ok(warned.some((w) => w.startsWith(`${JSON.stringify(join(app, 'broken.oaddesign.json'))} could not be read: `) && w.includes('SECRETDESI')), warned.join('\n'));
   // A definition in the home folder, a sample anywhere and the home folder as a registry directory are read.
   const inHome = writeApp(home, counterDefinition());
   writeFileSync(join(outside, 'sample.json'), JSON.stringify({}));
@@ -387,7 +387,7 @@ test('a catalogs folder beside the app folder is searched by a confined load, fi
   writeFileSync(join(dir, 'catalogs', 'broken.oadcatalog.json'), 'SECRETCATALOG');
   const loaded = await loadSource({ definition: path, sample: false, confined: true });
   assert.ok(ids(loaded).includes('com.example.cataloged'));
-  assert.ok(loaded.warnings.includes('broken.oadcatalog.json is not valid JSON'), loaded.warnings.join('\n'));
+  assert.ok(loaded.warnings.includes('"broken.oadcatalog.json" is not valid JSON'), loaded.warnings.join('\n'));
 });
 
 test('a confined load of a definition that is not there says it does not exist', async () => {
