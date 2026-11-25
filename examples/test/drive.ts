@@ -362,11 +362,11 @@ export class Page {
     return (this.tree().sections ?? []).find((s) => s.current)?.label ?? null;
   }
 
-  /** Chooses a section by its label (or its view), as a person does in the navigation. */
+  /** Chooses a section by its label (or its view; the first with it), as a person does in the navigation. */
   async chooseSection(label: string, ms = WAIT_MS): Promise<SessionResult> {
     const s = (this.tree().sections ?? []).find((x) => x.label === label || x.view === label);
     if (s === undefined) throw new Error(`no section ${label} is offered to ${this.person}; the sections are: ${this.sections().join(', ')}`);
-    return within(this.headless.session!.chooseSection(s.view), `the section ${label}`, ms);
+    return within(this.headless.session!.chooseSection(s.key), `the section ${label}`, ms);
   }
 
   /** How many views are shown at once: 1 on a narrow screen, 2 or 3 where a record opens beside its list. */
@@ -863,7 +863,8 @@ export interface AuditRecord {
 /** A temporary folder removed when the test ends. */
 export function tempFolder(t: TestLike, prefix = 'oad-drive-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // An app that a later hook closes may still write into the folder while it is removed: the removal is tried again for up to a second.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return dir;
 }
 
