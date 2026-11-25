@@ -83,6 +83,16 @@ export interface MountOptions {
    * `endedWords`); without it the painter says so at the top of the drawing.
    */
   onEnded?: (reason: string | null) => void;
+  /**
+   * For a page that must not leave itself, such as a preview: a link of the
+   * app to an address outside it is then drawn so that it cannot be
+   * followed. It holds no `href` and no `target`, still shows where it would
+   * lead, and pressing it in any way (a pointer, a middle button, a modifier
+   * key, the keyboard) calls this function and does nothing else. Links to
+   * the app's own views are not changed. Default: such a link is a real
+   * link, opened in a new browsing context.
+   */
+  holdLinks?: () => void;
 }
 
 /** A part of the view shown in a simpler form than its definition asked for. */
@@ -195,6 +205,8 @@ export interface RenderContext {
   direction(): 'ltr' | 'rtl';
   /** Shows a message about this node's request in the view, as text. */
   notify(error: { code: string; message: string }): void;
+  /** Set when links that leave the app are held (`MountOptions.holdLinks`): what pressing one calls. */
+  readonly holdLinks?: () => void;
 }
 
 /** The drawing of one node, created once per key. */

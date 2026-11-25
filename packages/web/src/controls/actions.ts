@@ -144,7 +144,9 @@ const LINK_SCHEMES = ['https', 'http', 'mailto', 'tel'] as const;
  * A link. One to a view of the app asks the session to open it. One to an
  * address is a real link, opened in a new browsing context with no handle
  * on this page, and shows where it leads (its host, or the address of an
- * email or phone link) before the person follows it.
+ * email or phone link) before the person follows it. On a page that holds
+ * such links (`holdLinks`) it shows the same, holds no address, and a press
+ * only calls the page.
  */
 export const link: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
@@ -179,6 +181,34 @@ export const link: ControlRenderer = (ctx) => {
         : url.protocol === 'tel:'
           ? `phone ${clean(decodeSafe(url.pathname), 40)}`
           : url.host;
+    const held = ctx.holdLinks;
+    if (typeof held === 'function') {
+      // Shown as it would be, but with no address to follow: every way of pressing it comes here and nowhere else.
+      const a = h(
+        'a',
+        { class: 'oad-link oad-link--external oad-link--held', attrs: { role: 'link', tabindex: 0 } },
+        h('span', { class: 'oad-c-link-label', attrs: { dir: 'auto' } }),
+        ' ',
+        h('span', { class: 'oad-c-link-host', attrs: { dir: 'ltr' } }, `(${where})`),
+        iconElement(ctx.e, 'external', undefined, true),
+        h('span', { class: 'oad-visually-hidden' }, ', not opened here'),
+      );
+      const press = (event: Event): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          held();
+        } catch {
+          // What the page does with the press is its own; the link stays where it is.
+        }
+      };
+      a.addEventListener('click', press);
+      a.addEventListener('auxclick', press);
+      a.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') press(event);
+      });
+      return a;
+    }
     return h(
       'a',
       { class: 'oad-link oad-link--external', href: safe },

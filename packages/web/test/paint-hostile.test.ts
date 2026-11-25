@@ -158,3 +158,64 @@ test('design tokens from a hostile tree cannot inject CSS', async () => {
   assert.doesNotMatch(surface.getAttribute('style') ?? '', /url\(/);
   await p.close();
 });
+
+test('held links: with holdLinks a link that leaves the app holds no address, still says where it leads, and every press only calls the page; without it the link is as before', async () => {
+  const tree = () =>
+    view(
+      node('stack', {}, {
+        key: '/',
+        children: [
+          node('link', { label: 'Away', url: 'https://elsewhere.example/x' }, { key: '/web', events: ['activate'], display: { target: 'url' } }),
+          node('link', { label: 'Mail', url: 'mailto:a@elsewhere.example' }, { key: '/mail', events: ['activate'], display: { target: 'url' } }),
+          node('link', { label: 'Inside', view: 'other' }, { key: '/view', events: ['activate'], display: { target: 'view' } }),
+        ],
+      }),
+    );
+  let held = 0;
+  const p = paint(tree(), {
+    holdLinks: () => {
+      held += 1;
+    },
+  });
+  await settle();
+  for (const key of ['/web', '/mail']) {
+    const a = p.el(key).querySelector('a') as HTMLAnchorElement;
+    assert.equal(a.hasAttribute('href'), false, key);
+    assert.equal(a.hasAttribute('target'), false, key);
+    assert.equal(a.getAttribute('role'), 'link', key);
+    assert.equal(a.getAttribute('tabindex'), '0', key);
+    assert.doesNotMatch(a.textContent ?? '', /new tab|leaves the app/, key);
+    assert.match(a.textContent ?? '', /, not opened here$/, key);
+  }
+  assert.match(p.el('/web').textContent ?? '', /Away \(elsewhere\.example\)/);
+  assert.match(p.el('/mail').textContent ?? '', /\(email a@elsewhere\.example\)/);
+  const a = p.el('/web').querySelector('a') as HTMLAnchorElement;
+  const w = p.window;
+  const events = [
+    new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+    new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true, metaKey: true, shiftKey: true, altKey: true }),
+    new w.MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }),
+    new w.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }),
+  ] as unknown as Event[];
+  for (const e of events) {
+    a.dispatchEvent(e);
+    assert.equal(e.defaultPrevented, true, e.type);
+  }
+  assert.equal(held, 4);
+  assert.equal(p.session.calls.filter((c) => c.kind === 'event').length, 0, 'a held link sends nothing to the session');
+  // A link to a view of the app is not held.
+  (p.el('/view').querySelector('a') as HTMLElement).click();
+  await settle();
+  assert.equal(held, 4);
+  assert.ok(p.session.calls.some((c) => c.kind === 'event' && c.key === '/view'), 'a link inside the app still goes to its view');
+  await p.close();
+
+  // Without the option, the same link is a real link, as before.
+  const plain = paint(tree());
+  await settle();
+  const real = plain.el('/web').querySelector('a') as HTMLAnchorElement;
+  assert.equal(real.getAttribute('href'), 'https://elsewhere.example/x');
+  assert.equal(real.getAttribute('target'), '_blank');
+  assert.match(real.textContent ?? '', /opens in a new tab and leaves the app/);
+  await plain.close();
+});
