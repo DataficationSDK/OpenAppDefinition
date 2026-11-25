@@ -27,7 +27,7 @@ oad: old-app.oad.json: it is written for OAD 0.1, and this tool reads OAD 0.2 on
 ## Running it
 
 The packages are not published, so `oad` runs from a checkout of this
-repository with Node 22.18 or later, which runs the TypeScript sources
+repository with Node 24.3 or later, which runs the TypeScript sources
 directly:
 
 ```sh

@@ -44,7 +44,7 @@ The specification also has chapters on [expressions](spec/0.2/expressions.md) an
 | [`cli`](packages/cli) | The `oad` command: validate, explain, diff, patch with history and undo, run, serve to an agent, and serve the tools a model writes apps with. |
 | [`authoring`](packages/authoring) | What a model needs to write an app for a person: a guide in short topics, a look at an app's screens as text, and the tool server behind `oad author`. |
 
-The packages need Node 22.18 or later and run TypeScript sources directly.
+The packages need Node 24.3 or later and run TypeScript sources directly.
 
 ```sh
 npm install
@@ -52,7 +52,7 @@ npm test
 npm run typecheck
 ```
 
-The whole test run takes about eleven minutes. Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome binary.
+`npm test` runs every package's tests, one package after another, then those of the examples; the whole run takes about eight to ten minutes on an eight-core machine. Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome binary, such as `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS. [CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests) says how to run one package's tests or one file.
 
 ## Try it
 
