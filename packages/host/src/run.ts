@@ -179,6 +179,14 @@ export interface RunOptions extends AppSource {
   /** Bounds the runtime leaves to a host (see "Bounds" in the README). Default: the runtime's own. */
   bounds?: HostBounds;
   /**
+   * Sends a page the result of each of its messages only once what was
+   * changed until then is written to the data directory, so that an act
+   * whose result a page received is kept even when the process is killed
+   * right after. Default false: the result goes out at once, and the change
+   * is written within the delay of writes (250 ms).
+   */
+  writeBeforeResult?: boolean;
+  /**
    * A running app of this process to start this one in place of, on the
    * same listener: the same app (`id`) on the same data directory, with
    * `port` left out or the port it listens on. Everything that can refuse
@@ -569,6 +577,8 @@ class AppServer {
   readonly agentFor: Person | undefined;
   private readonly agentOptions: AgentOptions | undefined;
   private readonly developer: boolean;
+  /** Whether a page's result waits until the data directory holds what was changed. */
+  private readonly writeBeforeResult: boolean;
   private readonly appName: string;
   private listening: Listening | undefined;
   /** The listener this app serves on, once it listens or was handed one. */
@@ -624,6 +634,7 @@ class AppServer {
     pageGraceMs: number;
     developer: boolean;
     bounds: HostBounds | undefined;
+    writeBeforeResult?: boolean;
     closeMs?: number;
     headersMs?: number;
     headersCheckMs?: number;
@@ -649,6 +660,7 @@ class AppServer {
     this.agentOptions = parts.agentOptions;
     this.pageGraceMs = parts.pageGraceMs;
     this.developer = parts.developer;
+    this.writeBeforeResult = parts.writeBeforeResult === true;
     this.closeMs = parts.closeMs ?? DEFAULT_CLOSE_MS;
     this.headersMs = parts.headersMs ?? DEFAULT_HEADERS_MS;
     this.headersCheckMs = parts.headersCheckMs ?? DEFAULT_HEADERS_CHECK_MS;
@@ -1242,7 +1254,8 @@ class AppServer {
     const presenter = conn.seat.presenter;
     if (presenter === undefined || conn.view !== undefined || conn.closed) return;
     const transport: ViewTransport = {
-      send: (text) => this.send(conn, 'view', text),
+      // A result is the session's message that starts with its type after the version, as the protocol writes it.
+      send: (text) => (this.writeBeforeResult && text.startsWith('{"v":2,"type":"result"') ? void this.data.written().then(() => this.send(conn, 'view', text)) : this.send(conn, 'view', text)),
       listen: (handler) => {
         conn.handler = handler;
         return () => {
@@ -1944,6 +1957,7 @@ async function startApp(options: RunOptions, old: AppServer | undefined): Promis
       online,
       pageGraceMs,
       developer: options.developer === true,
+      writeBeforeResult: options.writeBeforeResult === true,
       bounds: options.bounds,
       closeMs,
       headersMs: kept?.headersMs ?? headersMs,

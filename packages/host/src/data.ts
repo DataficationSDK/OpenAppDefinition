@@ -386,6 +386,16 @@ export class AppData {
     }, this.delayMs);
   }
 
+  /**
+   * Resolves once every change made so far is written: a write waiting for
+   * its delay is made now, and a write under way is waited for. With nothing
+   * changed since the last write, nothing is written.
+   */
+  written(): Promise<void> {
+    if (this.timer !== undefined) return this.flush();
+    return this.chain;
+  }
+
   /** Writes whatever changed since the last write. Failures are logged, not thrown, and retried on the next change. */
   flush(): Promise<void> {
     const run = this.chain.then(() => this.write());
