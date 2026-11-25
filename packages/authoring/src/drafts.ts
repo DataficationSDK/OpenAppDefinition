@@ -801,6 +801,15 @@ export class Drafts {
     }
   }
 
+  /**
+   * Runs `fn` as a caller that holds no draft: for work that is set up
+   * inside a draft's `exclusive` and goes on after it, such as a timer. What
+   * `fn` starts waits for a draft like any other caller.
+   */
+  detached<T>(fn: () => T): T {
+    return this.held.exit(fn);
+  }
+
   /** The paths of a draft's files. The name must have been checked. */
   files(name: string): DraftFiles {
     // Nothing is joined into a path before its name is checked.

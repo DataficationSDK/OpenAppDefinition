@@ -231,6 +231,8 @@ export function pageLines(replaced: Replaced, version: string, how: 'plain' | 's
       return [`The open page: the new version could not start after the version before had stopped, in the host's words: ${replaced.words}`, 'The app is not running in this server now; open_app starts it here.'];
     case 'too-slow':
       return [`The open page: the new version was not started, since ${slowWords(replaced.ms, replaced.max)}.`, 'The version before keeps running at the same address, and the app\'s files keep the change.'];
+    case 'elsewhere':
+      return ['The open page: the app runs in another copy of these tools, which starts the new version by itself.'];
   }
 }
 

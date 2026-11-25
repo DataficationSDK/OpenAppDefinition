@@ -1,0 +1,777 @@
+/**
+ * The road from the chat's page to a draft's running app. The page in the
+ * chat paints the one running instance of a draft, as the owner's browser
+ * page does, and each of its calls comes here; this process acts on the
+ * app as the chat's page of the owner, a device of theirs of its own
+ * (`chat`), whether the app runs in this process or in another one on the
+ * same drafts folder. Either way it is reached in one way: over its
+ * loopback address for the chat, as a browser page reaches its own, with a
+ * link per draft kept between calls (its event stream) and ended after
+ * `LINK_IDLE_MS` without a call for it.
+ *
+ * What a page sends is untrusted: a page may have been taken over by what
+ * it paints. Every input is checked and bounded before anything is done
+ * with it, and nothing a page sends names a path or an address: the name is
+ * checked as a draft's name, and the address comes only from this process's
+ * own start or from a record of another process that proved itself (see
+ * server-owner.ts). A message of the view session protocol is checked
+ * against the messages a page may send and sent on rewritten, with an id of
+ * the road's own. The road carries the person's answers to what the host
+ * asks them and never makes one: nothing is allowed, declined or narrowed
+ * here. Polls never start an app; only a call that asks to start does.
+ *
+ * The chat's address carries its token: it is never given to a model,
+ * never logged and never put in a refusal.
+ */
+import { createHash } from 'node:crypto';
+import { request } from 'node:http';
+import type { IncomingMessage } from 'node:http';
+import { terminalText } from '@openappdefinition/host';
+import { draftNameProblem } from './drafts.ts';
+import type { Drafts } from './drafts.ts';
+import { loopbackPort } from './server-owner.ts';
+import type { AppAt, DraftRuns } from './server-runs.ts';
+
+/** Why a call of the road was refused. `message` is shown to a person in the page: plain words, no server, port, process or thread. */
+export interface RoadRefusal {
+  ok: false;
+  code: 'unknown-app' | 'not-started' | 'busy' | 'too-large' | 'bad-message' | 'no-answer' | 'unreachable' | 'stopping';
+  message: string;
+}
+
+export interface ViewInput {
+  /** The revision of the newest tree the page holds; -1 when it holds none or begins again. */
+  since: number;
+  /** One message of the view session protocol (`packages/view/src/protocol.ts`), as text. Left out: only ask what is new. */
+  message?: string;
+  /** Start the app when nothing runs it. Left out or false, nothing is ever started. */
+  start?: boolean;
+}
+
+export type ViewAnswer =
+  | {
+      ok: true;
+      state: 'running';
+      /** Changes whenever the page must begin a new session: the app was started again, in place or elsewhere. */
+      epoch: string;
+      /** The version that runs, and whether it is the draft as it is on disk now (false: a newer version is held back). */
+      version: string;
+      current: boolean;
+      /** The answer to `message`, when it asked for one. */
+      id?: number;
+      result?: unknown;
+      /** The newest tree, only when its revision is above `since`. */
+      tree?: unknown;
+      /** The revision of `tree`, beside it. */
+      revision?: number;
+      /** What the host put to the person and still waits for, or said since the last call (a permission request, a step of theirs, a notification). */
+      host?: unknown[];
+      /** True when this call started the app. */
+      started?: true;
+    }
+  | { ok: true; state: 'asleep' };
+
+export interface AppRoad {
+  view(name: string, input: ViewInput): Promise<ViewAnswer | RoadRefusal>;
+  /** The person's answer to a request the host put to them (`POST /answer` of the browser page). */
+  answer(name: string, id: unknown, answer: unknown): Promise<{ ok: true } | RoadRefusal>;
+  /** A part of App info, read as the owner (`POST /info`). */
+  info(name: string, body: Record<string, unknown>): Promise<{ ok: true; value: unknown } | RoadRefusal>;
+  /** A stored file of the instance, for a picture (`GET /files/<uri>`): at most 512 KiB, and only an image type. */
+  file(name: string, uri: string): Promise<{ ok: true; mediaType: string; base64: string } | RoadRefusal>;
+  /** A file the person chose (`POST /upload`), within the host's own limits. */
+  upload(name: string, file: { name: string; mediaType: string; data: string }): Promise<{ ok: true; value: unknown } | RoadRefusal>;
+  /** The address of the owner's browser page. Starts the app when nothing runs it. */
+  browserAddress(name: string): Promise<{ ok: true; url: string; started: boolean } | RoadRefusal>;
+  /** Ends every link of this process. The apps it runs are closed by `DraftRuns`. */
+  close(): Promise<void>;
+}
+
+/** The longest message of the session protocol a page may send, in characters. */
+export const MAX_MESSAGE_CHARS = 65_536;
+/** Calls of the road under way at once for one draft, at most. */
+export const MAX_IN_FLIGHT = 8;
+/** The longest a call waits for its result, a start included, in milliseconds. */
+export const CALL_WAIT_MS = 30_000;
+/** The largest tree returned, in characters of JSON. */
+export const MAX_TREE_CHARS = 100_000;
+/** The most entries of `host` in one answer. */
+export const MAX_HOST_ENTRIES = 32;
+/** The largest entry of `host`, in characters of JSON; a larger one is given as its type, id and kind, with `tooLarge`. */
+export const MAX_HOST_ENTRY_CHARS = 16_384;
+/** A link no call has used for this long is ended, in milliseconds. */
+export const LINK_IDLE_MS = 30 * 60_000;
+/** The largest picture returned, in bytes. */
+export const MAX_FILE_BYTES = 512 * 1024;
+/** The largest App info answer returned, in characters of JSON. */
+export const MAX_INFO_CHARS = 100_000;
+/** The largest answer to a request of the host, or App info question, a page may send, in characters of JSON. */
+export const MAX_BODY_CHARS = 65_536;
+/** The largest upload passed on, in characters of base64: the host's own default bound, which it checks again. */
+export const MAX_UPLOAD_CHARS = 14 * 1024 * 1024;
+/** The most of one event of the app's stream kept, in characters; of a longer one only its head is read. */
+export const MAX_EVENT_CHARS = 2 * 1024 * 1024;
+/** How long a link waits for its first tree before an answer goes without one (a permission review may hold it back). */
+export const FIRST_TREE_MS = 5000;
+/** How long a link keeps trying an address that answers 503, between an app and the one started in its place. */
+export const REACH_MS = 5000;
+
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
+const TREE_PREFIX = '{"v":2,"type":"tree","tree":';
+const REVISION_HEAD = /^\{"v":2,"type":"tree","tree":\{"revision":(\d{1,15}),/;
+const RESULT_PREFIX = '{"v":2,"type":"result"';
+const HEAD_CHARS = 512;
+
+const WORDS: Record<RoadRefusal['code'], string> = {
+  'unknown-app': 'There is no app by this name.',
+  'not-started': 'The app is not open, and could not be opened. Ask in the chat what went wrong.',
+  busy: 'The app is still busy with earlier steps. Try again in a moment.',
+  'too-large': 'This is too large to show here. Open the app in your browser to see it.',
+  'bad-message': 'That could not be done here.',
+  'no-answer': 'The app did not answer in time. Try again.',
+  unreachable: 'The app cannot be reached just now. Try again in a moment.',
+  stopping: 'The app is closing.',
+};
+
+function refuse(code: RoadRefusal['code'], message = WORDS[code]): RoadRefusal {
+  return { ok: false, code, message };
+}
+
+/** The page's messages, with the fields each may carry, checked as the session's server checks them. */
+const FIELDS: Record<string, readonly string[]> = {
+  hello: [],
+  event: ['id', 'key', 'name', 'payload'],
+  input: ['id', 'key', 'prop', 'value'],
+  back: ['id'],
+  section: ['id', 'view'],
+  answer: ['id', 'question', 'yes'],
+  shown: ['id', 'count'],
+  mode: ['id', 'mode'],
+};
+
+const short = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+
+/**
+ * A message a page may send, checked: exactly the fields of its type and
+ * their bounds. Undefined for anything else.
+ */
+export function pageMessage(text: string): ({ type: string; id?: number } & Record<string, unknown>) | undefined {
+  let m: unknown;
+  try {
+    m = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (m === null || typeof m !== 'object' || Array.isArray(m)) return undefined;
+  const o = m as Record<string, unknown>;
+  const type = o['type'];
+  if (o['v'] !== 2 || typeof type !== 'string' || !Object.hasOwn(FIELDS, type)) return undefined;
+  const allowed = FIELDS[type]!;
+  for (const k of Object.keys(o)) if (k !== 'v' && k !== 'type' && !allowed.includes(k)) return undefined;
+  if (type === 'hello') return { type };
+  const id = o['id'];
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return undefined;
+  switch (type) {
+    case 'event':
+      return short(o['key'], 16384) && short(o['name'], 128) ? { type, id, key: o['key'], name: o['name'], ...(Object.hasOwn(o, 'payload') ? { payload: o['payload'] } : {}) } : undefined;
+    case 'input':
+      return short(o['key'], 16384) && short(o['prop'], 128) && Object.hasOwn(o, 'value') ? { type, id, key: o['key'], prop: o['prop'], value: o['value'] } : undefined;
+    case 'back':
+      return { type, id };
+    case 'section':
+      return short(o['view'], 128) ? { type, id, view: o['view'] } : undefined;
+    case 'answer':
+      return short(o['question'], 128) && typeof o['yes'] === 'boolean' ? { type, id, question: o['question'], yes: o['yes'] } : undefined;
+    case 'shown':
+      return typeof o['count'] === 'number' && Number.isSafeInteger(o['count']) ? { type, id, count: o['count'] } : undefined;
+    case 'mode':
+      return o['mode'] === null || short(o['mode'], 64) ? { type, id, mode: o['mode'] } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** The JSON text of a value a page sent, when it is plain JSON within `max` characters; undefined otherwise. */
+function jsonWithin(value: unknown, max: number): string | undefined {
+  try {
+    const text = JSON.stringify(value);
+    return typeof text === 'string' && text.length <= max ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The epoch of a link: the same for every link to one start of an app, and saying nothing of its address. */
+function epochOf(chat: string, run: number): string {
+  return createHash('sha256').update(`${chat}\n${run}`).digest('hex').slice(0, 32);
+}
+
+interface Answered {
+  status: number;
+  type: string;
+  body: Buffer;
+}
+
+/** One request to a loopback address, its answer read up to `maxBytes`; 'too-large' beyond, undefined when nothing answered in time. */
+function call(url: string, method: 'GET' | 'POST', body: string | undefined, maxBytes: number, waitMs = CALL_WAIT_MS): Promise<Answered | 'too-large' | undefined> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v: Answered | 'too-large' | undefined): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      req.destroy();
+      resolve(v);
+    };
+    const headers: Record<string, string> = { connection: 'close' };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      headers['content-length'] = String(Buffer.byteLength(body));
+    }
+    const req = request(url, { method, agent: false, headers }, (res: IncomingMessage) => {
+      const declared = Number(res.headers['content-length']);
+      if (Number.isFinite(declared) && declared > maxBytes) return finish('too-large');
+      const parts: Buffer[] = [];
+      let size = 0;
+      res.on('data', (d: Buffer) => {
+        size += d.length;
+        if (size > maxBytes) return finish('too-large');
+        parts.push(d);
+      });
+      res.on('end', () => finish({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), body: Buffer.concat(parts) }));
+      res.on('error', () => finish(undefined));
+    });
+    const timer = setTimeout(() => finish(undefined), waitMs);
+    req.on('error', () => finish(undefined));
+    req.end(body);
+  });
+}
+
+/** The answer of the host about a value, as words a person may read: the host's own plain words, cleaned and cut. */
+function hostWords(body: Buffer): string {
+  const text = terminalText(body.toString('utf8').slice(0, 600), 300).trim();
+  return text === '' ? WORDS['bad-message'] : text;
+}
+
+/**
+ * A page's link to one start of an app: its event stream at the chat's
+ * address, the newest tree, the requests of the host that wait for the
+ * person and what the host said since the last call.
+ */
+class Link {
+  readonly chat: string;
+  run = 0;
+  connection = '';
+  ended = false;
+  tree: { revision: number; text: string | undefined } | undefined;
+  readonly waiting = new Map<string, unknown>();
+  said: unknown[] = [];
+  private readonly results = new Map<number, (result: unknown) => void>();
+  private readonly treeWaiters = new Set<() => void>();
+  private readonly endWaiters = new Set<() => void>();
+  private nextId = 1;
+  private req: ReturnType<typeof request> | undefined;
+  private readonly waitMs: number;
+
+  constructor(chat: string, waitMs: number) {
+    this.chat = chat;
+    this.waitMs = waitMs;
+  }
+
+  /** Opens the stream and waits for its first event, which must carry `mark`. 503 means "not yet"; anything else ends it. */
+  open(mark: string): Promise<'ok' | 'retry' | 'failed'> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const settle = (v: 'ok' | 'retry' | 'failed'): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (v !== 'ok') this.end();
+        resolve(v);
+      };
+      const timer = setTimeout(() => settle('failed'), REACH_MS);
+      const req = request(`${this.chat}events`, { method: 'GET', agent: false, headers: { accept: 'text/event-stream' } }, (res) => {
+        if (res.statusCode === 503) {
+          res.resume();
+          return settle('retry');
+        }
+        if (res.statusCode !== 200 || !String(res.headers['content-type'] ?? '').startsWith('text/event-stream')) {
+          res.resume();
+          return settle('failed');
+        }
+        res.setEncoding('utf8');
+        let buffer = '';
+        let skipping: string | undefined;
+        res.on('data', (chunk: string) => {
+          let text = chunk;
+          while (text.length > 0) {
+            if (skipping !== undefined) {
+              // An event too long to keep: only its head is read, and the rest is passed over.
+              const at = text.indexOf('\n\n');
+              if (at < 0) return;
+              this.block(skipping, true, mark, settle);
+              skipping = undefined;
+              text = text.slice(at + 2);
+              continue;
+            }
+            buffer += text;
+            text = '';
+            let at: number;
+            while ((at = buffer.indexOf('\n\n')) >= 0) {
+              this.block(buffer.slice(0, at), false, mark, settle);
+              buffer = buffer.slice(at + 2);
+            }
+            if (buffer.length > MAX_EVENT_CHARS) {
+              skipping = buffer.slice(0, HEAD_CHARS);
+              buffer = '';
+            }
+          }
+        });
+        res.on('end', () => {
+          settle('failed');
+          this.end();
+        });
+        res.on('error', () => {
+          settle('failed');
+          this.end();
+        });
+      });
+      req.on('error', () => {
+        settle('failed');
+        this.end();
+      });
+      req.end();
+      this.req = req;
+    });
+  }
+
+  /** One event of the stream: its name and data lines. `cut` when only its head was kept. */
+  private block(block: string, cut: boolean, mark: string, settle: (v: 'ok' | 'retry' | 'failed') => void): void {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event: ')) event = line.slice(7);
+      else if (line.startsWith('data: ')) data.push(line.slice(6));
+    }
+    if (data.length === 0) return;
+    const text = data.join('\n');
+    if (event === 'connection') {
+      let first: { id?: unknown; run?: unknown; mark?: unknown } = {};
+      try {
+        first = cut ? {} : (JSON.parse(text) as typeof first);
+      } catch {
+        first = {};
+      }
+      if (first.mark !== mark || typeof first.id !== 'string' || typeof first.run !== 'number' || !Number.isSafeInteger(first.run)) return settle('failed');
+      this.connection = first.id;
+      this.run = first.run;
+      return settle('ok');
+    }
+    // Nothing is taken from a stream that has not proved itself.
+    if (this.connection === '') return;
+    if (event === 'view') this.view(text, cut);
+    else if (event === 'host') this.host(text, cut);
+  }
+
+  private view(text: string, cut: boolean): void {
+    if (text.startsWith(TREE_PREFIX)) {
+      const head = REVISION_HEAD.exec(text);
+      let revision = head === null ? undefined : Number(head[1]);
+      if (revision === undefined && !cut) {
+        try {
+          const r = (JSON.parse(text) as { tree?: { revision?: unknown } }).tree?.revision;
+          if (typeof r === 'number' && Number.isSafeInteger(r)) revision = r;
+        } catch {
+          // Not a tree.
+        }
+      }
+      if (revision === undefined) return;
+      // A tree too long to return is kept as its revision alone.
+      const tree = text.slice(TREE_PREFIX.length, -1);
+      this.tree = { revision, text: cut || tree.length > MAX_TREE_CHARS ? undefined : tree };
+      for (const w of [...this.treeWaiters]) w();
+      return;
+    }
+    if (cut) return;
+    if (text.startsWith(RESULT_PREFIX)) {
+      try {
+        const m = JSON.parse(text) as { id?: unknown; result?: unknown };
+        if (typeof m.id === 'number') this.results.get(m.id)?.(m.result);
+      } catch {
+        // Not a result.
+      }
+      return;
+    }
+    // The session at this address closed: the link ends, and the next call makes another.
+    if (text === '{"v":2,"type":"closed"}') this.end();
+  }
+
+  private host(text: string, cut: boolean): void {
+    let m: Record<string, unknown> | undefined;
+    if (!cut) {
+      try {
+        const v = JSON.parse(text) as unknown;
+        if (v !== null && typeof v === 'object' && !Array.isArray(v)) m = v as Record<string, unknown>;
+      } catch {
+        m = undefined;
+      }
+    }
+    if (m === undefined) {
+      // Of an entry too long to keep, its type, id and kind, which the host writes first.
+      const head = /^\{"type":"([a-z]{1,32})"(?:,"id":"([A-Za-z0-9-]{1,64})")?(?:,"kind":"([a-z]{1,32})")?/.exec(text);
+      if (head === null) return;
+      m = { type: head[1], ...(head[2] === undefined ? {} : { id: head[2] }), ...(head[3] === undefined ? {} : { kind: head[3] }), tooLarge: true };
+    } else if (text.length > MAX_HOST_ENTRY_CHARS) {
+      m = { type: m['type'], ...(typeof m['id'] === 'string' ? { id: m['id'] } : {}), ...(typeof m['kind'] === 'string' ? { kind: m['kind'] } : {}), tooLarge: true };
+    }
+    const id = typeof m['id'] === 'string' ? m['id'] : undefined;
+    if (m['type'] === 'request' && id !== undefined) {
+      if (this.waiting.size < MAX_HOST_ENTRIES) this.waiting.set(id, m);
+      // A page waiting for its first tree is answered now: the person has something to answer first.
+      for (const w of [...this.treeWaiters]) w();
+      return;
+    }
+    if (m['type'] === 'withdrawn' && id !== undefined) this.waiting.delete(id);
+    this.said.push(m);
+    if (this.said.length > MAX_HOST_ENTRIES) this.said.splice(0, this.said.length - MAX_HOST_ENTRIES);
+  }
+
+  /** Waits at most `ms` for a tree, when none came yet and nothing waits for the person. */
+  firstTree(ms: number): Promise<void> {
+    if (this.tree !== undefined || this.ended || this.waiting.size > 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.treeWaiters.delete(done);
+        this.endWaiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.treeWaiters.add(done);
+      this.endWaiters.add(done);
+    });
+  }
+
+  /** Sends one checked message with an id of the link's own and waits for its result: 'ended' when the link ended first. */
+  async send(message: Record<string, unknown>): Promise<{ result: unknown } | 'ended' | 'no-answer' | 'refused'> {
+    if (this.ended) return 'ended';
+    const id = this.nextId++;
+    const text = JSON.stringify({ v: 2, ...message, id });
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v: { result: unknown } | 'ended' | 'no-answer' | 'refused'): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.results.delete(id);
+        this.endWaiters.delete(onEnd);
+        resolve(v);
+      };
+      const onEnd = (): void => finish('ended');
+      const timer = setTimeout(() => finish('no-answer'), this.waitMs);
+      this.results.set(id, (result) => finish({ result }));
+      this.endWaiters.add(onEnd);
+      void call(`${this.chat}view/${encodeURIComponent(this.connection)}`, 'POST', text, 4096).then((r) => {
+        if (r === undefined || r === 'too-large') finish(this.ended ? 'ended' : 'no-answer');
+        else if (r.status !== 204) finish(r.status === 404 ? 'ended' : 'refused');
+      });
+    });
+  }
+
+  end(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.req?.destroy();
+    for (const w of [...this.endWaiters]) w();
+  }
+}
+
+/** What the road keeps for one draft: its link, and the calls under way. */
+interface DraftState {
+  link: Link | undefined;
+  inFlight: number;
+  idle: ReturnType<typeof setTimeout> | undefined;
+}
+
+export interface AppRoadOptions {
+  runs: DraftRuns;
+  drafts: Drafts;
+  /** The longest a call waits for its result, a start included. Default `CALL_WAIT_MS`; for a test that shows the bound. */
+  callWaitMs?: number;
+}
+
+/** Waits for `p` at most `ms`; undefined when the time ran out first. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      },
+    );
+  });
+}
+
+export function createAppRoad(options: AppRoadOptions): AppRoad {
+  const { runs, drafts } = options;
+  const waitMs = options.callWaitMs ?? CALL_WAIT_MS;
+  const states = new Map<string, DraftState>();
+  let closed = false;
+
+  const stateOf = (name: string): DraftState => {
+    let s = states.get(name);
+    if (s === undefined) {
+      s = { link: undefined, inFlight: 0, idle: undefined };
+      states.set(name, s);
+    }
+    return s;
+  };
+
+  /** Counts a call for a draft while it is under way, and keeps its link for `LINK_IDLE_MS` after. */
+  const counted = async <T>(name: string, fn: (s: DraftState) => Promise<T | RoadRefusal>): Promise<T | RoadRefusal> => {
+    if (closed) return refuse('stopping');
+    if (draftNameProblem(name) !== undefined) return refuse('unknown-app');
+    const s = stateOf(name);
+    if (s.inFlight >= MAX_IN_FLIGHT) return refuse('busy');
+    s.inFlight++;
+    if (s.idle !== undefined) clearTimeout(s.idle);
+    try {
+      return await fn(s);
+    } catch {
+      return refuse('unreachable');
+    } finally {
+      s.inFlight--;
+      if (s.idle !== undefined) clearTimeout(s.idle);
+      s.idle = setTimeout(() => {
+        s.link?.end();
+        s.link = undefined;
+        if (s.inFlight === 0) states.delete(name);
+      }, LINK_IDLE_MS);
+      s.idle.unref();
+    }
+  };
+
+  /** Starts the draft here as `open_app` would, waiting a bounded time. */
+  const start = async (name: string): Promise<{ ok: true; started: boolean; url: string } | RoadRefusal> => {
+    const opened = await within(
+      drafts.exclusive(name, () => runs.open(name)),
+      waitMs,
+    );
+    if (opened === undefined) return refuse('no-answer', 'The app is taking long to open. Try again in a moment.');
+    if (!opened.ok) return refuse(opened.message.startsWith('The server is stopping') ? 'stopping' : 'not-started');
+    return { ok: true, started: opened.started, url: opened.url };
+  };
+
+  /** The draft's running app and a link to it that serves now, started first when `wanted`; 'asleep' when nothing runs it. */
+  const reach = async (name: string, s: DraftState, wanted: boolean): Promise<{ at: AppAt; link: Link; started: boolean } | 'asleep' | RoadRefusal> => {
+    if (!(await drafts.check(name)).ok) return refuse('unknown-app');
+    let started = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let at = await runs.locate(name);
+      if (at === undefined) {
+        if (!wanted) return 'asleep';
+        const opened = await start(name);
+        if (!opened.ok) return opened;
+        started ||= opened.started;
+        at = await runs.locate(name);
+        if (at === undefined) return refuse('unreachable');
+      }
+      // Only an address of this process's own start, or of a record that proved itself, is ever connected to.
+      if (loopbackPort(at.chat) === undefined) return refuse('unreachable');
+      const have = s.link;
+      if (have !== undefined && !have.ended && have.chat === at.chat && have.run === at.run) return { at, link: have, started };
+      have?.end();
+      s.link = undefined;
+      // Between an app and the one started in its place, its address answers 503 for a moment.
+      const end = Date.now() + REACH_MS;
+      for (;;) {
+        const link = new Link(at.chat, waitMs);
+        const opened = await link.open(at.mark);
+        if (opened === 'ok') {
+          if (closed) {
+            link.end();
+            return refuse('stopping');
+          }
+          s.link = link;
+          return { at: { ...at, run: link.run }, link, started };
+        }
+        if (opened === 'failed' || Date.now() >= end || closed) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      // The app that answered there is gone or is another: where it runs is looked up once more.
+    }
+    return refuse('unreachable');
+  };
+
+  const hostOf = (link: Link): unknown[] | undefined => {
+    const all = [...link.waiting.values(), ...link.said].slice(0, MAX_HOST_ENTRIES);
+    link.said = [];
+    return all.length === 0 ? undefined : all;
+  };
+
+  const view = (name: string, input: ViewInput): Promise<ViewAnswer | RoadRefusal> =>
+    counted(name, async (s) => {
+      if (input === null || typeof input !== 'object') return refuse('bad-message');
+      const since = input.since;
+      if (typeof since !== 'number' || !Number.isSafeInteger(since) || since < -1) return refuse('bad-message');
+      if (input.start !== undefined && typeof input.start !== 'boolean') return refuse('bad-message');
+      let message: ReturnType<typeof pageMessage>;
+      if (input.message !== undefined) {
+        if (typeof input.message !== 'string') return refuse('bad-message');
+        if (input.message.length > MAX_MESSAGE_CHARS) return refuse('too-large', 'That was too large to send to the app.');
+        message = pageMessage(input.message);
+        if (message === undefined) return refuse('bad-message');
+      }
+      const reached = await reach(name, s, input.start === true);
+      if (reached === 'asleep') return { ok: true, state: 'asleep' };
+      if ('code' in reached) return reached;
+      const { at, link, started } = reached;
+      let id: number | undefined;
+      let result: unknown;
+      let fresh = false;
+      if (message !== undefined && message.type === 'hello') {
+        // Beginning again: the current tree whatever `since` says, once there is one.
+        await link.firstTree(FIRST_TREE_MS);
+        fresh = true;
+      } else if (message !== undefined) {
+        const { id: theirs, type, ...fields } = message;
+        const sent = await link.send({ type, ...fields });
+        if (sent === 'ended') return refuse('stopping', 'The app started again while this was under way. Try again.');
+        if (sent === 'no-answer') return refuse('no-answer');
+        if (sent === 'refused') return refuse('unreachable');
+        id = theirs;
+        result = sent.result;
+      } else if (since === -1) {
+        await link.firstTree(FIRST_TREE_MS);
+      }
+      const tree = link.tree;
+      const give = tree !== undefined && (fresh || tree.revision > since);
+      if (give && tree.text === undefined) return refuse('too-large');
+      const answer: ViewAnswer = {
+        ok: true,
+        state: 'running',
+        epoch: epochOf(at.chat, link.run),
+        version: at.version,
+        current: at.current,
+        ...(id === undefined ? {} : { id, result }),
+        ...(give ? { tree: JSON.parse(tree.text!) as unknown, revision: tree.revision } : {}),
+        ...(started ? { started: true as const } : {}),
+      };
+      const host = hostOf(link);
+      if (host !== undefined) answer.host = host;
+      return answer;
+    });
+
+  /** A link to the draft's app that runs, never starting one. */
+  const linked = async (name: string, s: DraftState): Promise<{ at: AppAt; link: Link } | RoadRefusal> => {
+    const reached = await reach(name, s, false);
+    if (reached === 'asleep') return refuse('not-started', 'The app is not open.');
+    if ('code' in reached) return reached;
+    return reached;
+  };
+
+  const answer = (name: string, id: unknown, value: unknown): Promise<{ ok: true } | RoadRefusal> =>
+    counted(name, async (s) => {
+      if (typeof id !== 'string' || id.length === 0 || id.length > 100) return refuse('bad-message');
+      const body = jsonWithin({ id, answer: value }, MAX_BODY_CHARS);
+      if (body === undefined) return refuse('too-large', 'That answer was too large to send to the app.');
+      const got = await linked(name, s);
+      if ('code' in got) return got;
+      const r = await call(`${got.link.chat}answer`, 'POST', body, 4096);
+      if (r === undefined || r === 'too-large') return refuse('no-answer');
+      if (r.status === 204) {
+        got.link.waiting.delete(id);
+        return { ok: true as const };
+      }
+      if (r.status === 409) return refuse('bad-message', 'That question is no longer waiting for an answer.');
+      return refuse('unreachable');
+    });
+
+  const info = (name: string, body: Record<string, unknown>): Promise<{ ok: true; value: unknown } | RoadRefusal> =>
+    counted(name, async (s) => {
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return refuse('bad-message');
+      const text = jsonWithin(body, MAX_BODY_CHARS);
+      if (text === undefined) return refuse('too-large', 'That question was too large to send to the app.');
+      const got = await linked(name, s);
+      if ('code' in got) return got;
+      const r = await call(`${got.link.chat}info`, 'POST', text, MAX_INFO_CHARS * 4);
+      if (r === 'too-large') return refuse('too-large');
+      if (r === undefined) return refuse('no-answer');
+      if (r.status === 400) return refuse('bad-message');
+      if (r.status !== 200) return refuse('unreachable');
+      const json = r.body.toString('utf8');
+      if (json.length > MAX_INFO_CHARS) return refuse('too-large');
+      try {
+        return { ok: true as const, value: JSON.parse(json) as unknown };
+      } catch {
+        return refuse('unreachable');
+      }
+    });
+
+  const file = (name: string, uri: string): Promise<{ ok: true; mediaType: string; base64: string } | RoadRefusal> =>
+    counted(name, async (s) => {
+      if (typeof uri !== 'string' || uri.length === 0 || uri.length > 1024) return refuse('bad-message');
+      const got = await linked(name, s);
+      if ('code' in got) return got;
+      // The uri is one segment of the host's own path for stored files, encoded whole, as the browser page sends it.
+      const r = await call(`${got.link.chat}files/${encodeURIComponent(uri)}`, 'GET', undefined, MAX_FILE_BYTES);
+      if (r === 'too-large') return refuse('too-large', 'This picture is too large to show here. Open the app in your browser to see it.');
+      if (r === undefined) return refuse('no-answer');
+      if (r.status === 404) return refuse('bad-message', 'There is no such picture.');
+      if (r.status !== 200) return refuse('unreachable');
+      const mediaType = r.type.split(';')[0]!.trim().toLowerCase();
+      if (!IMAGE_TYPES.has(mediaType)) return refuse('bad-message', 'This file is not a picture that can be shown here.');
+      return { ok: true as const, mediaType, base64: r.body.toString('base64') };
+    });
+
+  const upload = (name: string, f: { name: string; mediaType: string; data: string }): Promise<{ ok: true; value: unknown } | RoadRefusal> =>
+    counted(name, async (s) => {
+      if (f === null || typeof f !== 'object' || !short(f.name, 1024) || !short(f.mediaType, 255) || typeof f.data !== 'string') return refuse('bad-message');
+      if (f.data.length > MAX_UPLOAD_CHARS) return refuse('too-large', 'The file is larger than this app accepts.');
+      const got = await linked(name, s);
+      if ('code' in got) return got;
+      const r = await call(`${got.link.chat}upload`, 'POST', JSON.stringify({ name: f.name, mediaType: f.mediaType, data: f.data }), 64 * 1024);
+      if (r === undefined || r === 'too-large') return refuse('no-answer');
+      if (r.status === 200) {
+        try {
+          return { ok: true as const, value: JSON.parse(r.body.toString('utf8')) as unknown };
+        } catch {
+          return refuse('unreachable');
+        }
+      }
+      if (r.status === 413) return refuse('too-large', hostWords(r.body));
+      if (r.status === 400 || r.status === 411 || r.status === 503) return refuse('bad-message', hostWords(r.body));
+      return refuse('unreachable');
+    });
+
+  const browserAddress = (name: string): Promise<{ ok: true; url: string; started: boolean } | RoadRefusal> =>
+    counted(name, async () => {
+      if (!(await drafts.check(name)).ok) return refuse('unknown-app');
+      const at = await runs.locate(name);
+      if (at !== undefined) return { ok: true as const, url: at.browser, started: false };
+      return start(name);
+    });
+
+  return {
+    view,
+    answer,
+    info,
+    file,
+    upload,
+    browserAddress,
+    async close(): Promise<void> {
+      closed = true;
+      for (const s of states.values()) {
+        if (s.idle !== undefined) clearTimeout(s.idle);
+        s.link?.end();
+        s.link = undefined;
+      }
+      states.clear();
+    },
+  };
+}

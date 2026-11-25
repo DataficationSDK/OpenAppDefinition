@@ -60,8 +60,8 @@ export interface AuthoringServerOptions {
   maxStartCheckMs?: number;
   /** The entry of the threads the drafts' work runs in; for a test that stands in for them. Default: the tools' own. */
   threadEntry?: URL;
-  /** Further options for the host that runs the drafts: its timeouts and limits. */
-  host?: Pick<RunOptions, 'timeouts' | 'limits'>;
+  /** Further options for the host that runs the drafts: its timeouts and limits, and whether a page is sent the result of an act only once what it changed is written. */
+  host?: Pick<RunOptions, 'timeouts' | 'limits' | 'writeBeforeResult'>;
   /**
    * Whether the server appends a line to `.calls.jsonl` in the drafts folder
    * as it starts and as each call ends: the tool, how long the call took, how
