@@ -140,6 +140,8 @@ Every request returns `{ ok: true }` or `{ ok: false, error: { code, message } }
 
 `LocalSession.settled()` resolves when the app is idle, every output write is done and the surface is current; tests use it.
 
+`LocalSession.navigate(view, input?)` is for a host that opens a view for the person, such as a notification they chose to open: it shows `view` with `input` on top of what is open, as a `navigate` step of a handler would, and is refused when the app has no such view or the input does not fit it. It is not part of `ViewSession` and no message of the protocol reaches it, so a painter cannot ask for it.
+
 `LocalSession.hostDiagnostics()` returns the current surface's diagnostics as `HostDiagnostic`s: the same entries, each with `detail` where the runtime or a control model gave a message of its own (an expression's error, a view input that did not fit, a token name a prop held). A detail may name values of the app's state, so it is for the host's logs only: it is not part of `ViewSession`, the protocol never sends it, and a `RemoteSession` has no such method. A control model reports a diagnostic the same way, with `diagnose(code, message, detail?)`.
 
 Options: `mode`, `start` (a view and input to open instead of `start`), `shown` (views shown at first, default 1), `models`, `registry` (to find the default design system; a built-in copy is used otherwise), `controls` (what the painter can draw), `confirm` (for a host that asks the person in its own way: see below), `acceptFiles`, `schedule` and `limits` (`maxNodes`, `maxInstances`, `maxPending`, `maxStack`, `maxDepth`, `maxWork`).

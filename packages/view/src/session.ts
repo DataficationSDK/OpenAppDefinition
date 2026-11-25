@@ -308,6 +308,30 @@ export class LocalSession implements ViewSession {
   }
 
   /**
+   * For a host that opens a view for the person (a notification they
+   * opened): shows `view` with `input` on top of what is open, as a
+   * `navigate` step of a handler would. Refused when the app has no such
+   * view or the input does not fit it.
+   */
+  navigate(view: string, input?: unknown): Promise<SessionResult> {
+    return this.serialize(true, async () => {
+      if (typeof view !== 'string' || view.length > MAX_NAME) return refuse('a view is named by its name');
+      const kept = this.notes;
+      this.notes = [];
+      const checked = this.checkInput(view, input ?? {});
+      if (!checked.ok) {
+        this.notes = kept;
+        return refuse(checked.message, 'action.invalidInput');
+      }
+      this.stack.go(view, checked.input);
+      // The notes about the new view's input are kept; those about the view before go.
+      this.viewChanged(this.notes);
+      this.resolveNow();
+      return { ok: true };
+    });
+  }
+
+  /**
    * Answers a pending question. It does not wait behind other requests: the
    * event that asked is itself waiting for this answer.
    */
