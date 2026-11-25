@@ -24,8 +24,15 @@ export function examplePath(name: string): string {
 /** A fresh temporary folder, removed when the test ends. */
 export function tempDir(t: { after(fn: () => void | Promise<void>): void }): string {
   const dir = mkdtempSync(join(tmpdir(), 'oad-host-test-'));
-  // An app that a later hook closes may still write into the folder while it is removed: the removal is tried again for up to a second.
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  // An app that a later hook closes may still write into the folder while it is removed: the removal is tried again for
+  // up to a second, and a folder that still cannot be removed is left where it is, so that the later hooks run and close the app.
+  t.after(() => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // Left in the temporary folder.
+    }
+  });
   return dir;
 }
 
