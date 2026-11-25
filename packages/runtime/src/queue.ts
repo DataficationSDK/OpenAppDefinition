@@ -9,11 +9,28 @@ export class SerialQueue {
   private pendingCount = 0;
   private readonly background = new Set<Promise<unknown>>();
   private waiters: (() => void)[] = [];
+  /** Tasks that started and have not ended. */
+  private active = 0;
 
   /** Runs `task` after every earlier task. The returned promise settles with the task. */
   run<T>(task: () => Promise<T>): Promise<T> {
     this.pendingCount++;
-    const result = this.tail.then(task, task);
+    const go = (): Promise<T> => {
+      this.active++;
+      let work: Promise<T>;
+      try {
+        work = task();
+      } catch (e) {
+        this.active--;
+        throw e;
+      }
+      const end = (): void => {
+        this.active--;
+      };
+      work.then(end, end);
+      return work;
+    };
+    const result = this.tail.then(go, go);
     this.tail = result.then(
       () => this.done(),
       () => this.done(),
@@ -30,6 +47,11 @@ export class SerialQueue {
     };
     work.then(clear, clear);
     return work;
+  }
+
+  /** Whether a task is running now: work queued after it waits for it. */
+  get busy(): boolean {
+    return this.active > 0;
   }
 
   get idle(): boolean {

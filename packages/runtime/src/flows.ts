@@ -12,7 +12,7 @@ import type { FlowModel } from './compile.ts';
 import { REDACTED } from './audit.ts';
 import { RuntimeError, labelError, toAppError } from './errors.ts';
 import { evalGuard } from './scope.ts';
-import { execSteps, flowElement, recordable, scopeOf, writePath } from './steps.ts';
+import { envOf, execSteps, flowElement, recordable, scopeOf, writePath } from './steps.ts';
 import { CLEAN, CLEAN_ENV, CLEAN_FIELDS, entryLabel, fieldsFrom, isClean, join } from './labels.ts';
 import type { Fields, Label } from './labels.ts';
 import type { Frame, FlowItem } from './steps.ts';
@@ -99,7 +99,7 @@ export async function takeTransition(frame: Frame, flow: FlowModel, key: unknown
   const data = (): Record<string, unknown> => ({ flow: flow.name, part: frame.node.path, from, to, event, key: isClean(keyLabel) ? (key ?? null) : REDACTED });
   const f = flowFrame(frame, flow, key, payload, frame.cause, labels);
   const ik = instanceKey(key);
-  const enteredAt = String(frame.env['now']);
+  const enteredAt = String(envOf(frame)['now']);
   try {
     await execSteps(f, own(own(flow.states, from), 'exit'));
     await execSteps(f, t.do);

@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeProvider, alice, bob, def, loadOk, makeHost, state, testRegistry, ticks } from './helpers.ts';
 import { ManualClock, MemoryStorage } from '../src/index.ts';
-import type { App } from '../src/index.ts';
+import type { App, StateStorage } from '../src/index.ts';
 import { EffectRecords } from '../src/once.ts';
 
 const NONE = { surface: null } as const;
@@ -113,7 +113,7 @@ function hostsOfRecords(maxRecords = 10) {
   return { one: make(), two: make(), clock, storage };
 }
 
-test('a call one host makes under once is found by the other before it calls: it waits for the outcome, or goes on when the call failed or its claim ran out', async () => {
+test('a call one host makes under once is found by the other before it calls: it waits for the outcome, or goes on when the call failed or the host that made it stopped', async () => {
   const { one, two, clock } = hostsOfRecords();
   // One host's call is in progress: the other waits, and then repeats it.
   const first = await one.begin(ID, 'd1', 'alice');
@@ -141,12 +141,14 @@ test('a call one host makes under once is found by the other before it calls: it
   next!.release();
   await ticks();
 
-  // A host that stopped answering holds the identity only until its claim runs out.
+  // A host that stopped (its instance stopped, or the host died) holds the identity only until its claim runs out.
   const lost = { ...ID, key: 'k3' };
-  await one.begin(lost, 'd1', 'alice');
+  const gone = new AbortController();
+  await one.begin(lost, 'd1', 'alice', gone.signal);
   let late: Awaited<ReturnType<EffectRecords['begin']>> | undefined;
   const after = two.begin(lost, 'd1', 'alice').then((c) => (late = c));
   await ticks();
+  gone.abort();
   clock.advance(59_000);
   await ticks();
   assert.equal(late, undefined);
@@ -154,6 +156,42 @@ test('a call one host makes under once is found by the other before it calls: it
   await after;
   assert.equal(late!.lookup.kind, 'none');
   late!.release();
+});
+
+test('a call in progress under once saves its claim again on a heartbeat: the other host waits as long as it runs, and goes on within the claim\'s time once its host stopped', async () => {
+  const { one, two, clock } = hostsOfRecords();
+  const host = new AbortController();
+  // A call that takes ten minutes, as a person choosing where to save.
+  const first = await one.begin(ID, 'd1', 'alice', host.signal);
+  let second: Awaited<ReturnType<EffectRecords['begin']>> | undefined;
+  const waiting = two.begin(ID, 'd1', 'alice').then((c) => (second = c));
+  for (let s = 0; s < 600; s += 10) {
+    clock.advance(10_000);
+    await ticks(5);
+  }
+  assert.equal(second, undefined, 'ten minutes, ten times the claim\'s time: the other host still waits');
+  // The host stops: nothing saves the claim again, and within the claim's time the other host goes on.
+  host.abort();
+  clock.advance(60_000);
+  await waiting;
+  assert.equal(second!.lookup.kind, 'none');
+  second!.release();
+  first.release();
+  assert.equal(clock.pending, 0, 'no timer of either is left running');
+});
+
+test('a call under once that ends stops its heartbeat, and so does one whose host stopped', async () => {
+  const { one, clock } = hostsOfRecords();
+  const done = await one.begin(ID, 'd1', 'alice', new AbortController().signal);
+  assert.equal(clock.pending, 1, 'the heartbeat');
+  await done.record('out', false);
+  done.release();
+  assert.equal(clock.pending, 0, 'stopped when the call ended');
+  const stopped = new AbortController();
+  await one.begin({ ...ID, key: 'k2' }, 'd1', 'alice', stopped.signal);
+  assert.equal(clock.pending, 1);
+  stopped.abort();
+  assert.equal(clock.pending, 0, 'stopped with its host');
 });
 
 test('neither host\'s count of the table lets a person\'s share be exceeded, also when both take its last place at once', async () => {
@@ -231,8 +269,20 @@ const asked = def({
 });
 const VISUAL = { surface: 'visual' } as const;
 
-/** Two hosts on one storage; the first one's person answers only when told to, with `answer`. */
-function askingHosts(answer: 'approve' | 'decline', put: () => unknown = () => true) {
+/** Storage as one host reaches it: while `cut.on`, its saves of a claim on an effect fail, as when it lost its connection to storage. */
+function reaching(storage: MemoryStorage, cut: { on: boolean }): MemoryStorage {
+  const claim = (v: unknown): boolean => typeof v === 'object' && v !== null && 'claim' in v;
+  const reached: StateStorage = {
+    load: (k) => storage.load(k),
+    save: (k, v, expected) => (cut.on && k.entry.startsWith('$once.') && claim(v) ? Promise.reject(new Error('storage cannot be reached')) : storage.save(k, v, expected)),
+    delete: (k) => storage.delete(k),
+    subscribe: (k, l) => storage.subscribe(k, l),
+  };
+  return reached as unknown as MemoryStorage;
+}
+
+/** Two hosts on one storage; the first one's person answers only when told to, with `answer`; with `cut`, the first host's claims can be cut off from storage. */
+function askingHosts(answer: 'approve' | 'decline', put: () => unknown = () => true, cut?: { on: boolean }) {
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   const slow = { decide: async (rs: { key: string }[]) => (await held, Object.fromEntries(rs.map((r) => [r.key, answer === 'approve' ? {} : false]))) };
@@ -240,7 +290,7 @@ function askingHosts(answer: 'approve' | 'decline', put: () => unknown = () => t
   const kvA = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { put });
   const kvB = new FakeProvider('com.example.kv', 'org.openappdefinition.test:lookup', { put: () => true });
   const storage = new MemoryStorage();
-  const one = makeHost({ storage, providers: [kvA], approver: slow, askTimeoutMs: 600_000 });
+  const one = makeHost({ storage: cut === undefined ? storage : reaching(storage, cut), providers: [kvA], approver: slow, askTimeoutMs: 600_000 });
   const two = makeHost({ storage, providers: [kvB], approver: quick, grants: one.host.grants, audit: one.host.audit, clock: one.clock as never });
   return { one, two, kvA, kvB, storage, release };
 }
@@ -276,12 +326,17 @@ test('under once, the claim is saved again just before the provider is called: a
 });
 
 test('under once, a call whose claim ran out while its person was asked, and was taken by another host, never calls its provider: it looks at the record again and repeats it', async () => {
-  const { one, two, kvA, kvB, release } = askingHosts('approve');
+  const cut = { on: false };
+  const { one, two, kvA, kvB, release } = askingHosts('approve', undefined, cut);
   const a = await loadOk(one.host, asked, alice, 'lost');
   await a.open('visual');
   const onA = a.invoke('file', { id: 'h' }, VISUAL);
   await turns();
+  // The first host cannot reach storage to save its claim again while its person is asked, and the claim runs out.
+  cut.on = true;
   one.clock.advance(61_000);
+  await turns();
+  cut.on = false;
   // The claim ran out: the other host claims the identity, calls its provider and records the effect.
   const b = await loadOk(two.host, asked, alice, 'lost');
   await b.open('visual');

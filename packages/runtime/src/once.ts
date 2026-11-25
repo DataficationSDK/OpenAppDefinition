@@ -39,11 +39,14 @@
  * call under that identity, on any rebuilt instance, until its outcome is
  * known. Hosts sharing one storage share the records: a call claims its
  * identity in storage (`$once.<id>` holds `{ identity, claim: { until } }`)
- * when it starts and saves the claim again with a fresh `until`
- * immediately before the provider is called (`hold`), never calling it on
- * a claim another host has taken since; a call on another host that finds
- * the claim waits for the record, for the claim to be given up or to run
- * out.
+ * when it starts, saves the claim again with a fresh `until` on a heartbeat
+ * while it is in progress (also while its person is asked, and while its
+ * outcome is followed) until it ends or its instance stops, and saves it
+ * again immediately before the provider is called (`hold`), never calling
+ * it on a claim another host has taken since; a call on another host that
+ * finds the claim waits for the record, for the claim to be given up or to
+ * run out, which a host that stopped or died lets it do within the claim's
+ * time.
  * A share's count is read from storage each time and the call's place in it
  * reserved before the provider is called, so no host's count lets a share
  * be exceeded. The provider is told the key, so it can refuse a duplicate
@@ -113,7 +116,11 @@ export interface EffectHost {
 /** What storage holds under a record's key: a record, a claim another call holds on its identity, or nothing. */
 type Found = { kind: 'record'; record: StoredEffect } | { kind: 'claim'; until: number; version: string } | { kind: 'none'; version: string | null };
 
-/** Most times a call looks again at a claim or loses a race for one before it fails closed. */
+/**
+ * Most times a call loses a race for a claim before it fails closed; and a
+ * call waits for another host's call in progress (whose claim that host
+ * saves again while it runs) at most this many times the claim's time.
+ */
 const MAX_LOOKS = 16;
 
 /** One call under `once` while it is in progress: what was found, and how its outcome is kept. */
@@ -367,7 +374,7 @@ export class EffectRecords {
    * Rejects with `capability.failed` when the record cannot be read. The
    * caller must `release` the result.
    */
-  async begin(identity: EffectIdentity, digest: string, share: string): Promise<EffectCall> {
+  async begin(identity: EffectIdentity, digest: string, share: string, stop?: AbortSignal): Promise<EffectCall> {
     const id = EffectRecords.idOf(identity);
     for (let pending = this.inFlight.get(id); pending !== undefined; pending = this.inFlight.get(id)) await pending.catch(() => undefined);
     let done!: () => void;
@@ -383,13 +390,65 @@ export class EffectRecords {
     let claimed: string | undefined;
     let recorded = false;
     let reserved = false;
+    const claimMs = this.host.claimMs ?? 60_000;
+    const clock = this.host.clock;
+    const key = this.key(`$once.${id}`);
+    // Every save of the claim, one after another, so that no save is made with a version another save replaced.
+    let saves: Promise<unknown> = Promise.resolve();
+    const saveClaim = (): Promise<boolean> => {
+      const next = saves.then(async () => {
+        if (claimed === undefined) return false;
+        const r = await this.host.storage.save(key, { identity, claim: { until: msFromIso(clock.now()) + claimMs } }, claimed);
+        // Another host saved under the identity since: the claim is no longer this call's to give up either.
+        claimed = r.ok ? r.version : undefined;
+        return r.ok;
+      });
+      saves = next.catch(() => undefined);
+      return next;
+    };
+    // While the call is in progress its claim is saved again every third of the claim's time, so that no other host
+    // takes the identity while this one still waits (on a person, on the provider); a host that stopped, or that
+    // died, saves it no more, and the identity is free again within the claim's time.
+    let beat: unknown;
+    let beating = false;
+    const stopBeating = (): void => {
+      beating = false;
+      if (beat !== undefined) clock.clearTimer(beat);
+      beat = undefined;
+      stop?.removeEventListener('abort', stopBeating);
+    };
+    const nextBeat = (): void => {
+      if (!beating || claimed === undefined) return;
+      beat = clock.setTimer(() => {
+        beat = undefined;
+        if (!beating) return;
+        void saveClaim().then(
+          (held) => {
+            if (held) nextBeat();
+            else stopBeating();
+          },
+          (e: unknown) => {
+            // Storage could not be written this time: the next beat tries again.
+            this.diag(`a claim on an effect that happens once could not be saved again: ${messageOf(e)}`);
+            nextBeat();
+          },
+        );
+      }, Math.max(1, Math.floor(claimMs / 3)));
+    };
+    const startBeating = (): void => {
+      if (stop?.aborted === true) return;
+      beating = true;
+      stop?.addEventListener('abort', stopBeating, { once: true });
+      nextBeat();
+    };
     const release = (): void => {
       if (released) return;
       released = true;
+      stopBeating();
       this.inFlight.delete(id);
       // A call that was not recorded gives its claim, and its place in its share, up.
       if (!recorded) {
-        if (claimed !== undefined) void this.unclaim(id, identity, claimed);
+        void saves.then(() => (claimed !== undefined ? this.unclaim(id, identity, claimed) : undefined));
         if (reserved) void this.unreserve(id);
       }
       done();
@@ -398,8 +457,9 @@ export class EffectRecords {
     try {
       // Another host sharing the storage may be making the call: its claim is waited for, as a call in
       // progress here is, and a call claims the identity in storage before the provider is called.
-      for (let look = 0; ; look++) {
-        if (look >= MAX_LOOKS) {
+      const giveUp = msFromIso(clock.now()) + MAX_LOOKS * claimMs;
+      for (let lost = 0; ; lost++) {
+        if (lost >= MAX_LOOKS) {
           this.diag('a record of an effect that happens once kept changing while it was being checked');
           throw unreadable();
         }
@@ -409,7 +469,12 @@ export class EffectRecords {
           break;
         }
         if (found.kind === 'claim') {
-          await this.wait(this.key(`$once.${id}`), found.until);
+          if (msFromIso(clock.now()) >= giveUp) {
+            this.diag('a call of an effect that happens once stayed in progress on another host for too long');
+            throw unreadable();
+          }
+          await this.wait(key, found.until);
+          lost--;
           continue;
         }
         const until = msFromIso(this.host.clock.now()) + (this.host.claimMs ?? 60_000);
@@ -422,6 +487,7 @@ export class EffectRecords {
         }
         if (r.ok) {
           claimed = r.version;
+          startBeating();
           break;
         }
       }
@@ -444,21 +510,16 @@ export class EffectRecords {
         return ok;
       },
       hold: async () => {
-        if (claimed === undefined) return false;
-        const until = msFromIso(this.host.clock.now()) + (this.host.claimMs ?? 60_000);
-        let r;
         try {
-          r = await this.host.storage.save(this.key(`$once.${id}`), { identity, claim: { until } }, claimed);
+          return await saveClaim();
         } catch (e) {
           this.diag(`a record of an effect that happens once could not be claimed: ${messageOf(e)}`);
           throw unreadable();
         }
-        // Another host saved under the identity since: the claim is no longer this call's to give up either.
-        claimed = r.ok ? r.version : undefined;
-        return r.ok;
       },
       record: async (output, tainted) => {
         recorded = true;
+        stopBeating();
         await this.record(id, { identity, digest, output, tainted, at: msFromIso(this.host.clock.now()) }, share);
       },
     };

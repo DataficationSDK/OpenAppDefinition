@@ -18,7 +18,7 @@ import { withTimeout } from './clock.ts';
 import { RatePutOff, RuntimeError } from './errors.ts';
 import { addDuration, msFromIso } from './time.ts';
 import { WITHHELD } from './steps.ts';
-import type { Origin } from './steps.ts';
+import type { Origin, Suspend } from './steps.ts';
 import { typeProblem, validateFields } from './fields.ts';
 import type { AppNode, Binding } from './node.ts';
 import type { Place } from './place.ts';
@@ -50,6 +50,10 @@ export interface SeekGrant {
   cause: string;
   /** Aborted when the session whose handle started the work is ending. */
   stop?: AbortSignal;
+  /** The wait for an answer ends after this many ms even though the question stays open: the call holds the instance. */
+  holdMs?: number;
+  /** Puts the questions while the work holds nothing: the work may wait on a person (`mayWait`). */
+  suspend?: Suspend;
 }
 
 export interface GateHost {
@@ -77,6 +81,8 @@ export interface GateHost {
   stopSignals(place: Place, origin: Origin | null): AbortSignal[];
   /** The instance's records of effects that happen once (core section 8.3). */
   readonly effects: EffectRecords;
+  /** Aborted when the instance stops: a call under `once` stops saving its claim again. */
+  readonly stopped: AbortController;
   /** Whose share of the instance a principal's work counts against, as the queue counts it. */
   shareOfPrincipal(principal: Principal): string;
 }
@@ -124,6 +130,20 @@ export interface CallOptions {
   putOffRate?: boolean;
   /** Where the call stands in its cascade: how many levels below the work that started it, and that work's record. Level 0 when absent. */
   chain?: { level: number; root: string };
+  /**
+   * The call is made by work that holds the instance. Such work never waits
+   * on a person: an `interactive` operation fails with
+   * `capability.unavailable`, and the answer to a request asked at the call
+   * is waited for no longer than the limit of a call (`timeoutMs`); the
+   * question stays open, and its answer serves the next try.
+   */
+  held?: boolean;
+  /**
+   * The work may wait on a person now (`mayWait`): a request asked at the
+   * call is asked while the work holds nothing, and the work continues with
+   * the answer.
+   */
+  suspend?: Suspend;
 }
 
 /** Where a call in flight stands in its cascade. */
@@ -218,6 +238,16 @@ export class Gate {
     this.host = host;
   }
 
+  /** Whether `alias.operation` of a node waits on a person (`interactive`), and its effect; undefined when it is not bound. */
+  operationOf(node: AppNode, ref: string): { interactive: boolean; effect: string } | undefined {
+    const [alias = '', opName = ''] = ref.split('.');
+    const b = node.bindings.get(alias);
+    if (b === undefined || b.contract === undefined) return undefined;
+    const op = own(own(b.contract.interface, 'operations'), opName);
+    if (!isObject(op)) return undefined;
+    return { interactive: own(op, 'interactive') === true, effect: String(own(op, 'effect')) };
+  }
+
   /** Runs `alias.operation` for a node. Resolves with the validated output. */
   async call(node: AppNode, ref: string, rawInput: unknown, opts: CallOptions): Promise<unknown> {
     const [alias = '', opName = ''] = ref.split('.');
@@ -256,6 +286,11 @@ export class Gate {
       return fail('capability.failed', `the input of ${ref} is not data: ${messageOf(e)}`);
     }
     const recordedInput = labelledInput(input, opts.inputLabels);
+    // Work never holds the instance while it waits on a person: only work that has changed nothing yet, and that a
+    // person or an agent started, takes a person's step, while it holds nothing.
+    if (op.interactive === true && opts.held === true) {
+      return fail('capability.unavailable', `${ref} asks a person for something, which work does only before it changes anything, and never in a rule or a flow`, { input: recordedInput });
+    }
     // An interactive operation is asked of the acting principal's person, on an active surface of theirs.
     if (op.interactive === true && !this.host.personActive(opts.place.key)) {
       return fail('capability.unavailable', `${ref} asks a person for something and needs an open surface of theirs`, { input: recordedInput });
@@ -268,7 +303,7 @@ export class Gate {
         const personal = b.traits.includes('personal');
         const person = personal ? (personJson(opts.principal)?.id ?? null) : null;
         try {
-          effect = await this.host.effects.begin({ part: [...node.path], alias, operation: opName, key: opts.once.key, person }, EffectRecords.digestOf(input), this.host.shareOfPrincipal(opts.principal));
+          effect = await this.host.effects.begin({ part: [...node.path], alias, operation: opName, key: opts.once.key, person }, EffectRecords.digestOf(input), this.host.shareOfPrincipal(opts.principal), this.host.stopped.signal);
         } catch (e) {
           // Whether it was done already cannot be told: nothing is called.
           return fail('capability.failed', e instanceof RuntimeError ? e.message : ONCE_UNREADABLE, { input: recordedInput });
@@ -337,7 +372,18 @@ export class Gate {
     let auth = authorize();
     // No grant covers the call: a request given by use is issued, or the person entitled is asked while the call waits.
     if (!auth.allowed && auth.code !== 'grant.rateLimited') {
-      const issued = await this.host.seekGrant({ node, alias, operation: opName, scope: op.scope, principal: opts.principal, starter: opts.starter ?? null, cause: opts.cause, ...(opts.stop === undefined ? {} : { stop: opts.stop }) });
+      // Asked while the work holds nothing when it may wait on a person; otherwise waited for no longer than a call.
+      const issued = await this.host.seekGrant({
+        node,
+        alias,
+        operation: opName,
+        scope: op.scope,
+        principal: opts.principal,
+        starter: opts.starter ?? null,
+        cause: opts.cause,
+        ...(opts.stop === undefined ? {} : { stop: opts.stop }),
+        ...(opts.suspend !== undefined ? { suspend: opts.suspend } : opts.held === true ? { holdMs: this.host.timeoutMs } : {}),
+      });
       // Nothing is called once the session that started the work ended, or the instance stopped, during the wait.
       if (!this.host.workAlive(opts.place, opts.origin)) return fail('action.failed', WORK_ENDED, { input: recordedInput });
       if (issued) auth = authorize();

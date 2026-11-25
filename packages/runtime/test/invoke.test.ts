@@ -170,22 +170,23 @@ test('when the answer arrives, access, input, allow and require are checked agai
   assert.equal(state(a)['stock'], 1);
 });
 
-test('a visual handler that runs a confirmed action asks the person at the control, inside the handler', async () => {
+test('a visual handler that runs a confirmed action asks the person at the control, before the handler changes anything', async () => {
   const { host } = makeHost();
   const d = def({
     state: { n: { type: 'integer', initial: 0 } },
     actions: { reset: { description: 'Reset.', confirm: { message: 'Start again?' }, steps: [{ set: 'state.n', to: 0 }] }, inc: { description: 'I.', steps: [{ set: 'state.n', to: '=state.n + 1' }] } },
-    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:button', props: { label: 'Reset' }, on: { press: [{ run: 'inc' }, { run: 'reset' }] } } } } } },
+    surfaces: { visual: { start: 'home', views: { home: { body: { control: 'core:button', props: { label: 'Reset' }, on: { press: [{ run: 'reset' }, { run: 'inc' }] } } } } } },
   });
   const a = await loadOk(host, d, alice, 'h');
+  await a.invoke('inc', {}, NONE);
   await a.invoke('inc', {}, NONE);
   const press = '/surfaces/visual/views/home/body/on/press';
   const prompts: ConfirmPrompt[] = [];
   const no = await a.dispatch(press, { ...VISUAL, confirm: async (p) => (prompts.push(p), false) });
   assert.equal(!no.ok && no.error.code, 'action.declined');
-  assert.equal(state(a)['n'], 1, 'the handler changed nothing');
+  assert.equal(state(a)['n'], 2, 'the handler changed nothing');
   const yes = await a.dispatch(press, { ...VISUAL, confirm: async (p) => (prompts.push(p), true) });
   assert.ok(yes.ok);
-  assert.equal(state(a)['n'], 0);
+  assert.equal(state(a)['n'], 1, 'reset, then the step after it');
   assert.deepEqual(prompts.map((p) => p.message?.text), ['Start again?', 'Start again?']);
 });

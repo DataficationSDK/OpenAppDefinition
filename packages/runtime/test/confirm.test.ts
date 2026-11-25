@@ -186,7 +186,7 @@ test('a confirmed action that runs other confirmed actions is asked about once',
   void host;
 });
 
-test('a confirmation asked inside other work holds the queue, and no answer in time is a decline', async () => {
+test('a confirmation asked when the action runs holds nothing, and no answer in time is a decline', async () => {
   const { host, clock } = makeHost({ confirmTimeoutMs: 2000 });
   const app = await loadOk(host, nestedDef);
   assert.ok((await app.invoke('close', {}, ctx)).ok);
@@ -197,10 +197,10 @@ test('a confirmation asked inside other work holds the queue, and no answer in t
   await reopening;
   await ticks();
   assert.deepEqual(c.prompts.map((p) => p.action), ['pay']);
-  // Work queued behind the question waits for it.
+  // Work queued after the question does not wait for it.
   const behind = app.invoke('inc', {}, ctx);
   await ticks();
-  assert.equal(state(app)['n'], 0);
+  assert.equal(state(app)['n'], 1);
   clock.advance(2000);
   const r = await running;
   assert.deepEqual(!r.ok && r.error, { code: 'action.declined', message: 'pay was not confirmed', by: 'host' });
@@ -211,7 +211,7 @@ test('a confirmation asked inside other work holds the queue, and no answer in t
   void host;
 });
 
-test('a confirmation asked inside other work and answered yes in time lets the work finish, then the work behind it', async () => {
+test('a confirmation asked when the action runs and answered yes in time lets the work finish, while other work went on meanwhile', async () => {
   const { host } = makeHost({ confirmTimeoutMs: 2000 });
   const app = await loadOk(host, nestedDef);
   assert.ok((await app.invoke('close', {}, ctx)).ok);
@@ -223,7 +223,8 @@ test('a confirmation asked inside other work and answered yes in time lets the w
   assert.deepEqual(c.prompts.map((p) => p.action), ['pay'], 'asked inside the unit, once the action runs');
   const behind = app.invoke('inc', {}, ctx);
   await ticks();
-  assert.equal(state(app)['n'], 0, 'the work behind it waits');
+  assert.equal(state(app)['n'], 1, 'the other work does not wait for the answer');
+  assert.equal(state(app)['paid'], 0, 'nothing of the work that asks is seen before the answer');
   c.answer(true);
   const r = await running;
   assert.ok(r.ok, JSON.stringify(r));

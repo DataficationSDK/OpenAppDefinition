@@ -701,7 +701,7 @@ export class AppImpl implements App {
       async (c) => {
         c.unit.stop = this.s.stopWaits.signal;
         const txn = new Layer();
-        const view = k.view(c.place, k.reader(principal), c.env, [c.layer, txn]);
+        const view = k.workView(c, principal, [c.layer, txn]);
         const r = await runAction(k, node, name, input, {
           view,
           env: deepFreeze({ ...c.env, surface, invocation }),
@@ -721,7 +721,7 @@ export class AppImpl implements App {
         k.commit(c, txn, 0, r.record);
         return { ok: true, output: r.output, label: r.label };
       },
-      { origin, starter: this.starter(surface), cause: () => record },
+      { origin, starter: this.starter(surface), cause: () => record, suspends: true },
     );
     return this.finish(out, record, surface, recorded, admitted.input);
   }
@@ -787,7 +787,7 @@ export class AppImpl implements App {
         c.unit.navigations = navigations;
         c.unit.ignoredNavigations = ignored;
         const txn = new Layer();
-        const view = k.view(c.place, k.reader(principal), c.env, [c.layer, txn]);
+        const view = k.workView(c, principal, [c.layer, txn]);
         const caller: Caller = { principal, surface, ...(typeof ctx.confirm === 'function' ? { confirm: ctx.confirm } : {}) };
         const frame = k.callerFrame(c, this.node, view, record, caller, { event: ctx.event ?? null }, true);
         // The handler is the outermost invocation of what it runs.
@@ -805,7 +805,7 @@ export class AppImpl implements App {
         k.commit(c, txn, 0, record);
         return { ok: true };
       },
-      { origin, cause: () => record },
+      { origin, cause: () => record, suspends: true },
     );
     const final = k.auditor.record({ kind: 'handler', principal, surface, cause: record, data: { ...data, phase: 'result' }, ...(out.ok ? {} : { error: recordable(out.error) }) });
     if (!out.ok) return { ok: false, error: out.error, record: final || record };

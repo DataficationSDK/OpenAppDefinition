@@ -326,10 +326,11 @@ export interface HostConfig {
    */
   maxWriteWork?: number;
   /**
-   * Longest wait for an answer to a confirmation asked while other work runs
-   * (an action marked `confirm` reached through a `run` step), and for one
-   * asked before an invocation starts, in ms. A missing answer counts as a
-   * refusal. Default 120000.
+   * Longest wait for an answer to a confirmation, in ms: one asked before an
+   * invocation starts, and one asked when the action runs (an invocation
+   * whose `allow` or `require` held only then, an action a visual handler
+   * runs), while the work is suspended and holds nothing. A missing answer
+   * counts as a refusal. Default 120000.
    */
   confirmTimeoutMs?: number;
   /**
@@ -342,9 +343,11 @@ export interface HostConfig {
   /**
    * Longest wait, in ms, for the answer to a request asked while a call it
    * would cover waits. With no answer in time the call fails with
-   * `grant.denied` and the request stays unanswered. While a call waits,
-   * every later unit of work on the instance waits behind it; reads do not.
-   * Default 60000.
+   * `grant.denied` and the request stays unanswered. The question is put
+   * while the work that made the call is suspended and holds nothing; work
+   * that changed something before the call holds the instance for the
+   * answer no longer than `callTimeoutMs`, and the question stays open for
+   * this long all the same. Default 60000.
    */
   askTimeoutMs?: number;
   /**

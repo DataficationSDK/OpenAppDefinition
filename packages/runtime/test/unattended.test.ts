@@ -39,9 +39,8 @@ function unattendedDef(opts: { background?: boolean; version?: string } = {}) {
         when: { every: 'PT1M' },
         do: [
           { set: 'state.ticks', to: '=state.ticks + 1' },
-          { call: 'vault.choose', as: 'c', orElse: '=error.code' },
           { call: 'vault.stash', with: { value: 'v' }, as: 's', orElse: '=error.code' },
-          { set: 'state.log', to: '=[user.kind, user.onBehalfOf.id, string(c), string(s)]' },
+          { set: 'state.log', to: '=[user.kind, user.onBehalfOf.id, string(s)]' },
         ],
       },
       front: { description: 'F.', when: { every: 'PT1M', foreground: true }, do: [{ set: 'state.fg', to: '=state.fg + 1' }] },
@@ -66,13 +65,14 @@ test('an instance holding a background grant keeps running when its last session
   const asked = a.asked.length;
   await app.dispose();
   assert.equal(ticker.disposed, 0, 'its providers stay bound');
-  await advance(clock, app, 3 * MINUTE);
+  // Minute by minute, as time passes: a schedule that falls due again while its firing still waits fires once for both.
+  for (let m = 0; m < 3; m++) await advance(clock, app, MINUTE);
   const b = await loadOk(host, unattendedDef(), alice, 'w');
   const s = state(b);
   assert.equal(s['ticks'], 3, 'the every rule ran three times with nobody present');
   assert.equal(s['fg'], 0, 'a rule marked foreground did not');
-  // On behalf of the owner; the interactive operation is unavailable, and the request not yet answered fails without asking.
-  assert.deepEqual(s['log'], ['app', 'alice', 'capability.unavailable', 'grant.denied']);
+  // On behalf of the owner; the request not yet answered fails without asking. (A rule never calls an interactive operation: `action.waitsOnPerson`.)
+  assert.deepEqual(s['log'], ['app', 'alice', 'grant.denied']);
   assert.equal(a.asked.length, asked, 'nobody was asked anything');
   assert.equal(vault.count('choose'), 0);
   assert.equal(vault.count('stash'), 0);

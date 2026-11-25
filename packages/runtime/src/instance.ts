@@ -13,7 +13,12 @@
  * every grant check come from the frame that carries it.
  *
  * Execution model. All work on an instance goes through one serial queue.
- * A unit runs its body in a transaction layer over a cascade layer. When the
+ * Work never holds it while waiting on a person (core section 8.2): work a
+ * person or an agent started that reaches such a wait before it changed
+ * anything is suspended (`serial` with `suspends`, `suspendWork`): its unit
+ * ends with nothing to commit, and the work continues in a new unit once
+ * the wait ended. A unit runs its body in a transaction layer over a
+ * cascade layer. When the
  * body succeeds, the transaction is committed into the cascade: part inputs
  * are re-driven, flow bookkeeping is updated, the changes are computed and
  * the rules they trigger at the unit's place are queued in the cascade. Each
@@ -46,7 +51,7 @@ import { RatePutOff, RuntimeError, toAppError } from './errors.ts';
 import type { AppError, RuntimeDiagnostic } from './errors.ts';
 import { typeProblem } from './fields.ts';
 import { afterElapsed, instanceKey, transitionFailed } from './flows.ts';
-import { Gate } from './gate.ts';
+import { Gate, WORK_ENDED } from './gate.ts';
 import type { SeekGrant } from './gate.ts';
 import type { AppNode, Binding } from './node.ts';
 import { SHARED, appPrincipal, behalfOf, deviceSlot, emptySlot, placeOfRef, refKey, sessionSlot, slotKey, slotPlace, userSlot } from './place.ts';
@@ -243,11 +248,12 @@ export interface AccessMarks {
 export class Cascade {
   readonly layer = new Layer();
   readonly view: View;
-  readonly env: Record<string, unknown>;
+  /** The unit's environment: made again when suspended work continues in a new unit. */
+  env: Record<string, unknown>;
   readonly place: Place;
   readonly session: Session | null;
   /** The app acting on behalf of the place's person, as rules see it. */
-  readonly actor: Reader;
+  actor: Reader;
   readonly origin: Origin | null;
   readonly pending: Triggered[] = [];
   readonly commits: Map<AppNode, string[]>[] = [];
@@ -272,19 +278,49 @@ export class Cascade {
    */
   coalesce: string | undefined = undefined;
 
+  /**
+   * The views of the work's own steps (`Instance.workView`), which read with
+   * the unit's environment and reader of the moment; `epoch` counts the
+   * units the work continued in after a wait on a person.
+   */
+  readonly views: View[] = [];
+  epoch = 0;
+  /** The work's body, once it started: suspended work goes on running it in the unit it continues in. */
+  running: Promise<UnitOutcome> | undefined = undefined;
+  /** While the body runs in a unit that may end before it: told when the work suspends (`Instance.suspendWork`). */
+  park: ((p: Parked) => void) | undefined = undefined;
+
   /** The coalescing of one kind of record of this work, when it is a fast schedule's. */
   coalesced(...what: unknown[]): { coalesce: { key: string; within: string } } | Record<string, never> {
     return this.coalesce === undefined ? {} : { coalesce: { key: JSON.stringify([this.coalesce, ...what]), within: 'PT1M' } };
   }
 
-  constructor(view: View, env: Record<string, unknown>, place: Place, session: Session | null, actor: Reader, origin: Origin | null) {
-    this.view = view;
+  constructor(view: View | ((c: Cascade) => View), env: Record<string, unknown>, place: Place, session: Session | null, actor: Reader, origin: Origin | null) {
     this.env = env;
     this.place = place;
     this.session = session;
     this.actor = actor;
     this.origin = origin;
+    this.view = typeof view === 'function' ? view(this) : view;
   }
+}
+
+/**
+ * Work suspended at a wait on a person: its unit ended with nothing to
+ * commit. `answered` settles once the wait ended, whatever its outcome; the
+ * unit the work continues in calls `resume`, or `cancel` when the work may
+ * not go on (the instance stopped, its session ended).
+ */
+interface Parked {
+  readonly parked: true;
+  readonly cascade: Cascade;
+  readonly answered: Promise<void>;
+  resume(): void;
+  cancel(error: RuntimeError): void;
+}
+
+function isParked(x: UnitOutcome | Parked): x is Parked {
+  return (x as Partial<Parked>).parked === true;
 }
 
 /** A pending or running read of a sourced entry for one person. */
@@ -341,11 +377,11 @@ interface CompositeEntry {
   result: Committed;
 }
 
-/** Most units of one timer waiting in the queue at once. */
-const TIMER_BACKLOG = 64;
-
 /** What work is told whose saves were cut short because its instance stopped or was updated. */
 const STOPPED_SAVING: AppError = Object.freeze({ code: 'action.failed', message: 'the app stopped or was updated while this work was being saved; it was not saved' });
+
+/** Most units of one timer queued while no other work runs, by a clock that moved several intervals at once. */
+const TIMER_BURST = 64;
 
 const IDLE: SourceStatus = Object.freeze({ status: 'idle', error: null, updatedAt: null, partial: false });
 
@@ -1616,9 +1652,17 @@ export class Instance implements Runtime {
    * Queues a unit at a place: `body` runs inside a fresh cascade, then the
    * rules it triggers there, then the flush. A place whose session has ended
    * runs nothing.
+   *
+   * Work on an instance is serial: one unit at a time, in the order they
+   * were queued. With `suspends` (work a person or an agent started: an
+   * invocation, a visual handler), the work never holds the instance while
+   * it waits on a person: at such a wait, reached while the work has changed
+   * nothing, its unit ends with nothing to commit, the wait happens outside
+   * the queue, and the work continues in a new unit queued once the wait
+   * ended (`suspendWork`). The returned promise spans every unit of the work.
    */
-  serial(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, o: { origin?: Origin | null; starter?: Origin | null; cause?: () => string } = {}): Promise<UnitOutcome> {
-    return this.queue.run(async () => {
+  serial(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, o: { origin?: Origin | null; starter?: Origin | null; cause?: () => string; suspends?: boolean } = {}): Promise<UnitOutcome> {
+    const first = this.queue.run(async (): Promise<UnitOutcome | Parked> => {
       if (this.disposed) return { ok: false, error: { code: 'action.failed', message: 'the app has been disposed' } };
       // Nothing runs for a session that ended, or on behalf of someone who no longer holds access.
       if (!this.placeLive(place)) return { ok: false, error: this.endedError(place) };
@@ -1627,8 +1671,146 @@ export class Instance implements Runtime {
       } catch (e) {
         return { ok: false, error: toAppError(e) };
       }
-      return this.cascade(place, body, o.origin ?? null, o.cause, o.starter ?? o.origin ?? null);
+      return this.startUnit(place, body, o.origin ?? null, o.cause, o.starter ?? o.origin ?? null, o.suspends === true);
     });
+    // Work that cannot suspend never ends its unit parked.
+    if (o.suspends !== true) return first as Promise<UnitOutcome>;
+    return first.then((out) => this.continued(out));
+  }
+
+  /** The outcome of suspendable work: each time it parked, it continues in a unit queued as soon as its wait ended. */
+  private async continued(out: UnitOutcome | Parked): Promise<UnitOutcome> {
+    while (isParked(out)) {
+      const parked = out;
+      // Queued in the same step that sees the wait end, so that nothing finds the queue idle in between.
+      out = await this.queue.track(parked.answered.then(() => this.queue.run(() => this.continueWork(parked))));
+    }
+    return out;
+  }
+
+  /**
+   * Called by suspendable work at a wait on a person, while it holds the
+   * queue and has changed nothing (`mayWait`): ends its unit with nothing
+   * to commit, makes the wait (`take`) outside the queue, and returns once
+   * the work continues in a new unit, with what `take` gave. There, the
+   * checks of every action the work is inside are made again first; a
+   * failure ends the work (`EndsWork`).
+   */
+  private async suspendWork<T>(c: Cascade, take: () => Promise<T>): Promise<T> {
+    const park = c.park;
+    if (park === undefined) throw new RuntimeError('action.failed', 'the work cannot wait here');
+    c.park = undefined;
+    let got: { ok: true; value: T } | { ok: false; error: unknown } = { ok: false, error: new RuntimeError('action.failed', WORK_ENDED) };
+    const answered = Promise.resolve()
+      .then(take)
+      .then(
+        (value) => {
+          got = { ok: true, value };
+        },
+        (error: unknown) => {
+          got = { ok: false, error };
+        },
+      );
+    // The wait is work in flight from its start: `settled()` waits for it, and for the unit it continues in.
+    void this.queue.track(answered);
+    await new Promise<void>((resume, cancel) => park({ parked: true, cascade: c, answered, resume, cancel }));
+    // Here the work continues, in the unit that now holds the queue: the actions it is inside are checked again.
+    for (const check of [...c.unit.inside]) check();
+    const r = got as { ok: true; value: T } | { ok: false; error: unknown };
+    if (!r.ok) throw r.error;
+    return r.value;
+  }
+
+  /**
+   * Continues suspended work in the unit that now holds the queue: with the
+   * environment of now and the state as it is now, unless the instance
+   * stopped or the work's session ended meanwhile, which ends the work with
+   * nothing written.
+   */
+  private async continueWork(p: Parked): Promise<UnitOutcome | Parked> {
+    const c = p.cascade;
+    const running = c.running!;
+    let alive = this.workAlive(c.place, c.origin) && c.unit.stop?.aborted !== true;
+    if (alive) {
+      try {
+        await this.ensurePlace(c.place);
+      } catch {
+        alive = false;
+      }
+    }
+    if (!alive) {
+      p.cancel(new RuntimeError('action.failed', WORK_ENDED));
+      const out = await running;
+      // Nothing of the work is flushed: it ends with nothing written.
+      return out.ok ? { ok: false, error: { code: 'action.failed', message: WORK_ENDED } } : out;
+    }
+    c.env = this.unitEnv(c.session);
+    c.actor = this.appActor(c.place, this.standingIn(c.place));
+    c.epoch++;
+    const u = c.unit;
+    u.env = c.env;
+    u.envs = new WeakMap();
+    u.users.clear();
+    u.grants.clear();
+    delete u.questions;
+    for (const v of c.views) v.touch();
+    return this.inUnit(c, () => this.settle(c, () => p.resume()));
+  }
+
+  /** The environment of a unit at a place: made now, so that `env.now` is fixed for the unit. */
+  private unitEnv(session: Session | null): Record<string, unknown> {
+    if (session !== null) {
+      session.env = this.makeEnv(session.envConfig);
+      return session.env;
+    }
+    this.hostEnv = this.makeEnv(this.hostEnvConfig);
+    return this.hostEnv;
+  }
+
+  /** Runs `work` as the unit of `c`: diagnostics are kept with its place, and a `refresh` step knows where it stands. */
+  private async inUnit<T>(c: Cascade, work: () => Promise<T>): Promise<T> {
+    const outer = this.workPlace;
+    const outerCascade = this.workCascade;
+    this.workPlace = c.place;
+    this.workCascade = c;
+    try {
+      return await work();
+    } finally {
+      this.workPlace = outer;
+      this.workCascade = outerCascade;
+    }
+  }
+
+  /**
+   * A view for the steps of a unit's work, at the unit's place, for a
+   * principal (null: the app acting there). It reads with the unit's
+   * environment and the principal's roles as they are in the unit that runs
+   * now, so that work continuing after a wait on a person sees the state and
+   * the time of continuing.
+   */
+  workView(c: Cascade, principal: Principal | null, layers: Layer[]): View {
+    let epoch = -1;
+    let reader: Reader = c.actor;
+    let derive: ReturnType<Instance['deriveFn']> | undefined;
+    const fresh = (): void => {
+      if (epoch === c.epoch) return;
+      epoch = c.epoch;
+      reader = principal === null ? c.actor : this.reader(principal);
+      derive = this.deriveFn(c.place, reader, c.env);
+    };
+    const v = new View(
+      layers,
+      (n) => {
+        fresh();
+        return this.committed(n as AppNode, c.place, reader, c.env);
+      },
+      (sn, name, view, state) => {
+        fresh();
+        return derive!(sn, name, view, state);
+      },
+    );
+    c.views.push(v);
+    return v;
   }
 
   /**
@@ -1670,30 +1852,35 @@ export class Instance implements Runtime {
   }
 
   async cascade(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, origin: Origin | null, cause?: () => string, starter: Origin | null = origin): Promise<UnitOutcome> {
+    const out = await this.startUnit(place, body, origin, cause, starter, false);
+    return isParked(out) ? { ok: false, error: { code: 'action.failed', message: 'the work cannot wait here' } } : out;
+  }
+
+  /** Starts the unit of a piece of work in the queue's current task; suspendable work may end its unit parked. */
+  private async startUnit(place: Place, body: (c: Cascade) => Promise<UnitOutcome>, origin: Origin | null, cause: (() => string) | undefined, starter: Origin | null, suspends: boolean): Promise<UnitOutcome | Parked> {
     if (this.disposed) return { ok: false, error: { code: 'action.failed', message: 'the app has been disposed' } };
     const session = place.session === null ? null : (this.sessions.get(place.session) ?? null);
     // `env.now` is fixed for the duration of a unit.
-    let env: Record<string, unknown>;
-    if (session !== null) {
-      session.env = this.makeEnv(session.envConfig);
-      env = session.env;
-    } else {
-      this.hostEnv = this.makeEnv(this.hostEnvConfig);
-      env = this.hostEnv;
-    }
+    const env = this.unitEnv(session);
     const actor = this.appActor(place, this.standingIn(place));
-    const c = new Cascade(this.view(place, actor, env), env, place, session, actor, origin);
+    const c = new Cascade((cc) => this.workView(cc, null, []), env, place, session, actor, origin);
     if (starter !== null) c.unit.starter = starter;
     c.view.layers.push(c.layer);
-    const outer = this.workPlace;
-    const outerCascade = this.workCascade;
-    this.workPlace = place;
-    this.workCascade = c;
+    if (suspends) c.unit.suspend = (take) => this.suspendWork(c, take);
+    c.rootCause = cause;
+    return this.inUnit(c, () =>
+      this.settle(c, () => {
+        c.running = this.runBody(c, body);
+      }),
+    );
+  }
+
+  /** The body's outcome; a body that throws fails. */
+  private async runBody(c: Cascade, body: (c: Cascade) => Promise<UnitOutcome>): Promise<UnitOutcome> {
     try {
-      return await this.runCascade(c, body, actor, cause);
-    } finally {
-      this.workPlace = outer;
-      this.workCascade = outerCascade;
+      return await body(c);
+    } catch (e) {
+      return { ok: false, error: toAppError(e) };
     }
   }
 
@@ -1714,14 +1901,30 @@ export class Instance implements Runtime {
     return c.firstCause ?? fallback;
   }
 
-  private async runCascade(c: Cascade, body: (c: Cascade) => Promise<UnitOutcome>, actor: Reader, cause?: () => string): Promise<UnitOutcome> {
-    c.rootCause = cause;
-    let out: UnitOutcome;
-    try {
-      out = await body(c);
-    } catch (e) {
-      out = { ok: false, error: toAppError(e) };
-    }
+  /**
+   * Waits, in the unit that holds the queue, for the work's body to end or
+   * to suspend. Suspended, the unit ends with nothing to commit: the body
+   * changed nothing, and its layers wait for the unit it continues in.
+   * Ended, the rules it triggered run and the cascade is flushed.
+   */
+  private async settle(c: Cascade, go: () => void): Promise<UnitOutcome | Parked> {
+    let parked: Promise<Parked> | undefined;
+    if (c.unit.suspend !== undefined) parked = new Promise<Parked>((resolve) => (c.park = resolve));
+    // The body starts, or goes on, only once the unit can tell that it suspends.
+    go();
+    const running = c.running!;
+    const first = parked === undefined ? await running : await Promise.race([running, parked]);
+    if (isParked(first)) return first;
+    c.park = undefined;
+    // The work's own steps ended: what runs from here on (its rules) never waits on a person.
+    delete c.unit.suspend;
+    return this.runCascade(c, first);
+  }
+
+  private async runCascade(c: Cascade, body: UnitOutcome): Promise<UnitOutcome> {
+    const actor = c.actor;
+    const cause = c.rootCause;
+    const out = body;
     try {
       await this.drain(c);
     } catch (e) {
@@ -2774,9 +2977,9 @@ export class Instance implements Runtime {
             if (!unattended()) return;
             this.claimThen(book, id, timerId, ms, firedFor, () => {
               this.ownerJoins(node, r, id, timerId, ms);
-              this.queueOnce(`instance:rule:${JSON.stringify([node.path, r.name])}`, () =>
+              this.queueOnce(`instance:rule:${JSON.stringify([node.path, r.name])}`, (start) =>
                 this.serial(this.ownerPlace, async (c) => {
-                  c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, 'instance'), trigger: `every:${r.every}` });
+                  c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, 'instance', start()), trigger: `every:${r.every}` });
                   return { ok: true };
                 }),
               );
@@ -2825,7 +3028,10 @@ export class Instance implements Runtime {
       }
     }
     if (this.readsEnv()) {
-      this.timers.add({ id: 'instance:env', every: 'PT1M', gated: true, active: unattended, fire: () => this.queueOnce('instance:env', () => this.queue.run(() => this.envTick(null))) });
+      this.timers.add({ id: 'instance:env', every: 'PT1M', gated: true, active: unattended, fire: () => this.queueOnce('instance:env', (start) => this.queue.run(() => {
+        start();
+        return this.envTick(null);
+      })) });
     }
     this.syncFlowTimers();
   }
@@ -2860,9 +3066,9 @@ export class Instance implements Runtime {
           armed: (due) => this.keep(book.arm(id, due, ms)),
           active: () => session.isActive(),
           fire: () => {
-            this.queueOnce(JSON.stringify(['session', session.id, 'rule', node.path, r.name]), () =>
+            this.queueOnce(JSON.stringify(['session', session.id, 'rule', node.path, r.name]), (start) =>
               this.serial(session.place, async (c) => {
-                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, session.id), trigger: `every:${r.every}` });
+                c.pending.push({ node, rule: r, event: null, hasEvent: false, depth: 1, cause: this.everyRecord(c, node, r, session.id, start()), trigger: `every:${r.every}` });
                 return { ok: true };
               }),
             );
@@ -2871,7 +3077,10 @@ export class Instance implements Runtime {
       }
     }
     // While any surface of the session is open, and for an agent's session while it lasts (its connection is the session), its environment moves on each minute.
-    this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected() || (session.principal.kind === 'agent' && session.live()), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), () => this.queue.run(() => this.envTick(session))) });
+    this.timers.add({ id: `session:${session.id}:env`, every: 'PT1M', gated: true, active: () => session.connected() || (session.principal.kind === 'agent' && session.live()), fire: () => this.queueOnce(JSON.stringify(['session', session.id, 'env']), (start) => this.queue.run(() => {
+        start();
+        return this.envTick(session);
+      })) });
   }
 
   /**
@@ -2896,16 +3105,18 @@ export class Instance implements Runtime {
   /**
    * The `timer` record of an `every` trigger firing, which the rule's record
    * names as its cause. Firings under one minute apart are one record per
-   * minute, with a count (core section 15).
+   * minute, with a count (core section 15). `due`, when more than one, is how
+   * many times the trigger fell due while its firing waited for other work:
+   * it fires once for all of them.
    */
-  private everyRecord(c: Cascade, node: AppNode, r: RuleModel, where: string): string {
+  private everyRecord(c: Cascade, node: AppNode, r: RuleModel, where: string, due = 1): string {
     const sub = r.every !== undefined && intervalMs(r.every, this.clock.now(), this.timers.minInterval) < 60_000;
     // What the firing causes coalesces with what the schedule's earlier firings in the minute caused.
     if (sub) c.coalesce = JSON.stringify(['every', where, node.path, r.name]);
     return this.auditor.record({
       kind: 'timer',
       principal: c.actor.principal,
-      data: { rule: r.name, part: node.path, every: r.every ?? null },
+      data: { rule: r.name, part: node.path, every: r.every ?? null, ...(due > 1 ? { due } : {}) },
       ...(sub ? { coalesce: { key: JSON.stringify(['every', where, node.path, r.name]), within: 'PT1M' } } : {}),
     });
   }
@@ -2997,24 +3208,40 @@ export class Instance implements Runtime {
     );
   }
 
-  /** Timer units waiting in the queue, by timer. */
-  private readonly queuedTimers = new Map<string, number>();
+  /** The latest unit of each timer that waits in the queue and has not started, with how many times the timer fell due for it, and how many such units wait. */
+  private readonly queuedTimers = new Map<string, { latest: { due: number }; waiting: number }>();
 
   /**
-   * Queues a timer's unit unless as many of the same timer as a timer may
-   * hold are still waiting (`TIMER_BACKLOG`): a schedule that keeps falling
-   * due while the queue is held adds no more, so each timer adds a bounded
-   * number of units to the queue.
+   * Queues a timer's unit. A schedule that fell due more than once while
+   * other work ran fires once (core section 9): while another unit runs, a
+   * timer whose unit already waits adds no unit, and that unit counts the
+   * times it fell due. `run` calls `start` as its unit starts, which gives
+   * that count. With no other work running, a unit starts at once; only a
+   * clock that moves several intervals in one step without letting work run
+   * queues more than one, and no more than `TIMER_BURST`.
    */
-  private queueOnce(id: string, run: () => Promise<unknown>): void {
-    const n = this.queuedTimers.get(id) ?? 0;
-    if (n >= TIMER_BACKLOG || this.disposed) return;
-    this.queuedTimers.set(id, n + 1);
-    void run().finally(() => {
-      const left = (this.queuedTimers.get(id) ?? 1) - 1;
-      if (left <= 0) this.queuedTimers.delete(id);
-      else this.queuedTimers.set(id, left);
-    });
+  private queueOnce(id: string, run: (start: () => number) => Promise<unknown>): void {
+    if (this.disposed) return;
+    const t = this.queuedTimers.get(id);
+    if (t !== undefined && (this.queue.busy || t.waiting >= TIMER_BURST)) {
+      t.latest.due++;
+      return;
+    }
+    const mine = { due: 1 };
+    const entry = t ?? { latest: mine, waiting: 0 };
+    entry.latest = mine;
+    entry.waiting++;
+    this.queuedTimers.set(id, entry);
+    let started = false;
+    const start = (): number => {
+      if (started) return mine.due;
+      started = true;
+      entry.waiting--;
+      // Units of one timer start in the order they were queued: once the latest started, none of them waits.
+      if (entry.waiting <= 0 && this.queuedTimers.get(id) === entry) this.queuedTimers.delete(id);
+      return mine.due;
+    };
+    void run(start).finally(start);
   }
 
   /** Whether anything reads `env` outside a unit's own evaluation: a derived entry, a `becomes` or a source's `with`. */
@@ -3542,9 +3769,16 @@ export class Instance implements Runtime {
    * The questions put for one call share one limit, `askTimeoutMs` from the
    * moment the first is put: once it passed, the call goes on without, and
    * no further question is put for it.
+   *
+   * Work never holds the instance while it waits on a person. With
+   * `suspend`, each question is put while the work holds nothing, and the
+   * work continues with the answer. With `holdMs` (work that holds the
+   * instance), the call waits for answers no longer than that from the
+   * first question, and goes on without; the question stays open until its
+   * own limit, and its answer serves the next try.
    */
   async seekGrant(seek: SeekGrant): Promise<boolean> {
-    const { node, alias, operation, scope, principal, starter, cause, stop } = seek;
+    const { node, alias, operation, scope, principal, starter, cause, stop, suspend, holdMs } = seek;
     const candidates = this.requests.filter(
       (i) =>
         i.status === 'declared' &&
@@ -3556,6 +3790,8 @@ export class Instance implements Runtime {
     );
     /** When this call stops waiting for answers, in ms: set when its first question is put. */
     let deadline: number | undefined;
+    /** When work that holds the instance stops waiting for answers, in ms: set with `deadline`. */
+    let held: number | undefined;
     for (const info of candidates) {
       let status;
       try {
@@ -3578,10 +3814,17 @@ export class Instance implements Runtime {
       const asked = this.askerOf(info, principal, starter);
       if (asked === undefined) continue;
       deadline ??= now + this.askTimeoutMs;
+      if (holdMs !== undefined) {
+        held ??= now + holdMs;
+        if (!(held - now > 0)) break;
+      }
       const unanswered = asked.agent ? () => this.unansweredForAgents.add(JSON.stringify([info.key, asked.person.id])) : undefined;
+      const ends = [...asked.ends, ...(stop === undefined ? [] : [stop])];
+      const limit = deadline - now;
+      const wait = held === undefined ? limit : Math.min(limit, held - now);
       let granted: boolean;
       try {
-        granted = await this.askOne(info, asked.person, cause, [...asked.ends, ...(stop === undefined ? [] : [stop])], deadline - now, unanswered);
+        granted = suspend !== undefined ? await suspend(() => this.askOne(info, asked.person, cause, ends, limit, unanswered, wait)) : await this.askOne(info, asked.person, cause, ends, limit, unanswered, wait);
       } finally {
         asked.done?.();
       }
@@ -3669,11 +3912,12 @@ export class Instance implements Runtime {
   }
 
   /**
-   * Asks one request of the person entitled, waiting at most `limitMs`. True
-   * when a grant was issued. The wait also ends when the instance stops or
-   * any of `ends` is aborted.
+   * Asks one request of the person entitled, whose question stays open at
+   * most `limitMs`, and waits for it at most `waitMs`. True when a grant was
+   * issued. The wait also ends when the instance stops or any of `ends` is
+   * aborted.
    */
-  private async askOne(info: RequestInfo, person: Principal, cause: string, ends: AbortSignal[], limitMs: number, unanswered?: () => void): Promise<boolean> {
+  private async askOne(info: RequestInfo, person: Principal, cause: string, ends: AbortSignal[], limitMs: number, unanswered?: () => void, waitMs = limitMs): Promise<boolean> {
     // One question per request and answerer at a time: a call that needs the same answer waits for it.
     const key = JSON.stringify([info.key, person.kind, person.id]);
     const pending = this.asking.get(key);
@@ -3696,7 +3940,7 @@ export class Instance implements Runtime {
       if (signals.some((s) => s.aborted)) resolve(false);
       for (const s of signals) s.addEventListener('abort', () => resolve(false), { once: true });
       // A question already on its way for another call may outlast this call's limit.
-      limit = this.clock.setTimer(() => resolve(false), limitMs);
+      limit = this.clock.setTimer(() => resolve(false), waitMs);
     });
     try {
       return await Promise.race([asked, ended]);

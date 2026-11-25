@@ -29,7 +29,7 @@ import { sendEvent } from './flows.ts';
 import { applyWrite, checkFlows, freezeWrite, writeProblem } from './write.ts';
 import type { AddedKeys, WriteCost, WriteOp } from './write.ts';
 export { readAt } from './write.ts';
-import type { Gate } from './gate.ts';
+import type { CallOptions, Gate } from './gate.ts';
 import type { AppNode } from './node.ts';
 import type { Place } from './place.ts';
 import { QuestionCache, questionsFor } from './questions.ts';
@@ -140,11 +140,76 @@ export interface UnitState {
    * principal acting, not confirmation, not `env.surface`, not the cause.
    */
   starter?: Origin | undefined;
+  /**
+   * Whether the work has changed anything yet: written to stored state,
+   * sent a flow event, raised an app event, or called an operation whose
+   * effect is not `read`. Writes to a visual handler's view state do not
+   * count. Until it has, a wait on a person suspends the work (`suspend`).
+   */
+  changed: boolean;
+  /**
+   * Present while the steps of work a person or an agent started run (an
+   * invocation, a visual handler), and never while its rules run. Ends the
+   * unit with nothing to commit, so other work on the instance goes on,
+   * while `take` waits on a person outside it; then continues the work in a
+   * new unit with what `take` gave (`Instance.suspendWork`). Only for work
+   * that has changed nothing (`mayWait`).
+   */
+  suspend?: Suspend;
+  /**
+   * The checks 1, 3 and 4 of every action the steps now running are inside,
+   * outermost first. When work continues after a wait on a person, each is
+   * made again against the state as it is then.
+   */
+  inside: (() => void)[];
+  /**
+   * Set once the work continued after a wait on a person: the environment
+   * of the unit it continues in, which every frame of the work sees
+   * (`envOf`), and the environment made from it for each frame's own.
+   */
+  env?: Record<string, unknown>;
+  envs?: WeakMap<object, Record<string, unknown>>;
 }
+
+/**
+ * Waits on a person without holding the instance: the unit ends with
+ * nothing to commit while `take` runs, and the work continues in a new unit
+ * with what `take` gave, or its failure.
+ */
+export type Suspend = <T>(take: () => Promise<T>) => Promise<T>;
 
 /** A fresh unit state. */
 export function newUnit(): UnitState {
-  return { steps: 0, writes: 0, navigations: null, patterns: new PatternBudget(), users: new Map(), grants: new Map(), depth: 0 };
+  return { steps: 0, writes: 0, navigations: null, patterns: new PatternBudget(), users: new Map(), grants: new Map(), depth: 0, changed: false, inside: [] };
+}
+
+/**
+ * Whether the work running may wait on a person now: it is the work a
+ * person or an agent started (not a rule, a flow's steps or a timer), and
+ * it has changed nothing yet. Work that may not wait never holds the
+ * instance for a person: an interactive call fails with
+ * `capability.unavailable` and a confirmation with `action.declined`.
+ */
+export function mayWait(unit: UnitState): boolean {
+  return unit.suspend !== undefined && unit.depth === 0 && !unit.changed;
+}
+
+/**
+ * The environment a frame's expressions see. Once the work continued after
+ * a wait on a person, that is the environment of the unit it continues in
+ * (`env.now` is the time of continuing), with the frame's own `surface` and
+ * `invocation`.
+ */
+export function envOf(frame: Pick<Frame, 'env' | 'unit'>): Record<string, unknown> {
+  const now = frame.unit.env;
+  if (now === undefined || frame.env === now) return frame.env;
+  const envs = (frame.unit.envs ??= new WeakMap());
+  let e = envs.get(frame.env);
+  if (e === undefined) {
+    e = deepFreeze({ ...now, surface: frame.env['surface'] ?? null, invocation: frame.env['invocation'] ?? null });
+    envs.set(frame.env, e);
+  }
+  return e;
 }
 
 /** The element a collection flow's steps work on: written through to the collection. */
@@ -218,8 +283,11 @@ export interface Frame {
 
 export type StepsOutcome = { returned: false } | { returned: true; value: unknown; label: Label };
 
+/** A failure no `onError` or `orElse` handles: the work ends with it. */
+export class EndsWork extends RuntimeError {}
+
 /** A failure no `onError` may catch: the unit exceeded a host limit. */
-export class LimitError extends RuntimeError {}
+export class LimitError extends EndsWork {}
 
 export function flowElement(frame: Frame, ref: FlowItem): { list: unknown[]; index: number; element: unknown; entry: string; path: string[] } | undefined {
   const flow = frame.node.model.flows.get(ref.flow);
@@ -246,7 +314,7 @@ export function viewRoot(cell: ViewStateCell): Record<string, unknown> {
 
 export function scopeOf(frame: Frame): Record<string, unknown> {
   const parts: Parameters<typeof buildScope>[2] = {
-    env: frame.env,
+    env: envOf(frame),
     user: frame.rt.userOf(frame.node, frame.principal, frame.unit),
     grants: frame.rt.grantsOf(frame.node, frame.principal, frame.unit),
     locals: frame.locals,
@@ -276,11 +344,11 @@ export function scopeOf(frame: Frame): Record<string, unknown> {
 export function questionsOf(frame: Frame): Questions {
   const u = frame.unit;
   // Never served to another principal, place or surface: a rule's frame acts as the app, an action's as the caller.
-  const who = JSON.stringify([frame.principal, frame.place.key, frame.env['surface'] ?? null]);
+  const env = envOf(frame);
+  const who = JSON.stringify([frame.principal, frame.place.key, env['surface'] ?? null]);
   if (u.questions === undefined || u.questions.view !== frame.view || u.questions.generation !== frame.view.generation || u.questions.who !== who) {
     u.questions = { view: frame.view, generation: frame.view.generation, who, cache: new QuestionCache() };
   }
-  const env = frame.env;
   return questionsFor({
     node: frame.node,
     view: frame.view,
@@ -482,6 +550,7 @@ function commitEntry(frame: Frame, name: string, rest: ResolvedSegment[], op: Wr
   const problem = writeProblem(frame.node, entry.type, rest, applied, op, frame.unit.patterns, cost);
   if (problem !== undefined) invalid(`the value for ${path} does not match the type of state.${name} (${problem})`);
   freezeWrite(applied);
+  frame.unit.changed = true;
   // The record of the change names the work whose step wrote it, such as a nested action.
   frame.view.write(frame.node, name, applied.root, frame.cause, added);
 }
@@ -582,11 +651,14 @@ async function execStep(frame: Frame, step: unknown): Promise<StepResult> {
   if ('send' in step) {
     const payload = step['with'] === undefined ? null : value(frame, step['with']);
     const key = step['key'] === undefined ? undefined : value(frame, step['key']);
+    // A transition changes the flow, and its steps run after that change: none of them waits on a person.
+    frame.unit.changed = true;
     await sendEvent(frame, String(step['to']), String(step['send']), key, payload, { payload: fieldsOfValue(frame.node, step['with'], frame.labels), key: labelOf(frame, step['key']) });
     return NEXT;
   }
   if ('emit' in step) {
     const payload = step['with'] === undefined ? null : value(frame, step['with']);
+    frame.unit.changed = true;
     frame.view.raise({ node: frame.node, name: String(step['emit']), payload, cause: frame.cause, labels: fieldsOfValue(frame.node, step['with'], frame.labels) });
     return NEXT;
   }
@@ -695,17 +767,24 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
         if (typeof key !== 'string' || n < 1 || n > 200) throw new RuntimeError('capability.failed', `the once key of ${String(step['call'])} must be a string of 1 to 200 characters`);
         once = key;
       }
-      out = await frame.rt.gate.call(frame.node, String(step['call']), input, {
+      const ref = String(step['call']);
+      const op = frame.rt.gate.operationOf(frame.node, ref);
+      // Whether the work may still wait on a person, decided before the call itself counts as a change.
+      const wait = mayWait(frame.unit);
+      if (op !== undefined && op.effect !== 'read') frame.unit.changed = true;
+      const opts: CallOptions = {
         principal: frame.principal,
         place: frame.place,
         origin: frame.origin,
         starter: frame.unit.starter ?? null,
         surface: frame.surface,
         cause: frame.cause,
-        env: frame.env,
+        env: envOf(frame),
         inputLabels: inFields,
         patterns: frame.unit.patterns,
         chain: frame.rt.callChain(frame.unit, frame.cause),
+        held: true,
+        ...(wait ? { suspend: frame.unit.suspend! } : {}),
         ...(frame.unit.stop === undefined ? {} : { stop: frame.unit.stop }),
         ...(once === undefined
           ? {}
@@ -718,7 +797,14 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
                 },
               },
             }),
-      });
+      };
+      if (op?.interactive === true && wait) {
+        // The person's step is taken while the work holds nothing; the work continues with what they gave.
+        const { suspend: _, ...outside } = opts;
+        out = await frame.unit.suspend!(() => frame.rt.gate.call(frame.node, ref, input, { ...outside, held: false }));
+      } else {
+        out = await frame.rt.gate.call(frame.node, ref, input, opts);
+      }
       outLabel = join(outLabel, inLabel);
     } else if ('code' in step) {
       out = await frame.rt.gate.runCode(frame.node, String(step['code']), input, { principal: frame.principal, place: frame.place, origin: frame.origin, surface: frame.surface, cause: frame.cause, inputLabels: inFields, patterns: frame.unit.patterns });
@@ -730,7 +816,7 @@ async function guarded(frame: Frame, step: Record<string, unknown>): Promise<Ste
     }
   } catch (e) {
     labelError(e, join(inLabel, outLabel));
-    if (e instanceof LimitError || (onError === undefined && !orElse)) throw e;
+    if (e instanceof EndsWork || (onError === undefined && !orElse)) throw e;
     // Work whose session ended, or whose app stopped, is not carried on by handling its failure.
     if (frame.unit.stop?.aborted === true || !frame.rt.workAlive(frame.place, frame.origin)) throw e;
     const error: AppError = toAppError(e);
@@ -1058,6 +1144,7 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     rt.auditor.record({ kind: 'action', principal: o.principal, surface: o.surface, cause: invoke, data, ...(error === undefined ? {} : { error: recordable(error) }) });
   };
   let pushed = false;
+  let inside: (() => void) | undefined;
   try {
     // 1 and 2: the action and the caller's access, and the input.
     let admitted = o.admitted;
@@ -1079,15 +1166,27 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     const frame = actionFrame(rt, node, input, invoke, o);
     // 3 and 4: `allow` and `require`.
     checkGuards(frame, name, action);
+    // Made again when the work continues after a wait on a person; a failure then ends the work, whatever handles failures.
+    inside = () => {
+      try {
+        if (!accessHolds(rt, node, name, o)) throw actionRefusal();
+        checkGuards(frame, name, action);
+      } catch (e) {
+        const err = toAppError(e);
+        throw labelError(new EndsWork(err.code, err.message, err.by ?? 'host'), errorLabel(e));
+      }
+    };
+    o.unit.inside.push(inside);
     // 5: confirmation, unless it was obtained already.
     if (asksConfirmation(action) && o.confirmed !== true) {
       const message = isObject(action.confirm) ? words(frame, own(action.confirm, 'message'), CONFIRM_WORDS) : undefined;
-      await askConfirmation(rt, o.caller, { place: o.place, origin: o.origin, stop: o.unit.stop }, node, name, action, input, message);
-      // The work does not go on once its session ended or the app stopped during the wait.
-      if (!rt.workAlive(o.place, o.origin)) throw new RuntimeError('action.failed', 'the work was stopped: its session ended or the app stopped while it waited');
-      // When the answer arrives, checks 1 to 4 are made again.
-      if (!accessHolds(rt, node, name, o)) throw actionRefusal();
-      checkGuards(frame, name, action);
+      // Asked while the work holds nothing; when the answer arrives, checks 1 to 4 of this action and of every
+      // action it is inside are made again. Work that changed something, or a rule's or a flow's, asks nobody.
+      if (!mayWait(o.unit)) {
+        rt.diag(node, `${name} asks for confirmation, which work asks only before it changes anything and never in a rule or a flow; nobody was asked`, 'action.declined');
+        throw new RuntimeError('action.declined', `${name} was not confirmed`);
+      }
+      await o.unit.suspend!(() => askConfirmation(rt, o.caller, { place: o.place, origin: o.origin, stop: o.unit.stop }, node, name, action, input, message));
     }
     // 6: the steps. An action with confirm that they run is not asked about again.
     frame.confirmed = o.confirmed === true || asksConfirmation(action);
@@ -1113,5 +1212,10 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
     finish(err, undefined, e instanceof ActionRefusal);
     if (e instanceof RuntimeError) throw e;
     throw labelError(new RuntimeError(err.code, err.message), errorLabel(err));
+  } finally {
+    if (inside !== undefined) {
+      const at = o.unit.inside.lastIndexOf(inside);
+      if (at >= 0) o.unit.inside.splice(at, 1);
+    }
   }
 }

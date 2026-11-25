@@ -883,7 +883,7 @@ function fiveWays(): ReturnType<typeof def> {
   });
 }
 
-test('one call waits for answers no longer than one limit, however many requests could cover it, and so does the work queued behind it', async () => {
+test('one call waits for answers no longer than one limit, however many requests could cover it, and other work does not wait for them', async () => {
   const LIMIT = 60_000;
   for (const by of ['agent', 'person'] as const) {
     const asked: string[][] = [];
@@ -911,11 +911,12 @@ test('one call waits for answers no longer than one limit, however many requests
       return r;
     });
     await ticks();
-    // Another person's unrelated act waits behind the held call.
+    // Another person's unrelated act does not wait for the question: the work that asks holds nothing meanwhile.
     const other = a.invoke('bump', {}, VISUAL).then((r) => {
       otherEnded = clock.time - t0;
       return r;
     });
+    await ticks();
     for (let ms = 0; ms < 5 * LIMIT && callEnded < 0; ms += 10_000) {
       clock.advance(10_000);
       await ticks();
@@ -924,7 +925,7 @@ test('one call waits for answers no longer than one limit, however many requests
     assert.ok((await other).ok);
     assert.equal(r.ok, false, `${by}: with no answer the call goes on without`);
     assert.equal(callEnded, LIMIT, `${by}: the call ends after one limit, not one for each request`);
-    assert.equal(otherEnded, LIMIT, `${by}: the work behind it is held no longer`);
+    assert.equal(otherEnded, 0, `${by}: the other work ends at once, while the question is open`);
     assert.deepEqual(asked, [['s0']], `${by}: once the limit passed, no further question is put for that call`);
     await a.dispose();
   }
