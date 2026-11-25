@@ -154,7 +154,7 @@ const FIELDS: Record<string, readonly string[]> = {
   event: ['id', 'key', 'name', 'payload'],
   input: ['id', 'key', 'prop', 'value'],
   back: ['id'],
-  section: ['id', 'view'],
+  section: ['id', 'key', 'view'],
   answer: ['id', 'question', 'yes'],
   shown: ['id', 'count'],
   mode: ['id', 'mode'],
@@ -189,8 +189,14 @@ export function pageMessage(text: string): ({ type: string; id?: number } & Reco
       return short(o['key'], 16384) && short(o['prop'], 128) && Object.hasOwn(o, 'value') ? { type, id, key: o['key'], prop: o['prop'], value: o['value'] } : undefined;
     case 'back':
       return { type, id };
-    case 'section':
-      return short(o['view'], 128) ? { type, id, view: o['view'] } : undefined;
+    case 'section': {
+      // A section is named by its key. A page of an earlier version of this package names it by its view,
+      // which is the key of a section that is not repeated and opens without input: it is sent on as the key.
+      const named = Object.hasOwn(o, 'key');
+      if (named && Object.hasOwn(o, 'view')) return undefined;
+      const key = named ? o['key'] : o['view'];
+      return short(key, 512) ? { type, id, key } : undefined;
+    }
     case 'answer':
       return short(o['question'], 128) && typeof o['yes'] === 'boolean' ? { type, id, question: o['question'], yes: o['yes'] } : undefined;
     case 'shown':

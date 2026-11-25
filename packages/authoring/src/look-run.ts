@@ -14,7 +14,7 @@ import { evaluate } from '@openappdefinition/expr';
 import { MAX_CASCADE } from '@openappdefinition/runtime';
 import type { App, RequestView } from '@openappdefinition/runtime';
 import { createSession, renderText } from '@openappdefinition/view';
-import type { LocalSession, ResolvedSurface, SessionResult, ViewNode } from '@openappdefinition/view';
+import type { LocalSession, ResolvedSurface, Section, SessionResult, ViewNode } from '@openappdefinition/view';
 import { FileNames, MAX_LINE, clean, cleanText } from './look-clean.ts';
 import { MAX_NAMES_LOOKED, MAX_OFFERED, MIN_PART, Places, byName, mapScreen, readable, shortControl, textsOf } from './look-scope.ts';
 import type { ScreenMap, Target } from './look-scope.ts';
@@ -566,6 +566,29 @@ function namesListed(items: { name: string }[]): string {
   if (names.length === 0) return 'none';
   const shown = names.slice(0, MAX_NAMES_LISTED).map((n) => said(readable(n), 80));
   return `${shown.join(', ')}${names.length > MAX_NAMES_LISTED ? ` and ${names.length - MAX_NAMES_LISTED} more` : ''}`;
+}
+
+/** A section's id as a look lists it and an act may name it: its key, on one line. For a section that is not repeated and opens without input that is its view's name. */
+function sectionId(s: Section): string {
+  return clean(s.key, 200);
+}
+
+/**
+ * The sections a look with no acts visits, and how many it leaves out: of
+ * the sections one repeated section offers for the items of its list, only
+ * the first, so that a list of fifty items is not fifty screens.
+ */
+function sectionsToVisit(surface: ResolvedSurface): { visit: Section[]; beyond: number } {
+  const all = surface.sections ?? [];
+  if (surface.navigation === null) return { visit: all, beyond: 0 };
+  const visit: Section[] = [];
+  for (const item of surface.navigation.items) {
+    for (const entry of item.kind === 'group' ? item.items : [item]) {
+      const first = entry.sections[0];
+      if (first !== undefined && all[first] !== undefined) visit.push(all[first]);
+    }
+  }
+  return { visit, beyond: all.length - visit.length };
 }
 
 function refusal(r: SessionResult): string {
@@ -1784,7 +1807,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       sections: [...result.sections], asked: askedOf(held).list, notes: [...result.notes], screen });
   const screens = new Screens(first, people, result, notes, o.maxChars, o.show, deadline, share, report, boundsOf(hooks.bounds));
   await screens.settle('opened');
-  result.sections = (presenter.current().sections ?? []).map((x) => ({ id: clean(x.view, 200), label: clean(x.label, 200) }));
+  result.sections = (presenter.current().sections ?? []).map((x) => ({ id: sectionId(x), label: clean(x.label, 200) }));
   if (before !== undefined) {
     const after = issuesOf(presenter.current());
     const only = before.issues.filter((p) => !after.includes(p));
@@ -1796,14 +1819,18 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
   screens.shoot('opened', []);
 
   if (o.acts === undefined) {
-    for (const section of presenter.current().sections ?? []) {
+    const { visit, beyond } = sectionsToVisit(presenter.current());
+    for (const section of visit) {
       if (screens.stopped) break;
       if (section.current) continue;
       const after = `section ${said(section.label, 120)}`;
       hooks.step?.(after);
-      const r = await deadline.race(presenter.chooseSection(section.view));
+      const r = await deadline.race(presenter.chooseSection(section.key));
       await screens.settle(after);
       screens.shoot(after, r.ok ? [] : [`the section could not be chosen: ${refusal(r)}`]);
+    }
+    if (beyond > 0 && !screens.stopped) {
+      notes.add(`${beyond === 1 ? '1 more section' : `${beyond} more sections`} offered for the items of a list ${beyond === 1 ? 'was' : 'were'} not visited: of the sections one repeated section offers, a look with no acts visits the first; { "section": ... } in acts goes to another`);
     }
     return;
   }
@@ -2091,8 +2118,9 @@ class Screens {
     const after = `section ${said(name, 120)}`;
     const blocked = this.blocked('nothing was chosen');
     if (blocked !== undefined) return { after, problems: [blocked], failed: true };
-    const sections = (this.presenter.current().sections ?? []).map((s) => ({ name: s.label, view: s.view }));
-    let hits = sections.filter((s) => s.view === name);
+    const sections = (this.presenter.current().sections ?? []).map((s) => ({ name: s.label, view: s.view, key: s.key, id: sectionId(s) }));
+    // By its id as the look lists it, then by its label, then by its view's name, which several sections may share.
+    let hits = sections.filter((s) => s.key === name || s.id === name);
     if (hits.length === 0) hits = byName(sections, name);
     if (hits.length === 0) {
       hits = byName(
@@ -2104,7 +2132,7 @@ class Screens {
       const why = hits.length === 0 ? `no section is called ${said(name, 120)}; the sections are: ${namesListed(sections)}` : `${said(name, 120)} names ${hits.length} sections; nothing was chosen`;
       return { after, problems: [why], failed: true };
     }
-    const r = await this.deadline.race(this.presenter.chooseSection(hits[0]!.view));
+    const r = await this.deadline.race(this.presenter.chooseSection(hits[0]!.key));
     await this.settle(after);
     return { after, problems: r.ok ? [] : [`the section could not be chosen: ${refusal(r)}`], failed: !r.ok };
   }

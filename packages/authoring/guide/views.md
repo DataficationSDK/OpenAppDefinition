@@ -45,7 +45,7 @@ The visual surface is the app's screens. A view shows state through controls and
 ]
 ```
 
-A section's `when` decides whether it is offered, never what is allowed: guards on the actions decide that. A section's view must take no required input. Without `navigation` the app has no main sections.
+A section's `when` decides whether it is offered, never what is allowed: guards on the actions decide that. `with` opens the section's view with input, as a `navigate` step's `with` does, and must give every required input. `count` shows a number beside the label and is hidden at 0. Without `navigation` the app has no main sections.
 
 A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`).
 

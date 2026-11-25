@@ -45,6 +45,40 @@ test('the chat page of the owner: hello gets the tree, a press changes it, a pol
   assert.equal(new URL(at.chat).port, new URL(at.browser).port);
 });
 
+test('a section the person chooses in the chat page reaches the app by its key, also from a page of an earlier version that names it by its view', async (t) => {
+  const { drafts } = tempRoot(t);
+  const h = await inThisProcess(t, drafts);
+  const base = counter();
+  const visual = (base['surfaces'] as { visual: { views: Record<string, unknown> } }).visual;
+  await createDraft(
+    h.drafts,
+    'places',
+    counter({
+      state: { ...(base['state'] as Record<string, unknown>), places: { type: 'string[]', initial: ['a', 'b'], description: 'The places.' } },
+      surfaces: {
+        visual: {
+          ...visual,
+          navigation: [
+            { view: 'home', label: 'Count' },
+            { each: { in: 'state.places', as: 'p', key: 'p' }, view: 'place', with: { id: '=p' }, label: '=`Place ${p}`' },
+          ],
+          views: { ...visual.views, place: { title: 'Place', input: { id: { type: 'string' } }, body: { control: 'core:text', props: { value: '=`At ${view.id}`' } } } },
+        },
+      },
+    }),
+  );
+  const first = running(await h.road.view('places', { since: -1, message: HELLO, start: true }));
+  const sections = (first.tree as { sections: { key: string; label: string }[] }).sections;
+  assert.deepEqual(sections.map((s) => s.label), ['Count', 'Place a', 'Place b']);
+  const chosen = running(await h.road.view('places', { since: first.revision!, message: JSON.stringify({ v: 2, type: 'section', id: 3, key: sections[2]!.key }) }));
+  assert.equal(chosen.id, 3);
+  assert.equal((chosen.result as { ok: boolean }).ok, true);
+  assert.match(textsOf(chosen.tree), /At b/);
+  const back = running(await h.road.view('places', { since: chosen.revision!, message: JSON.stringify({ v: 2, type: 'section', id: 4, view: 'home' }) }));
+  assert.equal((back.result as { ok: boolean }).ok, true);
+  assert.match(textsOf(back.tree), /Count 0/);
+});
+
 test('a view without start starts nothing and closes nothing, also when three other drafts run', async (t) => {
   const { drafts } = tempRoot(t);
   const h = await inThisProcess(t, drafts, { maxRunning: 3 });
@@ -230,6 +264,12 @@ test('what a page sends is checked before the app sees it: too long, not a messa
   assert.equal(done.id, 41);
   assert.equal(textsOf(done.tree), 'Count 1');
   assert.equal(pageMessage(JSON.stringify({ v: 2, type: 'hello', id: 3 })), undefined);
+  // A section is named by its key. A page of an earlier version names it by its view, which is sent on as the key.
+  assert.deepEqual(pageMessage(JSON.stringify({ v: 2, type: 'section', id: 4, key: '@1["c1"]' })), { type: 'section', id: 4, key: '@1["c1"]' });
+  assert.deepEqual(pageMessage(JSON.stringify({ v: 2, type: 'section', id: 5, view: 'plants' })), { type: 'section', id: 5, key: 'plants' });
+  assert.equal(pageMessage(JSON.stringify({ v: 2, type: 'section', id: 6, key: 'plants', view: 'plants' })), undefined);
+  assert.equal(pageMessage(JSON.stringify({ v: 2, type: 'section', id: 7, key: 'k'.repeat(513) })), undefined);
+  assert.equal(pageMessage(JSON.stringify({ v: 2, type: 'section', id: 8 })), undefined);
 });
 
 test('the bounds of the road: calls in flight, the wait for a result, the size of a tree, of what the host says, of a picture and of App info', async (t) => {

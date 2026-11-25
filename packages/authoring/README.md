@@ -118,11 +118,11 @@ What it promises:
 
 Options: `people` (the owner first, at most 64; the owner holds every role the app and its parts declare unless roles are named), `as` (whose screen to open on), `decline` (requests to answer no to, by key; every other request is allowed when it is asked), `acts`, `now`, `maxChars`, `timeoutMs`, `allowOptional` and `show`. The comments in `src/look.ts` give every bound.
 
-Acts, at most 40, run in order, with the screen read after each:
+With no acts, each main section is shown once; of the sections one repeated section offers for the items of a list, only the first is shown, and a note says how many were not. Acts, at most 40, run in order, with the screen read after each:
 
 | Act | What it does |
 | --- | --- |
-| `{ "section": "Plants" }` | Goes to a main section, by id or label. |
+| `{ "section": "Plants" }` | Goes to a main section, by its id as `sections:` lists it or by its label. A section that is not repeated and opens without input has its view's name as its id. |
 | `{ "press": "Add" }` | Presses a button, a link, a tab or a form's submit, by its label; a table row by its whole text, or by the text of one of its cells. |
 | `{ "set": "Amount", "value": 25 }` | Writes a value to the input with that label; a choice takes an option's value or its label. |
 | `{ "back": true }` | Leaves the view on top. |

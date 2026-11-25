@@ -62,6 +62,8 @@ An action is a named thing the app can do. It is the only way to change shared s
 
 `confirm` asks a person before the steps run. When an agent calls the action, the person the agent works for is asked; an agent never confirms for itself. A declined question fails the call with `action.declined`.
 
+Ask the person first: a step that waits on a person (a call that picks a file, takes a photo or saves where they choose, or a button's `run` of an action with `confirm`) must come before every step of the same work that changes something, and never goes in a rule or a flow (`action.waitsOnPerson`). Others keep using the app meanwhile, so what must still hold when the person answers goes in `require`, which is checked again then.
+
 ## Steps
 
 A step is an object with one kind key, written first.

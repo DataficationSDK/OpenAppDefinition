@@ -354,7 +354,7 @@ function cuttable(inner: ViewSession): ViewSession & { cut(): void } {
     event: (key, name, payload) => pass(() => inner.event(key, name, payload)),
     input: (key, prop, value) => pass(() => inner.input(key, prop, value)),
     back: () => pass(() => inner.back()),
-    chooseSection: (view) => pass(() => inner.chooseSection(view)),
+    chooseSection: (key) => pass(() => inner.chooseSection(key)),
     answer: (question, yes) => pass(() => inner.answer(question, yes)),
     setShown: (count) => pass(() => inner.setShown(count)),
     setMode: (mode) => pass(() => inner.setMode(mode)),
