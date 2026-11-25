@@ -133,3 +133,25 @@ test('the lines about permissions of one screen are bounded, with a line that co
   const bounded = await runLook({ definition: path }, { now: NOW, acts: [{ wait: 'PT1M' }] }, { bounds: { permissionLines: 1 } });
   assert.deepEqual(lines(bounded.screens[1]!.text), [NOBODY, 'permission: and 1 more']);
 });
+
+test('what the opening needed of a request it did not ask is said on the first screen, in words true of the opening', async (t) => {
+  const definition = {
+    oad: '0.2',
+    id: 'com.example.look-opening',
+    version: '1.0.0',
+    meta: { name: 'Opening', description: 'Calls notify as it opens.' },
+    uses: { catalogs: { core: CORE } },
+    capabilities: { notify: { contract: 'core:notify', description: 'Tells you things.' } },
+    grants: { tellMe: { capability: 'notify', scopes: ['notify.self'], reason: 'Tells you.', required: false } },
+    state: { refused: { type: 'string', initial: 'no', description: 'Whether the call was refused.' } },
+    rules: { atOpen: { description: 'As it opens.', when: { lifecycle: 'open' }, do: [{ call: 'notify.send', with: { title: 'Hi' }, onError: [{ set: 'state.refused', to: '=error.code' }] }] } },
+    surfaces: { visual: { start: 'home', views: { home: { title: 'Opening', body: { control: 'core:text', props: { value: '=`refused ${state.refused}`' } } } } } },
+  };
+  const path = writeApp(t, definition);
+  const r = await look({ definition: path }, { now: NOW, acts: [] });
+  assert.match(r.screens[0]!.text, /"refused grant\.denied"/);
+  assert.deepEqual(lines(r.screens[0]!.text), ['permission: the request tellMe was not asked as the app opened, so what needed it then was refused']);
+  // Asked at once, nothing is refused and no line is given.
+  const asked = await look({ definition: path }, { now: NOW, acts: [], allowOptional: 'at once' });
+  assert.deepEqual(lines(asked.screens[0]!.text), []);
+});

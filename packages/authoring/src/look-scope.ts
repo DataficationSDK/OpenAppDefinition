@@ -52,8 +52,10 @@ export interface Target {
   payload: Record<string, unknown>;
   /** A row named by the text of one of its cells, which only counts when nothing else has the name. */
   first?: boolean;
-  /** For a row, its cells' texts joined as the screen prints them. */
+  /** For a row, its cells' texts joined as the screen prints them; for an item of a list, the texts it shows itself, joined the same way. */
   row?: string;
+  /** An item of a list that a person selects by pressing it, named as a row of a table is. */
+  item?: boolean;
   /** The places it sits in, outermost first. */
   places: number[];
 }
@@ -176,11 +178,25 @@ export function mapScreen(surface: ResolvedSurface): ScreenMap {
         }
       }
     } else {
-      for (const [, instances] of Object.entries(n.slots).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-        for (const inst of instances) {
+      // The items of a list that takes select are pressed as the page lets a person press one: anywhere but on a control inside it.
+      const selects = control === 'list' && offers('select');
+      for (const [slot, instances] of Object.entries(n.slots).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+        for (const [index, inst] of instances.entries()) {
           if (inst.nodes.length === 0) continue;
           const item = place('item', clean(inst.id, MAX_TEXT), [], own);
-          for (const m of inst.nodes) visit(m, [...own, item]);
+          const at = [...own, item];
+          const first = pressables.length;
+          for (const m of inst.nodes) visit(m, at);
+          if (!selects || slot !== 'item') continue;
+          // Named as a row is: by the texts it shows itself, joined, and by each of them; the page sends the item's position.
+          // The label of a control inside it that is pressed is that control's: pressing it does not select the item.
+          const theirs = new Set(pressables.slice(first).filter((t) => t.first !== true && t.node !== n).map((t) => t.name));
+          const texts = places[item]!.own.filter((t) => t.trim() !== '' && !theirs.has(t));
+          if (texts.length === 0) continue;
+          const row = texts.join(' | ');
+          const named: Target[] = [{ name: row, node: n, event: 'select', payload: { index }, places: at, row, item: true }];
+          if (texts.length > 1) for (const t of new Set(texts)) named.push({ name: t, node: n, event: 'select', payload: { index }, first: true, places: at, row, item: true });
+          pressables.splice(first, 0, ...named);
         }
       }
     }

@@ -124,11 +124,11 @@ test('a screen not printed keeps the presenter\'s diagnostics', async (t) => {
   const acts: LookAct[] = [{ press: 'Remove', in: 'Three' }, { press: 'Remove', in: 'One' }];
   const all = await look({ definition: path }, { now: NOW, acts });
   const last = await look({ definition: path }, { now: NOW, acts, show: 'last' });
-  const repeated = /^ {4}view\.key: 1 item\(s\) repeat the id of an earlier item/;
+  const repeated = /^ {4}view\.key: 1 item\(s\) repeat the "id" of an earlier item/;
   // Every screen shows the repeated id: printed whole, and in the short forms too.
   assert.equal(lines(lookText(all), repeated).length, 3, lookText(all));
   // The screens before the last, each with its line, the line in place of its tree, and its diagnostics.
-  assert.match(lookText(last), /\nscreen 2: press "Remove" in "Three"\n {2}\(not printed[^\n]*\n {2}diagnostics:\n {4}view\.key: 1 item\(s\) repeat the id of an earlier item/, lookText(last));
+  assert.match(lookText(last), /\nscreen 2: press "Remove" in "Three"\n {2}\(not printed[^\n]*\n {2}diagnostics:\n {4}view\.key: 1 item\(s\) repeat the "id" of an earlier item/, lookText(last));
   assert.equal(lines(lookText(last), repeated).length, 3);
 });
 

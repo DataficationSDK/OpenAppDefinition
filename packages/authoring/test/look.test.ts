@@ -38,7 +38,9 @@ test('the first screen of trip savings, as one text', async () => {
   assert.equal(lines[3], `clock: ${NOW}, time zone UTC, moved only by a wait act`);
   assert.equal(lines[4], 'asked:');
   assert.equal(lines[5], '  readSavingsDeposits (required): allowed');
-  assert.equal(lines[6], '    See transactions on your connected accounts ("Bank", as the app calls it)');
+  // The bank's catalog is not the core catalog: its words are quoted, and the request is titled by its name in the definition.
+  assert.equal(lines[6], '    "Read Savings Deposits" ("Bank", as the app calls it)');
+  assert.match(lines[7]!, /^ {4}In the words of its catalog: "See transactions on your connected accounts[^"]*"$/);
   assert.ok(lines.includes('  progressNotices (optional): not asked'), 'nothing on the first screen needs the optional request');
   assert.ok(lines.includes('sections: none'));
   const at = lines.indexOf('screen 1: opened');
@@ -81,7 +83,7 @@ test("as shows a member's screen where it differs from the owner's", async () =>
 test('a node that draws as an error gives its problem line, and so does a handler that fails', async (t) => {
   const r = await look({ definition: writeApp(t, brokenApp()) }, { now: NOW, acts: [{ press: 'Refuse' }] });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.screens[0]!.problems, ['note (placeholder) stands in for org.openappdefinition.core:text, which could not be drawn: the required prop value has no value']);
+  assert.deepEqual(r.screens[0]!.problems, ['note (placeholder) stands in for org.openappdefinition.core:text, which could not be drawn: the required prop "value" has no value']);
   assert.ok(r.screens[1]!.problems.includes('button (button) "Refuse" shows an error in the app\'s words: "This always fails."'), r.screens[1]!.problems.join('\n'));
 });
 

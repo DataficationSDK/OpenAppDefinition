@@ -87,7 +87,12 @@ test('what was asked, the problem lines and the notes of an app that opens count
   }
   const all = await look({ definition: path }, { now: NOW, maxChars: 1_000_000, acts, allowOptional: 'at once' });
   assertBounded(all, 1_000_000);
-  assert.ok(all.asked.every((a) => a.text.endsWith(' [cut]')), 'each request is cut at 600 characters and marked');
+  // Each request's words are cut to 600 characters by whole lines, the line that reaches the bound built again shorter: its text is cut before it is quoted.
+  for (const a of all.asked) {
+    assert.ok(a.text.length <= 600, a.text);
+    assert.match(a.text, /\.\.\."$|\(\d+ more lines? of what the host says of this request (is|are) left out\)$/, a.text);
+    for (const l of a.text.split('\n')) assert.doesNotMatch(l, /\[cut\]/, l);
+  }
 });
 
 test('a result built elsewhere is fitted to maxChars, whatever its fields hold', () => {
@@ -210,12 +215,13 @@ test('a definition long in every name, role, label, key and message keeps every 
     assert.equal(r.ok, true, lookText(r));
     assertBounded(r, 2000);
     assertHeadsBounded(r);
-    assert.ok(lookText(r).startsWith('app com.example.aaa'), lookText(r));
+    // An id the look cut carries the look's mark, so it is quoted.
+    assert.ok(lookText(r).startsWith('app "com.example.aaa'), lookText(r));
   }
   // The owner who holds every role: five are named, in the order the host's directory gives them, the rest counted, in the result and in the text.
   assert.equal(without.person!.roles.length, 5);
   assert.equal(without.person!.rolesBeyond, 89);
-  assert.match(lookText(without), /^looking as: local-user "You", the owner, who holds every role: m00y+ \[cut\], m01y+ \[cut\], m02y+ \[cut\], m03y+ \[cut\], m04y+ \[cut\] and 89 more$/m);
+  assert.match(lookText(without), /^looking as: local-user "You", the owner, who holds every role: "m00y+ \[cut\]", "m01y+ \[cut\]", "m02y+ \[cut\]", "m03y+ \[cut\]", "m04y+ \[cut\]" and 89 more$/m);
   // A request too long for its share is listed without its words, never left for "asked: nothing" to deny.
   assert.equal(without.asked.length, 1);
   // Sections that do not fit are counted, never denied.
@@ -228,7 +234,8 @@ test('a definition long in every name, role, label, key and message keeps every 
   for (const head of ['warnings:', 'asked:', 'sections: ', 'keeps:', 'notes:']) assert.ok(lookText(all).split('\n').some((l) => l.startsWith(head)), `${head} in ${lookText(all).slice(0, 3000)}`);
   assert.ok(all.screens.some((s) => s.problems.some((p) => p.includes('MMMMMMMMMM'))), 'the refusal in the app\'s words is a problem line');
   assert.ok(all.notes.some((n) => n.includes('TTTTTTTTTT')), all.notes.join('\n'));
-  assert.match(all.screens.at(-2)!.after, /^as m{64} "P+ \[cut\]", a member with the roles m00y+ \[cut\], m01y+ \[cut\], /);
+  // The line of the act is built again shorter: the name and the roles are cut before they are quoted.
+  assert.match(all.screens.at(-2)!.after, /^as m{64} "P+\.\.\.", a member with the roles "m00y+(?: \[cut\]|\.\.\.)", "m01y+(?: \[cut\]|\.\.\.)", /);
   for (const maxChars of [2000, 2001, 2300, 3000, 4500, 7000, 12_000, 60_000, 1_000_000]) {
     const fitted = fitResult(all, maxChars);
     assertBounded(fitted, maxChars);

@@ -48,8 +48,9 @@ test('a source hint that climbs out of the folder is passed over, and nothing of
   assert.equal(r.ok, false);
   assert.ok((r.diagnostics as { code: string }[] | undefined)?.some((d) => d.code === 'uses.definitionNotFound'), JSON.stringify(r.diagnostics));
   assert.doesNotMatch(everything(r), /SECRETTOKE/);
-  assert.ok(r.notes.includes("the included definition ../outside/secret.oad.json lies outside the app's folder and was not read"), r.notes.join('\n'));
-  assert.match(lookText(r), /the included definition \.\.\/outside\/secret\.oad\.json lies outside the app's folder and was not read/);
+  // The host names a file in its warnings as a JSON string.
+  assert.ok(r.notes.includes('the included definition "../outside/secret.oad.json" lies outside the app\'s folder and was not read'), r.notes.join('\n'));
+  assert.match(lookText(r), /the included definition "\.\.\/outside\/secret\.oad\.json" lies outside the app's folder and was not read/);
   assertNoMachinePath(r);
 });
 
@@ -59,7 +60,7 @@ test('a symbolic link in the folder that leads out is not read', async (t) => {
   const r = await look({ definition: path }, { now: NOW });
   assert.equal(r.ok, true, r.failure);
   assert.doesNotMatch(everything(r), /SECRETTOKE/);
-  assert.ok(r.notes.includes("evil.oad.json lies outside the app's folder and was not read"), r.notes.join('\n'));
+  assert.ok(r.notes.includes('"evil.oad.json" lies outside the app\'s folder and was not read'), r.notes.join('\n'));
   assertNoMachinePath(r);
 });
 
@@ -72,10 +73,10 @@ test('a file of the registry or the folder that is not JSON is named, and nothin
   assert.equal(r.ok, true, r.failure);
   const all = everything(r);
   assert.doesNotMatch(all, /SECRETTOKE|PASSWDLIKE|SECRET\}/);
-  assert.ok(r.notes.includes('bad.oadcatalog.json is not valid JSON'), r.notes.join('\n'));
-  assert.ok(r.notes.includes('broken.oaddesign.json is not valid JSON'), r.notes.join('\n'));
+  assert.ok(r.notes.includes('"bad.oadcatalog.json" is not valid JSON'), r.notes.join('\n'));
+  assert.ok(r.notes.includes('"broken.oaddesign.json" is not valid JSON'), r.notes.join('\n'));
   // The file outside that is not JSON lies in the registry directory, which is searched, and is named by its path there.
-  assert.ok(r.notes.includes('secret.oad.json is not valid JSON'), r.notes.join('\n'));
+  assert.ok(r.notes.includes('"secret.oad.json" is not valid JSON'), r.notes.join('\n'));
   assertNoMachinePath(r);
 });
 

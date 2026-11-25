@@ -15,10 +15,10 @@ import { MAX_CASCADE } from '@openappdefinition/runtime';
 import type { App, RequestView } from '@openappdefinition/runtime';
 import { createSession, renderText } from '@openappdefinition/view';
 import type { LocalSession, ResolvedSurface, SessionResult, ViewNode } from '@openappdefinition/view';
-import { FileNames, clean, cleanText } from './look-clean.ts';
+import { FileNames, MAX_LINE, clean, cleanText } from './look-clean.ts';
 import { MAX_NAMES_LOOKED, MAX_OFFERED, MIN_PART, Places, byName, mapScreen, readable, shortControl, textsOf } from './look-scope.ts';
 import type { ScreenMap, Target } from './look-scope.ts';
-import { MAX_APP_ID, MAX_APP_NAME, MAX_APP_VERSION, MAX_KEEPS, MAX_WARNINGS, MIN_MAX_CHARS, MAX_PROBLEM, boundedPerson, cut, cutLine, fitResult, personWords, said, token, unprinted } from './look-fit.ts';
+import { MAX_APP_ID, MAX_APP_NAME, MAX_APP_VERSION, MAX_KEEPS, MAX_WARNINGS, MIN_MAX_CHARS, MAX_CLEANED, MAX_PROBLEM, OFFERS, boundedPerson, cutLine, fitLine, fitResult, fitText, fitted, personWords, said, token, unprinted } from './look-fit.ts';
 import { MAX_ASKED, MAX_SENT, declaredRoles, lookHost, unreachableInLook, wording } from './look-host.ts';
 import type { AskedRequest, LookClock, LookHost } from './look-host.ts';
 import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS } from './look.ts';
@@ -185,10 +185,10 @@ function readOptions(options: unknown, notes: Notes): Read {
       // Each is checked by length and count alone, before any text of it is looked at.
       if (!isObject(p) || typeof p['id'] !== 'string') throw new OptionsError(`person ${i + 1} needs an id`);
       if (p['id'].length > MAX_PERSON_TEXT) throw new OptionsError(`the id of person ${i + 1} is ${p['id'].length} characters long; an id is at most ${MAX_PERSON_TEXT}`);
-      if (p['name'] !== undefined && (typeof p['name'] !== 'string' || p['name'].length > MAX_PERSON_TEXT)) throw new OptionsError(`the name of ${clean(p['id'], 64)} must be a text of at most ${MAX_PERSON_TEXT} characters`);
+      if (p['name'] !== undefined && (typeof p['name'] !== 'string' || p['name'].length > MAX_PERSON_TEXT)) throw new OptionsError(`the name of ${token(p['id'], 64)} must be a text of at most ${MAX_PERSON_TEXT} characters`);
       const roles = p['roles'];
       if (roles !== undefined && (!Array.isArray(roles) || roles.length > MAX_PERSON_ROLES || !roles.every((r) => typeof r === 'string' && r.length <= MAX_ROLE_TEXT))) {
-        throw new OptionsError(`the roles of ${clean(p['id'], 64)} must be a list of at most ${MAX_PERSON_ROLES} role names, each at most ${MAX_ROLE_TEXT} characters`);
+        throw new OptionsError(`the roles of ${token(p['id'], 64)} must be a list of at most ${MAX_PERSON_ROLES} role names, each at most ${MAX_ROLE_TEXT} characters`);
       }
       const id = p['id'] as string;
       return { id, name: (p['name'] as string | undefined) ?? id, ...(p['roles'] === undefined ? {} : { roles: p['roles'] as string[] }) };
@@ -238,7 +238,7 @@ export function lookLimits(options: unknown): { ok: true; timeoutMs: number; max
     const o = readOptions(options, new Notes(list));
     return { ok: true, timeoutMs: o.timeoutMs, maxChars: o.maxChars, show: o.show, notes: list };
   } catch (e) {
-    return { ok: false, failure: `The look could not start: ${clean(messageOf(e), 600)}.` };
+    return { ok: false, failure: `The look could not start: ${fitted(messageOf(e), 600)}.` };
   }
 }
 
@@ -257,7 +257,7 @@ class Notes {
 
   add(text: string, times = 1): void {
     // Room is kept for the count of repeats within the longest note.
-    const t = clean(this.names === undefined ? text : this.names.words(text), 580);
+    const t = fitted(this.names === undefined ? text : this.names.words(text), 580);
     const seen = this.times.get(t);
     if (seen !== undefined) {
       this.times.set(t, seen + times);
@@ -278,6 +278,33 @@ class Notes {
     }
     if (this.dropped > 0) this.list.push(`and ${this.dropped} more notes`);
   }
+}
+
+/** The code of an action whose confirmation was declined. */
+const DECLINED = 'action.declined';
+/** The line a screen gives after the person answered no to a confirmation. */
+const NOT_CONFIRMED = 'not confirmed: the answer was no, so the action was not done';
+
+/** How the host starts the words of an app that could not be loaded. */
+const NOT_LOADED = 'The app could not be loaded: ';
+
+/**
+ * Why the app could not be loaded, within `max` characters: the host's
+ * reason comes from the runtime and names what the definition declares (a
+ * request's key, a capability), so it is quoted after the host's own start.
+ */
+function loadWords(message: string, max: number): string {
+  const rest = message.startsWith(NOT_LOADED) ? message.slice(NOT_LOADED.length) : message;
+  return fitted(`${NOT_LOADED}${JSON.stringify(clean(rest, MAX_CLEANED))}`, max);
+}
+
+/**
+ * A person's name inside the look's own words: the look's own name for the
+ * owner it makes up as it is, any name the people option gives quoted as
+ * `said` quotes it, since whoever wrote the option chose it.
+ */
+function personName(p: { id: unknown; name: unknown }): string {
+  return p.id === DEFAULT_PERSON.id && p.name === DEFAULT_PERSON.name ? DEFAULT_PERSON.name : said(p.name, 80);
 }
 
 // Reading the screen
@@ -325,10 +352,11 @@ function flatNode(n: ViewNode): ViewNode {
     replaced: n.replaced === null ? null : { ...n.replaced, by: flat(n.replaced.by) as typeof n.replaced.by, requested: flat(n.replaced.requested) },
     variant: n.variant === null ? null : flat(n.variant),
     degraded: n.degraded.map(flat),
-    // A problem the app set (an `error`) and a handler's error are the app's words, or carry them: quoted, as every text the app holds is.
-    problems: n.problems.map((p) => ({ ...p, message: p.code === 'error' ? said(p.message, 400) : flat(p.message) })),
+    // A problem and a handler's error are quoted by the outline itself; here they are only cleaned and cut.
+    problems: n.problems.map((p) => ({ ...p, message: flat(p.message) })),
     blocked: n.blocked.map((b) => ({ ...b, prop: flat(b.prop), path: flat(b.path), code: flat(b.code) })),
-    error: n.error === null ? null : { ...n.error, message: said(n.error.message, 400) },
+    // The page never shows a declined confirmation at the control as a failure.
+    error: n.error === null || n.error.code === DECLINED ? null : { ...n.error, message: flat(n.error.message) },
     handled: n.handled.map(flat),
     writable: flatKeys(n.writable),
     props: flatKeys(n.props, (k, v) => (UNQUOTED_PROPS.has(k) && typeof v === 'string' ? flat(v) : v)),
@@ -460,7 +488,7 @@ function screenProblems(surface: ResolvedSurface): string[] {
   const out: string[] = [];
   if (surface.ended) out.push(`the session ended (${token(surface.end?.reason ?? 'unknown', 40)})`);
   for (const n of drawn(surface)) {
-    if (n.error !== null) out.push(`${nodeWords(n)} shows an error${n.error.by === 'app' ? ' in the app\'s words' : ''}: ${said(n.error.message, 400)}`);
+    if (n.error !== null && n.error.code !== DECLINED) out.push(`${nodeWords(n)} shows an error${n.error.by === 'app' ? ' in the app\'s words' : ''}: ${said(n.error.message, 400)}`);
     if (n.replaced !== null && n.replaced.by === 'placeholder') out.push(`${nodeWords(n)} stands in for ${token(n.replaced.requested, 120)}, which could not be drawn: ${clean(n.replaced.note, 300)}`);
     for (const b of n.blocked) out.push(`${nodeWords(n)} was not allowed to load ${token(b.prop, 80)}: ${token(b.code, 80)}`);
   }
@@ -544,22 +572,34 @@ function refusal(r: SessionResult): string {
   return r.ok ? '' : said(r.error.message, 300);
 }
 
-function actWords(act: unknown): string {
-  let text: string;
+/** The longest text of a value kept when a value written as JSON is too long for its line. */
+const MAX_VALUE_TEXT = 40;
+
+/**
+ * A value written as JSON within `max` characters: when it is longer, its
+ * texts are cut before they are written, and when even that is too long
+ * the words `long` stand for it; `odd` stand for one that is not JSON.
+ */
+function jsonWords(value: unknown, max: number, long: string, odd: string): string {
+  let text: string | undefined;
   try {
-    text = JSON.stringify(act) ?? String(act);
+    text = JSON.stringify(value);
   } catch {
-    text = String(act);
+    return odd;
   }
-  return clean(text, 200);
+  if (text === undefined) return 'nothing';
+  text = clean(text, MAX_CLEANED);
+  if (text.length <= max) return text;
+  const shorter = clean(JSON.stringify(value, (_k, v: unknown) => (typeof v === 'string' && v.length > MAX_VALUE_TEXT ? `${v.slice(0, MAX_VALUE_TEXT)}...` : v)) ?? '', MAX_CLEANED);
+  return shorter.length <= max ? shorter : long;
+}
+
+function actWords(act: unknown): string {
+  return jsonWords(act, 200, '(too long to write here)', '(not JSON)');
 }
 
 function valueWords(value: unknown): string {
-  try {
-    return clean(JSON.stringify(value) ?? 'nothing', 120);
-  } catch {
-    return 'a value that is not JSON';
-  }
+  return jsonWords(value, 120, 'a value too long to write here', 'a value that is not JSON');
 }
 
 /** Options listed in a problem line, at most. */
@@ -856,7 +896,8 @@ function actText(act: Record<string, unknown>): string {
   } catch {
     text = '';
   }
-  return clean(text, 300);
+  // Never cut: an act is offered only whole, once it was read back, and the line that offers it is fitted by leaving acts out.
+  return clean(text, MAX_CLEANED);
 }
 
 /**
@@ -870,7 +911,7 @@ type Picked = (
   | { several: number[]; nested: boolean }
   | { parts: number[] }
   | { missing: Target[] }
-  | { short: number; byRow?: true }
+  | { short: number; byRow?: true; byItem?: true }
   | { many: Target[] }
   | { rows: Target[]; part: boolean }
 ) & { shown?: string; cell?: string };
@@ -933,7 +974,7 @@ function pick(places: Places, all: Target[], name: string, where: Where): Picked
   if (list.length === 0) return { missing: pool, ...at };
   const cell = part ? (t: Target): { cell: string } => ({ cell: t.name }) : (): object => ({});
   // nth counts the rows when the name is the text of a cell, or a part of one; else the controls of the name.
-  if (where.nth !== undefined) return where.nth > list.length ? { short: list.length, ...(rows ? { byRow: true as const } : {}), ...at } : { hit: list[where.nth - 1]!, ...cell(list[where.nth - 1]!), ...at };
+  if (where.nth !== undefined) return where.nth > list.length ? { short: list.length, ...(rows ? (list.every((t) => t.item === true) ? { byItem: true as const } : { byRow: true as const }) : {}), ...at } : { hit: list[where.nth - 1]!, ...cell(list[where.nth - 1]!), ...at };
   if (list.length === 1) return { hit: list[0]!, ...cell(list[0]!), ...at };
   // Several rows that show the text in a cell, or a part of it: it does not say which row is meant, unless nth does.
   return rows ? { rows: list, part, ...at } : { many: list, ...at };
@@ -971,7 +1012,7 @@ const MAX_READY_TEXTS = 16;
  * read back from its text and found, as the act itself would find it, to
  * reach `hit`; undefined when none was.
  */
-function readyAct(act: Record<string, unknown>, hit: Target, all: Target[], places: Places): string | undefined {
+function readyAct(act: Record<string, unknown>, hit: Target, all: Target[], places: Places, nthOnly = false): string | undefined {
   const { in: given, nth: _nth, ...base } = act;
   const reaches = (t: Target): boolean => (hit.first === true ? t.first === true && rowOf(t) === rowOf(hit) : t === hit);
   const offered = (w: Where): string | undefined => {
@@ -992,6 +1033,10 @@ function readyAct(act: Record<string, unknown>, hit: Target, all: Target[], plac
     return 'hit' in r && reaches(r.hit) ? text : undefined;
   };
   const name = typeof act['press'] === 'string' ? act['press'] : String(act['set']);
+  if (nthOnly) {
+    const k = reached(places, all, name).list.findIndex(reaches);
+    return k < 0 ? undefined : offered({ nth: k + 1 });
+  }
   for (const p of [...hit.places].reverse()) {
     const inside = reached(places, all.filter((x) => x.places.includes(p)), name, p).list;
     const k = inside.findIndex(reaches);
@@ -1016,6 +1061,14 @@ function readyAct(act: Record<string, unknown>, hit: Target, all: Target[], plac
   return k < 0 ? undefined : offered({ nth: k + 1 });
 }
 
+/** The number `nth` gives `hit` among the targets the act names, once the act with it alone was read back and found to reach `hit`. */
+function nthOf(act: Record<string, unknown>, hit: Target, all: Target[], places: Places): number | undefined {
+  const text = readyAct(act, hit, all, places, true);
+  if (text === undefined) return undefined;
+  const back = JSON.parse(text) as Record<string, unknown>;
+  return typeof back['nth'] === 'number' ? back['nth'] : undefined;
+}
+
 /** What a problem line says when no act that reaches one place alone could be offered: the act, written out, was too long to read back. */
 const UNTOLD = 'They cannot be told apart by a text short enough to offer an act that reaches one alone; name it with a shorter text, a part of its own text that only it shows, or in with the key of its row or item.';
 
@@ -1029,17 +1082,34 @@ function byNumber(offer: string, name: string): boolean {
   }
 }
 
+/** How a problem line starts the acts it offers. */
+const SAY_WHICH = `${OFFERS}: `;
+/** How it starts them when each is told only by its number, since no text short enough tells the targets apart. */
+const SAY_WHICH_BY_NUMBER = `${OFFERS}, by number, since no text short enough to offer tells them apart: `;
+
 /**
- * A problem line that offers ready acts: `head`, then as many of `offers`
- * as fit in a problem line whole, and `more` with the count of those left
- * out, so that no act is ever cut; when not one fits, `UNTOLD`.
+ * A problem line that offers ready acts: `head`, then `intro` and as many
+ * of `offers` as fit in a problem line whole, from the first, with `more`
+ * counting the targets no act is offered for, so that no act is ever cut;
+ * the texts of the line are cut before they are quoted again when not one
+ * act fits whole. When still not one fits: the numbers `nth` gives each
+ * target (`nths`, read back as each act is) when every target has one, so
+ * that the line says to give the act with them; else `UNTOLD`.
  */
-function offering(head: string, offers: string[], more: (shown: number) => string): string {
+function offering(head: string, offers: string[], more: (shown: number) => string, intro = SAY_WHICH, nths: (number | undefined)[] = []): string {
+  if (offers.length === 0) return `${head}${untold(nths)}`;
   for (let k = offers.length; k > 0; k--) {
-    const line = `${head}Say which: ${offers.slice(0, k).join(', ')}${more(k)}`;
+    const line = `${head}${intro}${offers.slice(0, k).join(', ')}${more(k)}`;
     if (line.length <= MAX_PROBLEM) return line;
   }
-  return `${head}${UNTOLD}`;
+  return fitLine(`${head}${intro}${offers[0]!}${more(1)}`, MAX_PROBLEM, () => untold(nths));
+}
+
+/** What a line says when it offers no act: with the numbers of `nth` when every target has one, else `UNTOLD`. */
+function untold(nths: (number | undefined)[]): string {
+  const known = nths.filter((n): n is number => n !== undefined);
+  if (known.length === 0 || known.length < nths.length) return UNTOLD;
+  return `The act that reaches one alone is too long to offer here; give the same act with nth ${known.slice(0, -1).join(', ')}${known.length > 1 ? ` or ${known[known.length - 1]!}` : known[0]!} to say which.`;
 }
 
 /** Rows a problem line offers a ready act for, at most, and the longest text of a row it gives. */
@@ -1048,7 +1118,7 @@ const MAX_ROW_WORDS = 80;
 
 /** A row in words, as a problem line or the line of an act gives it: its cells' texts as the screen prints them, around `part`. */
 function rowWords(t: Target, part?: string): string {
-  return `the row ${JSON.stringify(placeWords(t.row ?? t.name, part, MAX_ROW_WORDS))}`;
+  return `the ${t.item === true ? 'item' : 'row'} ${JSON.stringify(placeWords(t.row ?? t.name, part, MAX_ROW_WORDS))}`;
 }
 
 /**
@@ -1121,7 +1191,7 @@ export async function runLook(source: LookSource, options: LookOptions | undefin
   try {
     o = readOptions(options, notes);
   } catch (e) {
-    result.failure = `The look could not start: ${clean(messageOf(e), 600)}.`;
+    result.failure = `The look could not start: ${fitted(messageOf(e), 600)}.`;
     notes.finish();
     return result;
   }
@@ -1142,7 +1212,7 @@ export async function runLook(source: LookSource, options: LookOptions | undefin
       notes.add(`the look reached its time limit of ${o.timeoutMs} ms and stopped${result.ok ? `; it shows the ${result.screens.length} screens it read by then` : ` before the app had opened${start}`}`);
       if (!result.ok) result.failure = `The app did not open within the time limit of ${o.timeoutMs} ms${start}.`;
     } else if (result.ok) notes.add(`the look stopped because something went wrong: ${messageOf(e)}`);
-    else result.failure = `The look could not open the app: ${clean(names.words(messageOf(e)), 600)}`;
+    else result.failure = `The look could not open the app: ${fitted(names.words(messageOf(e)), 600)}`;
   } finally {
     deadline.clear();
     try {
@@ -1321,7 +1391,7 @@ async function quiet(presenter: LocalSession): Promise<void> {
 
 /** What draws as an error on a screen, and the presenter's diagnostics, each as one line. */
 function issuesOf(surface: ResolvedSurface): string[] {
-  return [...screenProblems(surface), ...surface.diagnostics.map((d) => `${clean(d.code, 80)}: ${clean(d.message, 300)}`)];
+  return [...screenProblems(surface), ...surface.diagnostics.map((d) => `${token(d.code, 80)}: ${fitted(d.message, 300)}`)];
 }
 
 /** Takes everything down, waiting at most `ms` for the sessions to end. */
@@ -1434,7 +1504,7 @@ function notifyNotes(held: Held, notes: Notes): void {
   const people = held.people ?? [];
   const who = (id: string): string => {
     const p = people.find((x) => x.id === id);
-    return p === undefined ? token(id, 64) : `${clean(p.name, 80)} (${token(p.id, 64)})`;
+    return p === undefined ? token(id, 64) : `${personName(p)} (${token(p.id, 64)})`;
   };
   for (const n of host.sent) {
     notes.add(`the app sent a notification titled ${JSON.stringify(n.title)}${n.body === undefined ? '' : `, saying ${JSON.stringify(n.body)}`}${n.to === n.looking ? '' : `, to ${who(n.to)}`}`);
@@ -1546,7 +1616,7 @@ function boundNotes(held: Held, notes: Notes): void {
       const count = typeof (r as { count?: unknown }).count === 'number' ? ((r as { count: number }).count) : 1;
       if (error?.code === 'rule.cascade') cascades += count;
       else if (error?.code === 'code.limit' && modules.length < 8) {
-        const words = typeof error.message === 'string' ? clean(error.message, 200) : 'a code module was stopped';
+        const words = typeof error.message === 'string' ? said(error.message, 200) : 'a code module was stopped';
         if (!modules.includes(words)) modules.push(words);
       }
     }
@@ -1578,7 +1648,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
     // What the load noted before it failed, such as an included definition it passed over, is often the cause.
     if (e instanceof HostError && Array.isArray(e.warnings)) for (const w of e.warnings.slice(0, MAX_NOTES)) notes.add(w);
     if (e instanceof HostError && e.code === 'host.definition' && e.diagnostics !== undefined) result.diagnostics = e.diagnostics;
-    else result.failure = clean(names.words(messageOf(e)), 1000);
+    else result.failure = fitted(names.words(messageOf(e)), 1000);
     return;
   }
   const def = src.definition as { id?: unknown; version?: unknown; meta?: { name?: unknown }; surfaces?: { visual?: unknown } };
@@ -1599,7 +1669,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
   // The people pass the reference host's own checks before anything is loaded, or the look fails in its words.
   const refused = peopleRefused(src);
   if (refused !== undefined) {
-    result.failure = clean(names.words(refused), 1000);
+    result.failure = fitted(names.words(refused), 1000);
     return;
   }
   held.definition = src.definition;
@@ -1636,7 +1706,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
   const owner = src.people[0]!;
   const loaded = await unheld(loadSession(held, host, src.definition, { principal: owner.principal, instance: 'look', device: 'browser', ...(owner.roles === undefined ? {} : { ownerRoles: owner.roles }) }));
   if (!loaded.ok) {
-    result.failure = clean(names.words(loadFailure(loaded).message), 1000);
+    result.failure = loadWords(names.words(loadFailure(loaded).message), 1000);
     return;
   }
   held.apps.push(loaded.app);
@@ -1645,7 +1715,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
     try {
       host.host.admit(loaded.app.ref, p.principal, { roles: p.roles ?? [] });
     } catch (e) {
-      result.failure = `${clean(p.name, 80)} could not be given access: ${clean(messageOf(e), 400)}`;
+      result.failure = `${personName(p)} could not be given access: ${fitted(messageOf(e), 400)}`;
       return;
     }
   }
@@ -1661,7 +1731,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       if (p.id === owner.id) app = loaded.app;
       else {
         const r = await deadline.race(loadSession(held, host, src.definition, { principal: p.principal, instance: 'look', device: 'browser' }));
-        if (!r.ok) return clean(names.words(loadFailure(r).message), 600);
+        if (!r.ok) return loadWords(names.words(loadFailure(r).message), 600);
         held.apps.push(r.app);
         app = r.app;
       }
@@ -1897,21 +1967,22 @@ class Screens {
     const host = this.people.host;
     const out: string[] = [];
     if (this.decidedSeen < 0) {
-      // The first screen: what the opening asked is said under asked.
+      // The first screen: what the opening asked is said under asked; what it needed of a request it did not ask is said here.
       this.decidedSeen = host.decided;
-      this.denied();
-      return out;
+      const asked = new Set(host.asked.filter((a) => a.answer !== 'not asked').map((a) => a.key));
+      for (const key of this.denied()) if (!asked.has(key)) out.push(fitLine(`permission: the request ${token(key, 200)} was not asked as the app opened, so what needed it then was refused`, MAX_PERMISSION_LINE));
+      return out.slice(0, this.bounds.permissionLines);
     }
     const who = (id: string): string => {
       const p = this.people.list.find((x) => x.principal.id === id || x.id === id);
-      return p === undefined ? (id === '' ? 'the person looking' : token(id, 64)) : `${clean(p.name, 80)} (${token(p.id, 64)})`;
+      return p === undefined ? (id === '' ? 'the person looking' : token(id, 64)) : `${personName(p)} (${token(p.id, 64)})`;
     };
     const fresh = host.decisions.slice(Math.min(this.decidedSeen, host.decisions.length));
     const beyond = Math.max(0, host.decided - this.decidedSeen - fresh.length);
     this.decidedSeen = host.decided;
-    for (const d of fresh) out.push(cut(`permission: asked ${who(d.person)} for the request ${token(d.key, 200)}: ${d.answer === 'allowed' ? 'allowed' : 'declined, as the decline option says'}`, MAX_PERMISSION_LINE));
+    for (const d of fresh) out.push(fitLine(`permission: asked ${who(d.person)} for the request ${token(d.key, 200)}: ${d.answer === 'allowed' ? 'allowed' : 'declined, as the decline option says'}`, MAX_PERMISSION_LINE));
     const asked = new Set(host.asked.map((a) => a.key));
-    for (const key of this.denied()) if (!asked.has(key)) out.push(cut(`permission: nobody was there to ask for the request ${token(key, 200)}, so what needed it was refused`, MAX_PERMISSION_LINE));
+    for (const key of this.denied()) if (!asked.has(key)) out.push(fitLine(`permission: nobody was there to ask for the request ${token(key, 200)}, so what needed it was refused`, MAX_PERMISSION_LINE));
     const unique = [...new Set(out)];
     const more = unique.length - this.bounds.permissionLines + beyond;
     return [...unique.slice(0, this.bounds.permissionLines), ...(more > 0 ? [`permission: and ${more} more`] : [])];
@@ -1939,7 +2010,7 @@ class Screens {
         if (typeof rec.id !== 'string') continue;
         if (rec.id === since) break reading;
         newest ??= rec.id;
-        if (since === undefined || rec.outcome !== 'error' || rec.error?.code !== 'grant.denied') continue;
+        if (rec.outcome !== 'error' || rec.error?.code !== 'grant.denied') continue;
         const data = isObject(rec.data) ? rec.data : {};
         for (const [k, g] of Object.entries(this.people.grants)) if (isObject(g) && g['capability'] === data['capability'] && !keys.includes(clean(k, 200))) keys.push(clean(k, 200));
       }
@@ -1963,10 +2034,11 @@ class Screens {
       this.result.screens[previous] = short;
     }
     const surface = this.presenter.current();
-    const permissions = [...this.permissionLines(), ...(this.wakes === undefined ? [] : [this.wakes])];
+    const permissions = [...this.permissionLines(), ...(this.wakes === undefined ? [] : [this.wakes]), ...(this.declined ? [NOT_CONFIRMED] : [])];
     this.wakes = undefined;
+    this.declined = false;
     // The lines about permissions come after the questions and before the presenter's diagnostics, which end the screen's text.
-    const rendered = cleanText(renderText(flatSurface(moneyShown(pageProblems(surface, this.touched), this.viewer.app.linked)))).replace(/\n+$/, '').split('\n');
+    const rendered = cleanText(renderText(flatSurface(moneyShown(pageProblems(surface, this.touched), this.viewer.app.linked))), MAX_CLEANED).replace(/\n+$/, '').split('\n').map((l) => fitLine(l, MAX_LINE));
     const at = rendered.indexOf('diagnostics:');
     let text = (at < 0 ? [...rendered, ...permissions] : [...rendered.slice(0, at), ...permissions, ...rendered.slice(at)]).join('\n');
     const left = this.maxChars - this.used;
@@ -1975,9 +2047,9 @@ class Screens {
       // With show 'last' this screen is printed whole only while it is the last, so it is kept up to the whole budget, and fitted
       // with the rest at the end, where the earlier screens' short forms get what it leaves; the walk is never stopped for them.
       kept = this.maxChars;
-      if (text.length > kept) text = `${text.slice(0, kept)}\n[cut]`;
+      text = fitText(text, kept);
     } else if (text.length > left) {
-      text = `${text.slice(0, Math.max(0, left))}\n[cut]`;
+      text = fitText(text, Math.max(0, left));
       this.stopped = true;
       this.notes.add(`the screen text reached maxChars (${this.maxChars} characters in all) and was cut at screen ${this.result.screens.length + 1}; the look stopped there`);
     }
@@ -1986,7 +2058,7 @@ class Screens {
     if (all.length > MAX_PROBLEMS) shown.push(`and ${all.length - MAX_PROBLEMS} more problems`);
     // Problem lines count against the same budget; the whole result is fitted to it at the end.
     if (this.show === 'all') this.used += Math.min(text.length, Math.max(0, kept)) + shown.reduce((n, p) => n + p.length + 12, 0);
-    const screen: LookScreen = { after: clean(after, 300), text, problems: shown };
+    const screen: LookScreen = { after: fitLine(clean(after, MAX_CLEANED), 300), text, problems: shown };
     this.result.screens.push(screen);
     this.report(screen, short);
   }
@@ -2061,10 +2133,15 @@ class Screens {
         offered.push(`${ready} for ${rowWords(row, r.part ? row.name : name)}`);
         if (byNumber(ready, name)) numbered++;
       }
-      const head = `${n} is ${r.part ? 'a part of the text of a cell' : 'the text of a cell'} in ${r.rows.length} rows ${at}, so it does not say which row is meant; ${what.done}. `;
-      // Rows that no text of their own tells apart are offered by their number, and the line says so.
-      const untold = offered.length > 0 && numbered === offered.length;
-      return offering(untold ? `${head}The rows cannot be told apart by a text short enough to offer, so each is offered by its number. ` : head, offered, (k) => (r.rows.length > k ? `, and ${r.rows.length - k} more rows` : ''));
+      // Items of a list are named as rows are, in words of their own.
+      const items = r.rows.every((t) => t.item === true);
+      const head = items
+        ? `${n} is ${r.part ? 'a part of a text' : 'a text'} shown in ${r.rows.length} items of a list ${at}, so it does not say which item is meant; ${what.done}. `
+        : `${n} is ${r.part ? 'a part of the text of a cell' : 'the text of a cell'} in ${r.rows.length} rows ${at}, so it does not say which row is meant; ${what.done}. `;
+      // Rows that no text of their own tells apart are offered by their number, and the words that start the acts say so.
+      const byNumbers = offered.length > 0 && numbered === offered.length;
+      const nths = r.rows.slice(0, MAX_ROWS_OFFERED).map((row) => nthOf(act, row, all, places));
+      return offering(head, offered, (k) => (r.rows.length > k ? `, and ${r.rows.length - k} more ${items ? 'items' : 'rows'}` : ''), byNumbers ? SAY_WHICH_BY_NUMBER : SAY_WHICH, nths);
     }
     // Rows of a table that a text of `in` names: each offered as a row, with the act that reaches it.
     const asRows = (list: number[], why: string): string | undefined => {
@@ -2114,7 +2191,7 @@ class Screens {
         const which = found.length === 2 ? ['the outer one', 'the one inside it'] : ['the first', 'the second'];
         const listed = ready.flatMap((a, i) => (a === undefined ? [] : [`${a} for ${which[i]}`]));
         const head = `${placeName} fits ${found.length} items, rows or groups on this screen, one inside another, so it does not say which is meant; ${what.done}.`;
-        return listed.length === 0 ? head : offering(`${head} `, listed, () => '');
+        return listed.length === 0 ? head : offering(`${head} `, listed, (k) => (found.length > k ? `, and ${found.length - k} more` : ''));
       }
       const rows = asRows(found, 'is shown by');
       if (rows !== undefined) return rows;
@@ -2123,7 +2200,7 @@ class Screens {
     }
     if ('missing' in r) return `${what.verb === 'is an input' ? `no input called ${n} is` : `nothing called ${n} can be pressed`} ${at}; ${what.things}: ${namesListed(r.missing.filter((p) => p.first !== true))}`;
     if ('short' in r) {
-      const count = r.byRow === true ? `is shown by a cell in ${r.short === 1 ? '1 row' : `${r.short} rows`}` : `names ${r.short === 1 ? '1 thing' : `${r.short} things`}`;
+      const count = r.byItem === true ? `is shown in ${r.short === 1 ? '1 item' : `${r.short} items`} of a list` : r.byRow === true ? `is shown by a cell in ${r.short === 1 ? '1 row' : `${r.short} rows`}` : `names ${r.short === 1 ? '1 thing' : `${r.short} things`}`;
       return `${n} ${count} ${at}, so there is no number ${where.nth}; ${what.done}`;
     }
     const hits = r.many;
@@ -2135,7 +2212,9 @@ class Screens {
     const head = (): string => `${n} names ${hits.length} things ${at}${shown === 0 ? '' : ` (${nodes.slice(0, shown).join(', ')}${shown < nodes.length ? ', ...' : ''})`}; ${what.done}. `;
     const fits = (): boolean => `${head()}Say which: ${listed.join(', ')}`.length <= MAX_PROBLEM;
     while (shown > 0 && !fits()) shown--;
-    return offering(head(), listed, () => '');
+    // A target no act is offered for is counted; the numbers nth gives them are said when no act fits.
+    const nths = hits.slice(0, 2).map((hit) => nthOf(act, hit, all, places));
+    return offering(head(), listed, (k) => (hits.length > k ? `, and ${hits.length - k} more` : ''), SAY_WHICH, nths);
   }
 
   private async press(name: string, where: Where = {}): Promise<Done> {
@@ -2231,6 +2310,8 @@ class Screens {
 
   /** The line about the wakes still pending, for the screen after a wait. */
   private wakes: string | undefined;
+  /** Set when the person answered no to a confirmation, for the line that says so on the screen it led to. */
+  private declined = false;
 
   /** The wakes the app has set that are still pending, in one line: the next `MAX_WAKES_LISTED` by their moment, and how many more. */
   private pendingWakes(): string {
@@ -2243,7 +2324,7 @@ class Screens {
     if (list.length === 0) return 'wakes pending: none';
     const next = [...list].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_WAKES_LISTED);
     const more = list.length - next.length;
-    return cut(`wakes pending: ${next.map((w) => `${said(w.key, 40)} at ${token(w.at, 40)}`).join(', ')}${more > 0 ? `, and ${more} more` : ''}`, MAX_PERMISSION_LINE);
+    return fitLine(`wakes pending: ${next.map((w) => `${said(w.key, 40)} at ${token(w.at, 40)}`).join(', ')}${more > 0 ? `, and ${more} more` : ''}`, MAX_PERMISSION_LINE);
   }
 
   /** All the waits of the look so far, in ms. */
@@ -2293,7 +2374,7 @@ class Screens {
         await this.deadline.race(open ? v.app.open('visual') : v.app.close('visual'));
       } catch (e) {
         if (e instanceof TimeUp) throw e;
-        problems.push(`the screen of ${clean(v.person.name, 80)} could not be ${open ? 'opened again' : 'closed'} for the wait: ${clean(messageOf(e), 300)}`);
+        problems.push(`the screen of ${personName(v.person)} could not be ${open ? 'opened again' : 'closed'} for the wait: ${fitted(messageOf(e), 300)}`);
       }
     };
     for (const v of viewers) await surface(v, false);
@@ -2356,7 +2437,7 @@ class Screens {
     if (v === undefined) {
       if (this.people.viewers.size >= MAX_VIEWERS) return { after, problems: [`a look opens the screens of at most ${MAX_VIEWERS} people, and these are open: ${[...this.people.viewers.keys()].map((k) => token(k, 64)).join(', ')}; the act was skipped`], failed: true };
       const opened = await this.people.open(p);
-      if (typeof opened === 'string') return { after: words, problems: [`the app did not open for ${clean(p.name, 80)}: ${opened}`], failed: true };
+      if (typeof opened === 'string') return { after: words, problems: [`the app did not open for ${personName(p)}: ${opened}`], failed: true };
       v = opened;
     }
     this.viewer = v;
@@ -2385,7 +2466,9 @@ class Screens {
     this.pending = undefined;
     if (r.ok && pending !== undefined) {
       const done = await this.deadline.within(pending, this.share);
-      if (done.done && !done.value.ok) problems.push(`the act that asked was refused: ${refusal(done.value)}`);
+      // A confirmation the person declined is what they meant to do, as the page takes it: a plain line, not a problem.
+      if (done.done && !done.value.ok && !yes && done.value.error.code === DECLINED) this.declined = true;
+      else if (done.done && !done.value.ok) problems.push(`the act that asked was refused: ${refusal(done.value)}`);
     }
     await this.settle(after);
     // The app refusing what the answer let go on is the app's own doing; an answer the screen did not take ends the walk.

@@ -65,7 +65,8 @@ test('at most 10 notifications are said, cleaned and cut, with a count of the re
   assert.equal(r.ok, true, lookText(r));
   const sent = r.notes.filter((n) => n.startsWith('the app sent a notification'));
   assert.equal(sent.length, 10, lookText(r));
-  assert.equal(sent[0], 'the app sent a notification titled "For Ana", to Ana (ana)');
+  // A name the people option gives is quoted, as any text the caller chose.
+  assert.equal(sent[0], 'the app sent a notification titled "For Ana", to "Ana" (ana)');
   assert.match(sent[1]!, /^the app sent a notification titled "Note 1", saying "notes: x+\.\.\."$/);
   assert.ok(sent[1]!.length < 260, 'the body is cut at 200 characters');
   assert.ok(r.notes.includes('and 3 more notifications; the first 10 are listed'), r.notes.join('\n'));

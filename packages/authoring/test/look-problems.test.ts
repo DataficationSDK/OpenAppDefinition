@@ -51,7 +51,7 @@ function notesApp(): Record<string, unknown> {
   };
 }
 
-const PROBLEM = '[problem: Enter a value.]';
+const PROBLEM = '[problem: "Enter a value."]';
 const line = (text: string, label: string): string => text.split('\n').find((l) => l.includes(`(textInput) "${label}"`)) ?? '';
 
 test('a required input nobody worked on says only that it is required', async (t) => {
@@ -117,7 +117,7 @@ test('a slider\'s problems are printed only for the app\'s own error or once its
   const slider = (i: number): string => r.screens[i]!.text.split('\n').find((l) => l.includes('(slider) "Level"')) ?? '';
   assert.match(slider(2), /value 50/);
   assert.ok(!slider(2).includes('[problem:'), `${slider(2)}: the page never marks a slider touched`);
-  assert.ok(slider(3).includes('[problem: Set 10 or less.]'), `${slider(3)}: its form tried to submit`);
+  assert.ok(slider(3).includes('[problem: "Set 10 or less."]'), `${slider(3)}: its form tried to submit`);
 });
 
 test('the inputs a look keeps touched for a person are bounded: beyond the bound an input written to waits as one nobody worked on', async (t) => {

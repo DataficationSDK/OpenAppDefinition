@@ -9,7 +9,7 @@
  * says what was left out. Every string is cleaned for a terminal as it is
  * put into the result.
  */
-import { LOOK_TIME_ZONE, clean, cleanLine } from './look-clean.ts';
+import { LOOK_TIME_ZONE, MAX_LINE, clean, cleanLine } from './look-clean.ts';
 import type { LookResult, LookScreen } from './look.ts';
 
 /** Roles named for a person, at most, and the longest name of one; the rest are counted. */
@@ -42,15 +42,19 @@ export function said(value: unknown, max: number): string {
   return JSON.stringify(clean(value, max));
 }
 
+/** The words the look starts its own lines with, and those of the screen's text: a key that is one of them is quoted. */
+const LINE_WORDS = new Set(['app', 'checks', 'not', 'looking', 'clock', 'diagnostics', 'warnings', 'asked', 'sections', 'keeps', 'screen', 'screens', 'notes', 'problem', 'permission', 'wakes', 'question', 'session', 'and', 'view', 'design', 'error']);
+
 /**
  * A word such as a key, an id or a code: as it is when it holds only
- * letters, digits and `_ . : - # @ / + $ ~` (with the look's own ` [cut]`
- * after it when it was cut), else quoted as `said` quotes it.
+ * letters, digits and `_ . : - # @ / + $ ~`, does not end with `:` and is
+ * not a word the look starts a line with; else quoted as `said` quotes it.
+ * A value the look cut holds its mark, ` [cut]`, so it is quoted too: the
+ * mark is never printed bare after a word the look did not cut.
  */
 export function token(value: unknown, max: number): string {
   const t = clean(value, max);
-  const w = t.endsWith(MARK) ? t.slice(0, -MARK.length) : t;
-  return /^[A-Za-z0-9_.:\-#@/+$~]+$/.test(w) ? t : JSON.stringify(t);
+  return /^[A-Za-z0-9_.:\-#@/+$~]+$/.test(t) && !t.endsWith(':') && !LINE_WORDS.has(t) && !/^-+$/.test(t) ? t : JSON.stringify(t);
 }
 
 export function personWords(p: NonNullable<LookResult['person']>): string {
@@ -93,7 +97,11 @@ const MARK = ' [cut]';
 /** Room kept for the note that says what was left out. */
 const RESERVE = 300;
 
-/** `text` at most `max` characters long, marked `[cut]` when it was cut. */
+/**
+ * A raw text (one with no JSON string or object in it) at most `max`
+ * characters long, marked `[cut]` when it was cut. A finished line of the
+ * look is shortened by `fitLine` instead.
+ */
 export function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   let kept = text.slice(0, Math.max(0, max - MARK.length));
@@ -101,15 +109,249 @@ export function cut(text: string, max: number): string {
   return kept + MARK;
 }
 
-/** A text of several lines, each cleaned, with its indentation kept. */
-function lines(text: string): string[] {
-  return text === '' ? [] : text.split(/\r\n|\n|\r/).map((l) => cleanLine(l));
+/** A piece of a finished line: the look's own words, a JSON string (a text quoted), or a JSON object (a ready act). */
+type Piece = { kind: 'words' | 'string' | 'object'; text: string };
+
+/** Where the JSON string that starts at `i` ends (the index after its closing quotation mark), or -1. */
+function stringEnd(line: string, i: number): number {
+  for (let j = i + 1; j < line.length; j++) {
+    const c = line[j];
+    if (c === '\\') j++;
+    else if (c === '"') return j + 1;
+  }
+  return -1;
 }
 
-/** One line from any value: cleaned, with every line end turned into a space. */
-function one(value: unknown, max = 4000): string {
-  return clean(value, max);
+/** Where the JSON object that starts at `i` ends (the index after its closing brace), or -1. */
+function objectEnd(line: string, i: number): number {
+  let depth = 0;
+  for (let j = i; j < line.length; j++) {
+    const c = line[j];
+    if (c === '"') {
+      const e = stringEnd(line, j);
+      if (e < 0) return -1;
+      j = e - 1;
+    } else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return j + 1;
+  }
+  return -1;
 }
+
+function parses(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A finished line in pieces: each JSON string and each JSON object outside them is a piece of its own, the rest is words. */
+export function piecesOf(line: string): Piece[] {
+  const out: Piece[] = [];
+  let words = '';
+  const flush = (): void => {
+    if (words !== '') out.push({ kind: 'words', text: words });
+    words = '';
+  };
+  for (let i = 0; i < line.length; ) {
+    const c = line[i]!;
+    if (c === '"') {
+      const e = stringEnd(line, i);
+      if (e > 0 && typeof parses(line.slice(i, e)) === 'string') {
+        flush();
+        out.push({ kind: 'string', text: line.slice(i, e) });
+        i = e;
+        continue;
+      }
+    } else if (c === '{') {
+      const e = objectEnd(line, i);
+      const back = e > 0 ? parses(line.slice(i, e)) : undefined;
+      if (back !== null && typeof back === 'object') {
+        flush();
+        out.push({ kind: 'object', text: line.slice(i, e) });
+        i = e;
+        continue;
+      }
+    }
+    words += c;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+/** The shortest a quoted text is made when a line is built again shorter, quotation marks included. */
+const SHORTEST_QUOTED = 14;
+
+/** A quoted text built again from its text cut to fit `room` characters, quotation marks included; undefined when not even a short one fits. */
+function shorterQuoted(quoted: string, room: number): string | undefined {
+  const raw = JSON.parse(quoted) as string;
+  const chars = [...raw];
+  let lo = 1;
+  let hi = chars.length - 1;
+  let best: string | undefined;
+  while (lo <= hi) {
+    const k = (lo + hi) >> 1;
+    const q = JSON.stringify(`${chars.slice(0, k).join('')}...`);
+    if (q.length <= room) {
+      best = q;
+      lo = k + 1;
+    } else hi = k - 1;
+  }
+  return best;
+}
+
+/** Pieces with their quoted texts built again shorter, the longest first and none below `SHORTEST_QUOTED`, until they fit `max` or none can be shorter. */
+function shorterTexts(pieces: Piece[], max: number): Piece[] {
+  const out = pieces.map((p) => ({ ...p }));
+  let total = out.reduce((n, p) => n + p.text.length, 0);
+  while (total > max) {
+    let at = -1;
+    for (const [k, p] of out.entries()) if (p.kind === 'string' && p.text.length > SHORTEST_QUOTED && (at < 0 || p.text.length > out[at]!.text.length)) at = k;
+    if (at < 0) break;
+    const p = out[at]!;
+    const q = shorterQuoted(p.text, Math.max(SHORTEST_QUOTED, p.text.length - (total - max)));
+    if (q === undefined || q.length >= p.text.length) break;
+    total -= p.text.length - q.length;
+    p.text = q;
+  }
+  return out;
+}
+
+/** The pieces in order while they fit `max` with the mark after them: words cut anywhere, a quoted text built again shorter, an object never cut. */
+function cutPieces(pieces: Piece[], max: number): string {
+  const room = Math.max(0, max - MARK.length);
+  let out = '';
+  for (const p of pieces) {
+    if (out.length + p.text.length <= room) {
+      out += p.text;
+      continue;
+    }
+    const left = room - out.length;
+    if (p.kind === 'words') {
+      let kept = p.text.slice(0, left);
+      if (/[\uD800-\uDBFF]$/.test(kept)) kept = kept.slice(0, -1);
+      out += kept;
+    } else if (p.kind === 'string' && left >= SHORTEST_QUOTED) out += shorterQuoted(p.text, left) ?? '';
+    break;
+  }
+  return `${out.trimEnd()}${MARK}`;
+}
+
+/** Words that start a part of a problem line that offers ready acts: what follows them up to the first act is its introduction. */
+export const OFFERS = 'Say which';
+/** The end of a line that counts the targets no act is offered for, as `offering` and `fitLine` write it. */
+const MORE = /, and (\d+) more( rows| items)?$/;
+
+/**
+ * A line that offers ready acts, at most `max` long: its acts kept whole
+ * from the first, those left out counted at its end; when not one fits,
+ * its texts built again shorter; when still not one fits, the part that
+ * offers is said to be left out (in `words`, when given). Undefined when
+ * the line offers none.
+ */
+function fitOffers(pieces: Piece[], max: number, words?: () => string): string | undefined {
+  const at = pieces.findIndex((p) => p.kind === 'words' && p.text.includes(OFFERS));
+  if (at < 0) return undefined;
+  const firstAct = pieces.findIndex((p, k) => k > at && p.kind === 'object');
+  if (firstAct < 0) return undefined;
+  const split = pieces[at]!.text.indexOf(OFFERS);
+  const head: Piece[] = [...pieces.slice(0, at), { kind: 'words', text: pieces[at]!.text.slice(0, split) }];
+  const intro = [{ kind: 'words', text: pieces[at]!.text.slice(split) }, ...pieces.slice(at + 1, firstAct)].map((p) => p.text).join('');
+  // Each offer: an act and the words after it, up to the comma before the next act.
+  const items: Piece[][] = [];
+  for (const p of pieces.slice(firstAct)) {
+    if (p.kind === 'object') items.push([]);
+    items[items.length - 1]!.push({ ...p });
+  }
+  for (const item of items.slice(0, -1)) {
+    const end = item[item.length - 1]!;
+    if (end.kind === 'words') end.text = end.text.replace(/, $/, '');
+  }
+  const last = items[items.length - 1]!;
+  const end = last[last.length - 1]!;
+  const counted = end.kind === 'words' ? MORE.exec(end.text) : null;
+  const before = counted === null ? 0 : Number(counted[1]);
+  const unit = counted === null ? '' : (counted[2] ?? '');
+  if (counted !== null) end.text = end.text.slice(0, counted.index);
+  const more = (k: number): string => {
+    const n = before + items.length - k;
+    return n > 0 ? `, and ${n} more${unit}` : '';
+  };
+  const join = (list: Piece[]): string => list.map((p) => p.text).join('');
+  // The acts kept whole, as many as fit: first with every text whole, then with the texts of the head and of what each act is for built again shorter.
+  for (let k = items.length; k > 0; k--) {
+    const kept = items.slice(0, k);
+    const line = `${join(head)}${intro}${kept.map(join).join(', ')}${more(k)}`;
+    if (line.length <= max) return line;
+    const fixed = intro.length + more(k).length + 2 * (k - 1);
+    const texts = shorterTexts([...head, ...kept.flat()], max - fixed);
+    let i = head.length;
+    const shorter = `${join(texts.slice(0, head.length))}${intro}${kept.map((item) => join(texts.slice(i, (i += item.length)))).join(', ')}${more(k)}`;
+    if (shorter.length <= max) return shorter;
+  }
+  const gone = words !== undefined ? words() : `${before + items.length === 1 ? 'The act that says which is' : 'The acts that say which are'} left out to keep the look within maxChars.`;
+  const room = max - gone.length;
+  const whole = join(head);
+  const kept = whole.length <= room ? whole : `${cutPieces(shorterTexts(head, room - 1), room - 1)} `;
+  return kept.length + gone.length <= max ? `${kept}${gone}` : cutPieces(shorterTexts(head, max), max);
+}
+
+/**
+ * A finished line of the look at most `max` characters long, built again
+ * shorter when it is longer: a line that offers ready acts keeps them whole
+ * and counts those it leaves out; any other line has its quoted texts cut
+ * before they are quoted again, and then what does not fit is left out at a
+ * place outside every quoted text and act, marked `[cut]`. No cut falls
+ * inside a JSON string or a ready act. `gone` gives the words that stand
+ * for the acts when not one fits.
+ */
+export function fitLine(line: string, max: number, gone?: () => string): string {
+  if (line.length <= max) return line;
+  const pieces = piecesOf(line);
+  const offered = fitOffers(pieces, max, gone);
+  if (offered !== undefined) return offered;
+  const shorter = shorterTexts(pieces, max);
+  const text = shorter.map((p) => p.text).join('');
+  return text.length <= max ? text : cutPieces(shorter, max);
+}
+
+/**
+ * A text of several lines at most `max` characters long: its lines kept
+ * whole from the first, the one that reaches `max` fitted as `fitLine` fits
+ * it when enough of it is left, then a line `[cut]`.
+ */
+export function fitText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const room = Math.max(0, max - '\n[cut]'.length);
+  const kept: string[] = [];
+  let used = 0;
+  for (const l of text.split('\n')) {
+    if (used + l.length > room) {
+      const part = room - used;
+      if (part > 20) kept.push(fitLine(l, part));
+      break;
+    }
+    kept.push(l);
+    used += l.length + 1;
+  }
+  return [...kept, '[cut]'].join('\n');
+}
+
+/** The longest text cleaned before a line of the look is fitted; a longer one is cut by the cleaning. */
+export const MAX_CLEANED = 100_000;
+
+/** A text of several lines, each cleaned and fitted to `MAX_LINE`, with its indentation kept. */
+function lines(text: string): string[] {
+  return text === '' ? [] : text.split(/\r\n|\n|\r/).map((l) => fitLine(cleanLine(l, MAX_CLEANED), MAX_LINE));
+}
+
+/** One line from any value: cleaned, with every line end turned into a space, and fitted to `max` as `fitLine` fits it. */
+export function fitted(value: unknown, max = MAX_LINE): string {
+  return fitLine(clean(value, MAX_CLEANED), max);
+}
+
+const one = fitted;
 
 function record(d: unknown): Record<string, unknown> {
   return d !== null && typeof d === 'object' ? (d as Record<string, unknown>) : {};
@@ -119,10 +361,20 @@ function text(v: unknown): string {
   return typeof v === 'string' ? v : '';
 }
 
+/**
+ * A diagnostic of the checks as a line: its severity, code and pointer, and
+ * its message quoted as a JSON string, since the checks' words carry the
+ * definition's own values (a key, a prop's value, an address). A pointer
+ * that is not a plain path is quoted too.
+ */
+/** The severities the checks give. */
+const SEVERITIES = new Set(['error', 'warning', 'info']);
+
 export function diagnosticLine(d: unknown): string {
   const r = record(d);
-  const at = text(r['pointer']) === '' ? '(the document)' : text(r['pointer']);
-  return one(`${text(r['severity']) || 'error'} ${text(r['code'])} at ${at}: ${text(r['message'])}`);
+  const at = text(r['pointer']) === '' ? '(the document)' : token(text(r['pointer']), 304);
+  const severity = text(r['severity']) || 'error';
+  return one(`${SEVERITIES.has(severity) ? severity : JSON.stringify(severity)} ${token(text(r['code']), 124)} at ${at}: ${JSON.stringify(text(r['message']))}`);
 }
 
 /** How many warnings the checks gave, in words. */
@@ -150,21 +402,45 @@ function warningLines(r: LookResult): string[] {
   return list.length === 0 ? [] : ['warnings:', ...list.map((d) => `  ${diagnosticLine(d)}`)];
 }
 
+/** The least room a line of the host's account of a request is built again shorter into, rather than left out. */
+const SHORTEST_ACCOUNT_LINE = 60;
+
 /**
- * A line of the host's account of a request, with the app's own words in it
- * (its reason, and what it calls the request) quoted as `said` quotes them:
- * the account puts them between plain quotation marks.
+ * A text of several lines within `max` characters: its lines kept whole
+ * from the first; the one that does not fit built again shorter as
+ * `fitLine` builds it when room enough is left for it; and a line that
+ * counts those left out.
  */
-function requoted(l: string): string {
-  const reason = /^(\s*The app's reason, in its own words: )"(.*)"$/.exec(l);
-  if (reason !== null) return `${reason[1]!}${JSON.stringify(reason[2]!)}`;
-  const about = /^(.*) \("(.*)", as the app calls it\)$/.exec(l);
-  if (about !== null && !about[1]!.includes('"')) return `${about[1]!} (${JSON.stringify(about[2]!)}, as the app calls it)`;
-  return l;
+function wholeLines(text: string, max: number): string {
+  const all = lines(text);
+  const kept: string[] = [];
+  // Room for the line that counts what is left out, at its longest.
+  const reserve = moreLines(all.length).length + 1;
+  let used = 0;
+  for (const [k, l] of all.entries()) {
+    const last = k === all.length - 1;
+    if (used + l.length <= max - (last ? 0 : reserve)) {
+      kept.push(l);
+      used += l.length + 1;
+      continue;
+    }
+    const room = max - used - (last ? 0 : reserve);
+    if (room >= SHORTEST_ACCOUNT_LINE) {
+      kept.push(fitLine(l, room));
+      if (!last) kept.push(moreLines(all.length - k - 1));
+    } else kept.push(moreLines(all.length - k));
+    break;
+  }
+  return kept.join('\n');
+}
+
+/** The line that counts the lines of the host's account of a request left out. */
+function moreLines(n: number): string {
+  return `(${n} more ${n === 1 ? 'line' : 'lines'} of what the host says of this request ${n === 1 ? 'is' : 'are'} left out)`;
 }
 
 function askedLines(a: LookResult['asked'][number]): string[] {
-  return [`  ${token(a.key, 400)} (${a.required ? 'required' : 'optional'}): ${one(a.answer, 40)}`, ...lines(text(a.text)).map((l) => `    ${requoted(l)}`)];
+  return [`  ${token(a.key, 400)} (${a.required ? 'required' : 'optional'}): ${one(a.answer, 40)}`, ...lines(text(a.text)).map((l) => `    ${l}`)];
 }
 
 /** What was asked; for a look that did not open and lists nothing, no line, since what the app would ask may not be known. */
@@ -279,13 +555,13 @@ export function unprinted(s: LookScreen): LookScreen {
   const all = text(s.text).split('\n');
   const at = all.indexOf('diagnostics:');
   const before = at < 0 ? all : all.slice(0, at);
-  const ended = before.filter((l) => l.startsWith('session ended')).slice(0, 1).map((l) => cut(l, 100));
+  const ended = before.filter((l) => l.startsWith('session ended')).slice(0, 1).map((l) => fitLine(l, 100));
   // The look's own lines about the permissions the act asked, already bounded.
-  const permissions = before.filter((l) => l.startsWith('permission: ') || l.startsWith('wakes pending: ')).slice(0, 8).map((l) => cut(l, MAX_SHORT_LINE));
+  const permissions = before.filter((l) => l.startsWith('permission: ') || l.startsWith('wakes pending: ') || l.startsWith('not confirmed: ')).slice(0, 8).map((l) => fitLine(l, MAX_SHORT_LINE));
   const asked = before.filter((l) => l.startsWith('question '));
   // A short form already counts the questions it left out in a line of its own.
   const more = before.map((l) => /^and (\d+) more questions$/.exec(l)).reduce((n, m) => n + (m === null ? 0 : Number(m[1])), 0);
-  const questions = asked.slice(0, MAX_SHORT_QUESTIONS).map((l) => cut(l, MAX_SHORT_LINE));
+  const questions = asked.slice(0, MAX_SHORT_QUESTIONS).map((l) => fitLine(l, MAX_SHORT_LINE));
   const left = Math.max(0, asked.length - MAX_SHORT_QUESTIONS) + more;
   if (left > 0) questions.push(`and ${left} more questions`);
   const block = at < 0 ? [] : all.slice(at + 1);
@@ -293,7 +569,7 @@ export function unprinted(s: LookScreen): LookScreen {
   const counted = /^ {2}and (\d+) more$/.exec(block[block.length - 1] ?? '');
   const listed = counted === null ? block : block.slice(0, -1);
   const beyond = Math.max(0, listed.length - MAX_SHORT_DIAGNOSTICS) + (counted === null ? 0 : Number(counted[1]));
-  const diagnostics = at < 0 ? [] : ['diagnostics:', ...listed.slice(0, MAX_SHORT_DIAGNOSTICS).map((l) => cut(l, MAX_SHORT_LINE)), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
+  const diagnostics = at < 0 ? [] : ['diagnostics:', ...listed.slice(0, MAX_SHORT_DIAGNOSTICS).map((l) => fitLine(l, MAX_SHORT_LINE)), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
   const out: LookScreen = { after: s.after, text: [NOT_PRINTED, ...ended, ...questions, ...permissions, ...diagnostics].join('\n'), problems: s.problems };
   if (s.number !== undefined) out.number = s.number;
   return out;
@@ -314,7 +590,7 @@ function size(list: string[]): number {
 
 /** The result with every field cleaned and bounded on its own, and the notes for what was cut (`own`), kept apart from the look's. */
 function normalized(r: LookResult, maxChars: number): { r: LookResult; own: string[] } {
-  const given = (Array.isArray(r.notes) ? r.notes : []).map((n) => cut(one(n), MAX_NOTE));
+  const given = (Array.isArray(r.notes) ? r.notes : []).map((n) => one(n, MAX_NOTE));
   const own: string[] = [];
   const notes = {
     includes: (n: string): boolean => given.includes(n) || own.includes(n),
@@ -322,7 +598,7 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
   };
   const out: LookResult = { ok: r.ok === true, asked: [], sections: [], screens: [], notes: given };
   if (r.app !== undefined) out.app = { id: cutLine(r.app.id, MAX_APP_ID), name: cutLine(r.app.name, MAX_APP_NAME), version: cutLine(r.app.version, MAX_APP_VERSION) };
-  if (r.failure !== undefined) out.failure = cutLine(r.failure, MAX_FAILURE);
+  if (r.failure !== undefined) out.failure = one(r.failure, MAX_FAILURE);
   if (r.checks !== null && typeof r.checks === 'object') {
     const n = r.checks.warnings;
     out.checks = { warnings: typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0 };
@@ -332,7 +608,7 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
   if (Array.isArray(r.diagnostics)) {
     out.diagnostics = r.diagnostics.slice(0, MAX_DIAGNOSTICS).map((d) => {
       const x = record(d);
-      return { severity: one(x['severity'], 16), code: one(x['code'], 120), pointer: cut(one(x['pointer']), 300), message: cut(one(x['message']), MAX_DIAGNOSTIC_MESSAGE) };
+      return { severity: one(x['severity'], 16), code: one(x['code'], 120), pointer: one(x['pointer'], 300), message: one(x['message'], MAX_DIAGNOSTIC_MESSAGE) };
     });
     if (r.diagnostics.length > MAX_DIAGNOSTICS) {
       const note = `the checks gave ${r.diagnostics.length} diagnostics; the first ${MAX_DIAGNOSTICS} are listed and ${r.diagnostics.length - MAX_DIAGNOSTICS} more are not`;
@@ -342,14 +618,14 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
   if (Array.isArray(r.warnings)) {
     out.warnings = r.warnings.slice(0, MAX_WARNINGS).map((d) => {
       const x = record(d);
-      return { severity: one(x['severity'], 16), code: one(x['code'], 120), pointer: cut(one(x['pointer']), 300), message: cut(one(x['message']), MAX_DIAGNOSTIC_MESSAGE) };
+      return { severity: one(x['severity'], 16), code: one(x['code'], 120), pointer: one(x['pointer'], 300), message: one(x['message'], MAX_DIAGNOSTIC_MESSAGE) };
     });
   }
   const askedShare = Math.floor(maxChars / 3);
   let used = 0;
   let left = 0;
   for (const a of Array.isArray(r.asked) ? r.asked : []) {
-    const item = { key: cutLine(a.key, 200), required: a.required === true, text: lines(cut(text(a.text), MAX_ASKED_TEXT)).join('\n'), answer: a.answer };
+    const item = { key: cutLine(a.key, 200), required: a.required === true, text: wholeLines(text(a.text), MAX_ASKED_TEXT), answer: a.answer };
     let n = size(askedLines(item));
     // The first request is always listed, without its words when they do not fit, so that `asked: nothing` is never said of an app that asks.
     if (out.asked.length === 0 && n > askedShare) {
@@ -382,7 +658,7 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
     const screen: LookScreen = {
       after: one(s.after, 300),
       text: lines(text(s.text)).join('\n'),
-      problems: (Array.isArray(s.problems) ? s.problems : []).map((p) => cut(one(p), MAX_PROBLEM)),
+      problems: (Array.isArray(s.problems) ? s.problems : []).map((p) => one(p, MAX_PROBLEM)),
     };
     if (n !== previous + 1) screen.number = n;
     previous = n;
@@ -407,7 +683,7 @@ function endingSize(list: LookScreen[], show: 'all' | 'last'): number {
   const last = list[list.length - 1];
   if (last === undefined || (show === 'all' && last.problems.length === 0)) return 0;
   const n = list.length;
-  return size([one(`screen ${n}: ${last.after}`), `  ${NOT_PRINTED_BUDGET}`, ...last.problems.slice(0, ENDING_PROBLEMS).map((p) => `  problem: ${cut(p, SHORTEST_PROBLEM)}`)]) + (n > 1 ? size([leftOutWords(1, n - 1)]) : 0);
+  return size([one(`screen ${n}: ${last.after}`), `  ${NOT_PRINTED_BUDGET}`, ...last.problems.slice(0, ENDING_PROBLEMS).map((p) => `  problem: ${fitLine(p, SHORTEST_PROBLEM)}`)]) + (n > 1 ? size([leftOutWords(1, n - 1)]) : 0);
 }
 
 /** Counts what was left out, for the note that says it. */
@@ -430,7 +706,7 @@ function fitScreen(s: LookScreen, n: number, room: number, gone: string[], count
   let used = head + marker;
   const problems: string[] = [];
   // Room kept for the ending problem lines still to come, each at its shortest.
-  const later = (k: number): number => size(s.problems.slice(k + 1, ENDING_PROBLEMS).map((p) => `  problem: ${cut(p, SHORTEST_PROBLEM)}`));
+  const later = (k: number): number => size(s.problems.slice(k + 1, ENDING_PROBLEMS).map((p) => `  problem: ${fitLine(p, SHORTEST_PROBLEM)}`));
   for (const [k, p] of s.problems.entries()) {
     const w = size([`  problem: ${p}`]);
     if (used + w + later(k) <= room) {
@@ -440,7 +716,7 @@ function fitScreen(s: LookScreen, n: number, room: number, gone: string[], count
     }
     const left = room - used - later(k) - size(['  problem: ']);
     if (k < ENDING_PROBLEMS && (must || left >= Math.min(SHORTEST_PROBLEM, p.length))) {
-      const c = cut(p, Math.max(left, SHORTEST_PROBLEM));
+      const c = fitLine(p, Math.max(left, SHORTEST_PROBLEM));
       problems.push(c);
       used += size([`  problem: ${c}`]);
       continue;
@@ -458,7 +734,7 @@ function fitScreen(s: LookScreen, n: number, room: number, gone: string[], count
     const w = screenLine(l).length + 1;
     if (t + w > treeRoom) {
       const part = treeRoom - t - 5;
-      if (part > 20) kept.push(cut(l, part));
+      if (part > 20) kept.push(fitLine(l, part));
       break;
     }
     t += w;
@@ -676,9 +952,9 @@ export function fitResult(result: LookResult, maxChars: number, show: 'all' | 'l
     else if (last !== undefined && last.problems.length > ENDING_PROBLEMS) r.screens[0] = { ...last, problems: last.problems.slice(0, ENDING_PROBLEMS) };
     else if (r.notes.length > 0) r.notes.pop();
     // The head lines are bounded so that they fit the smallest budget; a result built elsewhere with a smaller one loses these too.
-    else if (r.failure !== undefined && r.failure.length > 200) r.failure = cut(r.failure, 200);
+    else if (r.failure !== undefined && r.failure.length > 200) r.failure = fitLine(r.failure, 200);
     else if (r.person !== undefined && r.person.roles.length > 0) r.person = { ...r.person, rolesBeyond: (r.person.rolesBeyond ?? 0) + r.person.roles.length, roles: [] };
-    else if (last !== undefined && last.problems.some((p) => p.length > SHORTEST_PROBLEM)) r.screens[0] = { ...last, problems: last.problems.map((p) => cut(p, SHORTEST_PROBLEM)) };
+    else if (last !== undefined && last.problems.some((p) => p.length > SHORTEST_PROBLEM)) r.screens[0] = { ...last, problems: last.problems.map((p) => fitLine(p, SHORTEST_PROBLEM)) };
     else if (r.asked.length > 0) r.asked.pop();
     else if (last !== undefined) r.screens.pop();
     else break;

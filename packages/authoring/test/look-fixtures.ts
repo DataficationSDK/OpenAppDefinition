@@ -189,3 +189,42 @@ export function brokenApp(): Record<string, unknown> {
     },
   };
 }
+
+/** The text of a line with every JSON string in it emptied: what the look says in its own words. */
+export function own(line: string): string {
+  // An offer told by its number where a long text could not be offered is an offer all the same.
+  return line.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/"":\d+/g, '"":""');
+}
+
+/** The JSON objects a line holds outside its quoted texts, as written: the ready acts it offers. */
+export function offers(line: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i]!;
+    if (c === '"') {
+      i++;
+      while (i < line.length && line[i] !== '"') i += line[i] === '\\' ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (c === '{' && line[i + 1] === '"') {
+      // An object written as JSON: to its matching brace, its texts skipped.
+      let depth = 0;
+      let j = i;
+      for (; j < line.length; j++) {
+        const d = line[j]!;
+        if (d === '"') {
+          j++;
+          while (j < line.length && line[j] !== '"') j += line[j] === '\\' ? 2 : 1;
+        } else if (d === '{') depth++;
+        else if (d === '}' && --depth === 0) break;
+      }
+      out.push(line.slice(i, j + 1));
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return out;
+}

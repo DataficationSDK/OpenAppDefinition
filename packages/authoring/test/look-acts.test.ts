@@ -122,7 +122,12 @@ test('a question the app puts at a control is shown in the screen text, and answ
   const waiting = await look({ definition: path }, { now: NOW, acts: [{ press: 'Reset' }, { press: 'Go on' }, { answer: 'no' }] });
   assert.match(waiting.screens[2]!.problems[0]!, /^a question is waiting for an answer at button \(button\) "Reset"/);
   assert.equal(waiting.actsNotTried, 1);
-  assert.deepEqual(no!.problems, ['the act that asked was refused: "reset was not confirmed"', 'button (button) "Reset" shows an error: "reset was not confirmed"']);
+  // Saying no is what the person meant to do: a plain line says nothing was done, no problem line, and the walk goes on.
+  assert.deepEqual(no!.problems, []);
+  assert.ok(no!.text.split('\n').includes('not confirmed: the answer was no, so the action was not done'), no!.text);
+  assert.doesNotMatch(no!.text, /\[error/, 'the page shows no failure at the control');
+  assert.equal(r.actsNotTried, undefined);
+  assert.deepEqual(r.screens.flatMap((s) => s.problems), []);
   assert.match(no!.text, /"Count 3"/, 'no leaves the count');
   assert.doesNotMatch(no!.text, /question/i);
   assert.match(again!.text, /question/i);
