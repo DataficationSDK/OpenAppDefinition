@@ -44,6 +44,16 @@
  * A button of the notice is disabled while what its press started is under
  * way, and can be pressed again once that has ended.
  *
+ * While the app is paused, and while a step of the person's waits (the app
+ * does no other work until the step ends), the app is held: its region is
+ * inert and dimmed, so nothing in it can be pressed, typed in or reached
+ * with the keyboard, while the notice and its buttons, outside the region,
+ * can. The hold is worked out from its reasons each time one of them
+ * changes (`hold`), so that ending one never releases the app while another
+ * still holds it. While a permission sheet is open over a waiting step, the
+ * region is not dimmed, so that the sheet in it can be answered; the app
+ * under the sheet stays inert all the same.
+ *
  * Each answer of `app_view` for a running app says where answers are given
  * (`answers`): `here`, or `browser` when the tools would refuse them on this
  * connection. Anything else is read as `browser`, and so is every answer
@@ -396,6 +406,11 @@ class Live implements LiveApp {
   private readonly pictures = new Map<string, Promise<string | undefined>>();
   private readonly cleanups: (() => void)[] = [];
   private mode: 'light' | 'dark' | undefined;
+  /** Whether the page holds the shell's app inert (`holdApp`), and its region inert and dimmed (`setRegionHeld`), as `hold` last set them. */
+  private appHeld = false;
+  private regionHeld = false;
+  /** Set when the frame is shown here again after a fold: the next answer for a running app says again which steps wait, since one may have ended unseen meanwhile. */
+  private relistSteps = false;
 
   constructor(options: LiveOptions, opening: HTMLElement, took: number) {
     this.o = options;
@@ -550,12 +565,15 @@ class Live implements LiveApp {
     const epoch = sc['epoch'] as string;
     // An answer from a run of the app the page has left behind says nothing about the app now.
     if (this.left.includes(epoch)) return;
+    if (this.relistSteps) {
+      // Every answer for a running app lists the steps that still wait: this one takes the place of those known.
+      this.relistSteps = false;
+      for (const s of this.steps.splice(0)) this.seen.delete(s.id);
+    }
     const wasHere = this.here;
     this.answersHere = sc['answers'] === 'here';
     if (this.asleep) {
       this.asleep = false;
-      this.shell?.root.holdApp(false);
-      this.o.chrome.setRegionHeld(false);
       // Nothing asked before the pause is kept: this answer lists every request that still waits, which is shown again.
       this.leaveRun();
     }
@@ -614,9 +632,32 @@ class Live implements LiveApp {
    */
   private pause(): void {
     this.asleep = true;
-    this.shell?.root.holdApp(true);
-    this.o.chrome.setRegionHeld(true);
     this.leaveRun();
+    this.hold();
+  }
+
+  /**
+   * Holds the app, or releases it, from its reasons now: it is held while it
+   * is paused and while a step of the person's waits in a frame that is not
+   * folded. The region is dimmed and inert for the same reasons, but not for
+   * a step while a permission sheet is open in it, which must be answerable;
+   * the shell keeps the app under an open sheet inert by itself. Each is set
+   * only when it changes, so that a hold of the shell's own (a session that
+   * ended) is not released here.
+   */
+  private hold(): void {
+    if (this.stopped) return;
+    const step = this.steps.length > 0 && !this.folded;
+    const app = this.asleep || step;
+    const region = this.asleep || (step && this.sheetOpen === undefined);
+    if (app !== this.appHeld) {
+      this.appHeld = app;
+      this.shell?.root.holdApp(app);
+    }
+    if (region !== this.regionHeld) {
+      this.regionHeld = region;
+      this.o.chrome.setRegionHeld(region);
+    }
   }
 
   /** The app was started again, or is paused: what it asked is forgotten, and the open sheet closes unanswered. */
@@ -712,6 +753,9 @@ class Live implements LiveApp {
     const session = connectSession(transport, { maxMessageLength: MAX_TREE_CHARS + 64, maxRequestLength: 65_536 });
     this.current = session;
     shell.connect(session, undefined, this.paintOptions());
+    // Connecting releases the shell's app: what holds it still holds it.
+    this.appHeld = false;
+    this.hold();
     if (old !== undefined) void old.dispose().catch(() => {});
   }
 
@@ -782,6 +826,7 @@ class Live implements LiveApp {
 
   private render(): void {
     if (this.stopped) return;
+    this.hold();
     let key: string;
     let text: string | undefined;
     let button: NoticeButton | undefined;
@@ -883,6 +928,7 @@ class Live implements LiveApp {
     if (this.stopped) return;
     this.folded = false;
     this.keptHere = true;
+    this.relistSteps = true;
     this.o.chrome.setRegionHidden(false);
     // The person's own press: the ordinary pace, fast while they use it.
     this.activity();
@@ -1014,6 +1060,7 @@ class Live implements LiveApp {
     const sheet = this.sheets.shift();
     if (sheet === undefined) return;
     this.sheetOpen = sheet;
+    this.hold();
     const item = sheet.item;
     const meta = isPlain(item['meta']) ? item['meta'] : { name: '', description: '' };
     let shown = false;
@@ -1039,6 +1086,7 @@ class Live implements LiveApp {
     const aborted = new Promise<undefined>((resolve) => sheet.abort.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
     void Promise.race([decided, aborted]).then(async (answer) => {
       if (this.sheetOpen === sheet) this.sheetOpen = undefined;
+      this.hold();
       // Withdrawn, left with its run, or moved to the browser: whoever closed it has already said what waits.
       if (sheet.abort.signal.aborted || this.stopped) {
         this.nextSheet();

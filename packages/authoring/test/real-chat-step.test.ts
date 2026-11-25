@@ -1,10 +1,12 @@
 /**
  * A step only the person can take, which the chat cannot: the app asks the
  * person to choose a file. The frame says so, offers the browser and Cancel,
- * and answers nothing by itself while the person waits; the step is taken in
- * the app's own page in the browser, with a real file chosen there, and the
- * app goes on in both. Runs only when OAD_CHROME holds the path of a Chrome
- * binary.
+ * and answers nothing by itself while the person waits; meanwhile the app in
+ * the frame is held, so that a press on it does nothing and sends nothing,
+ * while the notice's buttons still answer. The step is taken in the app's
+ * own page in the browser, with a real file chosen there, and the app goes
+ * on in both; a step cancelled in the frame frees the app there too. Runs
+ * only when OAD_CHROME holds the path of a Chrome binary.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +26,14 @@ import { endAll, startServer, textOf } from './real-chat-server.ts';
  */
 const WAIT_MS = 15_000;
 
-test('a step the chat cannot take: the frame waits with its notice, Open in browser and Cancel, answering nothing while the person waits; the file is chosen in the browser and the app goes on in both', { skip: SKIP, timeout: 105_000 }, async (t) => {
+/** Whether the app's region in the frame is inert, and dimmed as the page dims what cannot be pressed. */
+const HELD = `(() => { const r = document.querySelector('.oad-screen-app'); return r !== null && r.inert === true && r.hasAttribute('data-held') && getComputedStyle(r).opacity !== '1'; })()`;
+
+/** The calls of the frame that carried a message to the app, from `since` on. */
+const sentToApp = (page: { relayed: { name: string; args: Record<string, unknown>; sentAt: number }[] }, since: number): string[] =>
+  page.relayed.filter((r) => r.name === 'app_view' && r.sentAt >= since && typeof r.args['message'] === 'string').map((r) => String(r.args['message']).slice(0, 120));
+
+test('a step the chat cannot take: the frame waits with its notice, Open in browser and Cancel, answering nothing while the person waits and holding the app, which a press then does not reach; the file is chosen in the browser and the app goes on in both; a step cancelled in the frame frees the app', { skip: SKIP, timeout: 105_000 }, async (t) => {
   const { root, drafts } = tempRoot(t);
   t.after(endAll);
   const file = join(root, 'note.txt');
@@ -62,6 +71,12 @@ test('a step the chat cannot take: the frame waits with its notice, Open in brow
     t.diagnostic(`the frame's buttons: ${buttons.join(' | ')}`);
     assert.ok(buttons.includes(CANCEL_BUTTON), 'Cancel is offered');
     assert.ok(buttons.includes(OPEN_BUTTON), 'Open in browser is offered');
+    assert.equal(await f.inFrame<boolean>(HELD), true, 'the app in the frame is held while the step waits');
+
+    // A real press on the app's button while the step waits does nothing, and nothing is sent to the app.
+    await page.settle();
+    const heldPressAt = Date.now();
+    await f.press('Choose');
 
     // The person leaves it for thirty seconds: the frame answers nothing, and the notice stays.
     const answersBefore = page.relayed.filter((r) => r.name === 'app_answer').length;
@@ -81,6 +96,10 @@ test('a step the chat cannot take: the frame waits with its notice, Open in brow
     assert.equal(page.relayed.filter((r) => r.name === 'app_answer').length, answersBefore, 'the frame answered nothing by itself');
     assert.ok((await f.text()).includes(line), 'the notice stays');
     assert.ok((await f.text()).includes('picked -1'));
+    const sentWhileHeld = sentToApp(page, heldPressAt);
+    t.diagnostic(`sent to the app after the press on the held app: ${sentWhileHeld.length === 0 ? 'nothing' : sentWhileHeld.join(' | ')}`);
+    assert.deepEqual(sentWhileHeld, [], 'a press on the held app sends nothing');
+    assert.equal(await f.inFrame<boolean>(HELD), true, 'still held');
 
     // Open in browser, as the notice says: the app's page there asks the person to choose a file, and they choose one.
     await page.settle();
@@ -103,6 +122,28 @@ test('a step the chat cannot take: the frame waits with its notice, Open in brow
     await until('the notice to go', async () => !(await f.text()).includes(line), 10_000);
     t.diagnostic(`the frame shows "picked 1" and its notice went ${Date.now() - back} ms after the person came back to the chat (load ${load()}): ${await f.text()}`);
     assert.equal(page.relayed.filter((r) => r.name === 'app_answer').length, answersBefore, 'the frame answered nothing: the browser did');
+
+    // Free again: the app's button asks again, and the step's notice holds the app again; Cancel there frees it at once.
+    assert.equal(await f.inFrame<boolean>(HELD), false, 'free once the step was taken');
+    await page.settle();
+    await f.press('Choose');
+    await f.waitText(line, 15_000);
+    await until('the app to be held again', async () => ((await f.inFrame<boolean>(HELD)) ? true : null), 5000);
+    await sleep(1000);
+    await page.settle();
+    await f.press(CANCEL_BUTTON);
+    await until('the notice to go after Cancel', async () => !(await f.text()).includes(line), 10_000);
+    await until('the app to be free after Cancel', async () => ((await f.inFrame<boolean>(HELD)) ? null : true), 5000);
+    await f.waitText('picked 0', 10_000);
+    // A press after Cancel reaches the app: the press goes out, and the app asks for the step again.
+    await page.settle();
+    const freePressAt = Date.now();
+    await f.press('Choose');
+    await f.waitText(line, 15_000);
+    const sentWhenFree = sentToApp(page, freePressAt);
+    t.diagnostic(`sent to the app after the press once the step was cancelled: ${sentWhenFree.join(' | ')}`);
+    assert.ok(sentWhenFree.some((m) => m.includes('"press"')), 'the press reached the app');
+    assert.equal(page.relayed.filter((r) => r.name === 'app_answer').length, answersBefore + 1, 'the one answer is the Cancel');
     await checkSent(f, handleOf(created), key, 'the step');
     assert.deepEqual(page.requests(), []);
     assert.deepEqual(page.errors(), []);
