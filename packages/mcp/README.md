@@ -137,7 +137,7 @@ Anything but an explicit yes is a refusal: `false`, a thrown error, a declined, 
 ## Known limits
 
 - The `elicit` policy trusts the MCP client to put the question to a person. A client controlled by the agent can answer for itself, so use it only with a client the host trusts; for untrusted agents use `refuse`, or `ask` with a channel the host controls.
-- An invocation whose `allow` or `require` did not hold when it was made is asked inside its unit of work, when they may hold, and every later unit of the instance waits behind the answer for up to `HostConfig.confirmTimeoutMs`.
+- An invocation whose `allow` or `require` did not hold when it was made is asked once its work has started, when they may hold. The work is suspended while the answer is waited for, for up to `HostConfig.confirmTimeoutMs`, and other work on the instance goes on meanwhile.
 - An agent's own invocation records are returned as the log holds them, so an output computed from a sensitive value appears redacted there even though the call returned it.
 - Outlines name what happened (an action, rule, flow, operation or code module, and the part), among them some the agent surface leaves out.
 - A change of what the agent may use while the session goes on shows at the next request; notifications about it need a signal from the session or `refresh()`.
