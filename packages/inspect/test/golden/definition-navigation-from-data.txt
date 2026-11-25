@@ -1,0 +1,103 @@
+App: “Chat”
+===========
+
+SUMMARY
+-------
+
+- “Chat” is an app with the id “com.example.chat”, version “1.0.0”.
+- Its author describes it as: “A chat app whose channels come from its data: one main section for each channel, opened with the channel's id and showing how many of its messages are unread, in a group under a heading with a section to start a new channel below them.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 2 values and offers no actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 3 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (2)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Channels
+    Described as: “The channels”
+    - Stored. It starts as an empty list.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of channels.
+
+* Messages
+    Described as: “Every message”
+    - Stored. It starts as an empty list.
+    - Shared: one value for everyone who uses this copy of the app.
+    - It holds a list of messages.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (4)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen activity, with the icon “bell”, labelled “Activity”.
+        - A group headed “Channels”, with its sections:
+            - One for each entry of channels, called c: the screen channel, opened with id set to id of c, showing as its count the number of entries of messages where its channel id is id of c and its read is false, labelled name of c.
+            - The screen new channel, with the icon “add”, labelled “New channel”.
+    - Choosing a section opens its screen afresh. Sections repeated for each entry of a list follow the list as it changes. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen activity
+    - This is the first screen.
+    - Its title is “Activity”.
+
+* The screen channel
+    - Its title is name of the first entry of (channels where its id is the id this screen was opened with), or the id this screen was opened with if there is none.
+    - It is opened with:
+        - Id: text.
+
+* The screen new channel
+    - Its title is “New channel”.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

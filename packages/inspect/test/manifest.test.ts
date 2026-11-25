@@ -176,6 +176,26 @@ test('the manifest lists the main sections in order, with computed labels and co
   assert.equal(none.navigation, undefined);
 });
 
+test('the manifest lists the declared entries of a navigation from the app\'s data: a group with its heading, a repeated section with its list in words, never the entries of the list', async () => {
+  const manifest = agentManifest(await linkDefinition(readDefinition(join(repo, 'conformance/0.2/semantic/valid/navigation-from-data.oad.json'))));
+  assert.deepEqual(manifest.navigation, [
+    { view: 'activity', label: 'Activity', icon: 'bell' },
+    { group: 'the text “Channels ([the number of entries in channels])”', groupComputed: true, sections: [
+      { view: 'channel', label: 'name of c', labelComputed: true, offeredWhen: '(it is not true that muted of c, or false if there is none) and i is less than 100', forEach: 'channels' },
+      { view: 'newChannel', label: 'New channel', icon: 'add' },
+    ] },
+    { view: 'channel', label: 'General' },
+    { group: 'Searches', offeredWhen: 'the number of entries in pinned is more than 0', sections: [
+      { view: 'search', label: 'the text “[the position (counting from 0) plus 1]. [the current entry]”', labelComputed: true, forEach: 'pinned' },
+    ] },
+  ]);
+  // A count and an input are how a section is drawn and opened: the manifest says no more of them than before.
+  const keys = new Set<string>();
+  JSON.stringify(manifest.navigation, (k, v) => { keys.add(k); return v; });
+  assert.ok(!keys.has('count') && !keys.has('with'));
+  assert.ok(!JSON.stringify(manifest.navigation).includes('general'));
+});
+
 test('the manifest gives no value written in the definition that can become a sensitive value', async () => {
   const def = {
     oad: '0.2', id: 'com.example.codes', version: '1.0.0', meta: { name: 'Codes', description: 'Codes.' },

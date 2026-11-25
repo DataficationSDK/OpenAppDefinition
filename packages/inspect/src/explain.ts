@@ -4,7 +4,7 @@
  * carrying the JSON Pointer it describes; `renderExplanation` turns it into
  * text or Markdown.
  */
-import { capabilityContract, capabilityEvent, contract, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
+import { capabilityContract, capabilityEvent, contract, declaredSections, isRequiredField, operation, scopeDeclaration, splitContractRef, stepKind, walkDefinition } from '@openappdefinition/core';
 import type { Linked } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import { callSites } from './outside.ts';
@@ -1309,30 +1309,70 @@ class Explainer {
     return out;
   }
 
-  /** The app's main sections, in order (see "Main navigation" in core.md). */
-  private navigationEntry(sections: unknown[]): Entry {
+  /** The app's main sections, in order (see "Main navigation" in core.md): sections, repeated sections and groups. */
+  private navigationEntry(entries: unknown[]): Entry {
     const p = '/surfaces/visual/navigation';
-    const ctx: ExpressionContext = { linked: this.linked };
-    const children = sections.slice(0, 40).map((section, i) => {
+    const children = entries.slice(0, 40).map((entry, i) => {
       const sp = `${p}/${i}`;
-      const view = asString(own(section, 'view')) ?? '';
-      const label = own(section, 'label');
-      const when = own(section, 'when');
-      const icon = asString(own(section, 'icon'));
-      // The label comes last, so a label that is itself a condition cannot run into the words after it.
+      if (!isObject(entry) || !Object.hasOwn(entry, 'group')) return this.sectionLine(entry, sp);
+      const when = own(entry, 'when');
+      const heading = describeValue(own(entry, 'group'), { linked: this.linked }, `${sp}/group`).text;
+      const sections = asArray(own(entry, 'sections')).slice(0, 40).map((section, j) => this.sectionLine(section, `${sp}/sections/${j}`));
       return line(cat(
-        'the screen ', nm(view),
-        icon !== undefined ? cat(', with the icon ', lit(icon)) : [],
-        typeof when === 'string' ? cat(', offered only while ', this.expr(when, { condition: true })) : [],
-        ', labelled ', label === undefined ? [nm(view)] : describeValue(label, ctx, `${sp}/label`).text,
-        '.',
-      ), sp, 'section');
+        'a group headed ', heading,
+        typeof when === 'string' ? cat(', offered only while ', this.expr(when, { condition: true }), ' (with its heading also while none of its sections is)') : [],
+        ', with its sections:',
+      ), sp, 'group', sections);
     });
+    const repeated = declaredSections(entries).some((s) => isObject(own(s.section, 'each')));
     const lines: Line[] = [
       line([t('Its main sections, in this order:')], p, 'sections', children),
-      line([t('Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.')], p, 'note'),
+      line([t(`Choosing a section opens its screen afresh.${repeated ? ' Sections repeated for each entry of a list follow the list as it changes.' : ''} Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.`)], p, 'note'),
     ];
     return { pointer: p, kind: 'navigation', name: 'navigation', title: [t('Main sections')], lines };
+  }
+
+  /** The input a section opens its view with: each field and its value, or the value in words when it is computed. */
+  private inputWords(value: unknown, ctx: ExpressionContext, pointer: string): Text {
+    if (!isObject(value)) return describeValue(value, ctx, pointer).text;
+    const fields = entriesOf(value);
+    if (fields.length === 0) return [t('no input')];
+    return joinList(fields.slice(0, 12).map(([k, v]) => cat(nm(k), ' set to ', describeValue(v, ctx, `${pointer}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`).text)));
+  }
+
+  /** One main section or repeated section in words: the screen it opens, with what, when, and under which label. */
+  private sectionLine(section: unknown, sp: string): Line {
+    const view = asString(own(section, 'view')) ?? '';
+    const each = own(section, 'each');
+    const as = asString(own(each, 'as'));
+    const indexAs = asString(own(each, 'indexAs'));
+    const repeated = isObject(each);
+    const ctx: ExpressionContext = repeated
+      ? { linked: this.linked, locals: [...(as !== undefined ? [as] : []), ...(indexAs !== undefined ? [indexAs] : [])], ...(as === undefined ? { item: { noun: 'current entry' } } : {}) }
+      : { linked: this.linked };
+    const label = own(section, 'label');
+    const when = own(section, 'when');
+    const icon = asString(own(section, 'icon'));
+    const opened = own(section, 'with');
+    const counted = own(section, 'count');
+    const head: Text = repeated
+      ? cat(
+        'one for each entry of ', this.expr(own(each, 'in')),
+        as !== undefined ? cat(', called ', nm(as)) : [],
+        indexAs !== undefined ? cat(', with its position (counting from 0) called ', nm(indexAs)) : [],
+        ': the screen ', nm(view),
+      )
+      : cat('the screen ', nm(view));
+    // The label comes last, so a label that is itself a condition cannot run into the words after it.
+    return line(cat(
+      head,
+      icon !== undefined ? cat(', with the icon ', lit(icon)) : [],
+      opened !== undefined ? cat(', opened with ', this.inputWords(opened, ctx, `${sp}/with`)) : [],
+      counted !== undefined ? cat(', showing as its count ', describeValue(counted, ctx, `${sp}/count`).text) : [],
+      typeof when === 'string' ? cat(', offered only while ', this.expr(when, { ...ctx, condition: true })) : [],
+      ', labelled ', label === undefined ? [nm(view)] : describeValue(label, ctx, `${sp}/label`).text,
+      '.',
+    ), sp, 'section');
   }
 
   private viewEntry(name: string, view: unknown, isStart: boolean): Entry {

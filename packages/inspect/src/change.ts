@@ -7,7 +7,7 @@
  * then the rest. Where it cannot be told whether a change widens or
  * narrows (a rewritten condition, for example), it is treated as widening.
  */
-import { capabilityContract, contract, deepEqualJson, operation, originOf, parseDuration, parseVersion, stepKind, walkDefinition } from '@openappdefinition/core';
+import { capabilityContract, contract, declaredSections, deepEqualJson, operation, originOf, parseDuration, parseVersion, stepKind, walkDefinition } from '@openappdefinition/core';
 import { parse, references, valueExpressions } from '@openappdefinition/expr';
 import type { Linked } from '@openappdefinition/core';
 import { explain, mergedAdjustment, partGrants } from './explain.ts';
@@ -58,6 +58,23 @@ function esc(token: string): string {
 
 function ptr(...tokens: (string | number)[]): string {
   return tokens.map((tk) => `/${esc(String(tk))}`).join('');
+}
+
+/** A text whose first letter is a capital: a sentence that starts with a name of a section. */
+function capital(text: Text): Text {
+  const first = text[0];
+  if (first === undefined || first.type !== 'text' || first.text.length === 0) return text;
+  return [{ ...first, text: first.text[0]!.toUpperCase() + first.text.slice(1) }, ...text.slice(1)];
+}
+
+/** Every declared section, in order, with what makes it the same section in another version of the definition, and the group it is in. */
+function navSections(entries: unknown[]): { section: Obj; pointer: string; id: string; group: string | null; groupEntry: Obj | null }[] {
+  return declaredSections(entries).map((d) => {
+    const groupEntry = d.group === null ? null : (entries[Number(d.group.split('/').pop())] as Obj);
+    const each = own(d.section, 'each');
+    const id = JSON.stringify([own(d.section, 'view') ?? null, own(each, 'in') ?? null, own(d.section, 'with') ?? null]);
+    return { section: d.section, pointer: d.pointer, id, group: groupEntry === null ? null : JSON.stringify(own(groupEntry, 'group') ?? null), groupEntry };
+  });
 }
 
 function same(a: unknown, b: unknown): boolean {
@@ -1195,38 +1212,110 @@ class ChangeWriter {
     }
   }
 
-  /** The main sections: added, removed, reordered, relabelled or offered under another condition. None of these changes what the app may do. */
+  /**
+   * The main sections: sections, repeated sections and groups added,
+   * removed, reordered, relabelled, opened with another input, counting
+   * something else or offered under another condition. None of these
+   * changes what the app may do.
+   */
   private navigation(): void {
     const list = (def: Obj): unknown[] => asArray(own(own(own(def, 'surfaces'), 'visual'), 'navigation'));
     const b = list(this.b);
     const a = list(this.a);
     if (same(b, a)) return;
     const p = '/surfaces/visual/navigation';
-    const viewOf = (x: unknown): string => asString(own(x, 'view')) ?? '';
-    const bv = b.map(viewOf);
-    const av = a.map(viewOf);
+    const bs = navSections(b);
+    const as = navSections(a);
     const details: Line[] = [];
-    a.forEach((section, i) => {
-      const sp = `${p}/${i}`;
-      const j = bv.indexOf(av[i]!);
+    // A section is the same section while it opens the same view, with the same input, for each entry of the same list.
+    const used = new Set<number>();
+    as.forEach((now) => {
+      const j = bs.findIndex((old, k) => !used.has(k) && old.id === now.id);
+      const name = this.sectionWords(now.section, this.after);
       if (j < 0) {
-        details.push(line(cat('A new section opens the screen ', nm(av[i]!), '.'), sp, 'section'));
+        details.push(line(this.addedWords(now.section), now.pointer, 'section'));
         return;
       }
-      const old = b[j];
-      if (!same(own(old, 'label'), own(section, 'label'))) details.push(line(cat('The section for the screen ', nm(av[i]!), ' has a new label.'), `${sp}/label`, 'section'));
-      if (!same(own(old, 'when'), own(section, 'when'))) {
-        const words = (w: unknown, linked: Linked): Text => (typeof w === 'string' ? cat('offered only while ', this.expr(w, { linked })) : [t('always offered')]);
-        const ba = this.beforeAfter('When it is offered', words(own(old, 'when'), this.before), words(own(section, 'when'), this.after), `${sp}/when`);
-        details.push(line(cat('When the section for the screen ', nm(av[i]!), ' is offered changed.'), `${sp}/when`, 'section', ba.children));
+      used.add(j);
+      const old = bs[j]!;
+      const sp = now.pointer;
+      if (!same(own(old.section, 'label'), own(now.section, 'label'))) details.push(line(cat(capital(name), ' has a new label.'), `${sp}/label`, 'section'));
+      if (!same(own(old.section, 'when'), own(now.section, 'when'))) {
+        const offered = (w: unknown, linked: Linked): Text => (typeof w === 'string' ? cat('offered only while ', this.expr(w, { linked })) : [t('always offered')]);
+        const ba = this.beforeAfter('When it is offered', offered(own(old.section, 'when'), this.before), offered(own(now.section, 'when'), this.after), `${sp}/when`);
+        details.push(line(cat('When ', name, ' is offered changed.'), `${sp}/when`, 'section', ba.children));
       }
-      if (!same(own(old, 'icon'), own(section, 'icon'))) details.push(line(cat('The section for the screen ', nm(av[i]!), ' has a different icon.'), `${sp}/icon`, 'section'));
+      if (!same(own(old.section, 'icon'), own(now.section, 'icon'))) details.push(line(cat(capital(name), ' has a different icon.'), `${sp}/icon`, 'section'));
+      if (!same(own(old.section, 'count'), own(now.section, 'count'))) details.push(line(cat('What ', name, ' shows as its count changed.'), `${sp}/count`, 'section'));
+      if (!same(own(own(old.section, 'each'), 'key'), own(own(now.section, 'each'), 'key')) || !same(own(own(old.section, 'each'), 'as'), own(own(now.section, 'each'), 'as')) || !same(own(own(old.section, 'each'), 'indexAs'), own(own(now.section, 'each'), 'indexAs'))) {
+        details.push(line(cat('How ', name, ' tells the entries apart or names them changed.'), `${sp}/each`, 'section'));
+      }
+      if (old.group !== now.group) details.push(line(cat(capital(name), now.group === null ? ' is no longer in a group.' : cat(' is now in the group headed ', this.headingWords(now.groupEntry, this.after), '.')), sp, 'section'));
     });
-    for (const v of bv) if (!av.includes(v)) details.push(line(cat('The section that opened the screen ', nm(v), ' was removed.'), p, 'section'));
-    const kept = av.filter((v) => bv.includes(v));
-    if (!same(kept, bv.filter((v) => av.includes(v)))) details.push(line([t('The sections are in a different order.')], p, 'section'));
+    bs.forEach((old, k) => {
+      if (!used.has(k)) details.push(line(this.removedWords(old.section), p, 'section'));
+    });
+    // Groups are the same group while their heading is; otherwise the one in the same place among the groups.
+    const groups = (entries: unknown[]): { entry: Obj; pointer: string }[] => entries.flatMap((e, i) => (isObject(e) && Object.hasOwn(e, 'group') ? [{ entry: e, pointer: `${p}/${i}` }] : []));
+    const bg = groups(b);
+    const ag = groups(a);
+    const taken = new Set<number>();
+    ag.forEach((now, i) => {
+      let j = bg.findIndex((old, k) => !taken.has(k) && same(own(old.entry, 'group'), own(now.entry, 'group')));
+      if (j < 0 && i < bg.length && !taken.has(i) && !ag.some((x) => same(own(x.entry, 'group'), own(bg[i]!.entry, 'group')))) j = i;
+      const heading = this.headingWords(now.entry, this.after);
+      if (j < 0) {
+        details.push(line(cat('A new group, headed ', heading, ', holds sections.'), now.pointer, 'group'));
+        return;
+      }
+      taken.add(j);
+      const old = bg[j]!;
+      if (!same(own(old.entry, 'group'), own(now.entry, 'group'))) details.push(line(cat('The group headed ', this.headingWords(old.entry, this.before), ' is now headed ', heading, '.'), `${now.pointer}/group`, 'group'));
+      if (!same(own(old.entry, 'when'), own(now.entry, 'when'))) {
+        const offered = (w: unknown, linked: Linked): Text => (typeof w === 'string' ? cat('offered only while ', this.expr(w, { linked })) : [t('always offered')]);
+        const ba = this.beforeAfter('When it is offered', offered(own(old.entry, 'when'), this.before), offered(own(now.entry, 'when'), this.after), `${now.pointer}/when`);
+        details.push(line(cat('When the group headed ', heading, ' is offered changed.'), `${now.pointer}/when`, 'group', ba.children));
+      }
+    });
+    bg.forEach((old, k) => {
+      if (!taken.has(k)) details.push(line(cat('The group headed ', this.headingWords(old.entry, this.before), ' was removed.'), p, 'group'));
+    });
+    const kept = as.filter((x) => bs.some((y) => y.id === x.id)).map((x) => x.id);
+    if (!same(kept, bs.filter((y) => as.some((x) => x.id === y.id)).map((y) => y.id))) details.push(line([t('The sections are in a different order.')], p, 'section'));
     if (a.length > 0) details.push(...this.entryLines('after', 'navigation', p).filter((l) => l.topic === 'sections' || l.topic === 'note'));
     this.add(b.length === 0 ? 'added' : a.length === 0 ? 'removed' : 'changed', 'surfaces', p, RANK.surface, [t(b.length === 0 ? 'The app now lists its main sections.' : a.length === 0 ? 'The app no longer lists main sections.' : 'The app’s main sections changed.')], details);
+  }
+
+  private addedWords(section: Obj): Text {
+    const view = nm(asString(own(section, 'view')) ?? '');
+    const each = own(section, 'each');
+    if (isObject(each)) return cat('New sections open the screen ', view, ', one for each entry of ', this.expr(own(each, 'in'), { linked: this.after, condition: false }), '.');
+    const opened = own(section, 'with');
+    return cat('A new section opens the screen ', view, opened === undefined ? [] : cat(' with ', lit(JSON.stringify(opened))), '.');
+  }
+
+  private removedWords(section: Obj): Text {
+    const view = nm(asString(own(section, 'view')) ?? '');
+    const each = own(section, 'each');
+    if (isObject(each)) return cat('The sections that opened the screen ', view, ', one for each entry of ', this.expr(own(each, 'in'), { linked: this.before, condition: false }), ', were removed.');
+    const opened = own(section, 'with');
+    return cat('The section that opened the screen ', view, opened === undefined ? [] : cat(' with ', lit(JSON.stringify(opened))), ' was removed.');
+  }
+
+  /** How a change names a section: by the screen it opens, with its input, or as the sections repeated for each entry of a list. */
+  private sectionWords(section: Obj, linked: Linked): Text {
+    const view = nm(asString(own(section, 'view')) ?? '');
+    const each = own(section, 'each');
+    if (isObject(each)) return cat('the sections for the screen ', view, ', one for each entry of ', this.expr(own(each, 'in'), { linked, condition: false }));
+    const opened = own(section, 'with');
+    if (opened !== undefined) return cat('the section for the screen ', view, ' opened with ', lit(JSON.stringify(opened)));
+    return cat('the section for the screen ', view);
+  }
+
+  private headingWords(group: Obj | null, linked: Linked): Text {
+    const heading = own(group, 'group');
+    if (typeof heading === 'string' && heading.startsWith('=') && !heading.startsWith('==')) return this.expr(heading.slice(1), { linked, condition: false });
+    return [lit(typeof heading === 'string' ? (heading.startsWith('==') ? heading.slice(1) : heading) : JSON.stringify(heading ?? ''))];
   }
 
   private roles(): void {

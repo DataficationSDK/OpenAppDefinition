@@ -1,0 +1,112 @@
+App: “Semantic fixture”
+=======================
+
+SUMMARY
+-------
+
+- “Semantic fixture” is an app with the id “com.example.semantic-navigation-from-data”, version “1.0.0”.
+- Its author describes it as: “Lists a main section for each channel, opened with its id and counting its unread messages, in a group with a section to start a channel; a section opened with a fixed input; and one section for each pinned search.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 3 values and offers no actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 4 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (3)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Channels
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of channels.
+
+* Messages
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of messages.
+
+* Pinned
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of text values.
+
+WHAT IT CAN DO
+--------------
+
+It offers no actions.
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (5)
+----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen activity, with the icon “bell”, labelled “Activity”.
+        - A group headed the text “Channels ([the number of entries in channels])”, with its sections:
+            - One for each entry of channels, called c, with its position (counting from 0) called i: the screen channel, opened with id set to id of c, showing as its count the number of entries of messages where its channel id is id of c and its read is false, offered only while (it is not true that muted of c, or false if there is none) and i is less than 100, labelled name of c.
+            - The screen new channel, with the icon “add”, labelled “New channel”.
+        - The screen channel, opened with id set to “general”, labelled “General”.
+        - A group headed “Searches”, offered only while the number of entries in pinned is more than 0 (with its heading also while none of its sections is), with its sections:
+            - One for each entry of pinned: the screen search, opened with q set to the current entry, labelled the text “[the position (counting from 0) plus 1]. [the current entry]”.
+    - Choosing a section opens its screen afresh. Sections repeated for each entry of a list follow the list as it changes. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen activity
+    - This is the first screen.
+
+* The screen channel
+    - Its title is the id this screen was opened with.
+    - It is opened with:
+        - Id: text.
+
+* The screen new channel
+
+* The screen search
+    - Its title is the q this screen was opened with.
+    - It is opened with:
+        - Q: text.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

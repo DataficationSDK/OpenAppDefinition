@@ -1,0 +1,38 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.chat",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Chat",
+    "description": "A chat app whose channels come from its data: one main section for each channel, opened with the channel's id and showing how many of its messages are unread, in a group under a heading with a section to start a new channel below them.",
+    "icon": "chat"
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "activity",
+      "label": "Activity",
+      "icon": "bell"
+    },
+    {
+      "group": "Channels",
+      "sections": [
+        {
+          "view": "channel",
+          "label": "name of c",
+          "labelComputed": true,
+          "forEach": "channels"
+        },
+        {
+          "view": "newChannel",
+          "label": "New channel",
+          "icon": "add"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

@@ -1,0 +1,55 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.semantic-navigation-from-data",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Lists a main section for each channel, opened with its id and counting its unread messages, in a group with a section to start a channel; a section opened with a fixed input; and one section for each pinned search."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "activity",
+      "label": "Activity",
+      "icon": "bell"
+    },
+    {
+      "group": "the text “Channels ([the number of entries in channels])”",
+      "groupComputed": true,
+      "sections": [
+        {
+          "view": "channel",
+          "label": "name of c",
+          "labelComputed": true,
+          "offeredWhen": "(it is not true that muted of c, or false if there is none) and i is less than 100",
+          "forEach": "channels"
+        },
+        {
+          "view": "newChannel",
+          "label": "New channel",
+          "icon": "add"
+        }
+      ]
+    },
+    {
+      "view": "channel",
+      "label": "General"
+    },
+    {
+      "group": "Searches",
+      "offeredWhen": "the number of entries in pinned is more than 0",
+      "sections": [
+        {
+          "view": "search",
+          "label": "the text “[the position (counting from 0) plus 1]. [the current entry]”",
+          "labelComputed": true,
+          "forEach": "pinned"
+        }
+      ]
+    }
+  ],
+  "grants": null
+}

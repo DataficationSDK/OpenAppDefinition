@@ -74,6 +74,19 @@ export interface ManifestSection {
   icon?: string;
   /** When the section is offered, in words, if it is not always offered. */
   offeredWhen?: string;
+  /** For a repeated section, the list it offers one section for each entry of, in words. The entries themselves are data, never listed. */
+  forEach?: string;
+}
+
+/** A group of main sections under a heading, as the definition declares it. */
+export interface ManifestSectionGroup {
+  /** The heading: the text as written when it is fixed, otherwise the computed heading in words. */
+  group: string;
+  /** Present and true when the heading is computed. */
+  groupComputed?: true;
+  /** When the group is offered, in words, if it is not always offered. */
+  offeredWhen?: string;
+  sections: ManifestSection[];
 }
 
 export interface ManifestScope {
@@ -135,7 +148,7 @@ export interface AgentManifest {
   /** What the app asks for. These are requests, not issued permissions. */
   requests: ManifestRequest[];
   /** The visual surface's main sections, in order, when it lists them. */
-  navigation?: ManifestSection[];
+  navigation?: (ManifestSection | ManifestSectionGroup)[];
   /**
    * The grants the app actually holds. A definition alone cannot know them,
    * so this is `null` until a host fills it in with `withHeldGrants`.
@@ -420,27 +433,48 @@ export function agentManifest(linked: Linked, options: ManifestOptions = {}): Ag
 
 const MAX_SECTIONS = 40;
 
-/** The main sections of the visual surface, read defensively, in order. */
-function navigationOf(linked: Linked): ManifestSection[] | undefined {
+/** A text the definition gives as a dynamic value: as written when it is fixed, otherwise in words, marked computed. */
+function textOf(value: unknown, fallback: string, linked: Linked, ctx: ExpressionContext = {}): { text: string; computed: boolean } {
+  if (typeof value === 'string' && !(value.startsWith('=') && !value.startsWith('=='))) return { text: value.startsWith('==') ? value.slice(1) : value, computed: false };
+  if (typeof value === 'string') return { text: describeExpression(value.slice(1), { ...ctx, linked, condition: false }), computed: true };
+  if (value !== undefined) return { text: JSON.stringify(value), computed: true };
+  return { text: fallback, computed: false };
+}
+
+/** One declared section: its view, label, icon, condition and, for a repeated section, its list in words. */
+function sectionOf(entry: Obj, linked: Linked): ManifestSection {
+  const view = asString(entry['view']) ?? '';
+  const each = entry['each'];
+  const as = asString(own(each, 'as'));
+  const indexAs = asString(own(each, 'indexAs'));
+  const ctx: ExpressionContext = isObject(each) ? { locals: [...(as !== undefined ? [as] : []), ...(indexAs !== undefined ? [indexAs] : [])], ...(as === undefined ? { item: { noun: 'current entry' } } : {}) } : {};
+  const label = textOf(entry['label'], view, linked, ctx);
+  const out: ManifestSection = { view, label: label.text };
+  if (label.computed) out.labelComputed = true;
+  const icon = asString(entry['icon']);
+  if (icon !== undefined) out.icon = icon;
+  const when = asString(entry['when']);
+  if (when !== undefined) out.offeredWhen = describeExpression(when, { ...ctx, linked, condition: true });
+  const list = asString(own(each, 'in'));
+  if (list !== undefined) out.forEach = describeExpression(list, { linked, condition: false });
+  return out;
+}
+
+/** The main sections of the visual surface, read defensively, in order: the declared entries, never the data they repeat for. */
+function navigationOf(linked: Linked): (ManifestSection | ManifestSectionGroup)[] | undefined {
   const list = own(own(own(linked.definition, 'surfaces'), 'visual'), 'navigation');
   if (!Array.isArray(list)) return undefined;
   return list.slice(0, MAX_SECTIONS).filter(isObject).map((entry) => {
-    const view = asString(entry['view']) ?? '';
-    const label = entry['label'];
-    const out: ManifestSection = { view, label: view };
-    if (typeof label === 'string' && !(label.startsWith('=') && !label.startsWith('=='))) out.label = label.startsWith('==') ? label.slice(1) : label;
-    else if (typeof label === 'string') {
-      out.label = describeExpression(label.slice(1), { linked, condition: false });
-      out.labelComputed = true;
-    } else if (label !== undefined) {
-      out.label = JSON.stringify(label);
-      out.labelComputed = true;
-    }
-    const icon = asString(entry['icon']);
-    if (icon !== undefined) out.icon = icon;
+    if (!Object.hasOwn(entry, 'group')) return sectionOf(entry, linked);
+    const heading = textOf(entry['group'], '', linked);
     const when = asString(entry['when']);
-    if (when !== undefined) out.offeredWhen = describeExpression(when, { linked, condition: true });
-    return out;
+    const sections = Array.isArray(entry['sections']) ? entry['sections'] : [];
+    return {
+      group: heading.text,
+      ...(heading.computed ? { groupComputed: true as const } : {}),
+      ...(when !== undefined ? { offeredWhen: describeExpression(when, { linked, condition: true }) } : {}),
+      sections: sections.slice(0, MAX_SECTIONS).filter((s): s is Obj => isObject(s) && !Object.hasOwn(s, 'group')).map((s) => sectionOf(s, linked)),
+    };
   });
 }
 

@@ -12,7 +12,7 @@ export { describeSteps, describeValue } from './steps.ts';
 export type { StepContext, ValueWords } from './steps.ts';
 export { renderExplanation, renderChange, renderText, escapeMarkdown } from './render.ts';
 export { agentManifest, withHeldGrants, MANIFEST_FORMAT } from './manifest.ts';
-export type { AgentManifest, ManifestTool, ManifestResource, ManifestEvent, ManifestRequest, HeldGrant, ManifestOptions } from './manifest.ts';
+export type { AgentManifest, ManifestTool, ManifestResource, ManifestEvent, ManifestRequest, ManifestSection, ManifestSectionGroup, HeldGrant, ManifestOptions } from './manifest.ts';
 export { explainChange } from './change.ts';
 export { agentTools, agentResources, agentEvents, egressOrigins, reachableOrigins } from './surface.ts';
 export type { EgressOrigin, OriginGrant, ReachableOrigin } from './surface.ts';

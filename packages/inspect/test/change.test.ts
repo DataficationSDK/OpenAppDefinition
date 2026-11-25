@@ -318,6 +318,29 @@ test('voice announcements and main sections are recognized, and widen nothing', 
   assert.equal(changed.permissions.length, 0);
 });
 
+test('main sections from the app\'s data: a repeated section, a section opened with input, a count and a group each have their own words in a change, and widen nothing', async () => {
+  const fromData = join(repo, 'conformance/0.2/semantic/valid/navigation-from-data.oad.json');
+  const words = async (edit: (a: Def) => void): Promise<string> => {
+    const r = await change(fromData, edit);
+    assert.equal(r.permissions.length, 0);
+    assert.ok(r.changes.every((c) => !c.widens));
+    return r.changes.map(text).join('\n');
+  };
+  const nav = (a: Def): any[] => a.surfaces.visual.navigation;
+  assert.match(await words((a) => { nav(a)[1].sections[0].count = '=0'; }), /What the sections for the screen channel, one for each entry of channels shows as its count changed/);
+  assert.match(await words((a) => { nav(a)[1].sections[0].label = '=upper(c.name)'; }), /The sections for the screen channel, one for each entry of channels has a new label/);
+  assert.match(await words((a) => { nav(a)[1].sections[0].each.key = 'c.name'; }), /How the sections for the screen channel, one for each entry of channels tells the entries apart or names them changed/);
+  assert.match(await words((a) => { nav(a)[1].sections[0].each.in = 'state.channels.filter(x, x.name != "")'; }), /New sections open the screen channel, one for each entry of .*\n?.*The sections that opened the screen channel, one for each entry of channels, were removed/s);
+  assert.match(await words((a) => { nav(a)[2].with = { id: 'random' }; }), /A new section opens the screen channel with “\{"id":"random"\}”\..*The section that opened the screen channel with “\{"id":"general"\}” was removed\./s);
+  assert.match(await words((a) => { nav(a)[1].group = 'Rooms'; }), /The group headed the text “Channels \(\[the number of entries in channels\]\)” is now headed “Rooms”/);
+  assert.match(await words((a) => { nav(a)[3].when = 'true'; }), /When the group headed “Searches” is offered changed.*Before: offered only while the number of entries in pinned is more than 0.*Now: offered only while always/s);
+  assert.match(await words((a) => { nav(a).splice(3, 1); }), /The sections that opened the screen search, one for each entry of pinned, were removed\..*The group headed “Searches” was removed\./s);
+  assert.match(await words((a) => { nav(a).push({ group: 'More', sections: [{ view: 'activity', label: 'All', with: {} }] }); }), /A new section opens the screen activity with “\{\}”\..*A new group, headed “More”, holds sections\./s);
+  assert.match(await words((a) => { const s = nav(a)[1].sections.pop(); nav(a).push(s); }), /The section for the screen new channel is no longer in a group\..*The sections are in a different order/s);
+  // The explanation of the new navigation follows, with a repeated section in words.
+  assert.match(await words((a) => { nav(a)[0].label = 'Home'; }), /one for each entry of channels, called c, with its position \(counting from 0\) called i: the screen channel, opened with id set to id of c/);
+});
+
 /** A small app with an approval flow, a notification and a web feed, on the core catalog. */
 function approvals(): Def {
   return {
