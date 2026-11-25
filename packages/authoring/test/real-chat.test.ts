@@ -234,31 +234,49 @@ test('the real page in a real browser, against two real processes of the tools o
       u = await startServer('U', drafts);
       const again = await chat.conversation(u);
       t.diagnostic(`two new processes started and the page read in ${Date.now() - startAt} ms (load ${load()})`);
+      const recordAt = record(drafts).length;
+      const drawn: Frame[] = [];
+      // A wait that runs out says what every frame of the conversation drawn again shows and did, and what the two processes recorded meanwhile.
+      const explained = async <T>(waiting: Promise<T>): Promise<T> =>
+        waiting.catch(async (e: Error) => {
+          const parts = [`${e.message} (load ${load()})`];
+          for (const f of drawn) parts.push(await f.explain(startAt));
+          parts.push(`the record since the processes started again:\n${record(drafts).slice(recordAt).join('\n')}`);
+          throw new Error(parts.join('\n'));
+        });
       // The newest result of step 5, drawn again.
       const drawnAt = Date.now();
       const f5 = await again.draw(changed);
-      const what = await until('the frame of step 5 to show something', async () => {
+      drawn.push(f5);
+      const what = await explained(until('the frame of step 5 to show something', async () => {
         const text = await f5.text();
         return /Tasks: \d+/.test(text) || text.includes(NEWER_SHOWN) || text.includes('Try again') ? text : null;
-      }, 40_000);
+      }, 40_000));
       t.diagnostic(`step 5's result drawn again, after ${Date.now() - drawnAt} ms: ${what}`);
       // The newest result of all, open_app's.
       const drawn2 = Date.now();
       const f7 = await again.draw(openedCall);
-      const shown7 = await f7.waitText('Tasks: 52', 40_000);
+      drawn.push(f7);
+      const shown7 = await explained(f7.waitText('Tasks: 52', 40_000));
       t.diagnostic(`open_app's result drawn again, after ${Date.now() - drawn2} ms: ${shown7}`);
       assert.match(shown7, /New task/);
       // The oldest result, create_app's.
+      const drawn1 = Date.now();
       const f1 = await again.draw(created);
-      const what1 = await until('the frame of step 1 to show something', async () => {
+      drawn.push(f1);
+      const what1 = await explained(until('the frame of step 1 to show something', async () => {
         const text = await f1.text();
         return /Tasks: \d+/.test(text) || text.includes(NEWER_SHOWN) || text.includes('Try again') ? text : null;
-      }, 30_000);
-      t.diagnostic(`step 1's result drawn again: ${what1}`);
+      }, 30_000));
+      t.diagnostic(`step 1's result drawn again, after ${Date.now() - drawn1} ms: ${what1}`);
       await new Promise((r) => setTimeout(r, 2500));
       t.diagnostic(`2.5 s later: step 5's frame says "${(await f5.text()).slice(0, 120)}"; step 1's frame says "${(await f1.text()).slice(0, 120)}"`);
       assert.ok(/Tasks: 52(?!\d)/.test(await f5.text()) || (await f5.text()).includes(NEWER_SHOWN));
       assert.ok(/Tasks: 52(?!\d)/.test(await f1.text()) || (await f1.text()).includes(NEWER_SHOWN));
+      for (const f of drawn) {
+        const heights = (await f.fromPage()).filter((msg) => msg.method === 'ui/notifications/size-changed').map((msg) => msg.params?.['height'] as number);
+        assert.deepEqual(heights.filter((h) => !(h > 0)), [], `frame ${f.index} drawn again asked to be as tall as nothing`);
+      }
       await checkSent(f7, handle(openedCall.result), servedKey(again.served), 'step 8');
       t.diagnostic(`list_apps in the new M: ${textOf(await m.call('list_apps'))}`);
       const again7 = await m.call('open_app', { name: 'todo' });

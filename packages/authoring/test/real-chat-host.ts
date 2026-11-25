@@ -69,6 +69,13 @@ export interface Frame {
   pressHere(): Promise<void>;
   /** The frame's whole document as markup, shadow roots included. */
   markup(): Promise<string>;
+  /**
+   * What the frame shows and did, for a test that gave up waiting on it:
+   * its text, where it is in the chat page and whether the browser says it
+   * is in view and its document visible, and every message it sent and was
+   * sent and every call it made, in ms from `since` (`Date.now()`).
+   */
+  explain(since: number): Promise<string>;
 }
 
 export interface DrawnCall {
@@ -197,6 +204,9 @@ const TEXT = `(() => { const out = []; const walk = (n) => { for (const c of n.c
 const FIND = (label: string) =>
   `(() => { const all = []; const walk = (n) => { for (const c of n.querySelectorAll('*')) { all.push(c); if (c.shadowRoot) walk(c.shadowRoot); } }; walk(document); const want = ${JSON.stringify(label)}; const t = (b) => (b.innerText || b.textContent || '').replace(/\\s+/g, ' ').trim(); const b = all.find((b) => b.matches('button, [role=button]') && !b.disabled && t(b) === want && b.getClientRects().length > 0); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`;
 const STATE = `(() => { const root = document.querySelector('.oad-screen'); const cap = document.querySelector('.oad-screen-caption'); const region = document.querySelector('.oad-screen-app'); let stripOnTop = null; if (cap && !cap.hidden) { const r = cap.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 4, r.top + r.height / 2); stripOnTop = hit !== null && cap.contains(hit); } return { rootHeight: root ? root.getBoundingClientRect().height : null, mode: root ? root.getAttribute('data-mode') : null, display: root ? root.getAttribute('data-display') : null, caption: cap && !cap.hidden ? cap.textContent : null, stripOnTop, regionScrolls: region ? region.scrollHeight > region.clientHeight + 1 : null, innerHeight: window.innerHeight, violations: window.__violations || [], scriptsByAddress: [...document.querySelectorAll('script')].filter((e) => e.hasAttribute('src')).map((e) => e.getAttribute('src')), loaded: performance.getEntriesByType('resource').map((e) => e.name) }; })()`;
+
+// Whether the frame's document is visible and has the focus, and what a new observer of sight says of it within two seconds.
+const SIGHT = `(async () => { const io = await new Promise((resolve) => { if (typeof IntersectionObserver !== 'function') { resolve('no observer'); return; } const o = new IntersectionObserver((es) => { o.disconnect(); const e = es[es.length - 1]; resolve(e ? { intersecting: e.isIntersecting, ratio: Number(e.intersectionRatio.toFixed(3)), root: e.rootBounds ? [Math.round(e.rootBounds.width), Math.round(e.rootBounds.height)] : null } : 'no entry'); }); o.observe(document.documentElement); setTimeout(() => resolve('no entry within 2 s'), 2000); }); return JSON.stringify({ visibility: document.visibilityState, focus: document.hasFocus(), innerHeight, observer: io }); })()`;
 
 // The whole document as markup, every shadow root's included.
 const MARKUP = `(() => { const out = [document.documentElement.outerHTML]; const walk = (n) => { for (const c of n.querySelectorAll('*')) if (c.shadowRoot) { out.push(c.shadowRoot.innerHTML); walk(c.shadowRoot); } }; walk(document); return out.join('\\n'); })()`;
@@ -499,6 +509,30 @@ export async function withChat(chromePath: string, fn: (chat: Chat) => Promise<v
               },
               pressHere,
               markup: () => inFrame<string>(MARKUP),
+              async explain(since) {
+                const at = (t: number) => `${t - since}`;
+                const out: string[] = [];
+                out.push(`frame ${index} text: ${await text().catch((e: Error) => `(could not be read: ${e.message})`)}`);
+                out.push(`frame ${index} in the chat page: ${await onTop<string>(`(() => { const f = document.querySelectorAll('iframe')[${index}]; const r = f.getBoundingClientRect(); return JSON.stringify({ top: Math.round(r.top), bottom: Math.round(r.bottom), innerHeight, scrollY, visibility: document.visibilityState }); })()`).catch((e: Error) => e.message)}`);
+                out.push(`frame ${index} as its document sees itself: ${await inFrame<string>(SIGHT).catch((e: Error) => e.message)}`);
+                const logged = await log().catch(() => [] as Logged[]);
+                out.push(`frame ${index} messages (${logged.length}), ms from the mark:`);
+                for (const l of logged) {
+                  const m = l.msg;
+                  const what = m.method ?? (m.error !== undefined ? 'error' : 'result');
+                  const body = m.method === 'tools/call' ? JSON.stringify({ ...((m.params?.['arguments'] ?? {}) as Record<string, unknown>), key: undefined, handle: undefined }) : m.method === 'ui/notifications/tool-result' || m.method === 'ui/notifications/tool-input' ? '' : JSON.stringify(m.result ?? m.error ?? m.params ?? {});
+                  out.push(`  ${at(l.at)} ${l.from} ${m.id !== undefined ? `#${m.id} ` : ''}${what} ${body.slice(0, 240)}`);
+                }
+                const calls = relayed.filter((r) => r.frame === index);
+                out.push(`frame ${index} calls passed on (${calls.length}):`);
+                for (const r of calls) {
+                  const sc = r.result?.structuredContent ?? {};
+                  const short = { state: sc['state'], newest: sc['newest'], refused: sc['refused'], message: sc['message'], epoch: typeof sc['epoch'] === 'string' ? (sc['epoch'] as string).slice(0, 8) : undefined, tree: (sc['tree'] as { revision?: number } | undefined)?.revision };
+                  const answer = r.error !== undefined ? `error ${r.error}` : r.result !== undefined ? JSON.stringify(short) : 'no answer yet';
+                  out.push(`  ${at(r.sentAt)} ${r.name} start=${String(r.args['start'] ?? false)} took ${r.ms} ms -> ${answer}`);
+                }
+                return out.join('\n');
+              },
             };
             frames.push(frame);
             return frame;

@@ -189,9 +189,17 @@ export function runScreen(options: ScreenOptions): Screen {
   // Read before anything is drawn; from here on only the bridge holds it.
   const key = takePageKey(doc);
   const chrome = createChrome(doc);
-  const heights: HeightReporter = heightReporter({ clock, measure: () => chrome.height(), send: (h) => bridge.sizeChanged(h) });
+  // A window the host has not given a size yet is not laid out: what it measures is no height, and none is sent. A frame
+  // made as tall as that would never be seen, so the page would wait for good; it measures again once the window has its size.
+  // The same holds for a page that measures as tall as nothing: once it has drawn, its strip always has a height.
+  const measure = (): number => {
+    const height = win.innerWidth === 0 ? 0 : chrome.height();
+    return height > 0 ? height : Number.NaN;
+  };
+  const heights: HeightReporter = heightReporter({ clock, measure, send: (h) => bridge.sizeChanged(h) });
   // No height goes out before the page has drawn something, the app or a quiet line: `heights.begin()` is called then.
   const measureSoon = (): void => heights.schedule();
+  win.addEventListener('resize', measureSoon);
   const lines = createLines(chrome.lines, clock, measureSoon);
   let state: ScreenState = 'waiting';
   let app: RunningApp | undefined;
@@ -208,6 +216,7 @@ export function runScreen(options: ScreenOptions): Screen {
   const cleanups: (() => void)[] = [];
   /** Fired at teardown: a page still waiting to be seen then makes no call. */
   const ending = new AbortController();
+  cleanups.push(() => win.removeEventListener('resize', measureSoon));
 
   function quiet(text: string): void {
     if (state === 'stopped') return;
