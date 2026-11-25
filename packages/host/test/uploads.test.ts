@@ -335,7 +335,7 @@ test('a step whose file the host refused fails with the host\'s words; a step th
 test('the page keeps the host\'s words for a refused upload as text, and says only "not available" otherwise', () => {
   const words = 'The file could not be added: files you chose earlier were not used yet (8 waiting).';
   assert.equal(refusalText(400, words), words);
-  assert.equal(refusalText(400, 'The file <b onclick="x()">could</b>\u0007 not‮ be added'), 'The file <b onclick="x()">could</b> not be added', 'markup stays text; control and direction characters go');
+  assert.equal(refusalText(400, 'The file <b onclick="x()">could</b>\u0007 not\u202e be added'), 'The file <b onclick="x()">could</b> not be added', 'markup stays text; control and direction characters go');
   assert.equal(refusalText(400, 'x'.repeat(5000)).length, 600);
   assert.equal(refusalText(404, words), 'not available');
   assert.equal(refusalText(500, 'The request failed.'), 'not available');

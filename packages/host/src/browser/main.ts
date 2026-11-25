@@ -9,7 +9,9 @@
  * saving one, a capture, sharing). In the address of its stream the page
  * tells the host which of the device's position, copying and pasting its
  * browser lets it do, and it answers the host's questions to the device
- * through the shell (`shell.device`).
+ * through the shell (`shell.device`). It also says there that it shows the
+ * host's notifications, which the shell draws (`shell.notices`); opening,
+ * dismissing and what the person saw go back to the host.
  *
  * Every address is relative to the page, whose path carries this person's
  * token, so no request leaves without it and none can name another origin
@@ -22,7 +24,7 @@
 import { connectSession } from '@openappdefinition/view';
 import type { FileRefLike, RemoteSession, ViewTransport } from '@openappdefinition/view';
 import { FONT_FILES, createShell, declinedPermissions, quotedName } from '@openappdefinition/web';
-import type { AppInfoSource, Shell } from '@openappdefinition/web';
+import type { AppInfoSource, NoticePage, NotificationSource, Shell } from '@openappdefinition/web';
 import type { DeclinedAtLoad } from '@openappdefinition/runtime';
 import { refusalText, refusalWords } from './refusal.ts';
 import { askPage, pageLife, pageSender, reopenAllowing } from './rejoin.ts';
@@ -110,7 +112,31 @@ try {
   timeZone = undefined;
 }
 
+/** The person's notifications, kept by the host; every request names this page's connection, so the host knows the page that acted. */
+const notifications: NotificationSource = {
+  list: async () => (await postJson('notifications', { do: 'list' })) as NoticePage,
+  open: async (id) => {
+    try {
+      await postJson('notifications', { do: 'open', id, ...(connection === undefined ? {} : { connection }) });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  dismiss: async (id) => {
+    await post('notifications', JSON.stringify({ do: 'dismiss', id, ...(connection === undefined ? {} : { connection }) })).catch(() => undefined);
+  },
+  seen: async (ids) => {
+    await post('notifications', JSON.stringify({ do: 'seen', ids, ...(connection === undefined ? {} : { connection }) })).catch(() => undefined);
+  },
+  clear: async () => {
+    const res = await post('notifications', JSON.stringify({ do: 'clear', ...(connection === undefined ? {} : { connection }) })).catch(() => undefined);
+    return res?.ok === true;
+  },
+};
+
 const shell: Shell = createShell(container, {
+  notifications,
   app: { name: data.name, icon: data.icon },
   sections: data.sections,
   developer: data.developer,
@@ -391,12 +417,16 @@ function onHost(text: string): void {
   if (msg['type'] === 'status') onStatus(msg);
   else if (msg['type'] === 'request') void onRequest(msg);
   else if (msg['type'] === 'withdrawn') onWithdrawn(msg['id']);
+  else if (msg['type'] === 'notifications') shell.notices.add(msg['added'], msg['more']);
+  else if (msg['type'] === 'notificationsSeen') shell.notices.drop(msg['ids']);
+  else if (msg['type'] === 'notificationsCleared') shell.notices.clear();
 }
 
 // What this browser lets the page do with the device is said in the address of the stream itself, so the host knows it
-// from the first moment of every connection, also for what the app does as it opens. A page that can do none says nothing.
+// from the first moment of every connection, also for what the app does as it opens. This page always shows the host's
+// notifications, so it always says `notify`.
 const can = shell.device.can();
-const said = [can.position ? 'position' : '', can.clipboardWrite ? 'copy' : '', can.clipboardRead ? 'paste' : ''].filter((word) => word !== '').join('+');
+const said = [can.position ? 'position' : '', can.clipboardWrite ? 'copy' : '', can.clipboardRead ? 'paste' : '', 'notify'].filter((word) => word !== '').join('+');
 const events = new EventSource(at(said === '' ? 'events' : `events/${said}`));
 events.addEventListener('open', () => {
   // Nothing on a stream is acted on, and nothing is sent, until its first event proved it the host's; the connection
@@ -419,6 +449,9 @@ events.addEventListener('connection', (event) => {
   // A new stream is a new connection: the session starts again over it once the host says the app is open.
   stopSession();
   endDeviceQuestions();
+  // The host shows a new connection every notification not seen yet, so the notices of the stream before are taken down first:
+  // none shows twice, and the line for those beyond the ones shown counts each once.
+  shell.notices.clear();
   connection = id;
   lastState = undefined;
   putBackManifest();

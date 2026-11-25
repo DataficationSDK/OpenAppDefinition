@@ -16,10 +16,11 @@
  *   GET  /<token>/icon.svg                  the app's icon
  *   GET  /<token>/oad/fonts/<file>          the bundled typefaces
  *   GET  /<token>/events                    server-sent events: `connection`, `view`, `host`
- *   GET  /<token>/events/<can>              the same, for a page that says what it can do: `position`, `copy`, `paste`, joined by `+`
+ *   GET  /<token>/events/<can>              the same, for a page that says what it can do: `position`, `copy`, `paste`, `notify`, joined by `+`
  *   POST /<token>/view/<connection>         one view session protocol message
  *   POST /<token>/answer                    `{ id, answer, connection? }` for a request to this person
- *   POST /<token>/device/<connection>       `{ position, clipboardWrite, clipboardRead }`: what the page can do, said after it connected
+ *   POST /<token>/device/<connection>       `{ position, clipboardWrite, clipboardRead, notify }`: what the page can do, said after it connected
+ *   POST /<token>/notifications             `{ do, ... }`: this person's notifications: list, seen, dismiss, open, clear
  *   POST /<token>/info                      `{ part, ... }`: App info, read as this person
  *   POST /<token>/reopen                    `{ allow }`: open again with declined requests allowed
  *   GET  /<token>/files/<uri>               a stored file this instance was given
@@ -55,6 +56,9 @@ import { SECURITY_HEADERS, Secret, discardBody, headerChecks, isJsonContentType,
 import type { Listening } from './http.ts';
 import { NO_ABILITIES, abilitiesSaid, pageDevices, readAbilities } from './device.ts';
 import type { DeviceAbility, PageAbilities } from './device.ts';
+import { NotificationStore, pageNotification } from './notifications.ts';
+import type { KeptNotification } from './notifications.ts';
+import type { Notification } from '@openappdefinition/providers';
 import { answerInfo } from './info.ts';
 import { pageInteractions } from './interactions.ts';
 import { MARK_HEADER, RUN_HEADER } from './browser/rejoin.ts';
@@ -343,7 +347,15 @@ const MAX_ALLOW = 64;
 const CLIPBOARD_MAX_TEXT = 1024 * 1024;
 /** The name a person is shown for the clipboard when it is their device's. */
 const DEVICE_CLIPBOARD_NAME = "This device's clipboard";
-const DEVICE_LOG_WORDS: Record<DeviceAbility, string> = { position: 'tell where the device is', clipboardWrite: 'copy', clipboardRead: 'paste' };
+const DEVICE_LOG_WORDS: Record<DeviceAbility | 'notify', string> = { position: 'tell where the device is', clipboardWrite: 'copy', clipboardRead: 'paste', notify: 'show notifications' };
+/** How long notifications sent one right after another are gathered before they go to a page together, in ms. */
+const NOTICE_GATHER_MS = 100;
+/** Most notifications one message to a page carries; it says how many more there are. */
+const NOTICES_PER_MESSAGE = 20;
+/** Most notifications a page reads for the list in App info, newest first. */
+const NOTICES_LISTED = 200;
+/** Most ids one request of a page names. */
+const NOTICE_IDS = 200;
 
 function positiveInt(v: unknown, fallback: number, what: string): number {
   if (v === undefined) return fallback;
@@ -680,6 +692,11 @@ class AppServer {
   private order = 0;
   /** Longest text read from a person's clipboard, as the clipboard provider takes it. */
   private readonly maxClipboardText: number;
+  /** The notifications kept for each person, written to the data directory (see notifications.ts). */
+  private readonly notifications: NotificationStore;
+  /** Notifications that arrived for each person and go to their pages together once `NOTICE_GATHER_MS` has passed. */
+  private readonly gathering = new Map<string, { ids: string[]; timer: ReturnType<typeof setTimeout> }>();
+  private stopNotices: (() => void) | undefined;
 
   constructor(parts: {
     source: LoadedSource;
@@ -800,6 +817,9 @@ class AppServer {
       log: this.log,
     });
     const deviceClipboard = parts.clipboard !== 'memory';
+    // Read back before anything can send one, so that a file that cannot be read stops the start before the app is assembled.
+    this.notifications = new NotificationStore();
+    this.data.keepNotifications(this.notifications);
     const approver: Approver = { decide: (requests, ctx) => this.approve(requests, ctx) };
     const people = this.source.people;
     this.assembled = assembleHost(this.source, this.data, {
@@ -835,6 +855,8 @@ class AppServer {
         clipboard: deviceClipboard ? { clipboard: devices.clipboard, name: DEVICE_CLIPBOARD_NAME, maxText: this.maxClipboardText } : { maxText: this.maxClipboardText },
       },
     });
+    // Each notification the app sends is kept for its person and shown on their pages afterwards: the call never waits for a page.
+    this.stopNotices = this.assembled.providers.reference.notify?.onNotification((n) => this.notified(n));
     this.data.audit.onAppend((record) => {
       // Access may have changed: tell the agent adapters once the grant store has finished.
       if (typeof record.kind === 'string' && (record.kind.startsWith('grant.') || record.kind === 'access')) setImmediate(() => this.refreshAgents());
@@ -1429,8 +1451,8 @@ class AppServer {
 
   /** One line of the log for what a page said it can do. */
   private logAbilities(conn: Connection): void {
-    const said = (['position', 'clipboardWrite', 'clipboardRead'] as const).filter((k) => conn.can[k]);
-    this.log(`a page of ${conn.seat.person.name} can ${said.length === 0 ? 'do none of position, copy and paste' : said.map((k) => DEVICE_LOG_WORDS[k]).join(', ')}`);
+    const said = (['position', 'clipboardWrite', 'clipboardRead', 'notify'] as const).filter((k) => conn.can[k]);
+    this.log(`a page of ${conn.seat.person.name} can ${said.length === 0 ? 'do none of position, copy, paste and showing notifications' : said.map((k) => DEVICE_LOG_WORDS[k]).join(', ')}`);
   }
 
   private openStream(seat: Seat, req: IncomingMessage, res: ServerResponse, can: PageAbilities = NO_ABILITIES): void {
@@ -1462,6 +1484,8 @@ class AppServer {
     this.send(conn, 'connection', JSON.stringify({ id: conn.id, run: this.run, mark: seat.mark }));
     this.send(conn, 'host', JSON.stringify(seat.status));
     if (seat.state !== 'ended') for (const m of this.requests.waiting(seat.person.id)) this.send(conn, 'host', JSON.stringify(m));
+    // A page that shows notifications is shown, as it connects, every one not seen yet.
+    if (seat.state !== 'ended' && can.notify) this.sendUnseen(conn);
     this.log(`a page connected for ${seat.person.name} (${seat.pages.size} open)`);
     if (can !== NO_ABILITIES) this.logAbilities(conn);
     this.pagesChanged(seat);
@@ -1522,7 +1546,7 @@ class AppServer {
       return notFound(res);
     }
     if (method === 'POST') {
-      const kind = rest.length === 2 && (rest[0] === 'view' || rest[0] === 'device') ? rest[0] : rest.length === 1 && ['answer', 'upload', 'info', 'reopen'].includes(rest[0]!) ? rest[0]! : undefined;
+      const kind = rest.length === 2 && (rest[0] === 'view' || rest[0] === 'device') ? rest[0] : rest.length === 1 && ['answer', 'upload', 'info', 'reopen', 'notifications'].includes(rest[0]!) ? rest[0]! : undefined;
       if (kind === undefined) return notFound(res);
       if (!isJsonContentType(req.headers['content-type'])) return plain(res, 415, 'Send JSON.');
       void this.post(seat, kind, rest[1], req, res).catch((e: unknown) => {
@@ -1597,8 +1621,10 @@ class AppServer {
       // What a page can do is said only over its own address, for itself.
       const conn = param === undefined ? undefined : this.connections.get(param);
       if (conn === undefined || conn.seat !== seat) return notFound(res);
+      const before = conn.can.notify;
       conn.can = readAbilities(v);
       this.logAbilities(conn);
+      if (!before && conn.can.notify) this.sendUnseen(conn);
       res.writeHead(204, SECURITY_HEADERS);
       res.end();
       return;
@@ -1618,6 +1644,7 @@ class AppServer {
       this.lastActed = Date.now();
       return this.reopen(seat, v, res);
     }
+    if (kind === 'notifications') return this.noticeRequest(seat, v, res);
     const app = seat.app;
     if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
     const answer = await answerInfo(app, v, { developer: this.developer });
@@ -1712,6 +1739,150 @@ class AppServer {
     this.log(`${seat.person.name} turned on ${allow.length} permission${allow.length === 1 ? '' : 's'} the app needs`);
     await this.loadSeat(seat, [...new Set(allow as string[])]);
     return json(res, 200, seat.status);
+  }
+
+  // Notifications
+
+  /** A person's name as the host knows them. */
+  private nameOf(id: string): string | undefined {
+    return this.source.people.find((p) => p.id === id)?.name;
+  }
+
+  /** The pages of `person` that show notifications. */
+  private noticePages(person: string): Connection[] {
+    return this.pagesOf(person).filter((c) => !c.closed && c.can.notify && c.seat.state !== 'ended');
+  }
+
+  /**
+   * The provider sent a notification: it is kept for its person and goes to
+   * their pages that show notifications once the ones sent right after it
+   * have gathered. Nothing here waits: the call that sent it has its answer
+   * whatever the pages do.
+   */
+  private notified(n: Notification): void {
+    const to = typeof n?.to === 'string' ? n.to : '';
+    if (!this.source.people.some((p) => p.id === to) || this.withoutAccess.has(to)) {
+      this.log('a notification for someone who is not one of the people of this app was shown to nobody');
+      return;
+    }
+    const kept = this.notifications.add(n);
+    if (kept === undefined) {
+      this.log('a notification was larger than what is kept for one person, so it was not kept');
+      return;
+    }
+    let g = this.gathering.get(to);
+    if (g === undefined) {
+      const timer = setTimeout(() => this.flushNotices(to), NOTICE_GATHER_MS);
+      timer.unref();
+      g = { ids: [], timer };
+      this.gathering.set(to, g);
+    }
+    g.ids.push(kept.id);
+  }
+
+  /** Sends the notifications gathered for `person` to every page of theirs that shows notifications. */
+  private flushNotices(person: string): void {
+    const g = this.gathering.get(person);
+    this.gathering.delete(person);
+    if (g === undefined || this.closing !== undefined) return;
+    const ids = new Set(g.ids);
+    // Still kept and not seen meanwhile, newest first.
+    const fresh = this.notifications.unseen(person).filter((n) => ids.has(n.id));
+    if (fresh.length === 0) return;
+    const pages = this.noticePages(person);
+    if (pages.length === 0) return;
+    const text = this.noticeMessage(fresh);
+    for (const conn of pages) this.send(conn, 'host', text);
+  }
+
+  /** The message that shows notifications on a page: the newest `NOTICES_PER_MESSAGE`, and how many more there are. */
+  private noticeMessage(list: KeptNotification[]): string {
+    const shown = list.slice(0, NOTICES_PER_MESSAGE);
+    return JSON.stringify({ type: 'notifications', added: shown.map((n) => pageNotification(n, (id) => this.nameOf(id))), more: list.length - shown.length });
+  }
+
+  /** Shows a page that shows notifications every one its person has not seen yet. */
+  private sendUnseen(conn: Connection): void {
+    const unseen = this.notifications.unseen(conn.seat.person.id);
+    if (unseen.length > 0) this.send(conn, 'host', this.noticeMessage(unseen));
+  }
+
+  /** Tells every page of `person` that shows notifications what changed, so that each takes down what no longer waits. */
+  private noticeChange(person: string, message: Record<string, unknown>): void {
+    const text = JSON.stringify(message);
+    for (const conn of this.noticePages(person)) this.send(conn, 'host', text);
+  }
+
+  /**
+   * A page's request about its person's notifications. Every one names only
+   * that person's own: `list` reads them, newest first; `seen` (from a page
+   * that shows notifications, for notices that were in view) and `dismiss`
+   * mark them seen; `open` marks one seen and shows the view it names, with
+   * its input, on top of what is open, or the start view when that view
+   * does not exist or the input does not fit; `clear` forgets them all.
+   */
+  private async noticeRequest(seat: Seat, v: Record<string, unknown>, res: ServerResponse): Promise<void> {
+    const person = seat.person.id;
+    const named = typeof v['connection'] === 'string' ? this.connections.get(v['connection']) : undefined;
+    const conn = named !== undefined && named.seat === seat ? named : undefined;
+    const ids = (raw: unknown): string[] | undefined => (Array.isArray(raw) && raw.length <= NOTICE_IDS && raw.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 256) ? (raw as string[]) : undefined);
+    const acted = (): void => {
+      this.lastActed = Date.now();
+      if (conn !== undefined) conn.acted = ++this.order;
+    };
+    const seen = (list: string[]): void => {
+      const changed = this.notifications.markSeen(person, list);
+      if (changed.length > 0) this.noticeChange(person, { type: 'notificationsSeen', ids: changed });
+    };
+    switch (v['do']) {
+      case 'list': {
+        const all = this.notifications.list(person);
+        return json(res, 200, { items: all.slice(0, NOTICES_LISTED).map((n) => pageNotification(n, (id) => this.nameOf(id))), unseen: all.filter((n) => !n.seen).length });
+      }
+      case 'seen': {
+        const list = ids(v['ids']);
+        if (list === undefined) return plain(res, 400, 'Name the notifications by their ids.');
+        // Only a page that shows notifications says that its person saw them.
+        if (conn === undefined || !conn.can.notify) return plain(res, 409, 'This page does not show notifications.');
+        seen(list);
+        res.writeHead(204, SECURITY_HEADERS);
+        res.end();
+        return;
+      }
+      case 'dismiss': {
+        if (typeof v['id'] !== 'string' || v['id'].length > 256) return plain(res, 400, 'Name the notification by its id.');
+        seen([v['id']]);
+        acted();
+        res.writeHead(204, SECURITY_HEADERS);
+        res.end();
+        return;
+      }
+      case 'clear': {
+        const n = this.notifications.clear(person);
+        if (n > 0) this.noticeChange(person, { type: 'notificationsCleared' });
+        acted();
+        res.writeHead(204, SECURITY_HEADERS);
+        res.end();
+        return;
+      }
+      case 'open': {
+        const id = v['id'];
+        const n = typeof id === 'string' && id.length <= 256 ? this.notifications.get(person, id) : undefined;
+        if (n === undefined) return plain(res, 409, 'That notification is no longer kept.');
+        seen([n.id]);
+        acted();
+        const presenter = seat.presenter;
+        if (presenter === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
+        const start = (this.source.definition as { surfaces?: { visual?: { start?: unknown } } }).surfaces?.visual?.start;
+        let result = n.view === undefined ? undefined : await presenter.navigate(n.view, n.viewInput ?? {});
+        // A view that does not exist, or an input that does not fit it: the start view.
+        if ((result === undefined || !result.ok) && typeof start === 'string') result = await presenter.navigate(start, {});
+        if (result === undefined || !result.ok) return plain(res, 409, 'The app could not show that now.');
+        return json(res, 200, { ok: true });
+      }
+      default:
+        return plain(res, 400, 'That is not something done with notifications.');
+    }
   }
 
   // The agent endpoint
@@ -1875,6 +2046,9 @@ class AppServer {
    */
   async abandon(): Promise<void> {
     this.replacement = 'failed';
+    this.stopNotices?.();
+    for (const g of this.gathering.values()) clearTimeout(g.timer);
+    this.gathering.clear();
     for (const conn of [...this.connections.values()]) this.drop(conn);
     for (const res of [...this.answering]) res.destroy();
     for (const s of [...this.agentSessions.values()]) {
@@ -1908,6 +2082,9 @@ class AppServer {
       else server.close(() => resolve());
     });
     this.requests.close();
+    this.stopNotices?.();
+    for (const g of this.gathering.values()) clearTimeout(g.timer);
+    this.gathering.clear();
     for (const seat of this.seats) {
       if (seat.graceTimer !== undefined) {
         clearTimeout(seat.graceTimer);

@@ -162,6 +162,8 @@ export class HeadlessPage {
   mark: unknown;
   status: HostMessage | undefined;
   readonly host: HostMessage[] = [];
+  /** Every event of the stream in the order it arrived: its name and its text. */
+  readonly arrivals: { event: string; data: string }[] = [];
   session: RemoteSession | undefined;
   ended = false;
   private req: ClientRequest | undefined;
@@ -233,6 +235,7 @@ export class HeadlessPage {
   }
 
   private onEvent(event: string, data: string): void {
+    this.arrivals.push({ event, data });
     if (event === 'connection') {
       const first = JSON.parse(data) as { id: string; run?: unknown; mark?: unknown };
       this.connection = first.id;

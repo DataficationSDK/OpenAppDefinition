@@ -10,6 +10,7 @@
  *   <data>/apps/<app id>/files/      files the app was given (see files.ts)
  *   <data>/apps/<app id>/records.json the records provider's collections, versioned by the provider
  *   <data>/apps/<app id>/wakes.json  the scheduler's pending wakes, versioned by the provider
+ *   <data>/apps/<app id>/notifications.json the notifications kept for each person, and whether each was seen (see notifications.ts)
  *   <data>/apps/<app id>/lock        the process using the instance
  *
  * Directories are private to their owner and files are readable by the
@@ -37,6 +38,7 @@ import { ensurePrivateDir, ensurePrivateFile, exists, readTextIfExists, removeSt
 import { FileFolder, ofEarlierVersion, writtenEarlier } from './files.ts';
 import { FileStateStorage } from './storage.ts';
 import type { RecordStore, SchedulerProvider } from '@openappdefinition/providers';
+import type { NotificationStore } from './notifications.ts';
 
 /** Largest records or wakes file read back. */
 const MAX_PROVIDER_FILE_BYTES = 256 * 1024 * 1024;
@@ -313,6 +315,18 @@ export class AppData {
   keepRecords(store: RecordStore): void {
     this.readKept('records.json', (v) => store.restore(v), store.snapshot());
     this.kept.push({ file: 'records.json', snapshot: () => store.snapshot(), last: JSON.stringify(store.snapshot()), late: false });
+  }
+
+  /**
+   * Keeps the notifications kept for each person in `notifications.json`:
+   * read back now, written with the other files when they change (one
+   * arrives, is seen or is cleared). A file the store refuses fails with
+   * `host.data` and is never replaced.
+   */
+  keepNotifications(store: NotificationStore): void {
+    this.readKept('notifications.json', (v) => store.restore(v), store.snapshot());
+    this.kept.push({ file: 'notifications.json', snapshot: () => store.snapshot(), last: JSON.stringify(store.snapshot()), late: false });
+    store.onChange(() => this.changed());
   }
 
   /**

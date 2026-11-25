@@ -8,7 +8,8 @@
  *   the address of its stream as it connects (`abilitiesSaid`), or
  *   afterwards. A page that says nothing is never asked. What a page says
  *   is only a claim: every answer is checked here, and anything that does
- *   not fit fails the call.
+ *   not fit fails the call. A page says in the same way whether it shows
+ *   the host's notifications (`notify`; see notifications.ts).
  * - A call is made for one person (an agent's call for the person it acts
  *   for), and only that person's pages are asked: the one that says it can
  *   and that the person most recently acted in (`pageFor`). With none, the
@@ -31,36 +32,41 @@ import type { Clipboard, ClipboardContext, GeoPoint, PositionRequest } from '@op
 import type { Principal } from '@openappdefinition/runtime';
 import type { HostRequests } from './requests.ts';
 
-/** What a page may say its browser lets it do. */
+/** What a page may say its browser lets it do with the device. */
 export type DeviceAbility = 'position' | 'clipboardWrite' | 'clipboardRead';
 
-export type PageAbilities = Readonly<Record<DeviceAbility, boolean>>;
+/** What a page may say it does: the device's position and clipboard, and showing the host's notifications (`notify`). */
+export type PageAbility = DeviceAbility | 'notify';
+
+export type PageAbilities = Readonly<Record<PageAbility, boolean>>;
 
 /** What a page that says nothing can do. */
-export const NO_ABILITIES: PageAbilities = Object.freeze({ position: false, clipboardWrite: false, clipboardRead: false });
+export const NO_ABILITIES: PageAbilities = Object.freeze({ position: false, clipboardWrite: false, clipboardRead: false, notify: false });
 
 /** What a page said it can do: only a plain `true` counts, anything else is false. */
 export function readAbilities(raw: unknown): PageAbilities {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return NO_ABILITIES;
   const v = raw as Record<string, unknown>;
-  return Object.freeze({ position: v['position'] === true, clipboardWrite: v['clipboardWrite'] === true, clipboardRead: v['clipboardRead'] === true });
+  return Object.freeze({ position: v['position'] === true, clipboardWrite: v['clipboardWrite'] === true, clipboardRead: v['clipboardRead'] === true, notify: v['notify'] === true });
 }
 
 /** The words a page says its abilities with in the address of its stream. */
-const SAID: ReadonlyMap<string, DeviceAbility> = new Map([
+const SAID: ReadonlyMap<string, PageAbility> = new Map([
   ['position', 'position'],
   ['copy', 'clipboardWrite'],
   ['paste', 'clipboardRead'],
+  ['notify', 'notify'],
 ]);
 
 /**
  * What a page said it can do in the address of its stream: one or more of
- * `position`, `copy` and `paste`, each once, joined by `+`. Undefined for
- * anything else. Said there, it is known from the first moment of the
- * connection, so that work the app does as it opens finds the page.
+ * `position`, `copy`, `paste` and `notify`, each once, joined by `+`.
+ * Undefined for anything else. Said there, it is known from the first
+ * moment of the connection, so that work the app does as it opens finds the
+ * page, and a notification waiting for the person is shown on it at once.
  */
 export function abilitiesSaid(segment: string): PageAbilities | undefined {
-  const can = { position: false, clipboardWrite: false, clipboardRead: false };
+  const can = { position: false, clipboardWrite: false, clipboardRead: false, notify: false };
   for (const word of segment.split('+')) {
     const what = SAID.get(word);
     if (what === undefined || can[what]) return undefined;
