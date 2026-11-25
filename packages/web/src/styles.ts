@@ -906,6 +906,41 @@ const RULES = `
 .oad-root .oad-host-notice { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 2; width: min(28rem, calc(100vw - 32px)); padding: 28px; border-radius: 20px; background: var(--oad-ui-surface); box-shadow: var(--oad-ui-shadow-high); display: flex; flex-direction: column; gap: 10px; }
 .oad-root .oad-host-words { color: var(--oad-ui-secondary); }
 
+/* The app's notifications: small notices of the host at the top of the page on the trailing side, the newest on top. */
+.oad-root .oad-toasts { position: fixed; top: 12px; inset-inline-end: 16px; z-index: 2; width: min(22rem, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.oad-root .oad-host-banner:not([hidden]) ~ .oad-toasts { top: 60px; }
+/* A host dialog is never covered: while one is open the notices wait under it, out of sight. */
+.oad-root .oad-layer[data-active] > .oad-toasts { visibility: hidden; }
+.oad-root .oad-toasts-list { display: flex; flex-direction: column; gap: 8px; }
+.oad-root .oad-toast { pointer-events: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 8px 14px 16px; border-radius: 16px; border: 1px solid var(--oad-ui-hairline); background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 12px 40px rgba(16, 18, 22, 0.16); }
+.oad-root .oad-toast-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-inline-end: -2px; }
+.oad-root .oad-toast-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; background: var(--oad-ui-accent); color: var(--oad-ui-on-accent); }
+.oad-root .oad-toast-icon > svg { width: 14px; height: 14px; }
+.oad-root .oad-toast-app { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--oad-ui-small); font-weight: var(--oad-ui-strong); unicode-bidi: isolate; }
+.oad-root .oad-toast-time { flex: none; color: var(--oad-ui-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.oad-root .oad-toast-dismiss { flex: none; min-height: 32px; min-width: 32px; margin-block: -6px; color: var(--oad-ui-secondary); }
+.oad-root .oad-toast-words { margin-inline-end: 8px; padding-inline-start: 10px; border-inline-start: 3px dashed var(--oad-ui-border); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.oad-root .oad-toast-title { font-weight: 600; line-height: 1.35; unicode-bidi: isolate; }
+.oad-root .oad-toast-body { color: var(--oad-ui-secondary); font-size: var(--oad-ui-small); line-height: 1.4; unicode-bidi: isolate; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.oad-root .oad-toast-note { margin-inline-end: 8px; color: var(--oad-ui-muted); font-size: 12px; line-height: 1.4; }
+.oad-root .oad-toast-actions { display: flex; gap: 8px; }
+.oad-root .oad-toasts-more { pointer-events: auto; align-self: flex-end; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--oad-ui-hairline); background: var(--oad-ui-surface); color: var(--oad-ui-accent); font-size: var(--oad-ui-small); font-weight: 600; cursor: pointer; box-shadow: var(--oad-ui-shadow); }
+.oad-root .oad-toasts-more:hover { background: var(--oad-ui-hover); }
+@media (prefers-reduced-motion: no-preference) {
+  .oad-root .oad-toast { animation: oad-toast-in var(--oad-ui-standard) ease-out; }
+}
+@keyframes oad-toast-in { from { opacity: 0; } }
+/* The list of App info's Notifications part. */
+.oad-root .oad-info-notifications { display: flex; flex-direction: column; gap: 12px; }
+.oad-root .oad-info-notification { align-items: flex-start; }
+.oad-root .oad-info-notification-when { flex: 0 0 4.5rem; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 2px; }
+.oad-root .oad-info-notification-when > .oad-info-time { flex: none; }
+.oad-root .oad-info-notification-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.oad-root .oad-info-notification-text > .oad-toast-words { align-self: stretch; margin-inline-end: 0; }
+.oad-root .oad-info-notification > .oad-btn { flex: none; }
+.oad-root .oad-info-notifications-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.oad-root .oad-info-notifications-background { align-self: flex-start; white-space: normal; text-align: start; min-height: 40px; padding-block: 6px; line-height: 1.3; }
+
 /* Narrow screens */
 @media (max-width: 640px) {
   .oad-root .oad-surface-main, .oad-root .oad-shell-loading { padding: 20px 16px 32px; gap: 16px; }
@@ -916,6 +951,7 @@ const RULES = `
   .oad-root .oad-c-stack[data-direction="horizontal"]:has(> .oad-c-stat + .oad-c-stat) { column-gap: var(--oad-ui-m); }
   .oad-root .oad-c-stack[data-direction="horizontal"]:has(> .oad-c-stat + .oad-c-stat) > .oad-c-stat { flex: 1 1 calc(50% - var(--oad-ui-m)); }
   .oad-root .oad-c-dialog-overlay { padding: var(--oad-ui-s) 4px; }
+  .oad-root .oad-toasts { inset-inline: 16px; width: auto; }
 }
 @media (max-width: 480px) {
   .oad-root .oad-facts, .oad-root .oad-values { grid-template-columns: 1fr; gap: 2px; }

@@ -47,6 +47,8 @@ export { activityLine, infoPanel, limitPhrases, permissionTitle, shortTime } fro
 export type { ActivityPage, AppInfoSource, InfoPart, PeoplePage, PermissionEntry, PersonEntry } from './info.ts';
 export { askStep, createInteractionHost, hostLine } from './interactions.ts';
 export type { InteractionOptions, SavedFile, StepFrame, StepOptions } from './interactions.ts';
+export { MAX_NOTICES, createNotices, noticeEntries, noticeTime, notificationsPart, pageBrowserNotifications } from './notices.ts';
+export type { BrowserNotifications, NoticeEntry, NoticeOptions, NoticePage, Notices, NotificationSource } from './notices.ts';
 export { createDeviceHost } from './device.ts';
 export type { DeviceAbilities, DeviceAnswer, DeviceAsker, DeviceHost, DeviceOptions, DeviceQuestion } from './device.ts';
-export { CONNECTION_LOST_WORDS, COPY_STEP_WORDS, NOT_CONFIRMED_WORDS, PASTE_STEP_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';
+export { CONNECTION_LOST_WORDS, COPY_STEP_WORDS, NOT_CONFIRMED_WORDS, NOTIFICATION_WORDS, PASTE_STEP_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';

@@ -6,8 +6,9 @@
  * scopes, who allowed it and when, with a control to turn it off or on),
  * *People* (who has access, when the instance has more than one person),
  * *Activity* (the audit log this person may read, newest first, in plain
- * words) and, with the developer option, the resolution report and the raw
- * records.
+ * words), *Notifications* (what the app sent this person, when the host
+ * shows notifications; see notices.ts) and, with the developer option, the
+ * resolution report and the raw records.
  *
  * The panel reads everything through an `AppInfoSource`, so it works the
  * same with a runtime in the page (`appInfoFromApp`) and with one on a
@@ -25,6 +26,8 @@ import { reportView } from './views/report.ts';
 import { auditView } from './views/audit.ts';
 import { CODE_TITLE, durationWords, rateWords, shortTitle, timeWords, titleCase } from './words.ts';
 import type { SimplifiedPart } from './paint/types.ts';
+import { notificationsPart } from './notices.ts';
+import type { BrowserNotifications, NotificationSource } from './notices.ts';
 
 type Maybe<T> = T | Promise<T>;
 
@@ -106,7 +109,7 @@ const MAX_PEOPLE = 200;
 const MAX_PAGES = 20;
 
 /** The parts of the panel, in order. */
-export type InfoPart = 'what' | 'permissions' | 'people' | 'activity' | 'developer';
+export type InfoPart = 'what' | 'permissions' | 'people' | 'activity' | 'notifications' | 'developer';
 
 /** A time as a person reads it in a list: the hour and minute today, the day otherwise. */
 export function shortTime(datetime: string, now: Date = new Date()): string {
@@ -125,6 +128,7 @@ const PART_LABELS: Record<InfoPart, string> = {
   permissions: 'Permissions',
   people: 'People',
   activity: 'Activity',
+  notifications: 'Notifications',
   developer: 'Developer',
 };
 
@@ -345,6 +349,8 @@ export function infoPanel(
      * while the sheet is shown and open it again afterwards.
      */
     askFor?: (key: string) => void;
+    /** The person's notifications, where the host shows them: the Notifications part reads them. */
+    notifications?: { source: NotificationSource; browser: BrowserNotifications | null; identity: () => { name: string; icon: string | null } };
   },
 ): { content: HTMLElement; heading: HTMLElement; titleId: string; ready: Promise<void> } {
   const { h } = e;
@@ -357,7 +363,9 @@ export function infoPanel(
   const content = h('div', { class: 'oad-info' }, h('div', { class: 'oad-info-head' }, h('div', { class: 'oad-grow' }, heading, sub), close), tablist, panels);
 
   const parts: InfoPart[] = ['what', 'permissions', 'activity'];
+  if (ctx.notifications !== undefined) parts.push('notifications');
   if (ctx.developer) parts.push('developer');
+  const notes = ctx.notifications === undefined ? undefined : notificationsPart(e, { source: ctx.notifications.source, browser: ctx.notifications.browser, appName: ctx.notifications.identity, close: () => ctx.close() });
   const tabs = new Map<InfoPart, { tab: HTMLButtonElement; panel: HTMLElement }>();
   let current: InfoPart = ctx.first !== undefined && parts.includes(ctx.first) ? ctx.first : 'what';
 
@@ -369,7 +377,17 @@ export function infoPanel(
       tab.tabIndex = on ? 0 : -1;
       panel.hidden = !on;
       if (on && focus) tab.focus();
+      // On a narrow window the tabs scroll sideways: the chosen one is brought into view.
+      if (on && typeof tab.scrollIntoView === 'function') {
+        try {
+          tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } catch {
+          // Scrolling is best effort.
+        }
+      }
     }
+    // The notifications listed count as seen once their part is in view.
+    if (part === 'notifications') notes?.inView();
     ctx.onPart(part);
   };
   const addTab = (part: InfoPart, index: number): void => {
@@ -595,8 +613,9 @@ export function infoPanel(
     );
   };
 
+  if (notes !== undefined) fill('notifications', notes.content);
   select(current, false);
-  const ready = Promise.all([drawWhat(), drawPermissions(), drawActivity(), ctx.developer ? drawDeveloper() : Promise.resolve(), drawPeople()]).then(() => {
+  const ready = Promise.all([drawWhat(), drawPermissions(), drawActivity(), notes?.ready ?? Promise.resolve(), ctx.developer ? drawDeveloper() : Promise.resolve(), drawPeople()]).then(() => {
     select(current, false);
   });
   return { content, heading, titleId, ready };

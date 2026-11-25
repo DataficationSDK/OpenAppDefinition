@@ -247,3 +247,36 @@ export const PASTE_STEP_WORDS = Object.freeze({
   lead: 'What is on your clipboard may have come from other apps. It is given to the app only when you press Paste.',
   act: 'Paste',
 });
+
+/**
+ * What the host says about the app's notifications: on a notice at the top
+ * of the page, in the Notifications part of App info, and in the browser's
+ * own notification while the page is in the background. The app's own
+ * words (a title, a body) are never put into these sentences.
+ */
+export const NOTIFICATION_WORDS = Object.freeze({
+  /** The accessible name of the notices on the page. */
+  region: 'Notifications',
+  open: 'Open',
+  dismiss: 'Dismiss notification',
+  /** The one line under the notices for those beyond the ones shown. */
+  more: (n: number): string => (n === 1 ? '1 more notification' : `${n} more notifications`),
+  /** What assistive technology is told as a notice appears. */
+  announce: (app: string, title: string): string => `Notification from ${app}: ${title}`,
+  /** A notification sent for the person by someone else who uses the app. */
+  sentBy: (name: string): string => `Sent by ${name}`,
+  /** A notification an agent's work sent: who it acts for (`null` for the person reading) and the agent. */
+  agent: (forName: string | null, agent: string): string => `An agent acting for ${forName ?? 'you'} started this: ${agent}.`,
+  isNew: 'New',
+  /** The line above the list in App info. */
+  listLead: (app: string): string => `What ${app} sent you, newest first.`,
+  none: 'No notifications.',
+  unreadable: 'Notifications could not be read.',
+  clear: 'Clear all',
+  /** The one control that asks the browser to show notifications while the page is in the background. */
+  background: 'Also show notifications when this page is in the background',
+  backgroundOn: 'Notifications also show when this page is in the background.',
+  backgroundBlocked: 'This browser does not show notifications from this page. That can be changed in the browser’s settings for this site.',
+  /** The browser's own notification that stands for several. */
+  folded: (n: number): string => `${n} new notifications`,
+});

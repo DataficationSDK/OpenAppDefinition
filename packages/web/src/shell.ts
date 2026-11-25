@@ -6,8 +6,8 @@
  * own (the App info panel, the permission sheet, a request asked later, a
  * confirmation an agent asks for, the person's own steps such as choosing a
  * file, the dialog for copying or pasting when the browser does that only
- * from a press, and the notice that the app is no longer available) in the
- * host layer, which the app cannot draw over.
+ * from a press, the app's notifications, and the notice that the app is no
+ * longer available) in the host layer, which the app cannot draw over.
  *
  * Two ways in: `createShell` for any `ViewSession` (a session in the page,
  * or one connected to a host process with `connectSession`), and
@@ -32,6 +32,8 @@ import { webControls } from './controls/index.ts';
 import { infoPanel, permissionTitle } from './info.ts';
 import type { AppInfoSource, InfoPart, PermissionEntry } from './info.ts';
 import { createInteractionHost, hostLine } from './interactions.ts';
+import { createNotices } from './notices.ts';
+import type { NotificationSource, Notices } from './notices.ts';
 import { mount } from './paint/mount.ts';
 import { installFonts } from './paint/fonts.ts';
 import type { FileAccess, FileRefLike, MountOptions, Mounted, SimplifiedPart } from './paint/types.ts';
@@ -81,6 +83,13 @@ export interface ShellOptions extends Omit<HostRootOptions, 'label'> {
    * grow and shrink with it.
    */
   bar?: 'always' | 'sections';
+  /**
+   * Where the person's notifications are kept, for a page that shows them:
+   * `Open`, dismissing and what was seen go there, and App info gains its
+   * Notifications part, which reads them. Without it the notices still show
+   * what a host adds, and App info has no such part.
+   */
+  notifications?: NotificationSource;
 }
 
 /** One of the app's main sections, as the frame draws it before the app's surface arrives. */
@@ -118,6 +127,8 @@ export interface Shell {
    * press where the browser copies or pastes only from one.
    */
   readonly device: DeviceHost;
+  /** The app's notifications shown at the top of the page; a host adds those it is sent (see notices.ts). */
+  readonly notices: Notices;
   readonly identity: AppIdentity;
   setIdentity(app: Partial<AppIdentity>): void;
   /** Draws a session's surface in the shell, with what App info reads. */
@@ -220,6 +231,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const banner = h('div', { class: 'oad-host-banner', attrs: { role: 'status', hidden: true } });
   const notice = h('div', { class: 'oad-host-notice', attrs: { hidden: true } });
   root.layer.append(banner, notice);
+  const notices = createNotices(root, notifyOptions(options, () => identity, (part) => openInfo(part)));
 
   let session: ViewSession | undefined;
   let info: AppInfoSource | undefined;
@@ -473,6 +485,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
             firstPart = p;
             control.dialog.setAttribute('data-part', p);
           },
+          ...(options.notifications === undefined ? {} : { notifications: { source: options.notifications, browser: notices.browser, identity: () => identity } }),
         });
         control.dialog.classList.add('oad-info-dialog');
         return { content: panel.content, labelledBy: panel.titleId, initialFocus: panel.heading };
@@ -552,6 +565,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     approver,
     interactions: askInteraction,
     device,
+    notices,
     get identity() {
       return { ...identity };
     },
@@ -635,6 +649,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       unsubscribe?.();
       painted?.dispose();
       approver.dispose();
+      notices.dispose();
       main.removeEventListener('pointerdown', onPress, true);
       main.removeEventListener('keydown', onPress, true);
       win?.removeEventListener('resize', edges);
@@ -642,6 +657,11 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     },
   };
   return shell;
+}
+
+/** What the notices are given: where the notifications are kept, the app's name and icon, and the way to the list. */
+function notifyOptions(options: ShellOptions, identity: () => AppIdentity, openInfo: (part: InfoPart) => void): Parameters<typeof createNotices>[1] {
+  return { ...(options.notifications === undefined ? {} : { source: options.notifications }), identity: () => ({ ...identity() }), openList: () => openInfo('notifications') };
 }
 
 /** The person whose App info this is, when the source says. */
