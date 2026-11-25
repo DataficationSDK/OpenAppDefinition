@@ -666,9 +666,11 @@ export class DefinitionTypes {
         return b.source === undefined ? ANY : this.typeAt(b.source) ?? ANY;
       case 'each':
       case 'nodeEach':
+      case 'sectionEach':
         return b.source === undefined ? ANY : elementOf(this.typeAt(b.source));
       case 'eachIndex':
       case 'nodeEachIndex':
+      case 'sectionEachIndex':
         return NUMBER;
       case 'slot': {
         const match = b.slot === undefined ? undefined : controlContract(this.linked, b.slot.control);

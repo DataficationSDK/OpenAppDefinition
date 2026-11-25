@@ -428,6 +428,7 @@ function valid(): Record<string, Doc> {
     'steps-and-scope.oad.json': stepsAndScope(),
     'views-and-voice.oad.json': viewsAndVoice(),
     'navigation.oad.json': navigation(),
+    'navigation-from-data.oad.json': navigationFromData(),
     'grants-and-parts.oad.json': grantsAndParts(),
     'static-types.oad.json': staticTypes(),
     'static-types-undeclared-output.oad.json': undeclaredOutput(),
@@ -759,6 +760,47 @@ function navigation(): Doc {
           totals: page('Totals'),
           settings: { input: { section: { type: 'string', required: false } }, ...page('Settings') },
           item: { input: { id: { type: 'string' } }, title: '=view.id', body: { control: 't:label', props: { text: '=view.id' } } },
+        },
+      },
+    },
+  });
+}
+
+/**
+ * Main sections that come from the app's data: one section for each channel,
+ * opened with the channel's id and counting its unread messages, in a group
+ * under a computed heading, beside a section opened with a fixed input and a
+ * repeated section that names its element `item`.
+ */
+function navigationFromData(): Doc {
+  const page = (text: string): Doc => ({ body: { control: 't:label', props: { text } } });
+  return definition('com.example.semantic-navigation-from-data', 'Lists a main section for each channel, opened with its id and counting its unread messages, in a group with a section to start a channel; a section opened with a fixed input; and one section for each pinned search.', {
+    types: {
+      Channel: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' }, muted: { type: 'boolean' } }, additionalProperties: false },
+      Message: { type: 'object', required: ['channelId', 'read'], properties: { channelId: { type: 'string' }, read: { type: 'boolean' } } },
+    },
+    state: {
+      channels: { type: 'Channel[]', initial: [] },
+      messages: { type: 'Message[]', initial: [] },
+      pinned: { type: 'string[]', initial: [] },
+    },
+    surfaces: {
+      visual: {
+        start: 'activity',
+        navigation: [
+          { view: 'activity', label: 'Activity', icon: 'bell' },
+          { group: '=`Channels (${size(state.channels)})`', sections: [
+            { each: { in: 'state.channels', as: 'c', indexAs: 'i', key: 'c.id' }, view: 'channel', with: { id: '=c.id' }, label: '=c.name', when: '!default(c.muted, false) && i < 100', count: '=state.messages.count(m, m.channelId == c.id && !m.read)' },
+            { view: 'newChannel', label: 'New channel', icon: 'add' },
+          ] },
+          { view: 'channel', label: 'General', with: { id: 'general' } },
+          { group: 'Searches', when: 'size(state.pinned) > 0', sections: [{ each: { in: 'state.pinned' }, view: 'search', with: { q: '=item' }, label: '=`${index + 1}. ${item}`' }] },
+        ],
+        views: {
+          activity: page('Activity'),
+          channel: { input: { id: { type: 'string' } }, title: '=view.id', body: { control: 't:label', props: { text: '=view.id' } } },
+          newChannel: page('New channel'),
+          search: { input: { q: { type: 'string' } }, title: '=view.q', body: { control: 't:label', props: { text: '=view.q' } } },
         },
       },
     },
@@ -1454,6 +1496,49 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('navigation-when-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/0/when', fixture('A main section condition is a list, not a boolean.', {
     surfaces: sections([{ view: 'home', label: 'Home', when: 'user.roles' }]),
+  }));
+  const channels = { types: { Channel: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } }, additionalProperties: false } }, state: { channels: { type: 'Channel[]', initial: [] } } };
+  const channel = { channel: record };
+  bad('navigation-with-missing-input.oad.json', 'field.missing', '/surfaces/visual/navigation/1/with', fixture('A main section opens a view with a with that leaves out a required input.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { view: 'record', label: 'Record', with: { note: 'x' } }], { record: { input: { id: { type: 'string' }, note: { type: 'string', required: false } }, body: { control: 't:label', props: { text: '=view.id' } } } }),
+  }));
+  bad('navigation-with-unknown-input.oad.json', 'field.unknown', '/surfaces/visual/navigation/1/with/page', fixture('A main section opens a view with an input it does not take.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { view: 'record', label: 'Record', with: { id: 'a', page: 2 } }], { record }),
+  }));
+  bad('navigation-with-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/1/with/id', fixture('A repeated main section opens its view with an input of the wrong type.', {
+    ...channels,
+    surfaces: sections([{ view: 'home', label: 'Home' }, { each: { in: 'state.channels', as: 'c' }, view: 'channel', label: '=c.name', with: { id: '=size(c.name)' } }], channel),
+  }));
+  bad('navigation-with-reads-view.oad.json', 'expression.unknownRoot', '/surfaces/visual/navigation/1/with/id', fixture('A main section opens its view with an input that reads view, which is not in scope there.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { view: 'record', label: 'Record', with: { id: '=view.id' } }], { record }),
+  }));
+  bad('navigation-plain-twice-in-group.oad.json', 'view.invalidNavigation', '/surfaces/visual/navigation/1/sections/0/view', fixture('Two main sections that have neither each nor with name the same view, one of them in a group.', {
+    surfaces: sections([{ view: 'home', label: 'Home' }, { group: 'More', sections: [{ view: 'home', label: 'Start' }] }]),
+  }));
+  bad('navigation-each-not-list.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/1/each/in', fixture('A repeated main section repeats over a value that is not a list.', {
+    state: { name: { type: 'string', initial: '' } },
+    surfaces: sections([{ view: 'home', label: 'Home' }, { each: { in: 'state.name' }, view: 'record', label: 'Record', with: { id: '=item' } }], { record }),
+  }));
+  bad('navigation-each-unknown-member.oad.json', 'expression.unknownMember', '/surfaces/visual/navigation/1/label', fixture('A repeated main section labels each element with a member its type does not have.', {
+    ...channels,
+    surfaces: sections([{ view: 'home', label: 'Home' }, { each: { in: 'state.channels', as: 'c' }, view: 'channel', label: '=c.title', with: { id: '=c.id' } }], channel),
+  }));
+  bad('navigation-each-name-outside.oad.json', 'expression.unknownRoot', '/surfaces/visual/navigation/1/group', fixture('A group heading reads a name that only the repeated section inside it binds.', {
+    ...channels,
+    surfaces: sections([{ view: 'home', label: 'Home' }, { group: '=c.name', sections: [{ each: { in: 'state.channels', as: 'c' }, view: 'channel', label: '=c.name', with: { id: '=c.id' } }] }], channel),
+  }));
+  bad('navigation-count-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/0/count', fixture('A main section counts with a text, not a number.', {
+    state: { name: { type: 'string', initial: '' } },
+    surfaces: sections([{ view: 'home', label: 'Home', count: '=state.name' }]),
+  }));
+  bad('navigation-count-literal-mismatch.oad.json', 'value.typeMismatch', '/surfaces/visual/navigation/0/count', fixture('A main section counts with a number below zero.', {
+    surfaces: sections([{ view: 'home', label: 'Home', count: -2 }]),
+  }));
+  bad('navigation-group-heading-mismatch.oad.json', 'value.typeMismatch', '/surfaces/visual/navigation/0/group', fixture('A group heading is a number, not a string.', {
+    surfaces: sections([{ group: 3, sections: [{ view: 'home', label: 'Home' }] }]),
+  }));
+  bad('navigation-group-when-mismatch.oad.json', 'expression.typeMismatch', '/surfaces/visual/navigation/0/when', fixture('A group condition is a list, not a boolean.', {
+    surfaces: sections([{ group: 'Main', when: 'user.roles', sections: [{ view: 'home', label: 'Home' }] }]),
   }));
   bad('navigate-unknown-view.oad.json', 'view.unknown', '/surfaces/visual/views/home/body/on/press/navigate', fixture('navigate names a view that does not exist.', {
     surfaces: view({ control: 't:button', props: { label: 'Settings' }, on: { press: { navigate: 'settings' } } }),

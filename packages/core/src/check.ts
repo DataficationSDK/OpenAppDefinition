@@ -33,7 +33,7 @@ import { approximateSeconds, originOf, parseDuration } from './formats.ts';
 import { capabilityContract, capabilityEvent, catalogContext, catalogContract, contract, link, splitContractRef, splitMemberRef } from './link.ts';
 import type { Linked } from './link.ts';
 import type { Catalog, Definition, TypeRef } from './model.ts';
-import { stateKind, stepKind } from './model.ts';
+import { declaredSections, isNavigationGroup, stateKind, stepKind } from './model.ts';
 import { escapePointerToken, joinPointer } from './pointer.ts';
 import type { Registry } from './registry.ts';
 import { ROOT_NAMES, walkDefinition } from './sites.ts';
@@ -444,6 +444,13 @@ type Place =
   | { kind: 'partial'; type: () => StaticType; what: string };
 
 /** Expression sites (written without `=`) whose value must be a boolean, by position. */
+/** How a diagnostic names a main section: by its place in the list, and in its group. */
+function sectionName(pointer: string): string {
+  const m = /^\/surfaces\/visual\/navigation\/(\d+)(?:\/sections\/(\d+))?$/.exec(pointer);
+  if (m === null) return 'a main section';
+  return m[2] === undefined ? `main section ${Number(m[1]) + 1}` : `section ${Number(m[2]) + 1} of navigation group ${Number(m[1]) + 1}`;
+}
+
 const CONDITION_POSITIONS: ReadonlySet<string> = new Set(['allow', 'requireThat', 'ruleIf', 'becomes', 'sourceWhen', 'transitionIf', 'transitionAllow', 'grantWhere', 'partGrantWhere', 'navigationWhen']);
 const ANY_LIST = listOf(ANY);
 /** A selector expression with no type of its own, for typing a path apart from its selectors. */
@@ -692,7 +699,7 @@ class DefinitionChecker {
     checkReservedName(name, pointer, this.diags, 'local name');
     if (ROOT_NAMES.includes(name)) this.add('name.shadowsRoot', pointer, `local name ${name} is an expression root name`);
     // The as and indexAs of one each name the element and its position, so they must differ.
-    if (binding.kind === 'eachIndex' || binding.kind === 'nodeEachIndex') {
+    if (binding.kind === 'eachIndex' || binding.kind === 'nodeEachIndex' || binding.kind === 'sectionEachIndex') {
       const owner = this.at(binding.owner);
       const as = binding.kind === 'eachIndex' ? own(owner, 'as') : own(own(owner, 'each'), 'as');
       if (as === name) this.add('name.collision', pointer, `indexAs and as are both ${name}; the element and its position need different names`);
@@ -776,9 +783,18 @@ class DefinitionChecker {
         this.places.set(joinPointer('/surfaces/visual/views', view, 'state', entry, 'initial'), { kind: 'whole', type, what: `the initial value of view state ${entry}` });
       }
     }
-    asArray(own(own(own(this.def, 'surfaces'), 'visual'), 'navigation')).forEach((_, i) => {
-      this.places.set(`/surfaces/visual/navigation/${i}/label`, { kind: 'whole', type: () => STRING, what: `the label of main section ${i + 1}` });
+    const navigation = own(own(own(this.def, 'surfaces'), 'visual'), 'navigation');
+    asArray(navigation).forEach((entry, i) => {
+      if (isNavigationGroup(entry)) this.places.set(`/surfaces/visual/navigation/${i}/group`, { kind: 'whole', type: () => STRING, what: `the heading of navigation group ${i + 1}` });
     });
+    for (const { section, pointer } of declaredSections(navigation)) {
+      const name = sectionName(pointer);
+      this.places.set(`${pointer}/label`, { kind: 'whole', type: () => STRING, what: `the label of ${name}` });
+      this.places.set(`${pointer}/count`, { kind: 'whole', type: () => t.fromRef('integer?'), what: `the count of ${name}` });
+      const view = asString(own(section, 'view'));
+      const decl = view === undefined ? undefined : own(this.views, view);
+      if (isObject(decl)) this.places.set(`${pointer}/with`, { kind: 'fields', fields: t.fieldMap(decl['input'], this.tctx), what: `the with of view ${view}`, whole: true });
+    }
   }
 
   private resolved(type: unknown, ctx: TypeContext = this.tctx): ResolvedType | undefined {
@@ -942,7 +958,7 @@ class DefinitionChecker {
     let want: StaticType | undefined;
     let what = '';
     if (CONDITION_POSITIONS.has(ctx.position)) want = BOOLEAN;
-    else if (ctx.position === 'step' || ctx.position === 'node') {
+    else if (ctx.position === 'step' || ctx.position === 'node' || ctx.position === 'navigationEach') {
       if (pointer.endsWith('/if') || pointer.endsWith('/where') || pointer.endsWith('/when')) want = BOOLEAN;
       else if (pointer.endsWith('/each') || pointer.endsWith('/each/in')) {
         want = ANY_LIST;
@@ -2499,33 +2515,53 @@ class DefinitionChecker {
   }
 
   /**
-   * Each main section names a declared view (`view.unknown`) that takes no
-   * required input, and no view is listed twice (`view.invalidNavigation`,
-   * at each entry after the first). A literal label is a string.
+   * Each main section names a declared view (`view.unknown`). A section
+   * without `with` names a view that takes no required input, and two
+   * sections that have neither `each` nor `with` name different views
+   * (`view.invalidNavigation`, at each such section after the first). A
+   * section's `with` is checked as a `navigate` step's is. A literal label or
+   * group heading is a string, and a literal count a whole number not below
+   * zero, or null.
    */
-  private navigationChecks(entries: readonly unknown[]): void {
+  private navigationChecks(navigation: unknown): void {
+    asArray(navigation).forEach((entry, i) => {
+      if (!isNavigationGroup(entry)) return;
+      const heading = Object.hasOwn(entry, 'group') ? staticValue(entry['group']) : undefined;
+      if (heading !== undefined && typeof heading.value !== 'string') this.add('value.typeMismatch', `/surfaces/visual/navigation/${i}/group`, 'the heading of a navigation group must be a string');
+    });
     const listed = new Set<string>();
-    entries.forEach((entry, i) => {
-      const p = `/surfaces/visual/navigation/${i}`;
-      const label = staticValue(own(entry, 'label'));
+    for (const { section, pointer: p } of declaredSections(navigation)) {
+      const label = staticValue(own(section, 'label'));
       if (label !== undefined && typeof label.value !== 'string') this.add('value.typeMismatch', `${p}/label`, 'the label of a main section must be a string');
-      const view = asString(own(entry, 'view'));
-      if (view === undefined) return;
+      const count = Object.hasOwn(section, 'count') ? staticValue(section['count']) : undefined;
+      if (count !== undefined && count.value !== null && !(typeof count.value === 'number' && Number.isSafeInteger(count.value) && count.value >= 0)) {
+        this.add('value.typeMismatch', `${p}/count`, 'the count of a main section must be a whole number not below zero, or null');
+      }
+      const view = asString(own(section, 'view'));
+      if (view === undefined) continue;
       if (!Object.hasOwn(this.views, view)) {
         this.add('view.unknown', `${p}/view`, `${view} is not a view`);
-        return;
+        continue;
       }
-      if (listed.has(view)) {
-        this.add('view.invalidNavigation', `${p}/view`, `${view} is already listed as a main section; a view is listed once`);
-        return;
+      const opened = Object.hasOwn(section, 'with');
+      if (!opened && !Object.hasOwn(section, 'each')) {
+        if (listed.has(view)) {
+          this.add('view.invalidNavigation', `${p}/view`, `${view} is already named by a main section that has neither each nor with; such sections name different views`);
+          continue;
+        }
+        listed.add(view);
       }
-      listed.add(view);
-      const input = asObject(own(own(this.views, view), 'input'));
-      const required = Object.keys(input).filter((name) => isRequiredField(input[name]));
+      const input = own(own(this.views, view), 'input');
+      if (opened) {
+        this.fields(input, section['with'], p, 'with', this.tctx, `view ${view}`);
+        continue;
+      }
+      const fields = asObject(input);
+      const required = Object.keys(fields).filter((name) => isRequiredField(fields[name]));
       if (required.length > 0) {
-        this.add('view.invalidNavigation', `${p}/view`, `${view} needs the input ${required.join(', ')}, but a main section is opened with no input`);
+        this.add('view.invalidNavigation', `${p}/view`, `${view} needs the input ${required.join(', ')}, but this section gives no with to open it with`);
       }
-    });
+    }
   }
 
   private surfaceChecks(): void {
@@ -2533,7 +2569,7 @@ class DefinitionChecker {
     const visual = own(surfaces, 'visual');
     const start = asString(own(visual, 'start'));
     if (start !== undefined && !Object.hasOwn(this.views, start)) this.add('view.unknown', '/surfaces/visual/start', `${start} is not a view`);
-    this.navigationChecks(asArray(own(visual, 'navigation')));
+    this.navigationChecks(own(visual, 'navigation'));
 
     const agent = own(surfaces, 'agent');
     const tools = own(agent, 'tools');

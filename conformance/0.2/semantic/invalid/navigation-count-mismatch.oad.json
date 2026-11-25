@@ -1,0 +1,45 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A main section counts with a text, not a number."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "state": {
+    "name": {
+      "type": "string",
+      "initial": ""
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "Home",
+          "count": "=state.name"
+        }
+      ],
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Home"
+            }
+          }
+        }
+      }
+    }
+  }
+}

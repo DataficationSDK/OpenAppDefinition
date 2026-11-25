@@ -534,6 +534,78 @@
     "violates": "A main section condition is a list, not a boolean."
   },
   {
+    "file": "navigation-with-missing-input.oad.json",
+    "code": "field.missing",
+    "pointer": "/surfaces/visual/navigation/1/with",
+    "violates": "A main section opens a view with a with that leaves out a required input."
+  },
+  {
+    "file": "navigation-with-unknown-input.oad.json",
+    "code": "field.unknown",
+    "pointer": "/surfaces/visual/navigation/1/with/page",
+    "violates": "A main section opens a view with an input it does not take."
+  },
+  {
+    "file": "navigation-with-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/1/with/id",
+    "violates": "A repeated main section opens its view with an input of the wrong type."
+  },
+  {
+    "file": "navigation-with-reads-view.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/surfaces/visual/navigation/1/with/id",
+    "violates": "A main section opens its view with an input that reads view, which is not in scope there."
+  },
+  {
+    "file": "navigation-plain-twice-in-group.oad.json",
+    "code": "view.invalidNavigation",
+    "pointer": "/surfaces/visual/navigation/1/sections/0/view",
+    "violates": "Two main sections that have neither each nor with name the same view, one of them in a group."
+  },
+  {
+    "file": "navigation-each-not-list.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/1/each/in",
+    "violates": "A repeated main section repeats over a value that is not a list."
+  },
+  {
+    "file": "navigation-each-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/surfaces/visual/navigation/1/label",
+    "violates": "A repeated main section labels each element with a member its type does not have."
+  },
+  {
+    "file": "navigation-each-name-outside.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/surfaces/visual/navigation/1/group",
+    "violates": "A group heading reads a name that only the repeated section inside it binds."
+  },
+  {
+    "file": "navigation-count-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/count",
+    "violates": "A main section counts with a text, not a number."
+  },
+  {
+    "file": "navigation-count-literal-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/count",
+    "violates": "A main section counts with a number below zero."
+  },
+  {
+    "file": "navigation-group-heading-mismatch.oad.json",
+    "code": "value.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/group",
+    "violates": "A group heading is a number, not a string."
+  },
+  {
+    "file": "navigation-group-when-mismatch.oad.json",
+    "code": "expression.typeMismatch",
+    "pointer": "/surfaces/visual/navigation/0/when",
+    "violates": "A group condition is a list, not a boolean."
+  },
+  {
     "file": "navigate-unknown-view.oad.json",
     "code": "view.unknown",
     "pointer": "/surfaces/visual/views/home/body/on/press/navigate",

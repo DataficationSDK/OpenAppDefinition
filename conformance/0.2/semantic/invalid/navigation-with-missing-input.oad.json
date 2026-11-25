@@ -1,0 +1,62 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A main section opens a view with a with that leaves out a required input."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "Home"
+        },
+        {
+          "view": "record",
+          "label": "Record",
+          "with": {
+            "note": "x"
+          }
+        }
+      ],
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Home"
+            }
+          }
+        },
+        "record": {
+          "input": {
+            "id": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string",
+              "required": false
+            }
+          },
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.id"
+            }
+          }
+        }
+      }
+    }
+  }
+}

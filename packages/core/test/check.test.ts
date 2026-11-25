@@ -459,3 +459,70 @@ test('each main section names a declared view that takes no required input, list
   const message = check(definition({ surfaces: { visual: { start: 'home', navigation: [entry('record')], views: { home: label('Home'), record: { input: { id: { type: 'string' } }, ...label('R') } } } } }), registry).diagnostics[0]!.message;
   assert.match(message, /record needs the input id/);
 });
+
+test('a main section may open its view with input, show a count, repeat for each element of a list, and sit in a group; its fields see the names of its each and never view', () => {
+  const label = (value: string) => ({ body: { control: 'ui:text', props: { value } } });
+  const report = (navigation: unknown[]): string[] => check(definition({
+    types: { Channel: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' }, unread: { type: 'integer' } }, additionalProperties: false } },
+    state: {
+      channels: { type: 'Channel[]', initial: [] },
+      heading: { type: 'string', initial: 'Channels' },
+      total: { type: 'integer', initial: 0 },
+      flag: { type: 'boolean', initial: false },
+    },
+    surfaces: {
+      visual: {
+        start: 'home',
+        navigation: navigation as never,
+        views: {
+          home: label('Home'),
+          channel: { input: { id: { type: 'string' }, tab: { type: 'string', required: false } }, ...label('Channel') },
+          search: { input: { q: { type: 'string', required: false } }, ...label('Search') },
+        },
+      },
+    },
+  } as never), registry).diagnostics.map((d) => `${d.code} ${d.pointer}`);
+  const repeated = { each: { in: 'state.channels', as: 'c', indexAs: 'i', key: 'c.id' }, view: 'channel', with: { id: '=c.id' }, label: '=c.name', count: '=default(c.unread, 0)', when: 'i < 50' };
+  // Every form, valid: a section with with and a count, a repeated section, and a group whose heading is computed.
+  assert.deepEqual(report([
+    { view: 'home', label: 'Home', count: '=state.total' },
+    { group: '=state.heading', when: 'state.flag', sections: [repeated, { view: 'search', label: 'Search', icon: 'search' }] },
+    { view: 'channel', label: 'General', with: { id: 'general', tab: 'all' } },
+    { view: 'search', label: 'Unread', with: { q: 'unread' } },
+    { each: { in: 'state.channels' }, view: 'channel', with: { id: '=item.id' }, label: '=`${index + 1}. ${item.name}`' },
+  ]), []);
+  // with gives every required input and fits the view's input, as a navigate step's with does.
+  assert.deepEqual(report([{ view: 'channel', label: 'C' }]), ['view.invalidNavigation /surfaces/visual/navigation/0/view']);
+  assert.deepEqual(report([{ view: 'channel', label: 'C', with: { tab: 'all' } }]), ['field.missing /surfaces/visual/navigation/0/with']);
+  assert.deepEqual(report([{ view: 'channel', label: 'C', with: { id: 'x', nope: 1 } }]), ['field.unknown /surfaces/visual/navigation/0/with/nope']);
+  assert.deepEqual(report([{ view: 'channel', label: 'C', with: { id: 3 } }]), ['value.typeMismatch /surfaces/visual/navigation/0/with/id']);
+  assert.deepEqual(report([{ group: 'G', sections: [{ each: { in: 'state.channels', as: 'c' }, view: 'channel', label: 'C', with: { id: '=c.unread' } }] }]), ['expression.typeMismatch /surfaces/visual/navigation/0/sections/0/with/id']);
+  assert.deepEqual(report([{ view: 'channel', label: 'C', with: '=state.total' }]), ['expression.typeMismatch /surfaces/visual/navigation/0/with']);
+  // Two plain sections name different views; with or each lets a view be named again.
+  assert.deepEqual(report([{ view: 'home', label: 'A' }, { group: 'G', sections: [{ view: 'home', label: 'B' }] }]), ['view.invalidNavigation /surfaces/visual/navigation/1/sections/0/view']);
+  assert.deepEqual(report([{ view: 'search', label: 'A' }, { view: 'search', label: 'B', with: {} }, { each: { in: 'state.channels' }, view: 'search', label: 'C' }]), []);
+  assert.deepEqual(report([{ group: 'G', sections: [{ view: 'nowhere', label: 'X' }] }]), ['view.unknown /surfaces/visual/navigation/0/sections/0/view']);
+  // count is a whole number not below zero, or null.
+  assert.deepEqual(report([{ view: 'home', label: 'H', count: -1 }]), ['value.typeMismatch /surfaces/visual/navigation/0/count']);
+  assert.deepEqual(report([{ view: 'home', label: 'H', count: 1.5 }]), ['value.typeMismatch /surfaces/visual/navigation/0/count']);
+  assert.deepEqual(report([{ view: 'home', label: 'H', count: null }]), []);
+  assert.deepEqual(report([{ view: 'home', label: 'H', count: '=state.heading' }]), ['expression.typeMismatch /surfaces/visual/navigation/0/count']);
+  // A group's heading is a string; its when a boolean.
+  assert.deepEqual(report([{ group: 7, sections: [{ view: 'home', label: 'H' }] }]), ['value.typeMismatch /surfaces/visual/navigation/0/group']);
+  assert.deepEqual(report([{ group: '=state.total', sections: [{ view: 'home', label: 'H' }] }]), ['expression.typeMismatch /surfaces/visual/navigation/0/group']);
+  assert.deepEqual(report([{ group: 'G', when: 'state.channels', sections: [{ view: 'home', label: 'H' }] }]), ['expression.typeMismatch /surfaces/visual/navigation/0/when']);
+  // each.in is a list; its names reach label, when, with, count and key, typed by the list's element.
+  assert.deepEqual(report([{ each: { in: 'state.heading' }, view: 'search', label: 'S' }]), ['expression.typeMismatch /surfaces/visual/navigation/0/each/in']);
+  assert.deepEqual(report([{ each: { in: 'state.channels', as: 'c' }, view: 'channel', with: { id: '=c.id' }, label: '=c.nmae' }]), ['expression.unknownMember /surfaces/visual/navigation/0/label']);
+  assert.deepEqual(report([{ each: { in: 'state.channels', as: 'c', indexAs: 'c' }, view: 'search', label: 'S' }]), ['name.collision /surfaces/visual/navigation/0/each/indexAs']);
+  assert.deepEqual(report([{ each: { in: 'state.channels', as: 'state' }, view: 'search', label: 'S' }]), ['name.shadowsRoot /surfaces/visual/navigation/0/each/as', 'schema.invalid /surfaces/visual/navigation/0/each/as']);
+  // Names an each binds are seen by its own section only, never by the next one or a group's heading.
+  assert.deepEqual(report([{ each: { in: 'state.channels', as: 'c' }, view: 'search', label: 'S' }, { view: 'home', label: '=c.name' }]), ['expression.unknownRoot /surfaces/visual/navigation/1/label']);
+  // No field of a section or a group reads view.
+  for (const [field, value] of [['label', '=view.id'], ['when', 'view.id == 1'], ['count', '=size(view.id)'], ['with', { id: '=view.id' }]] as const) {
+    const codes = report([{ view: 'channel', label: 'C', with: { id: 'x' }, [field]: value }]);
+    assert.ok(codes.some((c) => c.startsWith('expression.unknownRoot ') && c.includes(`/surfaces/visual/navigation/0/${field}`)), `${field}: ${codes.join(', ')}`);
+  }
+  assert.ok(report([{ group: '=view.id', sections: [{ view: 'home', label: 'H' }] }]).includes('expression.unknownRoot /surfaces/visual/navigation/0/group'));
+  assert.ok(report([{ group: 'G', when: 'c.id == 1', sections: [{ each: { in: 'state.channels', as: 'c' }, view: 'search', label: 'S' }] }]).includes('expression.unknownRoot /surfaces/visual/navigation/0/when'));
+});

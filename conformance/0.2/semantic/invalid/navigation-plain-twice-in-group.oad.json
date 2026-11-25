@@ -1,0 +1,47 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Two main sections that have neither each nor with name the same view, one of them in a group."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "Home"
+        },
+        {
+          "group": "More",
+          "sections": [
+            {
+              "view": "home",
+              "label": "Start"
+            }
+          ]
+        }
+      ],
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Home"
+            }
+          }
+        }
+      }
+    }
+  }
+}

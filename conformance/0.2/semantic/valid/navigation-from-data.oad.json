@@ -1,0 +1,173 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-navigation-from-data",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Lists a main section for each channel, opened with its id and counting its unread messages, in a group with a section to start a channel; a section opened with a fixed input; and one section for each pinned search."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Channel": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "muted": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Message": {
+      "type": "object",
+      "required": [
+        "channelId",
+        "read"
+      ],
+      "properties": {
+        "channelId": {
+          "type": "string"
+        },
+        "read": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "state": {
+    "channels": {
+      "type": "Channel[]",
+      "initial": []
+    },
+    "messages": {
+      "type": "Message[]",
+      "initial": []
+    },
+    "pinned": {
+      "type": "string[]",
+      "initial": []
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "activity",
+      "navigation": [
+        {
+          "view": "activity",
+          "label": "Activity",
+          "icon": "bell"
+        },
+        {
+          "group": "=`Channels (${size(state.channels)})`",
+          "sections": [
+            {
+              "each": {
+                "in": "state.channels",
+                "as": "c",
+                "indexAs": "i",
+                "key": "c.id"
+              },
+              "view": "channel",
+              "with": {
+                "id": "=c.id"
+              },
+              "label": "=c.name",
+              "when": "!default(c.muted, false) && i < 100",
+              "count": "=state.messages.count(m, m.channelId == c.id && !m.read)"
+            },
+            {
+              "view": "newChannel",
+              "label": "New channel",
+              "icon": "add"
+            }
+          ]
+        },
+        {
+          "view": "channel",
+          "label": "General",
+          "with": {
+            "id": "general"
+          }
+        },
+        {
+          "group": "Searches",
+          "when": "size(state.pinned) > 0",
+          "sections": [
+            {
+              "each": {
+                "in": "state.pinned"
+              },
+              "view": "search",
+              "with": {
+                "q": "=item"
+              },
+              "label": "=`${index + 1}. ${item}`"
+            }
+          ]
+        }
+      ],
+      "views": {
+        "activity": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Activity"
+            }
+          }
+        },
+        "channel": {
+          "input": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "title": "=view.id",
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.id"
+            }
+          }
+        },
+        "newChannel": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "New channel"
+            }
+          }
+        },
+        "search": {
+          "input": {
+            "q": {
+              "type": "string"
+            }
+          },
+          "title": "=view.q",
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.q"
+            }
+          }
+        }
+      }
+    }
+  }
+}

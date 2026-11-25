@@ -430,19 +430,39 @@ export interface View {
 }
 
 /**
- * One of the app's main sections: a view that takes no required input, the
- * name it is shown under, and when it is offered.
+ * One of the app's main sections: a view, the input it opens with, the name
+ * it is shown under, and when it is offered. With `each`, a repeated
+ * section: one section for each element of a list.
  */
-export interface NavigationEntry {
-  /** A declared view whose input has no required field. A view is listed at most once. */
+export interface NavigationSection {
+  /** A declared view. Two sections that have neither `each` nor `with` name different views. */
   view: string;
-  /** The section's name, evaluated with the base roots. */
+  /** The section's name, evaluated with the base roots and the names of `each`. */
   label: DynamicValue;
   /** A semantic icon name, as `meta.icon` takes. */
   icon?: string;
   /** The section is offered only while this is `true`. It decides what is offered, never what is allowed. */
   when?: Expression;
+  /** The input the view opens with, as the `with` of a `navigate` step. Without it the view takes no required input. */
+  with?: DynamicValue;
+  /** A whole number not below zero, or null: how many things wait in the section. */
+  count?: DynamicValue;
+  /** Offers the section once for each element of a list, as a node's `each` repeats the node. */
+  each?: NodeEach;
 }
+
+/** Main sections under a heading. A group holds no group. */
+export interface NavigationGroup {
+  /** The heading, evaluated with the base roots. */
+  group: DynamicValue;
+  /** The group and its sections are offered only while this is `true`. */
+  when?: Expression;
+  /** 1 to 12 sections or repeated sections. */
+  sections: NavigationSection[];
+}
+
+/** One entry of the main navigation: a section, a repeated section or a group. */
+export type NavigationEntry = NavigationSection | NavigationGroup;
 
 export interface VisualSurface {
   start: string;
@@ -769,6 +789,42 @@ export function isLifecycleTrigger(t: unknown): t is LifecycleTrigger { return t
 
 export function isControlNode(node: unknown): node is ControlNode { return has(node, 'control'); }
 export function isPartNode(node: unknown): node is PartNode { return has(node, 'part') && !has(node, 'control'); }
+
+/** Whether a navigation entry is a group of sections (it has `group`). */
+export function isNavigationGroup(entry: unknown): entry is NavigationGroup { return has(entry, 'group'); }
+
+/** A section a `navigation` list declares, where it is, and the group it is in. */
+export interface DeclaredSection {
+  section: Record<string, unknown>;
+  /** JSON Pointer of the section in the definition. */
+  pointer: string;
+  /** JSON Pointer of the group it is in, or null for an entry of the list itself. */
+  group: string | null;
+}
+
+/**
+ * Every section and repeated section a visual surface's `navigation` list
+ * declares, in order, inside groups too. Reads defensively: a value that is
+ * not an object is skipped, and so is a group inside a group.
+ */
+export function declaredSections(navigation: unknown): DeclaredSection[] {
+  const out: DeclaredSection[] = [];
+  if (!Array.isArray(navigation)) return out;
+  navigation.forEach((entry, i) => {
+    const p = `/surfaces/visual/navigation/${i}`;
+    if (!isObject(entry)) return;
+    if (!isNavigationGroup(entry)) {
+      out.push({ section: entry, pointer: p, group: null });
+      return;
+    }
+    const sections = entry['sections'];
+    if (!Array.isArray(sections)) return;
+    sections.forEach((s, j) => {
+      if (isObject(s) && !isNavigationGroup(s)) out.push({ section: s, pointer: `${p}/sections/${j}`, group: p });
+    });
+  });
+  return out;
+}
 
 export function isCapabilityGrant(grant: unknown): grant is CapabilityGrant { return has(grant, 'capability'); }
 export function isCodeGrant(grant: unknown): grant is CodeGrant { return has(grant, 'code') && !has(grant, 'capability'); }

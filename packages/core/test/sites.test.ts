@@ -255,3 +255,53 @@ test('walkDefinition visits the label and condition of each main section, outsid
     assert.equal(visit.roots.includes('view'), false, key);
   }
 });
+
+test('a repeated main section binds the names of its each for its own fields; a group\'s heading and condition see the base roots only', () => {
+  const nav: Definition = {
+    ...definition,
+    surfaces: {
+      visual: {
+        start: 'home',
+        navigation: [
+          { group: '=state.seed', when: 'size(state.rows) > 0', sections: [
+            { each: { in: 'state.rows', as: 'r', indexAs: 'i', key: 'r.id' }, view: 'home', with: { id: '=r.id' }, label: '=r.name', when: 'i < 9', count: '=r.unread' },
+            { each: { in: 'state.rows' }, view: 'home', label: '=item.name' },
+          ] },
+          { view: 'home', label: 'Home', count: 1 },
+        ],
+        views: { home: { input: { id: { type: 'string', required: false } }, body: { control: 'ui:text', props: { value: 'x' } } } },
+      },
+    },
+  } as never;
+  const { linked: l } = link(nav, new MemoryRegistry().add(catalog));
+  const found = new Map(expressionSites(l!).map((s) => [s.pointer, s]));
+  const site = (p: string): ExpressionSite => {
+    const s = found.get(p);
+    assert.ok(s, p);
+    return s;
+  };
+  const g = '/surfaces/visual/navigation/0';
+  const r = `${g}/sections/0`;
+  assert.equal(site(`${g}/group`).position, 'navigationGroup');
+  assert.equal(site(`${g}/when`).position, 'navigationWhen');
+  assert.deepEqual(site(`${g}/group`).locals, []);
+  assert.deepEqual(site(`${g}/group`).roots.sort(), [...BASE_ROOTS].sort());
+  assert.equal(site(`${r}/each/in`).position, 'navigationEach');
+  assert.deepEqual(site(`${r}/each/in`).locals, [], 'the list is evaluated outside the names it binds');
+  assert.equal(site(`${r}/each/key`).position, 'navigationEach');
+  for (const [field, position] of [['label', 'navigationLabel'], ['when', 'navigationWhen'], ['with', 'navigationWith'], ['count', 'navigationCount'], ['each/key', 'navigationEach']] as const) {
+    const s = site(`${r}/${field}`);
+    assert.equal(s.position, position, field);
+    assert.deepEqual(s.locals, ['r', 'i'], field);
+    assert.deepEqual(s.bindings.map((b) => [b.kind, b.pointer, b.source]), [['sectionEach', `${r}/each/as`, `${r}/each/in`], ['sectionEachIndex', `${r}/each/indexAs`, `${r}/each/in`]], field);
+    assert.equal(s.roots.includes('view'), false, field);
+    assert.equal(s.roots.includes('item'), false, field);
+  }
+  const plain = `${g}/sections/1`;
+  assert.ok(site(`${plain}/label`).roots.includes('item') && site(`${plain}/label`).roots.includes('index'), 'without as and indexAs, item and index stand for the element');
+  const elements = new Map<string, unknown>();
+  walkDefinition(l!, { site: (s, ctx) => elements.set(s.pointer, ctx.element) });
+  assert.deepEqual(elements.get(`${plain}/label`), { kind: 'sectionEach', pointer: `${plain}/each/in` });
+  assert.deepEqual(site('/surfaces/visual/navigation/1/label').locals, [], 'names of an each do not reach the next entry');
+  assert.equal(site('/surfaces/visual/navigation/1/count').position, 'navigationCount');
+});

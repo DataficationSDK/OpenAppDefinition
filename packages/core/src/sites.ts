@@ -9,7 +9,7 @@
 import { RESERVED_ROOTS } from '@openappdefinition/expr';
 import { controlContract } from './link.ts';
 import type { Linked } from './link.ts';
-import { stepKind } from './model.ts';
+import { isNavigationGroup, stepKind } from './model.ts';
 import { joinPointer } from './pointer.ts';
 import { asArray, asString, entriesOf, isObject, own } from './util.ts';
 import type { Obj } from './util.ts';
@@ -43,6 +43,10 @@ export type SitePosition =
   | 'exportInput'
   | 'navigationLabel'
   | 'navigationWhen'
+  | 'navigationWith'
+  | 'navigationCount'
+  | 'navigationEach'
+  | 'navigationGroup'
   | 'viewTitle'
   | 'viewStateInitial'
   | 'node'
@@ -51,7 +55,7 @@ export type SitePosition =
   | 'announce';
 
 /** How a local name was bound. */
-export type BindingKind = 'call' | 'run' | 'code' | 'let' | 'each' | 'eachIndex' | 'nodeEach' | 'nodeEachIndex' | 'slot';
+export type BindingKind = 'call' | 'run' | 'code' | 'let' | 'each' | 'eachIndex' | 'nodeEach' | 'nodeEachIndex' | 'sectionEach' | 'sectionEachIndex' | 'slot';
 
 /** A local name in scope, with where it was bound. */
 export interface LocalBinding {
@@ -60,13 +64,14 @@ export interface LocalBinding {
   /**
    * JSON Pointer of the key that binds the name in the definition: the `as`,
    * `let` or `indexAs` of a step, or the `each/as` or `each/indexAs` of a
-   * node. For a slot scope variable, the pointer of the node's slot.
+   * node or a navigation section. For a slot scope variable, the pointer of
+   * the node's slot.
    */
   pointer: string;
-  /** JSON Pointer of the step or node that binds the name. */
+  /** JSON Pointer of the step, node or navigation section that binds the name. */
   owner: string;
   /**
-   * For `each` and `nodeEach`, the pointer of the list expression whose
+   * For `each`, `nodeEach` and `sectionEach`, the pointer of the list expression whose
    * elements the name stands for. For `let`, the pointer of its `to`.
    */
   source?: string;
@@ -82,13 +87,14 @@ export interface LocalBinding {
 export interface ElementSource {
   /**
    * `each`: an `each` step without `as`; `nodeEach`: a node's `each` without
-   * `as`; `remove` and `patch`: the element under test
-   * in `where` and, for `patch`, in `with`; `flow`: the element of a
-   * collection flow.
+   * `as`; `sectionEach`: a navigation section's `each` without `as`;
+   * `remove` and `patch`: the element under test in `where` and, for
+   * `patch`, in `with`; `flow`: the element of a collection flow.
    */
-  kind: 'each' | 'nodeEach' | 'remove' | 'patch' | 'flow';
+  kind: 'each' | 'nodeEach' | 'sectionEach' | 'remove' | 'patch' | 'flow';
   /**
-   * The pointer of the list: the `each` expression or `each/in` of a node,
+   * The pointer of the list: the `each` expression, the `each/in` of a node
+   * or a navigation section,
    * the target path of the `remove` or `patch`, or the flow's
    * `over/collection`.
    */
@@ -422,11 +428,18 @@ class Walker {
     }
     const surfaces = own(def, 'surfaces');
     const visual = own(surfaces, 'visual');
-    // A main section's label and condition see the base roots, and no view.
+    // A main section's fields see the base roots and the names its each binds, and no view; a group's heading and condition see the base roots only.
     asArray(own(visual, 'navigation')).forEach((entry, i) => {
       const p = `/surfaces/visual/navigation/${i}`;
-      this.emit('dynamic', own(entry, 'label'), `${p}/label`, top('navigationLabel', BASE_ROOTS));
+      if (!isNavigationGroup(entry)) {
+        this.section(entry, p, top('navigationLabel', BASE_ROOTS));
+        return;
+      }
+      this.emit('dynamic', own(entry, 'group'), `${p}/group`, top('navigationGroup', BASE_ROOTS));
       this.emit('expression', own(entry, 'when'), `${p}/when`, top('navigationWhen', BASE_ROOTS));
+      asArray(own(entry, 'sections')).forEach((section, j) => {
+        if (!isNavigationGroup(section)) this.section(section, `${p}/sections/${j}`, top('navigationLabel', BASE_ROOTS));
+      });
     });
     for (const [viewName, view] of entriesOf(own(visual, 'views'))) {
       const p = joinPointer('/surfaces/visual/views', viewName);
@@ -445,6 +458,32 @@ class Walker {
     for (const [key, value] of entriesOf(own(voice, 'announce'))) {
       this.emit('dynamic', value, joinPointer('/surfaces/voice/announce', key), top('announce', [...BASE_ROOTS, 'event'], { announce: key }));
     }
+  }
+
+  /** A main section: its `each`, whose names its other fields see, then its label, condition, input and count. */
+  section(section: unknown, p: string, base: SiteContext): void {
+    if (!isObject(section)) return;
+    const each = section['each'];
+    let inner = base;
+    let bound = 0;
+    if (isObject(each)) {
+      this.emit('expression', each['in'], `${p}/each/in`, ctxWith(base, { position: 'navigationEach' }));
+      const as = asString(each['as']);
+      const indexAs = asString(each['indexAs']);
+      const bind: LocalBinding[] = [];
+      if (as !== undefined) bind.push(this.bindLocal({ name: as, kind: 'sectionEach', pointer: `${p}/each/as`, owner: p, source: `${p}/each/in` }));
+      if (indexAs !== undefined) bind.push(this.bindLocal({ name: indexAs, kind: 'sectionEachIndex', pointer: `${p}/each/indexAs`, owner: p, source: `${p}/each/in` }));
+      const change: Change = { addRoots: [...(as === undefined ? ['item'] : []), ...(indexAs === undefined ? ['index'] : [])] };
+      if (as === undefined) change.element = { kind: 'sectionEach', pointer: `${p}/each/in` };
+      inner = this.push(base, bind, change);
+      bound = bind.length;
+      this.emit('expression', each['key'], `${p}/each/key`, ctxWith(inner, { position: 'navigationEach' }));
+    }
+    this.emit('dynamic', section['label'], `${p}/label`, ctxWith(inner, { position: 'navigationLabel' }));
+    this.emit('expression', section['when'], `${p}/when`, ctxWith(inner, { position: 'navigationWhen' }));
+    this.emit('dynamic', section['with'], `${p}/with`, ctxWith(inner, { position: 'navigationWith' }));
+    this.emit('dynamic', section['count'], `${p}/count`, ctxWith(inner, { position: 'navigationCount' }));
+    this.pop(bound);
   }
 
   steps(steps: unknown, pointer: string, ctx: SiteContext, depth: number): void {

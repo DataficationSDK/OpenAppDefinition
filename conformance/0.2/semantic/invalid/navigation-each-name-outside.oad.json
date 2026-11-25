@@ -1,0 +1,91 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A group heading reads a name that only the repeated section inside it binds."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Channel": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "channels": {
+      "type": "Channel[]",
+      "initial": []
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "Home"
+        },
+        {
+          "group": "=c.name",
+          "sections": [
+            {
+              "each": {
+                "in": "state.channels",
+                "as": "c"
+              },
+              "view": "channel",
+              "label": "=c.name",
+              "with": {
+                "id": "=c.id"
+              }
+            }
+          ]
+        }
+      ],
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Home"
+            }
+          }
+        },
+        "channel": {
+          "input": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.id"
+            }
+          }
+        }
+      }
+    }
+  }
+}

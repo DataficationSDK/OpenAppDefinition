@@ -1,0 +1,86 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A repeated main section opens its view with an input of the wrong type."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Channel": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "channels": {
+      "type": "Channel[]",
+      "initial": []
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "navigation": [
+        {
+          "view": "home",
+          "label": "Home"
+        },
+        {
+          "each": {
+            "in": "state.channels",
+            "as": "c"
+          },
+          "view": "channel",
+          "label": "=c.name",
+          "with": {
+            "id": "=size(c.name)"
+          }
+        }
+      ],
+      "views": {
+        "home": {
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "Home"
+            }
+          }
+        },
+        "channel": {
+          "input": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "control": "t:label",
+            "props": {
+              "text": "=view.id"
+            }
+          }
+        }
+      }
+    }
+  }
+}
