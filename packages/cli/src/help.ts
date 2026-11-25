@@ -522,7 +522,8 @@ Opens the app as a person would see it, without a browser and without
 reaching anything real, and prints what they would see: what it asks to be
 allowed (every request is allowed, except those declined), its sections,
 what it keeps and for whom, each screen with its problem lines, and notes.
-With no acts, every main section is shown once.
+With no acts, every main section is shown once (of the sections one repeated
+section offers, the first).
 
 Options:
   --sample <file>         sample document that answers for services (default:
