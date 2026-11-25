@@ -34,6 +34,22 @@ async function created(drafts: Drafts): Promise<void> {
   assert.ok(r.ok, JSON.stringify(r));
 }
 
+test('histories set aside are pruned in the order they were set aside, also after the clock was set back', async (t) => {
+  const { folder, drafts } = await tempDrafts(t);
+  await created(drafts);
+  await fullHistory(folder, 'counter', MAX_HISTORY_ENTRIES);
+  // Set aside while the clock read a time far ahead of the one it reads now.
+  for (let i = 0; i < MAX_ROLLED_OVER; i++) writeFileSync(join(folder, 'counter', `app.oad.history.rolled-over-2999-01-0${i + 1}T00-00-00-000Z.json`), '{}');
+  const changed = await drafts.changeDraft({ name: 'counter', patch: [{ op: 'replace', path: '/state/count/initial', value: 7 }], intent: 'Start at seven', by: AGENT });
+  assert.ok(changed.ok, JSON.stringify(changed));
+  const aside = changed.historyStarted?.aside ?? '';
+  assert.equal(aside, 'app.oad.history.rolled-over-2999-01-05T00-00-00-001Z.json', 'named after the latest, though the clock reads an earlier time');
+  const rolled = listing(join(folder, 'counter')).filter((f) => f.startsWith('app.oad.history.rolled-over-'));
+  assert.ok(rolled.includes(aside), 'the history set aside last is kept');
+  assert.ok(!rolled.includes('app.oad.history.rolled-over-2999-01-01T00-00-00-000Z.json'), 'the one set aside first was dropped');
+  assert.equal(rolled.length, MAX_ROLLED_OVER);
+});
+
 test('a change that would take the history past 200 entries rolls it over first, and keeps at most 5 rolled over', async (t) => {
   const { folder, drafts } = await tempDrafts(t);
   await created(drafts);

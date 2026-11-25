@@ -2,19 +2,24 @@
  * What a change of a draft does, in plain words, and what of it the person
  * must be told. Working it out loads both versions of the definition (which
  * checks them) and compares them, and the comparison takes time that grows
- * faster than the definition, so it runs in a thread of its own, with a
- * bound on its memory, ended at a time limit whatever it is doing then. So
- * does taking back the last entry of a history, whose replay checks the
- * digest of the document after every entry. The caller's thread only starts
- * the thread and reads its result.
+ * faster than the definition, so it runs in a thread of the pool in
+ * `drafts-threads.ts`, with a bound on its memory, ended at a time limit
+ * whatever it is doing then. So do taking back the last entry of a history,
+ * whose replay checks the digest of the document after every entry, and
+ * timing the checks a start runs. The caller's thread only hands the job to
+ * a thread and reads its result.
  */
-import { Worker } from 'node:worker_threads';
+import { createHash } from 'node:crypto';
 import { digest } from '@openappdefinition/core';
 import type { History } from '@openappdefinition/core';
-import { loadSource, terminalText } from '@openappdefinition/host';
+import { HostError, loadSource, terminalText } from '@openappdefinition/host';
 import { explainChange, renderChange, renderText } from '@openappdefinition/inspect';
 import type { Change, ChangeExplanation, Line } from '@openappdefinition/inspect';
+import { readBounded } from './drafts-files.ts';
+import { MAX_THREADS, ThreadPool } from './drafts-threads.ts';
+import type { Ended } from './drafts-threads.ts';
 import { LOOK_HEAP_MB } from './look-thread.ts';
+import { MAX_LOOK_FILE_BYTES } from './look.ts';
 
 /** A change the person must be told about: it widens what the app may do, or adds or alters what it does outside itself. */
 export interface ToldChange {
@@ -34,13 +39,14 @@ export interface Explained {
   /** Why what the change widens could not be worked out; the person must then be told to look the app over. */
   toldUnknown?: string;
   /**
-   * How long loading the version after the change took in the thread, in
-   * milliseconds: its checks and the check of its sample document against
-   * it, which the host runs again as it starts it. Undefined when the thread
-   * was ended before it could say, or never ran: the version could not be
-   * checked in time.
+   * How long loading the version after the change took in the thread, with
+   * the files it loaded: its checks and the check of its sample document
+   * against it, which the host runs again as it starts it. Not a time when
+   * the thread was ended before it could say, or never ran.
    */
-  checkMs?: number;
+  timed?: Timed;
+  /** The work got no thread in time, since the threads were busy with other work: nothing of it was worked out. */
+  busy?: true;
   /**
    * The change removes something "Versioning, identity and history" in
    * core.md counts as breaking (an action, an action's input, an export or a
@@ -73,10 +79,56 @@ export interface CheckInput {
 
 /** Heap of the thread that works out a change, in megabytes: as much as a look's. */
 export const EXPLAIN_HEAP_MB = LOOK_HEAP_MB;
-/** Changes worked out at once in a process, at most; a further one waits its turn, which counts against its time. */
-export const MAX_EXPLAINING = 2;
+/** Threads that time checks, work out changes or take them back at once in a process, at most; a further job waits its turn, which does not count against its time. */
+export const MAX_EXPLAINING = MAX_THREADS;
 /** The entry of the thread a change is worked out in. */
 export const EXPLAIN_WORKER = new URL('./drafts-explain-worker.ts', import.meta.url);
+/** The threads of this process for the work on drafts, kept warm between jobs. */
+export const threads = new ThreadPool({ heapMb: EXPLAIN_HEAP_MB });
+
+/**
+ * What a timing of the checks a start runs gave: how long they took, in
+ * milliseconds, with the key of the files it loaded (see `timeKey`);
+ * 'not-in-time' when the thread was ended before it said, or failed;
+ * 'busy' when it got no thread in time; 'closed' when its store closed;
+ * 'changed' when the files it was given changed while it loaded them.
+ */
+export type Timed = { ms: number; key: string } | 'not-in-time' | 'busy' | 'closed' | 'changed';
+
+/**
+ * The key a time of a start's checks is kept under: the digest of the
+ * definition and the digest of the sample document's text, or that there is
+ * none. Two loads with the same key read the same definition and the same
+ * sample document.
+ */
+export function timeKey(definitionDigest: string, sampleText: string | undefined): string {
+  return `${definitionDigest} ${sampleText === undefined ? 'no-sample' : `sha256-${createHash('sha256').update(sampleText, 'utf8').digest('base64url')}`}`;
+}
+
+/** The definition's digest and the key of a definition file and sample document as they are read now; undefined when either cannot be read as one. */
+async function filesKey(definition: string, sample: string | false): Promise<{ digest: string; sample: unknown; key: string } | undefined> {
+  try {
+    const text = await readBounded(definition, MAX_LOOK_FILE_BYTES, 'definition');
+    if (text === undefined) return undefined;
+    const sampleText = sample === false ? undefined : await readBounded(sample, MAX_LOOK_FILE_BYTES, 'sample');
+    if (sample !== false && sampleText === undefined) return undefined;
+    const d = await digest(JSON.parse(text));
+    return { digest: d, sample: sampleText === undefined ? undefined : JSON.parse(sampleText), key: timeKey(d, sampleText) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a load read the files as `read` found them: the same definition, and the same sample document or none. */
+async function loadedAsRead(read: { digest: string; sample: unknown }, loaded: { definition: unknown; sample: unknown }): Promise<boolean> {
+  try {
+    if ((await digest(loaded.definition)) !== read.digest) return false;
+    if (read.sample === undefined || loaded.sample === undefined) return read.sample === loaded.sample;
+    return (await digest(loaded.sample)) === (await digest(read.sample));
+  } catch {
+    return false;
+  }
+}
 
 /** One line cleaned for a terminal, its leading indentation kept. */
 export function cleanIndented(line: string, max = 1000): string {
@@ -123,27 +175,35 @@ function toldOf(change: ChangeExplanation): ToldChange[] {
 /**
  * The work itself, as the thread runs it: loads both definitions confined
  * to `within`, makes sure each is the one the caller looked at, and compares
- * them. Never rejects.
+ * them. `loaded` is told how long the version after took to load, with the
+ * key of the files it loaded, or none when they changed meanwhile.
+ * `troubled` is told when something failed in a way a check does not fail.
+ * Never rejects.
  */
-export async function explainFiles(input: ExplainInput, loaded: (checkMs: number) => void = () => {}, beforeLoaded: () => void = () => {}): Promise<Explained> {
+export async function explainFiles(input: ExplainInput, loaded: (checkMs: number, key: string | undefined) => void = () => {}, beforeLoaded: () => void = () => {}, troubled: () => void = () => {}): Promise<Explained> {
   try {
     const source = (definition: string, sample: string | false = false) => ({ definition, sample, confined: true, within: input.within, data: input.data });
     // The version after is loaded and timed even when the version before does not load: the time is what a start costs.
     let was: Awaited<ReturnType<typeof loadSource>> | undefined;
     try {
       was = await loadSource(source(input.before));
-    } catch {
+    } catch (e) {
+      if (!expected(e)) troubled();
       was = undefined;
     }
     beforeLoaded();
+    const read = await filesKey(input.after, input.afterSample ?? false);
     const at = performance.now();
     let now: Awaited<ReturnType<typeof loadSource>> | undefined;
     try {
       now = await loadSource(source(input.after, input.afterSample ?? false));
-    } catch {
+    } catch (e) {
+      if (!expected(e)) troubled();
       now = undefined;
     }
-    loaded(Math.ceil(performance.now() - at));
+    const checkMs = Math.ceil(performance.now() - at);
+    const kept = read !== undefined && (now === undefined ? (await filesKey(input.after, input.afterSample ?? false))?.key === read.key : await loadedAsRead(read, now));
+    loaded(checkMs, kept ? read.key : undefined);
     if (was === undefined || now === undefined) return { told: [], toldUnknown: 'the change could not be compared with the definition before it' };
     if ((await digest(was.definition)) !== input.beforeDigest || (await digest(now.definition)) !== input.afterDigest) {
       return { told: [], toldUnknown: 'the files changed while the change was worked out, so what it widens could not be told' };
@@ -153,43 +213,14 @@ export async function explainFiles(input: ExplainInput, loaded: (checkMs: number
     const shown = breaking && input.majorIfBreaking === true ? { ...change, summary: change.summary.filter((l) => l.topic !== 'breaking' && l.topic !== 'version') } : change;
     return { explanation: cleanLines(renderChange(shown), 120, 8000), told: toldOf(change), ...(breaking ? { breaking: true } : {}) };
   } catch {
+    troubled();
     return { told: [], toldUnknown: 'the change could not be compared with the definition before it' };
   }
 }
 
-let running = 0;
-const waiting: (() => void)[] = [];
-
-/** Waits for a turn, until `endsAt` at most, or until `signal` is aborted. True once the turn has come. */
-function turn(endsAt: number, signal?: AbortSignal): Promise<boolean> | boolean {
-  if (signal?.aborted === true) return false;
-  if (running < MAX_EXPLAINING) {
-    running++;
-    return true;
-  }
-  return new Promise<boolean>((resolve) => {
-    const go = (): void => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', leave);
-      running++;
-      resolve(true);
-    };
-    const leave = (): void => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', leave);
-      const at = waiting.indexOf(go);
-      if (at >= 0) waiting.splice(at, 1);
-      resolve(false);
-    };
-    const timer = setTimeout(leave, Math.max(0, endsAt - Date.now()));
-    signal?.addEventListener('abort', leave, { once: true });
-    waiting.push(go);
-  });
-}
-
-function done(): void {
-  running--;
-  waiting.shift()?.();
+/** Whether an error is one a load gives for a definition or a file it refuses: the thread that gave it may be used again. */
+function expected(e: unknown): boolean {
+  return e instanceof HostError;
 }
 
 function unknown(why: string): Explained {
@@ -214,141 +245,109 @@ function fromThread(m: unknown): Explained | undefined {
   return out;
 }
 
-/** Why a thread gave no result: 'closed' when the store that started it was closed. */
-type Ended = 'limit' | 'memory' | 'failed' | 'unreadable' | 'closed';
+/** A time a thread posted: whole milliseconds and the key of what it loaded, or 'changed' when it loaded files that changed meanwhile. */
+function timedOf(m: Record<string, unknown>): Timed | undefined {
+  const ms = m['checkMs'];
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return undefined;
+  const key = m['key'];
+  return typeof key === 'string' && key.length <= 200 ? { ms: Math.ceil(ms), key } : 'changed';
+}
+
+/** A time from why a thread gave none. */
+function untimed(why: Ended): Timed {
+  return why === 'busy' ? 'busy' : why === 'closed' ? 'closed' : 'not-in-time';
+}
 
 /** Why the work of a change was not worked out when its store was closed. */
 const CLOSED_WORDS = 'working out what the change does was stopped because the server is closing';
 
-/**
- * Runs one job in a thread of its own, started from `entry`, with a bound
- * on its memory, and ends the thread at `endsAt` or once `handle` takes a
- * message as the result, whatever the thread is doing then, or at once
- * when `signal` is aborted. Never rejects.
- */
-function runWorker<T>(entry: URL, data: unknown, endsAt: number, handle: (m: Record<string, unknown>) => T | undefined, ended: (why: Ended) => T, started?: () => void, signal?: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve) => {
-    if (signal?.aborted === true) {
-      resolve(ended('closed'));
-      return;
-    }
-    let worker: Worker;
-    try {
-      worker = new Worker(entry, {
-        workerData: data,
-        // The thread's own output is taken and dropped, and it is given no environment of the process.
-        stdout: true,
-        stderr: true,
-        env: {},
-        resourceLimits: { maxOldGenerationSizeMb: EXPLAIN_HEAP_MB, maxYoungGenerationSizeMb: 64, stackSizeMb: 4 },
-      });
-    } catch {
-      resolve(ended('failed'));
-      return;
-    }
-    worker.stdout.resume();
-    worker.stderr.resume();
-    let settled = false;
-    const finish = (r: T): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', close);
-      worker.terminate().then(
-        () => resolve(r),
-        () => resolve(r),
-      );
-    };
-    const timer = setTimeout(() => finish(ended('limit')), Math.max(0, endsAt - Date.now()));
-    const close = (): void => finish(ended('closed'));
-    signal?.addEventListener('abort', close, { once: true });
-    worker.on('online', () => started?.());
-    worker.on('message', (m: unknown) => {
-      const r = handle(m !== null && typeof m === 'object' ? (m as Record<string, unknown>) : {});
-      if (r !== undefined) finish(r);
-    });
-    worker.on('messageerror', () => finish(ended('unreadable')));
-    worker.on('error', (e) => finish(ended((e as { code?: unknown } | null)?.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'memory' : 'failed')));
-    worker.on('exit', () => finish(ended('failed')));
-  });
+/** Where a job of a draft runs, and how long it may wait for its thread. */
+export interface ThreadOptions {
+  /** The entry of the thread; for a test that stands in for it. Default the tools' own. */
+  entry?: URL;
+  /** Ends the job at once when aborted. */
+  signal?: AbortSignal;
+  /** How long the job waits for a thread, at most, in milliseconds. Default the pool's. */
+  waitMs?: number;
+  /** Told once the thread has begun the job. */
+  started?: () => void;
 }
 
 /**
- * Works out what a change does in a thread of its own, started from
- * `entry`, and ends the thread at `timeoutMs`, counted from the call, or
- * when it fails. Never rejects: when no result comes, the result says why in
- * `toldUnknown`. `started` is told once the thread runs. A thread still
- * running when `signal` is aborted is ended at once.
+ * Works out what a change does in a thread of the pool, ended at
+ * `timeoutMs`, counted from when the thread begins it, or when it fails.
+ * Never rejects: when no result comes, the result says why in
+ * `toldUnknown`, or that it got no thread in time in `busy`.
  */
-export async function explainInThread(input: ExplainInput, timeoutMs: number, options: { entry?: URL; started?: () => void; signal?: AbortSignal } = {}): Promise<Explained> {
-  const endsAt = Date.now() + timeoutMs;
-  const limit = `working out what the change does reached its time limit of ${timeoutMs} ms and was stopped`;
-  if (!(await turn(endsAt, options.signal))) return unknown(options.signal?.aborted === true ? CLOSED_WORDS : `${limit} while it waited for its turn (at most ${MAX_EXPLAINING} changes are worked out at once)`);
-  let checkMs: number | undefined;
-  const withCheck = (r: Explained): Explained => (checkMs === undefined ? r : { ...r, checkMs });
-  const words: Record<Ended, string> = {
-    limit,
+export async function explainInThread(input: ExplainInput, timeoutMs: number, options: ThreadOptions = {}): Promise<Explained> {
+  let timed: Timed | undefined;
+  const withTime = (r: Explained): Explained => (timed === undefined ? r : { ...r, timed });
+  const words: Record<Exclude<Ended, 'busy'>, string> = {
+    limit: `working out what the change does reached its time limit of ${timeoutMs} ms and was stopped`,
     memory: `working out what the change does ran out of memory (it may use ${EXPLAIN_HEAP_MB} MB) and was stopped`,
     failed: 'working out what the change does stopped because something went wrong inside it',
     unreadable: 'working out what the change does gave no result the tools could read',
     closed: CLOSED_WORDS,
   };
-  try {
-    return await runWorker<Explained>(
-      options.entry ?? EXPLAIN_WORKER,
-      { job: 'explain', input },
-      endsAt,
-      (m) => {
-        // The thread says when the version before has loaded, then how long the version after took to load and check.
-        if (m['kind'] === 'before-loaded') return undefined;
-        if (m['kind'] === 'loaded') {
-          const ms = m['checkMs'];
-          if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) checkMs = Math.ceil(ms);
-          return undefined;
-        }
-        return withCheck((m['kind'] === 'result' ? fromThread(m['result']) : undefined) ?? unknown(words.unreadable));
-      },
-      (why) => withCheck(unknown(words[why])),
-      options.started,
-      options.signal,
-    );
-  } finally {
-    done();
-  }
+  return threads.run<Explained>({
+    entry: options.entry ?? EXPLAIN_WORKER,
+    job: 'explain',
+    input,
+    timeoutMs,
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.started === undefined ? {} : { started: options.started }),
+    handle: (m) => {
+      // The thread says when the version before has loaded, then how long the version after took to load and check.
+      if (m['kind'] === 'before-loaded') return undefined;
+      if (m['kind'] === 'loaded') {
+        timed = timedOf(m);
+        return undefined;
+      }
+      const result = m['kind'] === 'result' ? fromThread(m['result']) : undefined;
+      return { result: withTime(result ?? unknown(words.unreadable)), clean: result !== undefined };
+    },
+    ended: (why) => (why === 'busy' ? { told: [], busy: true } : withTime(unknown(words[why]))),
+  });
 }
 
-/** Loads a definition with its sample document, as the host does as it starts it, and gives how long that took in milliseconds. Throws what the load throws. */
-export async function checkFiles(input: CheckInput): Promise<number> {
+/** Loads a definition with its sample document, as the host does as it starts it, and gives how long that took in milliseconds, with the key of the files it loaded. */
+export async function checkFiles(input: CheckInput): Promise<{ checkMs: number; key: string | undefined; clean: boolean }> {
+  const read = await filesKey(input.definition, input.sample);
   const at = performance.now();
-  await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data });
-  return Math.ceil(performance.now() - at);
+  let loaded: Awaited<ReturnType<typeof loadSource>> | undefined;
+  let clean = true;
+  try {
+    loaded = await loadSource({ definition: input.definition, sample: input.sample, confined: true, within: input.within, data: input.data });
+  } catch (e) {
+    // A load that fails took its time too: the host's start fails the same way, after as long.
+    clean = expected(e);
+  }
+  const checkMs = Math.ceil(performance.now() - at);
+  const kept = read !== undefined && (loaded === undefined ? (await filesKey(input.definition, input.sample))?.key === read.key : await loadedAsRead(read, loaded));
+  return { checkMs, key: kept ? read.key : undefined, clean };
 }
 
 /**
  * How long the checks a start runs take for a definition and its sample
- * document, timed in a thread of its own ended at `timeoutMs`: a number of
- * milliseconds, or undefined when the thread could not say in time. Never
- * rejects. A thread still running when `signal` is aborted is ended at once.
+ * document, timed in a thread of the pool ended at `timeoutMs`, counted
+ * from when the thread begins it, with the key of the files it loaded.
+ * Never rejects.
  */
-export async function checkInThread(input: CheckInput, timeoutMs: number, entry: URL = EXPLAIN_WORKER, signal?: AbortSignal): Promise<number | undefined> {
-  const endsAt = Date.now() + timeoutMs;
-  if (!(await turn(endsAt, signal))) return undefined;
-  try {
-    return await runWorker<number | undefined>(
-      entry,
-      { job: 'check', input },
-      endsAt,
-      (m) => {
-        const ms = m['checkMs'];
-        return m['kind'] === 'checked' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.ceil(ms) : undefined;
-      },
-      () => undefined,
-      undefined,
-      signal,
-    );
-  } finally {
-    done();
-  }
+export function checkInThread(input: CheckInput, timeoutMs: number, options: ThreadOptions = {}): Promise<Timed> {
+  return threads.run<Timed>({
+    entry: options.entry ?? EXPLAIN_WORKER,
+    job: 'check',
+    input,
+    timeoutMs,
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    handle: (m) => {
+      const timed = m['kind'] === 'checked' ? timedOf(m) : undefined;
+      return { result: timed ?? 'not-in-time', clean: timed !== undefined };
+    },
+    ended: untimed,
+  });
 }
 
 /** What taking back the last entry of a history gives, as `undoLast` gives it, or why it could not be worked out. */
@@ -356,27 +355,27 @@ export type Undone = { ok: true; history: History; document: unknown } | { ok: f
 
 /**
  * Takes back the last entry of a history with core's `undoLast`, in a thread
- * of its own ended at `timeoutMs`: replaying a history checks the digest of
- * the document after every entry, which takes time that grows with the
- * entries and the size of the document. Never rejects. A thread still
- * running when `signal` is aborted is ended at once.
+ * of the pool ended at `timeoutMs`, counted from when the thread begins it:
+ * replaying a history checks the digest of the document after every entry,
+ * which takes time that grows with the entries and the size of the
+ * document. Never rejects.
  */
-export async function undoInThread(input: { history: History; current: unknown; base?: unknown }, timeoutMs: number, entry: URL = EXPLAIN_WORKER, signal?: AbortSignal): Promise<Undone> {
-  const endsAt = Date.now() + timeoutMs;
-  if (!(await turn(endsAt, signal))) return { ok: false, why: signal?.aborted === true ? 'closed' : 'limit' };
-  try {
-    return await runWorker<Undone>(
-      entry,
-      { job: 'undo', input },
-      endsAt,
-      (m) => (m['kind'] === 'undone' && isHistory(m['history']) ? { ok: true, history: m['history'], document: m['document'] } : m['kind'] === 'not-undone' ? { ok: false, why: 'replay' } : { ok: false, why: 'unreadable' }),
-      (why) => ({ ok: false, why }),
-      undefined,
-      signal,
-    );
-  } finally {
-    done();
-  }
+export function undoInThread(input: { history: History; current: unknown; base?: unknown }, timeoutMs: number, options: ThreadOptions = {}): Promise<Undone> {
+  return threads.run<Undone>({
+    entry: options.entry ?? EXPLAIN_WORKER,
+    job: 'undo',
+    input,
+    timeoutMs,
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    handle: (m) =>
+      m['kind'] === 'undone' && isHistory(m['history'])
+        ? { result: { ok: true, history: m['history'], document: m['document'] }, clean: true }
+        : m['kind'] === 'not-undone'
+          ? { result: { ok: false, why: 'replay' }, clean: true }
+          : { result: { ok: false, why: 'unreadable' }, clean: false },
+    ended: (why) => ({ ok: false, why }),
+  });
 }
 
 function isHistory(v: unknown): v is History {

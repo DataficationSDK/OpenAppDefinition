@@ -7,18 +7,32 @@
  *                        timing the checks of that version runs as the tools' own thread does
  *     STALLS_TIMED       both working it out and timing its checks never say how long the checks took
  *     STALLS_TAKEN_BACK  taking back a change of the app at that definition never finishes
- *     REPORTS_SAMPLE     working it out or timing its checks says they took 7777 ms when a sample document is
- *                        given and 1111 ms when none is, and the change is told as one that widens nothing
+ *     REPORTS_SAMPLE     working it out or timing its checks runs as the tools' own thread does, but says they
+ *                        took 7777 ms when a sample document is given and 1111 ms when none is
+ *     STALLS_HELD        timing its checks waits until a file named "released" is in the app's folder, then runs as
+ *                        the tools' own thread does
  *
- * Any other job runs as the tools' own thread runs it.
+ * Any other job runs as the tools' own thread runs it. Four jobs of its own
+ * are for the tests of the threads themselves:
+ *
+ *     count     says how many times this module was loaded in this thread, and how many jobs the thread ran
+ *     hold      never answers
+ *     describe  says the description of the definition file it is given
+ *     late      says "late" as its answer, then posts that answer again, under its own number, as the next
+ *               job begins
  */
-import { readFileSync } from 'node:fs';
-import { parentPort, workerData } from 'node:worker_threads';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { runJob, serve } from '../src/drafts-explain-worker.ts';
+import type { Post } from '../src/drafts-explain-worker.ts';
 
 export const STALLS_WORKED_OUT = 'Stalls when a change to it is worked out.';
 export const STALLS_TIMED = 'Stalls when its checks are timed.';
 export const STALLS_TAKEN_BACK = 'Stalls when a change of it is taken back.';
 export const REPORTS_SAMPLE = 'Says whether its checks were given a sample.';
+export const STALLS_HELD = 'Waits to be released when its checks are timed.';
+/** The file that releases the timing of an app described as STALLS_HELD, in its folder. */
+export const RELEASED_FILE = 'released';
 
 function descriptionOf(value: unknown): unknown {
   return (value as { meta?: { description?: unknown } } | null)?.meta?.description;
@@ -32,24 +46,41 @@ function describedIn(path: unknown): unknown {
   }
 }
 
-const data = (workerData ?? {}) as { job?: unknown; input?: Record<string, unknown> };
-const port = parentPort;
-const stall = (): void => {
-  setInterval(() => {}, 60_000);
-};
-if (port !== null && data.job === 'explain' && [STALLS_WORKED_OUT, STALLS_TIMED].includes(describedIn(data.input?.['after']) as string)) {
-  port.postMessage({ kind: 'before-loaded' });
-  stall();
-} else if (port !== null && data.job === 'check' && describedIn(data.input?.['definition']) === STALLS_TIMED) {
-  stall();
-} else if (port !== null && data.job === 'undo' && descriptionOf(data.input?.['current']) === STALLS_TAKEN_BACK) {
-  stall();
-} else if (port !== null && data.job === 'explain' && describedIn(data.input?.['after']) === REPORTS_SAMPLE) {
-  port.postMessage({ kind: 'before-loaded' });
-  port.postMessage({ kind: 'loaded', checkMs: typeof data.input?.['afterSample'] === 'string' ? 7777 : 1111 });
-  port.postMessage({ kind: 'result', result: { told: [] } });
-} else if (port !== null && data.job === 'check' && describedIn(data.input?.['definition']) === REPORTS_SAMPLE) {
-  port.postMessage({ kind: 'checked', checkMs: typeof data.input?.['sample'] === 'string' ? 7777 : 1111 });
-} else if (port !== null) {
-  await import('../src/drafts-explain-worker.ts');
+const shared = globalThis as { standInLoads?: number };
+shared.standInLoads = (shared.standInLoads ?? 0) + 1;
+let ran = 0;
+let stale: (() => void) | undefined;
+const never = (): Promise<void> => new Promise<void>(() => {});
+
+async function standIn(job: unknown, data: unknown, post: Post): Promise<void> {
+  stale?.();
+  stale = undefined;
+  ran++;
+  const input = (data ?? {}) as Record<string, unknown>;
+  if (job === 'count') return post({ kind: 'counted', loads: shared.standInLoads, ran });
+  if (job === 'hold') return never();
+  if (job === 'describe') return post({ kind: 'described', description: describedIn(input['definition']) });
+  if (job === 'late') {
+    post({ kind: 'described', description: 'late' });
+    stale = () => post({ kind: 'described', description: 'late' });
+    return;
+  }
+  if (job === 'explain' && [STALLS_WORKED_OUT, STALLS_TIMED].includes(describedIn(input['after']) as string)) {
+    post({ kind: 'before-loaded' });
+    return never();
+  }
+  if (job === 'check' && describedIn(input['definition']) === STALLS_TIMED) return never();
+  if (job === 'check' && describedIn(input['definition']) === STALLS_HELD) {
+    const released = join(dirname(String(input['definition'])), RELEASED_FILE);
+    while (!existsSync(released)) await new Promise((r) => setTimeout(r, 20));
+  }
+  if (job === 'undo' && descriptionOf(input['current']) === STALLS_TAKEN_BACK) return never();
+  const reports = (job === 'explain' && describedIn(input['after']) === REPORTS_SAMPLE) || (job === 'check' && describedIn(input['definition']) === REPORTS_SAMPLE);
+  if (reports) {
+    const ms = typeof (job === 'explain' ? input['afterSample'] : input['sample']) === 'string' ? 7777 : 1111;
+    return runJob(job, data, (m) => post(m['kind'] === 'loaded' || m['kind'] === 'checked' ? { ...m, checkMs: ms } : m));
+  }
+  return runJob(job, data, post);
 }
+
+serve(standIn);

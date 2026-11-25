@@ -185,11 +185,32 @@ function stamp(now: Date): string {
   return now.toISOString().replace(/[:.]/g, '-');
 }
 
-/** A name for a history moved aside, which says why, and which no file of the folder holds yet. */
+/** The time a stamp names, in milliseconds, or undefined when it is not one `stamp` writes. */
+function stampTime(text: string): number | undefined {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(text);
+  if (m === null) return undefined;
+  const ms = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * A name for a history moved aside, which says why, and which no file of
+ * the folder holds yet. Its time is the clock's, or one millisecond after
+ * the latest time a history set aside for the same reason is named by, when
+ * that is later: names then sort in the order the histories were set aside,
+ * also when the clock was set back between two of them.
+ */
 export async function asideName(folder: string, why: 'rolled-over' | 'unreadable', now: Date): Promise<string> {
   const prefix = why === 'rolled-over' ? ROLLED_PREFIX : UNREADABLE_PREFIX;
-  const names = new Set(await readdir(folder).catch(() => [] as string[]));
-  const first = `${prefix}${stamp(now)}`;
+  const all = await readdir(folder).catch(() => [] as string[]);
+  const names = new Set(all);
+  let at = now.getTime();
+  for (const n of all) {
+    if (!n.startsWith(prefix)) continue;
+    const t = stampTime(/^(.*?)(?:-[0-9]+)?\.json$/.exec(n.slice(prefix.length))?.[1] ?? '');
+    if (t !== undefined && t >= at) at = t + 1;
+  }
+  const first = `${prefix}${stamp(new Date(Math.min(at, 8.64e15)))}`;
   let name = `${first}.json`;
   for (let n = 2; names.has(name); n++) name = `${first}-${n}.json`;
   return name;
@@ -198,7 +219,8 @@ export async function asideName(folder: string, why: 'rolled-over' | 'unreadable
 /**
  * The histories moved aside in a draft folder for one reason, oldest first:
  * by the time in the name, then by the number `asideName` adds to a second
- * name of the same time.
+ * name of the same time. Since `asideName` never names one before the
+ * latest, this is the order they were set aside in.
  */
 export async function setAside(folder: string, why: 'rolled-over' | 'unreadable'): Promise<string[]> {
   const prefix = why === 'rolled-over' ? ROLLED_PREFIX : UNREADABLE_PREFIX;

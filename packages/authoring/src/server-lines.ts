@@ -16,7 +16,9 @@ export const LINE_HEAD_BYTES = 4096;
  * value of the member `id` of the top-level object, when it is a number, a
  * string of at most 200 characters or null, and lies within `head`;
  * otherwise null. The head is read as far as it goes, without parsing the
- * rest of the message.
+ * rest of the message. A head whose top-level object has a second member
+ * named `id`, written plainly or with escapes, gives null: a parser of the
+ * whole message would take the last one, so neither is the request's id.
  */
 export function idInHead(head: string): string | number | null {
   const n = head.length;
@@ -36,10 +38,20 @@ export function idInHead(head: string): string | number | null {
     }
     return undefined;
   };
+  /** A member name with its escapes read, or undefined when they cannot be. */
+  const keyOf = (raw: string): string | undefined => {
+    if (!raw.includes('\\')) return raw;
+    try {
+      return JSON.parse(`"${raw}"`) as string;
+    } catch {
+      return undefined;
+    }
+  };
   skipSpace();
   if (head[i] !== '{') return null;
   i++;
   let depth = 1;
+  let found: string | number | undefined;
   // Whether the next string is a member name of the top-level object: right after its "{" or one of its ",".
   let expectKey = true;
   while (i < n) {
@@ -47,32 +59,42 @@ export function idInHead(head: string): string | number | null {
     if (c === '"') {
       const atKey = depth === 1 && expectKey;
       const s = readString();
-      if (s === undefined) return null;
+      // The head ends inside a string: the id is the one found before it, if any.
+      if (s === undefined) return found ?? null;
       if (!atKey) continue;
       expectKey = false;
       skipSpace();
+      if (i >= n) return found ?? null;
       if (head[i] !== ':') return null;
       i++;
       skipSpace();
-      if (s !== 'id') continue;
+      if (keyOf(s) !== 'id') continue;
+      // A second id member: the request has no id the server can answer to.
+      if (found !== undefined) return null;
       if (head[i] === '"') {
         const value = readString();
-        return value !== undefined && value.length <= 200 && !value.includes('\\') ? value : null;
+        if (value === undefined || value.length > 200 || value.includes('\\')) return null;
+        found = value;
+        continue;
       }
       const m = /^(-?(?:0|[1-9]\d{0,15})(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,}]/.exec(head.slice(i, i + 64));
       const num = m === null ? NaN : Number(m[1]);
       // An integer too large to keep exactly as a number, however it is written, would be answered rounded, as another id: null instead.
       if (Number.isInteger(num) && !Number.isSafeInteger(num)) return null;
-      return Number.isFinite(num) ? num : null;
+      if (!Number.isFinite(num)) return null;
+      found = num;
+      i += m![1]!.length;
+      continue;
     }
     if (c === '{' || c === '[') depth++;
     else if (c === '}' || c === ']') {
       depth--;
-      if (depth === 0) return null;
+      if (depth === 0) return found ?? null;
     } else if (c === ',' && depth === 1) expectKey = true;
     i++;
   }
-  return null;
+  // The head ended inside the message: the id is the one member named so in it.
+  return found ?? null;
 }
 
 /** A line that was too long to read: its length in bytes and the id its head gave. */

@@ -56,7 +56,7 @@ export interface AuthoringServerOptions {
   lookTimeoutMs?: number;
   /** The time limit for working out what a change does, in milliseconds. Default: the time limit of a look. */
   explainTimeoutMs?: number;
-  /** The longest the checks of a changed version may have taken, in its thread, for it to be started, in milliseconds. Default 5000. */
+  /** The longest the checks of a version, with its sample document, may have taken in a thread for it to be started, in milliseconds. Default 2000. */
   maxStartCheckMs?: number;
   /** The entry of the threads the drafts' work runs in; for a test that stands in for them. Default: the tools' own. */
   threadEntry?: URL;
@@ -161,7 +161,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (replaced.state !== 'not-running') return false;
     const looked = await drafts.ensureLooked(name);
     if (!looked.ok) return false;
-    const ms = drafts.checkTime(name, looked.digest);
+    const ms = drafts.checkTime(name, looked.digest, looked.key);
     return typeof ms === 'number' && ms <= (options.maxStartCheckMs ?? MAX_START_CHECK_MS);
   };
   /** The result of a tool that carries the screen, with the screen's data for a client that draws screens. */
@@ -417,7 +417,10 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (all.length === 0) return text(['There are no apps yet. create_app makes one.']);
     const shows = showsApps();
     const lines = all.slice(0, 200).map((d) => {
-      const state = shows ? (runs.isRunning(d.name) ? 'open in a browser' : 'not open in a browser') : runs.isRunning(d.name) ? 'running' : 'not running in this server';
+      const run = runs.isRunning(d.name) ? runs.startedWith(d.name) : undefined;
+      // The version that runs is not the files' when the newest version was not started.
+      const behind = run !== undefined && run.version !== '' && d.app !== undefined && run.version !== d.app.version;
+      const state = shows ? (run === undefined ? 'not open in a browser' : 'open in a browser') : run === undefined ? 'not running in this server' : behind ? `running version ${run.version}, not the version its files hold` : 'running';
       return d.app !== undefined ? `${d.name}: "${d.app.name}", version ${d.app.version}, ${state}` : `${d.name}: cannot be read (${d.problem ?? 'unknown'}), ${state}`;
     });
     if (all.length > 200) lines.push(`and ${all.length - 200} more`);

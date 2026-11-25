@@ -141,6 +141,18 @@ test('the id of a message too long to read is found in its head, at the top leve
   assert.equal(idInHead('yyyyyy'), null);
 });
 
+test('a head whose top-level object names id twice gives no id, as a parser of the whole message would take the last', () => {
+  assert.equal(idInHead('{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/call"}'), null);
+  assert.equal(idInHead('{"jsonrpc":"2.0","id":"a","id":"b","method":"x"}'), null);
+  assert.equal(idInHead('{"id":1,"method":"x","id":"b","params":{"x":"'), null);
+  // A member name written with escapes is the same name.
+  assert.equal(idInHead('{"id":1,"\\u0069d":2,"method":"x"}'), null);
+  assert.equal(idInHead('{"\\u0069d":5,"method":"x"}'), 5);
+  // An id inside a value below the top level is not a second one.
+  assert.equal(idInHead('{"id":4,"params":{"id":5},"method":"x"}'), 4);
+  assert.equal(idInHead('{"id":4,"params":{"arguments":{"id":"'), 4);
+});
+
 test('a line of exactly the bound is taken with a carriage return before its newline as without one, and one byte more is not', async () => {
   const run = (chunks: string[]): Promise<{ out: string[]; refused: LongLine[] }> =>
     new Promise((resolve) => {

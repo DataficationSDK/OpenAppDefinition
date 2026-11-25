@@ -6,14 +6,15 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { MAX_START_CHECK_MS } from '../src/server-runs.ts';
 import { counter, readDefinition, readHistoryFile, slow, until } from './drafts-fixtures.ts';
 import { REPORTS_SAMPLE, STALLS_TAKEN_BACK, STALLS_TIMED, STALLS_WORKED_OUT } from './drafts-thread-entry.ts';
 import { addressIn, connected, statusAt } from './server-helpers.ts';
 
 /** A stand-in for the thread a draft's work runs in, which stalls as a test asks. */
 const STAND_IN = new URL('./drafts-thread-entry.ts', import.meta.url);
-/** Why a version whose checks were never timed is not started, at the default bound of 5000 ms. */
-const UNTIMED = "it could not be checked in time in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most 5000 ms; open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app";
+/** Why a version whose checks were never timed is not started, at the default bound. */
+const UNTIMED = `it could not be checked in time in a thread of its own, and the host checks it again on this server's own thread as it starts it, which the server does only when that takes at most ${MAX_START_CHECK_MS} ms; open_app checks it again and starts it when that is quick enough, or make the definition smaller or simpler with change_app`;
 
 test('while a change of a definition built to be slow is worked out, the server answers other calls', async (t) => {
   const c = await connected(t);
