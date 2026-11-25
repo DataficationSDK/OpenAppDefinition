@@ -123,6 +123,20 @@ test('the definition folder is searched only at its top level', async (t) => {
   assert.ok(source.registry.definition('com.example.hostcounter', '*') !== undefined);
 });
 
+test('a file in the definition folder whose name begins with a dot is not a document beside the app, in a confined load or not', async (t) => {
+  for (const confined of [false, true]) {
+    const dir = tempDir(t);
+    const path = writeApp(dir, counterDefinition());
+    writeFileSync(join(dir, '.hidden.oad.json'), JSON.stringify({ ...counterDefinition(), id: 'com.example.hidden' }));
+    writeFileSync(join(dir, '.broken.oadcatalog.json'), '{"oad":');
+    writeFileSync(join(dir, 'shown.oad.json'), JSON.stringify({ ...counterDefinition(), id: 'com.example.shown' }));
+    const source = await loadSource({ definition: path, ...(confined ? { confined: true } : {}) });
+    assert.equal(source.registry.definition('com.example.hidden', '*'), undefined, `confined: ${confined}`);
+    assert.ok(source.registry.definition('com.example.shown', '*') !== undefined, `confined: ${confined}`);
+    assert.ok(!source.warnings.some((w) => w.includes('.broken')), `a hidden file is not read, so it gives no warning: ${source.warnings.join('; ')}`);
+  }
+});
+
 test('bad options are host.options errors', async (t) => {
   const dir = tempDir(t);
   const path = writeApp(dir, counterDefinition());

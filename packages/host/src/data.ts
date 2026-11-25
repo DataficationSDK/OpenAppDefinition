@@ -25,7 +25,7 @@
  * one: opening fails with a `HostError` that says how to start over.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, linkSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { AuditLog, GrantStore, openSnapshot, sealSnapshot } from '@openappdefinition/grants';
@@ -520,30 +520,139 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+/** How long taking the lock keeps trying while it is gone, not yet written, or being taken away from a process that ended, in milliseconds. */
+const LOCK_TRY_MS = 3000;
+/** The pause between two tries, in milliseconds. */
+const LOCK_PAUSE_MS = 2;
+/** A lock file still unwritten after this long was left by a process that ended while it wrote it, in milliseconds. */
+const UNWRITTEN_LOCK_MS = 5000;
+/** The longest lock read: a process number and a newline. */
+const MAX_LOCK_BYTES = 32;
+
+type LockSeen = { kind: 'gone' } | { kind: 'pid'; pid: number; ino: bigint } | { kind: 'unwritten'; ino: bigint; ageMs: number };
+
+/** What the lock file at `path` holds now: gone, a process number, or nothing readable yet, with the file's inode to know it again. */
+function readLock(path: string): LockSeen {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'gone' };
+    throw e;
+  }
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    const buf = Buffer.alloc(MAX_LOCK_BYTES + 1);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const m = /^([1-9][0-9]{0,15})\n?$/.exec(buf.subarray(0, n).toString('latin1'));
+    const pid = m === null ? NaN : Number(m[1]);
+    if (Number.isSafeInteger(pid)) return { kind: 'pid', pid, ino: st.ino };
+    return { kind: 'unwritten', ino: st.ino, ageMs: Date.now() - Number(st.mtimeMs) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Whether a lock file seen was left by a process that has ended: one of a process that is not alive, one with this process's number that this process does not hold, or one left unwritten long ago. */
+function staleLock(seen: LockSeen): boolean {
+  if (seen.kind === 'pid') return seen.pid === process.pid || !pidAlive(seen.pid);
+  return seen.kind === 'unwritten' && seen.ageMs >= UNWRITTEN_LOCK_MS;
+}
+
+/**
+ * Takes away the file at `path` when it is still the very file `seen` (its
+ * inode): it is renamed to a name of this process's own, and removed only
+ * when what was renamed is that file; anything else is put back. True when
+ * it was taken away.
+ */
+function takeAway(path: string, seen: Exclude<LockSeen, { kind: 'gone' }>): boolean {
+  const aside = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.stale`;
+  try {
+    renameSync(path, aside);
+  } catch {
+    return false;
+  }
+  const moved = readLock(aside);
+  if (moved.kind !== 'gone' && moved.ino === seen.ino) {
+    try {
+      unlinkSync(aside);
+    } catch {
+      // Gone already.
+    }
+    return true;
+  }
+  try {
+    linkSync(aside, path);
+  } catch {
+    // A file was made there meanwhile; the one renamed aside is not kept beside it.
+  }
+  try {
+    unlinkSync(aside);
+  } catch {
+    // Gone already.
+  }
+  return false;
+}
+
+/**
+ * Takes the lock on an app's data for this process: a file made only when
+ * there is none, holding this process's number. A lock that is gone, or not
+ * yet written by the process that made it, is tried again, never taken as
+ * stale. A lock of a process that has ended (or one still unwritten long
+ * after it was made) is taken away by one process at a time: the one that
+ * made `<lock>.taking` looks at the lock again, and only when it is still
+ * the very file judged stale renames it to a name of its own, checks that
+ * what it renamed is that file, and removes it; then every process tries
+ * again. A lock of a process that is alive means the data is in use.
+ */
 function acquireLock(path: string, appDir: string): void {
   if (lockedHere.has(path)) throw new HostError('host.data', `The app's data in ${appDir} is already in use by this process.`);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const inUse = (pid: number): HostError =>
+    new HostError('host.data', `The app's data in ${appDir} is in use by another process (${pid}). Stop that process first, or use another data directory. If no such process is running this app, delete ${path} and try again.`);
+  const failed = (e: unknown): HostError => new HostError('host.data', `The app's data in ${appDir} could not be locked: ${messageOf(e)}`, { cause: e });
+  const taking = `${path}.taking`;
+  const end = Date.now() + LOCK_TRY_MS;
+  for (let attempt = 0; attempt === 0 || Date.now() < end; attempt++) {
+    if (attempt > 0) pause(LOCK_PAUSE_MS);
     try {
       writeFileSync(path, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
       lockedHere.add(path);
       return;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw new HostError('host.data', `The app's data in ${appDir} could not be locked: ${messageOf(e)}`, { cause: e });
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw failed(e);
     }
-    let pid = NaN;
+    let seen: LockSeen;
     try {
-      pid = Number.parseInt(readFileSync(path, 'utf8').trim(), 10);
-    } catch {
-      // An unreadable lock is treated as stale.
+      seen = readLock(path);
+    } catch (e) {
+      throw failed(e);
     }
-    if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && pidAlive(pid)) {
-      throw new HostError('host.data', `The app's data in ${appDir} is in use by another process (${pid}). Stop that process first, or use another data directory. If no such process is running this app, delete ${path} and try again.`);
-    }
-    // Left behind by a process that has ended.
+    if (seen.kind === 'pid' && !staleLock(seen)) throw inUse(seen.pid);
+    // Gone since, or made and not yet written: tried again.
+    if (seen.kind === 'gone' || !staleLock(seen)) continue;
+    // Left behind by a process that has ended: one process at a time takes it away.
     try {
-      unlinkSync(path);
-    } catch {
-      // Someone else removed it; try again.
+      writeFileSync(taking, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw failed(e);
+      // Another process is taking it away; one that ended while it did is taken away in its turn.
+      const other = readLock(taking);
+      if (other.kind !== 'gone' && staleLock(other)) takeAway(taking, other);
+      continue;
+    }
+    try {
+      const now = readLock(path);
+      if (now.kind !== 'gone' && now.ino === seen.ino && staleLock(now)) takeAway(path, now);
+    } finally {
+      try {
+        unlinkSync(taking);
+      } catch {
+        // Gone already.
+      }
     }
   }
   throw new HostError('host.data', `The app's data in ${appDir} could not be locked.`);

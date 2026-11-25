@@ -37,7 +37,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { egressOrigins } from '@openappdefinition/inspect';
 import { createAgentServer } from '@openappdefinition/mcp';
 import type { AgentServer, EndReason } from '@openappdefinition/mcp';
-import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
+import type { App, ApprovalContext, ApprovalRequest, Approver, Clock, DeclinedAtLoad, Decision, HostConfig, LoadResult, Principal, Surface } from '@openappdefinition/runtime';
 import { createSession, serveSession } from '@openappdefinition/view';
 import type { LocalSession, SessionServer, ViewTransport } from '@openappdefinition/view';
 import { sectionsOf } from '@openappdefinition/web';
@@ -244,6 +244,15 @@ export interface RunningApp {
    * app had closed, it does not, and nothing serves.
    */
   readonly serving: boolean;
+  /**
+   * When a page of this app last sent something the person did: a press, an
+   * edit, a step back, a choice of section, an answer to the app's question
+   * or to what the host asked them, a permission turned on or off, a file
+   * they added, or opening the app again with declined requests allowed. In milliseconds of the host's
+   * clock (`Date.now()`); 0 before any. A greeting, a page that connects or
+   * connects again, and a read are not the person's doing and leave it.
+   */
+  readonly lastActed: number;
   /**
    * Goes offline or back online: the providers that reach a network or a
    * service fail as unreachable (or work again), their events stop (or
@@ -551,8 +560,33 @@ function seatKey(person: string, device: string): string {
   return `${person}\u0000${device}`;
 }
 
+/** The view session messages that are the person's doing; a greeting, the count of views shown and the design mode are the page's own. */
+const ACTED_MESSAGES: ReadonlySet<string> = new Set(['event', 'input', 'back', 'section', 'answer']);
+
+/** The type of a view session message, read without trusting anything else in it; undefined when it is not one. */
+function messageType(text: string): string | undefined {
+  try {
+    const m = JSON.parse(text) as unknown;
+    return m !== null && typeof m === 'object' && !Array.isArray(m) && typeof (m as { type?: unknown }).type === 'string' ? (m as { type: string }).type : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The runtime's bounds for an app this host serves: the ones it was given,
+ * and the time limit of a call of an interactive operation, which is the
+ * time a person has for their own step (`timeouts.interactionMs`), so that
+ * the runtime never ends a step the person is still given time for.
+ */
+export function runtimeBounds(bounds: HostBounds | undefined, interactionMs: number): HostBounds & Pick<HostConfig, 'interactiveTimeoutMs'> {
+  return { ...bounds, interactiveTimeoutMs: interactionMs };
+}
+
 class AppServer {
   readonly agentToken: string | undefined;
+  /** When a page last sent something the person did, by `Date.now()`; 0 before any. */
+  lastActed = 0;
   private readonly agentSecret: Secret | undefined;
   private readonly source: LoadedSource;
   private readonly data: AppData;
@@ -740,7 +774,9 @@ class AppServer {
       online: parts.online,
       config: this.source.config,
       people: () => people.map((p) => p.id),
-      ...(parts.bounds === undefined ? {} : { bounds: parts.bounds }),
+      // The runtime gives a call of an interactive operation as long as the person is given to take the step,
+      // beside the bounds the host was given; the runtime reads every bound from this one value.
+      bounds: runtimeBounds(parts.bounds, parts.interactionMs),
       ...(parts.clock === undefined ? {} : { clock: parts.clock }),
       // Shared among several people, the instance's optional requests are put to the owner at install, since no member can answer them.
       ...(people.length > 1 ? { askOptional: 'load' as const } : {}),
@@ -1442,6 +1478,7 @@ class AppServer {
       // A connection is answered only through the address it was opened at.
       const conn = param === undefined ? undefined : this.connections.get(param);
       if (conn === undefined || conn.seat !== seat) return notFound(res);
+      if (conn.handler !== undefined && ACTED_MESSAGES.has(messageType(body.text) ?? '')) this.lastActed = Date.now();
       conn.handler?.(body.text);
       res.writeHead(204, SECURITY_HEADERS);
       res.end();
@@ -1457,15 +1494,21 @@ class AppServer {
     const v = value as Record<string, unknown>;
     if (kind === 'answer') {
       if (!this.requests.answer(seat.person.id, v['id'], v['answer'])) return plain(res, 409, 'That request is not waiting for an answer.');
+      this.lastActed = Date.now();
       res.writeHead(204, SECURITY_HEADERS);
       res.end();
       return;
     }
-    if (kind === 'reopen') return this.reopen(seat, v, res);
+    if (kind === 'reopen') {
+      this.lastActed = Date.now();
+      return this.reopen(seat, v, res);
+    }
     const app = seat.app;
     if (app === undefined || seat.state !== 'ready') return plain(res, 503, 'The app is not open here.');
     const answer = await answerInfo(app, v, { developer: this.developer });
     if (answer === undefined) return plain(res, 400, 'That is not something App info reads.');
+    // Turning a permission on or off is the person's doing; reading App info is not.
+    if (v['part'] === 'setPermission') this.lastActed = Date.now();
     return json(res, 200, answer);
   }
 
@@ -1528,6 +1571,7 @@ class AppServer {
     if (bytes === undefined) return plain(res, 400, 'The file content is not base64.');
     try {
       const ref = this.assembled.uploads.add({ name, mediaType, bytes: new Uint8Array(bytes) }, app.ref, person);
+      this.lastActed = Date.now();
       this.log('a file was added');
       return json(res, 200, ref);
     } catch (e) {
@@ -2030,6 +2074,10 @@ class Running implements RunningApp {
 
   get serving(): boolean {
     return this.#server.serving;
+  }
+
+  get lastActed(): number {
+    return this.#server.lastActed;
   }
 
   setOnline(online: boolean): void {

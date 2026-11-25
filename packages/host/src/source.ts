@@ -4,7 +4,8 @@
  *
  * The registry holds, in this order (a later document replaces an earlier
  * one with the same id and version): the core catalog directory, the files
- * directly in the definition's folder, a `catalogs` folder beside the
+ * directly in the definition's folder whose names do not begin with a dot,
+ * a `catalogs` folder beside the
  * definition's folder when there is one, the directories in `registry`, and
  * the local files named by a relative `source` hint of a `uses.definitions`
  * entry. The definition's own folder is not searched below its top level,
@@ -129,6 +130,16 @@ export interface LoadedSource {
 }
 
 const SUFFIXES = ['.oad.json', '.oadcatalog.json', '.oaddesign.json'];
+
+/**
+ * Whether a file directly in the app's folder is a document beside the app:
+ * it has the suffix of one, and its name does not begin with a dot. A file
+ * whose name begins with a dot is hidden, and is a program's own (a copy it
+ * keeps for a while, an editor's lock), not a document the person put there.
+ */
+function besideTheApp(name: string): boolean {
+  return !name.startsWith('.') && SUFFIXES.some((s) => name.endsWith(s));
+}
 
 /** A file's name, a key or a pointer inside a warning, written as a JSON string, so that nothing in it reads as the warning's own words. */
 function q(text: string): string {
@@ -308,7 +319,7 @@ async function addTopLevel(registry: MemoryRegistry, dir: string, warnings: stri
     return;
   }
   for (const name of names) {
-    if (!SUFFIXES.some((s) => name.endsWith(s))) continue;
+    if (!besideTheApp(name)) continue;
     const path = join(dir, name);
     try {
       const s = await stat(path);
@@ -648,7 +659,7 @@ async function addConfinedTopLevel(registry: MemoryRegistry, folder: string, war
     return;
   }
   for (const { name } of entries) {
-    if (!SUFFIXES.some((s) => name.endsWith(s))) continue;
+    if (!besideTheApp(name)) continue;
     let real: string;
     try {
       real = await realpath(join(folder, name));
