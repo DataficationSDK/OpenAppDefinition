@@ -3,10 +3,13 @@
  * folder to show where the time of a session goes: one line of JSON when a
  * call ends, and one when the server starts. A line says which tool was
  * called, when, for how long, how large its input and its answer were, and
- * whether it was refused. It holds nothing a caller wrote unless it was
- * checked first: an app's name only when it fits the pattern of a name, a
- * guide topic or example only when the guide has it, a tool only when it is
- * one of the server's own.
+ * whether it was refused, and why: the refusal's code and, for a draft that
+ * failed its checks, how many diagnostics of each code it had. It holds
+ * nothing a caller wrote unless it was checked first: an app's name only
+ * when it fits the pattern of a name, a guide topic or example only when the
+ * guide has it, a tool only when it is one of the server's own, a code only
+ * when it is a plain word. Never a message, a pointer or a path: those can
+ * carry the person's words.
  *
  * A call of a tool of the app's page in the chat is written with
  * `"via": "page"`: the tool, the app its handle named once it was found
@@ -36,6 +39,16 @@ export const KEPT_CALLS_FILE = '.calls.1.jsonl';
 export const MAX_CALLS_FILE_BYTES = 1024 * 1024;
 /** Lines waiting to be written, at most; a line past it is dropped. */
 const MAX_WAITING = 256;
+/** The most codes of diagnostics one line names. */
+export const MAX_DIAGNOSTIC_CODES = 20;
+/** A code a line may hold: a plain word, or words joined by a dot, colon, dash or underscore, of at most 64 characters. */
+const CODE = /^(?=.{1,64}$)[A-Za-z][A-Za-z0-9]*(?:[._:-][A-Za-z0-9]+)*$/;
+
+/** Why a call was refused, as the server knows it: the refusal's code, and the diagnostics of a draft that failed its checks. */
+export interface Refusal {
+  code: string;
+  diagnostics?: readonly unknown[];
+}
 
 /** The line written when a call ends. */
 export interface CallRecord {
@@ -58,6 +71,12 @@ export interface CallRecord {
   out: number;
   /** False when the answer is an error. */
   ok: boolean;
+  /** The refusal's code, when the call was refused. */
+  refused?: string;
+  /** For a draft that failed its checks: how many diagnostics of each code, for at most `MAX_DIAGNOSTIC_CODES` codes, the most frequent first. */
+  diagnostics?: Record<string, number>;
+  /** Diagnostics not counted in `diagnostics`: of a code past the ones named, or of no plain code. */
+  otherDiagnostics?: number;
 }
 
 /** The line written when a call of a tool of the app's page ends. */
@@ -119,6 +138,8 @@ export function callRecord(call: {
   arrived: number;
   ended: number;
   result: { content?: unknown; isError?: unknown };
+  /** Why the call was refused, when it was. */
+  refusal?: Refusal;
   tools: readonly string[];
   topics: () => readonly string[];
   examples: () => readonly string[];
@@ -149,7 +170,28 @@ export function callRecord(call: {
   if (Array.isArray(call.result.content)) for (const c of call.result.content) if (isObj(c) && typeof c['text'] === 'string') chars += c['text'].length;
   line.out = chars;
   line.ok = call.result.isError !== true;
+  const refusal = call.refusal;
+  if (!line.ok && refusal !== undefined && typeof refusal.code === 'string' && CODE.test(refusal.code)) {
+    line.refused = refusal.code;
+    if (Array.isArray(refusal.diagnostics) && refusal.diagnostics.length > 0) Object.assign(line, diagnosticCounts(refusal.diagnostics));
+  }
   return line as CallRecord;
+}
+
+/** How many diagnostics of each code: the codes that are plain words, the most frequent first, and the count of the rest. */
+export function diagnosticCounts(diagnostics: readonly unknown[]): { diagnostics: Record<string, number>; otherDiagnostics?: number } {
+  const counts = new Map<string, number>();
+  let other = 0;
+  for (const d of diagnostics) {
+    const code = isObj(d) ? d['code'] : undefined;
+    if (typeof code === 'string' && CODE.test(code)) counts.set(code, (counts.get(code) ?? 0) + 1);
+    else other++;
+  }
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  for (const [, n] of ranked.slice(MAX_DIAGNOSTIC_CODES)) other += n;
+  const named: Record<string, number> = {};
+  for (const [code, n] of ranked.slice(0, MAX_DIAGNOSTIC_CODES)) Object.defineProperty(named, code, { value: n, enumerable: true, writable: true, configurable: true });
+  return { diagnostics: named, ...(other > 0 ? { otherDiagnostics: other } : {}) };
 }
 
 /** The record of calls in one drafts folder. */

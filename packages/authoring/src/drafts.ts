@@ -104,8 +104,44 @@ export function draftNameProblem(name: unknown): string | undefined {
 }
 
 /** A refusal: nothing was written, and `message` says what to do. */
+/**
+ * Why a draft's work was refused, in a word that names the kind of refusal
+ * and nothing of the draft: kept in the record of calls beside a refused
+ * call. `checks` is a definition that does not pass its checks, `sample` a
+ * sample document that could not be used, and `not-open` an app that did
+ * not open for another reason.
+ */
+export type RefusalCode =
+  | 'bad-input'
+  | 'bad-name'
+  | 'busy'
+  | 'changed-meanwhile'
+  | 'checks'
+  | 'exists'
+  | 'full'
+  | 'id-changed'
+  | 'in-use'
+  | 'link'
+  | 'no-change'
+  | 'no-history'
+  | 'not-an-app'
+  | 'not-open'
+  | 'not-started'
+  | 'not-timed'
+  | 'nothing-to-undo'
+  | 'patch'
+  | 'sample'
+  | 'stopping'
+  | 'too-large'
+  | 'too-slow'
+  | 'undo-failed'
+  | 'unknown-app'
+  | 'unreadable'
+  | 'unwritable';
+
 export interface DraftRefusal {
   ok: false;
+  code: RefusalCode;
   message: string;
   /** The checks' diagnostics, one line each (code, pointer, message), at most 40 and a line that counts the rest. */
   diagnostics?: string[];
@@ -240,8 +276,8 @@ const MAX_TIMES_KEPT = 8;
 
 type Refusable<T> = T | DraftRefusal;
 
-function refusal(message: string, extra: Partial<DraftRefusal> = {}): DraftRefusal {
-  return { ok: false, message, ...extra };
+function refusal(code: RefusalCode, message: string, extra: Partial<DraftRefusal> = {}): DraftRefusal {
+  return { ok: false, code, message, ...extra };
 }
 
 /** Whether a write was made; a write the folder refuses is false, never thrown. */
@@ -256,8 +292,8 @@ async function written(write: () => Promise<void>): Promise<boolean> {
 
 /** The refusal for a write the folder did not take: nothing of the change was kept. */
 function unwritable(folder: string, creating = false): DraftRefusal {
-  if (creating) return refusal(`The app could not be written to the drafts folder (${terminalText(folder, 300)}), so nothing was made. The person can check that the folder can be written to.`);
-  return refusal(`The change could not be written to the drafts folder (${terminalText(folder, 300)}), so the app was left as it was. The person can check that the folder can be written to.`);
+  if (creating) return refusal('unwritable', `The app could not be written to the drafts folder (${terminalText(folder, 300)}), so nothing was made. The person can check that the folder can be written to.`);
+  return refusal('unwritable', `The change could not be written to the drafts folder (${terminalText(folder, 300)}), so the app was left as it was. The person can check that the folder can be written to.`);
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -378,7 +414,7 @@ function lookRefusal(result: LookResult, tried: LookFor): DraftRefusal {
   const outcome = tried.work === 'start' ? 'the app was not started' : 'nothing was written';
   if (result.diagnostics !== undefined && result.diagnostics.length > 0) {
     const fix = tried.work === 'start' ? 'Fix each diagnostic below with change_app and open the app again' : 'Fix each diagnostic below and try again';
-    return refusal(`${tried.what} does not pass its checks, so ${outcome}. ${fix}; the guide topic "mistakes" explains the common ones.`, { diagnostics: diagnosticLines(result.diagnostics), look: result });
+    return refusal('checks', `${tried.what} does not pass its checks, so ${outcome}. ${fix}; the guide topic "mistakes" explains the common ones.`, { diagnostics: diagnosticLines(result.diagnostics), look: result });
   }
   const failure = terminalText(result.failure ?? 'the look gave no reason', 1500);
   // Every way the host refuses a sample document names its file, and nothing else a look refuses does.
@@ -390,13 +426,13 @@ function lookRefusal(result: LookResult, tried: LookFor): DraftRefusal {
       change: `The sample document of "${tried.name}" could not be used with the changed definition, so ${outcome}: ${failure} Call change_app again with a new sample to replace it, or with null as sample to remove it.`,
       undo: `The sample document of "${tried.name}" could not be used with the app as it was before the last change, so ${outcome}: ${failure} ${replace}; then call undo_change again.`,
     };
-    return refusal(words[tried.work], { look: result });
+    return refusal('sample', words[tried.work], { look: result });
   }
-  return refusal(`${tried.what} did not open, so ${outcome}: ${failure}`, { look: result });
+  return refusal('not-open', `${tried.what} did not open, so ${outcome}: ${failure}`, { look: result });
 }
 
 function inputProblem(field: string, problem: string): DraftRefusal {
-  return refusal(`${field} ${problem}`);
+  return refusal('bad-input', `${field} ${problem}`);
 }
 
 /** Checks a JSON object given as input: its shape, its size and its depth. */
@@ -416,7 +452,7 @@ function checkIntent(intent: unknown): DraftRefusal | undefined {
 }
 
 function checkAuthor(by: unknown): HistoryAuthor | DraftRefusal {
-  if (!isObj(by) || (by['kind'] !== 'person' && by['kind'] !== 'agent') || typeof by['id'] !== 'string' || by['id'] === '' || by['id'].length > 200) return refusal('The author of a change must be { kind: "person" | "agent", id } with an id of at most 200 characters.');
+  if (!isObj(by) || (by['kind'] !== 'person' && by['kind'] !== 'agent') || typeof by['id'] !== 'string' || by['id'] === '' || by['id'].length > 200) return refusal('bad-input', 'The author of a change must be { kind: "person" | "agent", id } with an id of at most 200 characters.');
   return { kind: by['kind'], id: by['id'] };
 }
 
@@ -531,13 +567,13 @@ export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Re
   let work = 0;
   let copiedMembers = 0;
   const start = jsonFloor(doc, MAX_DEFINITION_BYTES);
-  if (start.fit !== 'ok') return refusal(`The definition is larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds, so no patch is applied to it.`);
+  if (start.fit !== 'ok') return refusal('too-large', `The definition is larger than ${MAX_DEFINITION_BYTES} bytes as JSON, more than a draft holds, so no patch is applied to it.`);
   let size = start.size;
   for (let i = 0; i < patch.length; i++) {
     const op = patch[i]!;
     const where = terminalText('path' in op ? op.path : '', 200) || '(the whole document)';
     const named = `operation ${i} (${op.op} ${where})`;
-    const no = (why: string): DraftRefusal => refusal(`The patch was not applied: ${named} ${why} Nothing was written.`);
+    const no = (why: string): DraftRefusal => refusal('patch', `The patch was not applied: ${named} ${why} Nothing was written.`);
     /** The floor and depth of a part, its walk counted as work; a part that does not fit refuses the patch. */
     const measure = (value: unknown, limit = MAX_DEFINITION_BYTES): { size: number; depth: number } | DraftRefusal => {
       const f = jsonFloor(value, Math.min(limit, MAX_PATCH_WORK - work));
@@ -604,7 +640,7 @@ export function applyBounded(doc: unknown, patch: readonly PatchOperation[]): Re
       next = applyPatch(cur, [op]);
     } catch (e) {
       const why = e instanceof PatchError ? e.message.replace(/^operation 0: /, '') : 'it could not be applied';
-      return refusal(`The patch was not applied: ${named} failed: ${terminalText(why, 400)}. Nothing was written. Read the app with read_app to see the paths as they are now.`);
+      return refusal('patch', `The patch was not applied: ${named} failed: ${terminalText(why, 400)}. Nothing was written. Read the app with read_app to see the paths as they are now.`);
     }
     /** How the floor changes when `value` (of floor `put`) is put at `tokens` of `into`; a first member brings no comma. */
     const putDelta = (into: unknown, put: number): number | DraftRefusal => {
@@ -860,7 +896,7 @@ export class Drafts {
       const copied = (await written(() => writeAtomic(definition, cur.current.text))) && (sample === false || (await written(() => writeAtomic(sample, sampleText!))));
       if (!copied) {
         await dispose();
-        return refusal(`The app "${name}" was not started: its files could not be copied for the start in the drafts folder (${terminalText(this.folder, 300)}). The person can check that the folder can be written to.`);
+        return refusal('unwritable', `The app "${name}" was not started: its files could not be copied for the start in the drafts folder (${terminalText(this.folder, 300)}). The person can check that the folder can be written to.`);
       }
       const digestNow = cur.current.digest;
       if (this.looked.get(name) !== digestNow) {
@@ -958,14 +994,14 @@ export class Drafts {
   /** The draft's folder, checked: it exists, it is a folder and not a link, and none of its files is a link. */
   private async existing(name: unknown): Promise<Refusable<{ ok: true; name: string; files: DraftFiles }>> {
     const problem = draftNameProblem(name);
-    if (problem !== undefined) return refusal(problem);
+    if (problem !== undefined) return refusal('bad-name', problem);
     const files = this.files(name as string);
     const kind = await entryKind(files.folder);
-    if (kind === 'missing') return refusal(`There is no app named "${name as string}". list_apps lists the apps there are; create_app makes a new one.`);
-    if (kind === 'link') return refusal(`The folder of "${name as string}" is a symbolic link, and the tools do not follow links. The person can replace it with the folder itself.`);
-    if (kind !== 'folder') return refusal(`"${name as string}" in the drafts folder is not a folder, so it is not an app.`);
+    if (kind === 'missing') return refusal('unknown-app', `There is no app named "${name as string}". list_apps lists the apps there are; create_app makes a new one.`);
+    if (kind === 'link') return refusal('link', `The folder of "${name as string}" is a symbolic link, and the tools do not follow links. The person can replace it with the folder itself.`);
+    if (kind !== 'folder') return refusal('not-an-app', `"${name as string}" in the drafts folder is not a folder, so it is not an app.`);
     for (const [label, path] of [[DEFINITION_FILE, files.definition], [SAMPLE_FILE, files.sample], [HISTORY_FILE, files.history], [BASE_FILE, files.base], [DATA_FOLDER, files.data]] as const) {
-      if ((await entryKind(path)) === 'link') return refusal(`${label} of "${name as string}" is a symbolic link, and the tools do not follow links. The person can replace it with the file itself.`);
+      if ((await entryKind(path)) === 'link') return refusal('link', `${label} of "${name as string}" is a symbolic link, and the tools do not follow links. The person can replace it with the file itself.`);
     }
     return { ok: true, name: name as string, files };
   }
@@ -976,16 +1012,16 @@ export class Drafts {
     try {
       read = await readJsonBounded(files.definition, MAX_LOOK_FILE_BYTES, `${DEFINITION_FILE} of "${name}"`);
     } catch (e) {
-      return refusal(`${e instanceof DraftFileError ? e.message : 'The definition could not be read.'} The person can fix the file by hand.`);
+      return refusal('unreadable', `${e instanceof DraftFileError ? e.message : 'The definition could not be read.'} The person can fix the file by hand.`);
     }
     if (read === undefined) {
       // An empty folder is not an app, and create_app takes its name.
-      if (await emptyFolder(files.folder)) return refusal(`There is no app named "${name}": its folder in the drafts folder is empty. create_app makes an app under this name.`);
-      return refusal(`The app "${name}" has no ${DEFINITION_FILE}. The person may have removed it; create the app again under another name.`);
+      if (await emptyFolder(files.folder)) return refusal('unknown-app', `There is no app named "${name}": its folder in the drafts folder is empty. create_app makes an app under this name.`);
+      return refusal('not-an-app', `The app "${name}" has no ${DEFINITION_FILE}. The person may have removed it; create the app again under another name.`);
     }
-    if (!isObj(read.value)) return refusal(`${DEFINITION_FILE} of "${name}" does not hold a JSON object. The person can fix the file by hand.`);
+    if (!isObj(read.value)) return refusal('unreadable', `${DEFINITION_FILE} of "${name}" does not hold a JSON object. The person can fix the file by hand.`);
     const m = measureJson(read.value, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
-    if (m.fit !== 'ok') return refusal(`${DEFINITION_FILE} of "${name}" is larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds.`);
+    if (m.fit !== 'ok') return refusal('too-large', `${DEFINITION_FILE} of "${name}" is larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds.`);
     const value = read.value;
     return { ok: true, current: { value, digest: withDigest ? await digest(value) : '', version: typeof value['version'] === 'string' ? value['version'] : '', text: read.text } };
   }
@@ -1047,14 +1083,14 @@ export class Drafts {
       if (!(await this.hasSample(files))) return false;
       return (await readBounded(files.sample, MAX_LOOK_FILE_BYTES, `${SAMPLE_FILE} of "${name}"`)) ?? false;
     } catch (e) {
-      return refusal(`${e instanceof DraftFileError ? e.message : `${SAMPLE_FILE} of "${name}" could not be read.`} The person can fix the file by hand.`);
+      return refusal('unreadable', `${e instanceof DraftFileError ? e.message : `${SAMPLE_FILE} of "${name}" could not be read.`} The person can fix the file by hand.`);
     }
   }
 
   /** Creates a draft: checks the input, looks at the definition in a folder of its own inside the drafts folder, and moves it into place with a new history. */
   async createDraft(input: { name: string; definition: unknown; sample?: unknown; intent: string; by: HistoryAuthor }): Promise<CreateResult | DraftRefusal> {
     const problem = draftNameProblem(input?.name);
-    if (problem !== undefined) return refusal(problem);
+    if (problem !== undefined) return refusal('bad-name', problem);
     const name = input.name;
     return this.exclusive(name, () => this.exclusive('\0create', () => this.withLock(name, () => this.create(name, input), true)));
   }
@@ -1069,7 +1105,7 @@ export class Drafts {
     if (!lock.ok) {
       if (lock.why === 'unwritable') return unwritable(this.folder, creating);
       const who = lock.holder.pid === undefined ? 'another process' : `another process (${lock.holder.pid})`;
-      return refusal(`"${name}" is being changed right now by ${who} on the same drafts folder, such as a second chat app with these tools. Nothing was done; try again in a moment.`);
+      return refusal('in-use', `"${name}" is being changed right now by ${who} on the same drafts folder, such as a second chat app with these tools. Nothing was done; try again in a moment.`);
     }
     this.locks.set(name, lock.held);
     try {
@@ -1101,7 +1137,7 @@ export class Drafts {
   private async stillAsRead(name: string, files: DraftFiles, start: string): Promise<DraftRefusal | undefined> {
     const held = this.locks.get(name);
     if ((held === undefined || (await held())) && (await this.snapshot(files)) === start) return undefined;
-    return refusal(`"${name}" changed while this change was made, by another process on the same drafts folder or in its files, so nothing was written. Read it with read_app and try again.`);
+    return refusal('changed-meanwhile', `"${name}" changed while this change was made, by another process on the same drafts folder or in its files, so nothing was written. Read it with read_app and try again.`);
   }
 
   private async create(name: string, input: { definition: unknown; sample?: unknown; intent: string; by: HistoryAuthor }): Promise<CreateResult | DraftRefusal> {
@@ -1120,14 +1156,14 @@ export class Drafts {
     const files = this.files(name);
     const kind = await entryKind(files.folder);
     if (kind !== 'missing' && !(await emptyFolder(files.folder))) {
-      if (kind !== 'folder') return refusal(`Something that is not an app is in the way under the name "${name}" in the drafts folder, so nothing was made. Choose another name.`);
-      if ((await entryKind(files.definition)) === 'missing') return refusal(`A folder named "${name}" in the drafts folder holds no app the tools can read. Choose another name.`);
-      return refusal(`An app named "${name}" exists already. Change it with change_app, or choose another name.`);
+      if (kind !== 'folder') return refusal('exists', `Something that is not an app is in the way under the name "${name}" in the drafts folder, so nothing was made. Choose another name.`);
+      if ((await entryKind(files.definition)) === 'missing') return refusal('exists', `A folder named "${name}" in the drafts folder holds no app the tools can read. Choose another name.`);
+      return refusal('exists', `An app named "${name}" exists already. Change it with change_app, or choose another name.`);
     }
     // An empty folder is not an app, so it is not counted; one of this name is replaced by the app.
     let count = 0;
     for (const other of await this.names()) if (other !== name && !(await emptyFolder(join(this.folder, other)))) count++;
-    if (count >= MAX_DRAFTS) return refusal(`The drafts folder holds ${count} apps, the most it keeps. The person can remove apps they no longer want from ${terminalText(this.folder, 300)}.`);
+    if (count >= MAX_DRAFTS) return refusal('full', `The drafts folder holds ${count} apps, the most it keeps. The person can remove apps they no longer want from ${terminalText(this.folder, 300)}.`);
 
     const staging = join(this.folder, `.new-${randomBytes(8).toString('hex')}`);
     try {
@@ -1144,9 +1180,9 @@ export class Drafts {
       const history = createHistory(String(definition['id']));
       history.entries.push(await wholeEntry(definition, by, input.intent, nowUtc(), 'add'));
       const historyFile = historyText(history);
-      if (historyFile === undefined) return refusal(`The app was not made: its history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds. Make the definition smaller.`);
+      if (historyFile === undefined) return refusal('too-large', `The app was not made: its history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds. Make the definition smaller.`);
       if (!(await written(() => writeAtomic(join(staging, HISTORY_FILE), historyFile)))) return unwritable(this.folder, true);
-      const appeared = refusal(`An app named "${name}" appeared while this one was checked. Choose another name.`);
+      const appeared = refusal('changed-meanwhile', `An app named "${name}" appeared while this one was checked. Choose another name.`);
       if ((await entryKind(files.folder)) !== 'missing' && !(await emptyFolder(files.folder))) return appeared;
       // A folder that is still empty is replaced by the new one in the same step; one that has filled meanwhile is not.
       try {
@@ -1219,7 +1255,7 @@ export class Drafts {
       const rolled: History = { ...base, entries: [one] };
       if (historyFits(rolled)) return { ok: true, history: rolled, rolled: true };
     }
-    return refusal(`The change was not made: its entry in the history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds, so nothing was written. Make the definition smaller.`);
+    return refusal('too-large', `The change was not made: its entry in the history would be larger than the ${MAX_HISTORY_BYTES} bytes a history holds, so nothing was written. Make the definition smaller.`);
   }
 
   /** Writes the files of a change in order, putting back what was written when a later step fails. */
@@ -1252,7 +1288,7 @@ export class Drafts {
   private async historySteps(files: DraftFiles, history: History, before: Current, rolled: boolean, aside: 'unreadable' | undefined): Promise<Refusable<{ ok: true; steps: { write: () => Promise<void>; undo: () => Promise<void> }[]; asideName?: string }>> {
     // A history larger than its bound is never written, whatever made it.
     const text = historyText(history);
-    if (text === undefined) return refusal(`The change was not made: the history would be larger than the ${MAX_HISTORY_BYTES} bytes it holds, so nothing was written. Make the definition smaller.`);
+    if (text === undefined) return refusal('too-large', `The change was not made: the history would be larger than the ${MAX_HISTORY_BYTES} bytes it holds, so nothing was written. Make the definition smaller.`);
     const steps: { write: () => Promise<void>; undo: () => Promise<void> }[] = [];
     // At most MAX_ROLLED_OVER histories set aside for each reason are kept: the oldest go once the new history is in place.
     const prune = (why: 'rolled-over' | 'unreadable'): { write: () => Promise<void>; undo: () => Promise<void> } => ({
@@ -1332,14 +1368,14 @@ export class Drafts {
   /** The refusal of a change or a reversal whose work got no thread in time; nothing was written. */
   private busyRefusal(what: 'change' | 'undo', name: string): DraftRefusal {
     return what === 'change'
-      ? refusal(`The change was not made, and nothing was written: the tools were busy with other work, so what the change does could not be worked out now. Call change_app again with the same patch in a moment.`)
-      : refusal(`Nothing was taken back: the tools were busy with other work, so taking back the last change of "${name}" could not be worked out now. Call undo_change again in a moment.`);
+      ? refusal('busy', `The change was not made, and nothing was written: the tools were busy with other work, so what the change does could not be worked out now. Call change_app again with the same patch in a moment.`)
+      : refusal('busy', `Nothing was taken back: the tools were busy with other work, so taking back the last change of "${name}" could not be worked out now. Call undo_change again in a moment.`);
   }
 
   /** Changes a draft by a JSON Patch, and its sample when one is given (`null` removes it). */
   async changeDraft(input: { name: string; patch: unknown; intent: string; by: HistoryAuthor; sample?: unknown }): Promise<ChangeResult | DraftRefusal> {
     const problem = draftNameProblem(input?.name);
-    if (problem !== undefined) return refusal(problem);
+    if (problem !== undefined) return refusal('bad-name', problem);
     return this.exclusive(input.name, () => this.withLock(input.name, () => this.change(input)));
   }
 
@@ -1366,14 +1402,14 @@ export class Drafts {
     const applied = applyBounded(before.value, input.patch as PatchOperation[]);
     if (!applied.ok) return applied;
     let after = applied.document;
-    if (!isObj(after)) return refusal('The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
+    if (!isObj(after)) return refusal('patch', 'The patch leaves something other than a JSON object, which is not a definition. Nothing was written.');
     // The result is compared, not the patch's paths: a patch that replaces the whole document can change the id too.
-    if (!deepEqualJson(before.value['id'], after['id'])) return refusal(ID_KEPT);
+    if (!deepEqualJson(before.value['id'], after['id'])) return refusal('id-changed', ID_KEPT);
     const size = measureJson(after, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH);
-    if (size.fit !== 'ok') return refusal(`The patch makes the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds. Nothing was written.`);
+    if (size.fit !== 'ok') return refusal('too-large', `The patch makes the definition larger than ${MAX_DEFINITION_BYTES} bytes as JSON or nested too deeply, more than a draft holds. Nothing was written.`);
     const hadSample = await this.hasSample(files);
     const definitionChanged = !deepEqualJson(before.value, after);
-    if (!definitionChanged && (input.sample === undefined || (input.sample === null && !hadSample))) return refusal('The patch changes nothing in the definition, and the sample is left as it is, so there is nothing to change. Read the app with read_app to see it as it is.');
+    if (!definitionChanged && (input.sample === undefined || (input.sample === null && !hadSample))) return refusal('no-change', 'The patch changes nothing in the definition, and the sample is left as it is, so there is nothing to change. Read the app with read_app to see it as it is.');
     // The history is read first: a version the tools raise is above every version it holds.
     const base = await this.historyFor(files, before);
     let versionRaised = false;
@@ -1489,7 +1525,7 @@ export class Drafts {
    */
   async undoDraft(input: { name: string; by: HistoryAuthor }): Promise<UndoResult | DraftRefusal> {
     const problem = draftNameProblem(input?.name);
-    if (problem !== undefined) return refusal(problem);
+    if (problem !== undefined) return refusal('bad-name', problem);
     return this.exclusive(input.name, () => this.withLock(input.name, () => this.undo(input)));
   }
 
@@ -1504,8 +1540,8 @@ export class Drafts {
     if (!cur.ok) return cur;
     const current = cur.current;
     const read = await readHistory(files.folder, current.value['id']);
-    if (read.state === 'missing') return refusal(`"${name}" has no history, so there is no change to take back. The next change starts one.`);
-    if (read.state === 'unreadable') return refusal(`The history of "${name}" could not be read (${read.why}), so there is no change to take back. The next change keeps it aside and starts a new one.`);
+    if (read.state === 'missing') return refusal('no-history', `"${name}" has no history, so there is no change to take back. The next change starts one.`);
+    if (read.state === 'unreadable') return refusal('unreadable', `The history of "${name}" could not be read (${read.why}), so there is no change to take back. The next change keeps it aside and starts a new one.`);
     let history = read.history;
     let recordedOutside = false;
     if ((await headDigest(history)) !== current.digest) {
@@ -1517,7 +1553,7 @@ export class Drafts {
       // Started by the tools; a history written before they recorded such an entry as theirs names the person.
       const startedBy = first !== undefined && ((first.by.kind === TOOLS_AUTHOR.kind && first.by.id === TOOLS_AUTHOR.id) || first.by.kind === 'person');
       const restarted = first !== undefined && startedBy && (first.intent === RESTARTED_INTENT || first.intent === STARTED_INTENT);
-      return refusal(
+      return refusal('nothing-to-undo',
         history.base !== undefined
           ? `There is nothing to take back: the history of "${name}" was started again from a saved copy of the app at its last change, because it had reached its bounds, and that change is where it starts. The earlier history is kept beside it.`
           : restarted && first.intent === RESTARTED_INTENT
@@ -1534,20 +1570,20 @@ export class Drafts {
       } catch {
         baseDoc = undefined;
       }
-      if (baseDoc === undefined) return refusal(`The saved copy the history of "${name}" starts from (${BASE_FILE}) is missing or cannot be read, so the last change cannot be taken back.`);
+      if (baseDoc === undefined) return refusal('unreadable', `The saved copy the history of "${name}" starts from (${BASE_FILE}) is missing or cannot be read, so the last change cannot be taken back.`);
     }
     const last = history.entries[history.entries.length - 1]!;
     // Replaying the history checks the digest after every entry, so it runs in a thread of its own, within its time limit.
     const undone = await undoInThread({ history, current: current.value, ...(baseDoc === undefined ? {} : { base: baseDoc }) }, this.explainTimeoutMs, this.threadOptions());
     if (!undone.ok) {
       if (undone.why === 'busy') return this.busyRefusal('undo', name);
-      if (undone.why === 'replay') return refusal(`The history of "${name}" does not rebuild the app as it was, so the last change cannot be taken back. Make the change you want with change_app instead.`);
-      if (undone.why === 'limit') return refusal(`Taking back the last change of "${name}" replays its history, which did not finish within the time limit of ${this.explainTimeoutMs} ms, so nothing was taken back. Make the change you want with change_app instead.`);
-      return refusal(`Taking back the last change of "${name}" stopped before it was worked out${undone.why === 'memory' ? ', since it ran out of memory' : ''}, so nothing was taken back. Make the change you want with change_app instead.`);
+      if (undone.why === 'replay') return refusal('undo-failed', `The history of "${name}" does not rebuild the app as it was, so the last change cannot be taken back. Make the change you want with change_app instead.`);
+      if (undone.why === 'limit') return refusal('undo-failed', `Taking back the last change of "${name}" replays its history, which did not finish within the time limit of ${this.explainTimeoutMs} ms, so nothing was taken back. Make the change you want with change_app instead.`);
+      return refusal('undo-failed', `Taking back the last change of "${name}" stopped before it was worked out${undone.why === 'memory' ? ', since it ran out of memory' : ''}, so nothing was taken back. Make the change you want with change_app instead.`);
     }
     const document = undone.document;
-    if (!isObj(document) || measureJson(document, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH).fit !== 'ok') return refusal(`The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
-    if (!deepEqualJson(current.value['id'], document['id'])) return refusal(`Taking back the last change of "${name}" would give the app another id, so nothing was taken back. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Make the change you want with change_app instead, leaving id as it is.`);
+    if (!isObj(document) || measureJson(document, MAX_DEFINITION_BYTES, MAX_JSON_DEPTH).fit !== 'ok') return refusal('undo-failed', `The app as it was before the last change is not a definition a draft holds, so the change cannot be taken back.`);
+    if (!deepEqualJson(current.value['id'], document['id'])) return refusal('id-changed', `Taking back the last change of "${name}" would give the app another id, so nothing was taken back. An app's id is its identity: its data and the permissions the person allowed are kept under it, so these tools never change it. Make the change you want with change_app instead, leaving id as it is.`);
     await removeStaleCopies(files.folder);
     const suffix = randomBytes(8).toString('hex');
     const candidate = join(files.folder, `.candidate-${suffix}.oad.json`);
@@ -1610,7 +1646,7 @@ export class Drafts {
   /** Looks at a draft as it is now. */
   async lookDraft(name: string, options: LookOptions = {}): Promise<LookResult | DraftRefusal> {
     const problem = draftNameProblem(name);
-    if (problem !== undefined) return refusal(problem);
+    if (problem !== undefined) return refusal('bad-name', problem);
     return this.exclusive(name, async () => {
       const at = await this.existing(name);
       if (!at.ok) return at;
@@ -1625,7 +1661,7 @@ export class Drafts {
   /** The definition of a draft as it is on disk. */
   async readDraft(name: string): Promise<{ ok: true; definition: Record<string, unknown>; version: string; digest: string } | DraftRefusal> {
     const problem = draftNameProblem(name);
-    if (problem !== undefined) return refusal(problem);
+    if (problem !== undefined) return refusal('bad-name', problem);
     return this.exclusive(name, async () => {
       const at = await this.existing(name);
       if (!at.ok) return at;

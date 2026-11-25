@@ -135,8 +135,11 @@ test('a wait is checked: an ISO 8601 duration, at most 366 days, at most 5 years
 });
 
 test('a wait cut by the time limit says how far the clock got', async (t) => {
-  const r = await look({ definition: writeApp(t, dailyApp({ background: true, code: true })) }, { now: NOW, timeoutMs: 4000, acts: [{ wait: 'P1W' }] });
-  assert.ok(r.notes.some((n) => /^the time limit came during the wait P1W; the clock had got to 2026-11-1\dT\d\d:\d\d:\d\dZ$/.test(n)), r.notes.join('\n'));
+  // The limit leaves the app ample time to open on a busy machine, and the wait, a year of daily work run in code, outlasts it on a quick one.
+  const r = await look({ definition: writeApp(t, dailyApp({ background: true, code: true })) }, { now: NOW, timeoutMs: 15_000, acts: [{ wait: 'P366D' }] });
+  const got = r.notes.map((n) => /^the time limit came during the wait P366D; the clock had got to (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/.exec(n)?.[1]).find((d) => d !== undefined);
+  assert.ok(got !== undefined, r.notes.join('\n'));
+  assert.ok(got > NOW && got < '2027-11-14T12:00:00Z', got);
   assert.ok(r.notes.some((n) => n.startsWith('the look reached its time limit')), r.notes.join('\n'));
 });
 

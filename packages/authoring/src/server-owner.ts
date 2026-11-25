@@ -23,6 +23,10 @@
  * who asks, and is known only to the host and to the record, so neither a
  * reused pid nor a program that later binds the port can pass for the app.
  * Anything else is no record: it is left for the next start to replace.
+ * While that process starts a new version in place, its address answers
+ * 503 for a moment, and then serves a run newer than the record until the
+ * record is written again: neither is taken for "nothing runs" until it has
+ * lasted `BETWEEN_VERSIONS_MS`.
  *
  * Reading a record never throws: a file that is missing, a link, cut short,
  * of another shape, larger than `MAX_RECORD_BYTES`, or of a record that
@@ -52,6 +56,15 @@ export const MAX_HELD_WORDS_BYTES = 3000;
 export const MAX_HELD_WORDS_CHARS = 1500;
 /** The longest wait for a record's address to answer as the running app, in milliseconds. */
 export const PROOF_WAIT_MS = 2000;
+/**
+ * The longest a draft's app is waited for, in milliseconds, while it is
+ * between two versions: the one before has stopped serving and the one
+ * started in its place does not serve, or has no record, yet. Past it, the
+ * app is taken as not running at that moment.
+ */
+export const BETWEEN_VERSIONS_MS = 2000;
+/** How often an app between two versions in another process is looked at again, in milliseconds. */
+const BETWEEN_LOOK_MS = 50;
 /** How long a start that found the draft's data in use waits for the other process's record, in milliseconds. */
 export const RACE_WAIT_MS = 3000;
 /** The largest definition or sample file whose digest is taken; a larger one counts by its size and times alone. */
@@ -200,11 +213,22 @@ export function sameDigests(a: FileDigests | undefined, b: FileDigests | undefin
  * answered 200 within `waitMs`, with its mark and run number. Only the head
  * of the answer is read. Undefined when it does not answer so.
  */
-export function pageProof(address: string, waitMs = PROOF_WAIT_MS): Promise<{ mark: string; run: number } | undefined> {
+export async function pageProof(address: string, waitMs = PROOF_WAIT_MS): Promise<{ mark: string; run: number } | undefined> {
+  const proof = await pageAnswer(address, waitMs);
+  return proof === 'between' ? undefined : proof;
+}
+
+/**
+ * What the app at a loopback address proves itself with, as `pageProof`
+ * reads it, or 'between' when the address answered 503: the listener of a
+ * host between two apps, or one too busy to answer now. Nothing is proved
+ * by a 503; it only says that something listens there.
+ */
+function pageAnswer(address: string, waitMs: number): Promise<{ mark: string; run: number } | 'between' | undefined> {
   if (loopbackPort(address) === undefined) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v: { mark: string; run: number } | undefined): void => {
+    const finish = (v: { mark: string; run: number } | 'between' | undefined): void => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -215,6 +239,7 @@ export function pageProof(address: string, waitMs = PROOF_WAIT_MS): Promise<{ ma
       const mark = res.headers['oad-mark'];
       const run = Number(res.headers['oad-run']);
       res.destroy();
+      if (res.statusCode === 503) return finish('between');
       finish(res.statusCode === 200 && typeof mark === 'string' && MARK.test(mark) && Number.isSafeInteger(run) && run >= 1 ? { mark, run } : undefined);
     });
     const timer = setTimeout(() => finish(undefined), waitMs);
@@ -343,20 +368,29 @@ export class OwnerRecords {
    * The record of another process that runs the draft, when it proves
    * itself (see the module's head); undefined for none, for a stale one,
    * for one that names another draft, and for one of this process, which
-   * knows its own apps.
+   * knows its own apps. An app the other process is starting in place, whose
+   * address answers 503 or serves a run its record does not name yet, is
+   * looked at again for at most `betweenMs` before it counts as not running.
    */
-  async live(name: string, waitMs = PROOF_WAIT_MS): Promise<RunRecord | undefined> {
-    const r = await this.read(name);
-    // `read` gives only a record that names this draft.
-    if (r === undefined || r.pid === process.pid || !pidAlive(r.pid)) return undefined;
-    const proof = await pageProof(r.chat, waitMs);
-    if (proof === undefined || proof.mark !== r.mark) return undefined;
-    // A start in place since the record was read: the record is read again for what runs now.
-    if (proof.run !== r.run) {
-      const again = await this.read(name);
-      return again !== undefined && again.chat === r.chat && again.mark === r.mark && again.run === proof.run ? again : undefined;
+  async live(name: string, waitMs = PROOF_WAIT_MS, betweenMs = BETWEEN_VERSIONS_MS): Promise<RunRecord | undefined> {
+    const end = Date.now() + betweenMs;
+    for (;;) {
+      const r = await this.read(name);
+      // `read` gives only a record that names this draft.
+      if (r === undefined || r.pid === process.pid || !pidAlive(r.pid)) return undefined;
+      const proof = await pageAnswer(r.chat, waitMs);
+      if (proof === undefined || (proof !== 'between' && proof.mark !== r.mark)) return undefined;
+      if (proof !== 'between') {
+        if (proof.run === r.run) return r;
+        // A start in place since the record was read: the record is read again for what runs now.
+        const again = await this.read(name);
+        if (again !== undefined && again.chat === r.chat && again.mark === r.mark && again.run === proof.run) return again;
+        // A run the record does not name yet is one started after it: its record is being written.
+        if (proof.run < r.run) return undefined;
+      }
+      if (Date.now() >= end) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, BETWEEN_LOOK_MS));
     }
-    return r;
   }
 
   /** Waits at most `ms` for another process's record of the draft to prove itself. */

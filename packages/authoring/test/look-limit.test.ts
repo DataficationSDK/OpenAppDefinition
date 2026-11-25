@@ -81,8 +81,11 @@ test('an app that would take over ten times the limit to open is ended at the li
   const r = await look({ definition: path }, { now: NOW, timeoutMs: LIMIT });
   const took = performance.now() - started;
   t.diagnostic(`one entry took ${Math.round(perEntry)} ms with no limit, so the app would open in about ${Math.round(perEntry * ENTRIES)} ms; the look returned after ${Math.round(took)} ms`);
-  // The look ran until its limit and returned soon after it, long before the app would have opened.
-  assert.ok(took >= LIMIT - 50, `the look returned after ${Math.round(took)} ms, before its limit of ${LIMIT} ms`);
+  // The look ran until its limit and returned soon after it, long before the app would have opened. The look's own
+  // thread stops working a fifth of the limit (at most a second) before it, to take the host down within the limit,
+  // and when it notices that moment between two of its steps, the look returns before the limit.
+  const reserve = Math.min(1000, Math.floor(LIMIT / 5));
+  assert.ok(took >= LIMIT - reserve - 50, `the look returned after ${Math.round(took)} ms, before its limit of ${LIMIT} ms less the ${reserve} ms kept to take the host down`);
   assert.ok(took < LIMIT + 5000, `the look returned after ${Math.round(took)} ms; with no limit the app would open in about ${Math.round(perEntry * ENTRIES)} ms`);
   assert.equal(r.ok, false);
   // The look's thread was ready before the limit, so the part of it that starting took is known and told.

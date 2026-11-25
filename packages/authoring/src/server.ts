@@ -24,7 +24,7 @@ import type { HistoryAuthor } from '@openappdefinition/core';
 import { terminalText } from '@openappdefinition/host';
 import type { RunOptions } from '@openappdefinition/host';
 import { OUTSIDE_INTENT, TOOLS_AUTHOR, draftNameProblem, majorAbove, openDrafts, raiseMajor, raiseVersion } from './drafts.ts';
-import type { DraftRefusal, Drafts } from './drafts.ts';
+import type { DraftRefusal, Drafts, RefusalCode } from './drafts.ts';
 import { guideExamples, guideTopics, readGuide } from './guide.ts';
 import { lookText } from './look.ts';
 import type { LookResult } from './look.ts';
@@ -33,6 +33,7 @@ import type { ToolName } from './server-input.ts';
 import { createAppRoad } from './app-road.ts';
 import { PageHandles } from './page-handle.ts';
 import { CallJournal, IdleCalls, callRecord } from './server-journal.ts';
+import type { Refusal } from './server-journal.ts';
 import { createPageTools, isPageTool, pageCallRecord, pageToolList } from './server-page-tools.ts';
 import type { PageCall } from './server-page-tools.ts';
 import { DraftRuns, MAX_START_CHECK_MS, slowWords, stoppedWords } from './server-runs.ts';
@@ -119,14 +120,22 @@ function text(lines: readonly string[]): CallToolResult {
   return { content: [{ type: 'text', text: cut(lines.join('\n'), MAX_RESULT_CHARS, 'the rest was left out') }] };
 }
 
-function refuse(message: string, extra: readonly string[] = []): CallToolResult {
-  return { content: [{ type: 'text', text: cut([message, ...extra].join('\n'), MAX_RESULT_CHARS, 'the rest was left out') }], isError: true };
+/** Why a call of the tools themselves was refused, beside the refusals of the drafts store. */
+type ToolRefusalCode = 'unknown-tool' | 'stopping' | 'busy' | 'bad-input' | 'unknown-topic' | 'unknown-example' | 'no-value' | 'failed';
+
+/** The refusal behind each refused result, for the record of calls: its code, and the diagnostics of a draft that failed its checks. */
+const refusals = new WeakMap<CallToolResult, Refusal>();
+
+function refuse(code: RefusalCode | ToolRefusalCode, message: string, extra: readonly string[] = [], diagnostics?: readonly unknown[]): CallToolResult {
+  const result: CallToolResult = { content: [{ type: 'text', text: cut([message, ...extra].join('\n'), MAX_RESULT_CHARS, 'the rest was left out') }], isError: true };
+  refusals.set(result, { code, ...(diagnostics === undefined ? {} : { diagnostics }) });
+  return result;
 }
 
 function fromRefusal(r: DraftRefusal): CallToolResult {
   const extra = r.diagnostics === undefined ? [] : ['Diagnostics:', ...r.diagnostics.map((d) => `- ${d}`)];
   if (r.look !== undefined && r.diagnostics === undefined) extra.push(...noteLines(r.look));
-  return refuse(r.message, extra);
+  return refuse(r.code, r.message, extra, r.code === 'checks' ? r.look?.diagnostics : undefined);
 }
 
 /** `to` with the screen's data or marker and the handle `from` carries. */
@@ -226,26 +235,26 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
 
   const nameOf = (tool: string, args: Record<string, unknown>): { ok: true; name: string } | { ok: false; result: CallToolResult } => {
     const problem = draftNameProblem(args['name']);
-    return problem === undefined ? { ok: true, name: args['name'] as string } : { ok: false, result: refuse(`${tool}: ${problem}`) };
+    return problem === undefined ? { ok: true, name: args['name'] as string } : { ok: false, result: refuse('bad-name', `${tool}: ${problem}`) };
   };
 
   const guide = (args: Record<string, unknown>): CallToolResult => {
     const topic = textField('guide', 'topic', args['topic'], 64, true);
-    if (!topic.ok) return refuse(topic.message);
+    if (!topic.ok) return refuse('bad-input', topic.message);
     const example = textField('guide', 'example', args['example'], 64, true);
-    if (!example.ok) return refuse(example.message);
-    if (topic.value !== undefined && example.value !== undefined) return refuse('guide takes a topic or an example, not both. Ask for one, then the other.');
+    if (!example.ok) return refuse('bad-input', example.message);
+    if (topic.value !== undefined && example.value !== undefined) return refuse('bad-input', 'guide takes a topic or an example, not both. Ask for one, then the other.');
     const topics = guideTopics();
     const examples = guideExamples();
     if (example.value !== undefined) {
       const found = examples.find((e) => e.name === example.value);
-      if (found === undefined) return refuse(`There is no example named "${terminalText(example.value, 64)}". The examples are: ${examples.map((e) => e.name).join(', ')}.`);
+      if (found === undefined) return refuse('unknown-example', `There is no example named "${terminalText(example.value, 64)}". The examples are: ${examples.map((e) => e.name).join(', ')}.`);
       const lines = [`Example "${found.name}": ${found.title}. ${found.summary}`, found.definition.trimEnd()];
       if (found.sample !== undefined) lines.push('', `The sample document of "${found.name}". It is saved as sample-data.json beside the definition; pass it as sample to create_app.`, found.sample.trimEnd());
       return text(lines);
     }
     if (topic.value !== undefined) {
-      if (!topics.some((t) => t.id === topic.value)) return refuse(`There is no guide topic "${terminalText(topic.value, 64)}". The topics are: ${topics.map((t) => t.id).join(', ')}.`);
+      if (!topics.some((t) => t.id === topic.value)) return refuse('unknown-topic', `There is no guide topic "${terminalText(topic.value, 64)}". The topics are: ${topics.map((t) => t.id).join(', ')}.`);
       return text([readGuide(topic.value)]);
     }
     return text([
@@ -401,11 +410,15 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     const named = nameOf('look_at_app', args);
     if (!named.ok) return named.result;
     const options = lookOptionsOf(args);
-    if (!options.ok) return refuse(options.message);
+    if (!options.ok) return refuse('bad-input', options.message);
     const result: LookResult | DraftRefusal = await drafts.lookDraft(named.name, options.value);
     if ('message' in result) return fromRefusal(result);
     const out: CallToolResult = { content: [{ type: 'text', text: lookText(result) }] };
-    if (!result.ok) out.isError = true;
+    if (!result.ok) {
+      out.isError = true;
+      const failed = result.diagnostics !== undefined && result.diagnostics.length > 0;
+      refusals.set(out, failed ? { code: 'checks', diagnostics: result.diagnostics! } : { code: 'not-open' });
+    }
     return out;
   };
 
@@ -413,7 +426,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     const named = nameOf('read_app', args);
     if (!named.ok) return named.result;
     const pointer = textField('read_app', 'pointer', args['pointer'], 2000, true);
-    if (!pointer.ok) return refuse(pointer.message);
+    if (!pointer.ok) return refuse('bad-input', pointer.message);
     const read = await drafts.readDraft(named.name);
     if (!read.ok) return fromRefusal(read);
     let value: unknown = read.definition;
@@ -425,11 +438,11 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       } catch {
         tokens = undefined;
       }
-      if (tokens === undefined) return refuse(`read_app: "${terminalText(at, 200)}" is not a JSON pointer; one starts with a slash, such as "/state".`);
+      if (tokens === undefined) return refuse('bad-input', `read_app: "${terminalText(at, 200)}" is not a JSON pointer; one starts with a slash, such as "/state".`);
       for (const t of tokens) {
         if (Array.isArray(value) && /^(?:0|[1-9][0-9]*)$/.test(t) && Number(t) < value.length) value = value[Number(t)];
         else if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, t)) value = (value as Record<string, unknown>)[t];
-        else return refuse(`read_app: there is no value at ${terminalText(at, 200)} in "${named.name}". Read the whole definition, or a part above it, to see the paths there are.`);
+        else return refuse('no-value', `read_app: there is no value at ${terminalText(at, 200)} in "${named.name}". Read the whole definition, or a part above it, to see the paths there are.`);
       }
     }
     const head = at === undefined || at === '' ? `"${named.name}", version ${terminalText(read.version, 40)}:` : `"${named.name}", version ${terminalText(read.version, 40)}, at ${terminalText(at, 200)}:`;
@@ -493,16 +506,16 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
 
   const answer = async (request: CallToolRequest): Promise<CallToolResult> => {
     const tool: unknown = request.params.name;
-    if (typeof tool !== 'string' || !Object.hasOwn(handlers, tool)) return refuse(`There is no tool "${terminalText(tool, 64)}". The tools are: ${Object.keys(handlers).join(', ')}.`);
-    if (stopping) return refuse('These tools are closing; nothing more is done.');
-    if (inFlight >= MAX_CALLS) return refuse(`These tools are working on ${MAX_CALLS} calls already. Try this one again in a moment.`);
+    if (typeof tool !== 'string' || !Object.hasOwn(handlers, tool)) return refuse('unknown-tool', `There is no tool "${terminalText(tool, 64)}". The tools are: ${Object.keys(handlers).join(', ')}.`);
+    if (stopping) return refuse('stopping', 'These tools are closing; nothing more is done.');
+    if (inFlight >= MAX_CALLS) return refuse('busy', `These tools are working on ${MAX_CALLS} calls already. Try this one again in a moment.`);
     const fields = fieldsOf(tool as ToolName, request.params.arguments);
-    if (!fields.ok) return refuse(fields.message);
+    if (!fields.ok) return refuse('bad-input', fields.message);
     inFlight++;
     try {
       return await handlers[tool as ToolName](fields.value);
     } catch {
-      return refuse(`${tool} failed in a way the tools did not expect, and nothing more is known. Read the app with read_app or list_apps to see where it stands, and try again.`);
+      return refuse('failed', `${tool} failed in a way the tools did not expect, and nothing more is known. Read the app with read_app or list_apps to see where it stands, and try again.`);
     } finally {
       inFlight--;
     }
@@ -530,7 +543,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     if (journal !== undefined) {
       const ended = clock();
       const { name, arguments: args } = request.params;
-      journal.add(() => callRecord({ tool: name, args, arrived, ended, result, tools: toolNames, topics: () => guideTopics().map((t) => t.id), examples: () => guideExamples().map((e) => e.name) }));
+      journal.add(() => callRecord({ tool: name, args, arrived, ended, result, refusal: refusals.get(result), tools: toolNames, topics: () => guideTopics().map((t) => t.id), examples: () => guideExamples().map((e) => e.name) }));
     }
     return result;
   });

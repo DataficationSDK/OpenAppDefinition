@@ -14,7 +14,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { serveAuthoringStdio } from '../src/serve.ts';
 import { createAuthoringServer } from '../src/server.ts';
-import { CALLS_FILE, KEPT_CALLS_FILE } from '../src/server-journal.ts';
+import { CALLS_FILE, KEPT_CALLS_FILE, MAX_DIAGNOSTIC_CODES, callRecord } from '../src/server-journal.ts';
 import type { CallRecord } from '../src/server-journal.ts';
 import { broken, counter, listing, tempRoot } from './drafts-fixtures.ts';
 import { connected } from './server-helpers.ts';
@@ -55,7 +55,7 @@ test('a line for each call: when it arrived, how long it took, its sizes and whe
   assert.deepEqual(lines, [
     { at: '2026-01-02T03:04:05.000Z', pid: process.pid, event: 'start', version: '0.2.0' },
     { at: '2026-01-02T03:04:05.125Z', pid: process.pid, tool: 'guide', topic: 'state', ms: 125, in: Buffer.byteLength(JSON.stringify({ topic: 'state' })), out: topic.text.length, ok: true },
-    { at: '2026-01-02T03:04:05.375Z', pid: process.pid, tool: 'read_app', app: 'not-there', ms: 125, in: Buffer.byteLength(JSON.stringify({ name: 'not-there' })), out: missing.text.length, ok: false },
+    { at: '2026-01-02T03:04:05.375Z', pid: process.pid, tool: 'read_app', app: 'not-there', ms: 125, in: Buffer.byteLength(JSON.stringify({ name: 'not-there' })), out: missing.text.length, ok: false, refused: 'unknown-app' },
   ]);
 });
 
@@ -75,14 +75,15 @@ test('a name that does not fit the pattern, an unknown guide topic or example, a
   assert.deepEqual(
     calls.map((l) => Object.keys(l)),
     [
-      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok'],
-      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok'],
-      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok'],
-      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok'],
+      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok', 'refused'],
+      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok', 'refused'],
+      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok', 'refused'],
+      ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok', 'refused'],
       ['at', 'pid', 'tool', 'example', 'ms', 'in', 'out', 'ok'],
-      ['at', 'pid', 'app', 'ms', 'in', 'out', 'ok'],
+      ['at', 'pid', 'app', 'ms', 'in', 'out', 'ok', 'refused'],
     ],
   );
+  assert.deepEqual(calls.map((l) => l.refused), ['bad-name', 'bad-name', 'unknown-topic', 'unknown-example', undefined, 'unknown-tool']);
   assert.equal(calls[4]!.example, 'water');
   assert.equal(calls[5]!.app, 'counter');
   assert.deepEqual(calls.map((l) => l.ok), [false, false, false, false, true, false]);
@@ -117,6 +118,68 @@ test('no text of a definition, an intent, a patch, a sample or a result reaches 
   assert.deepEqual(calls.map((l) => l['ok']), answers.map((a) => !a.isError));
   assert.deepEqual(calls.map((l) => l['out']), answers.map((a) => a.text.length));
   for (const l of calls) assert.ok(typeof l['in'] === 'number' && l['in'] > 0 && typeof l['ms'] === 'number', JSON.stringify(l));
+});
+
+test('a refused create, a refused change and accepted ones: a refused line carries the code of the refusal and, for checks that failed, how many diagnostics of each code; an accepted one neither, and no line holds the draft', async (t) => {
+  const c = await connected(t, { recordCalls: true });
+  const definition = counter({ meta: { name: `Counter ${MARKER}`, description: MARKER } });
+  const answers: { text: string; isError: boolean }[] = [];
+  answers.push(await c.call('create_app', { name: 'counter', definition, intent: `Count ${MARKER}` }));
+  // Checks that fail, in a definition that holds the person's words.
+  answers.push(await c.call('create_app', { name: 'other', definition: { ...broken(), meta: { name: MARKER, description: MARKER } }, intent: MARKER }));
+  answers.push(await c.call('create_app', { name: 'counter', definition, intent: MARKER }));
+  // Three codes of diagnostic, one of them more than once, from values that hold the person's words.
+  const failing = [
+    { op: 'add', path: '/actions/add/confirm', value: `yes ${MARKER}` },
+    { op: 'add', path: '/state/count/type', value: MARKER },
+    { op: 'add', path: '/surfaces/visual/start', value: MARKER },
+  ];
+  answers.push(await c.call('change_app', { name: 'counter', patch: failing, intent: MARKER }));
+  answers.push(await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: `/${MARKER}/here`, value: MARKER }], intent: MARKER }));
+  answers.push(await c.call('change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/description', value: `Now ${MARKER}` }], intent: MARKER }));
+  assert.deepEqual(answers.map((a) => a.isError), [false, true, true, true, true, false], answers.map((a) => a.text).join('\n---\n'));
+  await c.served.close();
+  const text = readFileSync(join(c.folder, CALLS_FILE), 'utf8');
+  assert.doesNotMatch(text, new RegExp(MARKER));
+  assert.ok(!text.includes(c.root), 'a path reached the record');
+  // No pointer, message or quoted value of a diagnostic: only codes and counts.
+  assert.doesNotMatch(text, /\/actions|\/state|\/surfaces|yes|confirm"/);
+  const calls = (linesOf(join(c.folder, CALLS_FILE)).slice(1) as unknown as CallRecord[]).map(({ tool, app, ok, refused, diagnostics, otherDiagnostics }) => ({ tool, app, ok, refused, diagnostics, otherDiagnostics }));
+  assert.deepEqual(calls, [
+    { tool: 'create_app', app: 'counter', ok: true, refused: undefined, diagnostics: undefined, otherDiagnostics: undefined },
+    { tool: 'create_app', app: 'other', ok: false, refused: 'checks', diagnostics: { 'schema.invalid': 1 }, otherDiagnostics: undefined },
+    { tool: 'create_app', app: 'counter', ok: false, refused: 'exists', diagnostics: undefined, otherDiagnostics: undefined },
+    { tool: 'change_app', app: 'counter', ok: false, refused: 'checks', diagnostics: { 'schema.invalid': 3, 'type.unresolved': 1, 'view.unknown': 1 }, otherDiagnostics: undefined },
+    { tool: 'change_app', app: 'counter', ok: false, refused: 'patch', diagnostics: undefined, otherDiagnostics: undefined },
+    { tool: 'change_app', app: 'counter', ok: true, refused: undefined, diagnostics: undefined, otherDiagnostics: undefined },
+  ]);
+  // The most frequent code comes first.
+  assert.deepEqual(Object.keys(calls[3]!.diagnostics!), ['schema.invalid', 'type.unresolved', 'view.unknown']);
+});
+
+test('the diagnostics of a line: at most twenty codes, the most frequent first and then by code; the rest, and anything that is not a plain code, only counted', () => {
+  const many = Array.from({ length: 25 }, (_, i) => `code.n${String(i).padStart(2, '0')}`);
+  const diagnostics: unknown[] = [];
+  many.forEach((code, i) => {
+    for (let k = 0; k < (i < 3 ? 3 - i + 1 : 1); k++) diagnostics.push({ code, pointer: `/state/${MARKER}`, message: MARKER });
+  });
+  // Not plain codes: one with a space and the person's words, a path, a name every object has, one too long, none at all, and two that are not objects.
+  diagnostics.push({ code: `bad ${MARKER}` }, { code: '/state/x' }, { code: '__proto__' }, { code: 'x'.repeat(65) }, { pointer: '/a' }, 'schema.invalid', null);
+  const line = callRecord({ tool: 'create_app', args: { name: 'counter' }, arrived: 0, ended: 1, result: { content: [], isError: true }, refusal: { code: 'checks', diagnostics }, tools: ['create_app'], topics: () => [], examples: () => [] });
+  assert.equal(line.refused, 'checks');
+  const named = Object.entries(line.diagnostics!);
+  assert.equal(named.length, MAX_DIAGNOSTIC_CODES);
+  assert.deepEqual(named.slice(0, 4), [['code.n00', 4], ['code.n01', 3], ['code.n02', 2], ['code.n03', 1]]);
+  assert.deepEqual(named.at(-1), ['code.n19', 1]);
+  // Five codes past the twentieth, and seven that are not plain codes.
+  assert.equal(line.otherDiagnostics, 5 + 7);
+  assert.doesNotMatch(JSON.stringify(line), new RegExp(`${MARKER}|/state|__proto__`));
+  assert.equal(Object.getPrototypeOf(line.diagnostics), Object.prototype);
+  // A code that is not a plain word is not written, and neither are diagnostics without it; an accepted call has neither.
+  const odd = callRecord({ tool: 'create_app', args: {}, arrived: 0, ended: 1, result: { content: [], isError: true }, refusal: { code: `checks ${MARKER}`, diagnostics }, tools: ['create_app'], topics: () => [], examples: () => [] });
+  assert.deepEqual(Object.keys(odd), ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok']);
+  const fine = callRecord({ tool: 'create_app', args: {}, arrived: 0, ended: 1, result: { content: [] }, refusal: { code: 'checks', diagnostics }, tools: ['create_app'], topics: () => [], examples: () => [] });
+  assert.deepEqual(Object.keys(fine), ['at', 'pid', 'tool', 'ms', 'in', 'out', 'ok']);
 });
 
 test('past its bound the record is moved aside and begun again, the two hold the latest lines, and list_apps never lists them', async (t) => {

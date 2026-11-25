@@ -28,9 +28,12 @@ export interface ServerProcess {
   stderr(): string;
 }
 
-/** A server of the tools in a child process on `drafts`, initialized. It is killed when the test ends, whatever happened. */
-export async function serverProcess(t: { after(fn: () => void): void }, drafts: string): Promise<ServerProcess> {
-  const child = spawn(process.execPath, [join(here, 'server-owner-child.ts'), drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+/**
+ * A server of the tools in a child process on `drafts`, initialized. It is killed when the test ends, whatever happened.
+ * With `gapMs`, each start in place it makes is held that long between the version before and the next.
+ */
+export async function serverProcess(t: { after(fn: () => void): void }, drafts: string, options: { gapMs?: number } = {}): Promise<ServerProcess> {
+  const child = spawn(process.execPath, [join(here, 'server-owner-child.ts'), drafts, ...(options.gapMs === undefined ? [] : [String(options.gapMs)])], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
   const killer = setTimeout(() => child.kill('SIGKILL'), 100_000);
   t.after(() => {
     clearTimeout(killer);

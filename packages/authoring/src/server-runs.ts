@@ -10,7 +10,7 @@ import { DEFAULT_PERSON, HostError, runApp, terminalText } from '@openappdefinit
 import type { RunOptions, RunningApp } from '@openappdefinition/host';
 import { draftNameProblem } from './drafts.ts';
 import type { DraftRefusal, Drafts, StartCopy } from './drafts.ts';
-import { BROWSER_DEVICE, CHAT_DEVICE, OwnerRecords, heldWords, sameDigests } from './server-owner.ts';
+import { BETWEEN_VERSIONS_MS, BROWSER_DEVICE, CHAT_DEVICE, OwnerRecords, heldWords, sameDigests } from './server-owner.ts';
 import type { FileDigests, HeldBack, RunRecord } from './server-owner.ts';
 
 /** Drafts that run at once, at most, by default. */
@@ -36,8 +36,9 @@ export const NOT_IN_TIME_AGAIN_MS: readonly number[] = Object.freeze([5000, 30_0
  * The longest `locate` waits, in milliseconds, for a draft's app that is
  * between two versions at that moment: the one before has stopped serving
  * and the one started in its place does not serve, or has no record, yet.
+ * The same bound holds for an app another process runs (see server-owner.ts).
  */
-export const BETWEEN_VERSIONS_MS = 2000;
+export { BETWEEN_VERSIONS_MS };
 
 /** What became of a running draft after a change. */
 export type Replaced =
@@ -350,7 +351,7 @@ export class DraftRuns {
    * refuses the same way.
    */
   async open(name: string): Promise<Opened | (DraftRefusal & { measured?: true })> {
-    if (this.stopping) return { ok: false, message: STOPPING_WORDS };
+    if (this.stopping) return { ok: false, code: 'stopping', message: STOPPING_WORDS };
     // Another process that runs the draft is answered for: nothing is started here.
     const other = this.runs.has(name) ? undefined : await this.foundElsewhere(name);
     if (other !== undefined) return other;
@@ -374,8 +375,8 @@ export class DraftRuns {
       }
       // A version whose checks were never timed in this process, or could not be timed in time, is timed here, in a thread: only then may it start.
       const ms = this.tooSlow(await this.drafts.timeStart(name, copy, true));
-      if (ms === 'closed') return { ok: false, message: STOPPING_WORDS };
-      if (ms !== undefined) return { ok: false, message: `The app "${name}" was not started, since ${slowWords(ms, this.maxCheck)}.`, ...(typeof ms === 'number' ? { measured: true as const } : {}) };
+      if (ms === 'closed') return { ok: false, code: 'stopping', message: STOPPING_WORDS };
+      if (ms !== undefined) return { ok: false, code: typeof ms === 'number' ? 'too-slow' : 'not-timed', message: `The app "${name}" was not started, since ${slowWords(ms, this.maxCheck)}.`, ...(typeof ms === 'number' ? { measured: true as const } : {}) };
       const gone = this.runs.get(name);
       this.runs.delete(name);
       if (gone !== undefined) await this.forget(name, gone);
@@ -387,7 +388,7 @@ export class DraftRuns {
       const again = await this.startHere(name, prepared);
       if (!('inUse' in again)) return { ...again, ...(again.ok ? { stopped: [...first.inUse, ...again.stopped] } : {}) };
       const also = [...first.inUse, ...again.inUse];
-      return { ok: false, message: `The app "${name}" could not be started: its data is in use by another copy of these tools on the same folder, which did not say where it runs. Try open_app again in a moment.${also.length === 0 ? '' : ` ${stoppedWords(also, this.max)}`}` };
+      return { ok: false, code: 'in-use', message: `The app "${name}" could not be started: its data is in use by another copy of these tools on the same folder, which did not say where it runs. Try open_app again in a moment.${also.length === 0 ? '' : ` ${stoppedWords(also, this.max)}`}` };
     } finally {
       await copy.dispose();
     }
@@ -432,7 +433,7 @@ export class DraftRuns {
   private startHere(name: string, prepared: Prepared): Promise<Opened | DraftRefusal | { inUse: string[] }> {
     const copy = prepared.copy;
     return this.oneStart(async (): Promise<Opened | DraftRefusal | { inUse: string[] }> => {
-      if (this.stopping) return { ok: false, message: STOPPING_WORDS };
+      if (this.stopping) return { ok: false, code: 'stopping', message: STOPPING_WORDS };
       const stopped: string[] = [];
       while (this.runs.size >= this.max) {
         let oldest: [string, Run] | undefined;
@@ -450,7 +451,7 @@ export class DraftRuns {
       } catch (e) {
         if (inUse(e)) return { inUse: stopped };
         const also = stopped.length === 0 ? '' : ` ${stoppedWords(stopped, this.max)}`;
-        return { ok: false, message: `The app "${name}" could not be started. The host's words: ${hostWords(e, undefined, this.copyWords(name, copy))}${also}` };
+        return { ok: false, code: 'not-started', message: `The app "${name}" could not be started. The host's words: ${hostWords(e, undefined, this.copyWords(name, copy))}${also}` };
       }
       const run: Run = { running, digest: copy.digest, key: copy.key, used: this.useNow(), started: new Date().toISOString() };
       this.runs.set(name, run);
