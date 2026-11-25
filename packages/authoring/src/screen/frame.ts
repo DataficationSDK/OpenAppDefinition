@@ -12,8 +12,10 @@
  * it, so the app can neither cover nor imitate them in place; the notice
  * is such a sibling too. The root's
  * height is capped in the inline display mode, and past the cap the region
- * scrolls while the strip stays in view. In full screen the root fills the
- * frame.
+ * scrolls while the strip stays in view. In full screen the root is as high
+ * as the frame, whatever the cap, and the region takes all the height the
+ * strip and the lines leave, so a short app sits at the top with the strip
+ * at the bottom, and a tall one scrolls inside the region.
  *
  * The strip gives way last. Each line is one row, cut with an ellipsis, and
  * there are at most three; when the room is short, the region shrinks first
@@ -31,7 +33,8 @@ html{background:Canvas}
 .oad-screen[data-mode=light]{color-scheme:light}
 .oad-screen[data-mode=dark]{color-scheme:dark;--oad-screen-muted:#a3a7ad;--oad-screen-hairline:rgba(255,255,255,.16)}
 @media (prefers-color-scheme:dark){.oad-screen:not([data-mode]){--oad-screen-muted:#a3a7ad;--oad-screen-hairline:rgba(255,255,255,.16)}}
-.oad-screen[data-display=fullscreen]{height:100vh;max-height:none}
+.oad-screen[data-display=inline]{max-height:var(--oad-screen-cap,none)}
+.oad-screen[data-display=fullscreen]{height:100vh}
 .oad-screen-app{flex:0 1 auto;min-height:0;overflow:auto;position:relative;z-index:0;isolation:isolate;contain:layout paint}
 .oad-screen[data-display=fullscreen] .oad-screen-app{flex:1 1 auto}
 .oad-screen-app[hidden],.oad-screen-notice[hidden]{display:none}
@@ -114,7 +117,7 @@ export interface Chrome {
   readonly displayMode: 'inline' | 'fullscreen';
   /** Sets the colour mode, or leaves it to the page's media query. */
   setColourMode(mode: ColourMode | undefined): void;
-  /** Sets the cap of the page's height in the inline display mode. */
+  /** Sets the cap of the page's height. It holds in the inline display mode only, and again on each return to it. */
   setCap(px: number): void;
   /** Sets the host's safe area insets as padding. */
   setInsets(insets: { top: number; right: number; bottom: number; left: number } | undefined): void;
@@ -295,7 +298,8 @@ export function createChrome(doc: Document, clock?: Pick<Clock, 'setTimeout'>): 
       else root.setAttribute('data-mode', m);
     },
     setCap(px) {
-      root.style.maxHeight = `${Math.max(0, Math.floor(px))}px`;
+      // Held as a property that only the inline display mode's rule reads, so the mode alone decides whether it holds.
+      root.style.setProperty('--oad-screen-cap', `${Math.max(0, Math.floor(px))}px`);
     },
     setInsets(insets) {
       root.style.padding = insets === undefined ? '' : `${insets.top}px ${insets.right}px ${insets.bottom}px ${insets.left}px`;

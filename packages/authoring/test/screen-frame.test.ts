@@ -420,10 +420,69 @@ test('no height is sent before the first draw', async (t) => {
   assert.deepEqual(s.heights(), [200]);
 });
 
+/** The root's maximum height as the page's styles and its own inline styles give it together. */
+function maxHeight(s: Setup): string {
+  return (s.host.window as unknown as Window).getComputedStyle(s.screen.chrome.root).maxHeight;
+}
+
+/** Whether the root's height has no cap now. */
+function uncapped(s: Setup): boolean {
+  const m = maxHeight(s);
+  return m === '' || m === 'none';
+}
+
+test('the cap holds in the inline display mode only: set, then full screen, then a context of the host, then inline again', async (t) => {
+  const s = await setup(t, { ctx: hostContext({ containerDimensions: { width: 700, maxHeight: 300 } }) });
+  assert.equal(maxHeight(s), '300px');
+  await press(s, 'Expand');
+  s.host.answer('ui/request-display-mode', { mode: 'fullscreen' });
+  await settle();
+  assert.equal(s.screen.chrome.root.getAttribute('data-display'), 'fullscreen');
+  assert.ok(uncapped(s), `in full screen the root is capped at ${maxHeight(s)}`);
+  // A context of the host while in full screen sets the cap again, and it still does not hold. This host answered the
+  // request and said nothing of the mode in a context, so the whole context it has given still says inline.
+  s.host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light', containerDimensions: { width: 700, maxHeight: 250 }, safeAreaInsets: { top: 0, right: 0, bottom: 40, left: 0 } } });
+  await settle();
+  assert.equal(s.screen.chrome.root.getAttribute('data-mode'), 'light');
+  assert.equal(s.screen.chrome.root.getAttribute('data-display'), 'fullscreen', 'a context that says nothing new of the mode took the page out of full screen');
+  assert.equal(s.screen.chrome.root.style.padding, '0px 0px 40px');
+  assert.ok(uncapped(s), `after a context in full screen the root is capped at ${maxHeight(s)}`);
+  const before = s.heights().length;
+  s.setHeight(1000);
+  s.screen.lines.add('A line.');
+  await s.clock.advance(100);
+  assert.equal(s.heights().length, before, 'a height was sent in full screen');
+  // Back inline, the cap the last context gave holds, and the height is sent again within it.
+  await press(s, 'Shrink');
+  s.host.answer('ui/request-display-mode', { mode: 'inline' });
+  await s.clock.advance(20);
+  assert.equal(maxHeight(s), '250px');
+  assert.equal(s.heights().at(-1), 250);
+});
+
+test('a host that switches the display mode itself, with its container in the same context: a fixed height caps the inline mode, and full screen has no cap', async (t) => {
+  const s = await setup(t, { ctx: hostContext({ containerDimensions: { width: 700, height: 250 } }) });
+  assert.equal(maxHeight(s), '250px');
+  s.setHeight(1000);
+  s.screen.lines.add('A line.');
+  await s.clock.advance(20);
+  assert.equal(s.heights().at(-1), 250);
+  s.host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { displayMode: 'fullscreen', containerDimensions: { width: 1400, height: 1480 } } });
+  await settle();
+  assert.ok(uncapped(s), `in full screen the root is capped at ${maxHeight(s)}`);
+  s.host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } });
+  await settle();
+  assert.ok(uncapped(s), `after a context in full screen the root is capped at ${maxHeight(s)}`);
+  s.host.deliver({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { displayMode: 'inline', containerDimensions: { width: 700, height: 260 } } });
+  await s.clock.advance(20);
+  assert.equal(maxHeight(s), '260px');
+  assert.equal(s.heights().at(-1), 260);
+});
+
 test('the height is sent after the first draw, capped at 640 pixels', async (t) => {
   const s = await setup(t);
   assert.deepEqual(s.heights(), [200]);
-  assert.equal(s.screen.chrome.root.style.maxHeight, '640px');
+  assert.equal(maxHeight(s), '640px');
   s.setHeight(2000);
   s.screen.lines.add('Something to say.');
   await s.clock.advance(20);
@@ -432,7 +491,7 @@ test('the height is sent after the first draw, capped at 640 pixels', async (t) 
 
 test('a smaller host maximum lowers the cap', async (t) => {
   const s = await setup(t, { ctx: hostContext({ containerDimensions: { width: 700, maxHeight: 300 } }) });
-  assert.equal(s.screen.chrome.root.style.maxHeight, '300px');
+  assert.equal(maxHeight(s), '300px');
   s.setHeight(1000);
   s.screen.lines.add('Something to say.');
   await s.clock.advance(20);

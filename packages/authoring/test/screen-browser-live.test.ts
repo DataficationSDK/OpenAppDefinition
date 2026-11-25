@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { screenPage } from '../src/screen-page.ts';
 import { HANDLE_KEY, PAGE_TOOLS } from '../src/screen/bridge.ts';
 import { CAPTION_LIVE, LIVE_LINK_LINE, STOPPED_ANSWERING } from '../src/screen/words.ts';
-import { ALLOWED_METHODS, framedDocument, until, withChrome } from './screen-browser-host.ts';
+import { ALLOWED_METHODS, checkFullScreen, framedDocument, until, withChrome } from './screen-browser-host.ts';
 import type { HostPage } from './screen-browser-host.ts';
 import { TEST_KEY } from './screen-frame-fakes.ts';
 import { sendOver, startLiveTools } from './screen-live-tools.ts';
@@ -412,7 +412,63 @@ test('the permission sheet in a real browser, in a frame that has the focus: whe
   });
 });
 
-test('in a real browser, a frame drawn out of view makes no call until it is scrolled into view, and then opens the app', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 105_000 }, async (t) => {
+/** An app with a title above a list of `count` rows, which asks for nothing before it opens. */
+function rows(id: string, count: number): Record<string, unknown> {
+  return {
+    oad: '0.2',
+    id,
+    version: '1.0.0',
+    meta: { name: 'Rows', description: 'A list of rows.' },
+    uses: { catalogs: { core: CORE } },
+    state: { rows: { type: { type: 'array', items: { type: 'object' } }, initial: Array.from({ length: count }, (_, i) => ({ id: `r${i + 1}`, title: `Row number ${i + 1}` })), description: 'The rows.' } },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: {
+            title: 'Rows',
+            body: {
+              control: 'core:stack',
+              children: [
+                { control: 'core:text', props: { value: '=`${size(state.rows)} rows`' } },
+                { control: 'core:list', props: { label: 'Rows', items: '=state.rows', itemKey: 'id' }, slots: { item: { control: 'core:text', props: { value: '=item.title' } } } },
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+test('in a real browser, the app itself fills the frame in full screen, tall or short, whatever the host says while it is there, and takes the cap again inline', { skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 100_000 }, async (t) => {
+  const html = framedDocument((await screenPage()).html);
+  const dir = mkdtempSync(join(tmpdir(), 'oad-screen-full-'));
+  const opened: LiveTools[] = [];
+  t.after(async () => {
+    for (const tools of opened) await tools.close().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await withChrome(CHROME!, async (browser) => {
+    for (const [name, count, tall] of [['a tall app', 80, true], ['a short app', 3, false]] as const) {
+      const folder = tall ? 'tall' : 'short';
+      mkdirSync(join(dir, folder));
+      const def = rows(`com.example.screen.${folder}`, count);
+      writeFileSync(join(dir, folder, 'rows.oad.json'), JSON.stringify(def));
+      const tools = await startLiveTools(join(dir, folder, 'rows.oad.json'), join(dir, folder, 'data'), `chat-handle-${folder}`);
+      opened.push(tools);
+      const host = await browser.open(html, { result: result(folder, def, tools), tools: (p) => tools.call(p) });
+      await host.waitText(`Row number ${count}`, 15_000);
+      assert.match(String((await host.state()).caption), new RegExp(CAPTION_LIVE.replace(/\./g, '\\.')));
+      // The frame takes its height first.
+      await sleep(1000);
+      t.diagnostic(await checkFullScreen(host, name, tall));
+      await checkSent(host, tools.handle, name);
+    }
+  });
+});
+
+test('in a real browser, a frame drawn out of view makes no call until it is scrolled into view, and then opens the app',{ skip: CHROME === undefined || CHROME === '' ? 'set OAD_CHROME to the path of a Chrome binary to run the screen in a real browser' : false, timeout: 105_000 }, async (t) => {
   const html = framedDocument((await screenPage()).html);
   const dir = mkdtempSync(join(tmpdir(), 'oad-screen-sight-'));
   const opened: LiveTools[] = [];

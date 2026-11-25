@@ -218,6 +218,9 @@ export function runScreen(options: ScreenOptions): Screen {
     heights.begin();
   }
 
+  /** The display mode the host's context said when it was last applied. */
+  let saidMode: HostContext['displayMode'];
+
   function applyContext(ctx: HostContext): void {
     if (ctx.theme !== colour && ctx.theme !== undefined) {
       colour = ctx.theme;
@@ -230,7 +233,10 @@ export function runScreen(options: ScreenOptions): Screen {
     chrome.setCap(cap);
     heights.setCap(cap);
     chrome.setExpandable((ctx.availableDisplayModes ?? []).includes('fullscreen'));
-    if (ctx.displayMode !== undefined) setDisplay(ctx.displayMode === 'fullscreen' ? 'fullscreen' : 'inline');
+    // The context is the whole of what the host has said, so a mode it said before an answer to `Expand` or `Shrink`
+    // is still in it after; only a mode the host says anew is applied.
+    if (ctx.displayMode !== undefined && ctx.displayMode !== saidMode) setDisplay(ctx.displayMode === 'fullscreen' ? 'fullscreen' : 'inline');
+    saidMode = ctx.displayMode;
     measureSoon();
   }
 

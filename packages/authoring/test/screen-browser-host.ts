@@ -98,7 +98,10 @@ window.__start = function (c) {
     return true;
   });
 };
+var inlineHeight = '';
 function apply(mode) {
+  if (mode === 'fullscreen' && window.__mode !== 'fullscreen') { inlineHeight = frame.style.height; frame.style.height = ''; }
+  else if (mode !== 'fullscreen' && window.__mode === 'fullscreen') frame.style.height = inlineHeight;
   window.__mode = mode;
   frame.className = mode === 'fullscreen' ? 'full' : '';
 }
@@ -226,6 +229,8 @@ export interface HostPage {
   requests(): string[];
   /** Every window or tab opened since this visit began. */
   windows(): string[];
+  /** Sets the size of the browser's window, as a person sizes the chat product's window. It stays for the pages opened after. */
+  setWindow(width: number, height: number): Promise<void>;
 }
 
 export interface Browser {
@@ -476,6 +481,9 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           },
           requests: () => [...fetched, ...served.map((u) => `server ${u}`)],
           windows: () => [...opened],
+          async setWindow(width, height) {
+            await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+          },
         };
       },
     });
@@ -558,6 +566,124 @@ async function settledHeights(host: HostPage, name: string): Promise<number[]> {
   return heightsOf(await host.fromPage());
 }
 
+interface Box {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  height: number;
+  width: number;
+}
+
+/** Where the page's parts are in the frame. */
+export interface Boxes {
+  innerHeight: number;
+  innerWidth: number;
+  root: Box;
+  region: Box;
+  strip: Box;
+  /** The top of the first part after the region that takes room: the notice, the lines or the strip. */
+  next: number;
+  /** The first text the app draws. */
+  text: Box | null;
+  /** The outermost box of the app narrower than its region, when there is one: the app's own column. */
+  column: Box | null;
+  regionScrolls: boolean;
+  /** Whether something in the region or the strip is wider than it. */
+  cutSideways: boolean;
+}
+
+const BOXES = `(() => {
+  const box = (r) => ({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, width: r.width });
+  const of = (e) => box(e.getBoundingClientRect());
+  const root = document.querySelector('.oad-screen');
+  const region = document.querySelector('.oad-screen-app');
+  const strip = document.querySelector('.oad-screen-caption');
+  let next = region.nextElementSibling;
+  while (next && (getComputedStyle(next).display === 'none' || next.getBoundingClientRect().height === 0)) next = next.nextElementSibling;
+  let text = null;
+  const walk = (n) => { for (const c of n.childNodes) { if (text) return; if (c.nodeType === 3 && c.nodeValue.trim() !== '') { const range = document.createRange(); range.selectNodeContents(c); const rs = range.getClientRects(); if (rs.length > 0 && rs[0].height > 0) text = box(rs[0]); } else if (c.nodeType === 1 && c.tagName !== 'STYLE' && c.tagName !== 'SCRIPT') { if (c.shadowRoot) walk(c.shadowRoot); walk(c); } } };
+  walk(region);
+  const kids = (e) => [...(e.shadowRoot ? e.shadowRoot.children : []), ...e.children].filter((k) => k.tagName !== 'STYLE' && k.tagName !== 'SCRIPT' && k.getBoundingClientRect().width > 0);
+  let column = region.firstElementChild;
+  for (let i = 0; column && i < 40 && column.getBoundingClientRect().width >= region.clientWidth - 1; i++) { const k = kids(column); column = k.length > 0 ? k.reduce((a, b) => (a.getBoundingClientRect().width >= b.getBoundingClientRect().width ? a : b)) : null; }
+  return { innerHeight: window.innerHeight, innerWidth: window.innerWidth, root: of(root), region: of(region), strip: of(strip), next: next ? next.getBoundingClientRect().top : NaN, text, column: column ? of(column) : null, regionScrolls: region.scrollHeight > region.clientHeight + 1, cutSideways: region.scrollWidth > region.clientWidth + 1 || strip.scrollWidth > strip.clientWidth + 1 };
+})()`;
+
+const px = (n: number | undefined) => (n === undefined ? '-' : String(Math.round(n * 10) / 10));
+
+/** The heights of the page's parts, as a line of a note. */
+function boxesNote(b: Boxes): string {
+  return `frame ${px(b.innerWidth)}x${px(b.innerHeight)}, root ${px(b.root.height)}, region ${px(b.region.top)}-${px(b.region.bottom)} (${px(b.region.height)}${b.regionScrolls ? ', scrolls' : ''}), strip ${px(b.strip.top)}-${px(b.strip.bottom)}, app's first text at ${px(b.text?.top)}${b.column !== null ? `, app's column ${px(b.column.width)} wide at ${px(b.column.left)}` : ''}`;
+}
+
+/** The window the full-screen check sizes the browser to: taller than the inline cap by far, as a person's tall window is. */
+export const TALL_WINDOW = { width: 1000, height: 1480 };
+
+/**
+ * In full screen the page fills the frame: the root is as high as the
+ * frame, the strip sits at its bottom, above the bottom inset the host
+ * gives, the region takes the height left, the region scrolls for a tall
+ * app, a short app starts at the top, and no height is sent. A context of
+ * the host while in full screen (a theme, a container maximum, insets)
+ * changes none of that. Back inline, the cap holds again and the height is
+ * sent again. The browser's window is set to `TALL_WINDOW` for the check
+ * and to 800 by 900 after it.
+ */
+export async function checkFullScreen(host: HostPage, name: string, tall: boolean): Promise<string> {
+  await host.setWindow(TALL_WINDOW.width, TALL_WINDOW.height);
+  const notes: string[] = [];
+  const sentBefore = heightsOf(await host.fromPage()).length;
+  await host.press('Expand');
+  await until(`${name}: full screen`, async () => (await host.state()).display === 'fullscreen', 5000);
+  assert.ok((await host.fromPage()).some((m) => m.method === 'ui/request-display-mode' && (m.params as { mode: string }).mode === 'fullscreen'), `${name}: full screen was not asked of the host`);
+  const fills = async (when: string, inset: { top: number; bottom: number }): Promise<Boxes> => {
+    await sleep(300);
+    const b = await host.inFrame<Boxes>(BOXES);
+    const seen = `${name}, ${when}: ${boxesNote(b)}`;
+    assert.ok(Math.abs(b.innerHeight - TALL_WINDOW.height) < 1, `${seen}: the host's frame does not fill the window`);
+    assert.ok(Math.abs(b.root.height - b.innerHeight) < 1, `${seen}: the page does not fill the frame`);
+    assert.ok(Math.abs(b.strip.bottom - (b.innerHeight - inset.bottom)) < 1, `${seen}: the strip is not at the frame's bottom, above the inset of ${inset.bottom}`);
+    assert.ok(Math.abs(b.region.top - inset.top) < 1, `${seen}: the region does not start at the top, below the inset of ${inset.top}`);
+    assert.ok(Math.abs(b.region.bottom - b.next) < 1 && b.region.bottom <= b.strip.top + 0.5, `${seen}: the region does not take the height the strip and the lines leave`);
+    if (tall) assert.equal(b.regionScrolls, true, `${seen}: a tall app does not scroll inside its region`);
+    else {
+      assert.equal(b.regionScrolls, false, `${seen}: a short app scrolls`);
+      assert.ok(b.text !== null && b.text.top < b.region.top + 100, `${seen}: a short app does not start at the top of its region`);
+    }
+    assert.equal(b.cutSideways, false, `${seen}: something is cut off at the side`);
+    assert.equal((await host.state()).stripOnTop, true, `${seen}: something covers the caption strip`);
+    notes.push(`${when}: ${boxesNote(b)}`);
+    return b;
+  };
+  await fills('after Expand', { top: 12, bottom: 12 });
+  // The context a chat product sends while in full screen: a theme, its container, and insets of its own.
+  await host.send({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light', containerDimensions: { maxHeight: 5000 }, safeAreaInsets: { top: 0, right: 0, bottom: 40, left: 0 } } });
+  await until(`${name}: the light mode in full screen`, async () => (await host.state()).mode === 'light', 5000);
+  await fills('after a context in full screen', { top: 0, bottom: 40 });
+  // A wide window: the strip spans the frame, and the app keeps the width of its own layout.
+  await host.setWindow(2400, TALL_WINDOW.height);
+  await sleep(300);
+  const wide = await host.inFrame<Boxes>(BOXES);
+  assert.ok(Math.abs(wide.innerWidth - 2400) < 1 && Math.abs(wide.strip.width - wide.innerWidth) < 1, `${name}, 2400 wide: the strip does not span the frame: ${boxesNote(wide)}, strip ${px(wide.strip.width)} wide`);
+  assert.equal(wide.cutSideways, false, `${name}, 2400 wide: something is cut off at the side`);
+  notes.push(`2400 wide: ${boxesNote(wide)}, strip ${px(wide.strip.width)} wide`);
+  await host.setWindow(TALL_WINDOW.width, TALL_WINDOW.height);
+  assert.equal(heightsOf(await host.fromPage()).length, sentBefore, `${name}: heights were sent in full screen`);
+
+  await host.press('Shrink');
+  await until(`${name}: inline again`, async () => (await host.state()).display === 'inline', 5000);
+  await until(`${name}: a height after full screen`, async () => heightsOf(await host.fromPage()).length > sentBefore, 5000);
+  const back = await settledHeights(host, name);
+  const st = await host.state();
+  assert.ok(st.rootHeight !== null && st.rootHeight <= 640.5, `${name}: back inline the page is ${st.rootHeight} px tall`);
+  if (tall) assert.equal(back.at(-1), 640, `${name}: back inline a tall app does not send the cap: ${back.slice(sentBefore).join(', ')}`);
+  else assert.ok(st.rootHeight !== null && Math.abs(back.at(-1)! - Math.ceil(st.rootHeight)) <= 1, `${name}: back inline the height sent is not the page's: ${back.slice(sentBefore).join(', ')}, page ${st.rootHeight}`);
+  notes.push(`back inline: root ${px(st.rootHeight ?? undefined)}, heights sent ${back.slice(sentBefore).join(', ')}`);
+  await host.setWindow(800, 900);
+  return `${name} in full screen; ${notes.join('; ')}`;
+}
+
 /** Runs one app through the screen: draw, press, heights, full screen, colour mode, Open in browser, teardown. */
 export async function checkApp(browser: Browser, html: string, c: AppCase): Promise<string> {
   const host = await browser.open(html, {
@@ -586,19 +712,11 @@ export async function checkApp(browser: Browser, html: string, c: AppCase): Prom
     assert.equal(settled.regionScrolls, true, `${c.name}: a tall app does not scroll inside the frame`);
   }
 
-  await host.press('Expand');
-  await until(`${c.name}: full screen`, async () => (await host.state()).display === 'fullscreen', 5000);
-  const inFull = heightsOf(await host.fromPage()).length;
-  await sleep(600);
-  assert.equal(heightsOf(await host.fromPage()).length, inFull, `${c.name}: heights were sent in full screen`);
-  assert.ok((await host.fromPage()).some((m) => m.method === 'ui/request-display-mode' && (m.params as { mode: string }).mode === 'fullscreen'));
-  assert.equal((await host.state()).stripOnTop, true, `${c.name}: something covers the caption strip in full screen`);
-  await host.press('Shrink');
-  await until(`${c.name}: inline again`, async () => (await host.state()).display === 'inline', 5000);
-  await until(`${c.name}: a height after full screen`, async () => heightsOf(await host.fromPage()).length > inFull, 5000);
+  const full = await checkFullScreen(host, c.name, c.tall);
 
-  await host.send({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } });
-  await until(`${c.name}: the light mode`, async () => (await host.state()).mode === 'light', 5000);
+  // The full-screen check left the page in the light mode.
+  await host.send({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'dark' } });
+  await until(`${c.name}: the dark mode again`, async () => (await host.state()).mode === 'dark', 5000);
 
   await host.press('Open in browser');
   await until(`${c.name}: the address opened`, async () => (await host.opened()).includes(FAKE_ADDRESS), 5000);
@@ -609,7 +727,7 @@ export async function checkApp(browser: Browser, html: string, c: AppCase): Prom
   assert.deepEqual(answer.result, {}, `${c.name}: teardown was not answered`);
   await checkSent(host, c.name);
   const methods = [...new Set((await host.fromPage()).map((m) => m.method ?? 'answer'))].sort();
-  return `${c.name}: ${heights.length} heights (${heights.join(', ')}), methods ${methods.join(', ')}`;
+  return `${c.name}: ${heights.length} heights (${heights.join(', ')}), methods ${methods.join(', ')}; ${full}`;
 }
 
 /** The four quiet lines, each in a frame of its own. */
