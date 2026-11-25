@@ -1,0 +1,109 @@
+name: DCO
+
+# Every commit of a pull request that is not a merge must carry a sign-off under the
+# Developer Certificate of Origin 1.1 (see "Sign your work" in CONTRIBUTING.md).
+
+on:
+  pull_request:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the pull request's history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # Text a contributor controls (commit messages, names, addresses) is only ever read
+      # through git into shell variables, never written into this script. It is printed
+      # only after a fixed label, so that no line of it can start a workflow command.
+      - name: Check the sign-off of each commit
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nocasematch
+
+          # Addresses nobody can write to: the git host's no-reply kinds.
+          noreply_re='(@users\.noreply\.github\.com|^noreply@github\.com)$'
+          signoff_key_re='^Signed-off-by:'
+          signoff_re='^Signed-off-by: .+ <([^<>[:space:]]+@[^<>[:space:]]+)>[[:space:]]*$'
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          is_noreply() { [[ "$1" =~ $noreply_re ]]; }
+
+          commits=$(git rev-list "${BASE_SHA}..${HEAD_SHA}")
+          failed=0
+          checked=0
+          for sha in $commits; do
+            meta=$(git show -s --format='%P%x1f%ae%x1f%ce' "$sha")
+            IFS=$'\x1f' read -r parents author committer <<< "$meta"
+            set -- $parents
+            if [ "$#" -gt 1 ]; then
+              echo "Commit ${sha}: a merge commit, not checked."
+              continue
+            fi
+            checked=$((checked + 1))
+            msg=$(git show -s --format='%B' "$sha")
+            author_lc=$(lower "$author")
+            committer_lc=$(lower "$committer")
+            problems=0
+            signoffs=0
+
+            if is_noreply "$author_lc"; then
+              echo "::error::Commit ${sha} is authored with a no-reply address. The sign-off needs an address that can be reached: set git config user.email, amend the commit and force-push (see CONTRIBUTING.md)."
+              echo "  author address: ${author}"
+              problems=1
+            fi
+
+            while IFS= read -r line; do
+              line=${line%$'\r'}
+              [[ "$line" =~ $signoff_key_re ]] || continue
+              signoffs=$((signoffs + 1))
+              if ! [[ "$line" =~ $signoff_re ]]; then
+                echo "::error::Commit ${sha} has a Signed-off-by line that is not of the form 'Signed-off-by: Name <address>'."
+                problems=1
+                continue
+              fi
+              address=${BASH_REMATCH[1]}
+              address_lc=$(lower "$address")
+              if is_noreply "$address_lc"; then
+                echo "::error::Commit ${sha} signs off with a no-reply address. The sign-off needs an address that can be reached (see CONTRIBUTING.md)."
+                echo "  sign-off address: ${address}"
+                problems=1
+              elif [ "$address_lc" != "$author_lc" ] && [ "$address_lc" != "$committer_lc" ]; then
+                echo "::error::Commit ${sha} is signed off with an address that is neither its author's nor its committer's. Each person signs off for themselves, with the address the commit records for them."
+                echo "  sign-off address: ${address}"
+                echo "  author address: ${author}"
+                echo "  committer address: ${committer}"
+                problems=1
+              fi
+            done <<< "$msg"
+
+            if [ "$signoffs" -eq 0 ]; then
+              echo "::error::Commit ${sha} has no 'Signed-off-by:' line. Add one with: git commit --amend --signoff (or git rebase --signoff for several commits) and force-push."
+              problems=1
+            fi
+
+            if [ "$problems" -ne 0 ]; then
+              failed=1
+            else
+              echo "Commit ${sha}: signed off."
+            fi
+          done
+
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more commits do not satisfy the sign-off rules in CONTRIBUTING.md."
+            exit 1
+          fi
+          echo "Commits checked: ${checked}. Each is signed off by its author or committer with an address that can be reached."

@@ -24,3 +24,36 @@
 - Spec text uses RFC 2119 key words and stands alone: it never refers to planning notes, internal milestones or private documents.
 - Use plain punctuation. Do not use em dashes.
 - Every example in the spec must validate against the schema.
+
+## Sign your work
+
+Contributions are taken under the [Developer Certificate of Origin 1.1](https://developercertificate.org/), with no contributor license agreement. Read the certificate's full text there. In short, by signing off a commit you certify that:
+
+- (a) you created the contribution, in whole or in part, and have the right to submit it under the project's open source license;
+- (b) or it is based on earlier work that, as far as you know, is under a suitable open source license that lets you submit it, with your changes, under the project's license;
+- (c) or it was given to you directly by someone who certified (a), (b) or (c), and you have not changed it;
+- (d) and you understand that the project and your contribution are public, and that a record of the contribution, your sign-off and the personal details in it included, is kept indefinitely and may be passed on with the project.
+
+You sign off by ending the commit message with a line of this form:
+
+```text
+Signed-off-by: Your Name <you@example.org>
+```
+
+`git commit -s` (or `--signoff`) adds that line for you, from your `user.name` and `user.email`.
+
+To sign off afterwards:
+
+- The last commit: `git commit --amend --signoff --no-edit`.
+- Several commits, for instance every commit of your branch since it left `main`: `git rebase --signoff main`. To sign off only the last three: `git rebase --signoff HEAD~3`.
+- Then update the pull request with `git push --force-with-lease`.
+
+A check on every pull request reads each commit that is not a merge and fails when:
+
+- the commit has no `Signed-off-by:` line, or one that is not of the form `Name <address>`;
+- a sign-off's address is neither the commit's author's nor its committer's address (letter case aside), since each person signs off for themselves;
+- the author's or a sign-off's address is a no-reply address of the git host. The certificate is a record of who submitted the work, so the address must be one that reaches you. Set it with `git config user.email` before you commit.
+
+The check makes no exception for commits made by tools or bots.
+
+Contributions are licensed under the Apache License 2.0, the license in [LICENSE](LICENSE) (see its section 5, "Submission of Contributions").

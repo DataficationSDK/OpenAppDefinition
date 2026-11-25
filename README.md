@@ -2,6 +2,8 @@
 
 Open App Definition is a standard for **app definitions**: small, portable, inspectable files that describe a working app. A person or an AI agent describes what it needs, an AI writes the definition by composing trusted parts, and any compliant host can run it, for people on a screen or for agents as callable tools.
 
+The format is at version 0.2, a draft that may change before 1.0. The packages here are its reference implementation and are not published to a package registry yet.
+
 A definition describes what an app does, never how a platform draws or runs it:
 
 - **State, actions, rules and flows** are the app itself, with no user interface in them.
@@ -50,6 +52,8 @@ npm test
 npm run typecheck
 ```
 
+The whole test run takes about eleven minutes. Tests that drive a real browser are skipped unless `OAD_CHROME` holds the path of a Chrome binary.
+
 ## Try it
 
 Run an example in a browser, with an agent endpoint on the same running app:
@@ -58,7 +62,7 @@ Run an example in a browser, with an agent endpoint on the same running app:
 node packages/cli/src/bin.ts run examples/trip-savings/trip-savings.oad.json --agent --open
 ```
 
-The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent.
+The command prints the address to open and a client configuration for the agent. The page first asks which of the app's permissions to allow. Without live services behind them, the examples answer from the `sample-data.json` beside each definition. What an agent does shows up in the page as it happens, and an action marked as needing confirmation is put to the person in the page, never to the agent. The app's data is kept in a `.oad` folder in the folder the command is run from.
 
 Have a model write an app for you, in a chat product that starts tool servers itself, such as the Claude desktop app:
 
@@ -66,7 +70,7 @@ Have a model write an app for you, in a chat product that starts tool servers it
 node packages/cli/src/bin.ts author --print-config
 ```
 
-The command prints the entry to add to the client's configuration. Then describe the app you want in your own words: the model writes the definition, runs it and gives you its address. What the app may reach outside itself is allowed by you, in the app's page, and by nobody else.
+The command prints the entry to add to the client's configuration. Then describe the app you want in your own words: the model writes the definition, and the chat shows the app itself, running on this computer. Where the chat product does not draw pages, the model gives you the app's address to open in a browser. What the app may reach outside itself is allowed by you, by a press of your own, and by nobody else.
 
 Other things the command does:
 
@@ -79,6 +83,10 @@ node packages/cli/src/bin.ts help
 ## Status
 
 Working draft of version 0.2. Everything may change. The reference implementation checks, explains, edits and runs definitions, for people in a browser and for agents over the Model Context Protocol, from one running instance. There is no voice host yet, and the providers are reference ones meant for trying apps out, not for production use. [`examples/FRICTION.md`](examples/FRICTION.md) lists what the example apps found missing or awkward in 0.1.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and how to sign your work. [SECURITY.md](SECURITY.md) says how to report a vulnerability. [`spec/0.2/changes.md`](spec/0.2/changes.md) lists what changed from 0.1.
 
 ## License
 
