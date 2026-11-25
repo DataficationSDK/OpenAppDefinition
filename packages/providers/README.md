@@ -361,7 +361,7 @@ Options (`ProvidersForOptions`):
 - **Name resolution.** The HTTP provider refuses private and special addresses written in the origin, but a public name that resolves to a private address (DNS rebinding, internal split-horizon names) is not detected: the provider does not resolve names. A host that needs that protection must enforce it in its network layer or its `fetch`.
 - The redirect and opaque-response behaviour depends on the platform's `fetch`. In browsers, cross-origin requests are subject to CORS, and response headers not exposed by the service are invisible.
 - Scrubbing an echoed credential is best effort: a service that transforms the credential (for example decodes a basic credential) can still send it back in another form.
-- Files, records, wakes, the outbox, `once` records and the clipboards live in memory. Records can be saved with `saveRecords`, wakes with `saveWakes` (or `snapshot` and `restore`), and files kept through `onChange`, `exportFile` and `restore`; the outbox, `once` records and the clipboards do not persist across a restart of the host.
+- Files, records, wakes, the outbox, `once` records and the clipboards live in memory. Records can be saved with `saveRecords`, wakes with `saveWakes` (or `snapshot` and `restore`), and files kept through `onChange`, `exportFile` and `restore`; the outbox, `once` records and the clipboards do not persist across a restart of the host. The desktop host keeps its own copy of each notification for its person in the app's data folder (see the host package's README).
 - The location grid coarsens latitude and longitude by the same angle, so cells are narrower east to west near the poles.
 
 ## Tests
