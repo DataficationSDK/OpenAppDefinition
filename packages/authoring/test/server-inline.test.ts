@@ -132,10 +132,11 @@ test('an app too large for the chat\'s preview is started and its address given,
   const before = listeners();
   const big = await raw(c.client, 'create_app', { name: 'counter', definition: counter(), sample: { pad: 'x'.repeat(MAX_SCREEN_CONTENT_CHARS) }, intent: 'x' });
   assert.equal(big.isError, undefined, textOf(big));
-  assert.equal('structuredContent' in big, false);
   assert.equal(listeners(), before + 1);
   const words = textOf(big);
   const url = addressIn(words);
+  // In the app's place the result carries only why the chat shows none, with the address for the page's button.
+  assert.deepEqual(big.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large', address: url });
   assert.equal(await statusAt(url), 200);
   assert.ok(words.startsWith(`Created "counter": Counter, version 1.0.0.\n${notShownSentence('app')}\nAddress for the person: ${url}\nGive the person this address now, before you check or improve anything: they open it in their browser, and the page updates by itself after each change. Tell them it stays open there until this chat app is closed`), words);
   assert.doesNotMatch(words, /this server runs/);
@@ -143,7 +144,7 @@ test('an app too large for the chat\'s preview is started and its address given,
 
   // A change that keeps it too large says the same, and that the open page follows.
   const changed = await raw(c.client, 'change_app', { name: 'counter', patch: [{ op: 'replace', path: '/meta/name', value: 'Tally' }], intent: 'Call it Tally' });
-  assert.equal('structuredContent' in changed, false);
+  assert.deepEqual(changed.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large', address: url });
   assert.match(textOf(changed), new RegExp(`\\n\\n${notShownSentence('version').replace(/[.()]/g, '\\$&')}\\n\\nIn the person's browser: the app now runs version 1\\.0\\.1, and the page open there loads it by itself\\.$`));
 });
 

@@ -3,15 +3,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Client } from '@modelcontextprotocol/sdk/client';
-import { MAX_SCREEN_CONTENT_CHARS, SCREEN_TOOLS, buildInThread } from '../src/server-screen.ts';
+import { MAX_SCREEN_CONTENT_CHARS, SCREEN_BUILD_MEMORY_MB, SCREEN_TOOLS, buildInThread } from '../src/server-screen.ts';
 import type { ScreenBuilder } from '../src/server-screen.ts';
 import { OPENED_SENTENCE, SCREEN_SENTENCE, notShownSentence } from '../src/server-text.ts';
 import { SCREEN_EXTENSION, SCREEN_MIME_TYPE, fallbackScreenHtml, screenResource } from '../src/screen-server.ts';
 import { screenPage } from '../src/screen-page.ts';
-import { isScreenData } from '../src/screen/frame-run.ts';
+import { isScreenData, isScreenMarker } from '../src/screen/frame-run.ts';
 import { ADD_PERMISSION, counter, tempRoot } from './drafts-fixtures.ts';
 import { REPORTS_SAMPLE } from './drafts-thread-entry.ts';
 import { DRAWS_SCREENS, addressIn, connectedWith, named } from './server-helpers.ts';
@@ -221,7 +221,55 @@ test('a version the server would not start carries no screen, and an app that do
   assert.deepEqual(quiet.structuredContent.definition, await readBack(d.client, 'one'));
 });
 
-test('screen data of more than the bound is left out of the result, and data of the bound is carried', async (t) => {
+test('a result carries only the definition this server started or timed: one another process wrote before the data was read is left out', async (t) => {
+  const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder, maxRunning: 1 });
+  const drafts = c.served.drafts;
+  const read = drafts.readDraft.bind(drafts);
+  // The next read of the screen's data finds the file as another process wrote it after this call started or timed its version.
+  let writeFirst: string | undefined;
+  let writes = 0;
+  drafts.readDraft = async (name: string) => {
+    if (writeFirst === name) {
+      writeFirst = undefined;
+      const now = (await read(name)) as { ok: true; definition: Record<string, unknown> };
+      writes += 1;
+      writeFileSync(drafts.files(name).definition, JSON.stringify({ ...now.definition, state: { count: { type: 'integer', initial: 90 + writes, scope: 'shared', description: 'Written elsewhere.' } } }, null, 2));
+    }
+    return read(name);
+  };
+  const outside = async (tool: string, args: Record<string, unknown>): Promise<Raw> => {
+    writeFirst = args['name'] as string;
+    const r = await raw(c.client, tool, args);
+    assert.equal(writeFirst, undefined, `${tool}: the data was not read`);
+    return r;
+  };
+  // A running app changed and started again here: the data read is not what was started.
+  assert.ok(isScreenData((await raw(c.client, 'create_app', { name: 'one', definition: named('one'), intent: 'x' })).structuredContent));
+  assert.ok(isScreenData((await raw(c.client, 'open_app', { name: 'one' })).structuredContent));
+  const changed = await outside('change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 5 }], intent: 'five' });
+  assert.equal(changed.isError, undefined, textOf(changed));
+  assert.equal('structuredContent' in changed, false);
+  // Opening it starts the version written elsewhere after it is timed; a second write before the data is read is left out again.
+  const opened = await outside('open_app', { name: 'one' });
+  assert.equal(opened.isError, undefined, textOf(opened));
+  assert.equal('structuredContent' in opened, false);
+  assert.equal(textOf(opened).includes(SCREEN_SENTENCE), false);
+  // With nothing written in between, the same call carries what it started.
+  const again = await raw(c.client, 'open_app', { name: 'one' });
+  assert.ok(isScreenData(again.structuredContent));
+  assert.deepEqual(again.structuredContent.definition, await readBack(c.client, 'one'));
+  // An app that does not run: the data read is not the version that was looked at and timed.
+  assert.ok(isScreenData((await raw(c.client, 'create_app', { name: 'two', definition: named('two'), intent: 'x' })).structuredContent));
+  // "two" is opened in the place of "one", which no longer runs.
+  assert.ok(isScreenData((await raw(c.client, 'open_app', { name: 'two' })).structuredContent));
+  const quiet = await outside('change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 6 }], intent: 'six' });
+  assert.ok(textOf(quiet).endsWith(`\n\n${notShownSentence('version')}\n\nThe app is not open in the person's browser: open_app opens it there.`), textOf(quiet));
+  assert.equal('structuredContent' in quiet, false);
+  const plain = await raw(c.client, 'change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 7 }], intent: 'seven' });
+  assert.ok(isScreenData(plain.structuredContent), textOf(plain));
+});
+
+test('screen data of more than the bound is left out of the result, a marker that says so in its place, and data of the bound is carried', async (t) => {
   const c = await connectedWith(t, DRAWS_SCREENS, { screenBuilder: standInBuilder });
   const first = await raw(c.client, 'create_app', { name: 'counter', definition: counter(), sample: { pad: '' }, intent: 'x' });
   assert.ok(isScreenData(first.structuredContent));
@@ -233,18 +281,36 @@ test('screen data of more than the bound is left out of the result, and data of 
   assert.equal(JSON.stringify(at.structuredContent).length, MAX_SCREEN_CONTENT_CHARS);
   const over = await raw(c.client, 'change_app', { name: 'counter', patch: [], sample: { pad: 'x'.repeat(MAX_SCREEN_CONTENT_CHARS - base + 1) }, intent: 'past the bound' });
   assert.equal(over.isError, undefined, textOf(over));
-  assert.equal('structuredContent' in over, false);
   assert.match(textOf(over), /Changed the sample document of "counter"/);
-  // Nor is the sentence said when the screen is not carried.
+  // In the data's place, only the name and why: the page says the app is too large to preview.
+  assert.equal(isScreenData(over.structuredContent), false);
+  assert.ok(isScreenMarker(over.structuredContent));
+  assert.deepEqual(over.structuredContent, { oadScreen: 1, app: 'counter', omitted: 'too-large' });
+  assert.equal(textOf(over).includes(notShownSentence('version')), true);
+  // Opened in the browser, the marker holds the address for the page's button. Nor is the sentence said when no preview is carried.
   const opened = await raw(c.client, 'open_app', { name: 'counter' });
-  assert.equal('structuredContent' in opened, false);
+  assert.deepEqual(opened.structuredContent, { ...over.structuredContent, address: addressIn(textOf(opened)) });
   assert.equal(textOf(opened).includes(SCREEN_SENTENCE), false);
 });
 
 test('a client that does not draw screens, and any client of a server without the screen, gets every answer as a server without the screen gives it', async (t) => {
-  const plainOld = await connectedWith(t, {}, { screen: false });
-  const plainNew = await connectedWith(t, {}, { screenBuilder: standInBuilder });
-  const drawingOld = await connectedWith(t, DRAWS_SCREENS, { screen: false });
+  // One app runs at a time, and a version with a sample document is held back, as in the test above.
+  const same = { maxRunning: 1, threadEntry: TIMED_STAND_IN, maxStartCheckMs: 5000 };
+  const plainOld = await connectedWith(t, {}, { screen: false, ...same });
+  const plainNew = await connectedWith(t, {}, { screenBuilder: standInBuilder, ...same });
+  const drawingOld = await connectedWith(t, DRAWS_SCREENS, { screen: false, ...same });
+  // How often each server makes sure a look opened a draft as it is now.
+  const looks = new Map<unknown, number>();
+  const lookedForChange = new Map<unknown, number>();
+  for (const c of [plainOld, plainNew, drawingOld]) {
+    const drafts = c.served.drafts;
+    const ensure = drafts.ensureLooked.bind(drafts);
+    looks.set(c, 0);
+    drafts.ensureLooked = (name: string) => {
+      looks.set(c, looks.get(c)! + 1);
+      return ensure(name);
+    };
+  }
   assert.deepEqual(plainOld.client.getServerCapabilities(), { tools: {} });
   assert.deepEqual(drawingOld.client.getServerCapabilities(), { tools: {} });
   // The server that carries the screen declares it to every client; it serves it only to one that draws screens.
@@ -257,6 +323,14 @@ test('a client that does not draw screens, and any client of a server without th
       await c.call('change_app', { name: 'weather', patch: [{ op: 'replace', path: '/meta/name', value: 'Skies' }], intent: 'Call it Skies' });
       await c.call('undo_change', { name: 'weather' });
       await c.call('open_app', { name: 'weather' });
+      // "one" runs in the place of "weather"; "weather", which no longer runs, is changed, and no draft is looked at again for the screen.
+      await c.call('create_app', { name: 'one', definition: timed('one'), intent: 'x' });
+      const before = looks.get(c)!;
+      await c.call('change_app', { name: 'weather', patch: [{ op: 'replace', path: '/meta/name', value: 'Clouds' }], intent: 'Call it Clouds' });
+      lookedForChange.set(c, looks.get(c)! - before);
+      // A changed version of "one" is held back, and "one" is opened.
+      await c.call('change_app', { name: 'one', patch: [{ op: 'replace', path: '/state/count/initial', value: 7 }], sample: {}, intent: 'start at seven' });
+      await c.call('open_app', { name: 'one' });
       // A change that asks for a permission, and the list of apps.
       await c.call('create_app', { name: 'counter', definition: counter(), intent: 'x' });
       await c.call('change_app', { name: 'counter', patch: ADD_PERMISSION, intent: 'Read the forecast' });
@@ -264,15 +338,18 @@ test('a client that does not draw screens, and any client of a server without th
     }),
   );
   const old = answers(plainOld.sent);
-  // Initialize, then the eight requests above.
-  assert.equal(old.size, 9);
+  // Initialize, then the twelve requests above.
+  assert.equal(old.size, 13);
   for (const [id, json] of old) {
     if (id === 0) continue;
     assert.doesNotMatch(json, /structuredContent|"_meta"|ui:\/\//, `answer ${id}`);
   }
+  assert.match(old.get(7)!, /the app is not running in this server/);
+  assert.match(old.get(9)!, /This address serves the version that ran before/);
   for (const other of [answers(plainNew.sent), answers(drawingOld.sent)]) {
-    for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) assert.equal(other.get(id), old.get(id), `answer ${id}`);
+    for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) assert.equal(other.get(id), old.get(id), `answer ${id}`);
   }
+  for (const c of [plainOld, plainNew, drawingOld]) assert.equal(lookedForChange.get(c), 0, 'a draft was looked at again to decide on a screen nobody draws');
   assert.deepEqual((await plainNew.client.listResources()).resources, []);
   await assert.rejects(plainNew.client.readResource({ uri: STAND_IN_URI }), (e: { code?: number }) => e.code === -32002);
   // A server without the screen has no resources at all.
@@ -342,7 +419,7 @@ test('a page that cannot be built: the tools work, the short notice is served un
   await c.client.readResource({ uri: STAND_IN_URI });
   // Tried once more after the first failure, and never again.
   assert.equal(builds, 2);
-  assert.deepEqual(lines, ['The app\'s screen could not be prepared, so a short notice is served in its place; the tools work as before. Why: The screen\'s page could not be built: the bundler broke.']);
+  assert.deepEqual(lines, ['The app\'s screen could not be prepared, so a short notice is served in its place, and while it is, no result carries a preview or says that the chat shows one; the tools work otherwise as before. Why: The screen\'s page could not be built: the bundler broke.']);
   const html = (read.contents[0] as { text: string }).text;
   assert.equal(html, fallbackScreenHtml('The screen\'s page could not be built: the bundler broke.'));
   const digest = createHash('sha256').update(html).digest('base64url').slice(0, 12);
@@ -350,7 +427,12 @@ test('a page that cannot be built: the tools work, the short notice is served un
   assert.equal(tools.find((x) => x.name === 'create_app')!._meta?.['ui/resourceUri'], uri);
   assert.equal(created.isError, undefined, textOf(created));
   assert.match(textOf(created), /^Created "counter"/);
-  assert.ok(isScreenData(created.structuredContent));
+  // The chat shows the notice, not a preview: the result carries no data, and does not say a preview is shown.
+  assert.equal('structuredContent' in created, false);
+  assert.equal(textOf(created).includes(SCREEN_SENTENCE), false);
+  const opened = await raw(c.client, 'open_app', { name: 'counter' });
+  assert.equal('structuredContent' in opened, false);
+  assert.equal(textOf(opened).includes(SCREEN_SENTENCE), false);
 });
 
 test('served over standard input and output, a page that cannot be built is said in one line on standard error, and standard output carries only the protocol', async (t) => {
@@ -395,13 +477,13 @@ test('served over standard input and output, a page that cannot be built is said
   assert.equal(await exited, 0, stderr);
   // Every line on standard output is a message of the protocol.
   for (const line of stdout.split('\n').filter((l) => l !== '')) assert.equal((JSON.parse(line) as { jsonrpc?: string }).jsonrpc, '2.0', line);
-  assert.equal(stderr, 'The app\'s screen could not be prepared, so a short notice is served in its place; the tools work as before. Why: The screen\'s page could not be built: the bundler broke.\n');
+  assert.equal(stderr, 'The app\'s screen could not be prepared, so a short notice is served in its place, and while it is, no result carries a preview or says that the chat shows one; the tools work otherwise as before. Why: The screen\'s page could not be built: the bundler broke.\n');
   const read = seen.get(3)!['result'] as { contents: { uri: string; text: string }[] };
   assert.equal(read.contents[0]!.uri, STAND_IN_URI);
   assert.equal(read.contents[0]!.text, fallbackScreenHtml('The screen\'s page could not be built: the bundler broke.'));
   const created = seen.get(4)!['result'] as Raw;
   assert.match(textOf(created), /^Created "counter"/);
-  assert.ok(isScreenData(created.structuredContent));
+  assert.equal('structuredContent' in created, false);
   assert.equal((seen.get(5)!['error'] as { code: number }).code, -32002);
 });
 
@@ -429,12 +511,60 @@ test('a build that fails once is tried again, and a build not done in time is se
   const notice = await b.client.readResource({ uri: early as string });
   assert.match((notice.contents[0] as { text: string }).text, /could not be drawn here/);
   assert.equal(lines.length, 1);
+  // While the notice is served, a result carries no preview and does not say that one is shown.
+  const before = await raw(b.client, 'create_app', { name: 'counter', definition: counter(), intent: 'x' });
+  assert.equal(before.isError, undefined, textOf(before));
+  assert.equal('structuredContent' in before, false);
+  assert.equal(textOf(before).includes(SCREEN_SENTENCE), false);
   finish(later);
   await new Promise((r) => setImmediate(r));
   const now = await b.client.readResource({ uri: early as string });
   assert.equal((now.contents[0] as { text: string }).text, later.html);
   assert.equal(now.contents[0]!.uri, early);
   assert.equal((await b.client.listResources()).resources[0]!.uri, screenResource(later).uri);
+  // Once the page is served, results carry it again.
+  const after = await raw(b.client, 'open_app', { name: 'counter' });
+  assert.ok(isScreenData(after.structuredContent));
+  assert.ok(textOf(after).endsWith(`\n\n${OPENED_SENTENCE}`));
+});
+
+test('a request waiting for a build that never ends does not keep the process alive once the server closed', async (t) => {
+  const { drafts } = tempRoot(t);
+  const child = spawn(process.execPath, [fileURLToPath(new URL('server-screen-child.ts', import.meta.url)), drafts, 'never'], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+  // The wait for the build is ten minutes; a process still there after forty seconds was kept alive by it.
+  const killer = setTimeout(() => child.kill('SIGKILL'), 40_000);
+  t.after(() => {
+    clearTimeout(killer);
+    child.kill('SIGKILL');
+  });
+  child.stderr.resume();
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+  let out = '';
+  const initialized = new Promise<void>((r) => {
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      out += d;
+      if (out.includes('"id":0')) r();
+    });
+  });
+  const send = (m: Record<string, unknown>): void => void child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
+  send({ id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: DRAWS_SCREENS, clientInfo: { name: 'screen-test', version: '1' } } });
+  await initialized;
+  send({ method: 'notifications/initialized' });
+  // This request waits for the build.
+  send({ id: 1, method: 'tools/list' });
+  await new Promise((r) => setTimeout(r, 200));
+  child.stdin.end();
+  const end = await exited;
+  assert.equal(end.signal, null, 'the process did not end by itself');
+  assert.equal(end.code, 0);
+});
+
+test('the thread that builds the page has a bound on its memory: one that needs more is ended, and the build has failed', async () => {
+  assert.equal(SCREEN_BUILD_MEMORY_MB, 512);
+  // A thread that keeps about 80 MB of objects before it gives its page.
+  const hungry = new URL('data:text/javascript,import { parentPort } from "node:worker_threads"; const keep = []; for (let i = 0; i < 100; i++) keep.push(new Array(100000).fill(i + 0.5)); parentPort.postMessage({ ok: true, html: String(keep.length), hash: "h" });');
+  await assert.rejects(buildInThread(hungry, 60_000, 32), /the thread that builds the page failed: .*memory limit/);
+  assert.deepEqual(await buildInThread(hungry, 60_000, 512), { html: '100', hash: 'h' });
 });
 
 test('the thread that builds the page is ended when it gives no page, and when it takes longer than its limit', async () => {

@@ -18,7 +18,7 @@ import type { Drafts } from './drafts.ts';
 import { readJsonBounded } from './drafts-files.ts';
 import { clientDrawsScreens, fallbackScreenHtml, isScreenUri, screenContent, screenResource, screenToolMeta } from './screen-server.ts';
 import type { ScreenResource } from './screen-server.ts';
-import type { ScreenData } from './screen/types.ts';
+import type { ScreenData, ScreenMarker } from './screen/types.ts';
 
 /** The tools whose results carry the screen. */
 export const SCREEN_TOOLS: readonly string[] = Object.freeze(['create_app', 'change_app', 'undo_change', 'open_app']);
@@ -90,6 +90,11 @@ class ScreenLoader {
     return build;
   }
 
+  /** Whether `served` is a page this loader built, not the notice served in its place. */
+  isBuilt(served: ScreenResource): boolean {
+    return this.builds.some((b) => b.page === served);
+  }
+
   private fallbackFor(reason: string): ScreenResource {
     if (this.fallback?.reason !== reason) {
       const html = fallbackScreenHtml(reason);
@@ -113,6 +118,8 @@ class ScreenLoader {
     if (build.failed === undefined) {
       build.waited ??= new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, waitMs);
+        // The wait never keeps the process alive: a server that closed while a request waited ends at once.
+        timer.unref();
         void build.promise.then(() => {
           clearTimeout(timer);
           resolve();
@@ -125,7 +132,7 @@ class ScreenLoader {
     if (!build.told) {
       build.told = true;
       const why = Array.from(reason.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ').trim()).slice(0, 500).join('');
-      log(`The app's screen could not be prepared, so a short notice is served in its place; the tools work as before. Why: ${why}`);
+      log(`The app's screen could not be prepared, so a short notice is served in its place, and while it is, no result carries a preview or says that the chat shows one; the tools work otherwise as before. Why: ${why}`);
     }
     return this.fallbackFor(reason);
   }
@@ -134,18 +141,21 @@ class ScreenLoader {
 /** The longest the build of the page may take in its thread, in milliseconds; the thread is then ended and the build has failed. */
 export const SCREEN_BUILD_LIMIT_MS = 120_000;
 
+/** The most memory the thread that builds the page may use for its objects, in megabytes; past it the thread is ended and the build has failed. */
+export const SCREEN_BUILD_MEMORY_MB = 512;
+
 const THREAD_ENTRY = new URL('./server-screen-thread.ts', import.meta.url);
 
 /**
  * Builds the package's own page in a thread of its own, within
- * `SCREEN_BUILD_LIMIT_MS`. The thread's output is taken and dropped, so
- * nothing it does reaches the protocol stream.
+ * `SCREEN_BUILD_LIMIT_MS` and `SCREEN_BUILD_MEMORY_MB`. The thread's output
+ * is taken and dropped, so nothing it does reaches the protocol stream.
  */
-export function buildInThread(entry: URL = THREAD_ENTRY, limitMs = SCREEN_BUILD_LIMIT_MS): Promise<{ html: string; hash: string }> {
+export function buildInThread(entry: URL = THREAD_ENTRY, limitMs = SCREEN_BUILD_LIMIT_MS, memoryMb = SCREEN_BUILD_MEMORY_MB): Promise<{ html: string; hash: string }> {
   return new Promise((resolve, reject) => {
     let worker: Worker;
     try {
-      worker = new Worker(entry, { stdout: true, stderr: true });
+      worker = new Worker(entry, { stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: memoryMb, maxYoungGenerationSizeMb: Math.max(4, Math.min(64, Math.floor(memoryMb / 8))) } });
     } catch (e) {
       reject(e instanceof Error ? e : new Error('the thread that builds the page could not start'));
       return;
@@ -202,20 +212,30 @@ export interface ScreenWiring {
    * draft's definition and sample as they are stored now, read once within
    * their bounds. Run it inside the draft's `exclusive`. With `sentence`,
    * the text also ends with that sentence, when the data was added. Nothing
-   * is added when the data cannot be read or is longer than
-   * `MAX_SCREEN_CONTENT_CHARS`.
+   * is added when the data cannot be read, or when `startable` says no of the digest
+   * of the definition read: another process may have changed the draft
+   * since this call started or timed it. Nothing is added either while the
+   * page served is the notice in its place. Data longer than
+   * `MAX_SCREEN_CONTENT_CHARS` is replaced by a `ScreenMarker`, without the
+   * sentence.
    */
-  carry(result: CallToolResult, name: string, address: string | undefined, sentence?: string): Promise<CallToolResult>;
+  carry(result: CallToolResult, name: string, address: string | undefined, sentence: string | undefined, startable: (digest: string) => boolean): Promise<CallToolResult>;
 }
 
-/** The screen's data for a draft, or undefined when it cannot be read or is too long to carry. Run it inside the draft's `exclusive`. */
-export async function screenDataOf(drafts: Drafts, name: string, address: string | undefined): Promise<ScreenData | undefined> {
+/**
+ * The screen's data for a draft; a marker in its place when the data is
+ * longer than `MAX_SCREEN_CONTENT_CHARS`; or undefined when it cannot be
+ * read or is not the version `startable` accepts by its digest. Run it
+ * inside the draft's `exclusive`.
+ */
+export async function screenDataOf(drafts: Drafts, name: string, address: string | undefined, startable: (digest: string) => boolean = () => false): Promise<ScreenData | ScreenMarker | undefined> {
   try {
     const read = await drafts.readDraft(name);
-    if (!read.ok) return undefined;
+    if (!read.ok || !startable(read.digest)) return undefined;
     const sample = await readJsonBounded(drafts.files(name).sample, MAX_SAMPLE_BYTES, 'sample-data.json');
     const data = screenContent({ app: name, definition: read.definition, version: read.version, ...(sample === undefined ? {} : { sample: sample.value }), ...(address === undefined ? {} : { address }) });
-    return JSON.stringify(data).length > MAX_SCREEN_CONTENT_CHARS ? undefined : data;
+    if (JSON.stringify(data).length <= MAX_SCREEN_CONTENT_CHARS) return data;
+    return { oadScreen: 1, app: name, omitted: 'too-large', ...(address === undefined ? {} : { address }) };
   } catch {
     return undefined;
   }
@@ -251,11 +271,14 @@ export function wireScreen(server: Server, drafts: Drafts, options: ScreenWiring
       const meta = screenToolMeta((await page()).uri);
       return tools.map((t) => (SCREEN_TOOLS.includes(t.name) ? { ...t, _meta: { ...meta, ui: { ...meta.ui } } } : t));
     },
-    carry: async (result, name, address, sentence) => {
-      const data = await screenDataOf(drafts, name, address);
+    carry: async (result, name, address, sentence, startable) => {
+      // While the notice is served in the page's place, the chat shows no preview, so none is carried or said.
+      if (!loader.isBuilt(await page())) return result;
+      const data = await screenDataOf(drafts, name, address, startable);
       if (data === undefined) return result;
       const first = result.content[0];
-      if (sentence !== undefined && first?.type === 'text') result.content[0] = { ...first, text: `${first.text}\n\n${sentence}` };
+      // A marker shows no preview of the app, so the sentence that says one is shown is left out with it.
+      if (sentence !== undefined && !('omitted' in data) && first?.type === 'text') result.content[0] = { ...first, text: `${first.text}\n\n${sentence}` };
       result.structuredContent = data as unknown as Record<string, unknown>;
       return result;
     },

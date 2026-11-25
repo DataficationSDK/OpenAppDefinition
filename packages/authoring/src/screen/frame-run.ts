@@ -11,8 +11,8 @@ import { capFor, heightReporter } from './frame-height.ts';
 import type { HeightReporter, ScreenClock } from './frame-height.ts';
 import { createLines } from './frame-lines.ts';
 import type { Lines } from './frame-lines.ts';
-import type { RunningApp, ScreenData, StartApp } from './types.ts';
-import { cleanText, lineText, MAX_NAME, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, toolsDidNotAnswer } from './words.ts';
+import type { RunningApp, ScreenData, ScreenMarker, StartApp } from './types.ts';
+import { cannotStart, cleanText, COULD_NOT_OPEN, lineText, MAX_LINE, MAX_NAME, QUIET_CANCELLED, QUIET_ERROR, QUIET_NO_HOST, QUIET_NOTHING, TOO_LARGE, toolsDidNotAnswer } from './words.ts';
 
 export interface ScreenOptions {
   window: Window;
@@ -41,9 +41,77 @@ function isPlain(v: unknown): v is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** Whether a value is the screen's data, as a tool result carries it. */
+/** The most characters the page accepts in the screen's data, written as JSON text. */
+export const MAX_DATA_CHARS = 150_000;
+/** The deepest the page accepts the screen's data to be nested. */
+export const MAX_DATA_DEPTH = 64;
+
+/**
+ * Whether a value is JSON data within the page's bounds: `ok`, `large` when
+ * its JSON text would be longer than `maxChars` or it is nested deeper than
+ * `maxDepth`, or `invalid` when it is not JSON data (a value of another
+ * kind, an object that is not plain). The walk counts the text as it goes
+ * and stops at the first bound it passes; it never writes out the value,
+ * so a value of any size, or one that holds itself, costs at most the bound.
+ */
+export function measureData(value: unknown, maxChars: number = MAX_DATA_CHARS, maxDepth: number = MAX_DATA_DEPTH): 'ok' | 'large' | 'invalid' {
+  let chars = 0;
+  const walk = (v: unknown, depth: number): 'ok' | 'large' | 'invalid' => {
+    if (chars > maxChars) return 'large';
+    if (v === null || v === true || v === false) {
+      chars += v === false ? 5 : 4;
+    } else if (typeof v === 'number') {
+      chars += Number.isFinite(v) ? String(v).length : 4;
+    } else if (typeof v === 'string') {
+      // Each character takes at least one in the text; the exact count is taken only for a string that may fit.
+      if (v.length + 2 > maxChars - chars) return 'large';
+      chars += JSON.stringify(v).length;
+    } else if (Array.isArray(v)) {
+      if (depth >= maxDepth) return 'large';
+      chars += 2 + Math.max(0, v.length - 1);
+      for (let i = 0; i < v.length; i++) {
+        if (chars > maxChars) return 'large';
+        const r = walk(v[i] === undefined ? null : v[i], depth + 1);
+        if (r !== 'ok') return r;
+      }
+    } else if (isPlain(v)) {
+      if (depth >= maxDepth) return 'large';
+      chars += 2;
+      let first = true;
+      for (const key of Object.keys(v)) {
+        const item = v[key];
+        if (item === undefined) continue;
+        if (!first) chars += 1;
+        first = false;
+        const k = walk(key, depth + 1);
+        if (k !== 'ok') return k;
+        chars += 1;
+        const r = walk(item, depth + 1);
+        if (r !== 'ok') return r;
+      }
+    } else return 'invalid';
+    return chars > maxChars ? 'large' : 'ok';
+  };
+  return walk(value, 0);
+}
+
+/** Whether a value is a marker a tool result carries in the place of data too large to carry. */
+export function isScreenMarker(v: unknown): v is ScreenMarker {
+  if (!isPlain(v) || v['oadScreen'] !== 1 || v['omitted'] !== 'too-large') return false;
+  if (typeof v['app'] !== 'string' || v['app'].length === 0 || v['app'].length > 256) return false;
+  if (v['address'] !== undefined && (typeof v['address'] !== 'string' || v['address'].length > 2048)) return false;
+  return Object.keys(v).every((k) => k === 'oadScreen' || k === 'app' || k === 'omitted' || k === 'address');
+}
+
+/** Whether a value names a draft of the screen's (`oadScreen` and an `app` name), whatever else it holds. */
+function namesApp(v: unknown): v is Record<string, unknown> & { app: string } {
+  return isPlain(v) && v['oadScreen'] === 1 && typeof v['app'] === 'string' && v['app'].length > 0 && v['app'].length <= 256;
+}
+
+/** Whether a value is the screen's data, as a tool result carries it, and within the page's bounds (`measureData`). */
 export function isScreenData(v: unknown): v is ScreenData {
   if (!isPlain(v) || v['oadScreen'] !== 1) return false;
+  if (measureData(v) !== 'ok') return false;
   if (typeof v['app'] !== 'string' || v['app'].length === 0 || v['app'].length > 256) return false;
   if (!isPlain(v['definition'])) return false;
   if (v['version'] !== undefined && typeof v['version'] !== 'string') return false;
@@ -180,14 +248,22 @@ export function runScreen(options: ScreenOptions): Screen {
     opening = true;
     chrome.setOpening(true);
     try {
+      // The tools start the app and answer with its address; the data's own address, when it has one, is only for a chat
+      // that cannot call the tools from the page.
       let address: string | undefined;
-      if (bridge.capabilities.serverTools && APP_NAME.test(data.app)) {
+      let failed: string;
+      if (bridge.capabilities.serverTools === true && APP_NAME.test(data.app)) {
         const answer = await bridge.openApp(data.app);
         address = answer.ok ? addressFromToolResult(answer.result) : undefined;
-      } else address = localAddress(data.address);
+        // The tools answered, with an error or with no address of this computer; or no answer came at all.
+        failed = answer.ok ? COULD_NOT_OPEN : toolsDidNotAnswer(shownName());
+      } else {
+        address = localAddress(data.address);
+        failed = cannotStart(shownName());
+      }
       if (state !== 'running') return;
       if (address === undefined) {
-        lines.add(toolsDidNotAnswer(shownName()));
+        lines.add(failed);
         return;
       }
       const opened = bridge.capabilities.openLinks ? await bridge.openLink(address) : false;
@@ -213,6 +289,26 @@ export function runScreen(options: ScreenOptions): Screen {
       switching = false;
       if (state === 'running') chrome.setSwitching(false);
     }
+  }
+
+  /**
+   * Shows the strip and its button for an app the page does not run, with
+   * `line` in the place of the app. Only the app's name and, when it is a
+   * local address, the address are kept.
+   */
+  function showWithout(d: { app: string; address?: unknown }, line: string): void {
+    const address = localAddress(d.address);
+    data = { oadScreen: 1, app: d.app, definition: {}, ...(address === undefined ? {} : { address }) };
+    state = 'running';
+    const p = doc.createElement('p');
+    p.className = 'oad-screen-quiet';
+    p.textContent = cleanText(line, MAX_LINE);
+    chrome.region.appendChild(p);
+    chrome.showCaption(false);
+    chrome.onOpen(() => void openPressed());
+    chrome.onSwitch(() => void switchPressed());
+    watchSize();
+    heights.begin();
   }
 
   async function start(d: ScreenData): Promise<void> {
@@ -276,7 +372,8 @@ export function runScreen(options: ScreenOptions): Screen {
         }
         const sc = result['structuredContent'];
         if (!isScreenData(sc)) {
-          quiet(QUIET_NOTHING);
+          if (isScreenMarker(sc) || (namesApp(sc) && measureData(sc) === 'large')) showWithout(sc, TOO_LARGE);
+          else quiet(QUIET_NOTHING);
           return;
         }
         void start(sc);

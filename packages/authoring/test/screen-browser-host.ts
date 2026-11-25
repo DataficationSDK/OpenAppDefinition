@@ -56,7 +56,12 @@ export interface HostConfig {
   result?: Record<string, unknown> | 'cancel';
   /** The answer the host gives to `tools/call`. */
   openAppAnswer?: Record<string, unknown>;
+  /** The frame's `sandbox` attribute. Default `allow-scripts`, as a chat product gives it. */
+  sandbox?: string;
 }
+
+/** A frame laxer than a chat product gives: same origin as the host page, and allowed to open windows. */
+export const LAX_SANDBOX = 'allow-scripts allow-same-origin allow-popups';
 
 const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>host</title>
 <style>html,body{margin:0;background:#30302e}iframe{display:block;width:735px;height:150px;border:0}iframe.full{position:fixed;left:0;top:0;width:100%;height:100%}</style></head>
@@ -70,7 +75,7 @@ window.__start = function (c) {
   cfg = c;
   return fetch('/page').then(function (r) { return r.text(); }).then(function (html) {
     frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('sandbox', cfg.sandbox || 'allow-scripts');
     frame.title = 'app';
     frame.srcdoc = html;
     document.body.appendChild(frame);
@@ -180,11 +185,23 @@ export interface HostPage {
   onHost<T>(expression: string): Promise<T>;
   /** Page errors seen in the frame. */
   errors(): string[];
+  /** A real mouse press at the point an expression in the frame gives (`{ x, y }` in the frame, or null), with this button and these modifiers (1 Alt, 2 Ctrl, 4 Meta, 8 Shift). */
+  pressAt(expression: string, button?: 'left' | 'middle', modifiers?: number): Promise<boolean>;
+  /** A real key press, to whatever has the focus. */
+  key(key: string, code: string, keyCode: number): Promise<void>;
+  /** Text typed into whatever has the focus. */
+  type(text: string): Promise<void>;
+  /** Every request any page or frame of this visit made, other than for the host page and the screen's page, and every request the test's server was sent besides those. */
+  requests(): string[];
+  /** Every window or tab opened since this visit began. */
+  windows(): string[];
 }
 
 export interface Browser {
   /** Serves `html` and opens a fresh host page that frames it. */
   open(html: string, config: HostConfig): Promise<HostPage>;
+  /** The origin of the test's server, which records every request it is sent. */
+  readonly origin: string;
 }
 
 interface CdpMessage {
@@ -203,8 +220,13 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
   let server: Server | undefined;
   let ws: WebSocket | undefined;
   let page = '';
+  // What was asked of the test's server, what the browser fetched, and what windows it opened, since the visit began.
+  const served: string[] = [];
+  const fetched: string[] = [];
+  const opened: string[] = [];
   try {
     server = createServer((req, res) => {
+      if (!(req.url === '/page' || req.url === '/' || req.url?.startsWith('/?visit=') === true)) served.push(String(req.url).slice(0, 300));
       if (req.url === '/' || req.url?.startsWith('/?') === true) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         res.end(HOST_PAGE);
@@ -220,17 +242,19 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('the host page has no port');
     const url = `http://127.0.0.1:${address.port}/`;
-    chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
+    chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', '--disable-extensions', '--disable-background-networking', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
     const portFile = join(profile, 'DevToolsActivePort');
     const cdpPort = await until('Chrome to start', () => (existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n')[0] || null : null), 20_000);
+    let mainTarget = '';
     const tab = await until('a tab', async () => {
       try {
         const r = await fetch(`http://127.0.0.1:${cdpPort}/json/new?about:blank`, { method: 'PUT' });
-        return r.ok ? ((await r.json()) as { webSocketDebuggerUrl: string }) : null;
+        return r.ok ? ((await r.json()) as { webSocketDebuggerUrl: string; id: string }) : null;
       } catch {
         return null;
       }
     });
+    mainTarget = tab.id;
     const socket = new WebSocket(tab.webSocketDebuggerUrl);
     ws = socket;
     await new Promise<void>((resolve, reject) => {
@@ -268,7 +292,14 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
         // A frame with an opaque origin may run in a process of its own: its runtime is enabled on its own session.
         const sid = p['sessionId'] as string;
         void send('Runtime.enable', {}, sid).catch(() => {});
+        void send('Network.enable', {}, sid).catch(() => {});
         void send('Runtime.runIfWaitingForDebugger', {}, sid).catch(() => {});
+      } else if (msg.method === 'Network.requestWillBeSent') {
+        const u = String((p['request'] as { url?: unknown } | undefined)?.url ?? '');
+        if (!(u === `${url}page` || u.startsWith(`${url}?visit=`))) fetched.push(u.slice(0, 300));
+      } else if (msg.method === 'Target.targetCreated') {
+        const info = p['targetInfo'] as { type?: string; url?: string; targetId?: string };
+        if (info.type === 'page' && info.targetId !== mainTarget) opened.push(String(info.url ?? '').slice(0, 300));
       } else if (msg.method === 'Runtime.exceptionThrown') {
         // From the frame, whether it runs in the page's process or in one of its own; the host page throws nothing either.
         const d = p['exceptionDetails'] as { text?: string; exception?: { description?: string } };
@@ -277,6 +308,8 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     };
     await send('Page.enable');
     await send('Runtime.enable');
+    await send('Network.enable');
+    await send('Target.setDiscoverTargets', { discover: true });
     await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
     const onTop = async <T>(expression: string): Promise<T> => {
@@ -286,14 +319,18 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
     };
 
     await fn({
+      origin: url.slice(0, -1),
       async open(html, config) {
         page = html;
         errors.length = 0;
+        served.length = 0;
+        fetched.length = 0;
+        opened.length = 0;
         // Each page is a navigation of its own, told apart by its query, so nothing of the page before is taken for it.
         const visit = `?visit=${++visits}`;
         await send('Page.navigate', { url: url + visit });
         await until('the host page', () => onTop<boolean>(`location.search === ${JSON.stringify(visit)} && typeof window.__start === "function"`).catch(() => false));
-        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null };
+        const cfg = { capabilities: config.capabilities ?? HOST_CAPABILITIES, context: config.context ?? hostContext(), answerInitialize: config.answerInitialize ?? true, result: config.result ?? null, openAppAnswer: config.openAppAnswer ?? null, sandbox: config.sandbox ?? null };
         await onTop(`window.__start(${JSON.stringify(cfg)})`);
         const frameId = await until(`the frame of page ${visits}`, async () => {
           const tree = (await send('Page.getFrameTree')) as { frameTree: { childFrames?: { frame: { id: string } }[] } };
@@ -337,6 +374,23 @@ export async function withChrome(chromePath: string, fn: (browser: Browser) => P
           inFrame,
           onHost: onTop,
           errors: () => [...errors],
+          async pressAt(expression, button = 'left', modifiers = 0) {
+            const at = await inFrame<{ x: number; y: number } | null>(expression);
+            if (at === null) return false;
+            const box = await onTop<{ x: number; y: number }>(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return { x: r.left, y: r.top }; })()`);
+            for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+              await send('Input.dispatchMouseEvent', { type, x: box.x + at.x, y: box.y + at.y, button: type === 'mouseMoved' ? 'none' : button, buttons: type === 'mousePressed' ? (button === 'left' ? 1 : 4) : 0, clickCount: 1, modifiers });
+            }
+            return true;
+          },
+          async key(key, code, keyCode) {
+            for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) });
+          },
+          async type(text) {
+            await send('Input.insertText', { text });
+          },
+          requests: () => [...fetched, ...served.map((u) => `server ${u}`)],
+          windows: () => [...opened],
         };
       },
     });
@@ -419,7 +473,7 @@ async function settledHeights(host: HostPage, name: string): Promise<number[]> {
   return heightsOf(await host.fromPage());
 }
 
-/** Runs one app through the screen: draw, press, heights, full screen, colour mode, Open the app, teardown. */
+/** Runs one app through the screen: draw, press, heights, full screen, colour mode, Open in browser, teardown. */
 export async function checkApp(browser: Browser, html: string, c: AppCase): Promise<string> {
   const host = await browser.open(html, {
     result: { content: [{ type: 'text', text: 'Saved the app.' }], structuredContent: c.data },
@@ -461,7 +515,7 @@ export async function checkApp(browser: Browser, html: string, c: AppCase): Prom
   await host.send({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } });
   await until(`${c.name}: the light mode`, async () => (await host.state()).mode === 'light', 5000);
 
-  await host.press('Open the app');
+  await host.press('Open in browser');
   await until(`${c.name}: the address opened`, async () => (await host.opened()).includes(FAKE_ADDRESS), 5000);
   const call = (await host.fromPage()).find((m) => m.method === 'tools/call');
   assert.deepEqual(call?.params, { name: 'open_app', arguments: { name: c.data['app'] } });

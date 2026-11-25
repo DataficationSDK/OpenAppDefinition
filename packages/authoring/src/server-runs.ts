@@ -103,6 +103,11 @@ export class DraftRuns {
     return this.runs.has(name);
   }
 
+  /** The digest of the definition the running version of the draft was started with, or undefined when it does not run. */
+  startedDigest(name: string): string | undefined {
+    return this.runs.get(name)?.digest;
+  }
+
   /** The names of the drafts that run. */
   running(): string[] {
     return [...this.runs.keys()];

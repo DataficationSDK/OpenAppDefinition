@@ -156,6 +156,7 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
    * not given to a page to run either.
    */
   const drawable = async (name: string, replaced: Replaced): Promise<boolean> => {
+    if (screen?.draws() !== true) return false;
     if (replaced.state === 'replaced') return true;
     if (replaced.state !== 'not-running') return false;
     const looked = await drafts.ensureLooked(name);
@@ -164,11 +165,17 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
     return typeof ms === 'number' && ms <= (options.maxStartCheckMs ?? MAX_START_CHECK_MS);
   };
   /** The result of a tool that carries the screen, with the screen's data for a client that draws screens. */
-  const withScreen = async (result: CallToolResult, name: string, address: string | undefined, sentence?: string): Promise<CallToolResult> => (screen?.draws() === true ? screen.carry(result, name, address, sentence) : result);
+  const withScreen = async (result: CallToolResult, name: string, address: string | undefined, sentence?: string): Promise<CallToolResult> => (screen?.draws() === true ? screen.carry(result, name, address, sentence, (digest) => startable(name, digest, address !== undefined)) : result);
+  /** Whether the definition with `digest` is the one this server started (when the draft runs), or looked at and timed as quick enough to start (when it does not). */
+  const startable = (name: string, digest: string, running: boolean): boolean => {
+    if (running) return runs.startedDigest(name) === digest;
+    const ms = drafts.checkTime(name, digest);
+    return drafts.lookedDigest(name) === digest && typeof ms === 'number' && ms <= (options.maxStartCheckMs ?? MAX_START_CHECK_MS);
+  };
   /** Whether the client is shown apps in the chat: it draws pages under tool calls, and this server carries the screen. */
   const showsApps = (): boolean => screen?.draws() === true;
-  /** Whether a result carries the app for the chat to show. */
-  const carries = (result: CallToolResult): boolean => result.structuredContent !== undefined;
+  /** Whether a result carries the app for the chat to show. A marker that says why the chat shows none is not the app. */
+  const carries = (result: CallToolResult): boolean => result.structuredContent !== undefined && !('omitted' in result.structuredContent);
   /** What a start stopped to make room, in the words for this client. */
   const stoppedLine = (stopped: readonly string[]): string => (showsApps() ? closedWords(stopped, runs.maxRunning) : stoppedWords(stopped, runs.maxRunning));
 
@@ -256,7 +263,10 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
         if (opened.stopped.length > 0) lines.push(stoppedLine(opened.stopped));
       } else lines.push(`The app could not be started: ${opened.message}`, opened.measured === true ? 'Its files are kept.' : 'Its files are kept; open_app tries again.');
       lines.push(...rest(false));
-      return text(lines);
+      if (!showsApps() || !opened.ok) return text(lines);
+      // The page under this call then says why it shows no app, when that is known, and its button opens the address.
+      const marked = await withScreen(text(lines), name, opened.url);
+      return carries(marked) ? text(lines) : marked;
     });
   };
 
@@ -274,13 +284,14 @@ export async function createAuthoringServer(options: AuthoringServerOptions): Pr
       const page = pageLines(replaced, version, how);
       return [...body(how !== 'plain' && replaced.state === 'not-running'), ...(how === 'not-shown' ? ['', notShownSentence('version')] : []), ...(page.length > 0 ? ['', ...page] : []), ...(after.length > 0 ? ['', ...after] : [])];
     };
-    const able = await drawable(name, replaced);
     if (!showsApps()) return text(build('plain'));
-    if (able) {
+    if (await drawable(name, replaced)) {
       const shown = await withScreen(text(build('shown')), name, runningAt(name), CHANGED_SENTENCE);
       if (carries(shown)) return shown;
     }
-    return text(build('not-shown'));
+    // The page under this call then says why it shows no app, when that is known.
+    const marked = await withScreen(text(build('not-shown')), name, runningAt(name));
+    return carries(marked) ? text(build('not-shown')) : marked;
   };
 
   const changeApp = async (args: Record<string, unknown>): Promise<CallToolResult> => {

@@ -22,7 +22,7 @@ import type { InteractionHost, SampleDocument } from '@openappdefinition/provide
 import type { App, CodeRunner, Principal } from '@openappdefinition/runtime';
 import { createSession } from '@openappdefinition/view';
 import type { ResolvedSurface, SessionResult, ViewSession } from '@openappdefinition/view';
-import { createShell, fileAccessFor, quotedName, sectionsOf, webControls } from '@openappdefinition/web';
+import { createShell, fileAccessFor, sectionsOf, webControls } from '@openappdefinition/web';
 import type { Shell } from '@openappdefinition/web';
 import coreCatalog from '../../../../catalogs/core/core.oadcatalog.json' with { type: 'json' };
 import defaultDesign from '../../../../catalogs/core/default.oaddesign.json' with { type: 'json' };
@@ -30,6 +30,7 @@ import { clean } from '../look-clean-text.ts';
 import { memoryHost, refusingCodeRunner } from '../memory-host.ts';
 import type { MemoryHost } from '../memory-host.ts';
 import type { RunningApp, ScreenData, ScreenLine, StartApp, StartOptions } from './types.ts';
+import { BEYOND_LINE, MAX_NAME, quoted } from './words.ts';
 
 /** The one person of the screen, as the reference host and a look name the owner by default. Holding no named roles, the owner holds every role the app declares. */
 export const OWNER: Principal = Object.freeze({ id: 'local-user', kind: 'person', name: 'You', roles: [], onBehalfOf: null }) as Principal;
@@ -72,32 +73,53 @@ function isoNow(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-/** Calls `say` for the page, never more than `LINES_PER_SECOND` lines in a second, and never letting it throw. */
-export function boundedSay(say: StartOptions['say']): (line: ScreenLine) => void {
+/** Calls `say` for the page, never more than `LINES_PER_SECOND` lines in a second, and never letting it throw. Returns false when the line was dropped. */
+export function boundedSay(say: StartOptions['say']): (line: ScreenLine) => boolean {
   const recent: number[] = [];
   return (line) => {
-    if (typeof say !== 'function') return;
+    if (typeof say !== 'function') return true;
     const at = Date.now();
     while (recent.length > 0 && at - recent[0]! >= 1000) recent.shift();
-    if (recent.length >= LINES_PER_SECOND) return;
+    if (recent.length >= LINES_PER_SECOND) return false;
     recent.push(at);
     try {
       say(line);
     } catch {
       // What the page says is its caller's business; a failure there changes nothing here.
     }
+    return true;
   };
 }
 
-/** The first few problems of a failed check, each cleaned and cut, for one line of the page. */
+/** What a check says when a document a definition names under `uses` is not among those the page holds. */
+const NOT_HELD = new Set(['uses.catalogNotFound', 'uses.definitionNotFound', 'uses.designNotFound']);
+
+/**
+ * Whether the page cannot show the app because it names a document the page
+ * does not hold: every error of the check is such a document not found (and
+ * there is one), or the check passed but the design system was not found, so
+ * that the app would be drawn in another look than its own.
+ */
+export function needsMore(list: readonly Diagnostic[]): boolean {
+  const errors = list.filter((d) => d.severity === 'error');
+  if (errors.length > 0) return errors.every((d) => NOT_HELD.has(d.code));
+  return list.some((d) => d.code === 'uses.designNotFound');
+}
+
+/** The first few problems of a failed check, each quoted and cut (a check's words can hold the app's own), for one line of the page. */
 function problems(list: readonly Diagnostic[]): string {
   const errors = list.filter((d) => d.severity === 'error');
   const shown = errors.slice(0, PROBLEMS_SHOWN).map((d) => {
-    const at = typeof d.pointer === 'string' && d.pointer !== '' ? `${clean(d.pointer, 80)}: ` : '';
-    return `${at}${clean(d.message, 160)}`;
+    const at = typeof d.pointer === 'string' && d.pointer !== '' ? `${d.pointer}: ` : '';
+    return quoted(`${at}${typeof d.message === 'string' ? d.message : ''}`);
   });
   const more = errors.length > shown.length ? ` (and ${errors.length - shown.length} more)` : '';
-  return shown.length === 0 ? '' : ` ${shown.join('; ')}${more}.`;
+  return shown.length === 0 ? '' : ` Its first problems: ${shown.join('; ')}${more}.`;
+}
+
+/** The sentence for an app that did not open: its name and the reason, each quoted and cut. */
+function didNotOpen(name: string, reason: unknown): string {
+  return `${quoted(name, MAX_NAME)} did not open. The reason given: ${quoted(reason)}.`;
 }
 
 /**
@@ -198,6 +220,124 @@ export class PageTime {
   }
 }
 
+/** An address on the internet: http or https, or one relative to the scheme (`//host/...`). Leading spaces and slashes are taken as part of it, so no spelling slips past. */
+const INTERNET = /^[\s/\\]*https?:|^\s*[/\\]{2}/i;
+
+const REFUSED = Object.freeze({ allowed: false, code: 'egress.denied', record: '' });
+
+/**
+ * The app as the page's session sees it: the same app, except that it may
+ * load nothing from the internet. Every http or https address a view would
+ * load (an image's source, an image on a canvas) is refused before the
+ * runtime is asked, as if the app were offline, and its control shows its
+ * alternative. `refused` is called at a refusal until it returns anything
+ * but false, so that the page says it once. A reference the host
+ * issued (a file of the app) is decided by the app as before. The app's
+ * parts are seen the same way. Everything else is the app itself, with its
+ * methods bound to it.
+ */
+export function withoutInternet(app: App, refused: () => boolean | void): App {
+  const seen = new WeakMap<object, unknown>();
+  let said = false;
+  const egress = (target: App) => (url: string): ReturnType<App['egress']> => {
+    if (typeof url !== 'string' || INTERNET.test(url)) {
+      if (!said) {
+        try {
+          said = refused() !== false;
+        } catch {
+          // What the page says is its own business; the address stays refused.
+          said = true;
+        }
+      }
+      return REFUSED;
+    }
+    return target.egress(url);
+  };
+  const parts = (record: Record<string, App>): Record<string, App> => {
+    const known = seen.get(record);
+    if (known !== undefined) return known as Record<string, App>;
+    const made = new Proxy(record, {
+      get(t, key) {
+        const v = Reflect.get(t, key, t) as unknown;
+        return typeof key === 'string' && Object.hasOwn(t, key) && v !== null && typeof v === 'object' ? wrap(v as App) : v;
+      },
+      set: () => false,
+      defineProperty: () => false,
+      deleteProperty: () => false,
+    });
+    seen.set(record, made);
+    return made;
+  };
+  const wrap = (target: App): App => {
+    const known = seen.get(target);
+    if (known !== undefined) return known as App;
+    const bound = new Map<PropertyKey, unknown>();
+    const made = new Proxy(target, {
+      get(t, key) {
+        if (key === 'egress') {
+          if (!bound.has(key)) bound.set(key, egress(t));
+          return bound.get(key);
+        }
+        const v = Reflect.get(t, key, t) as unknown;
+        if (key === 'parts' && v !== null && typeof v === 'object') return parts(v as Record<string, App>);
+        if (typeof v !== 'function') return v;
+        if (!bound.has(key)) bound.set(key, (v as (...a: unknown[]) => unknown).bind(t));
+        return bound.get(key);
+      },
+      set: () => false,
+      defineProperty: () => false,
+      deleteProperty: () => false,
+    });
+    seen.set(target, made);
+    return made;
+  };
+  return wrap(app);
+}
+
+/** Whether an element would take the browser somewhere when pressed: a link or an image map's area with an address, or anything naming a form's address. */
+function leads(node: unknown): boolean {
+  const el = node as { nodeType?: unknown; localName?: unknown; hasAttribute?: (name: string) => boolean } | null;
+  if (el === null || typeof el !== 'object' || el.nodeType !== 1 || typeof el.hasAttribute !== 'function') return false;
+  if ((el.localName === 'a' || el.localName === 'area') && el.hasAttribute('href')) return true;
+  return el.hasAttribute('formaction') || el.hasAttribute('action') || el.hasAttribute('xlink:href');
+}
+
+/**
+ * A second guard behind the painter's held links: in the capture phase, on
+ * `root`, a press (any button, any modifier key, or the keyboard's own click)
+ * on or inside anything that holds an address does nothing but call
+ * `pressed`. Returns the function that removes the guard.
+ */
+export function holdPresses(root: Element, pressed: () => void): () => void {
+  const guard = (event: Event): void => {
+    let path: readonly EventTarget[];
+    try {
+      path = event.composedPath();
+    } catch {
+      path = [];
+    }
+    if (path.length === 0 && event.target !== null) path = [event.target];
+    for (const node of path) {
+      if (node === root) break;
+      if (!leads(node)) continue;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      try {
+        pressed();
+      } catch {
+        // The press is stopped whatever the page does with it.
+      }
+      return;
+    }
+  };
+  root.addEventListener('click', guard, true);
+  root.addEventListener('auxclick', guard, true);
+  return () => {
+    root.removeEventListener('click', guard, true);
+    root.removeEventListener('auxclick', guard, true);
+  };
+}
+
 const ENDED: SessionResult = { ok: false, error: { code: 'session.ended', message: 'The app was stopped.' } };
 
 /** The session as the painter sees it, which can be cut: after `cut` it draws nothing new and passes nothing on. */
@@ -275,7 +415,6 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
   } catch {
     return closed(name, sampled, undefined);
   }
-  const quoted = quotedName(name);
 
   let memory: MemoryHost | undefined;
   let app: App | undefined;
@@ -285,8 +424,13 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     registry.tryAdd(coreCatalog);
     registry.tryAdd(defaultDesign);
     const checked = check(definition, registry);
+    if (needsMore(checked.diagnostics)) {
+      // The page holds only the built-in documents; the app itself finds the rest where it runs.
+      shell.showClosed(BEYOND_LINE);
+      return closed(name, sampled, shell);
+    }
     if (!checked.ok || checked.linked === undefined) {
-      shell.showClosed(`${quoted} did not open: it does not pass its checks.${problems(checked.diagnostics)}`);
+      shell.showClosed(`${quoted(name, MAX_NAME)} did not open: it does not pass its checks.${problems(checked.diagnostics)}`);
       return closed(name, sampled, shell);
     }
     const linked = checked.linked;
@@ -324,15 +468,16 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     const loaded = await host.host.load(linked.definition as Definition, { principal: OWNER, instance: 'screen', device: 'browser' });
     if (!loaded.ok) {
       host.dispose();
-      shell.showClosed(`${quoted} did not open: ${clean(loaded.error.message, 300)}`);
+      shell.showClosed(didNotOpen(name, loaded.error.message));
       return closed(name, sampled, shell);
     }
     app = loaded.app;
     await app.open('visual');
     const opened = app;
     const files = host.providers.files;
+    // The view loads nothing from the internet: an image with an address shows its alternative, and the page says why once.
     const session = cuttable(
-      createSession(opened, {
+      createSession(withoutInternet(opened, () => say({ kind: 'pictures' })), {
         controls: webControls,
         registry,
         acceptFiles: (refs) => Array.isArray(refs) && refs.every((r) => files.owns(r as never, opened.ref)),
@@ -340,7 +485,13 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
     );
     const access = fileAccessFor(files, opened, { addresses: 'data' });
     const time = new PageTime(host);
-    shell.connect(session, undefined, { files: access, locale, timeZone });
+    // A link that leaves the app is drawn so that it cannot be followed; a press says so in the page's own words.
+    const link = (): void => {
+      say({ kind: 'link' });
+    };
+    // It stays for the life of the region, after the app stops too, since what was drawn stays.
+    holdPresses(root, link);
+    shell.connect(session, undefined, { files: access, locale, timeZone, holdLinks: link });
     time.start();
 
     let stopped = false;
@@ -384,7 +535,7 @@ export const startApp: StartApp = async (root: Element, data: ScreenData, option
       // Nothing more can be done for an app that failed to start.
     }
     memory?.dispose();
-    shell.showClosed(`${quoted} did not open: ${clean(e instanceof Error ? e.message : String(e), 300)}`);
+    shell.showClosed(didNotOpen(name, e instanceof Error ? e.message : String(e)));
     return closed(name, sampled, shell);
   }
 };

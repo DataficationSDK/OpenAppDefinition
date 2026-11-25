@@ -1,7 +1,7 @@
 /**
  * Every sentence the screen's own chrome can show. Text that comes from the
- * app (its name, a notification's title and body) is cleaned and cut here
- * once more before it is put into a sentence.
+ * app (its name, a notification's title and body) is cleaned, cut and
+ * quoted here (`quoted`) before it is put into a sentence.
  */
 import type { ScreenLine } from './types.ts';
 
@@ -10,7 +10,7 @@ export const CAPTION_SAMPLED = 'Preview. Sample data stands in for services, and
 /** The caption when nothing answers for the services. */
 export const CAPTION_PLAIN = 'Preview. It reaches no services, and nothing entered here is kept.';
 
-export const OPEN_BUTTON = 'Open the app';
+export const OPEN_BUTTON = 'Open in browser';
 export const EXPAND_BUTTON = 'Expand';
 export const SHRINK_BUTTON = 'Shrink';
 /** Put before the app's address when the page shows it as text. */
@@ -40,10 +40,8 @@ export const UNKNOWN_STEP = 'do that step';
 
 /** Longest name of the app the chrome shows. */
 export const MAX_NAME = 64;
-/** Longest notification title the chrome shows. */
-export const MAX_TITLE = 120;
-/** Longest notification body the chrome shows. */
-export const MAX_BODY = 300;
+/** Longest text of the app (a notification's title and body together, a problem, a reason) quoted in one of the page's sentences, before it is written as a JSON string. */
+export const MAX_QUOTED = 120;
 /** Longest line the chrome shows. */
 export const MAX_LINE = 500;
 
@@ -62,27 +60,55 @@ export function cleanText(value: unknown, max: number): string {
   return `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
 }
 
+/**
+ * Text of the app inside one of the page's sentences: cleaned, cut to `max`
+ * characters, and written as a JSON string, so it is always in quotes and
+ * no text of the app can read as a sentence of the page.
+ */
+export function quoted(value: unknown, max: number = MAX_QUOTED): string {
+  return JSON.stringify(cleanText(value, max));
+}
+
 /** The line for a step the page cannot offer. */
 export function stepLine(step: unknown): string {
   const name = typeof step === 'string' && Object.prototype.hasOwnProperty.call(STEP_NAMES, step) ? STEP_NAMES[step]! : UNKNOWN_STEP;
   return `This preview cannot ${name}. The app itself can: press "${OPEN_BUTTON}".`;
 }
 
-/** The line for a notification the app sent. */
+/** The line for a notification the app sent: the page's sentence around the app's title and body, joined and quoted. */
 export function notificationLine(title: unknown, body?: unknown): string {
-  const t = cleanText(title, MAX_TITLE);
-  const b = cleanText(body, MAX_BODY);
-  if (b === '') return `Notification: ${t}`;
-  if (t === '') return `Notification: ${b}`;
-  return /[.!?:]$/u.test(t) ? `Notification: ${t} ${b}` : `Notification: ${t}. ${b}`;
+  const t = cleanText(title, MAX_LINE);
+  const b = cleanText(body, MAX_LINE);
+  const joined = b === '' ? t : t === '' ? b : /[.!?:]$/u.test(t) ? `${t} ${b}` : `${t}. ${b}`;
+  return `The app sent a notification, which reached nobody: ${quoted(joined)}`;
 }
 
 /** The line for the app's own code, which the page cannot run. */
 export const CODE_LINE = `This preview cannot run the app's own code. The app itself can: press "${OPEN_BUTTON}".`;
 
-/** The line when `open_app` failed or gave no address. */
+/** The line for a picture the app names by an address on the internet, which the page does not load. */
+export const PICTURES_LINE = `This preview does not load pictures from the internet. The app itself does: press "${OPEN_BUTTON}".`;
+
+/** The line for a link of the app that leaves it, which the page does not follow. */
+export const LINK_LINE = `This preview does not open links. The app itself does: press "${OPEN_BUTTON}".`;
+
+/** Shown in the place of an app whose data is larger than the page accepts. */
+export const TOO_LARGE = `This app is too large to preview here. Press "${OPEN_BUTTON}".`;
+
+/** The line for an app that names a catalog, a design system or an included definition the page does not hold. */
+export const BEYOND_LINE = `This preview cannot show an app that uses catalogs, designs or parts beyond the built-in ones. The app itself runs: press "${OPEN_BUTTON}".`;
+
+/** The line when the page has no tools to ask to start the app, and no address of its own to open. */
+export function cannotStart(name: unknown): string {
+  return `This chat cannot start the app from here. Ask in the chat to open ${quoted(name, MAX_NAME)} in your browser.`;
+}
+
+/** The line when `open_app` answered, with an error or with no address of this computer. Nothing of the answer is shown: it is written partly from a definition. */
+export const COULD_NOT_OPEN = 'The app could not be opened from here. Ask in the chat to open it in your browser.';
+
+/** The line when no answer to `open_app` arrived within the wait, or the chat product refused the call. */
 export function toolsDidNotAnswer(name: unknown): string {
-  return `The tools did not answer. Ask in the chat to open "${cleanText(name, MAX_NAME)}".`;
+  return `The tools did not answer. Ask in the chat to open ${quoted(name, MAX_NAME)} in your browser.`;
 }
 
 /** The text of one of the page's own lines. */
@@ -94,6 +120,10 @@ export function lineText(line: ScreenLine): string {
       return notificationLine(line.title, line.body);
     case 'code':
       return CODE_LINE;
+    case 'pictures':
+      return PICTURES_LINE;
+    case 'link':
+      return LINK_LINE;
     default:
       return '';
   }

@@ -114,20 +114,34 @@ test('a definition that does not pass its checks is said in the region with its 
   const bad = { ...example('water'), state: { glasses: { type: 'nope' } } };
   const page = await open(bad);
   assert.equal(page.app.open, false);
-  assert.match(page.text(), /“Water today” did not open: it does not pass its checks\. /);
-  assert.match(page.text(), /\/state\/glasses/);
-  // A definition that names a catalog the page does not hold fails the same way.
-  const other = example('water');
-  (other['uses'] as { catalogs: Record<string, unknown> }).catalogs['extra'] = { id: 'com.example.extra', version: '^1.0.0' };
+  assert.match(page.text(), /"Water today" did not open: it does not pass its checks\. Its first problems: "[^"]+"; "[^"]+"; "[^"]+" \(and \d+ more\)\./);
+  assert.match(page.text(), /"\/state\/glasses[^"]*"/);
+  // A definition that names a catalog the page does not hold, and also has a problem of its own, does not pass its checks.
+  const other: Record<string, unknown> = { ...example('water'), state: { glasses: { type: 'nope' } } };
+  other['uses'] = { catalogs: { ...((example('water')['uses'] as { catalogs: Record<string, unknown> }).catalogs), extra: { id: 'com.example.extra', version: '^1.0.0' } } };
   const second = await open(other);
   assert.equal(second.app.open, false);
   assert.match(second.text(), /does not pass its checks/);
-  assert.match(second.text(), /com\.example\.extra/);
   // Something that is not a definition at all.
   const none = await open('not a definition');
   assert.equal(none.app.open, false);
   assert.equal(none.app.name, 'App');
   await none.app.stop();
+});
+
+test('an app that names a catalog, a design system or an included definition the page does not hold is said to need more than the preview has, not to fail its checks', async () => {
+  const line = 'This preview cannot show an app that uses catalogs, designs or parts beyond the built-in ones. The app itself runs: press "Open in browser".';
+  const trip = JSON.parse(readFileSync(new URL('../../../examples/trip-planner/trip-planner.oad.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  const catalog = example('water');
+  (catalog['uses'] as { catalogs: Record<string, unknown> }).catalogs['extra'] = { id: 'com.example.extra', version: '^1.0.0' };
+  const design = example('water');
+  (design['uses'] as Record<string, unknown>)['design'] = { id: 'com.example.design', version: '^1.0.0' };
+  for (const [name, definition] of [['an example with a catalog and a part of its own', trip], ['a catalog', catalog], ['a design system', design]] as const) {
+    const page = await open(definition);
+    assert.equal(page.app.open, false, name);
+    assert.ok(page.text().includes(line), `${name}: ${page.text()}`);
+    assert.doesNotMatch(page.text(), /does not pass its checks/, name);
+  }
 });
 
 test('a name is cleaned and cut, and the problems named are at most three', async () => {

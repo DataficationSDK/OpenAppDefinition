@@ -12,13 +12,18 @@
  * height is capped in the inline display mode, and past the cap the region
  * scrolls while the strip stays in view. In full screen the root fills the
  * frame.
+ *
+ * The strip gives way last. Each line is one row, cut with an ellipsis, and
+ * there are at most three; when the room is short, the region shrinks first
+ * (to nothing, if need be), then the lines. Should even the strip not fit,
+ * the column is packed against the bottom edge, so what is cut is above it.
  */
 import { cleanText, ADDRESS_LEAD, CAPTION_LABEL, CAPTION_PLAIN, CAPTION_SAMPLED, EXPAND_BUTTON, MAX_LINE, OPEN_BUTTON, SHRINK_BUTTON } from './words.ts';
 
 const CSS = `
 html,body{margin:0;padding:0}
 html{background:Canvas}
-.oad-screen{box-sizing:border-box;display:flex;flex-direction:column;width:100%;overflow:hidden;color-scheme:light dark;
+.oad-screen{box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-end;width:100%;overflow:hidden;color-scheme:light dark;
   --oad-screen-muted:#5f6368;--oad-screen-hairline:rgba(0,0,0,.14)}
 .oad-screen[data-mode=light]{color-scheme:light}
 .oad-screen[data-mode=dark]{color-scheme:dark;--oad-screen-muted:#a3a7ad;--oad-screen-hairline:rgba(255,255,255,.16)}
@@ -28,8 +33,8 @@ html{background:Canvas}
 .oad-screen[data-display=fullscreen] .oad-screen-app{flex:1 1 auto}
 .oad-screen-lines,.oad-screen-caption,.oad-screen-quiet{position:relative;z-index:1;flex:none;font:12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--oad-screen-muted)}
 .oad-screen-lines:empty{display:none}
-.oad-screen-lines{padding:4px 10px 0}
-.oad-screen-line{margin:0 0 2px;overflow-wrap:anywhere}
+.oad-screen-lines{flex:0 0.001 auto;min-height:0;max-height:5.4em;overflow:hidden;padding:4px 10px 0}
+.oad-screen-line{margin:0 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .oad-screen-caption{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;padding:4px 10px;border-top:1px solid var(--oad-screen-hairline);font-size:11px}
 .oad-screen-caption[hidden],.oad-screen-address[hidden],.oad-screen-caption button[hidden]{display:none}
 .oad-screen-caption-text{flex:1 1 16em;min-width:0}
@@ -72,11 +77,11 @@ export interface Chrome {
   setInsets(insets: { top: number; right: number; bottom: number; left: number } | undefined): void;
   /** Shows the app's address as text the person can select. */
   showAddress(address: string): void;
-  /** Disables the `Open the app` button while its call runs. */
+  /** Disables the `Open in browser` button while its call runs. */
   setOpening(busy: boolean): void;
   /** Disables the `Expand` button while the host answers. */
   setSwitching(busy: boolean): void;
-  /** Called on a press of `Open the app`. */
+  /** Called on a press of `Open in browser`. */
   onOpen(fn: () => void): void;
   /** Called on a press of `Expand` or `Shrink`. */
   onSwitch(fn: () => void): void;

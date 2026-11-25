@@ -22,6 +22,20 @@ export interface ScreenData {
   address?: string;
 }
 
+/**
+ * What a tool result carries in the place of the screen's data when the
+ * data is too large to carry: the app's name and, when it runs, its
+ * address, so that the page can say why there is no preview and still
+ * offer to open the app.
+ */
+export interface ScreenMarker {
+  oadScreen: 1;
+  app: string;
+  /** Why the data was left out. */
+  omitted: 'too-large';
+  address?: string;
+}
+
 /** Something the page says in its own words, outside the app's region. */
 export type ScreenLine =
   /** The app asked for a step the person takes in the host's own interface (`step` is the interaction's kind), which this page cannot offer. */
@@ -29,7 +43,11 @@ export type ScreenLine =
   /** The app sent the person a notification. It reached nobody else. */
   | { kind: 'notification'; title: string; body?: string }
   /** The app called its own code module, which this page cannot run. */
-  | { kind: 'code' };
+  | { kind: 'code' }
+  /** The app's view named a picture on the internet, which this page does not load. */
+  | { kind: 'pictures' }
+  /** The person pressed a link of the app that leaves it, which this page does not follow. */
+  | { kind: 'link' };
 
 export interface StartOptions {
   /** The colour mode to draw in. Default: what the page's own media query says. */
