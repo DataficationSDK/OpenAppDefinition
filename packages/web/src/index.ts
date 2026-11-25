@@ -45,6 +45,8 @@ export { createShell, createShellRouter, appInfoFromApp, declinedPermissions, fi
 export type { AppIdentity, FrameSection, LocalApp, LocalAppOptions, LocalInfoOptions, RemoteAppOptions, RemoteOpen, Shell, ShellOptions, ShellRouter, TurnedOffPermission } from './shell.ts';
 export { activityLine, infoPanel, limitPhrases, permissionTitle, shortTime } from './info.ts';
 export type { ActivityPage, AppInfoSource, InfoPart, PeoplePage, PermissionEntry, PersonEntry } from './info.ts';
-export { createInteractionHost, hostLine } from './interactions.ts';
-export type { InteractionOptions, SavedFile } from './interactions.ts';
-export { CONNECTION_LOST_WORDS, NOT_CONFIRMED_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';
+export { askStep, createInteractionHost, hostLine } from './interactions.ts';
+export type { InteractionOptions, SavedFile, StepFrame, StepOptions } from './interactions.ts';
+export { createDeviceHost } from './device.ts';
+export type { DeviceAbilities, DeviceAnswer, DeviceAsker, DeviceHost, DeviceOptions, DeviceQuestion } from './device.ts';
+export { CONNECTION_LOST_WORDS, COPY_STEP_WORDS, NOT_CONFIRMED_WORDS, PASTE_STEP_WORDS, RETURNING_WORDS, STOPPED_LOOKING_WORDS, endedWords, quotedName, quotedText, shortTitle, sizeWords, unquoted } from './words.ts';

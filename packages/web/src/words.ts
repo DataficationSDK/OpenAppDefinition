@@ -228,3 +228,22 @@ export function sizeWords(bytes: unknown): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/**
+ * The host dialog for copying text the app gave, shown when the browser
+ * copies only from a press of the person's: who asks, why the press is
+ * asked for, and the button that copies.
+ */
+export const COPY_STEP_WORDS = Object.freeze({
+  heading: (app: string): string => `${app} asks to copy text to your clipboard`,
+  lead: 'This browser copies only when you press something on the page. Press Copy to put this text on your clipboard.',
+  label: 'The text it copies',
+  act: 'Copy',
+});
+
+/** The host dialog for pasting, shown when the browser reads the clipboard only from a press of the person's. */
+export const PASTE_STEP_WORDS = Object.freeze({
+  heading: (app: string): string => `${app} asks to paste what is on your clipboard`,
+  lead: 'What is on your clipboard may have come from other apps. It is given to the app only when you press Paste.',
+  act: 'Paste',
+});

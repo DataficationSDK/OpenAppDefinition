@@ -144,14 +144,100 @@ async function readFiles(files: readonly File[], max: number, maxBytes: number):
   return out;
 }
 
-interface Frame {
+/** One step the person takes in a host dialog: what it says, and what its completing press does. */
+export interface StepFrame<T> {
   heading: string;
   lead: string;
   body: (Node | null)[];
   /** The completing button's label. */
   act: string;
-  /** What the completing press does; resolves with the result, or `undefined` to keep the dialog open. */
-  complete: () => Promise<InteractionResult | undefined> | InteractionResult | undefined;
+  /**
+   * What the completing press does, called within the press itself so that
+   * what the browser allows only from a person's press is allowed; resolves
+   * with the result, or `undefined` to keep the dialog open.
+   */
+  complete: () => Promise<T | undefined> | T | undefined;
+}
+
+type Frame = StepFrame<InteractionResult>;
+
+export interface StepOptions<T> {
+  /** What closing the dialog, Escape, Cancel or an aborted signal gives. */
+  declined: T;
+  signal?: AbortSignal | null;
+  /** How long after the dialog appears its completing button ignores activation. Default 500 ms. */
+  activationDelayMs?: number;
+  /** A line under the lead, such as which agent started the work. */
+  note?: Node | null;
+  /** Builds the step; undefined when there is nothing to ask, which declines. */
+  frame: (control: DialogControl<T>) => StepFrame<T> | undefined;
+}
+
+/**
+ * Asks the person to take one step in a host dialog: the host's mark and
+ * line, a heading and a lead, what the step shows, and Cancel beside the
+ * completing button. Nothing completes by itself; see the module's comment.
+ */
+export function askStep<T>(root: HostRoot, options: StepOptions<T>): Promise<T> {
+  const declined = options.declined;
+  if (root.disposed) return Promise.resolve(declined);
+  const signal = options.signal;
+  const usable = signal !== undefined && signal !== null && typeof signal.addEventListener === 'function';
+  if (usable && signal.aborted) return Promise.resolve(declined);
+  const delay = options.activationDelayMs ?? ACTIVATION_DELAY_MS;
+  const e = elements(root.document);
+  const { h } = e;
+  try {
+    const handle = root.openDialog<T>({
+      dismissValue: declined,
+      build: (control) => {
+        const f = options.frame(control);
+        if (f === undefined) throw new Error('not a step this host knows');
+        const titleId = uniqueId('oad-ask-title');
+        const leadId = uniqueId('oad-ask-lead');
+        const heading = h('h2', { class: 'oad-h2', attrs: { id: titleId, tabindex: -1 } }, displayText(f.heading, 200).text);
+        const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'decline' }, on: { click: () => control.done(declined) } }, 'Cancel');
+        let busy = false;
+        const go = (): void => {
+          if (busy || control.shownFor() < delay || (usable && signal.aborted)) return;
+          busy = true;
+          let started: Promise<T | undefined>;
+          try {
+            started = Promise.resolve(f.complete());
+          } catch (err) {
+            started = Promise.reject(err);
+          }
+          started.then(
+            (r) => {
+              busy = false;
+              if (r !== undefined) control.done(r);
+            },
+            () => {
+              busy = false;
+            },
+          );
+        };
+        const act = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'approve' }, on: { click: go } }, f.act);
+        const content = e.fragment(
+          h('div', { class: 'oad-dialog-head' }, h('div', { class: 'oad-grow oad-stack oad-stack--small' }, hostLine(e), heading)),
+          h('div', { class: 'oad-dialog-body oad-stack' }, h('p', { attrs: { id: leadId } }, f.lead), options.note ?? null, ...f.body),
+          h('div', { class: 'oad-dialog-foot' }, cancel, act),
+        );
+        return { content, labelledBy: titleId, describedBy: leadId, initialFocus: heading };
+      },
+    });
+    const onAbort = (): void => handle.dismiss();
+    if (usable) signal.addEventListener('abort', onAbort, { once: true });
+    return handle.result.then(
+      (r) => {
+        if (usable) signal.removeEventListener('abort', onAbort);
+        return usable && signal.aborted ? declined : r;
+      },
+      () => declined,
+    );
+  } catch {
+    return Promise.resolve(declined);
+  }
 }
 
 /** The longest title, text and link shown for sharing; what is shared is what is shown. */
@@ -337,53 +423,7 @@ export function createInteractionHost(root: HostRoot, options: InteractionOption
       }
     };
 
-    try {
-      const handle = root.openDialog<InteractionResult>({
-        dismissValue: { done: false },
-        build: (control) => {
-          const f = frame(control);
-          if (f === undefined) throw new Error('not an interaction this host knows');
-          const titleId = uniqueId('oad-ask-title');
-          const leadId = uniqueId('oad-ask-lead');
-          const heading = h('h2', { class: 'oad-h2', attrs: { id: titleId, tabindex: -1 } }, displayText(f.heading, 200).text);
-          const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'decline' }, on: { click: () => control.done({ done: false }) } }, 'Cancel');
-          let busy = false;
-          const go = (): void => {
-            if (busy || control.shownFor() < delay || (usable && signal.aborted)) return;
-            busy = true;
-            void Promise.resolve()
-              .then(() => f.complete())
-              .then(
-                (r) => {
-                  busy = false;
-                  if (r !== undefined) control.done(r);
-                },
-                () => {
-                  busy = false;
-                },
-              );
-          };
-          const act = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'approve' }, on: { click: go } }, f.act);
-          const content = e.fragment(
-            h('div', { class: 'oad-dialog-head' }, h('div', { class: 'oad-grow oad-stack oad-stack--small' }, hostLine(e), heading)),
-            h('div', { class: 'oad-dialog-body oad-stack' }, h('p', { attrs: { id: leadId } }, f.lead), agentLine, ...f.body),
-            h('div', { class: 'oad-dialog-foot' }, cancel, act),
-          );
-          return { content, labelledBy: titleId, describedBy: leadId, initialFocus: heading };
-        },
-      });
-      const onAbort = (): void => handle.dismiss();
-      if (usable) signal.addEventListener('abort', onAbort, { once: true });
-      return handle.result.then(
-        (r) => {
-          if (usable) signal.removeEventListener('abort', onAbort);
-          return usable && signal.aborted ? { done: false } : r;
-        },
-        () => ({ done: false }),
-      );
-    } catch {
-      return Promise.resolve({ done: false });
-    }
+    return askStep<InteractionResult>(root, { declined: { done: false }, signal, activationDelayMs: delay, note: agentLine, frame });
   };
   return { ask };
 }

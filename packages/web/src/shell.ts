@@ -5,8 +5,9 @@
  * from it. The host keeps one button, App info, and draws everything of its
  * own (the App info panel, the permission sheet, a request asked later, a
  * confirmation an agent asks for, the person's own steps such as choosing a
- * file, and the notice that the app is no longer available) in the host
- * layer, which the app cannot draw over.
+ * file, the dialog for copying or pasting when the browser does that only
+ * from a press, and the notice that the app is no longer available) in the
+ * host layer, which the app cannot draw over.
  *
  * Two ways in: `createShell` for any `ViewSession` (a session in the page,
  * or one connected to a host process with `connectSession`), and
@@ -24,6 +25,8 @@ import { applyTokens } from './theme.ts';
 import { createApprover } from './approver.ts';
 import type { WebApprover } from './approver.ts';
 import { createConfirm } from './confirm.ts';
+import { createDeviceHost } from './device.ts';
+import type { DeviceHost } from './device.ts';
 import { iconElement } from './controls/icons.ts';
 import { webControls } from './controls/index.ts';
 import { infoPanel, permissionTitle } from './info.ts';
@@ -109,6 +112,12 @@ export interface Shell {
   readonly approver: WebApprover;
   /** The person's own steps (choosing files, saving, capturing, sharing), drawn in the host layer. */
   readonly interactions: InteractionHost;
+  /**
+   * The answers to a host's questions to this device (its position, its
+   * clipboard), through the browser; a dialog in the host layer asks for a
+   * press where the browser copies or pastes only from one.
+   */
+  readonly device: DeviceHost;
   readonly identity: AppIdentity;
   setIdentity(app: Partial<AppIdentity>): void;
   /** Draws a session's surface in the shell, with what App info reads. */
@@ -268,6 +277,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     ...(delay === undefined ? {} : { activationDelayMs: delay }),
   });
   const interactions = createInteractionHost(root, { appName: identity.name, ...(delay === undefined ? {} : { activationDelayMs: delay }) });
+  const device = createDeviceHost(root, { appName: identity.name, ...(delay === undefined ? {} : { activationDelayMs: delay }) });
   const askInteraction: InteractionHost = { ask: (request: InteractionRequest): Promise<InteractionResult> => Promise.resolve(interactions.ask({ ...request, app: { ...request.app, name: typeof request.app?.name === 'string' ? request.app.name : identity.name } })) };
 
   const drawSections = (list: readonly (Section | FrameSection)[] | null): void => {
@@ -541,6 +551,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
     root,
     approver,
     interactions: askInteraction,
+    device,
     get identity() {
       return { ...identity };
     },
