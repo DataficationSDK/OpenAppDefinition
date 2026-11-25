@@ -150,7 +150,8 @@ test('a handler failure is shown at the node that raised the event, in the app\'
   assert.equal(find(t, 'strict').error?.code, 'action.refused', 'another node\'s failure stays');
   assert.equal(code(await session.event(find(t, 'badType').key, 'press', {})), 'state.invalidValue');
   assert.equal(find(session.current(), 'badType').error?.by, 'host');
-  assert.match(renderText(session.current()), /\[error \(app's words\): Not today\.\]/);
+  // The outline quotes the words of an error, the app's as the host's.
+  assert.match(renderText(session.current()), /\[error \(app's words\): "Not today\."\]/);
   // The node's next event clears its failure.
   assert.equal(code(await session.event(find(session.current(), 'strict').key, 'press', {})), 'action.refused');
   assert.equal(code(await session.event(find(session.current(), 'custom').key, 'press', {})), 'goal.tooHigh');

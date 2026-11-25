@@ -52,7 +52,7 @@ function overlay(into: DesignTokens, source: unknown, label: string, diags: View
     for (const [name, raw] of Object.entries(values)) {
       const v = NAME.test(name) ? tokenValue(group, raw) : undefined;
       if (v === undefined) {
-        diags.push({ code: 'view.design', message: `${label} token ${group}.${name.slice(0, 64)} is not a valid ${group} token and is ignored` });
+        diags.push({ code: 'view.design', message: `${label} token ${JSON.stringify(`${group}.${name.slice(0, 64)}`)} is not a valid ${group} token and is ignored` });
         continue;
       }
       define(into[group] as Record<string, unknown>, name, v);
@@ -82,11 +82,11 @@ export class DesignContext {
     this.fallback = isObject(fallback) ? fallback : DEFAULT_DESIGN;
     const named = own(own(linked.definition, 'uses'), 'design');
     if (isObject(named) && linked.design === undefined) {
-      this.diagnostics.push({ code: 'view.design', message: `design system ${String(own(named, 'id')).slice(0, 128)} was not found; the default design system applies`, pointer: '/uses/design' });
+      this.diagnostics.push({ code: 'view.design', message: `design system ${JSON.stringify(String(own(named, 'id')).slice(0, 128))} was not found; the default design system applies`, pointer: '/uses/design' });
     }
     this.chosen = isObject(named) && isObject(linked.design) ? linked.design : this.fallback;
     const active = offers(this.chosen, mode) ? mode : null;
-    if (mode !== null && active === null) this.diagnostics.push({ code: 'view.design', message: `the design system offers no ${mode.slice(0, 64)} mode; the base tokens apply` });
+    if (mode !== null && active === null) this.diagnostics.push({ code: 'view.design', message: `the design system offers no ${JSON.stringify(mode.slice(0, 64))} mode; the base tokens apply` });
     const tokens = emptyTokens();
     const quiet: ViewDiagnostic[] = [];
     overlay(tokens, this.fallback.tokens, 'the default design system', quiet);

@@ -108,6 +108,16 @@ const MAX_DIAGNOSTICS = 200;
 const MAX_EGRESS_PER_RESOLVE = 256;
 const MAX_KEY_TEXT = 200;
 const CORE_DIALOG = `${CORE_CATALOG_ID}:dialog`;
+
+/**
+ * A text from the definition or from state inside a diagnostic or a note of
+ * the presenter's own: cut to `max` characters, then written as a JSON
+ * string, so that nothing in it reads as the presenter's words.
+ */
+function quoted(v: unknown, max = 64): string {
+  const t = typeof v === 'string' ? v : String(v);
+  return JSON.stringify(t.length > max ? `${t.slice(0, max)}...` : t);
+}
 const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 export type Evaluated = { ok: true; value: Json } | { ok: false; error: { code: string; message: string } };
@@ -334,7 +344,7 @@ class Run {
     const viewDef = own(views, entry.view);
     const shown: ShownView = { visit: entry.visit, position: this.in.position, view: entry.view, title: null, root: null, modal: null };
     if (!isObject(viewDef)) {
-      this.diag({ code: 'view.missing', message: `the app has no view ${entry.view.slice(0, 64)}` });
+      this.diag({ code: 'view.missing', message: `the app has no view ${quoted(entry.view)}` });
       return this.output(shown);
     }
     const ctx: Ctx = {
@@ -509,11 +519,11 @@ class Run {
 
   private partView(name: string, viewName: unknown, ctx: Ctx): { app: App; view: string; def: Record<string, unknown> } | string {
     const partApp = own(ctx.app.parts, name) as App | undefined;
-    if (partApp === undefined) return `the part ${name.slice(0, 64)} is not available`;
+    if (partApp === undefined) return `the part ${quoted(name)} is not available`;
     const exported = own(own(partApp.definition, 'exports'), 'views');
-    if (typeof viewName !== 'string' || !Array.isArray(exported) || !exported.includes(viewName)) return `the part ${name} does not export a view ${String(viewName).slice(0, 64)}`;
+    if (typeof viewName !== 'string' || !Array.isArray(exported) || !exported.includes(viewName)) return `the part ${quoted(name)} does not export a view ${quoted(viewName)}`;
     const v = own(own(own(own(partApp.definition, 'surfaces'), 'visual'), 'views'), viewName);
-    if (!isObject(v)) return `the part ${name} has no view ${viewName}`;
+    if (!isObject(v)) return `the part ${quoted(name)} has no view ${quoted(viewName)}`;
     return { app: partApp, view: viewName, def: v };
   }
 
@@ -574,7 +584,7 @@ class Run {
     for (const name of Object.keys(props)) {
       const r = ev.value(ctx.app, props, name, scope);
       if (r.ok) define(out, name, r.value);
-      else this.at(inst, ctx, 'view.expression', `the prop ${name.slice(0, 64)} could not be evaluated; it is left out`, errorText(r));
+      else this.at(inst, ctx, 'view.expression', `the prop ${quoted(name)} could not be evaluated; it is left out`, errorText(r));
     }
     return out;
   }
@@ -650,14 +660,14 @@ class Run {
     const variantName = authored['variant'];
     if (typeof variantName === 'string') {
       const v = this.in.design.variant(control, variantName);
-      if (v === undefined) diagnose('view.variant', `the design system has no variant ${variantName.slice(0, 64)} for ${control}`);
+      if (v === undefined) diagnose('view.variant', `the design system has no variant ${quoted(variantName)} for ${control}`);
       else {
-        if (v.from === 'default') diagnose('view.variant', `the design system has no variant ${variantName} for ${control}; the default design system's is used`);
+        if (v.from === 'default') diagnose('view.variant', `the design system has no variant ${quoted(variantName)} for ${control}; the default design system's is used`);
         variant = variantName;
         for (const [k, val] of Object.entries(v.preset)) {
           const f = own(declared, k) as PropField | undefined;
-          if (!isObject(f)) diagnose('view.variant', `the variant ${variantName} sets ${k.slice(0, 64)}, which ${control} does not declare`);
-          else if (typeProblem(typeCtx, f.type, val) !== undefined) diagnose('view.variant', `the variant ${variantName} sets ${k} to a value of the wrong type`);
+          if (!isObject(f)) diagnose('view.variant', `the variant ${quoted(variantName)} sets ${quoted(k)}, which ${control} does not declare`);
+          else if (typeProblem(typeCtx, f.type, val) !== undefined) diagnose('view.variant', `the variant ${quoted(variantName)} sets ${quoted(k)} to a value of the wrong type`);
           else define(props, k, toJson(val));
         }
       }
@@ -670,7 +680,7 @@ class Run {
       const f = own(declared, k) as PropField | undefined;
       if (!isObject(f)) continue;
       if (typeProblem(typeCtx, f.type, val) === undefined) define(props, k, val);
-      else if (val !== null || isRequiredField(f)) diagnose('view.prop', `the prop ${k} has a value of the wrong type; it is left out`);
+      else if (val !== null || isRequiredField(f)) diagnose('view.prop', `the prop ${quoted(k)} has a value of the wrong type; it is left out`);
     }
 
     // Bindings: a bound prop shows what the binding reads through its selectors. One that cannot be read shows an
@@ -692,15 +702,15 @@ class Run {
         if (!r.ok) {
           bindingFailed = true;
           delete props[k];
-          if (r.error.code !== 'state.noElement') diagnose('view.bind', `the binding of ${k} could not be read; the control is shown empty and disabled`, errorText(r));
+          if (r.error.code !== 'state.noElement') diagnose('view.bind', `the binding of ${quoted(k)} could not be read; the control is shown empty and disabled`, errorText(r));
           continue;
         }
         if (typeProblem(typeCtx, f.type, r.value) === undefined) define(props, k, r.value);
-        else if (r.value !== null) diagnose('view.prop', `the state bound to ${k} has a value of the wrong type; it is not shown`);
+        else if (r.value !== null) diagnose('view.prop', `the state bound to ${quoted(k)} has a value of the wrong type; it is not shown`);
         if (writableTarget(ctx.app, ctx.holder, path)) writable[k] = 'bound';
         else {
           bindingFailed = true;
-          diagnose('view.bind', `${k} is bound to ${path.slice(0, 128)}, which a binding cannot write; the control is shown read-only`);
+          diagnose('view.bind', `${quoted(k)} is bound to ${quoted(path, 128)}, which a binding cannot write; the control is shown read-only`);
         }
       } else if (Object.hasOwn(outputs, k)) {
         binds[k] = bp;
@@ -723,8 +733,8 @@ class Run {
     // A required prop with no value (its expression failed, or its value does not fit) gives the node's placeholder.
     for (const [k, f] of Object.entries(declared)) {
       if (!isObject(f) || Object.hasOwn(f, 'default') || !isRequiredField(f) || Object.hasOwn(props, k) || binds[k] !== undefined) continue;
-      diagnose('view.prop', `the required prop ${k} has no value; a placeholder is shown`);
-      return this.placeholder(inst, ctx, replaced?.requested ?? control, match, `the required prop ${k} has no value`, authored);
+      diagnose('view.prop', `the required prop ${quoted(k)} has no value; a placeholder is shown`);
+      return this.placeholder(inst, ctx, replaced?.requested ?? control, match, `the required prop ${quoted(k)} has no value`, authored);
     }
     this.in.budget.nodes++;
 
@@ -753,7 +763,7 @@ class Run {
     const handlers = new Map<string, string>();
     for (const [name] of entries(own(def, 'on'))) {
       if (events.includes(name)) handlers.set(name, joinPointer(pointer, 'on', name));
-      else if (replaced?.by === 'degradeTo') diagnose('view.control', `${control} has no ${name.slice(0, 64)} event; its handler is not reachable while the control is replaced`);
+      else if (replaced?.by === 'degradeTo') diagnose('view.control', `${control} has no ${quoted(name)} event; its handler is not reachable while the control is replaced`);
     }
 
     const modelNode: ModelNode = { key, control, contract, props, writable, memory };
@@ -830,7 +840,7 @@ class Run {
         const n = (counts.get(req.slot) ?? 0) + 1;
         counts.set(req.slot, n);
         if (n > this.in.limits.maxInstances) {
-          if (n === this.in.limits.maxInstances + 1) diagnose('view.limit', `the ${req.slot} slot has more than ${this.in.limits.maxInstances} instances; the rest are left out`);
+          if (n === this.in.limits.maxInstances + 1) diagnose('view.limit', `the ${quoted(req.slot)} slot has more than ${this.in.limits.maxInstances} instances; the rest are left out`);
           continue;
         }
         if (this.exhausted()) break;
@@ -969,7 +979,7 @@ class Run {
         if (!d.allowed) {
           define(props, k, null);
           blocked.push({ prop: k, path: '', code: d.code });
-          this.at(inst, ctx, 'view.egress', `the address in ${k} was refused (${d.code}); it is not loaded`);
+          this.at(inst, ctx, 'view.egress', `the address in ${quoted(k)} was refused (${d.code}); it is not loaded`);
         }
         continue;
       }
@@ -982,7 +992,7 @@ class Run {
       if (!Array.isArray(paths)) {
         define(props, k, null);
         blocked.push({ prop: k, path: '', code: 'egress.denied' });
-        this.at(inst, ctx, 'view.egress', `no control model says where the addresses in ${k} are; the value is left out`);
+        this.at(inst, ctx, 'view.egress', `no control model says where the addresses in ${quoted(k)} are; the value is left out`);
         continue;
       }
       for (const path of paths) {
@@ -992,7 +1002,7 @@ class Run {
         if (!d.allowed) {
           setAt(value, path, null);
           blocked.push({ prop: k, path, code: d.code });
-          this.at(inst, ctx, 'view.egress', `an address in ${k} was refused (${d.code}); it is not loaded`);
+          this.at(inst, ctx, 'view.egress', `an address in ${quoted(k)} was refused (${d.code}); it is not loaded`);
         }
       }
     }
@@ -1001,7 +1011,7 @@ class Run {
 
   private writeOutput(ctx: Ctx, inst: Instance, name: string, pointer: string, value: Json, type: TypeRef, typeCtx: TypeContext, diagnose: (c: string, m: string, d?: string) => void): void {
     if (typeProblem(typeCtx, type, value) !== undefined) {
-      diagnose('view.output', `the output ${name} computed a value of the wrong type; it is not written`);
+      diagnose('view.output', `the output ${quoted(name)} computed a value of the wrong type; it is not written`);
       return;
     }
     const outputs = this.in.entry.stores.outputs;

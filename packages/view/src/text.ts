@@ -8,11 +8,18 @@ import type { Json, Question, ResolvedSurface, ViewNode } from './types.ts';
 
 const CORE = 'org.openappdefinition.core:';
 
+/**
+ * A value as JSON, at most about 200 characters: a long text cut before it
+ * is quoted; a list or an object with its texts cut first, and named in
+ * words when it is still too long, so that no quotation is left open.
+ */
 function q(v: Json | undefined): string {
   if (typeof v === 'string') return JSON.stringify(v.length > 200 ? `${v.slice(0, 200)}...` : v);
   if (v === undefined) return 'none';
   const t = JSON.stringify(v);
-  return t.length > 200 ? `${t.slice(0, 200)}...` : t;
+  if (t.length <= 200) return t;
+  const shorter = JSON.stringify(v, (_k, x: unknown) => (typeof x === 'string' && x.length > 40 ? `${x.slice(0, 40)}...` : x));
+  return shorter.length <= 200 ? shorter : `(${Array.isArray(v) ? 'a list' : 'a value'} too long to print)`;
 }
 
 /**
@@ -256,10 +263,10 @@ function flags(node: ViewNode): string[] {
   if (node.variant !== null) out.push(`variant ${word(node.variant)}`);
   if (node.hidden) out.push('hidden');
   if (node.disabled) out.push('disabled');
-  for (const p of node.problems) out.push(`problem: ${p.message}`);
+  for (const p of node.problems) out.push(`problem: ${q(p.message)}`);
   for (const b of node.blocked) out.push(`blocked ${word(`${b.prop}${b.path}`)} (${word(b.code)})`);
   for (const d of node.degraded) out.push(`degraded: ${d}`);
-  if (node.error !== null) out.push(`error (${node.error.by === 'app' ? "app's words" : "host's words"}): ${node.error.message}`);
+  if (node.error !== null) out.push(`error (${node.error.by === 'app' ? "app's words" : "host's words"}): ${q(node.error.message)}`);
   if (node.handled.length > 0) out.push(`on ${node.handled.map(word).join(', ')}`);
   const bound = Object.entries(node.writable).filter(([, m]) => m === 'bound').map(([k]) => k);
   if (bound.length > 0) out.push(`bound ${bound.map(word).join(', ')}`);

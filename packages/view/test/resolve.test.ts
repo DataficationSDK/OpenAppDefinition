@@ -152,7 +152,7 @@ test('a failing required prop gives the node\'s placeholder, with its accessible
   const { session } = await open(d);
   const s = find(session.current(), 's');
   assert.equal(s.control, null);
-  assert.deepEqual(s.replaced, { requested: 'org.openappdefinition.core:stat', by: 'placeholder', note: 'the required prop value has no value' });
+  assert.deepEqual(s.replaced, { requested: 'org.openappdefinition.core:stat', by: 'placeholder', note: 'the required prop "value" has no value' });
   assert.equal(s.accessibility.label, 'Total');
   assert.deepEqual(s.events, []);
   assert.equal(find(session.current(), 'nothing').replaced?.by, 'placeholder', 'a required prop whose value does not fit has no value either');

@@ -77,8 +77,10 @@ export function itemIds(items: readonly Json[], field: string, diagnose: (code: 
     seen.add(k);
     return k;
   });
-  if (missing > 0) diagnose('view.key', `${missing} item(s) have no usable ${field}; they are identified by position`);
-  if (repeated > 0) diagnose('view.key', `${repeated} item(s) repeat the ${field} of an earlier item; they are identified by position`);
+  // The key field is the definition's text: written as a JSON string, so that nothing in it reads as the presenter's words.
+  const named = JSON.stringify(field.length > 64 ? `${field.slice(0, 64)}...` : field);
+  if (missing > 0) diagnose('view.key', `${missing} item(s) have no usable ${named}; they are identified by position`);
+  if (repeated > 0) diagnose('view.key', `${repeated} item(s) repeat the ${named} of an earlier item; they are identified by position`);
   return ids;
 }
 
