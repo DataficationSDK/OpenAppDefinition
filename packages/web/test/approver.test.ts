@@ -605,3 +605,87 @@ test('"Through" names the provider by the name the host gives it, with its ident
   await hostile;
   root.dispose();
 });
+
+test('a signal that fires closes the open sheet at once, answers nothing and releases the app; a sheet still queued is never shown', async () => {
+  const { root, approver } = setup();
+  const firstCut = new AbortController();
+  const secondCut = new AbortController();
+  const first = approver.decide([capRequest({ name: 'one' })], { app, principal: alice, signal: firstCut.signal });
+  const second = approver.decide([capRequest({ name: 'two' })], { app, principal: alice, signal: secondCut.signal });
+  const third = approver.decide([capRequest({ name: 'three' })], { app, principal: alice });
+  assert.equal(root.layer.querySelectorAll('dialog').length, 1);
+  assert.equal(root.app.hasAttribute('inert'), true, 'the app is held while the sheet is up');
+  // The queued one is cut first: it is never shown.
+  secondCut.abort();
+  assert.deepEqual(await second, {});
+  firstCut.abort();
+  assert.deepEqual(await first, {}, 'settles as a sheet closed without an answer');
+  await ticks();
+  // The next one in line is shown at once; nothing of the first two is.
+  sheet(root).row('three');
+  assert.equal(root.layer.querySelectorAll('dialog').length, 1);
+  sheet(root).button('confirm').click();
+  assert.deepEqual(await third, { three: {} });
+  await ticks();
+  assert.equal(root.layer.querySelectorAll('dialog').length, 0);
+  assert.equal(root.app.hasAttribute('inert'), false, 'the app is released');
+  // A signal that has already fired shows nothing at all.
+  const done = new AbortController();
+  done.abort();
+  assert.deepEqual(await approver.decide([capRequest({ name: 'four' })], { app, principal: alice, signal: done.signal }), {});
+  assert.equal(root.layer.querySelectorAll('dialog').length, 0);
+  root.dispose();
+});
+
+test('shown is called once, when the sheet is put on the screen, not when it is queued behind another dialog, and before its delay starts', async () => {
+  let t = 0;
+  const { root, approver } = setup(() => t);
+  const calls: string[] = [];
+  const first = approver.decide([capRequest({ name: 'one' })], { app, principal: alice, shown: () => calls.push(`one at ${t}`) });
+  t = 100;
+  const second = approver.decide([capRequest({ name: 'two' })], { app, principal: alice, shown: () => calls.push(`two at ${t}`) });
+  assert.deepEqual(calls, ['one at 0'], 'the queued sheet is not yet shown');
+  t = 2000;
+  key(d.window, sheet(root).dialog, 'Escape');
+  await first;
+  await ticks();
+  assert.deepEqual(calls, ['one at 0', 'two at 2000']);
+  // Its delay counts from no earlier than that moment: a press just after is too soon.
+  t = 2100;
+  sheet(root).button('confirm').click();
+  await ticks();
+  assert.equal(root.layer.querySelectorAll('dialog').length, 1, 'too soon after it was shown');
+  t = 2600;
+  sheet(root).button('confirm').click();
+  assert.deepEqual(await second, { two: {} });
+  assert.equal(calls.length, 2);
+  root.dispose();
+});
+
+test('with appInfoInBrowser the sheet and the prompt say that answers are changed in App info, in your browser; without it, in App info', async () => {
+  for (const [opts, ctxFlag, inBrowser] of [[{}, undefined, false], [{ appInfoInBrowser: true }, undefined, true], [{}, true, true]] as const) {
+    const root = createHostRoot(d.container);
+    const approver = createApprover(root, { activationDelayMs: 0, ...opts });
+    const extra = ctxFlag === undefined ? {} : { appInfoInBrowser: ctxFlag };
+    const where = inBrowser ? 'in App info, in your browser.' : 'in App info.';
+    const pending = [
+      approver.decide([capRequest()], { app, principal: alice, moment: 'load', ...extra }),
+      approver.decide([capRequest({ name: 'notify', required: false })], { app, principal: alice, moment: 'ask', ...extra }),
+      approver.decide([capRequest({ name: 'later' })], { app, principal: alice, moment: 'call', ...extra }),
+    ];
+    const texts = [
+      () => sheet(root).dialog.querySelector('.oad-sheet-note')?.textContent ?? '',
+      () => sheet(root).dialog.querySelector('.oad-sheet-lead')?.textContent ?? '',
+      () => sheet(root).dialog.querySelector('.oad-small')?.textContent ?? '',
+    ];
+    for (let i = 0; i < 3; i++) {
+      const text = texts[i]!();
+      assert.ok(text.endsWith(where), `${i}: ${text}`);
+      if (!inBrowser) assert.ok(!text.includes('browser'), text);
+      key(d.window, sheet(root).dialog, 'Escape');
+      await pending[i];
+      await ticks();
+    }
+    root.dispose();
+  }
+});

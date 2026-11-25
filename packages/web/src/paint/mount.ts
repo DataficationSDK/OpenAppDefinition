@@ -660,6 +660,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       format: formats as Formats,
       files: options.files,
       ...(typeof options.holdLinks === 'function' ? { holdLinks: options.holdLinks } : {}),
+      ...(typeof options.holdPictures === 'function' ? { holdPictures: options.holdPictures } : {}),
       currency: formats.defaultCurrency,
       colorVar(name, fallback = '--oad-ui-text') {
         const fb = /^--oad-[a-z0-9-]{1,64}$/.test(fallback) ? fallback : '--oad-ui-text';

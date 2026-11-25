@@ -25,6 +25,15 @@ import type { ControlRenderer } from '../paint/types.ts';
 import { fieldNum, fieldStr, isPlain, list, num, str } from '../paint/tree.ts';
 import { labelOf, setText } from './common.ts';
 
+/** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
+function held(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // The picture stays unloaded whatever the page does.
+  }
+}
+
 export interface CanvasShape {
   kind: 'rect' | 'circle' | 'line' | 'text' | 'image';
   id: string | undefined;
@@ -188,7 +197,12 @@ export const canvas: ControlRenderer = (ctx) => {
         entry.state = 'failed';
       });
     };
-    if (/^https?:/i.test(source)) load(source, ['https', 'http']);
+    if (/^https?:/i.test(source)) {
+      if (ctx.holdPictures !== undefined) {
+        entry.state = 'failed';
+        held(ctx.holdPictures);
+      } else load(source, ['https', 'http']);
+    }
     else if (ctx.files !== undefined) {
       let p: Promise<string | undefined>;
       try {

@@ -11,6 +11,15 @@ import { isIsoDate, isIsoStamp } from '../paint/format.ts';
 import { TONES, TONE_ICON, TONE_WORDS, labelOf, setText, text } from './common.ts';
 import type { Tone } from './common.ts';
 
+/** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
+function held(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // The picture stays unloaded whatever the page does.
+  }
+}
+
 export const textControl: ControlRenderer = (ctx) => {
   const element = ctx.e.h('p', { class: 'oad-c-text', attrs: { dir: 'auto' } });
   return {
@@ -105,6 +114,11 @@ export const image: ControlRenderer = (ctx) => {
         return;
       }
       if (/^https?:/i.test(s)) {
+        if (ctx.holdPictures !== undefined) {
+          showAlt();
+          held(ctx.holdPictures);
+          return;
+        }
         showImage(s, IMAGE_SCHEMES);
         return;
       }

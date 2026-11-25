@@ -93,6 +93,15 @@ export interface MountOptions {
    * link, opened in a new browsing context.
    */
   holdLinks?: () => void;
+  /**
+   * For a page that must load nothing from the internet, such as a page in a
+   * sealed frame: a picture the view names by an http or https address (an
+   * image, a picture on a canvas) is then not loaded; the image shows its
+   * alternative text, the canvas leaves the picture out, and this function
+   * is called. Pictures the host serves (`files`) are not changed. Default:
+   * such a picture is loaded.
+   */
+  holdPictures?: () => void;
 }
 
 /** A part of the view shown in a simpler form than its definition asked for. */
@@ -207,6 +216,8 @@ export interface RenderContext {
   notify(error: { code: string; message: string }): void;
   /** Set when links that leave the app are held (`MountOptions.holdLinks`): what pressing one calls. */
   readonly holdLinks?: () => void;
+  /** Set when pictures from the internet are held (`MountOptions.holdPictures`): what showing one calls instead. */
+  readonly holdPictures?: () => void;
 }
 
 /** The drawing of one node, created once per key. */

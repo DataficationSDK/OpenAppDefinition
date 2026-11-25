@@ -18,7 +18,8 @@
  * Rules the sheet holds to:
  *
  * - Nothing is allowed without a press of the approving button, which
- *   ignores activation for its first half second. "Not now", closing,
+ *   ignores activation for its first half second; a press of the person's
+ *   own that it ignores is answered in the sheet with `PRESS_AGAIN`. "Not now", closing,
  *   Escape and disposing allow nothing and remember nothing; a malformed or
  *   duplicated request is declined.
  * - A decision only ever narrows: it may shorten the duration, and is
@@ -30,7 +31,7 @@
 import { durationNoLonger, rateNoLooser } from '@openappdefinition/grants';
 import type { AppRef, Decision, Principal } from '@openappdefinition/grants';
 import { phraseExpression } from '@openappdefinition/inspect';
-import type { ApprovalRequest, Approver } from '@openappdefinition/runtime';
+import type { ApprovalContext, ApprovalRequest, Approver } from '@openappdefinition/runtime';
 import { clean, displayText, elements, safeUrl, setAttr, uniqueId } from './dom.ts';
 import { iconElement } from './controls/icons.ts';
 import type { Elements } from './dom.ts';
@@ -61,15 +62,52 @@ export interface ApproverOptions {
    * waits for it (`moment: "call"`): the prompt is drawn next to it.
    */
   anchor?: () => AnchorRect | null | undefined;
+  /**
+   * True: the sheet says that answers can be changed "in App info, in your
+   * browser", for a page that shows the sheet but cannot show App info.
+   * Default false.
+   */
+  appInfoInBrowser?: boolean;
+}
+
+/** What the web approver also reads from the context of one `decide`. */
+export interface WebApprovalContext extends ApprovalContext {
+  /**
+   * When it fires, the sheet closes at once (or is never shown, if it is
+   * still queued), nothing is answered, and `decide` settles as for a sheet
+   * closed without an answer.
+   */
+  signal?: AbortSignal;
+  /** Called once, when the sheet is put on the screen, before its activation delay starts. */
+  shown?: () => void;
+  /** As `ApproverOptions.appInfoInBrowser`, for this sheet. */
+  appInfoInBrowser?: boolean;
 }
 
 export interface WebApprover extends Approver {
+  decide(requests: ApprovalRequest[], ctx: WebApprovalContext): Promise<Record<string, Decision>>;
   /** Declines everything open or queued and refuses later calls. */
   dispose(): void;
 }
 
 /** Shorter durations a person can choose instead of the requested one. */
 export const DEFAULT_DURATIONS: readonly string[] = ['P1D', 'P7D', 'P1M', 'P3M', 'P6M', 'P1Y'];
+
+/**
+ * The line a sheet, a prompt or a confirmation shows when the person's own
+ * press on its approving button came too soon to count: right after it
+ * appeared or moved, or right after the page came back into view or its
+ * window gained the focus.
+ */
+export const PRESS_AGAIN = 'Press again to confirm.';
+
+/**
+ * Whether a press on an approving button that did not count is to be told:
+ * only a press the browser marks as the person's own.
+ */
+export function tellPressAgain(event: Event | undefined): boolean {
+  return event !== undefined && event !== null && event.isTrusted === true;
+}
 
 /** The key the runtime expects: part path and request name joined with dots. */
 export function requestKey(request: { name: string; part: readonly string[] }): string {
@@ -552,6 +590,8 @@ interface SheetContext {
   unshown: number;
   ladder: readonly string[];
   activationDelayMs: number;
+  /** Where answers can be changed, as the sheet ends its sentences about it: `in App info` or `in App info, in your browser`. */
+  appInfo: string;
 }
 
 /**
@@ -575,14 +615,17 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
       ? 'It changed since you last opened it, and needs your answer again.'
       : opening && required.length > 0
         ? `It needs ${count === 1 ? 'one thing' : `${count} things`} from you to work.`
-        : 'Turn on what you want it to have. You can change any answer in App info.';
+        : `Turn on what you want it to have. You can change any answer ${ctx.appInfo}.`;
   const status = h('p', { class: 'oad-sheet-status', attrs: { role: 'status', 'aria-live': 'polite' } });
   const rows = h('div', { class: 'oad-sheet-rows' });
   const blocked = required.some((x) => x.locked !== undefined);
+  // Set once a press of the person's own came too soon: the status then also says to press again, until the sheet closes.
+  let again = false;
   const update = (): void => {
     const parts: string[] = [];
     if (blocked) parts.push('Something it needs cannot be allowed here, so it will stay closed and nothing will be allowed.');
     if (ctx.unshown > 0) parts.push(ctx.unshown === 1 ? 'One request could not be shown and is not allowed.' : `${ctx.unshown} requests could not be shown and are not allowed.`);
+    if (again) parts.push(PRESS_AGAIN);
     status.textContent = parts.join(' ');
   };
   const mode: RowMode = entries.length === 1 ? 'card' : 'row';
@@ -605,14 +648,22 @@ function buildSheet(e: Elements, entries: Entry[], ctx: SheetContext, control: D
     control.done({ decisions });
   };
   const approve = h('button', { class: 'oad-btn oad-btn--primary oad-btn--wide', attrs: { type: 'button', 'data-action': 'confirm' } }, blocked ? 'Continue, the app will not open' : opening && required.length > 0 ? 'Allow and open' : 'Allow');
-  approve.addEventListener('click', () => {
-    // A press that arrives right after the sheet appeared was aimed at something else.
-    if (control.shownFor() < ctx.activationDelayMs) return;
+  approve.addEventListener('click', (event) => {
+    // A press that arrives right after the sheet appeared was aimed at something else. The person is told to press again.
+    if (control.shownFor() < ctx.activationDelayMs) {
+      if (!again && tellPressAgain(event)) {
+        again = true;
+        update();
+        // The line may move the button: the delay then counts from now.
+        control.measure();
+      }
+      return;
+    }
     finish(true);
   });
   const notNow = h('button', { class: 'oad-btn oad-btn--wide', attrs: { type: 'button', 'data-action': 'decline' }, on: { click: () => finish(false) } }, 'Not now');
   // The footnote promises that extras come later, so it is shown only when nothing optional is on the sheet.
-  const note = opening && optional.length === 0 ? h('p', { class: 'oad-sheet-note' }, 'Nothing else is asked now. Anything more is offered when you first need it, and you can change any answer in App info.') : null;
+  const note = opening && optional.length === 0 ? h('p', { class: 'oad-sheet-note' }, `Nothing else is asked now. Anything more is offered when you first need it, and you can change any answer ${ctx.appInfo}.`) : null;
   const content = e.fragment(
     h(
       'div',
@@ -633,8 +684,18 @@ function buildPrompt(e: Elements, entries: Entry[], ctx: SheetContext, control: 
   const rows = h('div', { class: 'oad-sheet-rows' }, ...entries.map((x) => requestRow(e, x, { ladder: ctx.ladder, optionalSwitch: false, changed: () => {}, mode: 'prompt', ...(ctx.fullName === undefined ? {} : { fullName: ctx.fullName }) })));
   const blocked = entries.some((x) => x.locked !== undefined);
   const allow = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'confirm' }, props: { disabled: blocked } }, 'Allow');
-  allow.addEventListener('click', () => {
-    if (blocked || control.shownFor() < ctx.activationDelayMs) return;
+  // Empty and hidden until a press of the person's own comes too soon.
+  const again = h('p', { class: 'oad-small oad-muted', attrs: { role: 'status', 'aria-live': 'polite', hidden: true, 'data-part': 'press-again' } });
+  allow.addEventListener('click', (event) => {
+    if (blocked) return;
+    if (control.shownFor() < ctx.activationDelayMs) {
+      if (again.hidden && tellPressAgain(event)) {
+        again.hidden = false;
+        again.textContent = PRESS_AGAIN;
+        control.measure();
+      }
+      return;
+    }
     const decisions: Record<string, Decision> = {};
     for (const x of entries) setKey(decisions, x.key, allowed(x));
     control.done({ decisions });
@@ -650,9 +711,10 @@ function buildPrompt(e: Elements, entries: Entry[], ctx: SheetContext, control: 
     { class: 'oad-dialog-body oad-prompt' },
     h('span', { class: 'oad-host-mark oad-host-mark--shield' }, iconElement(e, 'shield', undefined, true) ?? '', 'This computer is asking, not the app'),
     heading,
-    h('p', { class: 'oad-small oad-muted' }, 'What you just did needs it. You can change this in App info.'),
+    h('p', { class: 'oad-small oad-muted' }, `What you just did needs it. You can change this ${ctx.appInfo}.`),
     rows,
     h('div', { class: 'oad-ask-actions' }, allow, noThanks),
+    again,
   );
   return { content, labelledBy: titleId, initialFocus: heading, activationBox: () => allow };
 }
@@ -667,6 +729,9 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
     async decide(requests, ctx) {
       const list: readonly unknown[] = Array.isArray(requests) ? requests : [];
       if (disposed || root.disposed || list.length === 0) return declineAll(list);
+      const signal = ctx?.signal;
+      const cut = (): boolean => signal !== undefined && signal.aborted;
+      if (cut()) return {};
       const { entries, unshown, declinedKeys } = entriesOf(list, ctx?.principal);
       const declined = declineAll(list);
       if (entries.length === 0) return declined;
@@ -680,17 +745,29 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
       const rawName = app?.name ?? metaOf(ctx?.meta)?.name;
       const fullName = quotedName(rawName, 200);
       // The heading stays on one line and may cut a long name, so the whole name is also in each request's details.
-      const sheet: SheetContext = { name: quotedName(rawName), fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS };
+      const inBrowser = ctx?.appInfoInBrowser ?? options.appInfoInBrowser ?? false;
+      const sheet: SheetContext = { name: quotedName(rawName), fullName: Array.from(fullName).length > 26 ? fullName : undefined, moment, unshown, ladder, activationDelayMs: options.activationDelayMs ?? ACTIVATION_DELAY_MS, appInfo: inBrowser === true ? 'in App info, in your browser' : 'in App info' };
+      const shown = ctx?.shown;
       const later = moment === 'call';
       const handle = root.openDialog<Answer | null>({
         dismissValue: null,
         ...(later ? { placement: 'anchor' as const, anchor: () => options.anchor?.() ?? null } : {}),
         build: (control) => {
+          // Built when it is put on the screen, which may be after other dialogs closed; its delay starts after this.
+          if (typeof shown === 'function') {
+            try {
+              shown();
+            } catch {
+              // The caller's own business.
+            }
+          }
           control.dialog.classList.add(later ? 'oad-prompt-dialog' : 'oad-sheet-dialog');
           return (later ? buildPrompt : buildSheet)(elements(root.document), entries, sheet, control);
         },
       });
       open.add(handle);
+      const onAbort = (): void => handle.dismiss();
+      signal?.addEventListener('abort', onAbort, { once: true });
       let result: Answer | null;
       try {
         result = await handle.result;
@@ -698,9 +775,10 @@ export function createApprover(root: HostRoot, options: ApproverOptions = {}): W
         result = null;
       } finally {
         open.delete(handle);
+        signal?.removeEventListener('abort', onAbort);
       }
-      // Closing, Escape and disposing allow nothing and remember nothing: what was asked stays unanswered.
-      if (result === null || disposed) return {};
+      // Closing, Escape, disposing and the signal allow nothing and remember nothing: what was asked stays unanswered.
+      if (result === null || disposed || cut()) return {};
       const out: Record<string, Decision> = {};
       for (const key of declinedKeys) setKey(out, key, false);
       for (const x of entries) {

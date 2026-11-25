@@ -39,8 +39,18 @@ export interface HostRootOptions {
   label?: string;
   /** Nonce for the `<style>` fallback where constructable stylesheets are not supported. */
   nonce?: string;
-  /** The clock activation delays are measured with, in milliseconds. Default `performance.now`. For tests. */
+  /** The clock activation delays are measured with, in milliseconds. Default `performance.now`. */
   now?: () => number;
+  /**
+   * For a page drawn in a frame of another page, such as a chat, whose own
+   * window gains the focus at the very press the person makes in it, and
+   * which the page around can move at any time: a press of the mouse counts
+   * only from when that mouse came into the page, whether or not the window
+   * had the focus, and focus gained by that press does not start activation
+   * delays again. Any other way of gaining the focus starts them again, as
+   * without it, and so does a change of the window's size. Default false.
+   */
+  countFromPointerEntry?: boolean;
 }
 
 /** What a dialog builder returns. */
@@ -68,6 +78,13 @@ export interface DialogControl<T> {
   readonly dialog: HTMLElement;
   /** Milliseconds since the dialog was shown; 0 until then. */
   shownFor(): number;
+  /**
+   * Measures the box the activation delay watches now, after the dialog's
+   * own content changed in a way that may have moved it (a line added): a
+   * box that moved counts from now. A dialog placed next to an anchor is
+   * measured once more when it has been placed again for its new size.
+   */
+  measure(): void;
 }
 
 /**
@@ -75,6 +92,15 @@ export interface DialogControl<T> {
  * so a click or key press meant for what was there before cannot approve.
  */
 export const ACTIVATION_DELAY_MS = 500;
+
+/**
+ * With `HostRootOptions.countFromPointerEntry`: a mouse still for longer
+ * than this, and then seen somewhere else, is taken as having come into the
+ * page anew, since it may have left and come back, or the page may have moved
+ * under it, without the page being told; a press of the mouse then counts
+ * only from that moment.
+ */
+const STILL_MS = 200;
 
 function now(): number {
   const p = (globalThis as { performance?: { now(): number } }).performance;
@@ -151,7 +177,11 @@ export interface HostRoot {
    * The one measure of how long something that approves has been there to
    * be seen: the time since it appeared, since the page last became visible
    * or the window last gained focus, or since its box (`box()`) last moved or
-   * changed size, whichever is latest. The box is measured when this is
+   * changed size, whichever is latest. With `countFromPointerEntry`, a press
+   * of the mouse counts from the latest of when it appeared or its box last
+   * moved, when the page last became visible, when the window's size last
+   * changed, and when that mouse came into the page; focus gained by that
+   * press adds nothing. The box is measured when this is
    * made or restarted, again once the work that made or restarted it is
    * done (so a button made before it is placed in the page counts from when
    * it was placed), whenever the page or one of its parts scrolls or the
@@ -172,7 +202,11 @@ export interface HostRoot {
 
 /** How long something that approves has been there to be seen, unmoved. */
 export interface Activation {
-  /** Milliseconds; 0 right after it appeared, after the page became visible or the window gained focus, or after its box moved. */
+  /**
+   * Milliseconds; 0 right after it appeared, after the page became visible or the window gained focus, or after its
+   * box moved; with `HostRootOptions.countFromPointerEntry`, also after the window's size changed and, at a press of
+   * the mouse, after that mouse came in.
+   */
   elapsed(): number;
   /** Starts the measure again from now. */
   restart(): void;
@@ -302,17 +336,128 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
   darkQuery?.addEventListener?.('change', onScheme);
   contrastQuery?.addEventListener?.('change', onScheme);
 
-  // When the page last became visible or the window last gained focus: a press that arrives right after
+  // When the page last became visible or the window last gained focus, and with `countFromPointerEntry` also when
+  // the window's size last changed and when the mouse that last pressed came in: a press that arrives right after
   // was aimed at what the person saw before, so every activation delay starts again from then.
   let seenAt = Number.NEGATIVE_INFINITY;
+  //
+  // With `countFromPointerEntry` the page follows the mouse, and a press of the mouse counts from the latest of when
+  // the approving button was shown and unmoved, when the page became visible, when the window's size changed, and
+  // when that mouse came into the page. Focus gained by that press adds nothing; focus gained any other way starts
+  // the delays again, as without the option.
+  //
+  // Why. A page in a frame of another page (a chat) is in view while the person types in the page around it, and
+  // its window gains the focus at the very press made in it, so if that focus started the delays again the first
+  // press on an approving button would never count and nothing would say why. And the page around can move the
+  // frame on the screen at any time (streamed text, content above it changing), also while the frame has the
+  // focus, without any focus event and without anything moving inside the frame: a button measured in the frame's
+  // own coordinates stays where it was, yet may just have come under a resting mouse. So the time a press counts
+  // from is taken from the mouse that makes it, not from the focus.
+  //
+  // Why this is sound. The delay exists because a press that comes right after something appears, or right after
+  // the person comes back, was aimed at what was there before. The browser tells a page about the mouse while the
+  // page is what lies under it, in view, so a mouse that has been inside the page for the whole delay, with the
+  // approving button shown and unmoved for the whole delay too, was over what the person sees now. What the page
+  // knows of the mouse is trusted only as far as it can be:
+  // - only events the browser marks as the person's own are read, and only of a mouse: a touch or a pen says
+  //   nothing about where it was before it pressed, so focus gained by one starts the delays again, and in a
+  //   window that has the focus its press counts as it does without the option;
+  // - the mouse is no longer inside when it leaves the page, when the page is hidden, and when the window loses
+  //   the focus, so nothing known before the person went elsewhere is used when they come back;
+  // - the browser does not always say when the mouse leaves: when the page around this one moves it, the browser
+  //   can tell this page, for a moment, of a mouse that is really over the page around it, and then say nothing
+  //   more until the mouse comes back. So a mouse is taken as having come in anew whenever it is seen somewhere
+  //   else than it was last seen, in the page or on the screen, after being still for longer than `STILL_MS`, and
+  //   whenever it presses somewhere else than it was last seen, or is first seen at its press. (On the screen
+  //   too: when the page around moves this one and the person follows the button, the mouse comes back to the
+  //   same place in this page.) A person who moves to the button and presses keeps the time since they came in;
+  //   one who stops, then moves again, counts from that move;
+  // - a change of the window's size starts the delays again: the page around laid this one out anew, and may have
+  //   moved it on the screen whether or not anything moved inside it;
+  // - focus never makes the delays count from earlier than they already did.
+  // What the page cannot see: a move of the page around that sends this page no event at all and leaves it where
+  // it was before (moved away and back while the mouse rests), so a press after it counts as if nothing moved.
+  const fromEntry = options.countFromPointerEntry === true && win !== null;
+  // When the mouse came into the page; undefined while it is not inside.
+  let mouseSince: number | undefined;
+  // Where and when the mouse was last seen, in the page's coordinates and on the screen.
+  let mouseAt: { x: number; y: number; sx: number; sy: number } | undefined;
+  let mouseSeenAt = Number.NEGATIVE_INFINITY;
+  // While a press of a mouse that was already inside does its work (and so may give the window the focus): when it came in.
+  let pressSince: number | undefined;
+  let pressTimer: number | undefined;
+  const mouseGone = (): void => {
+    mouseSince = undefined;
+    mouseAt = undefined;
+    pressSince = undefined;
+  };
+  const onPointer = (event: Event): void => {
+    if (event.isTrusted !== true) return;
+    const e = event as PointerEvent;
+    if (e.pointerType !== 'mouse') {
+      // A touch or a pen: the mouse may not be where it was last seen, and focus this press gives starts the delays again.
+      mouseGone();
+      return;
+    }
+    if (e.type === 'pointercancel' || (e.type === 'pointerout' && e.relatedTarget === null)) {
+      mouseGone();
+      return;
+    }
+    const at = { x: Number(e.clientX), y: Number(e.clientY), sx: Number(e.screenX), sy: Number(e.screenY) };
+    if (![at.x, at.y, at.sx, at.sy].every(Number.isFinite)) {
+      mouseGone();
+      return;
+    }
+    const t = clock();
+    const press = e.type === 'pointerdown';
+    // Somewhere else than it was last seen, in the page or on the screen (the page itself moved, and the mouse
+    // followed what it showed): after being still, or at a press, it may have got there unseen.
+    const away = (by: number): boolean => mouseAt !== undefined && [at.x - mouseAt.x, at.y - mouseAt.y, at.sx - mouseAt.sx, at.sy - mouseAt.sy].some((d) => Math.abs(d) > by);
+    const unseen = press ? away(1) : t - mouseSeenAt > STILL_MS && away(3);
+    if (mouseSince === undefined || unseen) mouseSince = t;
+    mouseAt = at;
+    mouseSeenAt = t;
+    if (press) {
+      // A press of a mouse never counts from earlier than when that mouse came in, whether or not the window had the
+      // focus: a press of a mouse first seen at that press, or seen somewhere else than it pressed, starts the delays
+      // again from the press.
+      seenAt = Math.max(seenAt, mouseSince);
+      pressSince = mouseSince;
+      if (pressTimer !== undefined) win?.clearTimeout(pressTimer);
+      // The focus this press gives comes while the press is handled; after that no focus is taken as this press's.
+      pressTimer = win?.setTimeout(() => {
+        pressTimer = undefined;
+        pressSince = undefined;
+      }, 0);
+    } else if (e.type === 'pointerup') pressSince = undefined;
+  };
   const onVisibility = (): void => {
     if (doc.visibilityState !== 'hidden') seenAt = clock();
+    else mouseGone();
   };
   const onWindowFocus = (event: Event): void => {
-    if (event.target === win || event.target === doc) seenAt = clock();
+    if (event.target !== win && event.target !== doc) return;
+    const t = clock();
+    if (fromEntry && event.isTrusted === true && pressSince !== undefined && pressSince <= t) seenAt = Math.max(seenAt, pressSince);
+    else seenAt = t;
+    pressSince = undefined;
   };
+  const onWindowBlur = (event: Event): void => {
+    if (event.target === win || event.target === doc) mouseGone();
+  };
+  // A window whose size changed was laid out anew by the page around it, and may have moved on the screen with
+  // nothing in it moving inside it: the delays start again from now.
+  const onWindowResize = (): void => {
+    seenAt = clock();
+  };
+  const POINTER_EVENTS = ['pointerover', 'pointermove', 'pointerdown', 'pointerup', 'pointerout', 'pointercancel'];
   doc.addEventListener('visibilitychange', onVisibility);
   win?.addEventListener('focus', onWindowFocus);
+  if (fromEntry) {
+    for (const type of POINTER_EVENTS) doc.addEventListener(type, onPointer, { capture: true, passive: true });
+    win?.addEventListener('blur', onWindowBlur);
+    win?.addEventListener('resize', onWindowResize, { passive: true });
+  }
   // The activations watched for moves as they happen. Held weakly, so watching never keeps a button alive
   // that left the page; the listeners are there only while one is watched.
   const watched = new Set<{ deref(): Watched | undefined }>();
@@ -506,9 +651,20 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
     // Any other way the browser closes the dialog counts as dismissing it.
     const onClose = (): void => finish(p.spec.dismissValue);
     let shown: Activation | undefined;
+    // Set when the content changed: the next time an anchored dialog is placed for its new size, it is measured again.
+    let remeasure = false;
     let content: DialogContent;
     try {
-      content = p.spec.build({ done: (v) => finish(v), dialog, shownFor: () => (shown === undefined ? 0 : shown.elapsed()) });
+      content = p.spec.build({
+        done: (v) => finish(v),
+        dialog,
+        shownFor: () => (shown === undefined ? 0 : shown.elapsed()),
+        measure: () => {
+          if (finished || shown === undefined) return;
+          shown.measure();
+          remeasure = anchored;
+        },
+      });
     } catch (e) {
       active = undefined;
       updateLayer();
@@ -549,7 +705,12 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
       // Its content may arrive or change after it opened (a panel that loads, a tab that is longer):
       // it is placed again whenever its size or the window's changes, so it never runs off the window.
       const again = (): void => {
-        if (!finished) place(dialog, p.spec.anchor);
+        if (finished) return;
+        place(dialog, p.spec.anchor);
+        if (remeasure) {
+          remeasure = false;
+          shown?.measure();
+        }
       };
       const Observer = (win as unknown as { ResizeObserver?: new (cb: () => void) => { observe(el: Element): void; disconnect(): void } } | null)?.ResizeObserver;
       const observer = typeof Observer === 'function' ? new Observer(again) : undefined;
@@ -661,6 +822,14 @@ export function createHostRoot(container: Element, options: HostRootOptions = {}
       contrastQuery?.removeEventListener?.('change', onScheme);
       doc.removeEventListener('visibilitychange', onVisibility);
       win?.removeEventListener('focus', onWindowFocus);
+      if (fromEntry) {
+        for (const type of POINTER_EVENTS) doc.removeEventListener(type, onPointer, { capture: true });
+        win?.removeEventListener('blur', onWindowBlur);
+        win?.removeEventListener('resize', onWindowResize);
+        if (pressTimer !== undefined) win?.clearTimeout(pressTimer);
+        pressTimer = undefined;
+        mouseGone();
+      }
       watched.clear();
       unlisten();
       const waiting = queue.splice(0);

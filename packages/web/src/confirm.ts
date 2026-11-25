@@ -14,7 +14,7 @@
 import type { Principal } from '@openappdefinition/grants';
 import { clean, elements, uniqueId } from './dom.ts';
 import type { Elements } from './dom.ts';
-import { claimBlock, idText } from './approver.ts';
+import { PRESS_AGAIN, claimBlock, idText, tellPressAgain } from './approver.ts';
 import { hostLine } from './interactions.ts';
 import { ACTIVATION_DELAY_MS } from './root.ts';
 import type { HostRoot } from './root.ts';
@@ -217,10 +217,21 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
           const part = Array.isArray(prompt?.part) ? prompt.part.filter((p): p is string => typeof p === 'string') : [];
           const actionName = typeof prompt?.action === 'string' ? prompt.action : '';
           const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', 'data-action': 'decline' }, on: { click: () => control.done(false) } }, 'Do not run');
-          // A click that arrives right after the dialog appeared was aimed at something else.
-          const onApprove = (): void => {
+          // Empty and hidden until a press of the person's own comes too soon.
+          const again = h('p', { class: 'oad-dialog-status', attrs: { role: 'status', 'aria-live': 'polite', hidden: true, 'data-part': 'press-again' } });
+          // A click that arrives right after the dialog appeared was aimed at something else. The person is told to press again.
+          const onApprove = (event: Event): void => {
             if (usable && signal.aborted) return;
-            if (control.shownFor() >= delay) control.done(true);
+            if (control.shownFor() >= delay) {
+              control.done(true);
+              return;
+            }
+            if (again.hidden && tellPressAgain(event)) {
+              again.hidden = false;
+              again.textContent = PRESS_AGAIN;
+              // The line makes the dialog taller and may move the button: the delay then counts from now.
+              control.measure();
+            }
           };
           const approve = h('button', { class: 'oad-btn oad-btn--primary', attrs: { type: 'button', 'data-action': 'approve' }, on: { click: onApprove } }, 'Run it');
           const fromPrompt = prompt?.principal;
@@ -260,7 +271,7 @@ export function createConfirm(root: HostRoot, options: ConfirmOptions = {}): Con
               message === undefined ? null : message.by === 'app' ? claimBlock(e, 'What the app says about it', message.text) : h('p', { class: 'oad-host-words oad-hosted' }, clean(message.text, 500)),
               h('div', { class: 'oad-confirm-values' }, h('h3', { class: 'oad-confirm-label' }, hasInput ? 'With these values' : 'With no values'), hasInput ? valuesBox(e, prompt?.input, Array.isArray(prompt?.cut) ? prompt.cut : undefined) : null),
             ),
-            h('div', { class: 'oad-dialog-foot' }, cancel, approve),
+            h('div', { class: 'oad-dialog-foot' }, again, cancel, approve),
           );
           return { content, labelledBy: titleId, describedBy: descId, initialFocus: cancel };
         },
