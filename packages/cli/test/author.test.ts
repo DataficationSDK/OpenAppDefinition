@@ -201,5 +201,6 @@ test('oad author --no-screen serves without the app\'s screen, keeps the flag in
   assert.deepEqual((JSON.parse(plain.stdout) as { mcpServers: { 'oad-author': { args: string[] } } }).mcpServers['oad-author'].args.slice(1), ['author']);
   const help = (await run(['help', 'author'])).stdout;
   assert.match(help, /\n {2}--no-screen {13}do not show the app's screen in the chat, for any\n {26}client; the tools answer in text only\n/);
-  assert.match(help, /show its screen in the chat: a\npreview of the app on its sample data that keeps nothing\./);
+  assert.match(help, /also show it in the chat\. Where the client\npasses on the calls of that page, the chat shows the app itself, running on\nthis computer, and what the app saves is kept in the drafts folder; where it\ndoes not, the chat shows a preview of the app on its sample data that keeps\nnothing\. The app is opened in the browser when the person asks for it\.\n/);
+  assert.doesNotMatch(help, /started in the browser only when|\bserver\b|\bport\b|process|thread/);
 });

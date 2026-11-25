@@ -487,9 +487,11 @@ What an app may reach outside itself is allowed by the person, in the app's
 page, and by nobody else: no tool answers a permission.
 
 For a client that draws pages under tool calls, the tools that create,
-change, take back or open an app also show its screen in the chat: a
-preview of the app on its sample data that keeps nothing. For such a client
-an app is started in the browser only when the person asks for it.
+change, take back or open an app also show it in the chat. Where the client
+passes on the calls of that page, the chat shows the app itself, running on
+this computer, and what the app saves is kept in the drafts folder; where it
+does not, the chat shows a preview of the app on its sample data that keeps
+nothing. The app is opened in the browser when the person asks for it.
 
 Options:
   --drafts <dir>          the drafts folder (default: oad-drafts in your home
