@@ -170,6 +170,7 @@ export class LookSession implements ViewSession {
       ended: false,
       end: null,
       sections: this.built.sections ?? null,
+      navigation: null,
       views,
       depth: stack.length,
       canGoBack: stack.length > 1,

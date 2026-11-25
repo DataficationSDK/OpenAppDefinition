@@ -18,9 +18,9 @@ import { explain } from '@openappdefinition/inspect';
 import type { FileRef, FileStore, InteractionHost, InteractionRequest, InteractionResult } from '@openappdefinition/providers';
 import type { App, ApprovalContext, ApprovalRequest, Approver, Decision, DeclinedAtLoad, Host, LoadOptions, LoadResult } from '@openappdefinition/runtime';
 import { connectSession, createSession } from '@openappdefinition/view';
-import type { LocalSession, Question, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
+import type { LocalSession, NavigationSectionItem, Question, ResolvedNavigation, ResolvedSurface, Section, SessionOptions, ViewSession, ViewTransport } from '@openappdefinition/view';
 import type { Registry } from '@openappdefinition/core';
-import { clean, elements, setAttr } from './dom.ts';
+import { clean, elements, setAttr, uniqueId } from './dom.ts';
 import { applyTokens } from './theme.ts';
 import { createApprover } from './approver.ts';
 import type { WebApprover } from './approver.ts';
@@ -99,18 +99,31 @@ export interface FrameSection {
   icon?: string | null;
 }
 
-/** The main sections a definition lists (`surfaces.visual.navigation`), for the frame before the app opens. */
+/**
+ * The main sections a definition lists (`surfaces.visual.navigation`), for
+ * the frame before the app opens: the sections that are certain without
+ * running the app, those of a group in its place. A section or group shown
+ * only under a condition, and a section repeated for the app's data, are
+ * only known once the app runs, so the first frame leaves them out.
+ */
 export function sectionsOf(definition: unknown): FrameSection[] {
   const nav = (definition as { surfaces?: { visual?: { navigation?: unknown } } } | null)?.surfaces?.visual?.navigation;
   if (!Array.isArray(nav)) return [];
   const out: FrameSection[] = [];
-  for (const item of nav.slice(0, 12)) {
-    if (item === null || typeof item !== 'object' || typeof (item as { view?: unknown }).view !== 'string') continue;
-    const { view, label, icon, when } = item as { view: string; label?: unknown; icon?: unknown; when?: unknown };
-    // A section shown only under a condition is only certain once the app runs, so the first frame leaves it out.
-    if (when !== undefined) continue;
+  const add = (item: unknown): void => {
+    if (item === null || typeof item !== 'object' || typeof (item as { view?: unknown }).view !== 'string') return;
+    const { view, label, icon, when, each } = item as { view: string; label?: unknown; icon?: unknown; when?: unknown; each?: unknown };
+    if (when !== undefined || each !== undefined) return;
     // A label written as an expression is only known once the app runs; until then the view's name stands in.
     out.push({ view, label: typeof label === 'string' && !label.startsWith('=') ? label : null, icon: typeof icon === 'string' ? icon : null });
+  };
+  for (const item of nav.slice(0, 12)) {
+    if (item === null || typeof item !== 'object' || !Object.hasOwn(item, 'group')) {
+      add(item);
+      continue;
+    }
+    const { when, sections } = item as { when?: unknown; sections?: unknown };
+    if (when === undefined && Array.isArray(sections)) for (const section of sections.slice(0, 12)) add(section);
   }
   return out;
 }
@@ -292,25 +305,72 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const device = createDeviceHost(root, { appName: identity.name, ...(delay === undefined ? {} : { activationDelayMs: delay }) });
   const askInteraction: InteractionHost = { ask: (request: InteractionRequest): Promise<InteractionResult> => Promise.resolve(interactions.ask({ ...request, app: { ...request.app, name: typeof request.app?.name === 'string' ? request.app.name : identity.name } })) };
 
-  const drawSections = (list: readonly (Section | FrameSection)[] | null): void => {
-    const offered = Array.isArray(list) ? list.filter((x) => x !== null && typeof x === 'object' && typeof x.view === 'string').slice(0, 12) : [];
-    frame.setAttribute('data-nav', offered.length > 0 ? 'side' : 'top');
-    setAttr(sections, 'hidden', offered.length === 0);
-    if (barOnlyForSections) setAttr(nav, 'hidden', offered.length === 0);
-    const key = JSON.stringify(offered);
+  /** One section's row: its icon, its label and a count above zero, chosen by its key and marked when it is current. */
+  const sectionRow = (s: Section | FrameSection): Element => {
+    const current = (s as { current?: unknown }).current === true;
+    const key = typeof (s as { key?: unknown }).key === 'string' ? (s as Section).key : s.view;
+    const count = (s as { count?: unknown }).count;
+    const shownCount = typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? String(count) : null;
+    const button = h(
+      'button',
+      { class: 'oad-shell-section', attrs: { type: 'button', 'data-view': clean(s.view, 120), 'data-key': clean(key, 600), 'aria-current': current ? 'page' : null } },
+      iconElement(e, s.icon) ?? '',
+      h('span', { attrs: { dir: 'auto' } }, clean(s.label, 80) || titleCase(s.view)),
+      // The count is part of the section's name: "Random, 3".
+      shownCount === null ? '' : h('span', { class: 'oad-visually-hidden' }, ', '),
+      shownCount === null ? '' : h('span', { class: 'oad-badge', attrs: { 'data-count': shownCount } }, shownCount),
+    );
+    button.addEventListener('click', () => {
+      if (session === undefined || ended || disposed) return;
+      void session.chooseSection(key);
+    });
+    return h('li', null, button);
+  };
+
+  /**
+   * The rows of the navigation, in order: each offered section; a group's
+   * heading, a row of text that names the group its sections are in; and,
+   * when sections were left out, a last row that says how many more there are.
+   */
+  const navigationRows = (list: readonly Section[], navigation: ResolvedNavigation): Element[] => {
+    const rows = (items: readonly NavigationSectionItem[]): Element[] => {
+      const out: Element[] = [];
+      for (const item of items) {
+        if (item === null || typeof item !== 'object' || !Array.isArray(item.sections)) continue;
+        for (const i of item.sections) {
+          const s = typeof i === 'number' ? list[i] : undefined;
+          if (s !== undefined && s !== null && typeof s === 'object' && typeof s.view === 'string') out.push(sectionRow(s));
+        }
+      }
+      return out;
+    };
+    const out: Element[] = [];
+    for (const item of Array.isArray(navigation.items) ? navigation.items : []) {
+      if (item === null || typeof item !== 'object') continue;
+      if (item.kind !== 'group') {
+        out.push(...rows([item]));
+        continue;
+      }
+      const id = uniqueId('oad-nav-group');
+      const heading = h('span', { class: 'oad-help', attrs: { id, dir: 'auto' } }, clean(item.heading, 80));
+      out.push(h('li', { attrs: { 'data-group': '' } }, heading, h('ul', { class: 'oad-shell-sections', attrs: { role: 'group', 'aria-labelledby': id } }, ...rows(Array.isArray(item.items) ? item.items : []))));
+    }
+    const more = navigation.leftOut;
+    if (typeof more === 'number' && Number.isSafeInteger(more) && more > 0) out.push(h('li', { attrs: { 'data-more': '' } }, h('span', { class: 'oad-help' }, `${more} more`)));
+    return out;
+  };
+
+  const drawSections = (list: readonly (Section | FrameSection)[] | null, navigation: ResolvedNavigation | null = null): void => {
+    const offered = Array.isArray(list) ? list.filter((x) => x !== null && typeof x === 'object' && typeof x.view === 'string').slice(0, 200) : [];
+    const arranged = navigation !== null && typeof navigation === 'object' && Array.isArray(navigation.items) ? navigation : null;
+    const any = offered.length > 0 || (arranged !== null && arranged.items.length > 0);
+    frame.setAttribute('data-nav', any ? 'side' : 'top');
+    setAttr(sections, 'hidden', !any);
+    if (barOnlyForSections) setAttr(nav, 'hidden', !any);
+    const key = JSON.stringify([offered, arranged]);
     if (key === sectionKey) return;
     sectionKey = key;
-    sections.replaceChildren(
-      ...offered.map((s) => {
-        const current = (s as { current?: unknown }).current === true;
-        const button = h('button', { class: 'oad-shell-section', attrs: { type: 'button', 'data-view': clean(s.view, 120), 'aria-current': current ? 'page' : null } }, iconElement(e, s.icon) ?? '', h('span', { attrs: { dir: 'auto' } }, clean(s.label, 80) || titleCase(s.view)));
-        button.addEventListener('click', () => {
-          if (session === undefined || ended || disposed) return;
-          void session.chooseSection(s.view);
-        });
-        return h('li', null, button);
-      }),
-    );
+    sections.replaceChildren(...(arranged === null ? offered.map(sectionRow) : navigationRows(list as readonly Section[], arranged)));
     queueMicrotask(() => edges());
   };
 
@@ -422,7 +482,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
       const mode = typeof design?.mode === 'string' ? design.mode : 'light';
       frame.setAttribute('data-mode', mode === 'dark' ? 'dark' : mode === 'light' ? 'light' : 'other');
     }
-    drawSections(s.sections);
+    drawSections(s.sections, s.navigation ?? null);
     drawAgentQuestions(Array.isArray(s.questions) ? s.questions : []);
     // While a question of this person's own event waits, choosing a section is refused anyway.
     setAttr(sections, 'inert', Array.isArray(s.questions) && s.questions.some((q) => q.kind === 'event'));

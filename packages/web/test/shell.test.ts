@@ -56,8 +56,8 @@ const press = (w: Window, target: EventTarget, key: string): void => {
 const active = (root: HostRoot): Element | null => (root.shadow as ShadowRoot).activeElement;
 
 const SECTIONS: Section[] = [
-  { view: 'tickets', label: 'Tickets', icon: 'chat', current: true },
-  { view: 'overview', label: 'Overview', icon: null, current: false },
+  { key: 'tickets', view: 'tickets', label: 'Tickets', icon: 'chat', count: null, current: true },
+  { key: 'overview', view: 'overview', label: 'Overview', icon: null, count: null, current: false },
 ];
 
 test('the app owns the window: its icon and name, and no host bar', async () => {
@@ -85,10 +85,60 @@ test('sections come from the surface; the current one is marked and choosing one
   assert.notEqual(buttons[1]?.getAttribute('tabindex'), '-1');
   buttons[1]?.click();
   await settle();
-  assert.deepEqual(t.session.requests, [{ kind: 'section', view: 'overview' }]);
+  assert.deepEqual(t.session.requests, [{ kind: 'section', key: 'overview' }]);
   t.session.push(view(node('text', { value: 'Overview' }, { key: '2:/' }), { sections: [{ ...SECTIONS[0]!, current: false }, { ...SECTIONS[1]!, current: true }], visit: 2 }));
   await settle();
   assert.equal(t.qa('.oad-shell-section')[1]?.getAttribute('aria-current'), 'page');
+  t.shell.dispose();
+});
+
+test('sections from the app\'s data: rows in order, a group\'s heading names the group of its sections, a count after the label is part of the name, a section is chosen by its key, and a last row says how many more there are', async () => {
+  const sections: Section[] = [
+    { key: 'activity', view: 'activity', label: 'Activity', icon: 'bell', count: null, current: false },
+    { key: '@1.0["c1"]', view: 'channel', label: 'General', icon: null, count: 3, current: false },
+    { key: '@1.0["c2"]', view: 'channel', label: 'Random', icon: null, count: 0, current: true },
+    { key: 'newChannel', view: 'newChannel', label: 'New channel', icon: 'add', count: null, current: false },
+  ];
+  const navigation = {
+    items: [
+      { kind: 'section' as const, sections: [0], leftOut: 0 },
+      { kind: 'group' as const, heading: 'Channels', items: [{ kind: 'section' as const, sections: [1, 2], leftOut: 4 }, { kind: 'section' as const, sections: [3], leftOut: 0 }] },
+      { kind: 'group' as const, heading: 'Archive', items: [] },
+    ],
+    leftOut: 4,
+  };
+  const t = setup(view(node('text', { value: 'Random' }, { key: '1:/' }), { sections, navigation }));
+  await settle();
+  assert.equal(t.q('.oad-shell').getAttribute('data-nav'), 'side');
+  const buttons = t.qa('.oad-shell-section');
+  assert.deepEqual(buttons.map((b) => b.getAttribute('data-key')), ['activity', '@1.0["c1"]', '@1.0["c2"]', 'newChannel'], 'the rows, in order');
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Activity', 'General, 3', 'Random', 'New channel'], 'a count above zero follows the label and is part of the name');
+  assert.equal(buttons[1]?.querySelector('.oad-badge')?.textContent, '3', 'drawn with the badge style the package has');
+  assert.equal(buttons[2]?.querySelector('.oad-badge'), null, 'a count of zero is not drawn');
+  assert.deepEqual(buttons.map((b) => b.getAttribute('aria-current')), [null, null, 'page', null], 'the section the presenter marks');
+  // A group: its heading is text, not a control, and names the group its sections are in.
+  const groups = t.qa('.oad-shell-sections [role="group"]');
+  assert.equal(groups.length, 2);
+  const heading = t.root.element.querySelector(`#${groups[0]!.getAttribute('aria-labelledby')}`);
+  assert.equal(heading?.textContent, 'Channels');
+  assert.equal(heading?.closest('button'), null);
+  assert.deepEqual(Array.from(groups[0]!.querySelectorAll('.oad-shell-section')).map((b) => b.getAttribute('data-key')), ['@1.0["c1"]', '@1.0["c2"]', 'newChannel']);
+  assert.equal(t.root.element.querySelector(`#${groups[1]!.getAttribute('aria-labelledby')}`)?.textContent, 'Archive', 'a group with no section still shows its heading');
+  // The last row says how many more there are, and cannot be chosen.
+  const rows = Array.from(t.q('.oad-shell-sections').children);
+  assert.equal(rows.at(-1)?.textContent, '4 more');
+  assert.equal(rows.at(-1)?.querySelector('button'), null);
+  // A section is chosen by its key.
+  buttons[1]?.click();
+  await settle();
+  assert.deepEqual(t.session.requests, [{ kind: 'section', key: '@1.0["c1"]' }]);
+  // The list changes: the rows follow, and the mark moves with the presenter's.
+  t.session.push(view(node('text', { value: 'General' }, { key: '2:/' }), { visit: 2, sections: [sections[0]!, { ...sections[1]!, current: true, count: 0 }, sections[3]!], navigation: { items: [navigation.items[0]!, { kind: 'group', heading: 'Channels', items: [{ kind: 'section', sections: [1], leftOut: 0 }, { kind: 'section', sections: [2], leftOut: 0 }] }], leftOut: 0 } }));
+  await settle();
+  const after = t.qa('.oad-shell-section');
+  assert.deepEqual(after.map((b) => b.textContent), ['Activity', 'General', 'New channel']);
+  assert.equal(after[1]?.getAttribute('aria-current'), 'page');
+  assert.equal(t.qa('[data-more]').length, 0, 'nothing left out, no last row');
   t.shell.dispose();
 });
 
@@ -562,6 +612,40 @@ test('the person’s own steps: each says which app asked, never completes by it
   shell.dispose();
 });
 
+test('a runtime in the page: sections from the app\'s data are drawn as rows under their group\'s heading, chosen by key and marked', async () => {
+  const w = new Window({ url: 'http://localhost/', width: 1280, height: 900 });
+  windows.push(w);
+  const doc = w.document as unknown as Document;
+  const reg = registry();
+  const definition = readJson(join(repo, 'conformance/0.2/definitions/valid/navigation-from-data.oad.json')) as Definition & { state: Record<string, { initial: unknown }> };
+  definition.state['channels']!.initial = [{ id: 'c1', name: 'General' }, { id: 'c2', name: 'Random' }];
+  definition.state['messages']!.initial = [{ id: 'm1', channelId: 'c1', text: 'Hi', read: false }, { id: 'm2', channelId: 'c1', text: 'There', read: false }, { id: 'm3', channelId: 'c2', text: 'Old', read: true }];
+  const checked = check(definition, reg);
+  assert.ok(checked.linked !== undefined, 'the definition links');
+  const router = createShellRouter();
+  const clock = new ManualClock('2026-11-12T09:00:00Z');
+  const set = providersFor(checked.linked!, { clock, interactions: router.interactions });
+  const host = new Host({ registry: reg, providers: set.providers, approver: router.approver, clock, random: new SeededRandom(3), storage: new MemoryStorage(), controls: webControls, isHostReference: set.isHostReference });
+  const container = doc.createElement('div');
+  doc.body.append(container);
+  const mounted = await mountLocalApp(container, { host, router, definition, load: { principal: alice, instance: 'chat' }, files: set.files, registry: reg, activationDelayMs: 0, mode: 'light' });
+  assert.ok(mounted.app !== undefined, 'the app opened');
+  await mounted.session?.settled();
+  await settle();
+  const shadow = mounted.shell.root.shadow as ShadowRoot;
+  const rows = (): HTMLElement[] => Array.from(shadow.querySelectorAll<HTMLElement>('.oad-shell-section'));
+  assert.deepEqual(rows().map((x) => x.textContent), ['Activity', 'General, 2', 'Random', 'New channel']);
+  assert.deepEqual(rows().map((x) => x.getAttribute('aria-current')), ['page', null, null, null]);
+  const group = shadow.querySelector('[role="group"]') as HTMLElement;
+  assert.equal(shadow.querySelector(`#${group.getAttribute('aria-labelledby')}`)?.textContent, 'Channels');
+  rows()[2]!.click();
+  for (let i = 0; i < 50 && rows()[2]?.getAttribute('aria-current') !== 'page'; i++) await settle(1);
+  assert.deepEqual(rows().map((x) => x.getAttribute('aria-current')), [null, null, 'page', null], 'the chosen channel is marked');
+  assert.equal(mounted.session?.current().views[0]?.title, 'Random', 'its view opened with its input');
+  mounted.shell.dispose();
+  await mounted.app!.dispose?.();
+});
+
 test('a runtime in the page: the support desk fixture with its sections, and a second person on the same instance', async () => {
   const w = new Window({ url: 'http://localhost/', width: 1280, height: 900 });
   windows.push(w);
@@ -692,6 +776,12 @@ test('sectionsOf reads the main sections a definition lists, leaving labels writ
   assert.deepEqual(sectionsOf(fixture).map((x) => x.view), ['tickets', 'overview']);
   assert.deepEqual(sectionsOf({ surfaces: { visual: { navigation: [{ view: 'a', label: '=state.name' }, { nope: 1 }, { view: 'b', label: 'B', icon: 'star' }] } } }), [{ view: 'a', label: null, icon: null }, { view: 'b', label: 'B', icon: 'star' }]);
   assert.deepEqual(sectionsOf(null), []);
+  assert.deepEqual(sectionsOf({ surfaces: { visual: { navigation: [
+    { view: 'a', label: 'A' },
+    { group: 'Channels', sections: [{ each: { in: 'state.channels' }, view: 'c', label: '=item.name' }, { view: 'n', label: 'New', icon: 'add' }] },
+    { group: 'Leads', when: "'lead' in user.roles", sections: [{ view: 'l', label: 'L' }] },
+    { view: 'c', label: 'General', with: { id: 'general' } },
+  ] } } }).map((x) => x.view), ['a', 'n', 'c'], 'a repeated section and a group under a condition are known only once the app runs');
   assert.deepEqual(sectionsOf({ surfaces: { visual: { navigation: [{ view: 'a', label: 'A' }, { view: 'b', label: 'Finance', when: "='finance' in user.roles" }, { view: 'c', label: 'C', when: true }] } } }).map((x) => x.view), ['a'], 'a section with a when is left out of the first frame');
 });
 

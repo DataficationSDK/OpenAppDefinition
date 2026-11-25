@@ -160,8 +160,8 @@ export const record: Scene = (state) => {
   return {
     ...base,
     sections: [
-      { view: 'tickets', label: 'Tickets', icon: 'chat', current: true },
-      { view: 'overview', label: 'Overview', icon: 'star', current: false },
+      { key: 'tickets', view: 'tickets', label: 'Tickets', icon: 'chat', count: null, current: true },
+      { key: 'overview', view: 'overview', label: 'Overview', icon: 'star', count: null, current: false },
     ],
     actions: {
       ...(base.actions ?? {}),

@@ -61,7 +61,7 @@ if (scene === undefined) {
   const many = params.get('sections') === 'many';
   const appName = params.get('name') === 'long' ? 'Northwind regional customer support desk and escalation queue' : 'Support desk';
   const MANY = ['Tickets', 'Overview', 'Customers', 'Escalations', 'Reports', 'Knowledge base', 'Macros', 'Teams', 'Settings'];
-  const sceneOf = many ? (st: Parameters<typeof scene>[0]) => ({ ...scene(st), sections: MANY.map((label, i) => ({ view: label.toLowerCase().replace(/ /g, '-'), label, icon: ['chat', 'star', 'users', 'warning', 'file', 'help', 'copy', 'user', 'settings'][i] ?? null, current: i === 0 })) }) : scene;
+  const sceneOf = many ? (st: Parameters<typeof scene>[0]) => ({ ...scene(st), sections: MANY.map((label, i) => ({ key: label.toLowerCase().replace(/ /g, '-'), view: label.toLowerCase().replace(/ /g, '-'), label, count: null, icon: ['chat', 'star', 'users', 'warning', 'file', 'help', 'copy', 'user', 'settings'][i] ?? null, current: i === 0 })) }) : scene;
   // The frame knows the app's sections before the app is drawn, as a host knows them from the definition.
   const frameSections = inShell ? new LookSession(sceneOf, resolved, null).current().sections : null;
   const shell = inShell ? createShell(stage, { design, mode, app: { name: appName, icon: 'chat' }, ...(Array.isArray(frameSections) ? { sections: frameSections } : {}) }) : undefined;

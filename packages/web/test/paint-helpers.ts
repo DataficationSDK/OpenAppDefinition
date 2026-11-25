@@ -57,6 +57,7 @@ export function view(root: ViewNode | null, extra: SurfaceExtra = {}): ResolvedS
     revision: 1,
     ended: false,
     sections: null,
+    navigation: null,
     views: shown,
     depth: shown.length,
     canGoBack: shown.length > 1,
@@ -128,8 +129,8 @@ export class ScriptedSession implements ViewSession {
   setMode(mode: string | null): Promise<SessionResult> {
     return this.record({ kind: 'mode', mode });
   }
-  chooseSection(view: string): Promise<SessionResult> {
-    return this.record({ kind: 'section', view });
+  chooseSection(key: string): Promise<SessionResult> {
+    return this.record({ kind: 'section', key });
   }
   answer(question: string, yes: boolean): Promise<SessionResult> {
     return this.record({ kind: 'answer', question, yes });
