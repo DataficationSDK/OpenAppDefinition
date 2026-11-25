@@ -86,6 +86,7 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'action.cycle': { severity: 'error', applies: 'definition', rule: 'The static call graph of actions formed by run steps is acyclic.' },
   'action.internal': { severity: 'error', applies: 'definition', rule: 'Internal actions are not listed in exports, agent tools.include or tools.describe, or voice intents.' },
   'action.confirmBypassed': { severity: 'error', applies: 'definition', rule: 'A run step in a rule, a flow, or an action without confirm does not run an action that has confirm.' },
+  'action.waitsOnPerson': { severity: 'error', applies: 'definition', rule: 'A call of an interactive operation, and a visual handler\'s run of an action with confirm, come before every step of their work that changes anything, and are never in a rule, a flow\'s steps or an action those run.' },
   'call.onceEffect': { severity: 'error', applies: 'definition', rule: 'A call step with once calls an operation whose effect is write or external.' },
   'code.unknown': { severity: 'error', applies: 'definition', rule: 'Code steps name declared code modules.' },
   'field.unknown': { severity: 'error', applies: 'definition', rule: 'A literal input object names only fields the target declares.' },

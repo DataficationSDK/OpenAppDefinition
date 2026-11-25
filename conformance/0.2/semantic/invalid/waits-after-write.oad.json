@@ -1,0 +1,71 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A call of an interactive operation comes after a write of its action."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "reason": "Show your items."
+    },
+    "write": {
+      "capability": "store",
+      "scopes": [
+        "store.write"
+      ],
+      "reason": "Keep your items."
+    }
+  },
+  "state": {
+    "picked": {
+      "type": "any",
+      "initial": null
+    },
+    "count": {
+      "type": "integer",
+      "initial": 0
+    }
+  },
+  "actions": {
+    "choose": {
+      "description": "Count, then pick an item.",
+      "steps": [
+        {
+          "set": "state.count",
+          "to": "=state.count + 1"
+        },
+        {
+          "call": "store.pick",
+          "as": "chosen"
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    }
+  }
+}

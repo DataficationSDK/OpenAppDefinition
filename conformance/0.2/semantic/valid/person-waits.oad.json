@@ -1,0 +1,246 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Steps that wait on a person, each before every change of its work."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "reason": "Show your items."
+    },
+    "write": {
+      "capability": "store",
+      "scopes": [
+        "store.write"
+      ],
+      "reason": "Keep your items."
+    }
+  },
+  "state": {
+    "picked": {
+      "type": "any",
+      "initial": null
+    },
+    "count": {
+      "type": "integer",
+      "initial": 0
+    },
+    "items": {
+      "type": "any",
+      "source": {
+        "call": "store.list"
+      }
+    }
+  },
+  "actions": {
+    "choose": {
+      "description": "Pick an item and keep it.",
+      "steps": [
+        {
+          "call": "store.pick",
+          "as": "chosen"
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    },
+    "chooseTwo": {
+      "description": "Pick two items in a row, then keep the second.",
+      "steps": [
+        {
+          "call": "store.pick",
+          "as": "first"
+        },
+        {
+          "call": "store.pick",
+          "as": "chosen"
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    },
+    "lookThenChoose": {
+      "description": "Read the items, then pick one.",
+      "steps": [
+        {
+          "call": "store.list",
+          "as": "all"
+        },
+        {
+          "let": "known",
+          "to": "=all"
+        },
+        {
+          "refresh": "state.items"
+        },
+        {
+          "call": "store.pick",
+          "as": "chosen"
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    },
+    "chooseUnlessMany": {
+      "description": "Pick an item unless there are many; counting ends the work.",
+      "steps": [
+        {
+          "if": "state.count > 9",
+          "then": [
+            {
+              "set": "state.count",
+              "to": "=state.count + 1"
+            },
+            {
+              "return": null
+            }
+          ]
+        },
+        {
+          "call": "store.pick",
+          "as": "chosen"
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    },
+    "chooseOrNote": {
+      "description": "Pick an item; when that fails, count it.",
+      "steps": [
+        {
+          "call": "store.pick",
+          "as": "chosen",
+          "onError": [
+            {
+              "set": "state.count",
+              "to": "=state.count + 1"
+            }
+          ]
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    },
+    "bump": {
+      "description": "Count one more.",
+      "steps": [
+        {
+          "set": "state.count",
+          "to": "=state.count + 1"
+        }
+      ]
+    },
+    "reset": {
+      "description": "Start counting again.",
+      "confirm": {
+        "message": "This sets the count back to zero."
+      },
+      "steps": [
+        {
+          "set": "state.count",
+          "to": 0
+        }
+      ]
+    },
+    "confirmedChoose": {
+      "description": "Confirm, then pick.",
+      "confirm": true,
+      "steps": [
+        {
+          "call": "store.pick",
+          "as": "chosen"
+        },
+        {
+          "set": "state.picked",
+          "to": "=chosen"
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "state": {
+            "busy": {
+              "type": "boolean",
+              "initial": false
+            }
+          },
+          "body": {
+            "control": "t:button",
+            "props": {
+              "label": "Pick"
+            },
+            "on": {
+              "press": [
+                {
+                  "set": "view.busy",
+                  "to": true
+                },
+                {
+                  "run": "choose"
+                },
+                {
+                  "run": "bump"
+                }
+              ]
+            }
+          }
+        },
+        "start": {
+          "body": {
+            "control": "t:button",
+            "props": {
+              "label": "Start again"
+            },
+            "on": {
+              "press": [
+                {
+                  "run": "reset"
+                },
+                {
+                  "run": "bump"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

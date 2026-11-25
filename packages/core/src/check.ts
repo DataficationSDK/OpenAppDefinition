@@ -53,6 +53,7 @@ import {
 } from './types.ts';
 import type { ResolvedType, StaticTypes, TypeContext, ValueIssue } from './types.ts';
 import { DefinitionTypes, elementOf, typeAtNames, unionMany } from './typing.ts';
+import { checkPersonWaits } from './waits.ts';
 import { asArray, asObject, asString, dict, entriesOf, isObject, jsonShapeProblem, keysOf, own, setOwn } from './util.ts';
 import type { Obj } from './util.ts';
 
@@ -646,6 +647,7 @@ class DefinitionChecker {
     this.requiresCoverage();
     this.egress();
     this.background();
+    checkPersonWaits(this.linked, (pointer, message) => this.add('action.waitsOnPerson', pointer, message));
     this.includedDefinitions();
   }
 

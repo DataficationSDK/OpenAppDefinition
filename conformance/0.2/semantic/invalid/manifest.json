@@ -1044,6 +1044,78 @@
     "violates": "A flow enter step runs an action that asks for confirmation."
   },
   {
+    "file": "waits-after-write.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/actions/choose/steps/1",
+    "violates": "A call of an interactive operation comes after a write of its action."
+  },
+  {
+    "file": "waits-after-writing-call.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/actions/choose/steps/1",
+    "violates": "A call of an interactive operation comes after a call whose effect is write."
+  },
+  {
+    "file": "waits-branch-after-write.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/actions/choose/steps/1",
+    "violates": "A call of an interactive operation comes after a branch that may write."
+  },
+  {
+    "file": "waits-each-second-pass.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/actions/choose/steps/0/do/0",
+    "violates": "The second pass of an each body picks after the first pass wrote."
+  },
+  {
+    "file": "waits-on-error-after-save.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/actions/choose/steps/0/onError/0",
+    "violates": "The onError steps of a call whose effect is write pick an item."
+  },
+  {
+    "file": "waits-run-after-write.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/actions/countThenChoose/steps/1",
+    "violates": "An action runs an action that picks first, after a write of its own."
+  },
+  {
+    "file": "waits-in-rule.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/rules/onCount/do/0",
+    "violates": "A rule calls an interactive operation."
+  },
+  {
+    "file": "waits-in-lifecycle-rule.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/rules/opening/do/0",
+    "violates": "A lifecycle rule runs an action that calls an interactive operation."
+  },
+  {
+    "file": "waits-in-flow-enter.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/flows/order/states/picking/enter/0",
+    "violates": "A flow state's enter steps call an interactive operation."
+  },
+  {
+    "file": "waits-in-transition.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/flows/order/states/new/on/start/do/0",
+    "violates": "A flow transition's do steps call an interactive operation."
+  },
+  {
+    "file": "waits-handler-after-run.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/surfaces/visual/views/home/body/on/press/1",
+    "violates": "A visual handler runs an action that picks first, after a run that writes."
+  },
+  {
+    "file": "waits-handler-confirm-after-run.oad.json",
+    "code": "action.waitsOnPerson",
+    "pointer": "/surfaces/visual/views/home/body/on/press/1",
+    "violates": "A visual handler runs an action that asks for confirmation, after a run that writes."
+  },
+  {
     "file": "once-on-read.oad.json",
     "code": "call.onceEffect",
     "pointer": "/actions/load/steps/0/once",

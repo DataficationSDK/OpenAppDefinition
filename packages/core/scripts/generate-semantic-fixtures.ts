@@ -431,7 +431,66 @@ function valid(): Record<string, Doc> {
     'grants-and-parts.oad.json': grantsAndParts(),
     'static-types.oad.json': staticTypes(),
     'static-types-undeclared-output.oad.json': undeclaredOutput(),
+    'person-waits.oad.json': personWaits(),
   };
+}
+
+/** What waits on a person, and the steps that change something, for the fixtures of `action.waitsOnPerson`. */
+const waiting = {
+  pick: { call: 'store.pick', as: 'chosen' },
+  keep: { set: 'state.picked', to: '=chosen' },
+  count: { set: 'state.count', to: '=state.count + 1' },
+  save: { call: 'store.save', with: { item: { id: 'a', name: 'A' } } },
+};
+
+/** The store capability, its grants and two entries, with more sections. */
+function waitsOn(description: string, extra: Doc = {}): Doc {
+  return fixture(description, {
+    capabilities: { store },
+    grants: {
+      read: { capability: 'store', scopes: ['store.read'], reason: 'Show your items.' },
+      write: { capability: 'store', scopes: ['store.write'], reason: 'Keep your items.' },
+    },
+    state: { picked: { type: 'any', initial: null }, count: { type: 'integer', initial: 0 } },
+    ...extra,
+  });
+}
+
+const choose = { description: 'Pick an item and keep it.', steps: [waiting.pick, waiting.keep] };
+const bump = { description: 'Count one more.', steps: [waiting.count] };
+const startOver = { description: 'Start counting again.', confirm: { message: 'This sets the count back to zero.' }, steps: [{ set: 'state.count', to: 0 }] };
+
+/**
+ * Steps that wait on a person, each before every change of its work: two
+ * in a row; after a read call, a `let` and a `refresh`; after a branch whose
+ * change ends the work; with `onError` that writes; in an action that asks
+ * for confirmation; and in visual handlers, after a view state write and
+ * after the confirmation of the action a handler runs first.
+ */
+function personWaits(): Doc {
+  const doc = waitsOn('Steps that wait on a person, each before every change of its work.', {
+    actions: {
+      choose,
+      chooseTwo: { description: 'Pick two items in a row, then keep the second.', steps: [{ call: 'store.pick', as: 'first' }, waiting.pick, waiting.keep] },
+      lookThenChoose: { description: 'Read the items, then pick one.', steps: [{ call: 'store.list', as: 'all' }, { let: 'known', to: '=all' }, { refresh: 'state.items' }, waiting.pick, waiting.keep] },
+      chooseUnlessMany: { description: 'Pick an item unless there are many; counting ends the work.', steps: [{ if: 'state.count > 9', then: [waiting.count, { return: null }] }, waiting.pick, waiting.keep] },
+      chooseOrNote: { description: 'Pick an item; when that fails, count it.', steps: [{ call: 'store.pick', as: 'chosen', onError: [waiting.count] }, waiting.keep] },
+      bump,
+      reset: startOver,
+      confirmedChoose: { description: 'Confirm, then pick.', confirm: true, steps: [waiting.pick, waiting.keep] },
+    },
+    surfaces: {
+      visual: {
+        start: 'home',
+        views: {
+          home: { state: { busy: { type: 'boolean', initial: false } }, body: { control: 't:button', props: { label: 'Pick' }, on: { press: [{ set: 'view.busy', to: true }, { run: 'choose' }, { run: 'bump' }] } } },
+          start: { body: { control: 't:button', props: { label: 'Start again' }, on: { press: [{ run: 'reset' }, { run: 'bump' }] } } },
+        },
+      },
+    },
+  });
+  (doc['state'] as Doc)['items'] = { type: 'any', source: { call: 'store.list' } };
+  return doc;
 }
 
 /**
@@ -1742,6 +1801,49 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   bad('confirm-bypassed-flow.oad.json', 'action.confirmBypassed', '/flows/cleanup/states/done/enter/0/run', fixture('A flow enter step runs an action that asks for confirmation.', {
     actions: { purge: { ...confirmed, confirm: true }, finish: { description: 'Finish.', steps: [{ send: 'finish', to: 'cleanup' }] } },
     flows: { cleanup: { description: 'A cleanup.', initial: 'open', states: { open: { on: { finish: { to: 'done' } } }, done: { final: true, enter: [{ run: 'purge' }] } } } },
+  }));
+  bad('waits-after-write.oad.json', 'action.waitsOnPerson', '/actions/choose/steps/1', waitsOn('A call of an interactive operation comes after a write of its action.', {
+    actions: { choose: { description: 'Count, then pick an item.', steps: [waiting.count, waiting.pick, waiting.keep] } },
+  }));
+  bad('waits-after-writing-call.oad.json', 'action.waitsOnPerson', '/actions/choose/steps/1', waitsOn('A call of an interactive operation comes after a call whose effect is write.', {
+    actions: { choose: { description: 'Save an item, then pick one.', steps: [waiting.save, waiting.pick, waiting.keep] } },
+  }));
+  bad('waits-branch-after-write.oad.json', 'action.waitsOnPerson', '/actions/choose/steps/1', waitsOn('A call of an interactive operation comes after a branch that may write.', {
+    actions: { choose: { description: 'Maybe count, then pick.', steps: [{ if: 'state.count > 3', then: [waiting.count] }, waiting.pick, waiting.keep] } },
+  }));
+  bad('waits-each-second-pass.oad.json', 'action.waitsOnPerson', '/actions/choose/steps/0/do/0', waitsOn('The second pass of an each body picks after the first pass wrote.', {
+    actions: { choose: { description: 'Pick three items.', steps: [{ each: '[1, 2, 3]', do: [waiting.pick, waiting.keep] }] } },
+  }));
+  bad('waits-on-error-after-save.oad.json', 'action.waitsOnPerson', '/actions/choose/steps/0/onError/0', waitsOn('The onError steps of a call whose effect is write pick an item.', {
+    actions: { choose: { description: 'Save an item, or pick one when saving fails.', steps: [{ ...waiting.save, onError: [waiting.pick, waiting.keep] }] } },
+  }));
+  bad('waits-run-after-write.oad.json', 'action.waitsOnPerson', '/actions/countThenChoose/steps/1', waitsOn('An action runs an action that picks first, after a write of its own.', {
+    actions: { choose, countThenChoose: { description: 'Count, then pick.', steps: [waiting.count, { run: 'choose' }] } },
+  }));
+  bad('waits-in-rule.oad.json', 'action.waitsOnPerson', '/rules/onCount/do/0', waitsOn('A rule calls an interactive operation.', {
+    rules: { onCount: { description: 'Pick an item when the count changes.', when: { changes: 'state.count' }, do: [waiting.pick, waiting.keep] } },
+  }));
+  bad('waits-in-lifecycle-rule.oad.json', 'action.waitsOnPerson', '/rules/opening/do/0', waitsOn('A lifecycle rule runs an action that calls an interactive operation.', {
+    actions: { choose },
+    rules: { opening: { description: 'Pick an item when the app opens.', when: { lifecycle: 'open' }, do: [{ run: 'choose' }] } },
+  }));
+  const order = (states: Doc): Doc => ({ order: { description: 'An order.', initial: 'new', states } });
+  const start = { description: 'Start an order.', steps: [{ send: 'start', to: 'order' }] };
+  bad('waits-in-flow-enter.oad.json', 'action.waitsOnPerson', '/flows/order/states/picking/enter/0', waitsOn('A flow state\'s enter steps call an interactive operation.', {
+    actions: { start },
+    flows: order({ new: { on: { start: { to: 'picking' } } }, picking: { final: true, enter: [waiting.pick, waiting.keep] } }),
+  }));
+  bad('waits-in-transition.oad.json', 'action.waitsOnPerson', '/flows/order/states/new/on/start/do/0', waitsOn('A flow transition\'s do steps call an interactive operation.', {
+    actions: { start },
+    flows: order({ new: { on: { start: { to: 'done', do: [waiting.pick, waiting.keep] } } }, done: { final: true } }),
+  }));
+  bad('waits-handler-after-run.oad.json', 'action.waitsOnPerson', '/surfaces/visual/views/home/body/on/press/1', waitsOn('A visual handler runs an action that picks first, after a run that writes.', {
+    actions: { choose, bump },
+    surfaces: view({ control: 't:button', props: { label: 'Pick' }, on: { press: [{ run: 'bump' }, { run: 'choose' }] } }),
+  }));
+  bad('waits-handler-confirm-after-run.oad.json', 'action.waitsOnPerson', '/surfaces/visual/views/home/body/on/press/1', waitsOn('A visual handler runs an action that asks for confirmation, after a run that writes.', {
+    actions: { reset: startOver, bump },
+    surfaces: view({ control: 't:button', props: { label: 'Pick' }, on: { press: [{ run: 'bump' }, { run: 'reset' }] } }),
   }));
   bad('once-on-read.oad.json', 'call.onceEffect', '/actions/load/steps/0/once', fixture('A call that only reads carries once.', {
     capabilities: { store },

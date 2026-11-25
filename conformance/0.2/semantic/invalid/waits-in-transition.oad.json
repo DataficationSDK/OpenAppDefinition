@@ -1,0 +1,91 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A flow transition's do steps call an interactive operation."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "capabilities": {
+    "store": {
+      "contract": "t:store",
+      "description": "Your items.",
+      "config": {
+        "collection": "items"
+      }
+    }
+  },
+  "grants": {
+    "read": {
+      "capability": "store",
+      "scopes": [
+        "store.read"
+      ],
+      "reason": "Show your items."
+    },
+    "write": {
+      "capability": "store",
+      "scopes": [
+        "store.write"
+      ],
+      "reason": "Keep your items."
+    }
+  },
+  "state": {
+    "picked": {
+      "type": "any",
+      "initial": null
+    },
+    "count": {
+      "type": "integer",
+      "initial": 0
+    }
+  },
+  "actions": {
+    "start": {
+      "description": "Start an order.",
+      "steps": [
+        {
+          "send": "start",
+          "to": "order"
+        }
+      ]
+    }
+  },
+  "flows": {
+    "order": {
+      "description": "An order.",
+      "initial": "new",
+      "states": {
+        "new": {
+          "on": {
+            "start": {
+              "to": "done",
+              "do": [
+                {
+                  "call": "store.pick",
+                  "as": "chosen"
+                },
+                {
+                  "set": "state.picked",
+                  "to": "=chosen"
+                }
+              ]
+            }
+          }
+        },
+        "done": {
+          "final": true
+        }
+      }
+    }
+  }
+}
