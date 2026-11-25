@@ -1,0 +1,120 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid",
+    "description": "Violates exactly one schema rule."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "s0",
+      "navigation": [
+        {
+          "group": "Many",
+          "sections": [
+            {
+              "view": "s0",
+              "label": "S0",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S1",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S2",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S3",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S4",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S5",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S6",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S7",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S8",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S9",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S10",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S11",
+              "with": {}
+            },
+            {
+              "view": "s0",
+              "label": "S12",
+              "with": {}
+            }
+          ]
+        }
+      ],
+      "views": {
+        "s0": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "S0"
+            }
+          }
+        },
+        "s1": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "S1"
+            }
+          }
+        },
+        "s2": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "S2"
+            }
+          }
+        }
+      }
+    }
+  }
+}

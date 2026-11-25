@@ -1,0 +1,68 @@
+{
+  "oad": "0.2",
+  "id": "com.example.invalid",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Invalid",
+    "description": "Violates exactly one schema rule."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "s0",
+      "navigation": [
+        {
+          "view": "s0",
+          "label": "Home"
+        },
+        {
+          "group": "Outer",
+          "sections": [
+            {
+              "group": "Inner",
+              "sections": [
+                {
+                  "view": "s1",
+                  "label": "One"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "views": {
+        "s0": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "S0"
+            }
+          }
+        },
+        "s1": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "S1"
+            }
+          }
+        },
+        "s2": {
+          "body": {
+            "control": "core:text",
+            "props": {
+              "value": "S2"
+            }
+          }
+        }
+      }
+    }
+  }
+}

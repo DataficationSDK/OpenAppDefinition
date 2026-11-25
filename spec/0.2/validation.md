@@ -47,20 +47,20 @@ Each expression sees only the root names below, and the local names in scope at 
 | Rule `if` and `do` | the base roots and `event`; plus `error` in `onError` steps and in `orElse` |
 | Flow transitions (`if`, `allow`, `do`), `enter`, `exit` | the base roots and `event`; plus `item` and `index` in a collection flow, and `error` in `onError` steps and in `orElse` |
 | View state `initial` | `env`, `state`, `user` and `view` |
-| Navigation `label` and `when` | the base roots |
+| Navigation section `label`, `when`, `with`, `count` and `each`; navigation group `group` and `when` | the base roots |
 | View `title`, node `when`, `props`, `each` and `bind` | the base roots and `view` |
 | Visual event handlers | the view roots and `event`; plus `error` in `onError` steps and in `orElse` |
 | Voice intent `reply` | the base roots, `input` and `output` |
 | Voice `announce` values | the base roots and `event` |
 | `where` of `remove` and `patch`, and `with` of a `patch` that has `where` | the enclosing roots and `item`, `index`, which hide any outer `item` and `index` |
-| Steps inside an `each` step, nodes inside a node with `each` (with their props, bindings and handlers) | the enclosing roots; plus `item` when `as` is not given, and `index` when `indexAs` is not given |
+| Steps inside an `each` step, nodes inside a node with `each` (with their props, bindings and handlers), and the `label`, `when`, `with`, `count` and `each.key` of a navigation section with `each` | the enclosing roots; plus `item` when `as` is not given, and `index` when `indexAs` is not given |
 
 In a view state `initial`, `view` holds only the view's inputs. In a voice `reply`, `state` is the state after the action has committed; for an intent without an action, `input` is `{}` and `output` is `null`. Which principal `user` is at each position, including `derive`, `becomes`, `source.with`, `source.when` and a part's `with`, is given in `core.md`, section "Who acts". A path's selectors (`expressions.md`, section "Paths") see the roots and local names of the step or node that holds the path, but not the `item` and `index` that a `remove` or `patch` binds for its `where` and `with`.
 
 **Local names.** These bind a local name:
 
 - `as` on a `call`, `run` or `code` step, and a `let` step: visible to the steps after the binding step in the same list, including steps nested inside them. A step's own `as` is not visible in its own `with`, `onError` or `orElse`. A local name bound inside a nested list (such as the `then` of an `if`) is visible only in that list.
-- `as` and `indexAs` on an `each` step: visible in its `do` steps. On a node's `each`: visible in the node itself (its `when`, `each.key`, `props`, `bind` and handlers) and in every node inside it, with their handlers.
+- `as` and `indexAs` on an `each` step: visible in its `do` steps. On a node's `each`: visible in the node itself (its `when`, `each.key`, `props`, `bind` and handlers) and in every node inside it, with their handlers. On a navigation section's `each`: visible in the section's `label`, `when`, `with`, `count` and `each.key`.
 - Variables a contract declares in a slot's `scope`: visible inside that slot's template.
 
 A later binding of a name hides an earlier one. Variables bound by list macros and `let` calls are local to the macro body.
@@ -195,15 +195,16 @@ A validator infers the static type of every expression, dynamic value and path i
 | `set` `to` | The type at the target path. |
 | `append` `value` | The element type of the target. |
 | `patch` `with` | The element type of the target when the step has `where` or the target ends in a selector, otherwise the type at the target. The `with` is a partial value: only the members it names are compared. |
-| Each member of the `with` of `call`, `run`, `code`, `navigate`, `source` and of a part, and of a `can` input map literal; and a computed `with` as a whole | The field's type in the target's field map (operation input, action input, code input, view input, or the type at the path a part's exported input names); a whole `with`, the closed map type of the field map. |
+| Each member of the `with` of `call`, `run`, `code`, `navigate`, `source`, a navigation section and a part, and of a `can` input map literal; and a computed `with` as a whole | The field's type in the target's field map (operation input, action input, code input, view input, or the type at the path a part's exported input names); a whole `with`, the closed map type of the field map. |
 | Each computed member of a capability `config` | The config field's type. |
 | `return` | The action's `output`, when it declares one. |
 | Each node prop | The prop's type; `boolean` for `hidden` and `disabled`, `string` for `variant`. |
 | Each `bind` | For a bindable prop, which the binding both reads and writes, the type at the target path MUST be compatible with the prop's type and the prop's type with the type at the target path. For an output, which the control only writes, the output's type MUST be compatible with the type at the target path. |
 | `once` | `string` |
-| A navigation entry's computed `label` | `string` |
+| A navigation section's computed `label`, and a navigation group's computed `group` | `string` |
+| A navigation section's computed `count` | `integer?` |
 | `allow`, `if`, `when`, `where`, `becomes`, `source.when`, a `require` entry's `that`, and transition `if` and `allow` | `boolean` |
-| An `each` step's expression and a node's `each.in` | `list<any>` |
+| An `each` step's expression, and the `each.in` of a node or a navigation section | `list<any>` |
 
 ### 7.2 Worked cases
 
@@ -275,8 +276,8 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `slot.unknown` | error | `slots` MUST name slots the contract declares. |
 | `slot.missing` | error | Every slot the contract marks `required` MUST be filled. |
 | `node.children` | error | `children` MUST respect the contract: none for `none`, at most one for `one`. |
-| `view.unknown` | error | `start`, every `navigation` entry's `view` and every `navigate` target other than `back` MUST name a declared view. |
-| `view.invalidNavigation` | error | A `navigation` entry MUST name a view whose `input` has no required field, and a view MUST NOT be listed twice. Reported at the entry's `view`; for a view listed twice, at each entry after the first. |
+| `view.unknown` | error | `start`, every navigation section's `view` and every `navigate` target other than `back` MUST name a declared view. |
+| `view.invalidNavigation` | error | A navigation section without `with` MUST name a view whose `input` has no required field, and two sections that have neither `each` nor `with` MUST NOT name the same view. Reported at the section's `view`; for a view named twice, at each such section after the first. A section's `with` is checked as a `navigate` step's is (`field.unknown`, `field.missing`, `value.typeMismatch`). |
 
 ## 10. Flows, exports and surfaces
 

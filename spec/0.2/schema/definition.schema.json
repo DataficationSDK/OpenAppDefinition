@@ -1808,7 +1808,7 @@
           "additionalProperties": { "$ref": "#/$defs/view" }
         },
         "navigation": {
-          "description": "The app's main sections, in order: 1 to 12 entries a host draws as the app's own navigation.",
+          "description": "The app's main sections, in order: 1 to 12 entries (sections, repeated sections and groups) a host draws as the app's own navigation.",
           "type": "array",
           "minItems": 1,
           "maxItems": 12,
@@ -1819,12 +1819,21 @@
     },
     "navigationEntry": {
       "title": "navigation entry",
-      "description": "One main section of the app: a view that takes no required input, and the name it is shown under.",
+      "description": "One entry of the app's main navigation: a section, a repeated section (a section with each) or a group of them under a heading.",
+      "type": "object",
+      "oneOf": [
+        { "$ref": "#/$defs/navigationSection" },
+        { "$ref": "#/$defs/navigationGroup" }
+      ]
+    },
+    "navigationSection": {
+      "title": "navigation section",
+      "description": "One main section of the app: a view, the input it opens with, and the name it is shown under. With each, one section for each element of a list.",
       "type": "object",
       "required": ["view", "label"],
       "properties": {
         "view": {
-          "description": "The name of a declared view that takes no required input. A view is listed at most once.",
+          "description": "The name of a declared view. Two sections that have neither each nor with name different views.",
           "$ref": "common.schema.json#/$defs/name"
         },
         "label": {
@@ -1838,6 +1847,42 @@
         "when": {
           "description": "Expression; the section is offered only while it is true.",
           "$ref": "common.schema.json#/$defs/expression"
+        },
+        "with": {
+          "description": "Dynamic value: the input the section opens its view with, as the with of a navigate step. Without it the view is opened with no input.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
+        "count": {
+          "description": "Dynamic value giving a whole number not below zero, or null: how many things wait in the section.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
+        "each": {
+          "description": "Offers the section once for each element of a list, as a node's each repeats the node.",
+          "$ref": "#/$defs/nodeEach"
+        }
+      },
+      "additionalProperties": false
+    },
+    "navigationGroup": {
+      "title": "navigation group",
+      "description": "Sections under a heading. A group holds no group.",
+      "type": "object",
+      "required": ["group", "sections"],
+      "properties": {
+        "group": {
+          "description": "The group's heading, a dynamic value.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        },
+        "when": {
+          "description": "Expression; the group and its sections are offered only while it is true.",
+          "$ref": "common.schema.json#/$defs/expression"
+        },
+        "sections": {
+          "description": "The group's sections and repeated sections, in order: 1 to 12.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/navigationSection" }
         }
       },
       "additionalProperties": false

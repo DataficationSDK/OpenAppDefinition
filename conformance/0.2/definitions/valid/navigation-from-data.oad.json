@@ -1,0 +1,54 @@
+{
+  "oad": "0.2",
+  "id": "com.example.chat",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Chat",
+    "description": "A chat app whose channels come from its data: one main section for each channel, opened with the channel's id and showing how many of its messages are unread, in a group under a heading with a section to start a new channel below them.",
+    "icon": "chat"
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Channel": { "type": "object", "required": ["id", "name"], "properties": { "id": { "type": "string" }, "name": { "type": "string" } } },
+    "Message": { "type": "object", "required": ["id", "channelId", "text", "read"], "properties": { "id": { "type": "string" }, "channelId": { "type": "string" }, "text": { "type": "string" }, "read": { "type": "boolean" } } }
+  },
+  "state": {
+    "channels": { "type": "Channel[]", "initial": [], "scope": "shared", "description": "The channels" },
+    "messages": { "type": "Message[]", "initial": [], "scope": "shared", "description": "Every message" }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "activity",
+      "navigation": [
+        { "view": "activity", "label": "Activity", "icon": "bell" },
+        { "group": "Channels", "sections": [
+          { "each": { "in": "state.channels", "as": "c", "key": "c.id" }, "view": "channel", "with": { "id": "=c.id" }, "label": "=c.name", "count": "=state.messages.count(m, m.channelId == c.id && !m.read)" },
+          { "view": "newChannel", "label": "New channel", "icon": "add" }
+        ] }
+      ],
+      "views": {
+        "activity": {
+          "title": "Activity",
+          "body": { "control": "core:text", "props": { "value": "=`${size(state.messages)} messages`" } }
+        },
+        "channel": {
+          "title": "=default(state.channels.filter(c, c.id == view.id)[0].name, view.id)",
+          "input": { "id": { "type": "string" } },
+          "body": {
+            "control": "core:list",
+            "props": { "items": "=state.messages.filter(m, m.channelId == view.id)", "itemKey": "id" },
+            "slots": { "item": { "control": "core:text", "props": { "value": "=item.text" } } }
+          }
+        },
+        "newChannel": {
+          "title": "New channel",
+          "body": { "control": "core:text", "props": { "value": "Name the channel" } }
+        }
+      }
+    }
+  }
+}

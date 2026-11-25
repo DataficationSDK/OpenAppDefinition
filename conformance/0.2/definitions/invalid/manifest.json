@@ -823,5 +823,25 @@
     "file": "navigation-too-many.oad.json",
     "violates": "navigation holds 1 to 12 main sections.",
     "pointer": "/surfaces/visual/navigation"
+  },
+  {
+    "file": "navigation-group-in-group.oad.json",
+    "violates": "A navigation group holds sections and repeated sections, never a group.",
+    "pointer": "/surfaces/visual/navigation/1/sections/0"
+  },
+  {
+    "file": "navigation-group-too-many.oad.json",
+    "violates": "A navigation group holds 1 to 12 sections.",
+    "pointer": "/surfaces/visual/navigation/0/sections"
+  },
+  {
+    "file": "navigation-each-without-in.oad.json",
+    "violates": "A repeated main section's each names the list it repeats over with in.",
+    "pointer": "/surfaces/visual/navigation/1/each"
+  },
+  {
+    "file": "navigation-group-and-section.oad.json",
+    "violates": "A navigation entry is a section or a group, not both.",
+    "pointer": "/surfaces/visual/navigation/0"
   }
 ]

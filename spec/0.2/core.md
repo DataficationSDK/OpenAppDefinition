@@ -142,14 +142,14 @@ Expressions read from a fixed set of root names. Which roots are present depends
 | `output` | The output of the action an intent ran. | Voice `reply`. |
 | `event` | The payload of the trigger or control event. In a flow, the `with` of the `send` that caused the transition, or `null` for an `after` transition. | Rule `if` and `do`; flow transitions (`if`, `allow`, `do`) and `enter` and `exit` steps; visual handlers; voice `announce`. |
 | `view` | The current view's input values and view state, by name (`view.requestId`). | Visual surface. |
-| `item`, `index` | The current element and its position. | `where` of `remove` and `patch`, and `with` of a `patch` that has `where` (section 8.1); the transitions and `enter` and `exit` steps of a collection flow; `each` (`item` only when `as` is not given, `index` only when `indexAs` is not given). |
+| `item`, `index` | The current element and its position. | `where` of `remove` and `patch`, and `with` of a `patch` that has `where` (section 8.1); the transitions and `enter` and `exit` steps of a collection flow; `each` of a step, a node or a navigation section (`item` only when `as` is not given, `index` only when `indexAs` is not given). |
 | `error` | `{ "code", "message" }` of the failed step. | `onError` steps and `orElse`. |
 
 The **base roots** are `env`, `state`, `sources`, `capabilities`, `flows`, `parts`, `grants` and `user`.
 
 A grant's `where` is the exception to the table: it sees only `input` and `env`, so a permission never depends on app state the app itself can change. `validation.md`, section "Expression scope", gives the roots at every position in a definition.
 
-Local names bound by `as` (on `call`, `run`, `code` and `each` steps, and on a node's `each`), by a `let` step, and by `indexAs` (on an `each` step and a node's `each`) join the scope: for a step, the steps after it in the same list, including steps nested in them (for `each`, the steps of its body); for a node's `each`, the node, the nodes inside it and their event handlers. A local name MUST NOT be any root name in this table. Variables bound by list macros inside an expression are separate and MAY reuse any name (see `expressions.md`).
+Local names bound by `as` (on `call`, `run`, `code` and `each` steps, on a node's `each` and on a navigation section's `each`), by a `let` step, and by `indexAs` (on an `each` step, a node's `each` and a navigation section's `each`) join the scope: for a step, the steps after it in the same list, including steps nested in them (for `each`, the steps of its body); for a node's `each`, the node, the nodes inside it and their event handlers; for a navigation section's `each`, the section's `label`, `when`, `with`, `count` and `each.key`. A local name MUST NOT be any root name in this table. Variables bound by list macros inside an expression are separate and MAY reuse any name (see `expressions.md`).
 
 ### 3.5 Environment
 
@@ -389,7 +389,7 @@ Every expression that reads `user`, and every grant check, uses the principal ac
 | A rule fired by a capability event that its contract says belongs to a person. | The app principal, once, on behalf of that person. In the core catalog a scheduler `wake` belongs to the person on whose behalf it was scheduled (`contracts.md` section 9). |
 | A rule fired by any other capability event. | The app principal, once in each active session, on behalf of that session's person; with no active session and a `background` grant held, once for the instance, on behalf of the owner. |
 | `becomes`, `source.with`, `source.when` and a part's `with`. | The app principal, on behalf of the person of the place where it is evaluated: the work that made the change, the person whose value is read, or the session whose environment changed. |
-| A derived value, a view title, prop or binding, a navigation `label` or `when`. | The principal for whom the value is read (section 7). |
+| A derived value, a view title, prop or binding, a navigation section's `label`, `when`, `with` or `count`, a navigation group's heading or `when`. | The principal for whom the value is read (section 7). |
 
 Actions that a `run` step runs, and transitions that a `send` step causes, act as the principal of the steps that ran or sent them.
 
@@ -779,23 +779,37 @@ A **view** has these fields. `start` names the first view; when the app lists ma
 | `state` | View state: entries of `{ "type", "initial", "description" }` (below). Optional. |
 | `body` | The node drawn. Required. |
 
-**Main navigation.** `navigation`, beside `start` and `views`, lists the app's main sections in order, so that a host can draw them as the app's own navigation and does not have to guess which views are sections:
+**Main navigation.** `navigation`, beside `start` and `views`, lists the app's main sections in order, so that a host can draw them as the app's own navigation and does not have to guess which views are sections. Sections can come from the app's data, as the channels of a chat app, the folders of a mail app or the projects of a planner do:
 
 ```json
 "navigation": [
-  { "view": "tickets", "label": "Tickets", "icon": "chat" },
-  { "view": "overview", "label": "Overview", "when": "contains(user.roles, 'lead')" }
+  { "view": "activity", "label": "Activity", "icon": "bell" },
+  { "group": "Channels", "sections": [
+    { "each": { "in": "state.channels", "as": "c", "key": "c.id" }, "view": "channel", "with": { "id": "=c.id" }, "label": "=c.name", "count": "=state.messages.count(m, m.channelId == c.id && !m.read)" },
+    { "view": "newChannel", "label": "New channel", "icon": "add" }
+  ] }
 ]
 ```
 
+The list holds 1 to 12 entries. Each entry is a **section**, a **repeated section** (a section with `each`) or a **group**. A section has these fields:
+
 | Field | Meaning |
 | --- | --- |
-| `view` | A declared view that takes no required input. Required. A view is listed at most once. |
+| `view` | A declared view. Required. |
 | `label` | Dynamic value giving the section's name. Required. |
 | `icon` | A semantic icon name, as `meta.icon` takes. Optional. |
 | `when` | *Expression*. The section is offered only while it is `true`. Optional. |
+| `with` | Dynamic value: the input the section opens its view with, as the `with` of a `navigate` step. It MUST give every required input of the view and MUST fit the view's input as a `navigate` step's `with` does. Without it the view is opened with no input, so its view MUST then take no required input. Optional. |
+| `count` | Dynamic value giving a whole number not below zero, or `null`: how many things wait in the section, such as unread messages or open tasks. Optional. |
+| `each` | `{ "in": expression, "as": name, "indexAs": name, "key": expression }`, with the shape and meaning of a node's `each`: the section is offered once for each element of the list, in order, with its other fields evaluated with the element in scope. `as` defaults to `item`; the position is `index`, or the name given by `indexAs`; `key` gives elements a stable identity. Optional. |
 
-The list holds 1 to 12 sections. `label` and `when` are evaluated with the base roots, for the principal the views are read for, and follow state as a view's title does; a `label` that cannot be evaluated is replaced by the view's name, and a `when` that cannot be evaluated counts as not `true`. A host shows the sections that are offered as the app's navigation, in the app's design and in whatever form suits the window (a sidebar, a bar, a menu), and marks the section whose view is at the bottom of the navigation stack. Choosing a section replaces the navigation stack with that view, opened with no input; when that view, opened with no input, is already at the bottom of the stack, choosing it returns to it and closes the views above, as a `navigate` to an open view does. A `navigate` step works as described below whether or not its target is a section. `when` decides what is offered, never what is allowed: a section that is not offered can still be opened by a `navigate` step, and what a person may do is decided by each action's `allow`. Without `navigation` the app has no main navigation and a host shows none.
+A **group** is `{ "group": value, "when": expression, "sections": [...] }`: `group` is a dynamic value giving the heading drawn above the group's sections; `when`, optional, offers the group only while it is `true`; `sections` holds 1 to 12 sections or repeated sections. A group holds no group.
+
+A section's `label`, `when`, `count` and `with` are evaluated with the base roots and, in a repeated section, the names its `each` binds, for the principal the views are read for, and follow state as a view's title does; a group's `group` and `when` see the base roots only. None of them reads `view`. A `label` that cannot be evaluated is replaced by the view's name; a `when` that cannot be evaluated counts as not `true`; a `count` that cannot be evaluated, or is not a whole number not below zero, counts as `null`; a section whose `with` cannot be evaluated, or does not fit the view's input, is not offered, since it could not be opened; and an `each` whose list cannot be evaluated, or is not a list, offers nothing. A group's heading that cannot be evaluated is replaced by no text. Two sections that have neither `each` nor `with` MUST NOT name the same view; otherwise a view MAY be named by several sections, such as one for each channel.
+
+A host shows the sections that are offered as the app's navigation, in the app's design and in whatever form suits the window (a sidebar, a bar, a menu), with a group's heading above the group's sections and a count above zero beside its section's label, as part of the section's accessible name. A group whose `when` holds is offered with its heading even when none of its sections is offered, as an empty "Channels" group is while the app has no channel; a host MAY leave out the heading of a group that offers no section. The host marks the offered section whose view is at the bottom of the navigation stack with an input equal to the section's `with`, inputs compared as a `navigate` step compares them and a section without `with` standing for an input of nothing; when several are equal, the first is marked. Choosing a section replaces the navigation stack with its view, opened with its `with`; when that view with that input is already at the bottom of the stack, choosing it returns to it and closes the views above, as a `navigate` to an open view does. A host tells the sections it offers apart by keys of its own, and a section's key stays the same while its element keeps its `each` key, so that a list that changes while the person chooses never opens another section than the one they meant: choosing a section that is no longer offered changes nothing. A `navigate` step works as described below whether or not its target is a section. `when` decides what is offered, never what is allowed: a section that is not offered can still be opened by a `navigate` step, and what a person may do is decided by each action's `allow`.
+
+The navigation offers at most 200 sections, counted in order; what a repeated section would offer beyond that is left out, and the host knows how many elements each repeated section left out, so that it can say that there are more. A host resolves the whole navigation within one bounded cost, as it resolves views; once that cost is spent, the sections already resolved are offered and the elements not yet looked at are left out and counted as such. Without `navigation` the app has no main navigation and a host shows none.
 
 **View state.** A view's `state` entries hold values that belong to one visit of the view, such as a form being filled in. `type` is required; `initial` is a dynamic value evaluated when the view opens, with `view` inputs, `state`, `user` and `env` in scope, and without it the entry starts as `null`. Entries are read as `view.<name>` beside the view's inputs, whose names they MUST NOT share (`name.collision`). They are written by `bind` and by `set`, `append`, `remove` and `patch` steps in that view's handlers (path `view.<name>`); a write that does not conform to `type` fails with `state.invalidValue`. A view pushed on the navigation stack opens with fresh view state; returning to a view still on the stack finds its view state as it was left; view state is gone when its view leaves the stack. Actions never see `view`: a handler passes what an action needs in `with`. View state is never a resource.
 
