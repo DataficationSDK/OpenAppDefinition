@@ -153,6 +153,10 @@ export function mapScreen(surface: ResolvedSurface): ScreenMap {
       if (typeof n.props['submitLabel'] === 'string' && offers('submit')) pressables.push({ name: n.props['submitLabel'], node: n, event: 'submit', payload: {}, places: own });
       if (typeof n.props['cancelLabel'] === 'string' && offers('cancel')) pressables.push({ name: n.props['cancelLabel'], node: n, event: 'cancel', payload: {}, places: own });
     }
+    // A box of a diagram is pressed by its label, as the page lets a person press it; pressing the selected box again clears it.
+    if (control === 'diagram' && Array.isArray(n.props['boxes']) && offers('select')) {
+      for (const b of n.props['boxes']) if (isObject(b) && typeof b['label'] === 'string' && typeof b['id'] === 'string') pressables.push({ name: b['label'], node: n, event: 'select', payload: { id: b['id'] }, places: own });
+    }
     if (control === 'tabs' && Array.isArray(display['tabs']) && offers('change')) {
       for (const t of display['tabs']) if (isObject(t) && typeof t['label'] === 'string' && typeof t['index'] === 'number') pressables.push({ name: t['label'], node: n, event: 'change', payload: { value: t['index'] }, places: own });
     }
