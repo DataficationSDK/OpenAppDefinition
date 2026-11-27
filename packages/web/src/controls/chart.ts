@@ -15,6 +15,7 @@ import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, isPlain, list, oneOf, records, str } from '../paint/tree.ts';
 import { isIsoDate, isIsoStamp } from '../paint/format.ts';
 import { labelOf, setText } from './common.ts';
+import { actionNodes, headerActions, place } from './header.ts';
 
 type Kind = 'bar' | 'line' | 'area' | 'pie' | 'scatter';
 const KINDS: readonly Kind[] = ['bar', 'line', 'area', 'pie', 'scatter'];
@@ -107,6 +108,10 @@ export const chart: ControlRenderer = (ctx) => {
   // The value under the pointer, or at the keyboard's place, next to its mark. Assistive technology hears it through the live region.
   const tip = h('div', { class: 'oad-c-chart-tip', attrs: { 'aria-hidden': 'true', hidden: true } });
   const element = h('figure', { class: 'oad-c-chart' }, caption, legend, plot, empty, live, hint, details);
+  // With actions the caption holds the title and the actions on one line; the chart and its plot are named by the title alone.
+  const titleId = ctx.id('chart-title');
+  const titleText = h('span', { class: 'oad-c-chart-name', attrs: { id: titleId, dir: 'auto' } });
+  const actions = headerActions(ctx, () => (titleText.parentNode === caption && titleText.textContent !== '' ? titleText : null));
   let data: Data | undefined;
   let active: { i: number; s: number } | undefined;
   let width = 0;
@@ -533,7 +538,18 @@ export const chart: ControlRenderer = (ctx) => {
     update(node) {
       data = dataOf(ctx, node);
       selectable = ctx.can('select') && ctx.handles('select');
-      setText(caption, labelOf(node));
+      const title = labelOf(node);
+      if (actionNodes(node).length > 0) {
+        if (titleText.parentNode !== caption) caption.replaceChildren(titleText);
+        setText(titleText, title);
+        setAttr(titleText, 'hidden', title === '');
+      } else if (titleText.parentNode === caption) caption.replaceChildren();
+      const acts = actions.update(node, title);
+      place(actions, caption, titleText, acts);
+      if (!acts) setText(caption, title);
+      caption.classList.toggle('oad-c-headline', acts);
+      setAttr(plot, 'aria-labelledby', acts ? titleId : captionId);
+      setAttr(element, 'aria-labelledby', acts && title !== '' ? titleId : null);
       setAttr(element, 'data-kind', data.kind);
       if (active !== undefined && (data.values[active.i]?.[active.s] === undefined)) active = undefined;
       setText(hint, data.categories.length > 0 ? (selectable ? 'Use the arrow keys to move between values and Enter to pick one.' : 'Use the arrow keys to move between values.') : '');
@@ -551,6 +567,7 @@ export const chart: ControlRenderer = (ctx) => {
     },
     dispose() {
       observer?.disconnect();
+      actions.dispose();
     },
   };
 };

@@ -474,6 +474,12 @@ const RULES = `
 .oad-root .oad-c-group[data-emphasis="low"] > .oad-c-group-head .oad-c-group-title { font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); font-weight: var(--oad-ui-strong); }
 .oad-root .oad-c-group .oad-c-group .oad-c-group:not([data-emphasis="high"]) { padding-inline-start: var(--oad-ui-m); border-inline-start: 2px solid var(--oad-ui-border); }
 .oad-root .oad-c-group[data-emphasis="high"] .oad-c-group:not([data-emphasis="high"]) > .oad-c-group-head .oad-c-group-title { font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); font-weight: var(--oad-ui-strong); }
+/* A group with actions: the title and the actions share a line (see .oad-c-headline), the description stays under it. The actions are one line of the title high, so their size follows the title's. */
+.oad-root .oad-c-group-head.oad-c-headline { flex-direction: row; }
+.oad-root .oad-c-group-head.oad-c-headline > .oad-c-group-description { flex: 0 0 100%; margin-top: 2px; }
+.oad-root .oad-c-group-head > .oad-c-actions { font-size: var(--oad-type-heading3-size, 17px); line-height: var(--oad-type-heading3-line-height, 1.35); }
+.oad-root .oad-c-group[data-emphasis="high"] > .oad-c-group-head > .oad-c-actions { font-size: var(--oad-type-heading2-size, 20px); line-height: var(--oad-type-heading2-line-height, 1.3); }
+.oad-root :is(.oad-c-group[data-emphasis="low"], .oad-c-group[data-emphasis="high"] .oad-c-group:not([data-emphasis="high"])) > .oad-c-group-head > .oad-c-actions { font-size: var(--oad-ui-size); }
 .oad-root .oad-c-tabs { display: flex; flex-direction: column; min-width: 0; }
 .oad-root .oad-c-tablist { display: flex; gap: 4px; border-bottom: 1px solid var(--oad-ui-border); overflow-x: auto; scrollbar-width: none; }
 .oad-root .oad-c-tab { position: relative; min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: var(--oad-ui-muted); font-size: calc(var(--oad-ui-size) - 1px); font-weight: var(--oad-ui-strong); cursor: pointer; white-space: nowrap; border-radius: var(--oad-ui-r-m) var(--oad-ui-r-m) 0 0; }
@@ -558,6 +564,11 @@ const RULES = `
 .oad-root .oad-c-alert-icon { display: inline-flex; padding-top: 1px; color: var(--oad-tone); }
 .oad-root .oad-c-alert-message { margin-top: 2px; color: var(--oad-ui-secondary); font-size: calc(var(--oad-ui-size) - 1px); }
 .oad-root .oad-c-alert > .oad-btn { margin: -10px -10px -10px 0; }
+/* An alert's actions follow its message on its line, centred on the words, or go under them when there is no room; the control to dismiss stays after both. */
+.oad-root .oad-c-alert-text { min-width: 0; }
+.oad-root .oad-c-alert .oad-c-headline { align-items: center; }
+.oad-root .oad-c-alert .oad-c-actions { height: auto; margin-block: -7px; }
+.oad-root .oad-c-alert .oad-c-actions[data-wrapped] { margin: 10px 0 0; }
 
 /* Inputs */
 .oad-root .oad-required { font-weight: 400; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); }
@@ -625,6 +636,52 @@ const RULES = `
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-actions { margin-top: var(--oad-ui-label-offset); }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-form > .oad-c-form-body { flex: 1 1 12rem; }
 .oad-root .oad-c-button .oad-c-button-icon { display: inline-flex; }
+/* A label that does not fit its place wraps onto more lines inside the button, which grows in height; one that fits is drawn on one line as before. In a table cell, whose grid scrolls sideways, it keeps one line. */
+.oad-root .oad-c-button { white-space: normal; max-width: 100%; padding-block: 8px; }
+.oad-root .oad-c-button > span[dir] { min-width: 0; overflow-wrap: anywhere; }
+.oad-root .oad-c-table-grid .oad-c-button { white-space: nowrap; }
+/* A button that shows its icon alone is a square of the smallest press target; its label is its name, shown as a tip while the pointer rests on it or keyboard focus is on it, above a table's pinned header. */
+.oad-root .oad-c-button.oad-c-button--icon { position: relative; flex: none; width: 44px; min-width: 44px; height: 44px; padding: 0; }
+.oad-root .oad-c-button--icon .oad-icon { margin: 0; }
+.oad-root .oad-c-button-tip {
+  position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 4;
+  width: max-content; max-width: 16rem; padding: 6px 10px; border-radius: 8px;
+  background: var(--oad-ui-text); color: var(--oad-ui-surface); box-shadow: var(--oad-ui-shadow);
+  font-size: 12px; font-weight: 500; line-height: 1.35; white-space: normal; text-align: center; overflow-wrap: anywhere;
+  pointer-events: none; opacity: 0; clip-path: inset(50%); transition: opacity var(--oad-ui-quick) ease, clip-path 0s linear var(--oad-ui-quick);
+}
+.oad-root .oad-c-button--icon:hover > .oad-c-button-tip { opacity: 1; clip-path: inset(0); transition: opacity var(--oad-ui-quick) ease 400ms, clip-path 0s linear 400ms; }
+.oad-root .oad-c-button--icon:focus-visible > .oad-c-button-tip { opacity: 1; clip-path: inset(0); transition: none; }
+.oad-root .oad-c-actions .oad-c-button-tip { left: auto; transform: none; inset-inline-end: 0; }
+/* While the handler of a press runs, after a short wait: the content is drawn under a turning mark in the same place, so nothing moves. */
+.oad-root .oad-btn[data-working] { position: relative; opacity: 1; cursor: progress; }
+.oad-root .oad-btn[data-working] > :not(.oad-visually-hidden) { opacity: 0; }
+.oad-root .oad-btn[data-working]::after { content: ""; position: absolute; top: 50%; left: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: oad-turn 0.8s linear infinite; }
+@keyframes oad-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .oad-root .oad-btn[data-working]::after { animation: none; } }
+/* A control's actions (see controls/header.ts): the title takes the room left and wraps as before; the actions keep their size, one line of the title high and centred on it, or under the title, at its start, when they need more than half of the line. */
+.oad-root .oad-c-headline { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 0 12px; min-width: 0; }
+.oad-root .oad-c-headline > :first-child { flex: 1 1 0%; min-width: 50%; }
+.oad-root .oad-c-actions { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 1lh; max-width: 100%; min-width: 0; }
+.oad-root .oad-c-actions[data-wrapped] { height: auto; justify-content: flex-start; margin-top: 8px; }
+.oad-root .oad-c-actions[data-alone] { height: auto; margin-inline-start: auto; }
+.oad-root :where(.oad-c-actions) > * { font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); font-weight: var(--oad-type-body-weight, 400); line-height: var(--oad-type-body-line-height, 1.5); }
+/* Controls among the actions are compact: buttons 36 high in the small size, a choice without its visible label (it stays its name), a row of them close together. */
+.oad-root .oad-c-actions .oad-c-stack[data-direction="horizontal"][data-gap] { flex-wrap: nowrap; align-items: center; gap: 8px; }
+.oad-root .oad-c-actions .oad-c-stack[data-direction="horizontal"] > :is(.oad-c-button, .oad-c-switch, .oad-c-link, .oad-c-choice, .oad-field, .oad-c-text, .oad-c-badge) { flex: none; margin-top: 0; }
+.oad-root .oad-c-actions .oad-c-button:not(.oad-c-button--icon) { min-height: 36px; padding-inline: 14px; font-size: var(--oad-ui-small); }
+.oad-root .oad-c-actions .oad-c-button .oad-icon { width: 16px; height: 16px; }
+.oad-root .oad-c-actions .oad-c-button--icon .oad-icon { width: 20px; height: 20px; }
+/* A button with no box at either end of the actions lines its icon or words up with the edge, as the control to dismiss an alert does. */
+.oad-root .oad-c-actions:not([data-wrapped]) :is(.oad-c-button--icon.oad-btn--quiet:last-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:last-child) { margin-inline-end: -12px; }
+.oad-root .oad-c-actions[data-wrapped] :is(.oad-btn--quiet:first-child, .oad-c-stack > .oad-btn--quiet:first-child) { margin-inline-start: -14px; }
+.oad-root .oad-c-actions[data-wrapped] :is(.oad-c-button--icon.oad-btn--quiet:first-child, .oad-c-stack > .oad-c-button--icon.oad-btn--quiet:first-child) { margin-inline-start: -12px; }
+.oad-root .oad-c-actions .oad-btn--quiet:not(.oad-btn--caution) { color: var(--oad-ui-secondary); }
+.oad-root .oad-c-actions .oad-btn--quiet:not(.oad-btn--caution):hover { color: var(--oad-ui-text); }
+.oad-root .oad-c-actions .oad-label { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.oad-root .oad-c-actions .oad-select { min-height: 36px; width: auto; font-size: var(--oad-ui-small); }
+.oad-root .oad-c-actions .oad-c-options { flex-direction: row; flex-wrap: wrap; gap: 0 14px; }
+.oad-root .oad-c-actions .oad-c-option { min-height: 36px; padding: 0; align-items: center; font-size: var(--oad-ui-small); }
 .oad-root .oad-c-link { display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; }
 .oad-root .oad-link { color: var(--oad-ui-accent); font-weight: 500; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; cursor: pointer; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.3em; }
 .oad-root .oad-link:hover { color: var(--oad-ui-on-tint); text-decoration-thickness: 2px; }
@@ -732,6 +789,10 @@ const RULES = `
 .oad-root .oad-c-chart { margin: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 20px 12px; border: 1px solid var(--oad-ui-border); border-radius: var(--oad-ui-r-box); background: var(--oad-ui-surface); min-width: 0; }
 .oad-root :is(.oad-c-group[data-emphasis="high"], .oad-c-dialog) .oad-c-chart { padding: 0; border: 0; background: transparent; border-radius: 0; }
 .oad-root .oad-c-chart-title { font-size: calc(var(--oad-ui-size) - 1px); font-weight: var(--oad-ui-strong); }
+.oad-root .oad-c-chart-name { min-width: 0; }
+/* A table, a list or a drawing with actions shows its label as the title of a line of its own, as a chart does. */
+.oad-root .oad-c-head { margin-bottom: 12px; font-size: calc(var(--oad-ui-size) - 1px); }
+.oad-root .oad-c-head-title { font-weight: var(--oad-ui-strong); }
 .oad-root .oad-c-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--oad-ui-label); color: var(--oad-ui-secondary); }
 .oad-root .oad-c-legend > li { display: inline-flex; align-items: center; gap: 6px; }
 .oad-root .oad-c-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }

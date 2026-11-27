@@ -6,12 +6,80 @@
  * a single-line field inside it does the same. While the form is not valid
  * the submit action stays available: pressing it shows which fields need
  * attention and moves focus to the first of them.
+ *
+ * A button and a form's submit action take one press at a time: while the
+ * handler of a press runs, another press does nothing, and once it has run
+ * for `WORKING_DELAY_MS` the button shows that it is working.
  */
 import { clean, safeUrl, setAttr } from '../dom.ts';
-import type { ControlRenderer } from '../paint/types.ts';
+import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { bool, field, oneOf, str } from '../paint/tree.ts';
 import { iconElement } from './icons.ts';
 import { inHeadedCell, labelOf, setText, text } from './common.ts';
+
+/**
+ * How long the handler of a press runs before its button shows that it is
+ * working. A handler that ends sooner shows nothing, so nothing flickers.
+ */
+export const WORKING_DELAY_MS = 400;
+
+/** The words added to a button's name while it is working. */
+export const WORKING_WORDS = ', working';
+
+interface OnePress {
+  /** Sends a press, unless one sent from this button is still unanswered. */
+  run(send: () => Promise<unknown>): void;
+  dispose(): void;
+}
+
+/**
+ * One press at a time for `button`. While the request a press sent has no
+ * answer, further presses are ignored. After `WORKING_DELAY_MS` the button
+ * is marked `data-working` (its content is drawn faintly under a turning
+ * mark, in the same size), `aria-busy` and `aria-disabled`, and its name
+ * gains `WORKING_WORDS`. With the answer, success or failure, it is as
+ * before.
+ */
+function onePress(ctx: RenderContext, button: HTMLElement): OnePress {
+  const words = ctx.e.h('span', { class: 'oad-visually-hidden' }, WORKING_WORDS);
+  let pending = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const working = (on: boolean): void => {
+    setAttr(button, 'data-working', on);
+    setAttr(button, 'aria-busy', on ? 'true' : null);
+    setAttr(button, 'aria-disabled', on ? 'true' : null);
+    if (on) button.append(words);
+    else words.remove();
+  };
+  const done = (): void => {
+    pending = false;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    working(false);
+  };
+  return {
+    run(send) {
+      if (pending) return;
+      pending = true;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (pending) working(true);
+      }, WORKING_DELAY_MS);
+      let sent: Promise<unknown>;
+      try {
+        sent = Promise.resolve(send());
+      } catch {
+        sent = Promise.resolve();
+      }
+      void sent.then(done, done);
+    },
+    dispose() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      pending = false;
+    },
+  };
+}
 
 const SINGLE_LINE = new Set(['text', 'email', 'tel', 'url', 'password', 'search', 'number', 'date', 'time', 'datetime-local']);
 
@@ -24,6 +92,7 @@ export const form: ControlRenderer = (ctx) => {
   const cancel = h('button', { class: 'oad-btn', attrs: { type: 'button', hidden: true, 'data-action': 'cancel' } });
   const actions = h('div', { class: 'oad-c-form-actions' }, submit, cancel);
   const element = h('div', { class: 'oad-c-form', attrs: { role: 'form' } }, body, summary, actions);
+  const press = onePress(ctx, submit);
   let wantFocus = false;
 
   const invalidKeys = (): string[] => {
@@ -45,16 +114,18 @@ export const form: ControlRenderer = (ctx) => {
   const doSubmit = (): void => {
     if (!ctx.can('submit')) return;
     // A refusal because inputs are not acceptable yet is shown on the inputs, not as an error.
-    void ctx.event('submit', {}, { report: (err) => !(err.code === 'action.invalidInput' && field(ctx.node().display, 'valid') !== true) }).then((r) => {
-      if (r !== undefined && !r.ok && field(ctx.node().display, 'valid') !== true) {
-        wantFocus = true;
-        // The tree that marks the attempt may already be drawn.
-        if (field(ctx.node().display, 'attempted') === true) {
-          wantFocus = false;
-          focusFirstInvalid();
+    press.run(() =>
+      ctx.event('submit', {}, { report: (err) => !(err.code === 'action.invalidInput' && field(ctx.node().display, 'valid') !== true) }).then((r) => {
+        if (r !== undefined && !r.ok && field(ctx.node().display, 'valid') !== true) {
+          wantFocus = true;
+          // The tree that marks the attempt may already be drawn.
+          if (field(ctx.node().display, 'attempted') === true) {
+            wantFocus = false;
+            focusFirstInvalid();
+          }
         }
-      }
-    });
+      }),
+    );
   };
   submit.addEventListener('click', doSubmit);
   cancel.addEventListener('click', () => {
@@ -98,6 +169,9 @@ export const form: ControlRenderer = (ctx) => {
         ctx.afterPaint(focusFirstInvalid);
       }
     },
+    dispose() {
+      press.dispose();
+    },
   };
 };
 
@@ -108,9 +182,10 @@ export const button: ControlRenderer = (ctx) => {
   const iconSlot = h('span', { class: 'oad-c-button-icon', attrs: { hidden: true } });
   const label = h('span', { attrs: { dir: 'auto' } });
   const element = h('button', { class: 'oad-btn oad-c-button', attrs: { type: 'button' } }, iconSlot, label);
+  const press = onePress(ctx, element);
   let iconName: string | undefined;
   element.addEventListener('click', () => {
-    void ctx.event('press', {});
+    press.run(() => ctx.event('press', {}));
   });
   return {
     element,
@@ -131,9 +206,17 @@ export const button: ControlRenderer = (ctx) => {
         if (svg !== null) iconSlot.append(svg);
         setAttr(iconSlot, 'hidden', svg === null);
       }
+      // A button asked to show its icon alone does so when it has one; its label stays its name, and is shown as a tip
+      // while the pointer rests on it or keyboard focus is on it. Without an icon it shows its label.
+      const iconOnly = bool(node.props, 'iconOnly') && !iconSlot.hidden;
+      element.classList.toggle('oad-c-button--icon', iconOnly);
+      label.classList.toggle('oad-c-button-tip', iconOnly);
       // In a cell under a header a button with an icon shows the icon alone; its label stays for assistive technology.
-      label.classList.toggle('oad-visually-hidden', !iconSlot.hidden && inHeadedCell(ctx));
+      label.classList.toggle('oad-visually-hidden', !iconOnly && !iconSlot.hidden && inHeadedCell(ctx));
       element.disabled = node.disabled;
+    },
+    dispose() {
+      press.dispose();
     },
   };
 };

@@ -9,6 +9,7 @@ import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { bool, field, fieldNum, int, oneOf } from '../paint/tree.ts';
 import { CORE, arrowMove, keyed, labelOf, setText, text } from './common.ts';
+import { headerActions, place } from './header.ts';
 
 const SPACING = ['small', 'medium', 'large'] as const;
 const EMPHASIS = ['high', 'medium', 'low'] as const;
@@ -71,6 +72,8 @@ export const group: ControlRenderer = (ctx) => {
   const head = h('div', { class: 'oad-c-group-head' }, heading, description);
   const body = h('div', { class: 'oad-c-group-body' });
   const element = h('section', { class: 'oad-c-group' }, head, body);
+  // The section's actions share the title's line; the description stays under it.
+  const actions = headerActions(ctx, () => (heading.hidden ? null : heading));
   return {
     element,
     update(node) {
@@ -80,13 +83,19 @@ export const group: ControlRenderer = (ctx) => {
       setText(description, desc);
       setAttr(heading, 'hidden', title === '');
       setAttr(description, 'hidden', desc === '');
-      setAttr(head, 'hidden', title === '' && desc === '');
+      const acts = actions.update(node, title);
+      place(actions, head, heading, acts);
+      head.classList.toggle('oad-c-headline', acts);
+      setAttr(head, 'hidden', title === '' && desc === '' && !acts);
       setAttr(element, 'aria-labelledby', title === '' ? null : headingId);
       setAttr(element, 'role', title === '' ? 'group' : null);
       const emphasis = groupEmphasis(node.props['emphasis'], ctx.ancestors());
       setAttr(element, 'data-emphasis', emphasis);
       setAttr(element, 'data-asked', oneOf(node.props['emphasis'], EMPHASIS, 'medium') === emphasis ? null : 'high');
       ctx.children(body, node.children);
+    },
+    dispose() {
+      actions.dispose();
     },
   };
 };

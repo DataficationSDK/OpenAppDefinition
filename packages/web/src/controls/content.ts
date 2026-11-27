@@ -10,6 +10,7 @@ import { bool, fieldStr, int, num, obj, oneOf, str } from '../paint/tree.ts';
 import { isIsoDate, isIsoStamp } from '../paint/format.ts';
 import { TONES, TONE_ICON, TONE_WORDS, labelOf, setText, text } from './common.ts';
 import type { Tone } from './common.ts';
+import { actionNodes, headerActions, place } from './header.ts';
 
 /** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
 function held(fn: () => void): void {
@@ -279,7 +280,13 @@ export const alert: ControlRenderer = (ctx) => {
   const title = h('span', { attrs: { dir: 'auto' } });
   const message = h('p', { class: 'oad-c-alert-message', attrs: { dir: 'auto' } });
   const dismiss = h('button', { class: 'oad-btn oad-btn--quiet oad-btn--small oad-icon-btn', attrs: { type: 'button', 'aria-label': 'Dismiss' } }, ctx.icon('close'));
-  const element = h('div', { class: 'oad-notice oad-c-alert' }, iconSlot, h('div', { class: 'oad-grow' }, h('p', { class: 'oad-strong' }, toneWords, title), message), dismiss);
+  const strong = h('p', { class: 'oad-strong' }, toneWords, title);
+  const grow = h('div', { class: 'oad-grow' }, strong, message);
+  const element = h('div', { class: 'oad-notice oad-c-alert' }, iconSlot, grow, dismiss);
+  // With actions, the title and message are one block and the actions follow it on its line, or under it when there is no room;
+  // the control to dismiss stays apart, after both.
+  const textBlock = h('div', { class: 'oad-c-alert-text' });
+  const actions = headerActions(ctx, () => (textBlock.parentNode === grow ? textBlock : null));
   let tone: Tone | undefined;
   dismiss.addEventListener('click', () => {
     if (bool(ctx.node().props, 'dismissible')) void ctx.event('dismiss', {});
@@ -303,6 +310,19 @@ export const alert: ControlRenderer = (ctx) => {
       setText(message, m);
       setAttr(message, 'hidden', m === '');
       setAttr(dismiss, 'hidden', !(bool(node.props, 'dismissible') && ctx.can('dismiss')));
+      const has = actionNodes(node).length > 0;
+      if (has && textBlock.parentNode !== grow) {
+        textBlock.append(strong, message);
+        grow.replaceChildren(textBlock);
+      } else if (!has && textBlock.parentNode === grow) {
+        grow.replaceChildren(strong, message);
+      }
+      const acts = actions.update(node, labelOf(node));
+      place(actions, grow, textBlock, acts);
+      grow.classList.toggle('oad-c-headline', acts);
+    },
+    dispose() {
+      actions.dispose();
     },
   };
 };

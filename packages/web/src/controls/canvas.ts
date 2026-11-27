@@ -24,6 +24,7 @@ import type { Json, ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { fieldNum, fieldStr, isPlain, list, num, str } from '../paint/tree.ts';
 import { labelOf, setText } from './common.ts';
+import { labelHeadline } from './header.ts';
 
 /** Tells the page a picture from the internet was held; what the page does with it never changes the drawing. */
 function held(fn: () => void): void {
@@ -179,6 +180,7 @@ export const canvas: ControlRenderer = (ctx) => {
   const summary = h('p', { class: 'oad-visually-hidden', attrs: { id: summaryId, 'aria-live': 'polite' } });
   const frame = h('div', { class: 'oad-c-canvas-frame' }, board);
   const element = h('div', { class: 'oad-c-canvas' }, frame, summary);
+  const headline = labelHeadline(ctx);
   let shapes: CanvasShape[] = [];
   let aspect = 1;
   let background: string | undefined;
@@ -457,6 +459,7 @@ export const canvas: ControlRenderer = (ctx) => {
       setAttr(board, 'aria-label', label);
       setAttr(board, 'tabindex', interactive ? 0 : -1);
       setText(board, label);
+      headline.update(node, labelOf(node), element);
       const sum = clean(str(node.props, 'summary') ?? '', 1000);
       setText(summary, sum);
       setAttr(board, 'aria-describedby', sum === '' ? null : summaryId);
@@ -472,6 +475,7 @@ export const canvas: ControlRenderer = (ctx) => {
       moveWaiting = undefined;
       observer?.disconnect();
       images.clear();
+      headline.dispose();
     },
   };
 };

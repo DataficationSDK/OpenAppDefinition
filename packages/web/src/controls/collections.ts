@@ -8,12 +8,14 @@ import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer, RenderContext } from '../paint/types.ts';
 import { field, fieldNum, fieldStr, isPlain, list, oneOf, records, slot } from '../paint/tree.ts';
 import { CORE, columnDigits, formatCell, fromInteractive, keyed, labelOf, setText, text } from './common.ts';
+import { labelHeadline } from './header.ts';
 
 export const listControl: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const ul = h('ul', { class: 'oad-c-list-items', attrs: { role: 'list' } });
   const empty = h('p', { class: 'oad-c-empty oad-muted', attrs: { hidden: true, dir: 'auto' } });
   const element = h('div', { class: 'oad-c-list' }, ul, empty);
+  const headline = labelHeadline(ctx);
   const items = new Map<string, HTMLElement>();
   let selectable = false;
 
@@ -49,6 +51,7 @@ export const listControl: ControlRenderer = (ctx) => {
       selectable = ctx.can('select') && ctx.handles('select');
       const label = labelOf(node);
       setAttr(ul, 'aria-label', label === '' ? null : label);
+      headline.update(node, label, element);
       const instances = slot(node, 'item');
       keyed(
         ul,
@@ -68,6 +71,9 @@ export const listControl: ControlRenderer = (ctx) => {
       setText(empty, text(node, 'empty', 500) || 'Nothing to show yet.');
       setAttr(empty, 'hidden', !isEmpty);
       setAttr(ul, 'hidden', isEmpty);
+    },
+    dispose() {
+      headline.dispose();
     },
   };
 };
@@ -156,6 +162,7 @@ export const table: ControlRenderer = (ctx) => {
   const pager = h('nav', { class: 'oad-c-pager', attrs: { hidden: true } }, pageText, prev, next);
   const box = h('div', { class: 'oad-c-table-box' }, wrap, empty, pager);
   const element = h('div', { class: 'oad-c-table' }, box);
+  const headline = labelHeadline(ctx);
   const heads = new Map<string, HTMLElement>();
   const rows = new Map<string, HTMLElement>();
   const drawn = new WeakMap<HTMLElement, string>();
@@ -236,6 +243,7 @@ export const table: ControlRenderer = (ctx) => {
       setText(caption, label);
       setAttr(caption, 'hidden', label === '');
       setAttr(pager, 'aria-label', label === '' ? 'Pages' : `Pages of ${label}`);
+      headline.update(node, label, element);
       setAttr(element, 'data-selectable', selectable);
       setAttr(element, 'data-multiple', selectable && multiple);
       setAttr(element, 'data-disabled', node.disabled);
@@ -405,6 +413,7 @@ export const table: ControlRenderer = (ctx) => {
     },
     dispose() {
       observer?.disconnect();
+      headline.dispose();
     },
   };
 
