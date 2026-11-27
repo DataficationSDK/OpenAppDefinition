@@ -1,0 +1,54 @@
+/**
+ * Component gallery, driven end to end through the reference host: it opens
+ * without asking for anything, its nine sections each show their page, every
+ * control of the core catalog is drawn on one page or another, and the form
+ * adds a note only when it has a title.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { start, visibleNodes } from './drive.ts';
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+const EXAMPLE = 'component-gallery';
+const SECTIONS = ['Overview', 'Words and figures', 'Inputs', 'Forms and actions', 'Lists and tables', 'Charts', 'Diagrams', 'Layout', 'Canvas'];
+const CORE_CONTROLS = Object.entries((JSON.parse(readFileSync(join(repo, 'catalogs/core/core.oadcatalog.json'), 'utf8')) as { contracts: Record<string, { kind: string }> }).contracts)
+  .filter(([, c]) => c.kind === 'control')
+  .map(([name]) => `org.openappdefinition.core:${name}`)
+  .sort();
+
+test('the gallery opens asking for nothing, with its nine pages as its sections', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  assert.equal(app.ready.ok, true, 'it opens with nothing allowed');
+  assert.deepEqual(app.page.sections(), SECTIONS);
+  assert.equal(app.page.view, 'overview');
+});
+
+test('every control of the core catalog is drawn on one page or another, the image once a picture is chosen', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  const seen = new Set<string>();
+  for (const section of SECTIONS) {
+    await app.page.chooseSection(section);
+    assert.equal(app.page.section, section);
+    assert.equal(app.page.titles()[0], section === 'Overview' ? 'Component gallery' : section);
+    for (const n of visibleNodes(app.page.tree())) seen.add(n.control);
+  }
+  assert.equal(CORE_CONTROLS.length, 30);
+  // The image shows the pictures a person chooses in the file input, one for each.
+  assert.deepEqual(CORE_CONTROLS.filter((c) => !seen.has(c)), ['org.openappdefinition.core:image']);
+  assert.match(readFileSync(join(repo, 'examples', EXAMPLE, `${EXAMPLE}.oad.json`), 'utf8'), /"control": "core:image",\s*"each": \{\s*"in": "state\.pictures/);
+});
+
+test('the form adds a note only once it has a title', async (t) => {
+  const app = await start(t, { example: EXAMPLE, approve: 'none' });
+  await app.page.chooseSection('Forms and actions');
+  await app.page.submit();
+  assert.equal(app.page.shows('No notes yet. Add one with the form above.'), true, 'an empty title adds nothing');
+  await app.page.input({ control: 'textInput', text: 'Title' }, 'Ask about the venue');
+  await app.page.submit();
+  await app.page.waitFor((p) => p.shows('Ask about the venue'), 'the note in the list');
+  assert.equal(app.page.shows('No notes yet. Add one with the form above.'), false);
+});

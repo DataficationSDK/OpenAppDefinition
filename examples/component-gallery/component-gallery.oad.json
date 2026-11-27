@@ -1,0 +1,3179 @@
+{
+  "$schema": "https://openappdefinition.org/schema/0.2/definition.schema.json",
+  "oad": "0.2",
+  "id": "com.example.component-gallery",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Component gallery",
+    "description": "Every built-in control of the core catalog on seven pages, each with a live example to try."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "types": {
+    "Member": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "team": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "joined": {
+          "type": "string",
+          "format": "date"
+        },
+        "salary": {
+          "type": "number"
+        },
+        "booked": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "team",
+        "role",
+        "joined",
+        "salary",
+        "booked",
+        "active"
+      ],
+      "additionalProperties": false
+    },
+    "Quarter": {
+      "type": "object",
+      "properties": {
+        "quarter": {
+          "type": "string"
+        },
+        "north": {
+          "type": "number"
+        },
+        "south": {
+          "type": "number"
+        },
+        "online": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "quarter",
+        "north",
+        "south",
+        "online"
+      ],
+      "additionalProperties": false
+    },
+    "Month": {
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string"
+        },
+        "web": {
+          "type": "number"
+        },
+        "mobile": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "month",
+        "web",
+        "mobile"
+      ],
+      "additionalProperties": false
+    },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "hours": {
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "hours",
+        "score"
+      ],
+      "additionalProperties": false
+    },
+    "Note": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "idea",
+            "task",
+            "question"
+          ]
+        },
+        "addedOn": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "kind",
+        "addedOn"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "members": {
+      "type": "Member[]",
+      "description": "The sample team shown by the list and the table.",
+      "initial": [
+        {
+          "id": "m1",
+          "name": "Amara Okafor",
+          "team": "Design",
+          "role": "Product designer",
+          "joined": "2021-03-15",
+          "salary": 98000,
+          "booked": 0.82,
+          "active": true
+        },
+        {
+          "id": "m2",
+          "name": "Ben Carter",
+          "team": "Engineering",
+          "role": "Backend engineer",
+          "joined": "2019-07-01",
+          "salary": 124000,
+          "booked": 0.91,
+          "active": true
+        },
+        {
+          "id": "m3",
+          "name": "Chloe Nguyen",
+          "team": "Engineering",
+          "role": "Frontend engineer",
+          "joined": "2022-11-07",
+          "salary": 112000,
+          "booked": 0.76,
+          "active": true
+        },
+        {
+          "id": "m4",
+          "name": "Diego Ramos",
+          "team": "Support",
+          "role": "Support lead",
+          "joined": "2018-01-22",
+          "salary": 87000,
+          "booked": 0.68,
+          "active": true
+        },
+        {
+          "id": "m5",
+          "name": "Elif Kaya",
+          "team": "Design",
+          "role": "Researcher",
+          "joined": "2023-05-30",
+          "salary": 91000,
+          "booked": 0.59,
+          "active": false
+        },
+        {
+          "id": "m6",
+          "name": "Farah Siddiqui",
+          "team": "Sales",
+          "role": "Account executive",
+          "joined": "2020-09-14",
+          "salary": 105000,
+          "booked": 0.88,
+          "active": true
+        },
+        {
+          "id": "m7",
+          "name": "George Miller",
+          "team": "Sales",
+          "role": "Sales manager",
+          "joined": "2017-04-03",
+          "salary": 131000,
+          "booked": 0.73,
+          "active": true
+        },
+        {
+          "id": "m8",
+          "name": "Hana Sato",
+          "team": "Engineering",
+          "role": "Data engineer",
+          "joined": "2024-02-19",
+          "salary": 118000,
+          "booked": 0.95,
+          "active": false
+        }
+      ]
+    },
+    "sales": {
+      "type": "Quarter[]",
+      "description": "Sample sales by quarter and region, for the charts.",
+      "initial": [
+        {
+          "quarter": "Q1",
+          "north": 42000,
+          "south": 31000,
+          "online": 18000
+        },
+        {
+          "quarter": "Q2",
+          "north": 46000,
+          "south": 29000,
+          "online": 24000
+        },
+        {
+          "quarter": "Q3",
+          "north": 51000,
+          "south": 34000,
+          "online": 31000
+        },
+        {
+          "quarter": "Q4",
+          "north": 58000,
+          "south": 38000,
+          "online": 42000
+        }
+      ]
+    },
+    "traffic": {
+      "type": "Month[]",
+      "description": "Sample visits by month, for the charts.",
+      "initial": [
+        {
+          "month": "Jan",
+          "web": 3200,
+          "mobile": 1800
+        },
+        {
+          "month": "Feb",
+          "web": 3500,
+          "mobile": 2100
+        },
+        {
+          "month": "Mar",
+          "web": 3900,
+          "mobile": 2600
+        },
+        {
+          "month": "Apr",
+          "web": 4100,
+          "mobile": 3000
+        },
+        {
+          "month": "May",
+          "web": 4600,
+          "mobile": 3700
+        },
+        {
+          "month": "Jun",
+          "web": 5200,
+          "mobile": 4300
+        },
+        {
+          "month": "Jul",
+          "web": 5000,
+          "mobile": 4800
+        },
+        {
+          "month": "Aug",
+          "web": 5600,
+          "mobile": 5500
+        }
+      ]
+    },
+    "study": {
+      "type": "Session[]",
+      "description": "Sample hours of practice against test scores, for the scatter chart.",
+      "initial": [
+        {
+          "hours": 1,
+          "score": 52
+        },
+        {
+          "hours": 2,
+          "score": 55
+        },
+        {
+          "hours": 3,
+          "score": 61
+        },
+        {
+          "hours": 3.5,
+          "score": 58
+        },
+        {
+          "hours": 4,
+          "score": 66
+        },
+        {
+          "hours": 5,
+          "score": 70
+        },
+        {
+          "hours": 6,
+          "score": 74
+        },
+        {
+          "hours": 7,
+          "score": 73
+        },
+        {
+          "hours": 8,
+          "score": 81
+        },
+        {
+          "hours": 9,
+          "score": 88
+        },
+        {
+          "hours": 10,
+          "score": 90
+        }
+      ]
+    },
+    "notes": {
+      "type": "Note[]",
+      "initial": [],
+      "description": "Notes added with the form on the Forms and actions page."
+    },
+    "pictures": {
+      "type": "core:FileRef[]",
+      "initial": [],
+      "description": "Pictures chosen with the file input on the Inputs page."
+    }
+  },
+  "actions": {
+    "addNote": {
+      "description": "Add a note to the list on the Forms and actions page.",
+      "input": {
+        "title": {
+          "type": "string",
+          "description": "What the note says."
+        },
+        "kind": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "task",
+              "question"
+            ]
+          },
+          "description": "idea, task or question.",
+          "default": "idea"
+        }
+      },
+      "require": [
+        {
+          "that": "size(trim(input.title)) > 0",
+          "message": "Give the note a title."
+        }
+      ],
+      "steps": [
+        {
+          "append": "state.notes",
+          "value": {
+            "id": "=uuid()",
+            "title": "=trim(input.title)",
+            "kind": "=input.kind",
+            "addedOn": "=env.today"
+          }
+        }
+      ]
+    },
+    "clearNotes": {
+      "description": "Remove every note from the list.",
+      "steps": [
+        {
+          "set": "state.notes",
+          "to": []
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "overview",
+      "navigation": [
+        {
+          "view": "overview",
+          "label": "Overview"
+        },
+        {
+          "view": "words",
+          "label": "Words and figures"
+        },
+        {
+          "view": "inputs",
+          "label": "Inputs"
+        },
+        {
+          "view": "actions",
+          "label": "Forms and actions"
+        },
+        {
+          "view": "data",
+          "label": "Lists and tables"
+        },
+        {
+          "view": "charts",
+          "label": "Charts"
+        },
+        {
+          "view": "diagrams",
+          "label": "Diagrams"
+        },
+        {
+          "view": "layout",
+          "label": "Layout"
+        },
+        {
+          "view": "canvas",
+          "label": "Canvas"
+        }
+      ],
+      "views": {
+        "overview": {
+          "title": "Component gallery",
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:text",
+                "props": {
+                  "value": "Every built-in control of the core catalog, grouped on eight pages. Each example is live: type, pick, drag and press to see what it does."
+                }
+              },
+              {
+                "control": "core:grid",
+                "props": {
+                  "columns": 3
+                },
+                "children": [
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Controls",
+                      "value": 30
+                    }
+                  },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Pages",
+                      "value": 8
+                    }
+                  },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Catalog",
+                      "value": "core 0.2"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:grid",
+                "props": {
+                  "columns": 2
+                },
+                "children": [
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Words and figures",
+                      "description": "heading, text, icon, badge, stat, progress, alert"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Words and figures",
+                          "view": "words"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Inputs",
+                      "description": "textInput, numberInput, dateInput, toggle, choice, multiChoice, slider, fileInput, image"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Inputs",
+                          "view": "inputs"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Forms and actions",
+                      "description": "form, button, link, dialog"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Forms and actions",
+                          "view": "actions"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Lists and tables",
+                      "description": "list, table"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Lists and tables",
+                          "view": "data"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Charts",
+                      "description": "chart: bar, line, area, pie and scatter"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Charts",
+                          "view": "charts"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Diagrams",
+                      "description": "diagram: boxes and connections the host lays out, with groups, kinds, a selection and a highlight"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Diagrams",
+                          "view": "diagrams"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Layout",
+                      "description": "stack, grid, group, tabs, divider"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Layout",
+                          "view": "layout"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Canvas",
+                      "description": "canvas: shapes, the pointer and keys"
+                    },
+                    "children": [
+                      {
+                        "control": "core:link",
+                        "props": {
+                          "label": "Open Canvas",
+                          "view": "canvas"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "words": {
+          "title": "Words and figures",
+          "state": {
+            "done": {
+              "type": "number",
+              "initial": 35,
+              "description": "How far the sample upload has come, out of 100."
+            },
+            "hidden": {
+              "type": "boolean",
+              "initial": false,
+              "description": "Whether the alert that can be dismissed was dismissed."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Heading",
+                  "description": "core:heading. A title at one of three levels."
+                },
+                "children": [
+                  {
+                    "control": "core:heading",
+                    "props": {
+                      "value": "Level 1, the main title of a view",
+                      "level": 1
+                    }
+                  },
+                  {
+                    "control": "core:heading",
+                    "props": {
+                      "value": "Level 2, a section",
+                      "level": 2
+                    }
+                  },
+                  {
+                    "control": "core:heading",
+                    "props": {
+                      "value": "Level 3, a subsection",
+                      "level": 3
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Text",
+                  "description": "core:text. Words in one of three styles."
+                },
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Body: the style for most of what a person reads in an app."
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Emphasis: for the words that matter most in a row or a card.",
+                      "style": "emphasis"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Caption: for a quiet note beside or below something else.",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Icon",
+                  "description": "core:icon. A small symbol named by its meaning. These are the names every host knows."
+                },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "large",
+                      "align": "center"
+                    },
+                    "children": [
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "47 names"
+                        }
+                      },
+                      {
+                        "control": "core:stack",
+                        "each": {
+                          "in": "['add', 'remove', 'edit', 'delete', 'close', 'check', 'search', 'filter', 'sort', 'menu', 'more', 'back', 'forward', 'up', 'down', 'home', 'settings', 'user', 'users', 'calendar', 'clock', 'location', 'camera', 'image', 'file', 'attach', 'download', 'upload', 'share', 'copy', 'link', 'mail', 'phone', 'chat', 'notification', 'star', 'heart', 'info', 'help', 'warning', 'error', 'success', 'lock', 'play', 'pause', 'stop', 'refresh']",
+                          "as": "name",
+                          "key": "name"
+                        },
+                        "props": {
+                          "direction": "horizontal",
+                          "gap": "small",
+                          "align": "center"
+                        },
+                        "children": [
+                          {
+                            "control": "core:icon",
+                            "props": {
+                              "name": "=name"
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "=name",
+                              "style": "caption"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Badge",
+                  "description": "core:badge. A status or a count in one of five tones."
+                },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "small",
+                      "align": "center"
+                    },
+                    "children": [
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Neutral",
+                          "tone": "neutral"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Info",
+                          "tone": "info"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Success",
+                          "tone": "success"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Warning",
+                          "tone": "warning"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Danger",
+                          "tone": "danger"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "12 new",
+                          "tone": "info"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Stat",
+                  "description": "core:stat. One key figure, as a number, money, a percentage or text, with the way it is moving."
+                },
+                "children": [
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 4
+                    },
+                    "children": [
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Revenue",
+                          "value": 48250,
+                          "format": "currency",
+                          "currency": "USD",
+                          "trend": {
+                            "direction": "up",
+                            "label": "12% up on last month",
+                            "sentiment": "positive"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Conversion",
+                          "value": 0.184,
+                          "format": "percent",
+                          "trend": {
+                            "direction": "down",
+                            "label": "2 points down",
+                            "sentiment": "negative"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Open tickets",
+                          "value": 37,
+                          "trend": {
+                            "direction": "flat",
+                            "label": "No change",
+                            "sentiment": "neutral"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Plan",
+                          "value": "Team"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Progress",
+                  "description": "core:progress. How far something has come, or that work is under way when the amount is not known."
+                },
+                "children": [
+                  {
+                    "control": "core:progress",
+                    "props": {
+                      "label": "Upload",
+                      "value": "=view.done",
+                      "max": 100
+                    }
+                  },
+                  {
+                    "control": "core:slider",
+                    "props": {
+                      "label": "Drag to move the upload bar",
+                      "min": 0,
+                      "max": 100,
+                      "step": 5
+                    },
+                    "bind": {
+                      "value": "view.done"
+                    }
+                  },
+                  {
+                    "control": "core:progress",
+                    "props": {
+                      "label": "Steps today",
+                      "value": 6200,
+                      "max": 10000
+                    }
+                  },
+                  {
+                    "control": "core:progress",
+                    "props": {
+                      "label": "Working out the size of the folder"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Alert",
+                  "description": "core:alert. Says that something needs attention, failed or worked, in one of four tones."
+                },
+                "children": [
+                  {
+                    "control": "core:alert",
+                    "when": "!view.hidden",
+                    "props": {
+                      "title": "Your export is being prepared",
+                      "message": "This one can be dismissed with its close control.",
+                      "tone": "info",
+                      "dismissible": true
+                    },
+                    "on": {
+                      "dismiss": {
+                        "set": "view.hidden",
+                        "to": true
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:button",
+                    "when": "view.hidden",
+                    "props": {
+                      "label": "Show the dismissed alert again",
+                      "emphasis": "low"
+                    },
+                    "on": {
+                      "press": {
+                        "set": "view.hidden",
+                        "to": false
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:alert",
+                    "props": {
+                      "title": "Saved",
+                      "message": "Your changes are stored.",
+                      "tone": "success"
+                    }
+                  },
+                  {
+                    "control": "core:alert",
+                    "props": {
+                      "title": "Storage is almost full",
+                      "message": "You have used 92% of your space.",
+                      "tone": "warning"
+                    }
+                  },
+                  {
+                    "control": "core:alert",
+                    "props": {
+                      "title": "Payment failed",
+                      "message": "The card was declined. Try another card.",
+                      "tone": "danger"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "inputs": {
+          "title": "Inputs",
+          "state": {
+            "name": {
+              "type": "string?",
+              "description": "The name being typed."
+            },
+            "email": {
+              "type": "string?",
+              "description": "The email address being typed."
+            },
+            "secret": {
+              "type": "string?",
+              "description": "The password being typed."
+            },
+            "about": {
+              "type": "string?",
+              "description": "The longer text being typed."
+            },
+            "qty": {
+              "type": "number?",
+              "initial": 2,
+              "description": "How many items."
+            },
+            "price": {
+              "type": "number?",
+              "initial": 4.5,
+              "description": "The price of one item."
+            },
+            "day": {
+              "type": "string?",
+              "initial": "=env.today",
+              "description": "The day picked."
+            },
+            "moment": {
+              "type": "string?",
+              "description": "The day and time picked."
+            },
+            "alarm": {
+              "type": "string?",
+              "description": "The time of day picked."
+            },
+            "summary": {
+              "type": "boolean",
+              "initial": true,
+              "description": "Whether the weekly summary is on."
+            },
+            "size": {
+              "type": "string?",
+              "initial": "m",
+              "description": "The size picked."
+            },
+            "city": {
+              "type": "string?",
+              "description": "The city picked."
+            },
+            "toppings": {
+              "type": "string[]",
+              "initial": [
+                "cheese"
+              ],
+              "description": "The toppings picked."
+            },
+            "volume": {
+              "type": "number",
+              "initial": 40,
+              "description": "The volume set with the slider."
+            }
+          },
+          "body": {
+            "control": "core:grid",
+            "props": {
+              "columns": 2,
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Text input",
+                  "description": "core:textInput. A line of text, an email address, a password, or several lines."
+                },
+                "children": [
+                  {
+                    "control": "core:textInput",
+                    "props": {
+                      "label": "Name",
+                      "hint": "As it should appear on your badge"
+                    },
+                    "bind": {
+                      "value": "view.name"
+                    }
+                  },
+                  {
+                    "control": "core:textInput",
+                    "props": {
+                      "label": "Email",
+                      "kind": "email"
+                    },
+                    "bind": {
+                      "value": "view.email"
+                    }
+                  },
+                  {
+                    "control": "core:textInput",
+                    "props": {
+                      "label": "Password",
+                      "kind": "secret"
+                    },
+                    "bind": {
+                      "value": "view.secret"
+                    }
+                  },
+                  {
+                    "control": "core:textInput",
+                    "props": {
+                      "label": "About you",
+                      "multiline": true,
+                      "maxLength": 200,
+                      "hint": "Up to 200 characters"
+                    },
+                    "bind": {
+                      "value": "view.about"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`Hello, ${size(trim(default(view.name, ''))) == 0 ? 'stranger' : trim(view.name)}. You have typed ${size(default(view.about, ''))} of 200 characters about yourself.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Date input",
+                  "description": "core:dateInput. A day, a day with a time, or a time of day."
+                },
+                "children": [
+                  {
+                    "control": "core:dateInput",
+                    "props": {
+                      "label": "Day",
+                      "mode": "date"
+                    },
+                    "bind": {
+                      "value": "view.day"
+                    }
+                  },
+                  {
+                    "control": "core:dateInput",
+                    "props": {
+                      "label": "Day and time",
+                      "mode": "datetime"
+                    },
+                    "bind": {
+                      "value": "view.moment"
+                    }
+                  },
+                  {
+                    "control": "core:dateInput",
+                    "props": {
+                      "label": "Time of day",
+                      "mode": "time"
+                    },
+                    "bind": {
+                      "value": "view.alarm"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=view.day == null ? 'No day picked.' : `The day is ${formatDate(view.day, 'long')}.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Choice",
+                  "description": "core:choice. One option of several. The host picks the form that suits how many there are."
+                },
+                "children": [
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Size",
+                      "options": [
+                        {
+                          "value": "s",
+                          "label": "Small"
+                        },
+                        {
+                          "value": "m",
+                          "label": "Medium"
+                        },
+                        {
+                          "value": "l",
+                          "label": "Large"
+                        }
+                      ]
+                    },
+                    "bind": {
+                      "value": "view.size"
+                    }
+                  },
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Nearest office",
+                      "hint": "Eight options",
+                      "options": [
+                        {
+                          "value": "Amsterdam",
+                          "label": "Amsterdam"
+                        },
+                        {
+                          "value": "Austin",
+                          "label": "Austin"
+                        },
+                        {
+                          "value": "Lagos",
+                          "label": "Lagos"
+                        },
+                        {
+                          "value": "Lisbon",
+                          "label": "Lisbon"
+                        },
+                        {
+                          "value": "Osaka",
+                          "label": "Osaka"
+                        },
+                        {
+                          "value": "Santiago",
+                          "label": "Santiago"
+                        },
+                        {
+                          "value": "Sydney",
+                          "label": "Sydney"
+                        },
+                        {
+                          "value": "Toronto",
+                          "label": "Toronto"
+                        }
+                      ]
+                    },
+                    "bind": {
+                      "value": "view.city"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`Size ${upper(default(view.size, 'none'))}, office ${default(view.city, 'not picked')}.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Multiple choice",
+                  "description": "core:multiChoice. Any number of options."
+                },
+                "children": [
+                  {
+                    "control": "core:multiChoice",
+                    "props": {
+                      "label": "Toppings",
+                      "options": [
+                        {
+                          "value": "cheese",
+                          "label": "Cheese"
+                        },
+                        {
+                          "value": "mushroom",
+                          "label": "Mushroom"
+                        },
+                        {
+                          "value": "olive",
+                          "label": "Olive"
+                        },
+                        {
+                          "value": "pepper",
+                          "label": "Pepper"
+                        },
+                        {
+                          "value": "basil",
+                          "label": "Basil"
+                        }
+                      ]
+                    },
+                    "bind": {
+                      "value": "view.toppings"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=size(view.toppings) == 0 ? 'Nothing picked.' : `Picked: ${join(view.toppings, ', ')}.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Number input",
+                  "description": "core:numberInput. A number within bounds, plain or as money."
+                },
+                "children": [
+                  {
+                    "control": "core:numberInput",
+                    "props": {
+                      "label": "Quantity",
+                      "min": 1,
+                      "max": 20,
+                      "step": 1,
+                      "hint": "From 1 to 20"
+                    },
+                    "bind": {
+                      "value": "view.qty"
+                    }
+                  },
+                  {
+                    "control": "core:numberInput",
+                    "props": {
+                      "label": "Price each",
+                      "min": 0,
+                      "step": 0.5,
+                      "format": "currency",
+                      "currency": "USD"
+                    },
+                    "bind": {
+                      "value": "view.price"
+                    }
+                  },
+                  {
+                    "control": "core:stat",
+                    "props": {
+                      "label": "Total",
+                      "value": "=default(view.qty, 0) * default(view.price, 0)",
+                      "format": "currency",
+                      "currency": "USD"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "File input and image",
+                  "description": "core:fileInput lets a person choose files or take a photo. core:image draws a picture, here the ones chosen."
+                },
+                "children": [
+                  {
+                    "control": "core:fileInput",
+                    "props": {
+                      "label": "Pictures",
+                      "accept": [
+                        "image"
+                      ],
+                      "multiple": true
+                    },
+                    "bind": {
+                      "value": "state.pictures"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "when": "size(state.pictures) == 0",
+                    "props": {
+                      "value": "Choose a picture and it is drawn here. It stays on this device.",
+                      "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:grid",
+                    "when": "size(state.pictures) > 0",
+                    "props": {
+                      "columns": 3,
+                      "gap": "small"
+                    },
+                    "children": [
+                      {
+                        "control": "core:image",
+                        "each": {
+                          "in": "state.pictures.filter(p, has(p.uri))",
+                          "as": "picture",
+                          "key": "picture.id"
+                        },
+                        "props": {
+                          "source": "=picture.uri",
+                          "alt": "=picture.name",
+                          "fit": "cover",
+                          "size": "medium"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:button",
+                    "when": "size(state.pictures) > 0",
+                    "props": {
+                      "label": "Remove the pictures",
+                      "emphasis": "low"
+                    },
+                    "on": {
+                      "press": {
+                        "set": "state.pictures",
+                        "to": []
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Slider",
+                  "description": "core:slider. A number in a range, set by dragging."
+                },
+                "children": [
+                  {
+                    "control": "core:slider",
+                    "props": {
+                      "label": "Volume",
+                      "min": 0,
+                      "max": 100,
+                      "step": 5
+                    },
+                    "bind": {
+                      "value": "view.volume"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=view.volume == 0 ? 'Muted.' : `Volume is at ${view.volume} of 100.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Toggle",
+                  "description": "core:toggle. One thing that is on or off."
+                },
+                "children": [
+                  {
+                    "control": "core:toggle",
+                    "props": {
+                      "label": "Send me a weekly summary"
+                    },
+                    "bind": {
+                      "value": "view.summary"
+                    }
+                  },
+                  {
+                    "control": "core:badge",
+                    "props": {
+                      "label": "=view.summary ? 'Summary is on' : 'Summary is off'",
+                      "tone": "=view.summary ? 'success' : 'neutral'"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "actions": {
+          "title": "Forms and actions",
+          "state": {
+            "title": {
+              "type": "string?",
+              "description": "The note's title being typed."
+            },
+            "kind": {
+              "type": "string?",
+              "initial": "idea",
+              "description": "The kind of note being picked."
+            },
+            "pressed": {
+              "type": "string?",
+              "description": "The label of the button pressed last."
+            },
+            "asking": {
+              "type": "boolean",
+              "initial": false,
+              "description": "Whether the dialog that asks before clearing the notes is open."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Form",
+                  "description": "core:form. Inputs that are sent together. It sends only when every input is acceptable: try it with an empty title."
+                },
+                "children": [
+                  {
+                    "control": "core:form",
+                    "props": {
+                      "label": "New note",
+                      "submitLabel": "Add note",
+                      "cancelLabel": "Clear"
+                    },
+                    "on": {
+                      "submit": [
+                        {
+                          "run": "addNote",
+                          "with": {
+                            "title": "=default(view.title, '')",
+                            "kind": "=default(view.kind, 'idea')"
+                          }
+                        },
+                        {
+                          "set": "view.title",
+                          "to": "=null"
+                        }
+                      ],
+                      "cancel": [
+                        {
+                          "set": "view.title",
+                          "to": "=null"
+                        },
+                        {
+                          "set": "view.kind",
+                          "to": "idea"
+                        }
+                      ]
+                    },
+                    "children": [
+                      {
+                        "control": "core:textInput",
+                        "props": {
+                          "label": "Title",
+                          "required": true,
+                          "maxLength": 60
+                        },
+                        "bind": {
+                          "value": "view.title"
+                        }
+                      },
+                      {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Kind",
+                          "options": [
+                            {
+                              "value": "idea",
+                              "label": "Idea"
+                            },
+                            {
+                              "value": "task",
+                              "label": "Task"
+                            },
+                            {
+                              "value": "question",
+                              "label": "Question"
+                            }
+                          ]
+                        },
+                        "bind": {
+                          "value": "view.kind"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:list",
+                    "props": {
+                      "label": "Notes",
+                      "items": "=reverse(state.notes)",
+                      "empty": "No notes yet. Add one with the form above."
+                    },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": {
+                          "direction": "horizontal",
+                          "gap": "small",
+                          "align": "center"
+                        },
+                        "children": [
+                          {
+                            "control": "core:badge",
+                            "props": {
+                              "label": "=default({idea: 'Idea', task: 'Task', question: 'Question'}[item.kind], item.kind)",
+                              "tone": "=item.kind == 'task' ? 'warning' : (item.kind == 'question' ? 'info' : 'success')"
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "=item.title"
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "=formatDate(item.addedOn, 'medium')",
+                              "style": "caption"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Button",
+                  "description": "core:button. Starts something. Three strengths, an icon, and a form for actions that destroy."
+                },
+                "children": [
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "small",
+                      "align": "center"
+                    },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Save",
+                          "emphasis": "high"
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.pressed",
+                            "to": "Save (high emphasis)"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Duplicate",
+                          "emphasis": "medium"
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.pressed",
+                            "to": "Duplicate (medium emphasis)"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Skip",
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.pressed",
+                            "to": "Skip (low emphasis)"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Add",
+                          "icon": "add"
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.pressed",
+                            "to": "Add (with an icon)"
+                          }
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Delete",
+                          "icon": "delete",
+                          "destructive": true
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.pressed",
+                            "to": "Delete (destructive)"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=view.pressed == null ? 'Press a button.' : `You pressed ${view.pressed}.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Link",
+                  "description": "core:link. Goes to another view of the app, or to a web address, which the host shows before leaving."
+                },
+                "children": [
+                  {
+                    "control": "core:link",
+                    "props": {
+                      "label": "Go to the Inputs page",
+                      "view": "inputs"
+                    }
+                  },
+                  {
+                    "control": "core:link",
+                    "props": {
+                      "label": "Visit example.com",
+                      "url": "https://example.com/"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Dialog",
+                  "description": "core:dialog. Asks a short question on top of the view, without leaving it."
+                },
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`There ${plural(size(state.notes), {one: 'is', other: 'are'})} ${size(state.notes)} ${plural(size(state.notes), {one: 'note', other: 'notes'})} in the list above.`"
+                    }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "small"
+                    },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Clear all notes",
+                          "icon": "delete",
+                          "destructive": true
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.asking",
+                            "to": true
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:dialog",
+                    "props": {
+                      "title": "Clear all notes?"
+                    },
+                    "bind": {
+                      "open": "view.asking"
+                    },
+                    "children": [
+                      {
+                        "control": "core:text",
+                        "props": {
+                          "value": "=size(state.notes) == 0 ? 'The list is already empty, so nothing would be removed.' : `This removes ${size(state.notes)} ${plural(size(state.notes), {one: 'note', other: 'notes'})}. It cannot be undone.`"
+                        }
+                      },
+                      {
+                        "control": "core:stack",
+                        "props": {
+                          "direction": "horizontal",
+                          "gap": "small"
+                        },
+                        "children": [
+                          {
+                            "control": "core:button",
+                            "props": {
+                              "label": "Keep them",
+                              "emphasis": "low"
+                            },
+                            "on": {
+                              "press": {
+                                "set": "view.asking",
+                                "to": false
+                              }
+                            }
+                          },
+                          {
+                            "control": "core:button",
+                            "props": {
+                              "label": "Clear all",
+                              "emphasis": "high",
+                              "destructive": true
+                            },
+                            "on": {
+                              "press": [
+                                {
+                                  "run": "clearNotes"
+                                },
+                                {
+                                  "set": "view.asking",
+                                  "to": false
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "data": {
+          "title": "Lists and tables",
+          "state": {
+            "picked": {
+              "type": "string?",
+              "description": "The name of the person picked in the list."
+            },
+            "selected": {
+              "type": "string[]",
+              "initial": [],
+              "description": "The ids of the rows selected in the table."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "List",
+                  "description": "core:list. Items one after another, each drawn by a template the app gives. Pick one."
+                },
+                "children": [
+                  {
+                    "control": "core:list",
+                    "props": {
+                      "label": "Team",
+                      "items": "=slice(state.members, 0, 5)",
+                      "empty": "Nobody here."
+                    },
+                    "slots": {
+                      "item": {
+                        "control": "core:stack",
+                        "props": {
+                          "direction": "horizontal",
+                          "gap": "medium",
+                          "align": "center"
+                        },
+                        "children": [
+                          {
+                            "control": "core:icon",
+                            "props": {
+                              "name": "user"
+                            }
+                          },
+                          {
+                            "control": "core:stack",
+                            "props": {
+                              "gap": "small"
+                            },
+                            "children": [
+                              {
+                                "control": "core:text",
+                                "props": {
+                                  "value": "=item.name",
+                                  "style": "emphasis"
+                                }
+                              },
+                              {
+                                "control": "core:text",
+                                "props": {
+                                  "value": "=item.role",
+                                  "style": "caption"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "control": "core:badge",
+                            "props": {
+                              "label": "=item.team"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "on": {
+                      "select": {
+                        "set": "view.picked",
+                        "to": "=event.item.name"
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=view.picked == null ? 'Pick someone.' : `You picked ${view.picked}.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Table",
+                  "description": "core:table. Records to compare, sort, page through and select. Press a column's heading to sort by it."
+                },
+                "children": [
+                  {
+                    "control": "core:table",
+                    "props": {
+                      "label": "Team",
+                      "items": "=state.members",
+                      "pageSize": 5,
+                      "selection": "multiple",
+                      "columns": [
+                        {
+                          "field": "name",
+                          "label": "Name",
+                          "sortable": true
+                        },
+                        {
+                          "field": "team",
+                          "label": "Team",
+                          "sortable": true
+                        },
+                        {
+                          "field": "joined",
+                          "label": "Joined",
+                          "format": "date",
+                          "sortable": true
+                        },
+                        {
+                          "field": "salary",
+                          "label": "Salary",
+                          "format": "currency",
+                          "currency": "USD",
+                          "sortable": true
+                        },
+                        {
+                          "field": "booked",
+                          "label": "Booked",
+                          "format": "percent",
+                          "sortable": true
+                        },
+                        {
+                          "field": "active",
+                          "label": "Status",
+                          "format": "custom"
+                        }
+                      ],
+                      "empty": "Nobody here."
+                    },
+                    "bind": {
+                      "selected": "view.selected"
+                    },
+                    "slots": {
+                      "cell": {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "=value ? 'Active' : 'On leave'",
+                          "tone": "=value ? 'success' : 'neutral'"
+                        }
+                      },
+                      "actions": {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Clear the selection",
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": {
+                            "set": "view.selected",
+                            "to": "=[]"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=size(view.selected) == 0 ? 'Select rows to see them counted here.' : `${size(view.selected)} selected: ${join(state.members.filter(m, m.id in view.selected).map(m, m.name), ', ')}.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "charts": {
+          "title": "Charts",
+          "state": {
+            "picked": {
+              "type": "string?",
+              "description": "What was picked last in a chart, in words."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:text",
+                "props": {
+                  "value": "=default(view.picked, 'core:chart draws all six of these from lists of records. Press a bar, a point or a slice. The first chart has an action of its own at the end of its header.')",
+                  "style": "caption"
+                }
+              },
+              {
+                "control": "core:grid",
+                "props": {
+                  "columns": 2,
+                  "gap": "large"
+                },
+                "children": [
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Bar",
+                      "description": "Compares categories."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "bar",
+                          "label": "Sales by quarter and region",
+                          "items": "=state.sales",
+                          "category": "quarter",
+                          "format": "currency",
+                          "currency": "USD",
+                          "series": [
+                            {
+                              "field": "north",
+                              "label": "North"
+                            },
+                            {
+                              "field": "south",
+                              "label": "South"
+                            },
+                            {
+                              "field": "online",
+                              "label": "Online"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.quarter}, ${event.series}: ${formatNumber(event.item[event.series], {style: 'currency', currency: 'USD', digits: 0})}.`"
+                          }
+                        },
+                        "slots": {
+                          "actions": {
+                            "control": "core:button",
+                            "props": {
+                              "label": "Forget what was picked",
+                              "icon": "close",
+                              "iconOnly": true,
+                              "emphasis": "low"
+                            },
+                            "on": {
+                              "press": {
+                                "set": "view.picked",
+                                "to": "=null"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Stacked bar",
+                      "description": "The same figures, each bar a whole."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "bar",
+                          "stacked": true,
+                          "label": "Sales by quarter, regions stacked",
+                          "items": "=state.sales",
+                          "category": "quarter",
+                          "format": "currency",
+                          "currency": "USD",
+                          "series": [
+                            {
+                              "field": "north",
+                              "label": "North"
+                            },
+                            {
+                              "field": "south",
+                              "label": "South"
+                            },
+                            {
+                              "field": "online",
+                              "label": "Online"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.quarter}, ${event.series}.`"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Line",
+                      "description": "Change over time."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "line",
+                          "label": "Visits by month",
+                          "items": "=state.traffic",
+                          "category": "month",
+                          "series": [
+                            {
+                              "field": "web",
+                              "label": "Web"
+                            },
+                            {
+                              "field": "mobile",
+                              "label": "Mobile"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.month}, ${event.series}: ${event.item[event.series]} visits.`"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Area",
+                      "description": "Change over time, with the amounts filled in."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "area",
+                          "stacked": true,
+                          "label": "Visits by month, web and mobile together",
+                          "items": "=state.traffic",
+                          "category": "month",
+                          "series": [
+                            {
+                              "field": "web",
+                              "label": "Web"
+                            },
+                            {
+                              "field": "mobile",
+                              "label": "Mobile"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.month}, ${event.series}.`"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Pie",
+                      "description": "Parts of a whole."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "pie",
+                          "label": "The year's sales by region",
+                          "items": "=[{region: 'North', total: sum(state.sales.map(q, q.north))}, {region: 'South', total: sum(state.sales.map(q, q.south))}, {region: 'Online', total: sum(state.sales.map(q, q.online))}]",
+                          "category": "region",
+                          "format": "currency",
+                          "currency": "USD",
+                          "series": [
+                            {
+                              "field": "total",
+                              "label": "Sales"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.region}: ${formatNumber(event.item.total, {style: 'currency', currency: 'USD', digits: 0})} for the year.`"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:group",
+                    "props": {
+                      "title": "Scatter",
+                      "description": "How two numbers relate."
+                    },
+                    "children": [
+                      {
+                        "control": "core:chart",
+                        "props": {
+                          "kind": "scatter",
+                          "label": "Test score against hours of practice",
+                          "items": "=state.study",
+                          "category": "hours",
+                          "series": [
+                            {
+                              "field": "score",
+                              "label": "Score"
+                            }
+                          ]
+                        },
+                        "on": {
+                          "select": {
+                            "set": "view.picked",
+                            "to": "=`You picked ${event.item.hours} hours of practice: a score of ${event.item.score}.`"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "diagrams": {
+          "title": "Diagrams",
+          "state": {
+            "picked": {
+              "type": "string?",
+              "description": "The id of the box picked in the first diagram."
+            },
+            "pickedName": {
+              "type": "string?",
+              "description": "The label of the box picked in the first diagram."
+            },
+            "path": {
+              "type": "string?",
+              "initial": "all",
+              "description": "Which path through the shop is shown strongly: all, order, payment, receipt or office."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:text",
+                "props": {
+                  "value": "core:diagram explains how parts connect. The app gives the boxes and the connections between them, never positions: the host lays them out for the width it has, and again when that changes. Press a box to see what it connects to.",
+                  "style": "caption"
+                }
+              },
+              {
+                "control": "core:diagram",
+                "props": {
+                  "label": "A web shop, by layer",
+                  "summary": "=view.path == 'order' ? 'Shown strongly: how an order is placed.' : view.path == 'payment' ? 'Shown strongly: how a payment is taken.' : view.path == 'receipt' ? 'Shown strongly: how the receipt is sent.' : view.path == 'office' ? 'Shown strongly: what the back office reads.' : 'Every part of the shop.'",
+                  "groups": [
+                    {
+                      "id": "people",
+                      "label": "People"
+                    },
+                    {
+                      "id": "front",
+                      "label": "Front end"
+                    },
+                    {
+                      "id": "back",
+                      "label": "Back end"
+                    },
+                    {
+                      "id": "outside",
+                      "label": "Outside"
+                    }
+                  ],
+                  "boxes": [
+                    {
+                      "id": "buyer",
+                      "label": "Buyer",
+                      "detail": "on a phone or a laptop",
+                      "group": "people",
+                      "kind": "person"
+                    },
+                    {
+                      "id": "staff",
+                      "label": "Shop staff",
+                      "detail": "packs and refunds",
+                      "group": "people",
+                      "kind": "person"
+                    },
+                    {
+                      "id": "web",
+                      "label": "Web shop",
+                      "detail": "pages and basket",
+                      "group": "front"
+                    },
+                    {
+                      "id": "admin",
+                      "label": "Back office",
+                      "detail": "orders and stock",
+                      "group": "front"
+                    },
+                    {
+                      "id": "api",
+                      "label": "Orders API",
+                      "detail": "takes and tracks orders",
+                      "group": "back"
+                    },
+                    {
+                      "id": "stock",
+                      "label": "Stock service",
+                      "detail": "reserves items",
+                      "group": "back"
+                    },
+                    {
+                      "id": "db",
+                      "label": "Orders",
+                      "detail": "database",
+                      "group": "back",
+                      "kind": "store"
+                    },
+                    {
+                      "id": "pay",
+                      "label": "Card payments",
+                      "detail": "payment provider",
+                      "group": "outside",
+                      "kind": "outside"
+                    },
+                    {
+                      "id": "mail",
+                      "label": "Email",
+                      "detail": "sends receipts",
+                      "group": "outside",
+                      "kind": "outside"
+                    }
+                  ],
+                  "connections": [
+                    {
+                      "from": "buyer",
+                      "to": "web",
+                      "label": "browses, buys"
+                    },
+                    {
+                      "from": "staff",
+                      "to": "admin",
+                      "label": "works in"
+                    },
+                    {
+                      "from": "web",
+                      "to": "api",
+                      "label": "places orders"
+                    },
+                    {
+                      "from": "admin",
+                      "to": "api",
+                      "label": "reads orders"
+                    },
+                    {
+                      "id": "apiStock",
+                      "from": "api",
+                      "to": "stock",
+                      "label": "reserves"
+                    },
+                    {
+                      "id": "apiDb",
+                      "from": "api",
+                      "to": "db",
+                      "label": "saves"
+                    },
+                    {
+                      "id": "stockDb",
+                      "from": "stock",
+                      "to": "db"
+                    },
+                    {
+                      "id": "apiPay",
+                      "from": "api",
+                      "to": "pay",
+                      "label": "charges"
+                    },
+                    {
+                      "id": "apiMail",
+                      "from": "api",
+                      "to": "mail",
+                      "label": "receipt",
+                      "style": "dashed"
+                    }
+                  ],
+                  "highlight": "=view.path == 'order' ? ['buyer', 'web', 'api', 'stock', 'db', 'apiStock', 'apiDb', 'stockDb'] : view.path == 'payment' ? ['buyer', 'web', 'api', 'pay', 'apiPay'] : view.path == 'receipt' ? ['api', 'mail', 'apiMail'] : view.path == 'office' ? ['staff', 'admin', 'api', 'db', 'apiDb'] : []"
+                },
+                "bind": {
+                  "selected": "view.picked"
+                },
+                "on": {
+                  "select": {
+                    "set": "view.pickedName",
+                    "to": "=event.selected == null ? null : event.box.label"
+                  }
+                },
+                "slots": {
+                  "actions": {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal"
+                    },
+                    "children": [
+                      {
+                        "control": "core:choice",
+                        "props": {
+                          "label": "Show strongly",
+                          "options": [
+                            {
+                              "value": "all",
+                              "label": "Everything"
+                            },
+                            {
+                              "value": "order",
+                              "label": "Placing an order"
+                            },
+                            {
+                              "value": "payment",
+                              "label": "Taking payment"
+                            },
+                            {
+                              "value": "receipt",
+                              "label": "Sending the receipt"
+                            },
+                            {
+                              "value": "office",
+                              "label": "The back office"
+                            }
+                          ]
+                        },
+                        "bind": {
+                          "value": "view.path"
+                        }
+                      },
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "Clear the selection",
+                          "icon": "close",
+                          "iconOnly": true,
+                          "emphasis": "low"
+                        },
+                        "on": {
+                          "press": [
+                            {
+                              "set": "view.picked",
+                              "to": "=null"
+                            },
+                            {
+                              "set": "view.pickedName",
+                              "to": "=null"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "control": "core:text",
+                "props": {
+                  "value": "=view.pickedName == null ? 'Nothing is picked. The choice at the end of the header shows one path strongly; the button beside it clears the selection.' : `You picked ${view.pickedName}: it and what it connects to stay strong.`",
+                  "style": "caption"
+                }
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "A flow, without groups",
+                  "description": "Without groups a box sits below what leads to it, and a connection that closes a loop goes back up. A person, a store and an outside system each have a shape of their own; a dashed line is something that only sometimes happens."
+                },
+                "children": [
+                  {
+                    "control": "core:diagram",
+                    "props": {
+                      "label": "How a support ticket moves",
+                      "boxes": [
+                        {
+                          "id": "customer",
+                          "label": "Customer",
+                          "detail": "writes in",
+                          "kind": "person"
+                        },
+                        {
+                          "id": "form",
+                          "label": "Help form"
+                        },
+                        {
+                          "id": "queue",
+                          "label": "Ticket queue",
+                          "detail": "oldest first",
+                          "kind": "store"
+                        },
+                        {
+                          "id": "agent",
+                          "label": "Support agent",
+                          "kind": "person"
+                        },
+                        {
+                          "id": "eng",
+                          "label": "Engineering",
+                          "detail": "another team",
+                          "kind": "outside"
+                        },
+                        {
+                          "id": "reply",
+                          "label": "Reply",
+                          "detail": "by email"
+                        },
+                        {
+                          "id": "closed",
+                          "label": "Closed"
+                        }
+                      ],
+                      "connections": [
+                        {
+                          "from": "customer",
+                          "to": "form",
+                          "label": "asks"
+                        },
+                        {
+                          "from": "form",
+                          "to": "queue",
+                          "label": "files"
+                        },
+                        {
+                          "from": "queue",
+                          "to": "agent",
+                          "label": "next ticket"
+                        },
+                        {
+                          "from": "agent",
+                          "to": "eng",
+                          "label": "escalates",
+                          "style": "dashed",
+                          "arrows": "both"
+                        },
+                        {
+                          "from": "agent",
+                          "to": "reply",
+                          "label": "answers"
+                        },
+                        {
+                          "from": "reply",
+                          "to": "closed",
+                          "label": "solved"
+                        },
+                        {
+                          "from": "reply",
+                          "to": "customer",
+                          "label": "reads it"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "layout": {
+          "title": "Layout",
+          "state": {
+            "tab": {
+              "type": "integer",
+              "initial": 0,
+              "description": "The position of the open tab, from 0."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Stack",
+                  "description": "core:stack. Parts one after another, down the view or across it."
+                },
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Across, with a small gap:",
+                      "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "small",
+                      "align": "center"
+                    },
+                    "children": [
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "One",
+                          "tone": "info"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Two",
+                          "tone": "info"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "Three",
+                          "tone": "info"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Across, with a large gap, lined up at the center:",
+                      "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "direction": "horizontal",
+                      "gap": "large",
+                      "align": "center"
+                    },
+                    "children": [
+                      {
+                        "control": "core:button",
+                        "props": {
+                          "label": "A button"
+                        }
+                      },
+                      {
+                        "control": "core:text",
+                        "props": {
+                          "value": "Some text"
+                        }
+                      },
+                      {
+                        "control": "core:badge",
+                        "props": {
+                          "label": "A badge",
+                          "tone": "success"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Down, which is what a stack does unless told otherwise:",
+                      "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:stack",
+                    "props": {
+                      "gap": "small"
+                    },
+                    "children": [
+                      {
+                        "control": "core:text",
+                        "props": {
+                          "value": "First line"
+                        }
+                      },
+                      {
+                        "control": "core:text",
+                        "props": {
+                          "value": "Second line"
+                        }
+                      },
+                      {
+                        "control": "core:text",
+                        "props": {
+                          "value": "Third line"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Grid",
+                  "description": "core:grid. Equal columns, which fold onto fewer on a narrow screen."
+                },
+                "children": [
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 4
+                    },
+                    "children": [
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Column 1 of 4",
+                          "value": 128
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Column 2 of 4",
+                          "value": 256
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Column 3 of 4",
+                          "value": 512
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Column 4 of 4",
+                          "value": 1024
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 2
+                    },
+                    "children": [
+                      {
+                        "control": "core:alert",
+                        "props": {
+                          "title": "Column 1 of 2",
+                          "message": "A grid takes any controls.",
+                          "tone": "info"
+                        }
+                      },
+                      {
+                        "control": "core:alert",
+                        "props": {
+                          "title": "Column 2 of 2",
+                          "message": "Each child gets the same width.",
+                          "tone": "success"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Group",
+                  "description": "core:group. Related parts under a title. Every box on these pages is one. Its emphasis sets how strongly it stands out."
+                },
+                "children": [
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 3
+                    },
+                    "children": [
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "High emphasis",
+                          "description": "For the part that matters most.",
+                          "emphasis": "high"
+                        },
+                        "children": [
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "What the group holds."
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Medium emphasis",
+                          "description": "The default.",
+                          "emphasis": "medium"
+                        },
+                        "children": [
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "What the group holds."
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Low emphasis",
+                          "description": "For what should stay quiet.",
+                          "emphasis": "low"
+                        },
+                        "children": [
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "What the group holds."
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Tabs",
+                  "description": "core:tabs. One of several panels at a time. Each child is a panel, named by its group's title."
+                },
+                "children": [
+                  {
+                    "control": "core:tabs",
+                    "props": {
+                      "label": "Plans"
+                    },
+                    "bind": {
+                      "selected": "view.tab"
+                    },
+                    "children": [
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Monthly"
+                        },
+                        "children": [
+                          {
+                            "control": "core:stat",
+                            "props": {
+                              "label": "Each month",
+                              "value": 12,
+                              "format": "currency",
+                              "currency": "USD"
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "Pay as you go and stop whenever you like."
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Yearly"
+                        },
+                        "children": [
+                          {
+                            "control": "core:stat",
+                            "props": {
+                              "label": "Each year",
+                              "value": 120,
+                              "format": "currency",
+                              "currency": "USD",
+                              "trend": {
+                                "direction": "down",
+                                "label": "Two months free",
+                                "sentiment": "positive"
+                              }
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "One payment a year, for the price of ten months."
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "control": "core:group",
+                        "props": {
+                          "title": "Lifetime"
+                        },
+                        "children": [
+                          {
+                            "control": "core:stat",
+                            "props": {
+                              "label": "Once",
+                              "value": 360,
+                              "format": "currency",
+                              "currency": "USD"
+                            }
+                          },
+                          {
+                            "control": "core:text",
+                            "props": {
+                              "value": "Pay once and keep it."
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`Tab ${view.tab + 1} of 3 is open.`",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Divider",
+                  "description": "core:divider. A line between parts, with or without a word on it."
+                },
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Sign in with your work account"
+                    }
+                  },
+                  {
+                    "control": "core:divider",
+                    "props": {
+                      "label": "or"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Sign in with a code sent by email"
+                    }
+                  },
+                  {
+                    "control": "core:divider"
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "A divider without a label is a plain line.",
+                      "style": "caption"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "canvas": {
+          "title": "Canvas",
+          "state": {
+            "x": {
+              "type": "number",
+              "initial": 0.5,
+              "description": "How far across the dot is, from 0 to 1."
+            },
+            "y": {
+              "type": "number",
+              "initial": 0.74,
+              "description": "How far down the dot is, from 0 to 1."
+            },
+            "target": {
+              "type": "string?",
+              "description": "The named shape that was under the pointer when it last went down."
+            }
+          },
+          "body": {
+            "control": "core:stack",
+            "props": {
+              "gap": "large"
+            },
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Canvas",
+                  "description": "core:canvas. A drawing surface for games and custom pictures. The app gives a list of shapes, and the canvas reports where the person points and which keys they press."
+                },
+                "children": [
+                  {
+                    "control": "core:canvas",
+                    "props": {
+                      "label": "A drawing with one of each shape and a dot that can be moved",
+                      "summary": "=`A rectangle, a circle, a line and a text, and below them a dot ${round(view.x * 100)}% of the way across.`",
+                      "aspect": 2,
+                      "background": "surfaceSunken",
+                      "keys": [
+                        "ArrowLeft",
+                        "ArrowRight",
+                        "ArrowUp",
+                        "ArrowDown"
+                      ],
+                      "scene": "=[{kind: 'rect', id: 'rectangle', x: 0.07, y: 0.12, width: 0.16, height: 0.32, fill: 'category1'}, {kind: 'circle', id: 'circle', x: 0.38, y: 0.28, r: 0.08, fill: 'category2'}, {kind: 'line', id: 'line', x: 0.54, y: 0.14, x2: 0.7, y2: 0.42, stroke: 'category3', strokeWidth: 0.008}, {kind: 'text', id: 'text', x: 0.86, y: 0.28, text: 'Text', size: 0.06, fill: 'text'}, {kind: 'text', x: 0.15, y: 0.54, text: 'rect', size: 0.022, fill: 'textMuted'}, {kind: 'text', x: 0.38, y: 0.54, text: 'circle', size: 0.022, fill: 'textMuted'}, {kind: 'text', x: 0.62, y: 0.54, text: 'line', size: 0.022, fill: 'textMuted'}, {kind: 'text', x: 0.86, y: 0.54, text: 'text', size: 0.022, fill: 'textMuted'}, {kind: 'line', x: 0.04, y: 0.62, x2: 0.96, y2: 0.62, stroke: 'border', strokeWidth: 0.002}, {kind: 'circle', id: 'dot', x: view.x, y: view.y, r: 0.025, fill: 'accent', stroke: 'surface', strokeWidth: 0.005}]"
+                    },
+                    "on": {
+                      "pointer": [
+                        {
+                          "if": "event.phase == 'down'",
+                          "then": [
+                            {
+                              "set": "view.target",
+                              "to": "=event.target"
+                            }
+                          ]
+                        },
+                        {
+                          "if": "event.phase != 'cancel'",
+                          "then": [
+                            {
+                              "set": "view.x",
+                              "to": "=event.x"
+                            },
+                            {
+                              "set": "view.y",
+                              "to": "=event.y"
+                            }
+                          ]
+                        }
+                      ],
+                      "key": {
+                        "if": "event.phase == 'down'",
+                        "then": [
+                          {
+                            "set": "view.x",
+                            "to": "=max(0.03, min(0.97, view.x + (event.key == 'ArrowRight' ? 0.03 : (event.key == 'ArrowLeft' ? -0.03 : 0))))"
+                          },
+                          {
+                            "set": "view.y",
+                            "to": "=max(0.06, min(0.94, view.y + (event.key == 'ArrowDown' ? 0.06 : (event.key == 'ArrowUp' ? -0.06 : 0))))"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Click or drag on the drawing to move the dot. Click the drawing and use the arrow keys to nudge it.",
+                      "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:grid",
+                    "props": {
+                      "columns": 3
+                    },
+                    "children": [
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Across",
+                          "value": "=round(view.x, 2)",
+                          "format": "percent"
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Down",
+                          "value": "=round(view.y, 2)",
+                          "format": "percent"
+                        }
+                      },
+                      {
+                        "control": "core:stat",
+                        "props": {
+                          "label": "Shape last pressed",
+                          "value": "=default(view.target, 'none')"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

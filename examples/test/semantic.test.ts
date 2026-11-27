@@ -38,8 +38,8 @@ const registry = await loadRegistryFromDirectory(join(repoDir, 'catalogs'), {
 for (const file of catalogs) registry.add(readJson(join(catalogDir, file)) as never);
 for (const name of apps) registry.add(readJson(join(examplesDir, name, `${name}.oad.json`)) as never);
 
-test('there are eight example apps', () => {
-  assert.equal(apps.length, 8);
+test('there are nine example apps', () => {
+  assert.equal(apps.length, 9);
 });
 
 for (const file of catalogs) {
