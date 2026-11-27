@@ -1,0 +1,26 @@
+sections: *"Overview" (overview), "Words and figures" (words), "Inputs" (inputs), "Forms and actions" (actions), "Lists and tables" (data), "Charts" (charts), "Diagrams" (diagrams), "Layout" (layout), "Canvas" (canvas)
+view overview "Component gallery"
+design org.openappdefinition.design.default 0.2.0
+- generic (stack)
+  - paragraph (text) "Every built-in control of the core catalog, grouped on eight pages. Each example is live: type, pick, drag and press to see what it does."
+  - generic (grid) 3 columns
+    - group (stat) "Controls" value 30
+    - group (stat) "Pages" value 8
+    - group (stat) "Catalog" value "core 0.2"
+  - generic (grid) 2 columns
+    - group (group) "Words and figures" "heading, text, icon, badge, stat, progress, alert"
+      - link (link) "Open Words and figures" to view words
+    - group (group) "Inputs" "textInput, numberInput, dateInput, toggle, choice, multiChoice, slider, fileInput, image"
+      - link (link) "Open Inputs" to view inputs
+    - group (group) "Forms and actions" "form, button, link, dialog"
+      - link (link) "Open Forms and actions" to view actions
+    - group (group) "Lists and tables" "list, table"
+      - link (link) "Open Lists and tables" to view data
+    - group (group) "Charts" "chart: bar, line, area, pie and scatter"
+      - link (link) "Open Charts" to view charts
+    - group (group) "Diagrams" "diagram: boxes and connections the host lays out, with groups, kinds, a selection and a highlight"
+      - link (link) "Open Diagrams" to view diagrams
+    - group (group) "Layout" "stack, grid, group, tabs, divider"
+      - link (link) "Open Layout" to view layout
+    - group (group) "Canvas" "canvas: shapes, the pointer and keys"
+      - link (link) "Open Canvas" to view canvas

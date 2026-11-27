@@ -140,6 +140,21 @@ const PRESENTER_FAILURES = ['the control could not handle the event', 'the contr
  * navigation two levels deep. `enter` brings the walk back into this view
  * when one of its handlers left it for a view it cannot go back from.
  */
+/**
+ * An app whose start view has nothing to press, only links to its main
+ * sections (a gallery of pages), is walked section by section, each from
+ * its own view.
+ */
+async function walkSections(s: ViewSession, settle: () => Promise<void>, log: string[]): Promise<void> {
+  if (log.some((l) => !l.startsWith('  '))) return;
+  for (const section of (s.current().sections ?? []).slice(1)) {
+    await s.chooseSection(section.key);
+    await settle();
+    log.push(`  -> ${section.view}, chosen as a section`);
+    await walk(s, settle, log, new Set([section.view]), 0);
+  }
+}
+
 async function walk(s: ViewSession, settle: () => Promise<void>, log: string[], visited: Set<string>, depth: number, enter?: () => Promise<boolean>): Promise<void> {
   const viewName = topView(s.current());
   const done = new Set<string>();
@@ -203,8 +218,8 @@ async function walk(s: ViewSession, settle: () => Promise<void>, log: string[], 
 
 const examples = visualExamples();
 
-test('there are eight examples with a visual surface', () => {
-  assert.equal(examples.length, 8, examples.join(', '));
+test('there are nine examples with a visual surface', () => {
+  assert.equal(examples.length, 9, examples.join(', '));
 });
 
 for (const name of examples) {
@@ -216,6 +231,7 @@ for (const name of examples) {
     compare(`${name}.txt`, renderText(local.current()));
     const localLog: string[] = [];
     await walk(local, () => local.settled(), localLog, new Set([topView(local.current()) ?? '']), 0);
+    await walkSections(local, () => local.settled(), localLog);
     const localEnd = renderText(local.current());
 
     // The same walk through the session protocol, on a second instance loaded the same way.
@@ -233,6 +249,7 @@ for (const name of examples) {
       await client.settled();
     };
     await walk(client, settleRemote, remoteLog, new Set([topView(client.current()) ?? '']), 0);
+    await walkSections(client, settleRemote, remoteLog);
     const remoteEnd = renderText(client.current());
 
     const problems = localLog.filter((l) => !/: ok$/.test(l) && !l.includes(': skipped,') && !l.startsWith('  -> ') && !l.startsWith('  left '));
