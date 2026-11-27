@@ -930,6 +930,18 @@ const RULES = `
   .oad-root .oad-toast { animation: oad-toast-in var(--oad-ui-standard) ease-out; }
 }
 @keyframes oad-toast-in { from { opacity: 0; } }
+
+/* What the app says it did after the person's act: one line at the foot of the views, in the notices' surface and edge, with the app's words in their quiet frame. */
+.oad-root .oad-said { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 2; box-sizing: border-box; width: max-content; max-width: min(36rem, calc(100vw - 32px)); display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 14px; border-radius: 16px; border: 1px solid var(--oad-ui-hairline); background: var(--oad-ui-surface); color: var(--oad-ui-text); box-shadow: 0 12px 40px rgba(16, 18, 22, 0.16); transition: opacity var(--oad-ui-standard) ease-out; }
+.oad-root .oad-said[data-leaving] { opacity: 0; }
+/* A host dialog is never covered: while one is open the message waits under it, out of sight. */
+.oad-root .oad-layer[data-active] > .oad-said { visibility: hidden; }
+.oad-root .oad-said-words { flex: 1 1 auto; margin-inline-end: 0; }
+.oad-root .oad-said-text { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.oad-root .oad-said-dismiss { flex: none; min-height: 32px; min-width: 32px; color: var(--oad-ui-secondary); }
+@media (prefers-reduced-motion: no-preference) {
+  .oad-root .oad-said { animation: oad-toast-in var(--oad-ui-standard) ease-out; }
+}
 /* The list of App info's Notifications part. */
 .oad-root .oad-info-notifications { display: flex; flex-direction: column; gap: 12px; }
 .oad-root .oad-info-notification { align-items: flex-start; }

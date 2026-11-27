@@ -26,7 +26,10 @@ import { ACTIVATION_DELAY_MS } from '../root.ts';
 import type { Activation, HostRoot } from '../root.ts';
 import { idText } from '../approver.ts';
 import { NOT_CONFIRMED_WORDS, endedWords } from '../words.ts';
-import type { Json, Question, ResolvedSurface, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
+import type { DoneMessage, Json, Question, ResolvedSurface, SessionResult, ShownView, ViewNode, ViewSession } from '@openappdefinition/view';
+import { doneOf } from '@openappdefinition/view';
+import { createSaid } from '../said.ts';
+import type { Said } from '../said.ts';
 import { coreRenderers } from '../controls/index.ts';
 import { iconElement } from '../controls/icons.ts';
 import { onAnsweredNo, valuesBox } from '../confirm.ts';
@@ -228,7 +231,11 @@ class PacerImpl implements Pacer {
 }
 
 function normalizeResult(r: unknown): SessionResult {
-  if (isPlain(r) && r['ok'] === true) return { ok: true };
+  if (isPlain(r) && r['ok'] === true) {
+    // What the app says it did, checked as anything from the session is.
+    const done = doneOf(r);
+    return done === undefined ? { ok: true } : { ok: true, done };
+  }
   const error = isPlain(r) ? r['error'] : undefined;
   const code = isPlain(error) && typeof error['code'] === 'string' ? clean(error['code'], 64) : 'view.failed';
   const message = isPlain(error) && typeof error['message'] === 'string' ? clean(error['message'], 500) : 'The request could not be completed.';
@@ -347,6 +354,22 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
    * needed their confirmation and ended unconfirmed without their answering no
    * here. It is not a failure: no "That did not work", and not passed to `onError`.
    */
+  // What the app says it did after the person's own act: told to the mounter, or said for a moment in the host layer.
+  let said: Said | undefined;
+  const showDone = (done: DoneMessage, near: Element | null): void => {
+    const pressed = near !== null && near.isConnected ? near : null;
+    if (options.onDone !== undefined) {
+      try {
+        options.onDone({ ...done }, pressed);
+      } catch {
+        // A failing callback changes nothing here.
+      }
+      return;
+    }
+    said ??= createSaid(root, { area: () => into });
+    said.show(done.message, pressed);
+  };
+
   const showNotConfirmed = (): void => {
     if (disposed) return;
     for (const m of Array.from(messages.children)) if (m.getAttribute('data-message') === NOT_CONFIRMED_WORDS) m.remove();
@@ -393,6 +416,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
         if (v.pending <= 0 && !v.disposed) v.view.element.removeAttribute('data-oad-pending');
       }
       if (sent !== undefined) eventsOnTheWay.splice(eventsOnTheWay.indexOf(sent), 1);
+      if (r.ok && r.done !== undefined && sent !== undefined && !disposed) showDone(r.done, v?.view.element ?? null);
       if (!r.ok && !disposed) {
         const report = opts?.report;
         const show = report === undefined ? true : typeof report === 'function' ? report(r.error) : report;
@@ -1270,6 +1294,7 @@ export function mount(session: ViewSession, root: HostRoot, options: MountOption
       pacers.clear();
       for (const entry of askEls.values()) entry.shown.dispose();
       askEls.clear();
+      said?.dispose();
       modals.splice(0);
       surface.remove();
     },

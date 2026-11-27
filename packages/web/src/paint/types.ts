@@ -8,7 +8,7 @@
  * props the node offers can be sent.
  */
 import type { Elements } from '../dom.ts';
-import type { FileRefLike, SessionResult, ViewNode } from '@openappdefinition/view';
+import type { DoneMessage, FileRefLike, SessionResult, ViewNode } from '@openappdefinition/view';
 
 export type { FileRefLike } from '@openappdefinition/view';
 
@@ -102,6 +102,14 @@ export interface MountOptions {
    * such a picture is loaded.
    */
   holdPictures?: () => void;
+  /**
+   * Called when the person's own act succeeded and the app says what it did
+   * (`SessionResult.done`): the message, and the control that was pressed
+   * when it is still drawn. Default: the message is shown for a moment in
+   * the host layer of the root, outside the view, at the foot of the
+   * drawing (`createSaid`).
+   */
+  onDone?: (done: DoneMessage, near: Element | null) => void;
 }
 
 /** A part of the view shown in a simpler form than its definition asked for. */

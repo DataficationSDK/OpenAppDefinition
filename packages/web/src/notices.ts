@@ -3,7 +3,8 @@
  * the app cannot draw.
  *
  * - A notice at the top of the page on the trailing side (across the top on
- *   a narrow window): the app's icon and name as the sender, the title, the
+ *   a narrow window), below what it must not cover where that is at the top,
+ *   such as App info: the app's icon and name as the sender, the title, the
  *   beginning of the body, the time, `Open` when it names a view, and a way
  *   to dismiss it. The title and the body are the app's words: cleaned and
  *   cut, set in plain text inside the app's own quiet frame, never as markup
@@ -97,6 +98,13 @@ export interface NoticeOptions {
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /**
+   * What the notices must not cover, such as the App info button: when one
+   * of them is in view across the notices' width and above their foot, the
+   * notices start below it. Looked at as notices appear and as the window
+   * changes size, never while the page scrolls.
+   */
+  keepClear?: () => readonly (Element | null | undefined)[];
 }
 
 export interface Notices {
@@ -252,6 +260,39 @@ export function createNotices(root: HostRoot, options: NoticeOptions): Notices {
   let beyond = 0;
   let disposed = false;
 
+  /** Starts the notices below what they must not cover, where it would be under them. */
+  const keepClear = (): void => {
+    box.style.removeProperty('top');
+    if (box.hidden || options.keepClear === undefined) return;
+    let list: readonly (Element | null | undefined)[];
+    try {
+      list = options.keepClear();
+    } catch {
+      return;
+    }
+    const at = box.getBoundingClientRect();
+    if (at.width === 0 && at.height === 0) return;
+    let top = at.top;
+    for (const el of list) {
+      if (el === null || el === undefined || !el.isConnected) continue;
+      // Looked at again when it changes size, as it does when the frame takes another form.
+      if (!watched.has(el)) {
+        watched.add(el);
+        sizes?.observe(el);
+      }
+      const r = el.getBoundingClientRect();
+      if ((r.width === 0 && r.height === 0) || r.bottom <= 0) continue;
+      if (r.right <= at.left || r.left >= at.right || r.top >= at.bottom) continue;
+      top = Math.max(top, r.bottom + 8);
+    }
+    if (top > at.top) box.style.setProperty('top', `${Math.round(top)}px`);
+  };
+  const watched = new WeakSet<Element>();
+  const RO = (win as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
+  const sizes = RO === undefined ? undefined : new RO(() => keepClear());
+  const onResize = (): void => keepClear();
+  win?.addEventListener('resize', onResize);
+
   /** Whether the notices can be seen now: the page is not hidden and no host dialog covers them. */
   const inView = (): boolean => !hidden() && !root.layer.hasAttribute('data-active');
 
@@ -406,6 +447,7 @@ export function createNotices(root: HostRoot, options: NoticeOptions): Notices {
       shown = kept;
       list.replaceChildren(...shown.map((s) => s.el));
       drawMore();
+      keepClear();
       const newest = fresh[0];
       if (newest !== undefined) live.textContent = NOTIFICATION_WORDS.announce(oneLine(options.identity().name, 60) || 'App', oneLine(newest.title, TITLE_CHARS));
       waiting.push(...fresh);
@@ -430,6 +472,8 @@ export function createNotices(root: HostRoot, options: NoticeOptions): Notices {
       if (browserTimer !== undefined) clearTimer(browserTimer);
       watcher?.disconnect();
       doc.removeEventListener('visibilitychange', onVisibility);
+      win?.removeEventListener('resize', onResize);
+      sizes?.disconnect();
       box.remove();
       live.remove();
     },

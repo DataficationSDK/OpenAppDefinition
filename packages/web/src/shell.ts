@@ -244,7 +244,7 @@ export function createShell(container: Element, options: ShellOptions = {}): She
   const banner = h('div', { class: 'oad-host-banner', attrs: { role: 'status', hidden: true } });
   const notice = h('div', { class: 'oad-host-notice', attrs: { hidden: true } });
   root.layer.append(banner, notice);
-  const notices = createNotices(root, notifyOptions(options, () => identity, (part) => openInfo(part)));
+  const notices = createNotices(root, { ...notifyOptions(options, () => identity, (part) => openInfo(part)), keepClear: () => (withInfo ? [infoButton] : []) });
 
   let session: ViewSession | undefined;
   let info: AppInfoSource | undefined;
