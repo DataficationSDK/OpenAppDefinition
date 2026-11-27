@@ -43,6 +43,7 @@ Each expression sees only the root names below, and the local names in scope at 
 | Grant `where`, part grant `where` | `input`, `env` |
 | `derive`, state `source.with` and `source.when`, rule `when.becomes`, part `with`, voice `greeting` | the base roots |
 | Action `allow`, `require` (`that` and `message`), `confirm.message` | the base roots and `input` |
+| Action `done.message` | the base roots, `input` and `output` |
 | Action steps | the base roots and `input`; plus `error` in `onError` steps and in `orElse` |
 | Rule `if` and `do` | the base roots and `event`; plus `error` in `onError` steps and in `orElse` |
 | Flow transitions (`if`, `allow`, `do`), `enter`, `exit` | the base roots and `event`; plus `item` and `index` in a collection flow, and `error` in `onError` steps and in `orElse` |
@@ -55,7 +56,7 @@ Each expression sees only the root names below, and the local names in scope at 
 | `where` of `remove` and `patch`, and `with` of a `patch` that has `where` | the enclosing roots and `item`, `index`, which hide any outer `item` and `index` |
 | Steps inside an `each` step, nodes inside a node with `each` (with their props, bindings and handlers), and the `label`, `when`, `with`, `count` and `each.key` of a navigation section with `each` | the enclosing roots; plus `item` when `as` is not given, and `index` when `indexAs` is not given |
 
-In a view state `initial`, `view` holds only the view's inputs. In a voice `reply`, `state` is the state after the action has committed; for an intent without an action, `input` is `{}` and `output` is `null`. Which principal `user` is at each position, including `derive`, `becomes`, `source.with`, `source.when` and a part's `with`, is given in `core.md`, section "Who acts". A path's selectors (`expressions.md`, section "Paths") see the roots and local names of the step or node that holds the path, but not the `item` and `index` that a `remove` or `patch` binds for its `where` and `with`.
+In a view state `initial`, `view` holds only the view's inputs. In a voice `reply`, `state` is the state after the action has committed; for an intent without an action, `input` is `{}` and `output` is `null`. In an action's `done.message`, `state` is the state as the action's steps left it, and `output` is the value the action produced. Which principal `user` is at each position, including `derive`, `becomes`, `source.with`, `source.when` and a part's `with`, is given in `core.md`, section "Who acts". A path's selectors (`expressions.md`, section "Paths") see the roots and local names of the step or node that holds the path, but not the `item` and `index` that a `remove` or `patch` binds for its `where` and `with`.
 
 **Local names.** These bind a local name:
 
@@ -133,7 +134,7 @@ A value conforms to `date` when it is a calendar date `YYYY-MM-DD`, to `datetime
 | `reference.unknownFlow` | error | `flows.<name>` MUST name a singleton flow. |
 | `reference.unknownCapability` | error | `capabilities.<alias>` MUST name a declared capability. |
 | `reference.unknownViewInput` | error | `view.<name>` MUST name an input field or a state entry of the view the expression belongs to; in a view state `initial`, an input field. |
-| `reference.unknownInput` | error | `input.<name>` MUST name a field of the input in scope: the action's input field map (in an action, its guards and steps, and a voice `reply`), or, in a grant `where`, a field of an operation input or event payload the request covers. |
+| `reference.unknownInput` | error | `input.<name>` MUST name a field of the input in scope: the action's input field map (in an action, its guards, steps and `done.message`, and a voice `reply`), or, in a grant `where`, a field of an operation input or event payload the request covers. |
 
 The `reference.*` rules apply to a member access and to an index with a string literal (`state['goal']`), and each replaces `expression.unknownMember` for the name it covers.
 
@@ -153,7 +154,7 @@ A validator infers the static type of every expression, dynamic value and path i
 | `grants` | A member for each grant request of this definition: `{ held: boolean, declined: boolean }`. |
 | `user` | `{ id: string, kind: string, name: string, roles: list<string>, onBehalfOf: U, person: { id: string, name: string } }`, with `U` this same type. |
 | `env` | `{ now, today, timezone, locale, currency, surface, invocation: string, online: boolean, host: { name: string, version: string } }`. |
-| `input` | In an action's guards and steps and a voice `reply`, the action's input field map. In a grant `where`, the union (`expressions.md`, section "Union") of the input field maps of the operations, and the payload field maps of the events, the request covers. In a part grant `where`, the same for the part's request. |
+| `input` | In an action's guards, steps and `done.message`, and a voice `reply`, the action's input field map. In a grant `where`, the union (`expressions.md`, section "Union") of the input field maps of the operations, and the payload field maps of the events, the request covers. In a part grant `where`, the same for the part's request. |
 | `output` | The action's `output` type. When it declares none: `null` if no step of the action is a `return`, at any depth, and unknown (`any`) otherwise, since such a `return` is not checked. |
 | `view` | A member for each input field and state entry of the view, typed by its `type`. |
 | `item`, `index` | The element type of the list concerned (the target of `remove` or `patch`, a collection flow's collection, or the list an `each` iterates), and `number`. |
@@ -246,6 +247,7 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `action.internal` | error | An `internal` action MUST NOT appear in `exports.actions`, in agent `tools.include` or `tools.describe`, or as a voice intent action. Naming one in `tools.exclude` is allowed. |
 | `action.confirmBypassed` | error | A `run` step MUST NOT target an action whose `confirm` is `true` or an object when the step is in a rule's `do`, in a flow's transition `do`, `enter` or `exit`, or in the steps of an action whose `confirm` is absent or `false`. Steps nested in `if`, `each` and `onError` count where their enclosing step is. A `run` in a visual event handler is not reported. |
 | `action.waitsOnPerson` | error | A step that waits on a person, a `call` of an operation that is `interactive` or a `run` in a visual event handler of an action whose `confirm` is `true` or an object, MUST come before every step of its work that changes anything: a `set`, `append`, `remove` or `patch` of stored state, a `send`, an `emit`, a `call` of an operation whose `effect` is not `read`, or a `run` of an action whose steps can do any of these. Writes to view state in a visual event handler are not changes. Several steps that wait may stand in a row. Such a step MUST NOT be in a rule's `do` (a lifecycle rule's included), in a flow's transition `do`, `enter` or `exit`, or in an action any of those reaches with `run`. Steps nested in `if`, `each` and `onError` are judged on every path: a step that some path reaches after a change, a later pass of an `each` body included, is reported, and a path that ended with `return` or `fail` reaches nothing after it. A `run` whose action (an exported action of a part included) reaches such a step before it changes anything is reported at the `run`. A `run` that `action.confirmBypassed` reports is not reported again. |
+| `action.doneTooLong` | warning | A literal `done.message` SHOULD be at most 200 characters once cleaned to one line, as a host cleans it (`core.md`, section "Actions"): a host cuts a longer message. |
 | `call.onceEffect` | error | A `call` step with `once` MUST call an operation whose `effect` is `write` or `external`. |
 | `code.unknown` | error | A `code` step MUST name a declared code module. |
 | `field.unknown` | error | A literal input object MUST name only fields its target declares. |

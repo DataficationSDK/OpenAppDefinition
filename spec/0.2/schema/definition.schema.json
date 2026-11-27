@@ -600,6 +600,10 @@
           "description": "true, false (the default) or { message }. Whether a person must confirm before the action runs.",
           "$ref": "#/$defs/confirm"
         },
+        "done": {
+          "description": "{ message }: what to say to whoever invoked the action from outside, once it has been done. Optional.",
+          "$ref": "#/$defs/done"
+        },
         "internal": {
           "description": "Default false. When true, the action is callable only from steps inside this definition.",
           "type": "boolean"
@@ -644,6 +648,19 @@
       "properties": {
         "message": {
           "description": "Dynamic value of the message, evaluated before asking with the roots allow sees.",
+          "$ref": "common.schema.json#/$defs/dynamicValue"
+        }
+      },
+      "additionalProperties": false
+    },
+    "done": {
+      "title": "done",
+      "description": "What is said to whoever invoked the action from outside once it has been done: a person through a visual handler's run or a voice intent, or an agent through the agent surface.",
+      "type": "object",
+      "required": ["message"],
+      "properties": {
+        "message": {
+          "description": "Dynamic value of the message, evaluated once after the steps succeeded, with the roots allow sees, the state as the steps left it, and output.",
           "$ref": "common.schema.json#/$defs/dynamicValue"
         }
       },

@@ -635,6 +635,21 @@
     "pointer": "/actions/go/confirm/title"
   },
   {
+    "file": "done-not-object.oad.json",
+    "violates": "done is an object with a message.",
+    "pointer": "/actions/go/done"
+  },
+  {
+    "file": "done-without-message.oad.json",
+    "violates": "A done object carries a message.",
+    "pointer": "/actions/go/done"
+  },
+  {
+    "file": "done-unknown-field.oad.json",
+    "violates": "A done object has a message only.",
+    "pointer": "/actions/go/done/tone"
+  },
+  {
     "file": "let-step-missing-to.oad.json",
     "violates": "A let step requires to.",
     "pointer": "/actions/go/steps/0"

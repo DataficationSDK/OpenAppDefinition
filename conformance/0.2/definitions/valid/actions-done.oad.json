@@ -1,0 +1,29 @@
+{
+  "oad": "0.2",
+  "id": "com.example.done-messages",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Time off requests",
+    "description": "Actions that say what they did once they are done, for whoever asked: in fixed words, and in words made from the input, the state and the output."
+  },
+  "state": {
+    "requests": { "type": "integer[]", "initial": [], "description": "Days asked for in each request sent" }
+  },
+  "actions": {
+    "ask": {
+      "description": "Ask for days off.",
+      "input": { "days": { "type": "integer", "description": "How many days" } },
+      "output": "integer",
+      "done": { "message": "=`Request for ${input.days} days sent. ${output} requests are waiting.`" },
+      "steps": [
+        { "append": "state.requests", "value": "=input.days" },
+        { "return": "=size(state.requests)" }
+      ]
+    },
+    "withdrawAll": {
+      "description": "Take back every request.",
+      "done": { "message": "Every request was taken back." },
+      "steps": [ { "set": "state.requests", "to": [] } ]
+    }
+  }
+}
