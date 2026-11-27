@@ -46,6 +46,12 @@ These are not reported: the app checks clean and looks right when you try it alo
 ]
 ```
 
+**A row above a control that holds a heading and a button, to stand in for its header.** It is drawn as a row of its own, apart from the control: the button is not announced as the control's, and on a narrow screen it can wrap away from the title. Fix: put the button in the control's `actions` slot, as the weather app's list of days does (see `views`). This row above that list checks clean:
+
+```json quiet=weather#/surfaces/visual/views/home/body/children/3
+{ "control": "core:stack", "props": { "direction": "horizontal" }, "children": [ { "control": "core:heading", "props": { "value": "Next days", "level": 3 } }, { "control": "core:button", "props": { "label": "Refresh", "icon": "refresh" }, "on": { "press": { "refresh": "state.forecast" } } } ] }
+```
+
 ## The document
 
 **`schema.invalid`**: a key the format does not have, a required key left out, or a value of the wrong shape. The commonest: an action without `description`.
@@ -191,6 +197,8 @@ Fix: add `"foreground": true` beside `every` when that is what you mean, or ask 
 | `action.unknown` | A `run` or `can` of an action that does not exist. | Fix the name. |
 | `field.unknown` | A `with` names a field the action, operation or view does not take. | Use the names its input declares. |
 | `event.unknown` | A handler for an event the control does not raise, such as click on a button. | Take event names from `controls` (`press`). |
+| `slot.unknown` | A slot the control does not have, such as `actions` on a `core:stat`. | Put the actions in a group around it, or a button beside it. |
+| `prop.iconOnlyWithoutIcon` | A button with `"iconOnly": true` and no `icon`: its label is shown. | Give it an `icon`; its `label` stays its name. |
 | `grant.unknownScope`, `operation.unknown` | A scope or an operation the contract does not have. | Take names from `capabilities`. |
 | `action.confirmBypassed` | A rule, a flow or an action without `confirm` runs an action that has one. | Let a person run it from a screen. |
 | `flow.fieldWrite` | A step writes the field that holds a flow's stage. | Move the stage with `send`. |

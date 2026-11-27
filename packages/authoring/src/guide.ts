@@ -245,6 +245,8 @@ function renderControls(): string {
     if (outputs.length > 0) out.push(`- Outputs (bind them to read them): ${outputs.join('; ')}.`);
     const slots = Object.entries(i.slots ?? {}).map(([s, sl]) => {
       const vars = Object.keys(sl.scope ?? {}).map((v) => `\`${v}\``);
+      // A slot with no names of its own is one node, drawn once, that reads what a child at its place would.
+      if (vars.length === 0) return `\`${s}\`${sl.required === true ? ' (required)' : ''}, one node drawn once, which reads the names around the control`;
       return `\`${s}\`${sl.required === true ? ' (required)' : ''}, whose node reads ${vars.join(', ')}`;
     });
     if (slots.length > 0) out.push(`- Slots: ${slots.join('; ')}.`);

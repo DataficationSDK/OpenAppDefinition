@@ -164,6 +164,16 @@ In a horizontal stack the first child, when it is a `core:text`, a `core:heading
 }
 ```
 
+## Actions of one control
+
+What a person does with one chart, table, list, group or canvas (edit it, export it, add to it, choose its period) goes in that control's `actions` slot, which the host draws at the end of the control's header. What a person does with the whole view stays a button of the view. The weather app refreshes its forecast from the header of the list of days:
+
+```json example=weather#/surfaces/visual/views/home/body/children/4/slots/actions
+{ "control": "core:button", "props": { "label": "Refresh the forecast", "icon": "refresh", "iconOnly": true, "emphasis": "low" }, "on": { "press": { "refresh": "state.forecast" } } }
+```
+
+The slot holds one node: a button, or a horizontal `core:stack` of a few, such as a `core:choice` and a button. It reads what a child at its place would: state, view state and the names of an `each` around the control. A table, list or canvas with actions shows its `label` as the header's title. An alert takes the same slot for what to do about what it says, such as "Retry", drawn after its message. `"iconOnly": true` draws a button as its `icon` alone; its `label` stays its name and is shown when the pointer rests on it.
+
 ## Next
 
 - `controls` for every control with its props and events.

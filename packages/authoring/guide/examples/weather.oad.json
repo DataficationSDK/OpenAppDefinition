@@ -96,7 +96,8 @@
                 "control": "core:list",
                 "props": { "label": "Next days", "items": "=state.days", "itemKey": "date", "empty": "No forecast yet." },
                 "slots": {
-                  "item": { "control": "core:text", "props": { "value": "=`${formatDate(item.date, 'medium')}: ${item.summary}, ${item.low}° to ${item.high}°`" } }
+                  "item": { "control": "core:text", "props": { "value": "=`${formatDate(item.date, 'medium')}: ${item.summary}, ${item.low}° to ${item.high}°`" } },
+                  "actions": { "control": "core:button", "props": { "label": "Refresh the forecast", "icon": "refresh", "iconOnly": true, "emphasis": "low" }, "on": { "press": { "refresh": "state.forecast" } } }
                 }
               },
               {
