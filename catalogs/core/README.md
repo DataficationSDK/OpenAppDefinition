@@ -152,10 +152,15 @@ A titled section that gathers related parts, such as the fields of an address or
 | `title` | `string` | required | Section title, shown and announced before the contents. |
 | `description` | `string` | optional | Optional sentence under the title explaining the section. |
 | `emphasis` | `Emphasis` | `"medium"` | How prominently the section stands apart from its surroundings. |
+**Slots**
+
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `actions` | no | none | What a person can do with this section, such as edit it or add to it: one node, usually a button or a horizontal stack of a few, drawn at the end of the line of its title. It reads the same names as a child at the same place would. |
 
 **Children:** many.
 
-**Surfaces:** visual full: Presented as a distinct section with its title. voice full: The title is spoken before the contents.
+**Surfaces:** visual full: Presented as a distinct section with its title. voice full: The title is spoken before the contents; its actions are offered after the title, by their labels.
 
 **Accessibility:** role `group` (the host may use `region` for another presentation), name from `title`.
 
@@ -367,10 +372,15 @@ Tell a person something important in place: that an action failed, that somethin
 | Event | Payload | Description |
 | --- | --- | --- |
 | `dismiss` | `{}` | The person dismissed the alert. |
+**Slots**
+
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `actions` | no | none | What a person can do about what the alert says, such as Retry or Undo: one node, usually a button or a horizontal stack of a few, drawn after the message. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Shown inline with the tone's color and a matching symbol, so the tone never depends on color alone. voice full: Spoken when it appears, title first; dismissed by saying so when dismissible.
+**Surfaces:** visual full: Shown inline with the tone's color and a matching symbol, so the tone never depends on color alone. voice full: Spoken when it appears, title first; its actions are offered after the message, by their labels; dismissed by saying so when dismissible.
 
 **Accessibility:** role `status` (the host may use `alert` for another presentation), name from `title`.
 
@@ -640,6 +650,7 @@ Let a person start something: save, send, add, delete, start a game. Attach the 
 | `emphasis` | `Emphasis` | `"medium"` | high for the main action of a view, medium for ordinary actions, low for minor ones. |
 | `icon` | string matching `^[a-z][a-zA-Z0-9]*$` | optional | Optional symbol name shown beside the label, from the icon vocabulary. |
 | `destructive` | `boolean` | `false` | Whether the action removes something or cannot be undone. Hosts present such buttons with caution. |
+| `iconOnly` | `boolean` | `false` | Whether the button shows its icon without its label, for a compact place such as the actions of a chart or a table. The label stays the accessible name and is shown when the pointer rests on the button or keyboard focus is on it. Needs icon. |
 
 **Events**
 
@@ -649,7 +660,7 @@ Let a person start something: save, send, add, delete, start a game. Attach the 
 
 **Children:** none.
 
-**Surfaces:** visual full: Prominence follows emphasis through the design system. voice full: Activated by saying its label or a close paraphrase.
+**Surfaces:** visual full: Prominence follows emphasis through the design system. While the handler of a press runs, the button shows that it is working and takes no second press. voice full: Activated by saying its label or a close paraphrase, also when only its icon is shown.
 
 **Accessibility:** role `button`, name from `label`. Keyboard: Enter: Activates the button; Space: Activates the button.
 
@@ -702,10 +713,11 @@ Show a collection of items one after another, each drawn by the item template, a
 | Slot | Required | Scope | Description |
 | --- | --- | --- | --- |
 | `item` | yes | `item: any, index: integer` | Template drawn once per item. |
+| `actions` | no | none | What a person can do with this list, such as add an item: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number.
+**Surfaces:** visual full: Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title. voice degraded: Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels.
 
 **Accessibility:** role `list` (the host may use `listbox` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next item; ArrowUp: Moves to the previous item; Enter: Picks the focused item.
 
@@ -743,10 +755,11 @@ Show records as rows with named columns so people can compare, sort, select and 
 | Slot | Required | Scope | Description |
 | --- | --- | --- | --- |
 | `cell` | no | `item: any, index: integer, column: TableColumn, value: any` | Template for cells in columns whose format is custom, such as a status badge or a row action button. Without it, such cells show their values as text. |
+| `actions` | no | none | What a person can do with this table, such as add a record or export the rows: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: On narrow screens the host may show each row as a stacked card. voice degraded: Read row by row using column labels; sorting and paging are offered on request.
+**Surfaces:** visual full: On narrow screens the host may show each row as a stacked card. With actions, the label is shown as the table's title. voice degraded: Read row by row using column labels; sorting and paging are offered on request. Its actions are offered after the table is named, by their labels.
 
 **Accessibility:** role `table` (the host may use `grid` for another presentation), name from `label`. Keyboard: ArrowDown: Moves to the next row; ArrowUp: Moves to the previous row; Enter: Picks the focused row, or sorts by the focused column heading; Space: Toggles the focused row when selection is multiple.
 
@@ -772,10 +785,15 @@ Show how numbers compare or change, drawn from a list of records. Say which fiel
 | Event | Payload | Description |
 | --- | --- | --- |
 | `select` | `{ item: any, series: string }` | The person picked a bar, point or slice. |
+**Slots**
+
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `actions` | no | none | What a person can do with this chart, such as export it or choose its period: one node, usually a button or a horizontal stack of a few, drawn at the end of the line of its title, the label. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart. voice degraded: Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction.
+**Surfaces:** visual full: Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart. voice degraded: Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels.
 
 **Accessibility:** role `figure` (the host may use `img` for another presentation), name from `label`. Keyboard: ArrowRight: Moves to the next data point; ArrowLeft: Moves to the previous data point; Enter: Picks the focused data point.
 
@@ -800,10 +818,15 @@ A drawing surface for casual games and custom visuals. The app describes what is
 | --- | --- | --- |
 | `pointer` | `{ phase: "down" \| "move" \| "up" \| "cancel", x: number, y: number, target: string? }` | The person touched, clicked or dragged on the canvas. Moves are reported only while pressed. |
 | `key` | `{ key: string, phase: "down" \| "up", repeat: boolean }` | The person pressed or released one of the keys listed in keys while the canvas had focus. |
+**Slots**
+
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `actions` | no | none | What a person can do with this canvas, such as start again or pause: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would. |
 
 **Children:** none.
 
-**Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act.
+**Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels.
 
 **Accessibility:** role `application` (the host may use `img` for another presentation), name from `label`. Keyboard: Tab: Moves focus out of the canvas; never delivered as a key event. Keys named in the keys prop are delivered to the app as key events while the canvas has focus.
 

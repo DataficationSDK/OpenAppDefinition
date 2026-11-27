@@ -453,12 +453,12 @@
           "emphasis": { "type": "Emphasis", "description": "How prominently the section stands apart from its surroundings.", "default": "medium" }
         },
         "events": {},
-        "slots": {},
+        "slots": { "actions": { "description": "What a person can do with this section, such as edit it or add to it: one node, usually a button or a horizontal stack of a few, drawn at the end of the line of its title. It reads the same names as a child at the same place would.", "required": false } },
         "children": "many"
       },
       "surfaces": {
         "visual": { "support": "full", "note": "Presented as a distinct section with its title." },
-        "voice": { "support": "full", "note": "The title is spoken before the contents." }
+        "voice": { "support": "full", "note": "The title is spoken before the contents; its actions are offered after the title, by their labels." }
       },
       "accessibility": { "role": "group", "alternateRoles": ["region"], "labelProp": "title" },
       "implementations": [],
@@ -738,12 +738,12 @@
           "dismissible": { "type": "boolean", "description": "Whether the person may dismiss it. The alert does not hide itself: handle dismiss, usually by changing the state its node's when reads.", "default": false }
         },
         "events": { "dismiss": { "description": "The person dismissed the alert.", "payload": {} } },
-        "slots": {},
+        "slots": { "actions": { "description": "What a person can do about what the alert says, such as Retry or Undo: one node, usually a button or a horizontal stack of a few, drawn after the message. It reads the same names as a child at the same place would.", "required": false } },
         "children": "none"
       },
       "surfaces": {
         "visual": { "support": "full", "note": "Shown inline with the tone's color and a matching symbol, so the tone never depends on color alone." },
-        "voice": { "support": "full", "note": "Spoken when it appears, title first; dismissed by saying so when dismissible." }
+        "voice": { "support": "full", "note": "Spoken when it appears, title first; its actions are offered after the message, by their labels; dismissed by saying so when dismissible." }
       },
       "accessibility": { "role": "status", "alternateRoles": ["alert"], "labelProp": "title" },
       "implementations": [],
@@ -1098,15 +1098,16 @@
             "description": "Optional symbol name shown beside the label, from the icon vocabulary.",
             "required": false
           },
-          "destructive": { "type": "boolean", "description": "Whether the action removes something or cannot be undone. Hosts present such buttons with caution.", "default": false }
+          "destructive": { "type": "boolean", "description": "Whether the action removes something or cannot be undone. Hosts present such buttons with caution.", "default": false },
+          "iconOnly": { "type": "boolean", "description": "Whether the button shows its icon without its label, for a compact place such as the actions of a chart or a table. The label stays the accessible name and is shown when the pointer rests on the button or keyboard focus is on it. Needs icon.", "default": false }
         },
         "events": { "press": { "description": "The person activated the button.", "payload": {} } },
         "slots": {},
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Prominence follows emphasis through the design system." },
-        "voice": { "support": "full", "note": "Activated by saying its label or a close paraphrase." }
+        "visual": { "support": "full", "note": "Prominence follows emphasis through the design system. While the handler of a press runs, the button shows that it is working and takes no second press." },
+        "voice": { "support": "full", "note": "Activated by saying its label or a close paraphrase, also when only its icon is shown." }
       },
       "accessibility": {
         "role": "button",
@@ -1161,12 +1162,15 @@
             }
           }
         },
-        "slots": { "item": { "description": "Template drawn once per item.", "scope": { "item": "any", "index": "integer" }, "required": true } },
+        "slots": {
+          "item": { "description": "Template drawn once per item.", "scope": { "item": "any", "index": "integer" }, "required": true },
+          "actions": { "description": "What a person can do with this list, such as add an item: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would.", "required": false }
+        },
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view." },
-        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number." }
+        "visual": { "support": "full", "note": "Long lists scroll; the host may load rows as they come into view. With actions, the label is shown as the list's title." },
+        "voice": { "support": "degraded", "note": "Read a few items at a time; the person can ask for more or pick one by name or number. Its actions are offered after the list is named, by their labels." }
       },
       "accessibility": {
         "role": "list",
@@ -1252,13 +1256,14 @@
             "description": "Template for cells in columns whose format is custom, such as a status badge or a row action button. Without it, such cells show their values as text.",
             "scope": { "item": "any", "index": "integer", "column": "TableColumn", "value": "any" },
             "required": false
-          }
+          },
+          "actions": { "description": "What a person can do with this table, such as add a record or export the rows: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would.", "required": false }
         },
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "On narrow screens the host may show each row as a stacked card." },
-        "voice": { "support": "degraded", "note": "Read row by row using column labels; sorting and paging are offered on request." }
+        "visual": { "support": "full", "note": "On narrow screens the host may show each row as a stacked card. With actions, the label is shown as the table's title." },
+        "voice": { "support": "degraded", "note": "Read row by row using column labels; sorting and paging are offered on request. Its actions are offered after the table is named, by their labels." }
       },
       "accessibility": {
         "role": "table",
@@ -1305,12 +1310,12 @@
             }
           }
         },
-        "slots": {},
+        "slots": { "actions": { "description": "What a person can do with this chart, such as export it or choose its period: one node, usually a button or a horizontal stack of a few, drawn at the end of the line of its title, the label. It reads the same names as a child at the same place would.", "required": false } },
         "children": "none"
       },
       "surfaces": {
         "visual": { "support": "full", "note": "Axes, legend and colors are chosen by the host and design system. The host should offer the data as a table for people who cannot see the chart." },
-        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction." }
+        "voice": { "support": "degraded", "note": "Spoken as a short summary: what is shown, the highest and lowest values, and the overall direction; its actions are offered after the summary, by their labels." }
       },
       "accessibility": {
         "role": "figure",
@@ -1369,12 +1374,12 @@
             }
           }
         },
-        "slots": {},
+        "slots": { "actions": { "description": "What a person can do with this canvas, such as start again or pause: one node, usually a button or a horizontal stack of a few, drawn at the end of a line with its label as a title. It reads the same names as a child at the same place would.", "required": false } },
         "children": "none"
       },
       "surfaces": {
-        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms." },
-        "voice": { "support": "none", "note": "A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act." }
+        "visual": { "support": "full", "note": "Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title." },
+        "voice": { "support": "none", "note": "A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels." }
       },
       "accessibility": {
         "role": "application",
