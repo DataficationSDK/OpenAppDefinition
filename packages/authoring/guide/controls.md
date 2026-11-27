@@ -9,7 +9,7 @@ Controls are the parts a view is built from. They come from the core catalog, wh
 | Lay parts out one after another, or side by side | `core:stack` with `direction` |
 | Lay out equal columns, such as figures or cards | `core:grid` with `columns` |
 | Gather related parts under a title | `core:group` |
-| Show one of several panels | `core:tabs` (each child is a panel) |
+| Show one of several panels | `core:tabs`, each child a `core:group` whose `title` names its tab |
 | Ask something on top of the view | `core:dialog`, with `open` bound to view state |
 | Show words | `core:text`, `core:heading` |
 | Show one key figure | `core:stat` |

@@ -148,6 +148,20 @@ Fix: write the condition itself in the guard; use `can` and `canSend` in views.
 
 This fragment causes both codes: `text` is unknown, and the required `label` is missing.
 
+The message of `prop.unknown` names the props the control has. A text field's example text is its `hint`, not `"placeholder"`:
+
+```json wrong=reading#/surfaces/visual/views/addBook/body/children/0/props expect=prop.unknown
+{ "label": "Title", "required": true, "placeholder": "Such as Middlemarch" }
+```
+
+Fix: `"hint": "Such as Middlemarch"`.
+
+**`view.headingRepeatsTitle`** (warning): the view begins with a heading that says its `title` again. The host already draws the title as the page's heading, so the words show twice. Fix: remove the heading.
+
+```json wrong=water#/surfaces/visual/views/home/body/children/0 expect=view.headingRepeatsTitle
+{ "control": "core:heading", "props": { "value": "Water today" } }
+```
+
 ## Capabilities and grants
 
 **`grant.uncovered`**: an operation is called, or read as a source, with no grant request for its scope.
@@ -181,6 +195,7 @@ Fix: add `"foreground": true` beside `every` when that is what you mean, or ask 
 | `action.confirmBypassed` | A rule, a flow or an action without `confirm` runs an action that has one. | Let a person run it from a screen. |
 | `flow.fieldWrite` | A step writes the field that holds a flow's stage. | Move the stage with `send`. |
 | `flow.unknownEvent` | A `send` of an event no stage of the flow handles. | Fix the name. |
+| `view.tabUnnamed` (warning) | A child of `core:tabs` with nothing to name its tab, such as a plain `core:stack`. | Wrap it in a `core:group` with a `title` (see `views`). |
 
 ## When the app runs
 

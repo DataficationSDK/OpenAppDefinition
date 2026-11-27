@@ -1,0 +1,123 @@
+{
+  "oad": "0.2",
+  "id": "com.example.booking",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Room booking",
+    "description": "Book a meeting room in three steps: the day and how many come, the room, then a last look before booking."
+  },
+  "uses": {
+    "catalogs": {
+      "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" }
+    }
+  },
+  "types": {
+    "Booking": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "day": { "type": "string", "format": "date" },
+        "room": { "type": "string" },
+        "people": { "type": "integer" },
+        "note": { "type": "string" }
+      },
+      "required": ["id", "day", "room", "people", "note"],
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "bookings": { "type": "Booking[]", "initial": [], "description": "The rooms you booked." }
+  },
+  "actions": {
+    "book": {
+      "description": "Book a meeting room for a day.",
+      "input": {
+        "day": { "type": "date", "description": "The day of the meeting." },
+        "room": { "type": "string", "description": "Which room." },
+        "people": { "type": "integer", "description": "How many people come." },
+        "note": { "type": "string", "description": "What the meeting is about.", "default": "" }
+      },
+      "require": [
+        { "that": "input.day >= env.today", "message": "A room cannot be booked for a day that has passed." },
+        { "that": "input.people >= 1", "message": "At least one person comes." }
+      ],
+      "steps": [
+        { "append": "state.bookings", "value": { "id": "=uuid()", "day": "=input.day", "room": "=input.room", "people": "=input.people", "note": "=input.note" } }
+      ]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "title": "Bookings",
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:button", "props": { "label": "Book a room", "emphasis": "high" }, "on": { "press": { "navigate": "book" } } },
+              {
+                "control": "core:tabs",
+                "children": [
+                  { "control": "core:group", "props": { "title": "Coming up" }, "children": [ { "control": "core:table", "props": { "label": "Coming up", "items": "=state.bookings.filter(b, b.day >= env.today)", "columns": [ { "field": "day", "label": "Day", "format": "date", "sortable": true }, { "field": "room", "label": "Room" } ], "empty": "Nothing booked." } } ] },
+                  { "control": "core:group", "props": { "title": "Past" }, "children": [ { "control": "core:table", "props": { "label": "Past", "items": "=state.bookings.filter(b, b.day < env.today)", "columns": [ { "field": "day", "label": "Day", "format": "date", "sortable": true }, { "field": "room", "label": "Room" } ], "empty": "No past bookings." } } ] }
+                ]
+              }
+            ]
+          }
+        },
+        "book": {
+          "title": "Book a room",
+          "state": {
+            "step": { "type": "integer", "initial": 1, "description": "The step being shown, from 1 to 3." },
+            "day": { "type": "date?", "description": "The day being chosen." },
+            "people": { "type": "integer?", "initial": 2, "description": "How many people come." },
+            "room": { "type": "string?", "description": "The room being chosen." },
+            "note": { "type": "string?", "description": "The note being typed." }
+          },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              { "control": "core:text", "props": { "value": "=`Step ${view.step} of 3`", "style": "caption" } },
+              {
+                "control": "core:form",
+                "when": "view.step == 1",
+                "props": { "submitLabel": "Next", "cancelLabel": "Cancel" },
+                "on": { "submit": { "set": "view.step", "to": 2 }, "cancel": { "navigate": "back" } },
+                "children": [
+                  { "control": "core:dateInput", "props": { "label": "Day", "required": true, "min": "=env.today" }, "bind": { "value": "view.day" } },
+                  { "control": "core:numberInput", "props": { "label": "People", "required": true, "min": 1, "max": 12, "step": 1 }, "bind": { "value": "view.people" } }
+                ]
+              },
+              {
+                "control": "core:form",
+                "when": "view.step == 2",
+                "props": { "submitLabel": "Next", "cancelLabel": "Back" },
+                "on": { "submit": { "set": "view.step", "to": 3 }, "cancel": { "set": "view.step", "to": 1 } },
+                "children": [
+                  { "control": "core:choice", "props": { "label": "Room", "required": true, "options": [ { "value": "Harbor", "label": "Harbor, 4 seats" }, { "value": "Garden", "label": "Garden, 8 seats" }, { "value": "Hall", "label": "Hall, 12 seats" } ] }, "bind": { "value": "view.room" } }
+                ]
+              },
+              {
+                "control": "core:form",
+                "when": "view.step == 3",
+                "props": { "submitLabel": "Book", "cancelLabel": "Back" },
+                "on": {
+                  "submit": [
+                    { "run": "book", "with": { "day": "=view.day", "room": "=view.room", "people": "=view.people", "note": "=default(view.note, '')" } },
+                    { "navigate": "back" }
+                  ],
+                  "cancel": { "set": "view.step", "to": 2 }
+                },
+                "children": [
+                  { "control": "core:text", "props": { "value": "=`${view.room} on ${formatDate(view.day, 'long')}, for ${view.people} ${plural(view.people, {one: 'person', other: 'people'})}`", "style": "emphasis" } },
+                  { "control": "core:textInput", "props": { "label": "What the meeting is about", "multiline": true }, "bind": { "value": "view.note" } }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

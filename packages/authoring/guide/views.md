@@ -47,7 +47,7 @@ The visual surface is the app's screens. A view shows state through controls and
 
 A section's `when` decides whether it is offered, never what is allowed: guards on the actions decide that. `with` opens the section's view with input, as a `navigate` step's `with` does, and must give every required input. `count` shows a number beside the label and is hidden at 0. Without `navigation` the app has no main sections.
 
-A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`).
+A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`). The host draws the `title` as the page's heading, so the `body` does not begin with a `core:heading` that says it again (`view.headingRepeatsTitle`).
 
 ## Nodes
 
@@ -100,6 +100,26 @@ Its "Change" button opens the `editBook` view with the same id. There the form s
 
 Its form runs `editBook`, which patches the book, then goes back. A host may show the opened record beside the list on a wide screen; you write nothing for that.
 
+When the rows of a table can be picked (`selection`), pressing a row picks it, so it cannot also open the record. Then open it from a `core:link` (or a button with `"emphasis": "low"`) in the cell of the record's name: give that column `"format": "custom"`, draw the link in the table's `cell` slot with its `view` and `input`, and leave the row's press to picking.
+
+## A form in steps
+
+Sign-up, checkout or a request with several parts reads best one step at a time. The booking app keeps the step in view state (`view.step`, from 1) and gives each step a `core:form` that is there only on its step (`when`). A form raises `submit` only when its own inputs are acceptable, so "Next" goes on only once the step is filled in, and its `cancel` is "Back":
+
+```json example=booking#/surfaces/visual/views/book/body/children/2
+{
+  "control": "core:form",
+  "when": "view.step == 2",
+  "props": { "submitLabel": "Next", "cancelLabel": "Back" },
+  "on": { "submit": { "set": "view.step", "to": 3 }, "cancel": { "set": "view.step", "to": 1 } },
+  "children": [
+    { "control": "core:choice", "props": { "label": "Room", "required": true, "options": [ { "value": "Harbor", "label": "Harbor, 4 seats" }, { "value": "Garden", "label": "Garden, 8 seats" }, { "value": "Hall", "label": "Hall, 12 seats" } ] }, "bind": { "value": "view.room" } }
+  ]
+}
+```
+
+The first step's `cancel` goes back to the list, and the last step's form runs the action and then goes back. A line of text above the forms says "Step 2 of 3"; a `core:progress` would do as well. What was typed in an earlier step stays in view state while its form is not shown.
+
 ## Handlers
 
 A handler is what an event does: one step, or a list. It may hold only steps that stay with the person and the view: `set`, `append`, `remove`, `patch`, `let`, `if`, `each`, `navigate`, `refresh` and `run`. Everything else (a `call`, `send`, `emit`, `code` or `return`) belongs in an action, which the handler runs (`view.handlerStep`).
@@ -129,6 +149,20 @@ Use `grants.<name>.held` and `grants.<name>.declined` to show what depends on a 
 ## Layout
 
 Lay out with `core:stack` (one after another, `direction` vertical or horizontal), `core:grid` (equal `columns`) and `core:group` (a titled section). Spacing, sizes and colors are the design system's: a definition names no pixels, fonts or colors. Give the one main action of a view `"emphasis": "high"`.
+
+In a horizontal stack the first child, when it is a `core:text`, a `core:heading` or a `core:stack`, takes the room the others leave, so what follows sits at the end of the row, such as a title with a button after it. Children that one `each` repeats are drawn alike.
+
+`core:tabs` shows one child at a time and names each tab by that child's label. Make each child a `core:group`: its `title` is the tab's name, and it is not drawn again in the panel. A child with nothing to name it, such as a plain `core:stack`, is only "Tab 1" (`view.tabUnnamed`).
+
+```json example=booking#/surfaces/visual/views/home/body/children/1
+{
+  "control": "core:tabs",
+  "children": [
+    { "control": "core:group", "props": { "title": "Coming up" }, "children": [ { "control": "core:table", "props": { "label": "Coming up", "items": "=state.bookings.filter(b, b.day >= env.today)", "columns": [ { "field": "day", "label": "Day", "format": "date", "sortable": true }, { "field": "room", "label": "Room" } ], "empty": "Nothing booked." } } ] },
+    { "control": "core:group", "props": { "title": "Past" }, "children": [ { "control": "core:table", "props": { "label": "Past", "items": "=state.bookings.filter(b, b.day < env.today)", "columns": [ { "field": "day", "label": "Day", "format": "date", "sortable": true }, { "field": "room", "label": "Room" } ], "empty": "No past bookings." } } ] }
+  ]
+}
+```
 
 ## Next
 

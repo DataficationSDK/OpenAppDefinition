@@ -80,3 +80,30 @@ test('with several people, the optional permissions of the app are asked of the 
   const app = await start(t, { definition: guideExamplePath('plants'), sample: false, clock: '2026-11-13T12:00:00Z', approve: 'all', people: [{ id: 'olga', name: 'Olga' }, { id: 'sam', name: 'Sam' }] });
   assert.deepEqual(app.reviewed.map((r) => r.key).sort(), ['reminders', 'wakeUp']);
 });
+
+// The form in steps of the views topic: each step's inputs are checked before
+// Next goes on, Back keeps what was typed, and the last step books.
+
+test('the booking example goes through its form step by step, as the views topic says', async (t) => {
+  const app = await start(t, { definition: guideExamplePath('booking'), sample: false, clock: '2026-11-13T12:00:00Z', approve: 'all' });
+  const page = app.page;
+  assert.equal((await page.press({ control: 'button', text: 'Book a room' })).ok, true);
+  assert.ok(page.shows('Step 1 of 3'));
+  assert.equal((await page.submit()).ok, false, 'Next does not go on while the day is empty');
+  assert.ok(page.shows('Step 1 of 3'));
+  await page.input({ control: 'dateInput' }, '2026-11-20');
+  assert.equal((await page.submit()).ok, true);
+  assert.ok(page.shows('Step 2 of 3'));
+  assert.equal((await page.submit()).ok, false, 'Next does not go on while no room is chosen');
+  await page.input({ control: 'choice' }, 'Garden');
+  assert.equal((await page.submit()).ok, true);
+  assert.ok(page.shows('Garden on November 20, 2026, for 2 people'));
+  assert.equal((await page.cancel()).ok, true, 'Back');
+  assert.ok(page.shows('Step 2 of 3'));
+  assert.equal(page.get({ control: 'choice' }).props['value'], 'Garden', 'what was chosen is kept');
+  assert.equal((await page.submit()).ok, true);
+  assert.equal((await page.submit()).ok, true, 'Book');
+  await page.waitForView('home');
+  assert.deepEqual(page.tree().views.map((v) => v.view), ['home']);
+  assert.match(page.text(), /Garden/);
+});
