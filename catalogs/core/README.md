@@ -23,7 +23,7 @@ Reference a contract from a definition through a catalog alias, for example `cor
 | [`stack`](#stack) | control | Arrange parts one after another, down the view or across it. |
 | [`grid`](#grid) | control | Arrange parts in equal columns, filling row by row. |
 | [`group`](#group) | control | A titled section that gathers related parts, such as the fields of an address or the figures for one month. |
-| [`tabs`](#tabs) | control | Show one of several panels at a time, with a named tab for each. |
+| [`tabs`](#tabs) | control | Show one of several panels at a time, with a tab for each that its panel names, so each child is usually a group whose title names its tab. |
 | [`dialog`](#dialog) | control | Ask for a person's attention or a short decision on top of the current view, without leaving it. |
 | [`divider`](#divider) | control | Separate groups of content with a visible break. |
 | [`text`](#text) | control | Show a piece of text, such as a sentence, a value or a note. |
@@ -114,7 +114,7 @@ Arrange parts one after another, down the view or across it. The basic layout co
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
-| `direction` | `"vertical" \| "horizontal"` | `"vertical"` | vertical places children one below another; horizontal places them side by side. A horizontal stack that does not fit may wrap. |
+| `direction` | `"vertical" \| "horizontal"` | `"vertical"` | vertical places children one below another; horizontal places them side by side. A horizontal stack that does not fit may wrap. In a horizontal stack the first child, when it is a text, a heading or a stack, takes the room the others leave, so the children after it sit at the trailing end, as a title with a button after it; children that one each repeats are laid out alike, the first among them too. |
 | `gap` | `Spacing` | `"medium"` | Space between children. |
 | `align` | `"start" \| "center" \| "end" \| "stretch"` | `"stretch"` | How children line up across the stacking direction. stretch makes each child as wide (or tall) as the stack. |
 
@@ -161,7 +161,7 @@ A titled section that gathers related parts, such as the fields of an address or
 
 ### tabs
 
-Show one of several panels at a time, with a named tab for each. Each child is one panel, counted as drawn after when and each, and its tab caption is the child's accessible label: a group's title, an embedded part view's title, and otherwise Tab followed by its position counted from 1.
+Show one of several panels at a time, with a tab for each that its panel names, so each child is usually a group whose title names its tab. Each child is one panel, counted as drawn after when and each, and its tab caption is the child's accessible label: a group's title, an embedded part view's title, and otherwise Tab followed by its position counted from 1.
 
 **Props**
 
@@ -473,6 +473,7 @@ Let a person turn one setting on or off.
 | --- | --- | --- | --- |
 | `value` (bindable) | `boolean` | `false` | Whether the setting is on. Bind it to keep the choice. |
 | `label` | `string` | required | What the setting controls; the accessible name and visible caption. |
+| `hint` | `string` | optional | Optional guidance shown with the setting. |
 
 **Events**
 

@@ -395,7 +395,7 @@
         "props": {
           "direction": {
             "type": { "type": "string", "enum": ["vertical", "horizontal"] },
-            "description": "vertical places children one below another; horizontal places them side by side. A horizontal stack that does not fit may wrap.",
+            "description": "vertical places children one below another; horizontal places them side by side. A horizontal stack that does not fit may wrap. In a horizontal stack the first child, when it is a text, a heading or a stack, takes the room the others leave, so the children after it sit at the trailing end, as a title with a button after it; children that one each repeats are laid out alike, the first among them too.",
             "default": "vertical"
           },
           "gap": { "type": "Spacing", "description": "Space between children.", "default": "medium" },
@@ -466,7 +466,7 @@
     },
     "tabs": {
       "kind": "control",
-      "intent": "Show one of several panels at a time, with a named tab for each. Each child is one panel, counted as drawn after when and each, and its tab caption is the child's accessible label: a group's title, an embedded part view's title, and otherwise Tab followed by its position counted from 1.",
+      "intent": "Show one of several panels at a time, with a tab for each that its panel names, so each child is usually a group whose title names its tab. Each child is one panel, counted as drawn after when and each, and its tab caption is the child's accessible label: a group's title, an embedded part view's title, and otherwise Tab followed by its position counted from 1.",
       "since": "0.1.0",
       "interface": {
         "props": {
@@ -877,7 +877,8 @@
       "interface": {
         "props": {
           "value": { "type": "boolean", "description": "Whether the setting is on. Bind it to keep the choice.", "default": false, "bindable": true },
-          "label": { "type": "string", "description": "What the setting controls; the accessible name and visible caption." }
+          "label": { "type": "string", "description": "What the setting controls; the accessible name and visible caption." },
+          "hint": { "type": "string", "description": "Optional guidance shown with the setting.", "required": false }
         },
         "events": {
           "change": { "description": "The person turned the setting on or off.", "payload": { "value": { "type": "boolean", "description": "true when now on." } } }
