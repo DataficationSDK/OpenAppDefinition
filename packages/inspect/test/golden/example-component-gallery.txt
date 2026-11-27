@@ -1,0 +1,371 @@
+App: “Component gallery”
+========================
+
+SUMMARY
+-------
+
+- “Component gallery” is an app with the id “com.example.component-gallery”, version “1.0.0”.
+- Its author describes it as: “Every built-in control of the core catalog on seven pages, each with a live example to try.”
+- The names of its values, actions, permissions, screens and other parts shown in this explanation were chosen by the app’s author.
+- It holds 6 values and offers 2 actions.
+- On its own: nothing. Everything it does starts with an action someone takes.
+- Outside services: none.
+- Permissions: it asks for none.
+- People use it on 9 screens.
+- It runs no code of its own.
+- It names no web origin to contact or load content from.
+
+WHAT IT HOLDS (6)
+-----------------
+
+Each value is stored (kept and changed by the app), calculated from other values, or fetched from an outside service. The values belong to you, not to the app’s author.
+
+* Members
+    Described as: “The sample team shown by the list and the table.”
+    - Stored. It starts as a list of 8 entries with:
+        - Entry 1: a record with:
+            - Id: “m1”
+            - Name: “Amara Okafor”
+            - Team: “Design”
+            - Role: “Product designer”
+            - Joined: “2021-03-15”
+            - Salary: 98000
+            - Booked: 0.82
+            - Active: true
+        - Entry 2: a record with:
+            - Id: “m2”
+            - Name: “Ben Carter”
+            - Team: “Engineering”
+            - Role: “Backend engineer”
+            - Joined: “2019-07-01”
+            - Salary: 124000
+            - Booked: 0.91
+            - Active: true
+        - Entry 3: a record with:
+            - Id: “m3”
+            - Name: “Chloe Nguyen”
+            - Team: “Engineering”
+            - Role: “Frontend engineer”
+            - Joined: “2022-11-07”
+            - Salary: 112000
+            - Booked: 0.76
+            - Active: true
+        - Entry 4: a record with:
+            - Id: “m4”
+            - Name: “Diego Ramos”
+            - Team: “Support”
+            - Role: “Support lead”
+            - Joined: “2018-01-22”
+            - Salary: 87000
+            - Booked: 0.68
+            - Active: true
+        - Entry 5: a record with:
+            - Id: “m5”
+            - Name: “Elif Kaya”
+            - Team: “Design”
+            - Role: “Researcher”
+            - Joined: “2023-05-30”
+            - Salary: 91000
+            - Booked: 0.59
+            - Active: false
+        - Entry 6: a record with:
+            - Id: “m6”
+            - Name: “Farah Siddiqui”
+            - Team: “Sales”
+            - Role: “Account executive”
+            - Joined: “2020-09-14”
+            - Salary: 105000
+            - Booked: 0.88
+            - Active: true
+        - Entry 7: a record with:
+            - Id: “m7”
+            - Name: “George Miller”
+            - Team: “Sales”
+            - Role: “Sales manager”
+            - Joined: “2017-04-03”
+            - Salary: 131000
+            - Booked: 0.73
+            - Active: true
+        - Entry 8: a record with:
+            - Id: “m8”
+            - Name: “Hana Sato”
+            - Team: “Engineering”
+            - Role: “Data engineer”
+            - Joined: “2024-02-19”
+            - Salary: 118000
+            - Booked: 0.95
+            - Active: false
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of members.
+
+* Sales
+    Described as: “Sample sales by quarter and region, for the charts.”
+    - Stored. It starts as a list of 4 entries with:
+        - Entry 1: a record with:
+            - Quarter: “Q1”
+            - North: 42000
+            - South: 31000
+            - Online: 18000
+        - Entry 2: a record with:
+            - Quarter: “Q2”
+            - North: 46000
+            - South: 29000
+            - Online: 24000
+        - Entry 3: a record with:
+            - Quarter: “Q3”
+            - North: 51000
+            - South: 34000
+            - Online: 31000
+        - Entry 4: a record with:
+            - Quarter: “Q4”
+            - North: 58000
+            - South: 38000
+            - Online: 42000
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of quarters.
+
+* Traffic
+    Described as: “Sample visits by month, for the charts.”
+    - Stored. It starts as a list of 8 entries with:
+        - Entry 1: a record with:
+            - Month: “Jan”
+            - Web: 3200
+            - Mobile: 1800
+        - Entry 2: a record with:
+            - Month: “Feb”
+            - Web: 3500
+            - Mobile: 2100
+        - Entry 3: a record with:
+            - Month: “Mar”
+            - Web: 3900
+            - Mobile: 2600
+        - Entry 4: a record with:
+            - Month: “Apr”
+            - Web: 4100
+            - Mobile: 3000
+        - Entry 5: a record with:
+            - Month: “May”
+            - Web: 4600
+            - Mobile: 3700
+        - Entry 6: a record with:
+            - Month: “Jun”
+            - Web: 5200
+            - Mobile: 4300
+        - Entry 7: a record with:
+            - Month: “Jul”
+            - Web: 5000
+            - Mobile: 4800
+        - Entry 8: a record with:
+            - Month: “Aug”
+            - Web: 5600
+            - Mobile: 5500
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of months.
+
+* Study
+    Described as: “Sample hours of practice against test scores, for the scatter chart.”
+    - Stored. It starts as a list of 11 entries with:
+        - Entry 1: a record with:
+            - Hours: 1
+            - Score: 52
+        - Entry 2: a record with:
+            - Hours: 2
+            - Score: 55
+        - Entry 3: a record with:
+            - Hours: 3
+            - Score: 61
+        - Entry 4: a record with:
+            - Hours: 3.5
+            - Score: 58
+        - Entry 5: a record with:
+            - Hours: 4
+            - Score: 66
+        - Entry 6: a record with:
+            - Hours: 5
+            - Score: 70
+        - Entry 7: a record with:
+            - Hours: 6
+            - Score: 74
+        - Entry 8: a record with:
+            - Hours: 7
+            - Score: 73
+        - Entry 9: a record with:
+            - Hours: 8
+            - Score: 81
+        - Entry 10: a record with:
+            - Hours: 9
+            - Score: 88
+        - Entry 11: a record with:
+            - Hours: 10
+            - Score: 90
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of sessions.
+
+* Notes
+    Described as: “Notes added with the form on the Forms and actions page.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of notes.
+
+* Pictures
+    Described as: “Pictures chosen with the file input on the Inputs page.”
+    - Stored. It starts as an empty list.
+    - Each person who uses the app has their own value, which follows them across their devices.
+    - It holds a list of file refs.
+
+WHAT IT CAN DO (2)
+------------------
+
+Actions are the only way to change what the app holds or make it act. Whoever starts an action, a person or an agent, goes through the same checks.
+
+* Add note
+    Described as: “Add a note to the list on the Forms and actions page.”
+    - It needs:
+        - Title: text. Described as: “What the note says.”
+        - Kind: one of “idea”, “task” or “question” (if left out, “idea”). Described as: “idea, task or question.”
+    - Anyone with access to the app may start it, but it is subject to the checks below.
+    - Before it does anything, it requires, in this order:
+        - (the length of the title given without spaces at either end) is more than 0. Otherwise it is refused with the message “Give the note a title.”
+    - It does not ask for confirmation.
+    - What it does:
+        - Add an entry to notes with:
+            - Id: a new unique id
+            - Title: the title given without spaces at either end
+            - Kind: the kind given
+            - Added on: today's date
+
+* Clear notes
+    Described as: “Remove every note from the list.”
+    - It needs no input.
+    - There is no extra check: anyone with access to the app can do it.
+    - It does not ask for confirmation.
+    - What it does:
+        - Set notes to an empty list
+
+WHAT IT DOES ON ITS OWN
+-----------------------
+
+It has no rules: it does nothing by itself.
+
+ITS PROCESSES
+-------------
+
+It has no multi-step processes.
+
+WHAT IT USES FROM OUTSIDE
+-------------------------
+
+It uses no outside services.
+
+WHAT IT ASKS PERMISSION FOR
+---------------------------
+
+It asks for no permissions.
+
+CODE IT RUNS
+------------
+
+It runs no code of its own.
+
+HOW IT CAN BE USED (10)
+-----------------------
+
+Screens, agents and voice all use the same actions, with the same checks. None of them holds logic of its own.
+
+* Main sections
+    - Its main sections, in this order:
+        - The screen overview, labelled “Overview”.
+        - The screen words, labelled “Words and figures”.
+        - The screen inputs, labelled “Inputs”.
+        - The screen actions, labelled “Forms and actions”.
+        - The screen data, labelled “Lists and tables”.
+        - The screen charts, labelled “Charts”.
+        - The screen diagrams, labelled “Diagrams”.
+        - The screen layout, labelled “Layout”.
+        - The screen canvas, labelled “Canvas”.
+    - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
+
+* The screen overview
+    - This is the first screen.
+    - Its title is “Component gallery”.
+
+* The screen words
+    - Its title is “Words and figures”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Done: a number (it starts as 35). Described as: “How far the sample upload has come, out of 100.”
+        - Hidden: yes or no (it starts as false). Described as: “Whether the alert that can be dismissed was dismissed.”
+
+* The screen inputs
+    - Its title is “Inputs”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Name: text, or nothing (it starts empty). Described as: “The name being typed.”
+        - Email: text, or nothing (it starts empty). Described as: “The email address being typed.”
+        - Secret: text, or nothing (it starts empty). Described as: “The password being typed.”
+        - About: text, or nothing (it starts empty). Described as: “The longer text being typed.”
+        - Qty: a number, or nothing (it starts as 2). Described as: “How many items.”
+        - Price: a number, or nothing (it starts as 4.5). Described as: “The price of one item.”
+        - Day: text, or nothing (it starts as today's date). Described as: “The day picked.”
+        - Moment: text, or nothing (it starts empty). Described as: “The day and time picked.”
+        - Alarm: text, or nothing (it starts empty). Described as: “The time of day picked.”
+        - Summary: yes or no (it starts as true). Described as: “Whether the weekly summary is on.”
+        - Size: text, or nothing (it starts as “m”). Described as: “The size picked.”
+        - City: text, or nothing (it starts empty). Described as: “The city picked.”
+        - Toppings: a list of text values (it starts as a list of 1 entry). Described as: “The toppings picked.”
+        - Volume: a number (it starts as 40). Described as: “The volume set with the slider.”
+    - It changes these values directly as you use it: pictures.
+    - It shows content named by uri of picture (for the image control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+* The screen actions
+    - Its title is “Forms and actions”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Title: text, or nothing (it starts empty). Described as: “The note's title being typed.”
+        - Kind: text, or nothing (it starts as “idea”). Described as: “The kind of note being picked.”
+        - Pressed: text, or nothing (it starts empty). Described as: “The label of the button pressed last.”
+        - Asking: yes or no (it starts as false). Described as: “Whether the dialog that asks before clearing the notes is open.”
+    - From here you can start: add note and clear notes.
+
+* The screen data
+    - Its title is “Lists and tables”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Picked: text, or nothing (it starts empty). Described as: “The name of the person picked in the list.”
+        - Selected: a list of text values (it starts as an empty list). Described as: “The ids of the rows selected in the table.”
+
+* The screen charts
+    - Its title is “Charts”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Picked: text, or nothing (it starts empty). Described as: “What was picked last in a chart, in words.”
+
+* The screen diagrams
+    - Its title is “Diagrams”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Picked: text, or nothing (it starts empty). Described as: “The id of the box picked in the first diagram.”
+        - Picked name: text, or nothing (it starts empty). Described as: “The label of the box picked in the first diagram.”
+        - Path: text, or nothing (it starts as “all”). Described as: “Which path through the shop is shown strongly: all, order, payment, receipt or office.”
+
+* The screen layout
+    - Its title is “Layout”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - Tab: a whole number (it starts as 0). Described as: “The position of the open tab, from 0.”
+
+* The screen canvas
+    - Its title is “Canvas”.
+    - It keeps these values for one visit of the screen; they are gone when the screen is closed, actions never see them, and agents cannot read them:
+        - X: a number (it starts as 0.5). Described as: “How far across the dot is, from 0 to 1.”
+        - Y: a number (it starts as 0.74). Described as: “How far down the dot is, from 0 to 1.”
+        - Target: text, or nothing (it starts empty). Described as: “The named shape that was under the pointer when it last went down.”
+    - It shows content named by a list of (a record with kind set to “rect”, id set to “rectangle”, x set to 0.07, y set to 0.12, width set to 0.16, height set to 0.32 and fill set to “category1”), (a record with kind set to “circle”, id set to “circle”, x set to 0.38, y set to 0.28, r set to 0.08 and fill set to “category2”), (a record with kind set to “line”, id set to “line”, x set to 0.54, y set to 0.14, x 2 set to 0.7, y 2 set to 0.42, stroke set to “category3” and stroke width set to 0.008), (a record with kind set to “text”, id set to “text”, x set to 0.86, y set to 0.28, text set to “Text”, size set to 0.06 and fill set to “text”), (a record with kind set to “text”, x set to 0.15, y set to 0.54, text set to “rect”, size set to 0.022 and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.38, y set to 0.54, text set to “circle”, size set to 0.022 and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.62, y set to 0.54, text set to “line”, size set to 0.022 and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.86, y set to 0.54, text set to “text”, size set to 0.022 and fill set to “textMuted”) and 2 more (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+
+WHAT IT INCLUDES
+----------------
+
+It includes no other apps.
+
+WHERE IT CAN REACH ON THE NETWORK
+---------------------------------
+
+This app names no web origin it may contact or load content from.
+
+ROLES
+-----
+
+It names no roles.

@@ -1,0 +1,52 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.component-gallery",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Component gallery",
+    "description": "Every built-in control of the core catalog on seven pages, each with a live example to try."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "navigation": [
+    {
+      "view": "overview",
+      "label": "Overview"
+    },
+    {
+      "view": "words",
+      "label": "Words and figures"
+    },
+    {
+      "view": "inputs",
+      "label": "Inputs"
+    },
+    {
+      "view": "actions",
+      "label": "Forms and actions"
+    },
+    {
+      "view": "data",
+      "label": "Lists and tables"
+    },
+    {
+      "view": "charts",
+      "label": "Charts"
+    },
+    {
+      "view": "diagrams",
+      "label": "Diagrams"
+    },
+    {
+      "view": "layout",
+      "label": "Layout"
+    },
+    {
+      "view": "canvas",
+      "label": "Canvas"
+    }
+  ],
+  "grants": null
+}
