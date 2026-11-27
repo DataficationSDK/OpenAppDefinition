@@ -1460,12 +1460,12 @@
             }
           }
         },
-        "slots": {},
+        "slots": { "actions": { "description": "What a person can do with this diagram, such as export it or choose what it shows: one node, usually a button or a horizontal stack of a few, drawn at the end of the line of its title, the label. It reads the same names as a child at the same place would.", "required": false } },
         "children": "none"
       },
       "surfaces": {
         "visual": { "support": "full", "note": "Layout, routing, shapes and colours are the host's; each kind of box has a shape of its own. The host offers the same content as a list for people who cannot see the diagram." },
-        "voice": { "support": "degraded", "note": "Read as a list: each group, its boxes and what each connects to." }
+        "voice": { "support": "degraded", "note": "Read as a list: each group, its boxes and what each connects to; its actions are offered after the list, by their labels." }
       },
       "accessibility": {
         "role": "figure",

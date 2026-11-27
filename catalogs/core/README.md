@@ -856,9 +856,15 @@ Explain how parts connect: an architecture, a flow or a process. The app gives t
 | --- | --- | --- |
 | `select` | `{ box: DiagramBox?, selected: string? }` | The person pressed a box, pressed the selected box again, or pressed empty space. The host works out the new selection and writes it to selected when selected is bound. |
 
+**Slots**
+
+| Slot | Required | Scope | Description |
+| --- | --- | --- | --- |
+| `actions` | no | none | What a person can do with this diagram, such as export it or choose what it shows: one node, usually a button or a horizontal stack of a few, drawn at the end of the line of its title, the label. It reads the same names as a child at the same place would. |
+
 **Children:** none.
 
-**Surfaces:** visual full: Layout, routing, shapes and colours are the host's; each kind of box has a shape of its own. The host offers the same content as a list for people who cannot see the diagram. voice degraded: Read as a list: each group, its boxes and what each connects to.
+**Surfaces:** visual full: Layout, routing, shapes and colours are the host's; each kind of box has a shape of its own. The host offers the same content as a list for people who cannot see the diagram. voice degraded: Read as a list: each group, its boxes and what each connects to; its actions are offered after the list, by their labels.
 
 **Accessibility:** role `figure` (the host may use `img` for another presentation), name from `label`. Keyboard: ArrowRight: Moves to the next box; ArrowLeft: Moves to the previous box; ArrowDown: Moves to the nearest box below; ArrowUp: Moves to the nearest box above; Enter: Selects the focused box, or clears the selection when it is the selected one; Space: Selects the focused box, or clears the selection when it is the selected one; Escape: Clears the selection.
 
