@@ -49,6 +49,7 @@ Reference a contract from a definition through a catalog alias, for example `cor
 | [`table`](#table) | control | Show records as rows with named columns so people can compare, sort, select and page through them. |
 | [`chart`](#chart) | control | Show how numbers compare or change, drawn from a list of records. |
 | [`canvas`](#canvas) | control | A drawing surface for casual games and custom visuals. |
+| [`diagram`](#diagram) | control | Explain how parts connect: an architecture, a flow or a process. |
 | [`notify`](#notify) | capability | Send a notification to the person using the app, or to another named person, such as a reminder, an alert or a request for approval. |
 | [`scheduler`](#scheduler) | capability | Let the app run while nobody has it open. |
 | [`http`](#http) | capability | Read from or send to one web service. |
@@ -77,6 +78,9 @@ Named types defined under `types` in the catalog and referenced by the contracts
 | `TableColumn` | One column of a table: which field of each item it shows and how to read it. Fields: `field`, `label`, `format`?, `currency`?, `sortable`?. |
 | `ChartSeries` | One set of values plotted in a chart, taken from a numeric field of each item. Fields: `field`, `label`, `color`?, `format`?. |
 | `Shape` | One element of a canvas scene, told apart by kind. Positions are fractions of the canvas: x runs from 0 at the left edge to 1 at the right, y from 0 at the top to 1 at the bottom. Values outside 0 to 1 are allowed and are clipped. Lengths that do not follow one axis (radius, stroke width, text size) are fractions of the canvas width, so hit testing uses the canvas aspect. Colors are design token names; an unknown name falls back to the host's nearest default and the canvas is reported as degraded. Shapes are drawn in list order, so later shapes appear on top. Variants by `kind`: `rect` (`id`?, `x`, `y`, `width`, `height`, `fill`?, `stroke`?, `strokeWidth`?, `rotation`?, `opacity`?); `circle` (`id`?, `x`, `y`, `r`, `fill`?, `stroke`?, `strokeWidth`?, `opacity`?); `line` (`id`?, `x`, `y`, `x2`, `y2`, `stroke`?, `strokeWidth`?, `opacity`?); `text` (`id`?, `x`, `y`, `text`, `size`?, `align`?, `fill`?, `rotation`?, `opacity`?); `image` (`id`?, `x`, `y`, `width`, `height`, `source`, `rotation`?, `opacity`?). Fields marked ? are optional. |
+| `DiagramBox` | One part shown in a diagram: a component, a person, a place data is kept, or a system outside what is shown. The host decides its size, place and colours. Fields: `id`, `label`, `detail`?, `group`?, `kind`?. |
+| `DiagramConnection` | A line from one box to another, such as a call, a message or data that flows. The host routes it. Fields: `from`, `to`, `label`?, `id`?, `style`?, `arrows`?. |
+| `DiagramGroup` | A named band of a diagram that holds the boxes that name it, such as a layer or a team. Fields: `id`, `label`. |
 | `FileKind` | A broad kind of file, used to say what may be chosen. Hosts map each kind to concrete formats. Values: `image`, `video`, `audio`, `document`, `spreadsheet`, `text`, `any`. |
 | `FileRef` | A handle to one file the user gave the app or the app created. It identifies the file without containing it. Handles are issued by the host to one app instance, which can read only the handles issued to it, and a handle stays readable for as long as the instance's stored state holds it. Any operation input typed as this type, at any depth, is resolved by the host so the provider can read the file. Fields: `id`, `name`, `mediaType`, `size`?, `uri`?. |
 | `GeoPoint` | A position on Earth in WGS 84 coordinates. Fields: `latitude`, `longitude`, `accuracy`?. |
@@ -829,6 +833,34 @@ A drawing surface for casual games and custom visuals. The app describes what is
 **Surfaces:** visual full: Shapes are drawn with design system colors; hosts that render visual surfaces should keep up with rules firing every 16 ms. With actions, the label is shown as the canvas's title. voice none: A canvas has no spoken form. Expose the same moves as actions so voice and agent users can still play or act. Its actions are still offered, by their labels.
 
 **Accessibility:** role `application` (the host may use `img` for another presentation), name from `label`. Keyboard: Tab: Moves focus out of the canvas; never delivered as a key event. Keys named in the keys prop are delivered to the app as key events while the canvas has focus.
+
+### diagram
+
+Explain how parts connect: an architecture, a flow or a process. The app gives the boxes and the connections between them, never positions, sizes or colours; the host lays them out, routes the lines and fits the drawing to the space it has. Use canvas only for drawings that are not boxes and connections.
+
+**Props**
+
+| Name | Type | Default | Description |
+| --- | --- | --- | --- |
+| `boxes` | `DiagramBox[]` | required | The parts to show, such as [{id: 'web', label: 'Web app', group: 'front'}, {id: 'db', label: 'Orders', kind: 'store'}]. At most 60 are drawn; the rest are left out, the host says how many, and the diagram is reported as degraded. |
+| `connections` | `DiagramConnection[]` | `[]` | The lines between boxes, such as [{from: 'web', to: 'api', label: 'REST calls'}]. Without groups, a box is drawn below the boxes that lead to it, and a connection that closes a loop is drawn going back up. At most 120 are drawn. A connection that names a box the diagram does not have is left out. |
+| `groups` | `DiagramGroup[]` | optional | Optional bands that hold boxes, shown in this order from the top, such as [{id: 'front', label: 'Front end'}, {id: 'back', label: 'Back end'}]. A box names its group by id; one that names no group, or a group the diagram does not have, is drawn in a band without a name below the others. At most 12 are drawn. |
+| `selected` (bindable) | `string?` | `null` | id of the selected box, or null for none, such as api. Pressing a box selects it, and pressing it again or pressing empty space clears it; the host draws the selected box ringed, keeps what it connects to strong and dims the rest. Bind it to keep or set the selection. |
+| `highlight` | `string[]` | `[]` | ids of boxes and connections to show strongly while the rest is dimmed, such as ['web', 'api', 'webToApi'] for one step of a story. A connection without an id counts as named when both its boxes are. Empty shows everything at full strength. |
+| `label` | `string` | required | What the diagram shows, such as How an order is placed; the accessible name and title. |
+| `summary` | `string` | optional | A short sentence about what the diagram shows now, for people who cannot see it, such as Step 2 of 5: the API saves the order. |
+
+**Events**
+
+| Event | Payload | Description |
+| --- | --- | --- |
+| `select` | `{ box: DiagramBox?, selected: string? }` | The person pressed a box, pressed the selected box again, or pressed empty space. The host works out the new selection and writes it to selected when selected is bound. |
+
+**Children:** none.
+
+**Surfaces:** visual full: Layout, routing, shapes and colours are the host's; each kind of box has a shape of its own. The host offers the same content as a list for people who cannot see the diagram. voice degraded: Read as a list: each group, its boxes and what each connects to.
+
+**Accessibility:** role `figure` (the host may use `img` for another presentation), name from `label`. Keyboard: ArrowRight: Moves to the next box; ArrowLeft: Moves to the previous box; ArrowDown: Moves to the nearest box below; ArrowUp: Moves to the nearest box above; Enter: Selects the focused box, or clears the selection when it is the selected one; Space: Selects the focused box, or clears the selection when it is the selected one; Escape: Clears the selection.
 
 ## Capabilities
 

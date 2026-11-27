@@ -209,6 +209,51 @@
         }
       ]
     },
+    "DiagramBox": {
+      "title": "Diagram box",
+      "description": "One part shown in a diagram: a component, a person, a place data is kept, or a system outside what is shown. The host decides its size, place and colours.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Stable name of the box, unique in the diagram, which connections, highlight and selected refer to, such as api. Not shown." },
+        "label": { "type": "string", "description": "What the box is, in a few words, such as Order service. Shown on at most two lines; the whole text is in the box's accessible name." },
+        "detail": { "type": "string", "description": "Optional short line under the label, such as Node.js, or Keeps every order. Shown smaller, on at most two lines." },
+        "group": { "type": "string", "description": "Optional id of the group the box belongs to, such as backend. The box is drawn in that group's band." },
+        "kind": {
+          "type": "string",
+          "enum": ["box", "person", "store", "outside"],
+          "description": "What sort of part it is, which the host shows by its shape: box for a component, person for someone who uses the system, store for something that keeps data such as a database, outside for a system that is not part of what is shown, such as a payment provider.",
+          "default": "box"
+        }
+      },
+      "required": ["id", "label"],
+      "additionalProperties": false
+    },
+    "DiagramConnection": {
+      "title": "Diagram connection",
+      "description": "A line from one box to another, such as a call, a message or data that flows. The host routes it.",
+      "type": "object",
+      "properties": {
+        "from": { "type": "string", "description": "id of the box the connection starts at, such as web." },
+        "to": { "type": "string", "description": "id of the box the connection leads to, such as api." },
+        "label": { "type": "string", "description": "Optional few words on the line saying what passes along it, such as REST calls." },
+        "id": { "type": "string", "description": "Optional name of the connection, unique in the diagram, so that highlight can name it alone, such as webToApi." },
+        "style": { "type": "string", "enum": ["solid", "dashed"], "description": "solid for a direct connection, dashed for one that is occasional, asynchronous or optional, such as events sent later.", "default": "solid" },
+        "arrows": { "type": "string", "enum": ["forward", "both", "none"], "description": "Where arrowheads are drawn: forward at the to end, both at both ends for a two-way exchange, none for a plain link.", "default": "forward" }
+      },
+      "required": ["from", "to"],
+      "additionalProperties": false
+    },
+    "DiagramGroup": {
+      "title": "Diagram group",
+      "description": "A named band of a diagram that holds the boxes that name it, such as a layer or a team.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Stable name of the group, unique in the diagram, which boxes refer to with group, such as backend. Not shown." },
+        "label": { "type": "string", "description": "The group's name, shown beside or above its band, such as Back end." }
+      },
+      "required": ["id", "label"],
+      "additionalProperties": false
+    },
     "FileKind": {
       "title": "File kind",
       "description": "A broad kind of file, used to say what may be chosen. Hosts map each kind to concrete formats.",
@@ -1387,6 +1432,53 @@
         "labelProp": "label",
         "keyboard": [
           { "key": "Tab", "does": "Moves focus out of the canvas; never delivered as a key event. Keys named in the keys prop are delivered to the app as key events while the canvas has focus." }
+        ]
+      },
+      "implementations": [],
+      "distribution": { "license": "Apache-2.0" }
+    },
+    "diagram": {
+      "kind": "control",
+      "intent": "Explain how parts connect: an architecture, a flow or a process. The app gives the boxes and the connections between them, never positions, sizes or colours; the host lays them out, routes the lines and fits the drawing to the space it has. Use canvas only for drawings that are not boxes and connections.",
+      "since": "0.2.0",
+      "interface": {
+        "props": {
+          "boxes": { "type": "DiagramBox[]", "description": "The parts to show, such as [{id: 'web', label: 'Web app', group: 'front'}, {id: 'db', label: 'Orders', kind: 'store'}]. At most 60 are drawn; the rest are left out, the host says how many, and the diagram is reported as degraded." },
+          "connections": { "type": "DiagramConnection[]", "description": "The lines between boxes, such as [{from: 'web', to: 'api', label: 'REST calls'}]. Without groups, a box is drawn below the boxes that lead to it, and a connection that closes a loop is drawn going back up. At most 120 are drawn. A connection that names a box the diagram does not have is left out.", "default": [] },
+          "groups": { "type": "DiagramGroup[]", "description": "Optional bands that hold boxes, shown in this order from the top, such as [{id: 'front', label: 'Front end'}, {id: 'back', label: 'Back end'}]. A box names its group by id; one that names no group, or a group the diagram does not have, is drawn in a band without a name below the others. At most 12 are drawn.", "required": false },
+          "selected": { "type": "string?", "description": "id of the selected box, or null for none, such as api. Pressing a box selects it, and pressing it again or pressing empty space clears it; the host draws the selected box ringed, keeps what it connects to strong and dims the rest. Bind it to keep or set the selection.", "default": null, "bindable": true },
+          "highlight": { "type": "string[]", "description": "ids of boxes and connections to show strongly while the rest is dimmed, such as ['web', 'api', 'webToApi'] for one step of a story. A connection without an id counts as named when both its boxes are. Empty shows everything at full strength.", "default": [] },
+          "label": { "type": "string", "description": "What the diagram shows, such as How an order is placed; the accessible name and title." },
+          "summary": { "type": "string", "description": "A short sentence about what the diagram shows now, for people who cannot see it, such as Step 2 of 5: the API saves the order.", "required": false }
+        },
+        "events": {
+          "select": {
+            "description": "The person pressed a box, pressed the selected box again, or pressed empty space. The host works out the new selection and writes it to selected when selected is bound.",
+            "payload": {
+              "box": { "type": "DiagramBox?", "description": "The box pressed, exactly as the app passed it, or null when empty space was pressed or the selection was cleared with Escape." },
+              "selected": { "type": "string?", "description": "id of the box selected now, or null when none is." }
+            }
+          }
+        },
+        "slots": {},
+        "children": "none"
+      },
+      "surfaces": {
+        "visual": { "support": "full", "note": "Layout, routing, shapes and colours are the host's; each kind of box has a shape of its own. The host offers the same content as a list for people who cannot see the diagram." },
+        "voice": { "support": "degraded", "note": "Read as a list: each group, its boxes and what each connects to." }
+      },
+      "accessibility": {
+        "role": "figure",
+        "alternateRoles": ["img"],
+        "labelProp": "label",
+        "keyboard": [
+          { "key": "ArrowRight", "does": "Moves to the next box." },
+          { "key": "ArrowLeft", "does": "Moves to the previous box." },
+          { "key": "ArrowDown", "does": "Moves to the nearest box below." },
+          { "key": "ArrowUp", "does": "Moves to the nearest box above." },
+          { "key": "Enter", "does": "Selects the focused box, or clears the selection when it is the selected one." },
+          { "key": "Space", "does": "Selects the focused box, or clears the selection when it is the selected one." },
+          { "key": "Escape", "does": "Clears the selection." }
         ]
       },
       "implementations": [],
