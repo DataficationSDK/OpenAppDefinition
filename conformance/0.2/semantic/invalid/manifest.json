@@ -456,6 +456,12 @@
     "violates": "A node omits a required prop."
   },
   {
+    "file": "prop-icon-only-without-icon.oad.json",
+    "code": "prop.iconOnlyWithoutIcon",
+    "pointer": "/surfaces/visual/views/home/body/props/iconOnly",
+    "violates": "A button that shows only its icon has no icon."
+  },
+  {
     "file": "bind-not-bindable.oad.json",
     "code": "bind.invalid",
     "pointer": "/surfaces/visual/views/home/body/bind/label",

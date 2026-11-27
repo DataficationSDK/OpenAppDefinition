@@ -111,6 +111,7 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'duration.invalid': { severity: 'error', applies: 'definition', rule: 'every, refresh.every, flow after keys, grant duration and rate.per are durations longer than zero.' },
   'prop.unknown': { severity: 'error', applies: 'definition', rule: 'Node props are declared by the control contract or are a common prop (variant, hidden, disabled).' },
   'prop.missing': { severity: 'error', applies: 'definition', rule: 'Every required prop is set in props or bound in bind.' },
+  'prop.iconOnlyWithoutIcon': { severity: 'warning', applies: 'definition', rule: 'A node that sets iconOnly to true also sets icon, when its control declares both; without an icon the label is shown.' },
   'bind.invalid': { severity: 'error', applies: 'definition', rule: 'bind names a bindable prop or an output of the control contract.' },
   'slot.unknown': { severity: 'error', applies: 'definition', rule: 'slots names slots the control contract declares.' },
   'slot.missing': { severity: 'error', applies: 'definition', rule: 'Every required slot of the control contract is filled.' },

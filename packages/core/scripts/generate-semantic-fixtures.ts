@@ -107,7 +107,11 @@ function testCatalog(): Doc {
         kind: 'control',
         intent: 'Start an action.',
         interface: {
-          props: { label: { type: 'string', description: 'What the button does.' } },
+          props: {
+            label: { type: 'string', description: 'What the button does.' },
+            icon: { type: 'string', description: 'A symbol shown beside the label.', required: false },
+            iconOnly: { type: 'boolean', description: 'Whether only the icon is shown.', default: false },
+          },
           events: { press: { description: 'The person activated the button.', payload: {} } },
         },
         surfaces,
@@ -1471,6 +1475,9 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
   }));
   bad('prop-missing.oad.json', 'prop.missing', '/surfaces/visual/views/home/body', fixture('A node omits a required prop.', {
     surfaces: view({ control: 't:label' }),
+  }));
+  bad('prop-icon-only-without-icon.oad.json', 'prop.iconOnlyWithoutIcon', '/surfaces/visual/views/home/body/props/iconOnly', fixture('A button that shows only its icon has no icon.', {
+    surfaces: view({ control: 't:button', props: { label: 'Export', iconOnly: true } }),
   }));
   bad('bind-not-bindable.oad.json', 'bind.invalid', '/surfaces/visual/views/home/body/bind/label', fixture('A node binds a prop that is not bindable.', {
     state: { name: { type: 'string', initial: 'x' } },

@@ -179,6 +179,16 @@
           "label": {
             "type": "string",
             "description": "What the button does."
+          },
+          "icon": {
+            "type": "string",
+            "description": "A symbol shown beside the label.",
+            "required": false
+          },
+          "iconOnly": {
+            "type": "boolean",
+            "description": "Whether only the icon is shown.",
+            "default": false
           }
         },
         "events": {

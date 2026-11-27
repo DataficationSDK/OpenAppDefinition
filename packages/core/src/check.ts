@@ -1798,6 +1798,10 @@ class DefinitionChecker {
     }
     const missing = Object.keys(declaredProps).filter((name) => isRequiredField(declaredProps[name]) && !Object.hasOwn(props, name) && !Object.hasOwn(bind, name));
     if (missing.length > 0) this.add('prop.missing', pointer, `${ref} requires ${listNames(missing)}`);
+    // A control that can show its icon alone (core:button) shows its label when it is given no icon to show.
+    if (isObject(own(declaredProps, 'iconOnly')) && isObject(own(declaredProps, 'icon')) && props['iconOnly'] === true && !Object.hasOwn(props, 'icon') && !Object.hasOwn(bind, 'icon')) {
+      this.add('prop.iconOnlyWithoutIcon', `${pointer}/props/iconOnly`, `${ref} is to show only its icon but has no icon; its label is shown instead`);
+    }
 
     const outputs = asObject(iface['outputs']);
     for (const [name, path] of Object.entries(bind)) {
