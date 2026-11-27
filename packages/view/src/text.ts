@@ -232,6 +232,16 @@ function facts(node: ViewNode): string[] {
       out.push(word(p['kind']), `${Array.isArray(p['items']) ? p['items'].length : 0} record(s)`);
       out.push(`series ${drawnSeries(p).map((s) => `${q(seriesLabel(s))}${formatWords(s['format'] ?? p['format'], s['currency'] ?? p['currency'], NUMBER_FORMATS)}`).join(', ')}`);
       break;
+    case 'diagram': {
+      const boxes = Array.isArray(p['boxes']) ? p['boxes'] : [];
+      const groups = Array.isArray(p['groups']) ? p['groups'] : [];
+      out.push(`${boxes.length} box(es), ${Array.isArray(p['connections']) ? p['connections'].length : 0} connection(s)${groups.length > 0 ? `, ${groups.length} group(s)` : ''}`);
+      if (typeof p['selected'] === 'string') out.push(`selected ${q(boxLabel(p, p['selected']))}`);
+      const lit = Array.isArray(p['highlight']) ? p['highlight'] : [];
+      if (lit.length > 0) out.push(`highlight ${lit.map((id) => highlightName(p, id)).join(', ')}`);
+      if (typeof p['summary'] === 'string') out.push(q(p['summary']));
+      break;
+    }
     case 'canvas':
       out.push(`${Array.isArray(p['scene']) ? p['scene'].length : 0} shape(s)`);
       if (typeof p['summary'] === 'string') out.push(q(p['summary']));
@@ -347,6 +357,62 @@ function records(node: ViewNode, depth: number, out: string[]): void {
   if (items.length > MAX_RECORDS) out.push(`${pad}and ${items.length - MAX_RECORDS} more`);
 }
 
+/** Lines of a diagram printed for its boxes and for its connections, each at most; the page shows a table no longer than this. */
+const MAX_DIAGRAM_LINES = 50;
+
+/** A box of a diagram by the words the page shows on it: its label, or else its id. */
+function boxLabel(p: Record<string, Json>, id: Json | undefined): string {
+  const found = (Array.isArray(p['boxes']) ? p['boxes'] : []).find((b) => isObject(b) && b['id'] === id);
+  return isObject(found) && typeof found['label'] === 'string' ? found['label'] : String(id);
+}
+
+/** What an id of highlight names: a box by its label, or a connection by its ends. */
+function highlightName(p: Record<string, Json>, id: Json): string {
+  const c = (Array.isArray(p['connections']) ? p['connections'] : []).find((x) => isObject(x) && x['id'] === id);
+  return isObject(c) ? `${q(boxLabel(p, c['from']))} to ${q(boxLabel(p, c['to']))}` : q(boxLabel(p, id));
+}
+
+/**
+ * A diagram's groups with their boxes, then its connections as `A to B:
+ * label`, at most `MAX_DIAGRAM_LINES` of each. A box of no group, in a
+ * diagram with groups, is printed after them under `no group`.
+ */
+function diagramLines(node: ViewNode, depth: number, out: string[]): void {
+  const p = node.props;
+  const pad = '  '.repeat(depth + 1);
+  const boxes = (Array.isArray(p['boxes']) ? p['boxes'] : []).filter((x): x is { [key: string]: Json } => isObject(x));
+  const groups = (Array.isArray(p['groups']) ? p['groups'] : []).filter((x): x is { [key: string]: Json } => isObject(x));
+  const boxLine = (b: { [key: string]: Json }, indent: string): string =>
+    `${indent}box ${q(b['label'])}${typeof b['kind'] === 'string' && b['kind'] !== 'box' ? ` (${word(b['kind'])})` : ''}${typeof b['detail'] === 'string' ? `: ${q(b['detail'])}` : ''}`;
+  let printed = 0;
+  const print = (list: { [key: string]: Json }[], indent: string): void => {
+    for (const b of list) {
+      if (printed++ < MAX_DIAGRAM_LINES) out.push(boxLine(b, indent));
+    }
+  };
+  if (groups.length === 0) print(boxes, pad);
+  else {
+    const ids = new Set(groups.map((g) => g['id']));
+    for (const g of groups) {
+      const inGroup = boxes.filter((b) => b['group'] === g['id']);
+      if (printed < MAX_DIAGRAM_LINES) out.push(`${pad}group ${q(g['label'])}:`);
+      print(inGroup, `${pad}  `);
+    }
+    const loose = boxes.filter((b) => !ids.has(b['group'] ?? null));
+    if (loose.length > 0) {
+      if (printed < MAX_DIAGRAM_LINES) out.push(`${pad}no group:`);
+      print(loose, `${pad}  `);
+    }
+  }
+  if (boxes.length > MAX_DIAGRAM_LINES) out.push(`${pad}and ${boxes.length - MAX_DIAGRAM_LINES} more box(es)`);
+  const connections = (Array.isArray(p['connections']) ? p['connections'] : []).filter((x): x is { [key: string]: Json } => isObject(x));
+  for (const c of connections.slice(0, MAX_DIAGRAM_LINES)) {
+    const how = [c['style'] === 'dashed' ? 'dashed' : '', c['arrows'] === 'both' ? 'both ways' : c['arrows'] === 'none' ? 'no arrows' : ''].filter((x) => x !== '');
+    out.push(`${pad}${q(boxLabel(p, c['from']))} to ${q(boxLabel(p, c['to']))}${typeof c['label'] === 'string' ? `: ${q(c['label'])}` : ''}${how.length > 0 ? ` (${how.join(', ')})` : ''}`);
+  }
+  if (connections.length > MAX_DIAGRAM_LINES) out.push(`${pad}and ${connections.length - MAX_DIAGRAM_LINES} more connection(s)`);
+}
+
 /** Whether a slot holds the one instance of a slot filled once, such as a control's `actions`. */
 function once(instances: readonly { id: string }[]): boolean {
   return instances.length === 1 && instances[0]!.id === SLOT_ONCE;
@@ -377,6 +443,7 @@ function walk(node: ViewNode, depth: number, out: string[], panel = false): void
   out.push(line(node, depth, !(panel && node.control === `${CORE}group`)));
   onceSlots(node, depth, out);
   if (node.control === `${CORE}chart`) records(node, depth, out);
+  if (node.control === `${CORE}diagram`) diagramLines(node, depth, out);
   if (node.control === `${CORE}table`) {
     rows(node, depth, out);
   } else {

@@ -1,7 +1,7 @@
 /**
  * Models for the core catalog's controls that need more than props and a
  * handler: inputs, tabs, dialogs, alerts, forms, links, lists, tables,
- * charts and canvases. Layout and content controls (stack, grid, group,
+ * charts, canvases and diagrams. Layout and content controls (stack, grid, group,
  * divider, text, heading, image, icon, badge, stat, progress, button) need
  * no model: their props, remote addresses and handlers are handled for every
  * control alike.
@@ -21,7 +21,7 @@ import {
   textProblems,
 } from './constraints.ts';
 import { isObject, jsonEqual, stableText } from './json.ts';
-import type { ControlModel, EventContext, EventNode, EventOutcome, ModelNode, ModelServices, PrepareContext, SlotRequest, TokenRef } from './model.ts';
+import type { ControlModel, EventContext, EventNode, EventOutcome, ModelNode, ModelServices, Prepared, PrepareContext, SlotRequest, TokenRef } from './model.ts';
 import type { Json, ViewProblem } from './types.ts';
 
 export const CORE_CATALOG_ID = 'org.openappdefinition.core';
@@ -605,6 +605,169 @@ const canvas: ControlModel = {
   },
 };
 
+/** What a diagram draws at most; the rest is left out, counted and reported as degraded. */
+export const DIAGRAM_LIMITS = Object.freeze({ boxes: 60, connections: 120, groups: 12 });
+
+interface DiagramData {
+  /** The boxes drawn, exactly as the app passed them, and their ids. */
+  boxes: Json[];
+  ids: string[];
+}
+
+function diagramData(node: EventNode): DiagramData {
+  const d = node.data;
+  return isObject(d) && Array.isArray(d['boxes']) && Array.isArray(d['ids']) ? (d as unknown as DiagramData) : { boxes: [], ids: [] };
+}
+
+/**
+ * A diagram's data as it is drawn: a box whose id repeats an earlier one, a
+ * connection that names a box the diagram does not have and an id in
+ * highlight that names nothing are left out; a box that names a group the
+ * diagram does not have is drawn without one. Each is a view diagnostic.
+ * Beyond the bounds, what comes later is left out, and the diagram says how
+ * much in `display.leftOut` and is reported as degraded.
+ */
+function prepareDiagram(ctx: PrepareContext): Prepared {
+  const p = ctx.node.props;
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const leftOut = { boxes: 0, connections: 0, groups: 0 };
+  const groups: Json[] = [];
+  const groupIds = new Set<string>();
+  const beyondGroups = new Set<string>();
+  let repeatedGroups = 0;
+  for (const g of list(p['groups'])) {
+    if (!isObject(g) || typeof g['id'] !== 'string') continue;
+    if (groupIds.has(g['id']) || beyondGroups.has(g['id'])) {
+      repeatedGroups++;
+      continue;
+    }
+    if (groups.length >= DIAGRAM_LIMITS.groups) {
+      beyondGroups.add(g['id']);
+      leftOut.groups++;
+      continue;
+    }
+    groupIds.add(g['id']);
+    groups.push(g);
+  }
+  if (repeatedGroups > 0) ctx.diagnose('view.key', `${plural(repeatedGroups, 'group repeats', 'groups repeat')} the id of an earlier group; ${repeatedGroups === 1 ? 'it is' : 'they are'} left out`);
+
+  const boxes: Json[] = [];
+  const kept: Json[] = [];
+  const ids: string[] = [];
+  const known = new Set<string>();
+  const beyond = new Set<string>();
+  let repeated = 0;
+  let unknownGroup = 0;
+  for (const b of list(p['boxes'])) {
+    if (!isObject(b) || typeof b['id'] !== 'string') continue;
+    const id = b['id'];
+    if (known.has(id) || beyond.has(id)) {
+      repeated++;
+      continue;
+    }
+    if (boxes.length >= DIAGRAM_LIMITS.boxes) {
+      beyond.add(id);
+      leftOut.boxes++;
+      continue;
+    }
+    known.add(id);
+    ids.push(id);
+    kept.push(b);
+    const group = b['group'];
+    if (typeof group === 'string' && !groupIds.has(group)) {
+      // A group beyond the bounds exists, and is only not drawn; a group nobody declared is said.
+      if (!beyondGroups.has(group)) unknownGroup++;
+      const { group: _missing, ...rest } = b;
+      boxes.push(rest);
+    } else boxes.push(b);
+  }
+  if (repeated > 0) ctx.diagnose('view.key', `${plural(repeated, 'box repeats', 'boxes repeat')} the id of an earlier box; ${repeated === 1 ? 'it is' : 'they are'} left out`);
+  if (unknownGroup > 0) ctx.diagnose('view.prop', `${plural(unknownGroup, 'box names', 'boxes name')} a group the diagram does not have; ${unknownGroup === 1 ? 'it is' : 'they are'} drawn without a group`);
+
+  const connections: Json[] = [];
+  const connectionIds = new Set<string>();
+  let broken = 0;
+  let repeatedConnections = 0;
+  for (const c of list(p['connections'])) {
+    if (!isObject(c) || typeof c['from'] !== 'string' || typeof c['to'] !== 'string') continue;
+    const ends = [c['from'], c['to']];
+    if (ends.some((e) => !known.has(e))) {
+      if (ends.every((e) => known.has(e) || beyond.has(e))) leftOut.connections++;
+      else broken++;
+      continue;
+    }
+    if (connections.length >= DIAGRAM_LIMITS.connections) {
+      leftOut.connections++;
+      continue;
+    }
+    if (typeof c['id'] === 'string' && connectionIds.has(c['id'])) {
+      repeatedConnections++;
+      const { id: _repeated, ...rest } = c;
+      connections.push(rest);
+      continue;
+    }
+    if (typeof c['id'] === 'string') connectionIds.add(c['id']);
+    connections.push(c);
+  }
+  if (broken > 0) ctx.diagnose('view.prop', `${plural(broken, 'connection names', 'connections name')} a box the diagram does not have; ${broken === 1 ? 'it is' : 'they are'} left out`);
+  if (repeatedConnections > 0) ctx.diagnose('view.key', `${plural(repeatedConnections, 'connection repeats', 'connections repeat')} the id of an earlier connection; ${repeatedConnections === 1 ? 'it is' : 'they are'} drawn without it`);
+
+  const highlight: Json[] = [];
+  let nameless = 0;
+  for (const h of list(p['highlight'])) {
+    if (typeof h !== 'string') continue;
+    if (known.has(h) || connectionIds.has(h)) {
+      if (!highlight.includes(h)) highlight.push(h);
+    } else if (!beyond.has(h)) nameless++;
+  }
+  if (nameless > 0) ctx.diagnose('view.prop', `${plural(nameless, 'id', 'ids')} in highlight ${nameless === 1 ? 'names' : 'name'} no box or connection of the diagram; ${nameless === 1 ? 'it is' : 'they are'} left out`);
+
+  let selected = typeof p['selected'] === 'string' ? p['selected'] : null;
+  if (selected !== null && !known.has(selected)) {
+    if (!beyond.has(selected)) ctx.diagnose('view.prop', 'selected names no box of the diagram; nothing is shown selected');
+    selected = null;
+  }
+
+  const degraded: string[] = [];
+  const over = [leftOut.boxes > 0 ? plural(leftOut.boxes, 'box', 'boxes') : '', leftOut.connections > 0 ? plural(leftOut.connections, 'connection', 'connections') : '', leftOut.groups > 0 ? plural(leftOut.groups, 'group', 'groups') : ''].filter((x) => x !== '');
+  if (over.length > 0) {
+    const words = `${over.length === 1 ? over[0] : `${over.slice(0, -1).join(', ')} and ${over[over.length - 1]}`} are not shown: a diagram shows at most ${DIAGRAM_LIMITS.boxes} boxes, ${DIAGRAM_LIMITS.connections} connections and ${DIAGRAM_LIMITS.groups} groups`;
+    degraded.push(words);
+    ctx.diagnose('view.limit', words);
+  }
+  return {
+    props: { boxes, connections, groups: p['groups'] === undefined ? undefined : groups, highlight, selected },
+    display: { leftOut, count: { boxes: boxes.length, connections: connections.length, groups: groups.length } },
+    data: { boxes: kept, ids } satisfies DiagramData,
+    degraded,
+  };
+}
+
+/**
+ * Pressing a box selects it, and pressing the selected box again clears the
+ * selection, as a table's single selection does; pressing empty space, or
+ * Escape, sends no box and clears it. A painter never writes `selected`
+ * itself: the event does, through the binding or into the view's own state.
+ */
+const diagram: ControlModel = {
+  prepare: prepareDiagram,
+  events: {
+    select: {
+      request: { id: { type: 'string?', description: 'id of the box pressed, or null for empty space.' } },
+      run: async (ctx, req) => {
+        const d = diagramData(ctx.node);
+        const id = req['id'] ?? null;
+        if (id !== null && (typeof id !== 'string' || !d.ids.includes(id))) return invalid('there is no box with that id in the diagram');
+        const current = ctx.node.props['selected'];
+        const next = id === null || current === id ? null : id;
+        const box = id === null ? null : (d.boxes[d.ids.indexOf(id)] ?? null);
+        return writeThen(ctx, 'selected', next, { box, selected: next });
+      },
+    },
+  },
+  eventOnly: ['selected'],
+};
+
 /** The models of the core catalog, by fully qualified control name. */
 export function coreModels(): Record<string, ControlModel> {
   const core = (name: string): string => `${CORE_CATALOG_ID}:${name}`;
@@ -626,6 +789,7 @@ export function coreModels(): Record<string, ControlModel> {
     [core('table')]: table,
     [core('chart')]: chart,
     [core('canvas')]: canvas,
+    [core('diagram')]: diagram,
   };
 }
 
