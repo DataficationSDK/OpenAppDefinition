@@ -168,3 +168,22 @@ test('the outline keeps to its bounds: at most 50 boxes and 50 connections, then
   assert.equal((text.match(/^ {2}"Box \d+" to /gm) ?? []).length, 50);
   assert.match(text, /^ {2}and 4 more connection\(s\)$/m);
 });
+
+test('a diagram takes actions as the other controls with a title do: resolved once, and named right under it in the outline, before its boxes', async () => {
+  const { session } = await open(
+    viewDef(
+      diagram(
+        { boxes: [{ id: 'web', label: 'Web shop' }, { id: 'api', label: 'Orders API' }], connections: [{ from: 'web', to: 'api' }] },
+        { slots: { actions: { control: 'core:button', props: { label: 'Export', icon: 'download', iconOnly: true } } } },
+      ),
+    ),
+  );
+  const node = find(session.current(), 'd');
+  assert.equal(node.slots['actions']?.length, 1);
+  assert.equal(node.slots['actions']?.[0]?.nodes[0]?.control, 'org.openappdefinition.core:button');
+  const lines = renderText(session.current()).split('\n');
+  const at = lines.findIndex((l) => l.startsWith('- figure (diagram) "How it fits"'));
+  assert.ok(at >= 0);
+  assert.match(lines[at + 1]!, /^ {2}actions: button \(button\) "Export" icon download icon only/);
+  assert.equal(lines[at + 2], '  box "Web shop"');
+});
