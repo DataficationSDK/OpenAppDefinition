@@ -56,12 +56,13 @@ const CONTROLS: Record<string, (key: string) => ViewNode> = {
   table: (key) => node('table', { label: 'Rows', items: [{ id: 'a', name: 'A' }], columns: [{ field: 'name', label: 'Name' }] }, { key, display: { rows: [{ id: 'a', index: 0, selected: false, cells: [{ field: 'name', value: 'A', slot: null }] }], count: 1, page: 1, pageCount: 1 } }),
   list: (key) => node('list', { label: 'Rows', items: [{ id: 'a' }] }, { key, slots: { item: [{ id: '"a"', nodes: [node('text', { value: 'A' }, { key: `${key}/i` })] }] }, display: { count: 1 } }),
   canvas: (key) => node('canvas', { label: 'Board', scene: [] }, { key }),
+  diagram: (key) => node('diagram', { label: 'Parts', boxes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], connections: [{ from: 'a', to: 'b' }], highlight: [], selected: null }, { key }),
   alert: (key) => node('alert', { title: 'Saved', message: 'It went well.', tone: 'success', dismissible: true }, { key, events: ['dismiss'] }),
 };
 
 /** The element that holds the control's content, which the actions come before. */
-const CONTENT: Record<string, string> = { group: '.oad-c-group-body', chart: '.oad-c-chart-plot', table: '.oad-c-table-box', list: '.oad-c-list-items', canvas: '.oad-c-canvas-frame, canvas', alert: '[aria-label="Dismiss"]' };
-const TITLE: Record<string, string> = { group: '.oad-c-group-title', chart: '.oad-c-chart-name', table: '.oad-c-head-title', list: '.oad-c-head-title', canvas: '.oad-c-head-title', alert: '.oad-strong' };
+const CONTENT: Record<string, string> = { group: '.oad-c-group-body', chart: '.oad-c-chart-plot', table: '.oad-c-table-box', list: '.oad-c-list-items', canvas: '.oad-c-canvas-frame, canvas', diagram: '.oad-c-diagram-plot', alert: '[aria-label="Dismiss"]' };
+const TITLE: Record<string, string> = { group: '.oad-c-group-title', chart: '.oad-c-chart-name', table: '.oad-c-head-title', list: '.oad-c-head-title', canvas: '.oad-c-head-title', diagram: '.oad-c-diagram-title', alert: '.oad-strong' };
 
 test('each control draws its actions after its title and before its content, in a group named for the control, each action reachable with Tab', () => {
   for (const [name, make] of Object.entries(CONTROLS)) {

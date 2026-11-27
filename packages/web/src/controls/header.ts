@@ -1,6 +1,6 @@
 /**
  * The `actions` slot of a control that draws a header of its own (group,
- * chart, table, list and canvas) and of an alert: what a person can do with
+ * chart, table, list, canvas and diagram) and of an alert: what a person can do with
  * that one control, drawn after its title and before its content.
  *
  * The slot's node is drawn by the painter like any other, inside a group

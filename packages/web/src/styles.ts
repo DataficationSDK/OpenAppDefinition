@@ -845,7 +845,10 @@ const RULES = `
   --oad-dg-tint: 7%;
 }
 .oad-root[data-mode="dark"] .oad-c-diagram, .oad-root .oad-surface[data-mode="dark"] .oad-c-diagram { --oad-dg-tint: 11%; --oad-dg-line: color-mix(in srgb, var(--oad-ui-outline) 85%, var(--oad-ui-text)); --oad-dg-faint: color-mix(in srgb, var(--oad-ui-outline) 40%, var(--oad-ui-surface)); }
-.oad-root .oad-c-diagram-head { display: flex; align-items: center; gap: var(--oad-ui-s); min-height: 24px; }
+.oad-root .oad-c-diagram-top { display: flex; align-items: center; gap: var(--oad-ui-s); min-height: 24px; }
+/* With actions the line is a header line (see .oad-c-headline); the actions are one line of the title high. */
+.oad-root .oad-c-diagram-top.oad-c-headline { align-items: flex-start; gap: 0 12px; }
+.oad-root .oad-c-diagram-top > .oad-c-actions { font-size: calc(var(--oad-ui-size) - 1px); }
 .oad-root .oad-c-diagram-title { flex: 1 1 auto; min-width: 0; }
 .oad-root .oad-c-diagram-plot { position: relative; width: 100%; min-width: 0; }
 .oad-root .oad-c-diagram-stage { position: relative; width: 100%; direction: ltr; }

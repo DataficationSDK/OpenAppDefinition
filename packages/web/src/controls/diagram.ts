@@ -16,6 +16,7 @@ import type { ViewNode } from '@openappdefinition/view';
 import type { ControlRenderer } from '../paint/types.ts';
 import { field, isPlain, list, records, str } from '../paint/tree.ts';
 import { labelOf, setText } from './common.ts';
+import { headerActions, place } from './header.ts';
 import { DIAGRAM_SIZES, diagramParts, layoutDiagram } from './diagram-layout.ts';
 import type { BoxKind, DiagramInput, DiagramLayout, DiagramParts, Font, LaidBox, Measure } from './diagram-layout.ts';
 
@@ -57,8 +58,9 @@ export const diagram: ControlRenderer = (ctx) => {
   const hintId = ctx.id('diagram-hint');
   const summaryId = ctx.id('diagram-summary');
   const title = h('figcaption', { class: 'oad-c-chart-title oad-c-diagram-title', attrs: { id: titleId, dir: 'auto' } });
-  // The trailing end of the title's line is kept free for actions that belong to the diagram.
-  const head = h('div', { class: 'oad-c-diagram-head' }, title);
+  // The title's line: what a person can do with the diagram (its actions slot) is drawn at its trailing end.
+  const head = h('div', { class: 'oad-c-diagram-top' }, title);
+  const actions = headerActions(ctx, () => (title.hidden ? null : title));
   const stage = h('div', { class: 'oad-c-diagram-stage' });
   const plot = h('div', { class: 'oad-c-diagram-plot', attrs: { role: 'group', 'aria-roledescription': 'diagram', 'aria-labelledby': titleId } }, stage);
   const summary = h('p', { class: 'oad-visually-hidden', attrs: { id: summaryId } });
@@ -266,8 +268,7 @@ export const diagram: ControlRenderer = (ctx) => {
       );
     };
     if (l.bands.length > 0) {
-      const names: HTMLElement[] = [];
-    for (const band of l.bands) {
+      for (const band of l.bands) {
         const boxes = l.boxes.filter((b) => b.group === band.id);
         listBody.append(h('h4', { class: 'oad-c-diagram-words-head', attrs: { dir: 'auto' } }, band.id === null ? 'Not in a group' : band.label), h('ul', null, boxes.map(item)));
       }
@@ -368,7 +369,12 @@ export const diagram: ControlRenderer = (ctx) => {
     update(next) {
       node = next;
       input = inputOf(next);
-      setText(title, labelOf(next));
+      const name = labelOf(next);
+      setText(title, name);
+      setAttr(title, 'hidden', name === '');
+      const acts = actions.update(next, name);
+      place(actions, head, title, acts);
+      head.classList.toggle('oad-c-headline', acts);
       const before = selected;
       const sel = next.props['selected'];
       selected = typeof sel === 'string' ? sel : null;
@@ -394,6 +400,7 @@ export const diagram: ControlRenderer = (ctx) => {
     dispose() {
       disposed = true;
       observer?.disconnect();
+      actions.dispose();
       fonts?.removeEventListener?.('loadingdone', again);
     },
   };
