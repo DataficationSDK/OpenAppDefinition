@@ -26,7 +26,7 @@ import { typeProblem } from './fields.ts';
 import type { Session } from './session.ts';
 import { Layer } from './state.ts';
 import { admitAction, askConfirmation, asksConfirmation, execSteps, newUnit, precheck, readAt, recordable, runAction, selectorLabel, viewRoot, writePath, writeViewState } from './steps.ts';
-import type { Admitted, Caller, Origin, ViewStateCell } from './steps.ts';
+import type { Admitted, Caller, DoneWords, Origin, ViewStateCell } from './steps.ts';
 import { CLEAN, entryLabel, fieldsOf, isClean, readableLabel } from './labels.ts';
 import { localsAt, siteLabels, viewFields } from './viewlabels.ts';
 import type { Label } from './labels.ts';
@@ -92,6 +92,8 @@ export const DEFAULT_AUDIT_PAGE = 100;
 export const MAX_AUDIT_PAGE = 500;
 
 export const WITHHELD_FROM_AGENT = 'this did not succeed; the reason is not shown because it may carry a value this agent cannot read';
+/** The host's words in place of a done message an agent is not told. */
+export const DONE_WITHHELD_FROM_AGENT = 'it was done; what the app says about it is not shown because it may carry a value this agent cannot read';
 
 /** Refusals in the host's own fixed words, which carry nothing the app computed. */
 function fixedRefusal(e: AppError): boolean {
@@ -560,7 +562,18 @@ export class AppImpl implements App {
     const final = k.auditor.record({ kind: 'action', principal: this.principal, surface, cause: record, data: payload, ...(out.ok ? {} : { error: recordable(out.error) }) });
     const id = final || record;
     if (!out.ok) return { ok: false, error: this.principal.kind === 'agent' ? forAgent(out.error, (entry) => k.agentReach(this.principal, 'resource', entry) !== undefined) : out.error, record: id };
-    return { ok: true, output: out.output ?? null, record: id, ...(input === undefined ? {} : { input }) };
+    const done = out.done === undefined ? undefined : this.doneFor(out.done);
+    return { ok: true, output: out.output ?? null, record: id, ...(input === undefined ? {} : { input }), ...(done === undefined ? {} : { done }) };
+  }
+
+  /**
+   * A done message as this session's principal is told it: the app's words,
+   * except for an agent when they were computed from a sensitive value it
+   * cannot read as a resource, which hears the host's words instead.
+   */
+  private doneFor(done: DoneWords): { message: string; by: 'app' | 'host' } {
+    if (this.principal.kind !== 'agent' || isClean(done.label) || [...done.label].every((entry) => this.k.agentReach(this.principal, 'resource', entry) !== undefined)) return { message: done.text, by: 'app' };
+    return { message: DONE_WITHHELD_FROM_AGENT, by: 'host' };
   }
 
   /** The person's own surface the work starts from, when it is a person's visual or voice surface. */
@@ -716,10 +729,11 @@ export class AppImpl implements App {
           deferResult: true,
           admitted,
           confirmed,
+          saysDone: true,
         });
         while (view.layers.length > 2) view.pop();
         k.commit(c, txn, 0, r.record);
-        return { ok: true, output: r.output, label: r.label };
+        return { ok: true, output: r.output, label: r.label, ...(r.done === undefined ? {} : { done: r.done }) };
       },
       { origin, starter: this.starter(surface), cause: () => record, suspends: true },
     );
@@ -776,6 +790,8 @@ export class AppImpl implements App {
     const record = k.auditor.record({ kind: 'handler', principal, surface, data: { ...data, phase: 'invoke' } });
     const navigations: Navigation[] = [];
     const ignored: Navigation[] = [];
+    // What the actions the handler runs say once done; the person hears the last one, and only if the handler succeeds.
+    const said: { done?: DoneWords } = {};
     // The handler works on a copy of the view state; it is returned only when the handler succeeds.
     const cell = this.cellOf(handler!.view, ctx);
     const out = await k.serial(
@@ -786,6 +802,7 @@ export class AppImpl implements App {
         c.unit.stop = this.s.stopWaits.signal;
         c.unit.navigations = navigations;
         c.unit.ignoredNavigations = ignored;
+        c.unit.said = said;
         const txn = new Layer();
         const view = k.workView(c, principal, [c.layer, txn]);
         const caller: Caller = { principal, surface, ...(typeof ctx.confirm === 'function' ? { confirm: ctx.confirm } : {}) };
@@ -824,6 +841,7 @@ export class AppImpl implements App {
       viewState: cell.values,
       navigations: navigations.map((n) => ({ ...n })),
       ...(ignored.length === 0 ? {} : { ignoredNavigations: ignored.map((n) => ({ ...n })) }),
+      ...(said.done === undefined ? {} : { done: { message: said.done.text, by: 'app' as const } }),
     };
   }
 

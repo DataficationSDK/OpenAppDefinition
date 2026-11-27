@@ -647,6 +647,16 @@ export type ActionResult =
        * order they ran. Present only when there was one.
        */
       ignoredNavigations?: Navigation[];
+      /**
+       * What the app says it did (core section 8, "Saying it was done"), for
+       * whoever invoked the action from outside: for an invocation, the
+       * action's `done` message; for a visual handler, that of the last
+       * action its own `run` steps ran that has one. Present only when there
+       * is a message. Cleaned to one line of at most 200 characters. `by` is
+       * `app` for the app's words, `host` for the host's words that replace
+       * them for an agent that may not read what they were computed from.
+       */
+      done?: { message: string; by: 'app' | 'host' };
     }
   | { ok: false; error: AppError; record: string };
 

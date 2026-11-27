@@ -68,7 +68,7 @@ import { CLEAN_ENV, CLEAN_FIELDS, entryLabel, fieldLabel, fieldsOf, fieldsOfValu
 import type { Fields, Label } from './labels.ts';
 import { REDACTED } from './audit.ts';
 import { flowFieldsWhole } from './write.ts';
-import type { Caller, Confirmer, Frame, Origin, Runtime, UnitState } from './steps.ts';
+import type { Caller, Confirmer, DoneWords, Frame, Origin, Runtime, UnitState } from './steps.ts';
 import type { StateStorage, StorageKey, StorageScope, StoredRecord } from './storage.ts';
 import { addDuration, dateIn, msFromIso } from './time.ts';
 import { Timers } from './timers.ts';
@@ -149,7 +149,7 @@ export interface InstanceOptions {
 }
 
 /** How a unit ended; `label` is what its output was computed from that is sensitive. */
-export type UnitOutcome = { ok: true; output?: unknown; label?: Label } | { ok: false; error: AppError };
+export type UnitOutcome = { ok: true; output?: unknown; label?: Label; done?: DoneWords } | { ok: false; error: AppError };
 
 interface Triggered {
   node: AppNode;

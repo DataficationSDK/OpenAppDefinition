@@ -40,7 +40,7 @@ import type { View } from './state.ts';
 import { normalizePrincipal } from './principal.ts';
 import type { ConfirmMessage, ConfirmPrompt, Navigation, Surface } from './types.ts';
 import { deepEqual, deepFreeze, define, getAt, hasOwn, isObject, messageOf, own, toJson } from './util.ts';
-import { PatternBudget, definitionTypeContext } from '@openappdefinition/core';
+import { PatternBudget, definitionTypeContext, doneMessageText } from '@openappdefinition/core';
 
 /** What the executor needs from the session it runs in. */
 export interface Runtime {
@@ -112,6 +112,11 @@ export interface UnitState {
   /** What the unit's writes did so far, counted as `write.ts` says. */
   writes: number;
   navigations: Navigation[] | null;
+  /**
+   * For a visual handler: where the `done` message of an action its own
+   * `run` steps ran is kept, the last one said replacing the one before.
+   */
+  said?: { done?: DoneWords };
   /** The `navigate` steps of an embedded part view's handler, which do nothing. */
   ignoredNavigations?: Navigation[];
   /** One pattern budget for every value checked in the unit. */
@@ -265,7 +270,7 @@ export interface Frame {
   origin: Origin | null;
   caller: Caller | null;
   surface: Surface | null;
-  roots: { input?: unknown; event?: unknown; view?: unknown; error?: unknown };
+  roots: { input?: unknown; event?: unknown; view?: unknown; error?: unknown; output?: unknown };
   locals: Record<string, unknown>;
   item?: ItemRef;
   index?: number;
@@ -324,6 +329,7 @@ export function scopeOf(frame: Frame): Record<string, unknown> {
   if (frame.viewState !== undefined) parts.view = viewRoot(frame.viewState);
   else if ('view' in frame.roots) parts.view = frame.roots.view;
   if ('error' in frame.roots) parts.error = frame.roots.error;
+  if ('output' in frame.roots) parts.output = frame.roots.output;
   if (frame.item !== undefined) {
     if (frame.item.kind === 'value') parts.item = frame.item.value;
     else parts.item = flowElement(frame, frame.item)?.element ?? null;
@@ -861,7 +867,10 @@ async function runStep(frame: Frame, target: string, input: unknown, inputLabels
     external: frame.handler,
     fromHandler: frame.handler,
     confirmed: frame.confirmed,
+    // A handler's run of its own definition's action is the person's own invocation, which hears what was done; a part's action gives its output only.
+    saysDone: frame.handler && dot < 0 && frame.unit.said !== undefined,
   });
+  if (r.done !== undefined && frame.unit.said !== undefined) frame.unit.said.done = r.done;
   return { output: r.output, label: r.label };
 }
 
@@ -893,6 +902,12 @@ export interface RunOptions {
   /** Receives the id of the invocation record as soon as it is written. */
   onRecord?: (id: string) => void;
   /**
+   * The invocation is from outside, by whoever hears what was done: its
+   * `done` message is evaluated once its steps succeed. Never set for an
+   * action that another action, a rule or a flow runs.
+   */
+  saysDone?: boolean;
+  /**
    * The invocation was already admitted (`admitAction`) before it was
    * queued: its record is written, access was used and the input is
    * validated. Access is checked again, without using it, in case it ended
@@ -918,6 +933,41 @@ export interface RunResult {
   input: unknown;
   /** What the output was computed from that is sensitive. */
   label: Label;
+  /** The action's `done` message, for an invocation that says it (`RunOptions.saysDone`) and has one. */
+  done?: DoneWords;
+}
+
+/** A `done` message as evaluated: the cleaned text, and what it was computed from that is sensitive. */
+export interface DoneWords {
+  text: string;
+  label: Label;
+}
+
+/**
+ * The `done` message of an action whose steps succeeded (core section 8,
+ * "Saying it was done"): evaluated once, with the roots `allow` sees, the
+ * state as the steps left it and `output`, without effects. One that cannot
+ * be evaluated, is not text or is empty once cleaned is no message, and the
+ * runtime reports it as a failing expression; the action has still succeeded.
+ */
+function doneWords(frame: Frame, name: string, action: Action, output: unknown, outputLabel: Label): DoneWords | undefined {
+  const message = isObject(action.done) ? own(action.done, 'message') : undefined;
+  if (message === undefined) return undefined;
+  // `output` is read as a name whose label is the output's, so a message that reads it carries what the output was computed from.
+  const f: Frame = { ...frame, roots: { ...frame.roots, output }, labels: { ...frame.labels, locals: { ...frame.labels.locals, output: outputLabel } } };
+  let v: unknown;
+  try {
+    v = evalValue(f.node, message, scopeOf(f), { questions: questionsOf(f) });
+  } catch (e) {
+    frame.rt.diag(frame.node, `the done message of ${name} could not be evaluated, so nothing was said: ${messageOf(e)}`, 'expression.error');
+    return undefined;
+  }
+  const text = doneMessageText(v);
+  if (text === undefined) {
+    frame.rt.diag(frame.node, `the done message of ${name} is ${typeof v === 'string' ? 'empty' : 'not text'}, so nothing was said`, 'expression.error');
+    return undefined;
+  }
+  return { text, label: labelOfValue(f.node, message, f.labels) };
 }
 
 function recordedInput(node: AppNode, name: string, input: unknown): unknown {
@@ -1199,13 +1249,15 @@ export async function runAction(rt: Runtime, node: AppNode, name: string, rawInp
       const problem = typeProblem(node.model.linked, action.output, output, o.unit.patterns);
       if (problem !== undefined) throw labelError(new RuntimeError('action.failed', `${name} returned a value that does not match its output type (${problem})`), label);
     }
+    // What the action says once done, with the state as its steps left it; said only if the work it belongs to commits.
+    const done = o.saysDone === true ? doneWords(frame, name, action, output, label) : undefined;
     o.view.raise({ node, name: `action:${name}`, payload: { input, output }, cause: invoke, labels: fieldsFrom({ input: fieldLabel(o.inputLabels ?? CLEAN_FIELDS, undefined), output: label }) });
     const layer = o.view.pop()!;
     pushed = false;
     layer.mergeInto(o.view.top);
     o.view.touch();
     finish(undefined, output, false, label);
-    return { output, record: invoke, input, label };
+    return { output, record: invoke, input, label, ...(done === undefined ? {} : { done }) };
   } catch (e) {
     if (pushed) o.view.pop();
     const err = toAppError(e);
