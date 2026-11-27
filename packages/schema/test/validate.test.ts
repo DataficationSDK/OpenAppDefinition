@@ -122,6 +122,7 @@ test('the definition schema marks every expression, path and dynamic value posit
     'requirement/that expression',
     'requirement/message dynamicValue',
     'confirmMessage/message dynamicValue',
+    'done/message dynamicValue',
     'setStep/set writeTarget',
     'setStep/to dynamicValue',
     'appendStep/append writeTarget',
@@ -538,6 +539,16 @@ test('actions take require entries and confirm as a boolean or an object with a 
   assert.deepEqual(action({ confirm: { message: 'Sure?', note: 'x' } }), ['/actions/go/confirm/note additionalProperties']);
   assert.deepEqual(action({ require: [{ that: 'true', message: 'x', code: 'a.b' }] }), ['/actions/go/require/0/code additionalProperties']);
   assert.deepEqual(action({ require: [{ message: 'x' }] }), ['/actions/go/require/0 required']);
+});
+
+test('actions take done as an object with a message only', () => {
+  const action = (extra: Record<string, unknown>): string[] =>
+    validateDocument('definition', minimal({ actions: { go: { description: 'Go.', steps: [], ...extra } } })).issues.map((i) => `${i.pointer} ${i.keyword}`);
+  assert.deepEqual(action({ done: { message: 'Saved.' } }), []);
+  assert.deepEqual(action({ done: { message: '=`Saved ${output}.`' } }), []);
+  assert.deepEqual(action({ done: 'Saved.' }), ['/actions/go/done type']);
+  assert.deepEqual(action({ done: {} }), ['/actions/go/done required']);
+  assert.deepEqual(action({ done: { message: 'Saved.', tone: 'success' } }), ['/actions/go/done/tone additionalProperties']);
 });
 
 test('steps: let, refresh, once, orElse and indexAs are accepted only where they belong', () => {
