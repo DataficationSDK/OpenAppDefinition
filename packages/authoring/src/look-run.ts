@@ -13,7 +13,7 @@ import { dirname } from 'node:path';
 import { evaluate } from '@openappdefinition/expr';
 import { MAX_CASCADE } from '@openappdefinition/runtime';
 import type { App, RequestView } from '@openappdefinition/runtime';
-import { createSession, renderText } from '@openappdefinition/view';
+import { createSession, doneLine, renderText } from '@openappdefinition/view';
 import type { LocalSession, ResolvedSurface, Section, SessionResult, ViewNode } from '@openappdefinition/view';
 import { FileNames, MAX_LINE, clean, cleanText } from './look-clean.ts';
 import { MAX_NAMES_LOOKED, MAX_OFFERED, MIN_PART, Places, byName, mapScreen, readable, shortControl, textsOf } from './look-scope.ts';
@@ -2064,10 +2064,13 @@ class Screens {
     const permissions = [...this.permissionLines(), ...(this.wakes === undefined ? [] : [this.wakes]), ...(this.declined ? [NOT_CONFIRMED] : [])];
     this.wakes = undefined;
     this.declined = false;
+    // What the app said the act did is the first line of the screen it led to, on a line of its own.
+    const saidLines = this.said === undefined ? [] : [fitLine(cleanText(this.said, MAX_CLEANED), MAX_LINE)];
+    this.said = undefined;
     // The lines about permissions come after the questions and before the presenter's diagnostics, which end the screen's text.
     const rendered = cleanText(renderText(flatSurface(moneyShown(pageProblems(surface, this.touched), this.viewer.app.linked))), MAX_CLEANED).replace(/\n+$/, '').split('\n').map((l) => fitLine(l, MAX_LINE));
     const at = rendered.indexOf('diagnostics:');
-    let text = (at < 0 ? [...rendered, ...permissions] : [...rendered.slice(0, at), ...permissions, ...rendered.slice(at)]).join('\n');
+    let text = [...saidLines, ...(at < 0 ? [...rendered, ...permissions] : [...rendered.slice(0, at), ...permissions, ...rendered.slice(at)])].join('\n');
     const left = this.maxChars - this.used;
     let kept = left;
     if (this.show === 'last') {
@@ -2272,6 +2275,8 @@ class Screens {
       }
       problems.push(`pressing ${said(name, 120)} was refused: ${refusal(outcome)}`);
     }
+    // What the app says the press did, as the person is told it.
+    if (outcome !== undefined && outcome !== 'asked' && outcome.ok) this.said = doneLine(outcome);
     await this.settleAfter(outcome, after);
     return { after, problems };
   }
@@ -2340,6 +2345,8 @@ class Screens {
   private wakes: string | undefined;
   /** Set when the person answered no to a confirmation, for the line that says so on the screen it led to. */
   private declined = false;
+  /** What the app said the last act did (`said: "..."`), for the first line of the screen it led to. */
+  private said: string | undefined;
 
   /** The wakes the app has set that are still pending, in one line: the next `MAX_WAKES_LISTED` by their moment, and how many more. */
   private pendingWakes(): string {
@@ -2497,6 +2504,8 @@ class Screens {
       // A confirmation the person declined is what they meant to do, as the page takes it: a plain line, not a problem.
       if (done.done && !done.value.ok && !yes && done.value.error.code === DECLINED) this.declined = true;
       else if (done.done && !done.value.ok) problems.push(`the act that asked was refused: ${refusal(done.value)}`);
+      // The act the answer let go on said what it did.
+      else if (done.done && done.value.ok) this.said = doneLine(done.value);
     }
     await this.settle(after);
     // The app refusing what the answer let go on is the app's own doing; an answer the screen did not take ends the walk.

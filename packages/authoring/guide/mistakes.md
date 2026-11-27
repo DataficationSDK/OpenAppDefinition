@@ -36,6 +36,16 @@ These are not reported: the app checks clean and looks right when you try it alo
 { "control": "core:table", "props": { "label": "Spent", "items": "=[{what: 'Lunch', amount: 12.5}]", "columns": [ { "field": "what", "label": "What" }, { "field": "amount", "label": "Amount", "format": "currency", "currency": "=env.currency" } ] } }
 ```
 
+**A text in the state that stands for a message.** A step writes "Request sent." into an entry and a text on the screen shows it. Nothing ever clears it: it stays there for good, still says so after a later request fails, and an agent that did the work never hears it. Fix: give the action `done` (see `actions`); the person sees its message for a moment, and whoever started the action hears it.
+
+```json patch=timeoff consent=no
+[
+  { "op": "add", "path": "/state/notice", "value": { "type": "string", "initial": "", "description": "What the app last said." } },
+  { "op": "add", "path": "/actions/askForTimeOff/steps/2", "value": { "set": "state.notice", "to": "Request sent." } },
+  { "op": "add", "path": "/surfaces/visual/views/mine/body/children/0", "value": { "control": "core:text", "props": { "value": "=state.notice" } } }
+]
+```
+
 ## The document
 
 **`schema.invalid`**: a key the format does not have, a required key left out, or a value of the wrong shape. The commonest: an action without `description`.
@@ -45,6 +55,14 @@ These are not reported: the app checks clean and looks right when you try it alo
 ```
 
 Fix: add the missing key, or remove or rename the unknown one. The message names it.
+
+A step the format does not have is the same mistake, such as one that would show a message after the form is sent:
+
+```json wrong=timeoff#/surfaces/visual/views/ask/body/on/submit/1 expect=schema.invalid
+{ "toast": "Request sent." }
+```
+
+Fix: no step shows a message. Give the action `done` with the words, and the host shows them to the person who pressed.
 
 **`contract.unknown`**: a `core:` name with no `core` entry in `uses.catalogs`, or a control or capability the catalog does not have.
 

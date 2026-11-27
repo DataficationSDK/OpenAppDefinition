@@ -558,6 +558,9 @@ export function unprinted(s: LookScreen): LookScreen {
   const ended = before.filter((l) => l.startsWith('session ended')).slice(0, 1).map((l) => fitLine(l, 100));
   // The look's own lines about the permissions the act asked, already bounded.
   const permissions = before.filter((l) => l.startsWith('permission: ') || l.startsWith('wakes pending: ') || l.startsWith('not confirmed: ')).slice(0, 8).map((l) => fitLine(l, MAX_SHORT_LINE));
+  // What the app said the act did: the look's own line, the first of the screen's text, or of a short form after its first line.
+  const first = before[0] === NOT_PRINTED ? before[1] : before[0];
+  const saidLines = first !== undefined && /^said(?: \(host's words\))?: "/.test(first) ? [fitLine(first, MAX_SHORT_LINE)] : [];
   const asked = before.filter((l) => l.startsWith('question '));
   // A short form already counts the questions it left out in a line of its own.
   const more = before.map((l) => /^and (\d+) more questions$/.exec(l)).reduce((n, m) => n + (m === null ? 0 : Number(m[1])), 0);
@@ -570,7 +573,7 @@ export function unprinted(s: LookScreen): LookScreen {
   const listed = counted === null ? block : block.slice(0, -1);
   const beyond = Math.max(0, listed.length - MAX_SHORT_DIAGNOSTICS) + (counted === null ? 0 : Number(counted[1]));
   const diagnostics = at < 0 ? [] : ['diagnostics:', ...listed.slice(0, MAX_SHORT_DIAGNOSTICS).map((l) => fitLine(l, MAX_SHORT_LINE)), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
-  const out: LookScreen = { after: s.after, text: [NOT_PRINTED, ...ended, ...questions, ...permissions, ...diagnostics].join('\n'), problems: s.problems };
+  const out: LookScreen = { after: s.after, text: [NOT_PRINTED, ...saidLines, ...ended, ...questions, ...permissions, ...diagnostics].join('\n'), problems: s.problems };
   if (s.number !== undefined) out.number = s.number;
   return out;
 }

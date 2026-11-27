@@ -31,6 +31,7 @@ An action is a named thing the app can do. It is the only way to change shared s
 | `allow` | An expression: who may run it. When it is not `true`, the call fails with `action.forbidden` and the caller is not told why. |
 | `require` | A list of entries with `that` (an expression) and `message`: what must hold now. The first that is not `true` fails the call with `action.refused` and its `message`. |
 | `confirm` | `true`, or an object with a `message`: a person must agree before it runs. |
+| `done` | An object with a `message`: what to say once it has been done (below). |
 | `internal` | `true` keeps it off the agent surface; only this app's own steps and screens can run it. |
 | `steps` | Required. What it does, in order. |
 
@@ -63,6 +64,16 @@ An action is a named thing the app can do. It is the only way to change shared s
 `confirm` asks a person before the steps run. When an agent calls the action, the person the agent works for is asked; an agent never confirms for itself. A declined question fails the call with `action.declined`.
 
 Ask the person first: a step that waits on a person (a call that picks a file, takes a photo or saves where they choose, or a button's `run` of an action with `confirm`) must come before every step of the same work that changes something, and never goes in a rule or a flow (`action.waitsOnPerson`). Others keep using the app meanwhile, so what must still hold when the person answers goes in `require`, which is checked again then.
+
+## Saying it was done
+
+When the result of an action is not where the person is looking (the form closes, the screen goes back, a record goes to someone else), say that it was done with `done`. Whoever started the action hears its `message`: the person who pressed sees it for a moment outside the screen, also after the screen went back; an agent finds it after the output of its tool call; a voice intent without a `reply` speaks it. The time off app's form runs `askForTimeOff` and goes back to the list, so the action says:
+
+```json example=timeoff#/actions/askForTimeOff/done
+{ "message": "Request sent." }
+```
+
+The message may be an expression over `input`, the `state` the steps left and `output`, what the action gave back. It is said only when the action succeeded, and never for an action that another action, a rule or a flow runs. Leave it out when the change is in front of the person already, such as a box they ticked or a row added to the list they look at. Keep it to a short line: a host cuts it at 200 characters (`action.doneTooLong`). No step shows a message, and a text kept in the state is never cleared (see `mistakes`).
 
 ## Steps
 

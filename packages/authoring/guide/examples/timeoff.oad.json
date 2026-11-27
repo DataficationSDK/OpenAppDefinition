@@ -54,6 +54,7 @@
         { "that": "input.from >= env.today", "message": "Time off cannot start in the past." },
         { "that": "input.to >= input.from", "message": "The last day cannot be before the first day." }
       ],
+      "done": { "message": "Request sent." },
       "steps": [
         { "let": "id", "to": "=uuid()" },
         { "append": "state.requests", "value": { "id": "=id", "personId": "=user.person.id", "personName": "=user.person.name", "from": "=input.from", "to": "=input.to", "note": "=input.note", "decidedBy": "" } },
