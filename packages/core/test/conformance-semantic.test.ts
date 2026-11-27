@@ -5,7 +5,7 @@ import { validateDocument } from '@openappdefinition/schema';
 import type { DocumentKind } from '@openappdefinition/schema';
 import { DIAGNOSTIC_CODES, MemoryRegistry, check, checkCatalog, checkDesign } from '../src/index.ts';
 import type { Diagnostic } from '../src/index.ts';
-import { loadRegistryFromDirectory } from '../src/node.ts';
+import { CORE_CATALOG_DIRECTORY, loadRegistryFromDirectories } from '../src/node.ts';
 
 const repo = new URL('../../../', import.meta.url);
 const semantic = new URL('conformance/0.2/semantic/', repo);
@@ -24,7 +24,8 @@ function kindOf(file: string): DocumentKind {
   return 'definition';
 }
 
-const registry = await loadRegistryFromDirectory(new URL('registry', semantic).pathname, {
+// The fixtures resolve against their registry and the core catalog, which every validator has.
+const registry = await loadRegistryFromDirectories([new URL('registry', semantic).pathname, CORE_CATALOG_DIRECTORY], {
   onError: (file, error) => {
     throw new Error(`cannot load ${file}: ${String(error)}`);
   },

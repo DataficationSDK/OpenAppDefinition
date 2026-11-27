@@ -564,6 +564,18 @@
     "violates": "Two main sections that have neither each nor with name the same view, one of them in a group."
   },
   {
+    "file": "heading-repeats-title.oad.json",
+    "code": "view.headingRepeatsTitle",
+    "pointer": "/surfaces/visual/views/home/body/children/0",
+    "violates": "A view begins with a heading that says what its title says."
+  },
+  {
+    "file": "tab-unnamed.oad.json",
+    "code": "view.tabUnnamed",
+    "pointer": "/surfaces/visual/views/home/body/children/1",
+    "violates": "A panel of tabs has nothing to name its tab."
+  },
+  {
     "file": "navigation-each-not-list.oad.json",
     "code": "expression.typeMismatch",
     "pointer": "/surfaces/visual/navigation/1/each/in",

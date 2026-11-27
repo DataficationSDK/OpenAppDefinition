@@ -1,0 +1,44 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A view begins with a heading that says what its title says."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:heading",
+                "props": {
+                  "value": "Your plants"
+                }
+              },
+              {
+                "control": "core:text",
+                "props": {
+                  "value": "Water them weekly."
+                }
+              }
+            ]
+          },
+          "title": "Your Plants "
+        }
+      }
+    }
+  }
+}

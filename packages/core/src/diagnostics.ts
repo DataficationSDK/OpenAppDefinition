@@ -117,6 +117,8 @@ export const DIAGNOSTIC_CODES: Readonly<Record<string, CodeInfo>> = Object.freez
   'node.children': { severity: 'error', applies: 'definition', rule: 'children respects the contract: none allows no children, one allows at most one.' },
   'view.unknown': { severity: 'error', applies: 'definition', rule: 'start, every navigation section and every navigate step name a declared view.' },
   'view.invalidNavigation': { severity: 'error', applies: 'definition', rule: 'A navigation section without with names a view whose input has no required field, and two sections that have neither each nor with name different views.' },
+  'view.headingRepeatsTitle': { severity: 'warning', applies: 'definition', rule: 'The first thing a view\'s body draws is not a core:heading that says what the view\'s title says, which the host already draws as the page\'s heading.' },
+  'view.tabUnnamed': { severity: 'warning', applies: 'definition', rule: 'Every child of core:tabs names its tab: its control\'s label prop is set, such as a group\'s title, or it is a part view with a title.' },
 
   // Flows, exports and surfaces
   'flow.unknown': { severity: 'error', applies: 'definition', rule: 'send steps and canSend calls name a declared flow.' },

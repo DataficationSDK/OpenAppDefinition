@@ -1,0 +1,56 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A panel of tabs has nothing to name its tab."
+  },
+  "uses": {
+    "catalogs": {
+      "core": {
+        "id": "org.openappdefinition.core",
+        "version": "^0.2.0"
+      }
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "home",
+      "views": {
+        "home": {
+          "body": {
+            "control": "core:tabs",
+            "children": [
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Details"
+                },
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "A plant."
+                    }
+                  }
+                ]
+              },
+              {
+                "control": "core:stack",
+                "children": [
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "Watered today."
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -70,6 +70,8 @@ const KNOWN_FUNCTIONS = new Set<string>([...FUNCTION_NAMES, ...LIST_MACRO_NAMES,
 const EFFECTFUL = new Set(['random', 'uuid']);
 const QUESTIONS = new Set(['can', 'canSend']);
 const COMMON_PROPS: Record<string, TypeRef> = { variant: 'string', hidden: 'boolean', disabled: 'boolean' };
+/** The core catalog, whose heading and tabs the warnings about view titles and tab names concern. */
+const CORE_CATALOG_ID = 'org.openappdefinition.core';
 /** The only step kinds a visual event handler may hold, at any depth; outside effects, flow events and app events start in an action. */
 const HANDLER_STEPS: ReadonlySet<string> = new Set(['set', 'append', 'remove', 'patch', 'let', 'if', 'each', 'navigate', 'refresh', 'run']);
 
@@ -333,6 +335,57 @@ function derived(ctx: SiteContext, change: Partial<SiteContext>): SiteContext {
 export function listNames(names: readonly string[], max = 10): string {
   if (names.length <= max) return names.join(', ');
   return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+}
+
+/** The number of single-character insertions, deletions and substitutions that turn one name into the other, ignoring case. */
+function editDistance(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  let row = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= y.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1)));
+    row = next;
+  }
+  return row[y.length]!;
+}
+
+/** How many props a `prop.unknown` message names in full; a control with more gets the nearest by spelling. */
+const PROPS_NAMED_IN_FULL = 12;
+
+/**
+ * The end of a `prop.unknown` message, so that a guessed name is answered
+ * with the right one in the same line: every prop the control declares when
+ * there are at most twelve, otherwise the three nearest to `name` by spelling.
+ */
+function propsOfControl(declared: readonly string[], name: string): string {
+  if (declared.length === 0) return 'it has no props of its own';
+  if (declared.length <= PROPS_NAMED_IN_FULL) return `its props are ${declared.join(', ')}`;
+  const nearest = declared
+    .map((prop, i) => ({ prop, i, d: editDistance(name.slice(0, 200), prop.slice(0, 200)) }))
+    .sort((p, q) => p.d - q.d || p.i - q.i)
+    .slice(0, 3)
+    .map((p) => p.prop);
+  return `the nearest by spelling of its ${declared.length} props are ${nearest.join(', ')}`;
+}
+
+/** Whether a label names something: an expression, or a literal text that is not blank. */
+function namesSomething(value: unknown): boolean {
+  if (value === undefined) return false;
+  const s = staticValue(value);
+  return s === undefined || (typeof s.value === 'string' && s.value.trim() !== '');
+}
+
+/**
+ * Whether two dynamic values say the same: two literal texts equal after
+ * trimming and without regard to case, or the same expression.
+ */
+function saysTheSame(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const sa = staticValue(a);
+  const sb = staticValue(b);
+  if (sa === undefined || sb === undefined) return sa === undefined && sb === undefined && a.slice(1).trim() === b.slice(1).trim();
+  return typeof sa.value === 'string' && typeof sb.value === 'string' && sa.value.trim().toLowerCase() === sb.value.trim().toLowerCase();
 }
 
 /** The names of the innermost local names in scope, up to `max`, without walking the whole scope. */
@@ -651,6 +704,7 @@ class DefinitionChecker {
     this.partChecks();
     this.exportChecks();
     this.surfaceChecks();
+    this.viewHeadings();
     this.coverage();
     this.requiresCoverage();
     this.egress();
@@ -1739,7 +1793,7 @@ class DefinitionChecker {
         this.places.set(p, { kind: 'whole', type: () => this.types.fromRef(COMMON_PROPS[name]), what: `the value of prop ${name}` });
         checkLiteral(catCtx, COMMON_PROPS[name], value, p, this.diags, `prop ${name}`, this.patterns);
       } else {
-        this.add('prop.unknown', p, `${ref} has no prop ${name}`);
+        this.add('prop.unknown', p, `${ref} has no prop ${name}; ${propsOfControl(Object.keys(declaredProps), name)}`);
       }
     }
     const missing = Object.keys(declaredProps).filter((name) => isRequiredField(declaredProps[name]) && !Object.hasOwn(props, name) && !Object.hasOwn(bind, name));
@@ -1781,6 +1835,35 @@ class DefinitionChecker {
     const mode = asString(iface['children']) ?? 'none';
     if (mode === 'none' && children.length > 0) this.add('node.children', `${pointer}/children`, `${ref} takes no children`);
     if (mode === 'one' && children.length > 1) this.add('node.children', `${pointer}/children/1`, `${ref} takes at most one child`);
+    if (own(match.catalog, 'id') === CORE_CATALOG_ID && split.name === 'tabs') {
+      children.forEach((child, i) => {
+        if (isObject(child) && !this.panelNamed(child)) {
+          this.add('view.tabUnnamed', `${pointer}/children/${i}`, 'nothing names this tab, so its caption is only its position, such as "Tab 2"; wrap the panel in a core:group with a title, which names its tab');
+        }
+      });
+    }
+  }
+
+  /**
+   * Whether a panel of core:tabs names its tab, as hosts caption it: by the
+   * prop its control names as its accessible label (a group's title, a
+   * form's label), or by the title of an embedded part view. An expression
+   * counts as a name; a control or part that does not resolve is reported
+   * elsewhere and counts too.
+   */
+  private panelNamed(node: Obj): boolean {
+    if (!Object.hasOwn(node, 'control')) {
+      const part = own(this.linked.parts, asString(node['part']) ?? '') as Linked | undefined;
+      if (part === undefined) return true;
+      const view = own(own(own(own(part.definition, 'surfaces'), 'visual'), 'views'), asString(node['view']) ?? '');
+      return isObject(view) && namesSomething(own(view, 'title'));
+    }
+    const match = contract(this.linked, asString(node['control']) ?? '');
+    if (match === undefined || match.contract.kind !== 'control') return true;
+    const labelProp = asString(own(own(match.contract, 'accessibility'), 'labelProp'));
+    if (labelProp === undefined) return false;
+    const props = asObject(node['props']);
+    return namesSomething(Object.hasOwn(props, labelProp) ? props[labelProp] : own(own(own(match.contract.interface, 'props'), labelProp), 'default'));
   }
 
   /**
@@ -2573,6 +2656,33 @@ class DefinitionChecker {
       const required = Object.keys(fields).filter((name) => isRequiredField(fields[name]));
       if (required.length > 0) {
         this.add('view.invalidNavigation', `${p}/view`, `${view} needs the input ${required.join(', ')}, but this section gives no with to open it with`);
+      }
+    }
+  }
+
+  /**
+   * The host draws a view's title as the page's heading, so a body that
+   * begins with a core:heading saying the same shows the words twice. What a
+   * body draws first is its root, or, through stacks at the root, their first
+   * child.
+   */
+  private viewHeadings(): void {
+    for (const [name, view] of entriesOf(this.views)) {
+      if (!isObject(view) || !Object.hasOwn(view, 'title')) continue;
+      let node = own(view, 'body');
+      let pointer = joinPointer('/surfaces/visual/views', name, 'body');
+      for (let depth = 0; depth < MAX_DOCUMENT_DEPTH && isObject(node); depth++) {
+        const match = contract(this.linked, asString(node['control']) ?? '');
+        if (match === undefined || own(match.catalog, 'id') !== CORE_CATALOG_ID) break;
+        if (match.name === 'heading') {
+          if (saysTheSame(own(own(node, 'props'), 'value'), view['title'])) {
+            this.add('view.headingRepeatsTitle', pointer, `the view begins with a heading that says what its title says, and the host already draws the title as the page's heading; remove the heading`);
+          }
+          break;
+        }
+        if (match.name !== 'stack') break;
+        node = asArray(node['children'])[0];
+        pointer = `${pointer}/children/0`;
       }
     }
   }
