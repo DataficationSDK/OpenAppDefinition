@@ -274,6 +274,7 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `duration.invalid` | error | `every`, `refresh.every`, flow `after` keys, grant `duration` and `rate.per` MUST be durations longer than zero. |
 | `prop.unknown` | error | Node `props` MUST be declared by the contract or be a common prop: `variant`, `hidden`, `disabled`. |
 | `prop.missing` | error | Every required prop MUST be set in `props` or bound in `bind`. |
+| `prop.iconOnlyWithoutIcon` | warning | A node that sets `iconOnly` to `true` SHOULD set `icon`, when its control declares both. Without an icon the host shows the label. |
 | `bind.invalid` | error | `bind` MUST name a prop the contract marks `bindable`, or an output. |
 | `slot.unknown` | error | `slots` MUST name slots the contract declares. |
 | `slot.missing` | error | Every slot the contract marks `required` MUST be filled. |
