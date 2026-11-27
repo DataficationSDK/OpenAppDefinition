@@ -180,6 +180,8 @@ Why: in 0.1 a definition with a misspelled field inside an expression validated 
 
 **Control behaviour.** A new section, `contracts.md` section 8, settles what the core controls left open: a `select` event's `item` is the app's own element at the picked position, and chart, table and list `select` payloads are typed; `hidden` keeps a node while `when` removes it, and `disabled` passes down; only the app opens a dialog, and a dialog may be drawn inside the app's region; table paging, sorting and selection; which inputs count toward a form; canvas coordinates and lengths; an unknown icon shows nothing; `link` declares `activate`; `progress` and chart series take a `format`; choice values may be strings, numbers or booleans; the format of a date input's value in each mode; keyboard descriptions follow an alternate role when the host uses one; `slider` and `numberInput` refuse a value off their `step`, and `fileInput` refuses a file its `accept` excludes. *0.1 definitions* whose chart `select` handlers read only the plotted fields need no change; those that relied on choice values being strings still work.
 
+**Two warnings about how a view reads.** A view whose body begins with a `core:heading` saying what the view's `title` says is reported (`view.headingRepeatsTitle`), because a host draws the title as the page's heading and the words would show twice. A child of `core:tabs` with nothing to name its tab, such as a plain `core:stack`, is reported (`view.tabUnnamed`), because its tab would be captioned by its position alone. Both are warnings: the definition stays valid. *0.1 definitions* that do either should remove the heading, or wrap the panel in a `core:group` with a `title`.
+
 ## 9. Expressions
 
 These are defined in `expressions.md`.
@@ -215,6 +217,8 @@ These are defined in `expressions.md`.
 **Digests and sidecars.** The digest of a resource that is not JSON, such as a code module or a control implementation, is `sha256-` and the base64url SHA-256 of its bytes; 0.1 defined digests only for JSON. A signature sidecar is named after the document's file name with `.json` replaced by `.sig.json`. Fetching a control's implementation module, or a code module's `module.uri`, is the host's act at install, checked against its digest, and is not egress. *0.1 sidecars* named otherwise must be renamed; digests of JSON documents are unchanged.
 
 **The core catalog README** is now named by the specification as the reference for core controls, their props and the core capabilities.
+
+**Smaller additions to the core controls.** `core:toggle` takes an optional `hint`, a line of guidance shown with the setting, as `core:choice` and the other inputs do. The `direction` of `core:stack` now says what hosts already did: in a horizontal stack the first child, when it is a text, a heading or a stack, takes the room the others leave, and children that one `each` repeats are laid out alike. *No change.*
 
 ## 11. Voice
 

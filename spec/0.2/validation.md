@@ -280,6 +280,8 @@ In these cases `goal` is a state entry of type `number`, `deposits` of type `fin
 | `node.children` | error | `children` MUST respect the contract: none for `none`, at most one for `one`. |
 | `view.unknown` | error | `start`, every navigation section's `view` and every `navigate` target other than `back` MUST name a declared view. |
 | `view.invalidNavigation` | error | A navigation section without `with` MUST name a view whose `input` has no required field, and two sections that have neither `each` nor `with` MUST NOT name the same view. Reported at the section's `view`; for a view named twice, at each such section after the first. A section's `with` is checked as a `navigate` step's is (`field.unknown`, `field.missing`, `value.typeMismatch`). |
+| `view.headingRepeatsTitle` | warning | The first node a view's `body` draws SHOULD NOT be a `core:heading` whose `value` says what the view's `title` says: two literal texts equal after trimming and without regard to case, or the same expression. A host draws the title as the page's heading, so the words would show twice. The first node drawn is the `body`, or, while that is a `core:stack`, its first child, followed through first children that are stacks. Reported at the heading. |
+| `view.tabUnnamed` | warning | Every child of a `core:tabs` SHOULD name its tab: a control whose contract's `labelProp` is set by the node to an expression or a text that is not blank (or has such a default), such as a `core:group` with a `title`, or a part view whose `title` is set. A tab with nothing to name it is captioned by its position alone. Reported at the child. |
 
 ## 10. Flows, exports and surfaces
 
@@ -327,6 +329,6 @@ The type, value and name rules of sections 4 and 6 also apply to catalogs: a typ
 
 - `valid/` holds definitions that produce no diagnostic at all.
 - `invalid/` holds definitions (`*.oad.json`), catalogs (`*.oadcatalog.json`) and design systems (`*.oaddesign.json`) that each validate against their schema and break exactly one rule. `invalid/manifest.json` lists `{ "file", "code", "pointer" }` for each; a conforming validator reports exactly one diagnostic for the file, with that code and pointer.
-- `registry/` holds the catalogs, included definitions and design systems the fixtures resolve against.
+- `registry/` holds the catalogs, included definitions and design systems the fixtures resolve against, beside the core catalog, which every validator has.
 
 Every code in this chapter has at least one invalid fixture, except `document.invalid`, `schema.invalid` and the rules marked *schema*, which no schema-valid file can break. `document.version` is tested with a file whose version marker is `0.1`. The static type rules of section 7.1 have invalid fixtures for each kind of place in its last table, and valid fixtures for the cases that section 7.2 shows are not reported.
