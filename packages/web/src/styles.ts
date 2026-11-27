@@ -434,8 +434,8 @@ const RULES = `
 .oad-root :is(.oad-c-stack[data-direction="vertical"][data-align="stretch"], .oad-c-group-body, .oad-c-form-body, .oad-c-tabpanel, .oad-c-dialog-body, .oad-surface-content, .oad-c-list-item) > :is(.oad-c-button, .oad-c-badge, .oad-c-link) { align-self: flex-start; }
 .oad-root .oad-c-stack[data-direction="horizontal"] { flex-direction: row; flex-wrap: wrap; }
 .oad-root .oad-c-stack[data-direction="horizontal"] > * { min-width: 0; }
-/* In a row, the first piece of content takes the room and what follows keeps its own width, so a label sits at the start and its value or actions at the end. */
-.oad-root .oad-c-stack[data-direction="horizontal"] > :is(.oad-c-text, .oad-c-heading, .oad-c-stack):first-child { flex: 1 1 12rem; }
+/* In a row, the first piece of content takes the room and what follows keeps its own width, so a label sits at the start and its value or actions at the end. Siblings an each repeats are drawn alike, the first among them too. */
+.oad-root .oad-c-stack[data-direction="horizontal"]:not([data-first-repeated]) > :is(.oad-c-text, .oad-c-heading, .oad-c-stack):first-child { flex: 1 1 12rem; }
 .oad-root .oad-c-stack[data-direction="horizontal"] > :is(.oad-field, .oad-c-choice, .oad-c-multichoice, .oad-c-form) { flex: 1 1 12rem; max-width: 30rem; }
 .oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-switch { align-self: auto; }
 .oad-root .oad-c-stack[data-direction="horizontal"][data-align="stretch"] { align-items: flex-start; }
@@ -449,6 +449,12 @@ const RULES = `
   display: grid; gap: var(--oad-grid-gap); min-width: 0; align-items: start;
   grid-template-columns: repeat(auto-fit, minmax(max(15rem, calc((100% - (var(--oad-grid-columns, 2) - 1) * var(--oad-grid-gap)) / var(--oad-grid-columns, 2))), 1fr));
 }
+/*
+ * A column is at least 15rem wide, so a grid folds onto fewer columns where its share would be narrower. Five or six
+ * columns instead stay side by side wherever each still gets 9rem, as beside a sidebar at 1280 pixels: the second term
+ * is 15rem while the grid is narrower than six (or five) columns of 9rem and their gaps, and below zero from there on.
+ */
+.oad-root .oad-c-grid:is([data-columns="5"], [data-columns="6"]) { grid-template-columns: repeat(auto-fit, minmax(max(calc((100% - (var(--oad-grid-columns) - 1) * var(--oad-grid-gap)) / var(--oad-grid-columns)), min(15rem, calc((var(--oad-grid-columns) * 9rem + (var(--oad-grid-columns) - 1) * var(--oad-grid-gap) - 100%) * 1000))), 1fr)); }
 .oad-root .oad-c-grid:has(> .oad-c-stat) { --oad-grid-gap: var(--oad-ui-l); grid-template-columns: repeat(auto-fit, minmax(max(9rem, calc((100% - (var(--oad-grid-columns, 2) - 1) * var(--oad-grid-gap)) / var(--oad-grid-columns, 2))), 1fr)); }
 .oad-root .oad-c-grid[data-gap="small"] { --oad-grid-gap: var(--oad-ui-s); }
 .oad-root .oad-c-grid[data-gap="large"] { --oad-grid-gap: var(--oad-ui-l); }
@@ -478,6 +484,9 @@ const RULES = `
 .oad-root .oad-c-tab:focus-visible { outline-offset: -2px; }
 .oad-root .oad-c-tabpanel { padding-top: 20px; display: flex; flex-direction: column; gap: var(--oad-ui-m); min-width: 0; }
 .oad-root .oad-c-tabpanel:focus-visible { outline-offset: 4px; border-radius: var(--oad-ui-r-s); }
+/* A group that is a tab's panel is named by its tab, so its title is not drawn again; it still names the group for assistive technology, and its description stays. */
+.oad-root .oad-c-tabpanel > .oad-c-group > .oad-c-group-head > .oad-c-group-title { display: none; }
+.oad-root .oad-c-tabpanel > .oad-c-group > .oad-c-group-head:not(:has(> .oad-c-group-description:not([hidden]))) { display: none; }
 .oad-root .oad-c-divider { border-top: 1px solid var(--oad-ui-border); margin: 4px 0; }
 .oad-root .oad-c-divider[data-labelled] { border: 0; display: flex; align-items: center; gap: 12px; color: var(--oad-ui-muted); font-size: var(--oad-ui-small); }
 .oad-root .oad-c-divider[data-labelled]::before, .oad-root .oad-c-divider[data-labelled]::after { content: ""; flex: 1 1 0; border-top: 1px solid var(--oad-ui-border); }
@@ -512,6 +521,8 @@ const RULES = `
 .oad-root .oad-c-icon { display: inline-flex; align-items: center; color: var(--oad-ui-secondary); }
 .oad-root .oad-badge-mark { font-weight: 700; }
 .oad-root .oad-c-badge { align-self: flex-start; }
+/* In a row a badge lines up as the row says, beside a button or in a list's row, as its neighbours do. */
+.oad-root .oad-c-stack[data-direction="horizontal"] > .oad-c-badge { align-self: auto; }
 /* A stat is a figure over a small muted label, with no box of its own. Its size follows where it stands: a row of figures reads as one band, a card gives its figure more room. */
 .oad-root .oad-c-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .oad-root .oad-c-stat-value { order: 0; color: var(--oad-ui-text); overflow-wrap: normal; }
@@ -558,7 +569,7 @@ const RULES = `
 .oad-root .oad-c-input-box:focus-within { outline: 2px solid var(--oad-ui-focus); outline-offset: 2px; border-color: var(--oad-ui-focus); }
 .oad-root .oad-c-input-box:has(> [aria-invalid="true"]) { border-color: var(--oad-ui-danger); box-shadow: inset 0 0 0 1px var(--oad-ui-danger); }
 .oad-root .oad-c-adorn { padding-inline: 12px 0; color: var(--oad-ui-muted); font-weight: 500; white-space: nowrap; }
-.oad-root .oad-c-adorn + .oad-input { padding-inline-start: 4px; }
+.oad-root .oad-c-adorn:not([hidden]) + .oad-input { padding-inline-start: 4px; }
 .oad-root .oad-input + .oad-c-adorn { padding-inline: 0 12px; }
 .oad-root .oad-c-number { font-variant-numeric: tabular-nums; }
 .oad-root .oad-input:disabled, .oad-root .oad-select:disabled, .oad-root .oad-c-input-box:has(> :disabled) { opacity: 0.5; cursor: not-allowed; background: var(--oad-ui-hover); }
@@ -573,6 +584,9 @@ const RULES = `
 .oad-root input.oad-c-switch-input:disabled + .oad-c-switch-track { opacity: 0.45; }
 .oad-root .oad-c-switch:has(input:disabled) { cursor: not-allowed; color: var(--oad-ui-muted); }
 .oad-root .oad-c-switch-label { min-width: 0; }
+.oad-root .oad-c-switch-text { display: flex; flex-direction: column; min-width: 0; }
+/* With a hint under its label, the switch lines up with the label's line. */
+.oad-root .oad-c-switch:has(.oad-c-switch-hint:not([hidden])) { align-items: flex-start; padding-block: 10px; }
 .oad-root .oad-c-switch-state { display: none; }
 .oad-root .oad-c-options { display: flex; flex-direction: column; gap: 0; }
 .oad-root .oad-c-choice-set { gap: 2px; }

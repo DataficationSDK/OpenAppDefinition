@@ -57,44 +57,65 @@ export interface CanvasShape {
 
 const MAX_SHAPES = 5000;
 
+/** One shape of a scene as an app wrote it, with every field filled, or undefined when it is not a shape the canvas draws. `keepSource` is false for an image whose source was blocked. */
+function shapeOf(raw: unknown, keepSource: boolean): CanvasShape | undefined {
+  if (!isPlain(raw)) return undefined;
+  const kind = raw['kind'];
+  if (kind !== 'rect' && kind !== 'circle' && kind !== 'line' && kind !== 'text' && kind !== 'image') return undefined;
+  const n = (k: string, d = 0): number => fieldNum(raw, k) ?? d;
+  const align = raw['align'];
+  return {
+    kind,
+    id: fieldStr(raw, 'id'),
+    x: n('x'),
+    y: n('y'),
+    width: Math.max(0, n('width')),
+    height: Math.max(0, n('height')),
+    r: Math.max(0, n('r')),
+    x2: n('x2'),
+    y2: n('y2'),
+    fill: fieldStr(raw, 'fill'),
+    stroke: fieldStr(raw, 'stroke'),
+    strokeWidth: fieldNum(raw, 'strokeWidth'),
+    rotation: n('rotation'),
+    opacity: Math.min(1, Math.max(0, n('opacity', 1))),
+    text: clean(fieldStr(raw, 'text') ?? '', 500),
+    size: Math.max(0, n('size', 0.05)),
+    align: align === 'start' || align === 'end' ? align : 'center',
+    source: kind === 'image' && keepSource ? fieldStr(raw, 'source') : undefined,
+  };
+}
+
 export function shapesOf(node: ViewNode): CanvasShape[] {
   const blocked = new Set(node.blocked.filter((b) => b.prop === 'scene').map((b) => b.path));
   const out: CanvasShape[] = [];
   list(node.props, 'scene')
     .slice(0, MAX_SHAPES)
     .forEach((raw, i) => {
-      if (!isPlain(raw)) return;
-      const kind = raw['kind'];
-      if (kind !== 'rect' && kind !== 'circle' && kind !== 'line' && kind !== 'text' && kind !== 'image') return;
-      const n = (k: string, d = 0): number => fieldNum(raw, k) ?? d;
-      const src = kind === 'image' && !blocked.has(`/${i}/source`) ? fieldStr(raw, 'source') : undefined;
-      const align = raw['align'];
-      out.push({
-        kind,
-        id: fieldStr(raw, 'id'),
-        x: n('x'),
-        y: n('y'),
-        width: Math.max(0, n('width')),
-        height: Math.max(0, n('height')),
-        r: Math.max(0, n('r')),
-        x2: n('x2'),
-        y2: n('y2'),
-        fill: fieldStr(raw, 'fill'),
-        stroke: fieldStr(raw, 'stroke'),
-        strokeWidth: fieldNum(raw, 'strokeWidth'),
-        rotation: n('rotation'),
-        opacity: Math.min(1, Math.max(0, n('opacity', 1))),
-        text: clean(fieldStr(raw, 'text') ?? '', 500),
-        size: Math.max(0, n('size', 0.05)),
-        align: align === 'start' || align === 'end' ? align : 'center',
-        source: src,
-      });
+      const shape = shapeOf(raw, !blocked.has(`/${i}/source`));
+      if (shape !== undefined) out.push(shape);
     });
   return out;
 }
 
-/** The topmost named shape at a point given in canvas fractions; `aspect` is width divided by height. */
-export function hitTest(shapes: readonly CanvasShape[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
+/**
+ * The id of the topmost named shape at a point given in canvas fractions;
+ * `aspect` is width divided by height. `shapes` are a scene's shapes as an
+ * app writes them, with the fields it leaves out, or as `shapesOf` gives
+ * them: each is read as the canvas draws it, and one the canvas does not
+ * draw is passed over.
+ */
+export function hitTest(shapes: readonly unknown[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
+  const drawn: CanvasShape[] = [];
+  for (const raw of shapes.slice(0, MAX_SHAPES)) {
+    const shape = shapeOf(raw, true);
+    if (shape !== undefined) drawn.push(shape);
+  }
+  return hitShapes(drawn, x, y, aspect, measure);
+}
+
+/** `hitTest` over shapes `shapesOf` already prepared, as the canvas itself asks on every pointer event. */
+function hitShapes(shapes: readonly CanvasShape[], x: number, y: number, aspect: number, measure?: (s: CanvasShape) => number | undefined): string | null {
   // Work in units of the canvas width on both axes, so circles stay round.
   const px = x;
   const py = y / aspect;
@@ -361,7 +382,7 @@ export const canvas: ControlRenderer = (ctx) => {
   const sendPointer = (phase: 'down' | 'move' | 'up' | 'cancel', event: PointerEvent): void => {
     if (!wantsPointer()) return;
     const { x, y } = position(event);
-    const payload: Record<string, Json> = { phase, x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), target: hitTest(shapes, x, y, aspect, measure) };
+    const payload: Record<string, Json> = { phase, x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), target: hitShapes(shapes, x, y, aspect, measure) };
     if (phase !== 'move') {
       void ctx.event('pointer', payload);
       return;

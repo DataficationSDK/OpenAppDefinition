@@ -421,10 +421,14 @@ export const dateInput: ControlRenderer = (ctx) => {
 export const toggle: ControlRenderer = (ctx) => {
   const { h } = ctx.e;
   const id = ctx.id('toggle');
-  const input = h('input', { class: 'oad-c-switch-input', attrs: { id, type: 'checkbox', role: 'switch' } });
-  const labelText = h('span', { class: 'oad-c-switch-label', attrs: { dir: 'auto' } });
+  const labelId = ctx.id('toggle-label');
+  const hintId = ctx.id('toggle-hint');
+  // Named by its label alone and described by its hint, though both sit inside the label element that makes all of it a target.
+  const input = h('input', { class: 'oad-c-switch-input', attrs: { id, type: 'checkbox', role: 'switch', 'aria-labelledby': labelId } });
+  const labelText = h('span', { class: 'oad-c-switch-label', attrs: { id: labelId, dir: 'auto' } });
+  const hint = h('span', { class: 'oad-help oad-c-switch-hint', attrs: { id: hintId, hidden: true, dir: 'auto' } });
   const state = h('span', { class: 'oad-c-switch-state oad-small oad-muted', attrs: { 'aria-hidden': 'true' } });
-  const element = h('label', { class: 'oad-c-switch', attrs: { for: id } }, input, h('span', { class: 'oad-c-switch-track', attrs: { 'aria-hidden': 'true' } }), labelText, state);
+  const element = h('label', { class: 'oad-c-switch', attrs: { for: id } }, input, h('span', { class: 'oad-c-switch-track', attrs: { 'aria-hidden': 'true' } }), h('span', { class: 'oad-c-switch-text' }, labelText, hint), state);
   const sync = (node: ViewNode): void => {
     const on = node.props['value'] === true;
     input.checked = on;
@@ -444,9 +448,14 @@ export const toggle: ControlRenderer = (ctx) => {
     element,
     update(node) {
       setText(labelText, labelOf(node));
-      // In a cell under a header the switch alone is shown; its label stays for assistive technology.
+      const hintText = clean(str(node.props, 'hint') ?? '', 500);
+      setText(hint, hintText);
+      setAttr(input, 'aria-describedby', hintText === '' ? null : hintId);
+      // In a cell under a header the switch alone is shown; its label and hint stay for assistive technology.
       const cell = inHeadedCell(ctx);
       labelText.classList.toggle('oad-visually-hidden', cell);
+      setAttr(hint, 'hidden', hintText === '');
+      hint.classList.toggle('oad-visually-hidden', cell);
       setAttr(state, 'hidden', cell);
       input.disabled = node.disabled;
       sync(node);

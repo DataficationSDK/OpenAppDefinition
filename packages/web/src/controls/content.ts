@@ -264,7 +264,8 @@ export const progress: ControlRenderer = (ctx) => {
       const pct = ctx.format.number(clamped / m, 'percent', undefined, { maximumFractionDigits: 0 });
       const fmt = node.props['format'] === 'currency' ? 'currency' : 'plain';
       const money = (x: number): string => ctx.format.number(x, fmt, node.props['currency'], { maximumFractionDigits: fmt === 'currency' && Number.isInteger(v) && Number.isInteger(m) ? 0 : 2 });
-      const words = m === 100 && fmt === 'plain' ? pct : `${money(v)} of ${money(m)} (${pct})`;
+      // A percent format reads as the share alone: 0.62 of 1 is 62%, never 0.62 of 1 (62%).
+      const words = (m === 100 && fmt === 'plain') || node.props['format'] === 'percent' ? pct : `${money(v)} of ${money(m)} (${pct})`;
       setText(amount, words);
       setAttr(bar, 'aria-valuetext', words);
     },

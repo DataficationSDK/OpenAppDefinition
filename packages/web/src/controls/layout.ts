@@ -21,6 +21,10 @@ export const stack: ControlRenderer = (ctx) => {
       setAttr(element, 'data-direction', oneOf(node.props['direction'], ['vertical', 'horizontal'], 'vertical'));
       setAttr(element, 'data-gap', oneOf(node.props['gap'], SPACING, 'medium'));
       setAttr(element, 'data-align', oneOf(node.props['align'], ['start', 'center', 'end', 'stretch'], 'stretch'));
+      // The first child of a row takes the room that is left, unless an each repeats it: repeated siblings come from one
+      // node of the definition, so they share its pointer, and are drawn alike.
+      const [first, second] = node.children;
+      setAttr(element, 'data-first-repeated', first !== undefined && second !== undefined && first.pointer !== '' && first.pointer === second.pointer && first.part.join('/') === second.part.join('/'));
       ctx.children(element, node.children);
     },
   };
@@ -33,6 +37,7 @@ export const grid: ControlRenderer = (ctx) => {
     update(node) {
       const columns = Math.min(6, Math.max(1, int(node.props, 'columns') ?? 2));
       setStyle(element, '--oad-grid-columns', columns);
+      setAttr(element, 'data-columns', columns);
       setAttr(element, 'data-gap', oneOf(node.props['gap'], SPACING, 'medium'));
       ctx.children(element, node.children);
     },
