@@ -19,6 +19,7 @@ import type { DesignContext } from './design.ts';
 import { typeProblem } from './fields.ts';
 import { define, entries, isObject, jsonEqual, own, stableText, toJson } from './json.ts';
 import type { ControlModel, FormInput, ModelNode, PanelInfo, Prepared, TokenRef } from './model.ts';
+import { SLOT_ONCE, filledOnce } from './slots.ts';
 import { ViewStateHolder } from './stack.ts';
 import type { StackEntry } from './stack.ts';
 import type { SupportDecider } from './support.ts';
@@ -831,9 +832,14 @@ class Run {
     });
     const slots: Record<string, ViewNode['slots'][string]> = {};
     if (slotNames.length > 0) {
-      if (model?.prepare === undefined) diagnose('view.slot', `no control model knows how to fill the slots of ${control}; they are left empty`);
+      // A slot whose contract declares no scope variables is filled once, here, for every control that declares one;
+      // a model fills only the slots it repeats over, and what it asks of the others is not used.
+      const once = slotNames.filter((name) => filledOnce(own(iface.slots, name)));
+      const repeated = slotNames.filter((name) => !once.includes(name));
+      if (repeated.length > 0 && model?.prepare === undefined) diagnose('view.slot', `no control model knows how to fill the slots of ${control}; they are left empty`);
+      const requests = [...(Array.isArray(prepared.slots) ? prepared.slots.filter((r) => !(isObject(r) && once.includes(r.slot))) : []), ...once.map((slot) => ({ slot, id: SLOT_ONCE, locals: {} }))];
       const counts = new Map<string, number>();
-      for (const req of Array.isArray(prepared.slots) ? prepared.slots : []) {
+      for (const req of requests) {
         if (!isObject(req) || typeof req.slot !== 'string' || typeof req.id !== 'string') continue;
         const template = own(own(def, 'slots'), req.slot);
         if (!isObject(template)) continue;

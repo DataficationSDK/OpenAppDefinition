@@ -88,10 +88,10 @@ test('props: contract defaults, then the variant preset, then explicit props; th
   });
   const { session } = await open(d);
   const t = session.current();
-  assert.deepEqual(find(t, 'a').props, { label: 'Plain', emphasis: 'medium', destructive: false });
+  assert.deepEqual(find(t, 'a').props, { label: 'Plain', emphasis: 'medium', destructive: false, iconOnly: false });
   assert.equal(find(t, 'b').props['emphasis'], 'high');
   assert.equal(find(t, 'b').variant, 'primary');
-  assert.deepEqual(find(t, 'c').props, { label: 'Danger but low', emphasis: 'low', destructive: true }, 'explicit props win over the preset');
+  assert.deepEqual(find(t, 'c').props, { label: 'Danger but low', emphasis: 'low', destructive: true, iconOnly: false }, 'explicit props win over the preset');
   assert.equal(find(t, 'd').disabled, true);
   assert.equal(find(t, 'd').hidden, true);
   assert.ok(!('hidden' in find(t, 'd').props) && !('variant' in find(t, 'b').props));

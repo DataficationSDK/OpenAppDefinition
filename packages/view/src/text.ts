@@ -4,6 +4,7 @@
  * a browser. The output depends only on the tree, so it is deterministic.
  */
 import { isObject } from './json.ts';
+import { SLOT_ONCE } from './slots.ts';
 import type { DoneMessage, Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
 
 const CORE = 'org.openappdefinition.core:';
@@ -177,6 +178,7 @@ function facts(node: ViewNode): string[] {
       if (p['emphasis'] !== undefined && p['emphasis'] !== 'medium') out.push(`${word(p['emphasis'])} emphasis`);
       if (p['destructive'] === true) out.push('destructive');
       if (typeof p['icon'] === 'string') out.push(`icon ${word(p['icon'])}`);
+      if (p['iconOnly'] === true) out.push('icon only');
       break;
     case 'link':
       if (typeof p['view'] === 'string') out.push(`to view ${word(p['view'])}`);
@@ -345,13 +347,41 @@ function records(node: ViewNode, depth: number, out: string[]): void {
   if (items.length > MAX_RECORDS) out.push(`${pad}and ${items.length - MAX_RECORDS} more`);
 }
 
+/** Whether a slot holds the one instance of a slot filled once, such as a control's `actions`. */
+function once(instances: readonly { id: string }[]): boolean {
+  return instances.length === 1 && instances[0]!.id === SLOT_ONCE;
+}
+
+/**
+ * The slots filled once, each on a line of its own right under the control,
+ * named: `actions: button (button) "Export" icon download [on press]`. A
+ * horizontal row of parts that each fit on a line is written on that line,
+ * one part after another; anything larger is written below the name.
+ */
+function onceSlots(node: ViewNode, depth: number, out: string[]): void {
+  const pad = '  '.repeat(depth + 1);
+  for (const [slot, instances] of Object.entries(node.slots).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!once(instances)) continue;
+    const nodes = instances[0]!.nodes;
+    if (nodes.length === 0) continue;
+    const parts = nodes.flatMap((n) => (n.control === `${CORE}stack` && !n.hidden && n.children.length > 0 && flags(n).length === 0 ? n.children : [n]));
+    if (parts.every(isLeaf)) out.push(`${pad}${word(slot)}: ${parts.map(inline).join('; ')}`);
+    else {
+      out.push(`${pad}${word(slot)}:`);
+      for (const n of nodes) walk(n, depth + 2, out);
+    }
+  }
+}
+
 function walk(node: ViewNode, depth: number, out: string[], panel = false): void {
   out.push(line(node, depth, !(panel && node.control === `${CORE}group`)));
+  onceSlots(node, depth, out);
   if (node.control === `${CORE}chart`) records(node, depth, out);
   if (node.control === `${CORE}table`) {
     rows(node, depth, out);
   } else {
     for (const [slot, instances] of Object.entries(node.slots).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (once(instances)) continue;
       for (const inst of instances) {
         if (inst.nodes.length === 0) continue;
         out.push(`${'  '.repeat(depth + 1)}${word(slot)} ${instanceId(inst.id)}:`);
