@@ -19,13 +19,14 @@ Controls are the parts a view is built from. They come from the core catalog, wh
 | Show a simple list | `core:list` with an `item` slot |
 | Show records to compare, sort and pick | `core:table` with `columns` |
 | Show how numbers compare or change | `core:chart` |
+| Explain how parts connect: an architecture, a flow, a process | `core:diagram`: give `boxes` and `connections`, never positions; the host lays them out |
 | Let a person type text, a number or a date | `core:textInput`, `core:numberInput`, `core:dateInput` |
 | Let a person pick | `core:toggle` (on or off), `core:choice` (one option), `core:multiChoice` (several), `core:slider` (a number in a range) |
 | Let a person attach a file or take a photo | `core:fileInput` (needs no permission) |
 | Gather inputs that are sent together | `core:form`, with `submit` and `cancel` |
 | Start something | `core:button` |
 | Go to another view, or to a web address | `core:link` |
-| Draw a game or a custom picture | `core:canvas` |
+| Draw a game or a custom picture that is not boxes and connections | `core:canvas` |
 
 Things to know:
 
