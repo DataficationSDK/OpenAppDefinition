@@ -271,9 +271,9 @@ test('dispose removes everything it added and stops listening', async () => {
   await p.close();
 });
 
-test('webControls answers full for the 29 core controls and none for anything else', () => {
-  const core = ['stack', 'grid', 'group', 'tabs', 'dialog', 'divider', 'text', 'heading', 'image', 'icon', 'badge', 'stat', 'progress', 'alert', 'textInput', 'numberInput', 'dateInput', 'toggle', 'choice', 'multiChoice', 'slider', 'fileInput', 'form', 'button', 'link', 'list', 'table', 'chart', 'canvas'];
-  assert.equal(core.length, 29);
+test('webControls answers full for the 30 core controls and none for anything else', () => {
+  const core = ['stack', 'grid', 'group', 'tabs', 'dialog', 'divider', 'text', 'heading', 'image', 'icon', 'badge', 'stat', 'progress', 'alert', 'textInput', 'numberInput', 'dateInput', 'toggle', 'choice', 'multiChoice', 'slider', 'fileInput', 'form', 'button', 'link', 'list', 'table', 'chart', 'canvas', 'diagram'];
+  assert.equal(core.length, 30);
   for (const c of core) assert.equal(webControls('org.openappdefinition.core', c), 'full', c);
   assert.equal(webControls('org.openappdefinition.core', 'toString'), 'none');
   assert.equal(webControls('org.openappdefinition.core', 'map'), 'none');

@@ -1,5 +1,5 @@
 /**
- * The renderers of the core catalog's 29 controls, by fully qualified
+ * The renderers of the core catalog's 30 controls, by fully qualified
  * name, and what this package can draw, in the shape the runtime's
  * `HostConfig.controls` and the presenter's `controls` option take.
  */
@@ -7,6 +7,7 @@ import type { ControlRenderer } from '../paint/types.ts';
 import { form, button, link } from './actions.ts';
 import { canvas } from './canvas.ts';
 import { chart } from './chart.ts';
+import { diagram } from './diagram.ts';
 import { listControl, table } from './collections.ts';
 import { alert, badge, heading, icon, image, progress, stat, textControl } from './content.ts';
 import { choice, dateInput, fileInput, multiChoice, numberInput, slider, textInput, toggle } from './inputs.ts';
@@ -44,6 +45,7 @@ const CORE: Readonly<Record<string, ControlRenderer>> = Object.freeze({
   table,
   chart,
   canvas,
+  diagram,
 });
 
 /** The core renderers, keyed `org.openappdefinition.core:<name>`. */

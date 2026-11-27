@@ -223,6 +223,13 @@ export class LookSession implements ViewSession {
       this.rebuild();
       return { ok: true };
     }
+    // A diagram's select names a box by id, or null for empty space: pressing the selected box again clears it.
+    if (name === 'select' && Object.hasOwn(p, 'id')) {
+      const id = typeof p['id'] === 'string' ? p['id'] : null;
+      this.state.set(key, 'selected', id === null || id === this.state.get<string | null>(key, 'selected', null) ? null : id);
+      this.rebuild();
+      return { ok: true };
+    }
     if (name === 'change') this.state.set(key, 'value', p['value']);
     else if (name === 'submit') {
       this.state.set(key, 'attempted', true);

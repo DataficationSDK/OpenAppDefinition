@@ -505,13 +505,16 @@ async function scenarioShots(cdp: Protocol, base: string, failures: string[], lo
   }
 }
 
-const LOOK_SCENES = ['workspace', 'record', 'cards', 'form', 'nested', 'controls', 'charts', 'tables'];
+const DIAGRAM_SCENES = ['diagram', 'diagramStory', 'diagramFlow', 'diagramCycle', 'diagramKinds', 'diagramLong', 'diagramLargest', 'diagramEdges'];
+const LOOK_SCENES = ['workspace', 'record', 'cards', 'form', 'nested', 'controls', 'charts', 'tables', ...DIAGRAM_SCENES];
 
 /**
  * Checks of a look page in the real browser, run in the page: what was
  * drawn, controls that failed, the worst text contrast pairs and pointer
  * targets smaller than 44 pixels in both dimensions. Colours are read back
  * through a 1 by 1 canvas, so any CSS colour form the browser computes works.
+ * The words drawn inside a diagram are hidden from assistive technology,
+ * which reads each box by its full name instead, and are checked all the same.
  */
 const LOOK_CHECK = `(() => {
   const host = document.querySelector('.oad-host');
@@ -536,7 +539,7 @@ const LOOK_CHECK = `(() => {
   const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
-  const shown = (el) => { if (el.closest('[hidden], .oad-visually-hidden, [aria-hidden="true"]')) return false; const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; const st = getComputedStyle(el); return st.visibility !== 'hidden' && st.opacity !== '0' && st.clip !== 'rect(0px, 0px, 0px, 0px)' && st.clipPath !== 'inset(50%)'; };
+  const shown = (el) => { if (el.closest('[hidden], .oad-visually-hidden')) return false; if (el.closest('[aria-hidden="true"]') && !el.closest('.oad-c-diagram-stage')) return false; const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; const st = getComputedStyle(el); return st.visibility !== 'hidden' && st.opacity !== '0' && st.clip !== 'rect(0px, 0px, 0px, 0px)' && st.clipPath !== 'inset(50%)'; };
   const disabled = (el) => !!el.closest(':disabled, [aria-disabled="true"], [data-oad-disabled], fieldset:disabled');
   const pairs = new Map();
   const consider = (el, what) => {
@@ -587,10 +590,27 @@ async function lookShots(cdp: Protocol, base: string, failures: string[], log: s
     runs.push({ name: `look-${scene}-dark`, query: `scene=${scene}&mode=dark`, width: 1280, height: 900, mode: 'dark' });
     runs.push({ name: `look-${scene}-narrow-light`, query: `scene=${scene}&mode=light`, width: 390, height: 844, mode: 'light' });
   }
-  for (const scene of ['workspace', 'cards', 'controls', 'form']) {
+  for (const scene of ['workspace', 'cards', 'controls', 'form', 'diagram']) {
     runs.push({ name: `look-${scene}-brand-light`, query: `scene=${scene}&mode=light&design=brand`, width: 1280, height: 900, mode: 'light' });
     runs.push({ name: `look-${scene}-brand-dark`, query: `scene=${scene}&mode=dark&design=brand`, width: 1280, height: 900, mode: 'dark' });
   }
+  // A diagram is laid out again for each width: the middle width and the narrow one in dark as well.
+  for (const scene of DIAGRAM_SCENES) {
+    runs.push({ name: `look-${scene}-medium-light`, query: `scene=${scene}&mode=light`, width: 720, height: 900, mode: 'light' });
+    runs.push({ name: `look-${scene}-medium-dark`, query: `scene=${scene}&mode=dark`, width: 720, height: 900, mode: 'dark' });
+    runs.push({ name: `look-${scene}-narrow-dark`, query: `scene=${scene}&mode=dark`, width: 390, height: 844, mode: 'dark' });
+  }
+  // A box pressed: it is ringed, what it connects to stays strong and the rest is dimmed; and the same content as a list.
+  const pressBox = (id: string): string => `(() => { const b = document.querySelector('.oad-host').shadowRoot.querySelector('.oad-c-diagram-box[data-id=${JSON.stringify(id)}]'); if (!b) return false; b.click(); return true; })()`;
+  const openList = `(() => { const d = document.querySelector('.oad-host').shadowRoot.querySelector('.oad-c-diagram-list'); if (!d) return false; d.open = true; return true; })()`;
+  for (const [suffix, width, height] of [['', 1280, 900], ['-medium', 720, 900], ['-narrow', 390, 844]] as const) {
+    for (const mode of ['light', 'dark'] as const) {
+      runs.push({ name: `look-diagram-selected${suffix}-${mode}`, query: `scene=diagram&mode=${mode}`, width, height, mode, after: pressBox('runtime') });
+      runs.push({ name: `look-diagram-list${suffix}-${mode}`, query: `scene=diagram&mode=${mode}`, width, height, mode, after: openList });
+    }
+  }
+  for (const mode of ['light', 'dark'] as const) runs.push({ name: `look-diagram-selected-brand-${mode}`, query: `scene=diagram&mode=${mode}&design=brand`, width: 1280, height: 900, mode, after: pressBox('runtime') });
+  runs.push({ name: 'look-diagram-focus-box-light', query: 'scene=diagram&mode=light', width: 1280, height: 900, mode: 'light', focus: `(() => { const el = document.querySelector('.oad-host').shadowRoot.querySelector('.oad-c-diagram-box[data-id="host"]'); if (!el) return false; el.scrollIntoView({ block: 'center' }); el.focus(); return true; })()` });
   // States a person reaches by hand.
   const press = (key: string): string => `(() => { const s = document.querySelector('.oad-host').shadowRoot; const b = [...s.querySelectorAll('[data-oad-key]')].find((e) => e.getAttribute('data-oad-key') === ${JSON.stringify('KEY')}); if (!b) return false; b.click(); return true; })()`.replace('"KEY"', JSON.stringify(key));
   runs.push({ name: 'look-record-confirm-light', query: 'scene=record&mode=light', width: 1440, height: 900, mode: 'light', after: press('/r/solve') });

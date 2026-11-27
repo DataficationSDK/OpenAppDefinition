@@ -37,6 +37,9 @@ function hostileValue(type: unknown, prop: string): unknown {
   if (t.includes('TableColumn')) return [{ field: 'a', label: h(), format: h(), currency: h(), sortable: true }, { field: 'c', label: h(), format: 'custom' }];
   if (t.includes('ChartSeries')) return [{ field: 'v', label: h(), color: h() }, { field: 'w', label: h(), color: 'category2' }];
   if (t.includes('Shape')) return [{ kind: 'text', x: 0.5, y: 0.5, text: h(), fill: h() }, { kind: 'image', id: h(), x: 0, y: 0, width: 1, height: 1, source: 'javascript:alert(1)' }, { kind: 'rect', id: h(), x: 0, y: 0, width: 1, height: 1, stroke: "red; background: url(x)" }];
+  if (t.includes('DiagramBox')) return [{ id: 'a', label: h(), detail: h(), group: 'g', kind: h() }, { id: h(), label: h(), group: h(), kind: 'store' }, { id: 'b', label: h(), kind: 'person' }];
+  if (t.includes('DiagramConnection')) return [{ from: 'a', to: 'b', label: h(), id: h(), style: h(), arrows: h() }, { from: h(), to: 'a', label: h() }];
+  if (t.includes('DiagramGroup')) return [{ id: 'g', label: h() }, { id: h(), label: h() }];
   if (t.includes('Trend')) return { direction: h(), label: h(), sentiment: h() };
   if (t.includes('FileRef')) return [{ id: h(), name: h(), mediaType: h(), size: 3, uri: 'javascript:alert(1)' }];
   if (t.includes('SortKey')) return { field: h(), direction: h() };
@@ -105,7 +108,7 @@ function inspect(root: Element): string[] {
 
 test('every string prop of every control, hostile: only text results, and no unsafe address is ever set', async () => {
   const names = Object.entries(catalog.contracts).filter(([, c]) => c.kind === 'control').map(([k]) => k);
-  assert.equal(names.length, 29);
+  assert.equal(names.length, 30);
   const nodes = names.map((name, i) => hostileNode(name, i));
   const files = { url: (uri: string) => uri, add: async () => [] };
   const p = paint(view(node('stack', {}, { key: '/', children: nodes }), { title: HOSTILE[0] }), { files });

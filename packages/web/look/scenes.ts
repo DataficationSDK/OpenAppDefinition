@@ -6,6 +6,7 @@
 import type { Json, ViewNode } from '@openappdefinition/view';
 import { n, tableNode } from './session.ts';
 import type { Scene, SceneState, TableModel } from './session.ts';
+import { DIAGRAM_SCENES } from './diagram-scenes.ts';
 
 const SUBJECTS = [
   'Charged twice this month',
@@ -599,4 +600,4 @@ export const tables: Scene = (state) => {
   return { title: 'Tables', root, tables: models };
 };
 
-export const SCENES: Record<string, Scene> = { workspace, record, cards, form, nested, controls, charts, tables };
+export const SCENES: Record<string, Scene> = { workspace, record, cards, form, nested, controls, charts, tables, ...DIAGRAM_SCENES };

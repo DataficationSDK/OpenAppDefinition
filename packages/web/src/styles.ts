@@ -837,6 +837,85 @@ const RULES = `
 .oad-root .oad-c-canvas-board:focus-visible { outline: 3px solid var(--oad-ui-focus); outline-offset: -3px; }
 .oad-root .oad-c-canvas[data-disabled] { opacity: 0.6; }
 
+/* Diagram: the chart's card and title; tinted bands; boxes on the surface with a thin edge and a top edge in their group's colour; quiet lines with labels on plates of the surface. Sizes match the layout's (diagram-layout.ts). */
+.oad-root .oad-c-diagram {
+  --oad-dg-ink: var(--oad-ui-text);
+  --oad-dg-line: color-mix(in srgb, var(--oad-ui-outline) 88%, var(--oad-ui-surface));
+  --oad-dg-faint: color-mix(in srgb, var(--oad-ui-outline) 30%, var(--oad-ui-surface));
+  --oad-dg-tint: 7%;
+}
+.oad-root[data-mode="dark"] .oad-c-diagram, .oad-root .oad-surface[data-mode="dark"] .oad-c-diagram { --oad-dg-tint: 11%; --oad-dg-line: color-mix(in srgb, var(--oad-ui-outline) 85%, var(--oad-ui-text)); --oad-dg-faint: color-mix(in srgb, var(--oad-ui-outline) 40%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-head { display: flex; align-items: center; gap: var(--oad-ui-s); min-height: 24px; }
+.oad-root .oad-c-diagram-title { flex: 1 1 auto; min-width: 0; }
+.oad-root .oad-c-diagram-plot { position: relative; width: 100%; min-width: 0; }
+.oad-root .oad-c-diagram-stage { position: relative; width: 100%; direction: ltr; }
+.oad-root .oad-c-diagram-stage > * { position: absolute; left: 0; top: 0; }
+.oad-root .oad-c-diagram-band { border-radius: var(--oad-ui-r-m); background: color-mix(in srgb, var(--oad-dg-color) var(--oad-dg-tint), var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-band[data-unnamed] { background: color-mix(in srgb, var(--oad-ui-outline) 6%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-band-name { display: flex; padding: 0 5px; border-radius: var(--oad-ui-r-s); background: color-mix(in srgb, var(--oad-dg-color) var(--oad-dg-tint), var(--oad-ui-surface)); flex-direction: column; font-size: 13px; line-height: 17px; font-weight: 600; color: color-mix(in srgb, var(--oad-dg-color) 45%, var(--oad-ui-text)); white-space: nowrap; }
+.oad-root .oad-c-diagram-lines { overflow: visible; pointer-events: none; }
+.oad-root .oad-c-diagram-line { fill: none; stroke: var(--oad-dg-line); stroke-width: 1.5; stroke-linejoin: round; transition: stroke var(--oad-ui-quick), stroke-width var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-link[data-style="dashed"] .oad-c-diagram-line { stroke-dasharray: 5 4; }
+.oad-root .oad-c-diagram-head { fill: var(--oad-dg-line); stroke: none; transition: fill var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-tag { display: block; padding: 0 6px; border-radius: var(--oad-ui-r-s); background: var(--oad-ui-surface); color: var(--oad-ui-secondary); font-size: 12px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; pointer-events: none; transition: color var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-box {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; padding: 12px 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--oad-dg-color) 22%, var(--oad-ui-border)); border-top: 3px solid var(--oad-dg-color); border-radius: var(--oad-ui-r-m);
+  --oad-dg-ground: var(--oad-ui-surface);
+  background: var(--oad-ui-surface); color: var(--oad-dg-ink); font: inherit; text-align: center; cursor: default;
+  transition: color var(--oad-ui-quick), border-color var(--oad-ui-quick), background-color var(--oad-ui-quick), outline-color var(--oad-ui-quick);
+}
+/* What lies behind a box that shows its band through it: the band's own tint, given as the box's background so the two always match. */
+.oad-root .oad-c-diagram-plot[data-banded] .oad-c-diagram-box { --oad-dg-ground: color-mix(in srgb, var(--oad-dg-color) var(--oad-dg-tint), var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-plot[data-banded] .oad-c-diagram-box[data-unnamed] { --oad-dg-ground: color-mix(in srgb, var(--oad-ui-outline) 6%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-plot[data-selectable] .oad-c-diagram-box { cursor: pointer; }
+.oad-root .oad-c-diagram-plot[data-selectable] .oad-c-diagram-box:hover { background: color-mix(in srgb, var(--oad-dg-color) 5%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-text { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
+.oad-root .oad-c-diagram-label, .oad-root .oad-c-diagram-detail { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oad-root .oad-c-diagram-label { font-size: 14px; line-height: 18px; font-weight: 600; }
+.oad-root .oad-c-diagram-detail { font-size: 12px; line-height: 16px; color: var(--oad-ui-muted); transition: color var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-label + .oad-c-diagram-detail { margin-top: 2px; }
+.oad-root .oad-c-diagram-box[data-kind="person"] { flex-direction: row; gap: 8px; padding-top: 10px; border-top-width: 1px; border-color: color-mix(in srgb, var(--oad-dg-color) 55%, var(--oad-ui-border)); border-radius: 999px; }
+.oad-root .oad-c-diagram-glyph { flex: none; width: 14px; height: 14px; color: var(--oad-dg-color); transition: color var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-box[data-kind="store"] { padding-top: 20px; border: 0; border-radius: 0; background: transparent; }
+.oad-root .oad-c-diagram-shape { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.oad-root .oad-c-diagram-box[data-kind="store"] > .oad-c-diagram-text { position: relative; }
+.oad-root .oad-c-diagram-body { fill: var(--oad-ui-surface); stroke: color-mix(in srgb, var(--oad-dg-color) 22%, var(--oad-ui-border)); stroke-width: 1; transition: stroke var(--oad-ui-quick), fill var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-rim { fill: color-mix(in srgb, var(--oad-dg-color) 16%, var(--oad-ui-surface)); stroke: var(--oad-dg-color); stroke-width: 2; transition: stroke var(--oad-ui-quick), fill var(--oad-ui-quick); }
+.oad-root .oad-c-diagram-plot[data-selectable] .oad-c-diagram-box[data-kind="store"]:hover .oad-c-diagram-body { fill: color-mix(in srgb, var(--oad-dg-color) 5%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-box[data-kind="outside"] { border: 1.5px dashed var(--oad-ui-control); background: var(--oad-dg-ground); }
+.oad-root .oad-c-diagram-plot[data-selectable] .oad-c-diagram-box[data-kind="outside"]:hover { background: color-mix(in srgb, var(--oad-ui-text) 3%, transparent); }
+.oad-root .oad-c-diagram-box:focus-visible { outline: 2px solid var(--oad-ui-focus); outline-offset: 3px; }
+/* The selected box: ringed in the accent, its edge in the accent too. */
+.oad-root .oad-c-diagram-box[data-selected] { outline: 2px solid var(--oad-ui-accent); outline-offset: 3px; border-color: var(--oad-ui-accent); }
+.oad-root .oad-c-diagram-box[data-selected][data-kind="store"] .oad-c-diagram-body { stroke: var(--oad-ui-accent); }
+/* Dimmed: the rest steps back to quiet edges and muted words, which still read at 4.5 to 1. */
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-box:not([data-strong]) { --oad-dg-ink: var(--oad-ui-muted); background-color: var(--oad-dg-ground); border-color: color-mix(in srgb, var(--oad-ui-outline) 22%, transparent); border-top-color: color-mix(in srgb, var(--oad-dg-color) 30%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-box[data-kind="outside"]:not([data-strong]) { border-color: var(--oad-ui-border); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-box:not([data-strong]) .oad-c-diagram-body { stroke: color-mix(in srgb, var(--oad-ui-outline) 22%, transparent); fill: var(--oad-dg-ground); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-box:not([data-strong]) .oad-c-diagram-rim { stroke: color-mix(in srgb, var(--oad-dg-color) 30%, var(--oad-ui-surface)); fill: var(--oad-dg-ground); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-box:not([data-strong]) .oad-c-diagram-glyph { color: color-mix(in srgb, var(--oad-dg-color) 35%, var(--oad-ui-surface)); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-link:not([data-strong]) .oad-c-diagram-line { stroke: var(--oad-dg-faint); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-link:not([data-strong]) .oad-c-diagram-head { fill: var(--oad-dg-faint); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-link[data-strong] .oad-c-diagram-line { stroke: var(--oad-ui-text); stroke-width: 2; }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-link[data-strong] .oad-c-diagram-head { fill: var(--oad-ui-text); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-tag:not([data-strong]) { color: var(--oad-ui-muted); }
+.oad-root .oad-c-diagram-plot[data-focus] .oad-c-diagram-tag[data-strong] { color: var(--oad-ui-text); }
+.oad-root .oad-c-diagram[data-disabled] .oad-c-diagram-plot { opacity: 0.6; }
+.oad-root .oad-c-diagram-hint:not(.oad-c-diagram-plot:has(:focus-visible) ~ .oad-c-diagram-hint) { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+.oad-root .oad-c-diagram-plot:has(:focus-visible) ~ .oad-c-diagram-hint { margin: 0; padding: 4px 10px; align-self: flex-start; border-radius: 999px; background: var(--oad-ui-tint); color: var(--oad-ui-on-tint); }
+.oad-root .oad-c-diagram-words { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 8px; border-top: 1px solid var(--oad-ui-border); }
+.oad-root .oad-c-diagram-words-head { margin: 10px 0 0; font-size: var(--oad-ui-small); font-weight: var(--oad-ui-strong); color: var(--oad-ui-secondary); }
+.oad-root .oad-c-diagram-words ul { margin: 0; padding-inline-start: 1.25em; display: flex; flex-direction: column; gap: 4px; }
+.oad-root .oad-c-diagram-words ul ul { margin-top: 2px; gap: 0; font-size: var(--oad-ui-small); color: var(--oad-ui-secondary); }
+.oad-root .oad-c-diagram-note { margin: 0; }
+@media (forced-colors: active) {
+  .oad-root .oad-c-diagram-box { border: 1px solid CanvasText; }
+  .oad-root .oad-c-diagram-box[data-selected] { outline-color: Highlight; }
+  .oad-root .oad-c-diagram-line { stroke: CanvasText; }
+  .oad-root .oad-c-diagram-head { fill: CanvasText; }
+}
+
 /* The shell: the app owns the window. Its icon and name, its own sections, one host button, then its views. */
 .oad-root .oad-app:has(> .oad-shell) { container-type: inline-size; }
 .oad-root .oad-shell { position: relative; display: flex; flex: 1 1 auto; min-height: 100%; min-width: 0; color: var(--oad-ui-text); background: var(--oad-ui-ground); font-family: var(--oad-ui-family); font-size: var(--oad-ui-size); line-height: var(--oad-type-body-line-height, 1.5); color-scheme: light; }
