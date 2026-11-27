@@ -622,7 +622,8 @@ export interface PermissionInfo {
 
 // The agent
 
-export type CallResult = { ok: true; value: unknown; raw: unknown } | { ok: false; error: { code: string; message: string }; raw: unknown };
+/** What a tool call answered; `said` is the action's done message, when the app says what it did. */
+export type CallResult = { ok: true; value: unknown; said?: string; raw: unknown } | { ok: false; error: { code: string; message: string }; raw: unknown };
 
 /** An MCP client on the agent endpoint: the agent's own session, acting for one person. */
 export class Agent {
@@ -645,7 +646,9 @@ export class Agent {
   /** Calls a tool; the result says whether it worked and, if not, the error code and message. */
   async call(name: string, args: Record<string, unknown> = {}, ms = WAIT_MS): Promise<CallResult> {
     const r = await within(this.client.callTool({ name, arguments: args }), `the tool ${name}`, ms);
-    const text = ((r.content as { type: string; text?: string }[] | undefined) ?? []).map((c) => c.text ?? '').join('');
+    // The first text is the output or the error; a second, after a success, says what the app said it did.
+    const texts = ((r.content as { type: string; text?: string }[] | undefined) ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '');
+    const text = texts[0] ?? '';
     let parsed: unknown = text;
     try {
       parsed = JSON.parse(text);
@@ -656,7 +659,14 @@ export class Agent {
       const e = parsed as { code?: unknown; message?: unknown };
       return { ok: false, error: { code: String(e?.code ?? ''), message: String(e?.message ?? text) }, raw: r };
     }
-    return { ok: true, value: parsed, raw: r };
+    let said: string | undefined;
+    try {
+      const done = texts[1] === undefined ? undefined : (JSON.parse(texts[1]) as { done?: { message?: unknown } }).done;
+      if (typeof done?.message === 'string') said = done.message;
+    } catch {
+      // Not what the adapter sends: nothing was said.
+    }
+    return { ok: true, value: parsed, ...(said === undefined ? {} : { said }), raw: r };
   }
 
   /** Resource names (state entries by name, fixed resources by kind), sorted. */

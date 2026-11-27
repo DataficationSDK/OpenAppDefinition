@@ -564,7 +564,8 @@ test('a receipt filed by hand, and a claim filed from the page, which asks in pl
   await typeIn(page, 'Date on the receipt', '2026-11-02');
   await typeIn(page, 'Category', 'groundTransport');
   await typeIn(page, 'What it was for', 'Train to the Acme office');
-  assert.deepEqual(await page.submit(), { ok: true });
+  // The person is told what filing did, as the agent is.
+  assert.deepEqual(await page.submit(), { ok: true, done: { message: 'Receipt filed and ready for the next claim.', by: 'app' } });
   await page.waitForText(/^Rail Co \| ready \| 18 \| 2026-11-02$/);
   const agent = await app.agent();
   const filed = [...(await expenses(agent)).values()][0]!;
@@ -637,4 +638,15 @@ test('reminders declined at the prompt: the claim still settles, nothing is sent
   const records = await app.waitForAudit((r) => operations(r, 'notify.send').length === 2, 'the deadline reminder tried');
   assert.deepEqual(operations(records, 'notify.send').map((r) => r.error?.code ?? r.outcome), ['grant.denied', 'grant.denied']);
   assert.equal(app.page.reviews().length, 0);
+});
+
+test('the agent hears what filing did, after the output: ready for the next claim, or outside the policy', async (t) => {
+  const app = await start(t, { example: 'expense-agent', clock: START, agent: true });
+  const agent = await app.agent();
+  const ready = await agent.call('fileExpenses', { receipts: [receipt('taxi')] });
+  assert.equal(ready.ok && ready.said, 'Receipt filed and ready for the next claim.');
+  const flagged = await agent.call('fileExpenses', { receipts: [receipt('dinner', { category: 'meals', amount: 75, merchant: 'Bistro' })] });
+  assert.equal(flagged.ok && flagged.said, 'Receipt filed. It is outside the policy and needs your reason.');
+  const two = await agent.call('fileExpenses', { receipts: [receipt('bus'), receipt('lunch', { category: 'meals', amount: 75, merchant: 'Cafe', date: '2026-11-02' })] });
+  assert.equal(two.ok && two.said, '2 receipts filed, 1 of them outside the policy.');
 });

@@ -251,6 +251,7 @@
         "receipts": { "type": "Receipt[]", "description": "The receipts to file, as read from the receipt images." }
       },
       "output": "Expense[]",
+      "done": { "message": "=size(output) == 1 ? (output.exists(e, e.status == 'flagged') ? 'Receipt filed. It is outside the policy and needs your reason.' : 'Receipt filed and ready for the next claim.') : `${size(output)} receipts filed, ${size(output.filter(e, e.status == 'flagged'))} of them outside the policy.`" },
       "allow": "size(input.receipts) > 0 && size(input.receipts) <= 50 && size(distinct(input.receipts.map(r, r.reference))) == size(input.receipts) && input.receipts.all(r, !state.expenses.exists(e, e.reference == r.reference))",
       "steps": [
         {
