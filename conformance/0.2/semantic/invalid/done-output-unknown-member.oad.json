@@ -1,0 +1,52 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A done message reads a member that the closed output type does not name."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Note": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save a note.",
+      "input": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "output": "Note",
+      "steps": [
+        {
+          "return": {
+            "text": "=input.text"
+          }
+        }
+      ],
+      "done": {
+        "message": "=`Saved ${output.title}.`"
+      }
+    }
+  }
+}

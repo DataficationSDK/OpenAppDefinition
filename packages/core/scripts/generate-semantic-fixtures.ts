@@ -433,7 +433,31 @@ function valid(): Record<string, Doc> {
     'static-types.oad.json': staticTypes(),
     'static-types-undeclared-output.oad.json': undeclaredOutput(),
     'person-waits.oad.json': personWaits(),
+    'action-says-done.oad.json': saysDone(),
   };
+}
+
+/** Actions that say what they did: the message reads input, the state the steps left and the output, typed or not declared. */
+function saysDone(): Doc {
+  return definition('com.example.semantic-says-done', 'Saves a note and says so, with the note it made, and clears the list and says how many are left.', {
+    types: { Note: { type: 'object', required: ['id', 'text'], properties: { id: { type: 'string' }, text: { type: 'string' } }, additionalProperties: false } },
+    state: { notes: { type: 'Note[]', initial: [] } },
+    actions: {
+      save: {
+        description: 'Save a note.',
+        input: { text: { type: 'string' } },
+        output: 'Note',
+        done: { message: '=`Saved "${output.text}", note ${size(state.notes)} of the list.`' },
+        steps: [{ let: 'note', to: { id: '=uuid()', text: '=input.text' } }, { append: 'state.notes', value: '=note' }, { return: '=note' }],
+      },
+      clear: {
+        description: 'Clear the list.',
+        done: { message: "=output == null && can('save', { text: 'again' }) ? 'The list is empty.' : 'Cleared.'" },
+        steps: [{ set: 'state.notes', to: [] }],
+      },
+      keep: { description: 'Keep the list as it is.', done: { message: '==Nothing changed.' }, steps: [] },
+    },
+  });
 }
 
 /** What waits on a person, and the steps that change something, for the fixtures of `action.waitsOnPerson`. */
@@ -1875,6 +1899,24 @@ function invalid(): { entry: Omit<ManifestEntry, 'violates'>; doc: Doc }[] {
     surfaces: view({ control: 't:button', props: { label: 'Go', disabled: "=!can('launch')" } }),
   }));
   const confirmed = { description: 'Delete everything.', confirm: { message: 'This deletes every item.' }, steps: [] };
+  // What an action says once it has been done
+  const saving = { description: 'Save a note.', input: { text: { type: 'string' } }, output: 'string', steps: [{ return: '=input.text' }] };
+  bad('done-message-too-long.oad.json', 'action.doneTooLong', '/actions/save/done/message', fixture('A literal done message is longer than a host shows on one line.', {
+    actions: { save: { ...saving, done: { message: `Saved. ${'The note is kept with the others and can be found again from the list. '.repeat(3)}` } } },
+  }));
+  bad('done-reads-unknown-input.oad.json', 'reference.unknownInput', '/actions/save/done/message', fixture('A done message reads an input field the action does not take.', {
+    actions: { save: { ...saving, done: { message: '=`Saved ${input.title}.`' } } },
+  }));
+  bad('done-reads-view.oad.json', 'expression.unknownRoot', '/actions/save/done/message', fixture('A done message reads view, which is not in scope there.', {
+    actions: { save: { ...saving, done: { message: '=`Saved ${view.text}.`' } } },
+  }));
+  bad('done-calls-uuid.oad.json', 'expression.effectNotAllowed', '/actions/save/done/message', fixture('A done message calls uuid(), which only a step may.', {
+    actions: { save: { ...saving, done: { message: '=`Saved as ${uuid()}.`' } } },
+  }));
+  bad('done-output-unknown-member.oad.json', 'expression.unknownMember', '/actions/save/done/message', fixture('A done message reads a member that the closed output type does not name.', {
+    types: { Note: { type: 'object', required: ['text'], properties: { text: { type: 'string' } }, additionalProperties: false } },
+    actions: { save: { ...saving, output: 'Note', steps: [{ return: { text: '=input.text' } }], done: { message: '=`Saved ${output.title}.`' } } },
+  }));
   bad('confirm-bypassed-rule.oad.json', 'action.confirmBypassed', '/rules/nightly/do/0/run', fixture('A rule runs an action that asks for confirmation.', {
     actions: { purge: confirmed },
     rules: { nightly: { description: 'Purge every day.', when: { every: 'P1D', foreground: true }, do: [{ run: 'purge' }] } },

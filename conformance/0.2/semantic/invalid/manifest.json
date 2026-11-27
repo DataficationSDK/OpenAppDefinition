@@ -1098,6 +1098,36 @@
     "violates": "can asks about an action that does not exist."
   },
   {
+    "file": "done-message-too-long.oad.json",
+    "code": "action.doneTooLong",
+    "pointer": "/actions/save/done/message",
+    "violates": "A literal done message is longer than a host shows on one line."
+  },
+  {
+    "file": "done-reads-unknown-input.oad.json",
+    "code": "reference.unknownInput",
+    "pointer": "/actions/save/done/message",
+    "violates": "A done message reads an input field the action does not take."
+  },
+  {
+    "file": "done-reads-view.oad.json",
+    "code": "expression.unknownRoot",
+    "pointer": "/actions/save/done/message",
+    "violates": "A done message reads view, which is not in scope there."
+  },
+  {
+    "file": "done-calls-uuid.oad.json",
+    "code": "expression.effectNotAllowed",
+    "pointer": "/actions/save/done/message",
+    "violates": "A done message calls uuid(), which only a step may."
+  },
+  {
+    "file": "done-output-unknown-member.oad.json",
+    "code": "expression.unknownMember",
+    "pointer": "/actions/save/done/message",
+    "violates": "A done message reads a member that the closed output type does not name."
+  },
+  {
     "file": "confirm-bypassed-rule.oad.json",
     "code": "action.confirmBypassed",
     "pointer": "/rules/nightly/do/0/run",

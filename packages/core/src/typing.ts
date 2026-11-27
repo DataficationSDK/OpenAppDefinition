@@ -642,6 +642,8 @@ export class DefinitionTypes {
   }
 
   private output(ctx: SiteContext): StaticType {
+    // An action's done message reads the value the action produced.
+    if (ctx.position === 'doneMessage' && ctx.action !== undefined) return this.actionOutput(ctx.action);
     if (ctx.intent === undefined) return ANY;
     const action = this.intentAction(ctx.intent);
     if (action === null) return NULL;

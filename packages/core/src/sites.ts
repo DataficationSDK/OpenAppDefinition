@@ -32,6 +32,7 @@ export type SitePosition =
   | 'requireThat'
   | 'requireMessage'
   | 'confirmMessage'
+  | 'doneMessage'
   | 'step'
   | 'ruleIf'
   | 'becomes'
@@ -378,6 +379,8 @@ class Walker {
         this.emit('dynamic', own(req, 'message'), `${p}/require/${i}/message`, top('requireMessage', roots, { action: name }));
       });
       this.emit('dynamic', own(own(action, 'confirm'), 'message'), `${p}/confirm/message`, top('confirmMessage', roots, { action: name }));
+      // What is said once the action has been done also sees the value it produced.
+      this.emit('dynamic', own(own(action, 'done'), 'message'), `${p}/done/message`, top('doneMessage', [...roots, 'output'], { action: name }));
       this.steps(own(action, 'steps'), `${p}/steps`, top('step', roots, { action: name, effects: true }), 0);
     }
     for (const [name, rule] of entriesOf(own(def, 'rules'))) {

@@ -1,0 +1,36 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-fixture",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "A done message calls uuid(), which only a step may."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save a note.",
+      "input": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "output": "string",
+      "steps": [
+        {
+          "return": "=input.text"
+        }
+      ],
+      "done": {
+        "message": "=`Saved as ${uuid()}.`"
+      }
+    }
+  }
+}

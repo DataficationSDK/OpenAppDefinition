@@ -14,6 +14,7 @@ export { escapePointerToken, unescapePointerToken, formatPointer, joinPointer, p
 export { isDate, isDateTime, isDuration, isUri, parseDuration, originOf } from './formats.ts';
 export type { DurationParts } from './formats.ts';
 export { DIAGNOSTIC_CODES, sortDiagnostics } from './diagnostics.ts';
+export { DONE_MAX_CHARS, doneMessageText, oneLineMessage } from './done.ts';
 export type { Diagnostic, Severity, CodeInfo } from './diagnostics.ts';
 export { MemoryRegistry, documentKind } from './registry.ts';
 export type { Registry, RegistryDocumentKind } from './registry.ts';

@@ -1,0 +1,90 @@
+{
+  "oad": "0.2",
+  "id": "com.example.semantic-says-done",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Semantic fixture",
+    "description": "Saves a note and says so, with the note it made, and clears the list and says how many are left."
+  },
+  "uses": {
+    "catalogs": {
+      "t": {
+        "id": "com.example.semantic-test",
+        "version": "^1.0.0"
+      }
+    }
+  },
+  "types": {
+    "Note": {
+      "type": "object",
+      "required": [
+        "id",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "state": {
+    "notes": {
+      "type": "Note[]",
+      "initial": []
+    }
+  },
+  "actions": {
+    "save": {
+      "description": "Save a note.",
+      "input": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "output": "Note",
+      "done": {
+        "message": "=`Saved \"${output.text}\", note ${size(state.notes)} of the list.`"
+      },
+      "steps": [
+        {
+          "let": "note",
+          "to": {
+            "id": "=uuid()",
+            "text": "=input.text"
+          }
+        },
+        {
+          "append": "state.notes",
+          "value": "=note"
+        },
+        {
+          "return": "=note"
+        }
+      ]
+    },
+    "clear": {
+      "description": "Clear the list.",
+      "done": {
+        "message": "=output == null && can('save', { text: 'again' }) ? 'The list is empty.' : 'Cleared.'"
+      },
+      "steps": [
+        {
+          "set": "state.notes",
+          "to": []
+        }
+      ]
+    },
+    "keep": {
+      "description": "Keep the list as it is.",
+      "done": {
+        "message": "==Nothing changed."
+      },
+      "steps": []
+    }
+  }
+}

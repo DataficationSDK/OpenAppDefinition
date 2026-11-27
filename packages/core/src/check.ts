@@ -29,6 +29,7 @@ import { specVersion, validateDocument, versionMarkers } from '@openappdefinitio
 import type { DocumentKind } from '@openappdefinition/schema';
 import { Diagnostics, sortDiagnostics } from './diagnostics.ts';
 import type { Diagnostic } from './diagnostics.ts';
+import { DONE_MAX_CHARS, oneLineMessage } from './done.ts';
 import { approximateSeconds, originOf, parseDuration } from './formats.ts';
 import { capabilityContract, capabilityEvent, catalogContext, catalogContract, contract, link, splitContractRef, splitMemberRef } from './link.ts';
 import type { Linked } from './link.ts';
@@ -1911,6 +1912,18 @@ class DefinitionChecker {
   private actionChecks(): void {
     for (const cycle of findCycles(Object.keys(this.actions), this.actionEdges)) {
       this.add('action.cycle', cycle.pointer, `actions run each other in a cycle: ${[...cycle.members, cycle.members[0]].join(' -> ')}`);
+    }
+    this.doneMessages();
+  }
+
+  /** A literal done message longer than a host shows: it would be cut. */
+  private doneMessages(): void {
+    for (const [name, action] of entriesOf(this.actions)) {
+      const literal = staticValue(own(own(action, 'done'), 'message'));
+      const line = literal === undefined ? undefined : oneLineMessage(literal.value);
+      if (line === undefined) continue;
+      const length = [...line].length;
+      if (length > DONE_MAX_CHARS) this.add('action.doneTooLong', joinPointer('/actions', name, 'done', 'message'), `the done message of ${name} is ${length} characters on one line; a host shows at most ${DONE_MAX_CHARS} and cuts the rest, so say it in fewer words`);
     }
   }
 

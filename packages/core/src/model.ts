@@ -267,6 +267,8 @@ export interface Action {
   allow?: Expression;
   require?: ActionRequirement[];
   confirm?: boolean | { message: DynamicValue };
+  /** What is said to whoever invoked the action from outside, once it has been done. */
+  done?: { message: DynamicValue };
   internal?: boolean;
   steps: Step[];
 }
