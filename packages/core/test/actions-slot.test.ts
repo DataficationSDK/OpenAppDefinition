@@ -1,6 +1,6 @@
 /**
  * The core catalog's `actions` slot and a button that shows its icon alone,
- * as the check sees them: the slot is accepted on the six controls that
+ * as the check sees them: the slot is accepted on the controls that
  * declare it and refused on the others, its node reads the names around its
  * control, and `iconOnly` without an `icon` is reported.
  */
@@ -32,6 +32,7 @@ const WITH_ACTIONS: Record<string, Record<string, unknown>> = {
   table: { control: 'core:table', props: { label: 'Rows', items, columns: [{ field: 'name', label: 'Name' }] } },
   list: { control: 'core:list', props: { label: 'Rows', items }, slots: { item: { control: 'core:text', props: { value: '=item.name' } } } },
   canvas: { control: 'core:canvas', props: { label: 'Board', scene: [] } },
+  diagram: { control: 'core:diagram', props: { label: 'Parts', boxes: [{ id: 'a', label: 'A' }] } },
   alert: { control: 'core:alert', props: { title: 'Saved', tone: 'success' } },
 };
 
@@ -39,7 +40,7 @@ function withActions(node: Record<string, unknown>, actions: unknown): Record<st
   return { ...node, slots: { ...((node['slots'] as Record<string, unknown> | undefined) ?? {}), actions } };
 }
 
-test('the six controls with a header of their own, and the alert, take an actions slot that the check accepts', () => {
+test('the controls with a header of their own, and the alert, take an actions slot that the check accepts', () => {
   for (const [name, node] of Object.entries(WITH_ACTIONS)) {
     const result = check(app(withActions(node, button)), registry);
     assert.deepEqual(result.diagnostics.map((d) => `${d.code} ${d.pointer}`), [], name);
