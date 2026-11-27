@@ -115,6 +115,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
         - From the stage ready, otherwise, it moves to ready, with no check on who makes the move.
     - It does not ask for confirmation.
     - Agents can call it as a tool.
+    - Once it has been done, it tells whoever started it, a person or an agent, in the app’s own words: (“Receipt filed. It is outside the policy and needs your reason.” if (what the action gave back has an entry where its status is “flagged”); otherwise “Receipt filed and ready for the next claim.”) if the size of what the action gave back is 1; otherwise the text “[the size of what the action gave back] receipts filed, [the number of entries in what the action gave back where its status is “flagged”] of them outside the policy.”
     - What it does:
         - For each entry of the receipts given, called receipt:
             - Add an entry to expenses with:

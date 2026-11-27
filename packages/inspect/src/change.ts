@@ -820,6 +820,14 @@ class ChangeWriter {
       for (const f of keysOf(bin)) if (own(ain, f) === undefined) aspects.push(line(cat('It no longer takes the input ', nm(f), '.'), `${p}/input`, 'input'));
       for (const f of keysOf(ain)) if (own(bin, f) !== undefined && !same(own(bin, f), own(ain, f))) aspects.push(line(cat('The input ', nm(f), ' changed.'), ptr('actions', name, 'input', f), 'input'));
       if (!same(own(old, 'output'), own(action, 'output'))) aspects.push(line([t('What it gives back changed.')], `${p}/output`, 'output'));
+      // What it says once it has been done: words for whoever started it, not a change of what it may do.
+      if (!same(own(old, 'done'), own(action, 'done'))) {
+        if (own(own(action, 'done'), 'message') === undefined) aspects.push(line([t('It no longer says anything once it has been done.')], p, 'done'));
+        else {
+          const head = own(own(old, 'done'), 'message') === undefined ? 'It now says something once it has been done. ' : 'What it says once it has been done changed. ';
+          aspects.push(...this.entryLines('after', 'action', p).filter((l) => l.topic === 'done').map((l) => line(cat(head, l.text), l.pointer, 'done')));
+        }
+      }
       if (confirms(own(old, 'confirm')) && confirms(own(action, 'confirm')) && !same(own(old, 'confirm'), own(action, 'confirm'))) {
         aspects.push(...this.entryLines('after', 'action', p).filter((l) => l.topic === 'confirm').map((l) => line(cat('The confirmation changed. ', l.text), l.pointer, 'confirm')));
       }

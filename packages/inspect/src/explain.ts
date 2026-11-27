@@ -737,6 +737,8 @@ class Explainer {
       if (strings(own(own(this.def, 'exports'), 'actions')).includes(name)) ways.push('Apps that include this one can run it.');
       for (const w of ways) lines.push(line([t(w)], p, 'exposure'));
     }
+    const done = own(own(action, 'done'), 'message');
+    if (done !== undefined) lines.push(this.doneLine(done, `${p}/done/message`, actionCtx));
     if (this.withSteps) {
       const steps = describeSteps(own(action, 'steps'), `${p}/steps`, this.stepCtx({ input: 'action', inputFields: input as never, origin: { kind: 'action', name } }));
       lines.push(line([t(steps.length === 0 ? 'It does nothing.' : 'What it does:')], `${p}/steps`, 'steps', steps));
@@ -752,7 +754,7 @@ class Explainer {
     return line(cat(that, '. Otherwise it is refused with the message ', words.text, '.'), pointer, 'requirement');
   }
 
-  /** A message an author wrote for people (a `require` or `confirm` message): verbatim when it is fixed text, otherwise in words. */
+  /** A message an author wrote for people (a `require`, `confirm` or `done` message): verbatim when it is fixed text, otherwise in words. */
   private messageWords(message: unknown, pointer: string, ctx: ExpressionContext): { text: Text; fixed: boolean } {
     if (typeof message === 'string' && !(message.startsWith('=') && !message.startsWith('=='))) {
       return { text: [author(message.startsWith('==') ? message.slice(1) : message, pointer)], fixed: true };
@@ -763,6 +765,11 @@ class Explainer {
     const first = text[0];
     if (first !== undefined && first.type === 'text' && first.text.startsWith('the text “')) return { text: [t(first.text.slice('the text '.length)), ...text.slice(1)], fixed: false };
     return { text, fixed: false };
+  }
+
+  /** What the action says once it has been done, to whoever started it, in the app's own words. */
+  private doneLine(message: unknown, pointer: string, ctx: ExpressionContext): Line {
+    return line(cat('Once it has been done, it tells whoever started it, a person or an agent, in the app’s own words: ', this.messageWords(message, pointer, ctx).text, '.'), pointer, 'done');
   }
 
   private confirmLine(confirm: unknown, pointer: string, actionPointer: string, ctx: ExpressionContext): Line {
@@ -1489,6 +1496,8 @@ class Explainer {
       const replyCtx: ExpressionContext = { ...ctx, input: 'action', inputFields: actionInput as never };
       const children: Line[] = [];
       if (reply !== undefined) children.push(line(cat(action !== undefined ? 'When the action succeeds, it replies with ' : 'It replies with ', describeValue(reply, replyCtx, `${ip}/reply`).text, '.'), `${ip}/reply`, 'reply'));
+      // Without a reply of its own, the intent says what the action says once it has been done.
+      else if (action !== undefined && own(own(own(own(this.def, 'actions'), action), 'done'), 'message') !== undefined) children.push(line([t('When the action succeeds, it says what the action says once it has been done.')], ptr('actions', action, 'done'), 'reply'));
       if (action !== undefined) children.push(line([t('If the action fails, it says why instead; if the action asks for confirmation, it asks aloud and goes ahead only on a clear yes.')], ip, 'note'));
       const does: Text = action !== undefined ? cat(' runs the action ', nm(action)) : [t(' gets a spoken answer and changes nothing')];
       return line(cat('Saying something like ', joinList(examples, 'or'), does, '.'), ip, 'intent', children);

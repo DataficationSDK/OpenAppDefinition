@@ -1,0 +1,14 @@
+{
+  "oadAgentManifest": "0.2",
+  "id": "com.example.done-messages",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Time off requests",
+    "description": "Actions that say what they did once they are done, for whoever asked: in fixed words, and in words made from the input, the state and the output."
+  },
+  "tools": [],
+  "resources": [],
+  "events": [],
+  "requests": [],
+  "grants": null
+}
