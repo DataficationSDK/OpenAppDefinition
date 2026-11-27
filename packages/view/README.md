@@ -159,6 +159,7 @@ The session keeps a stack of visits `{ visit, view, input }`. A handler's `navig
 - `navigate: "back"` closes the current view; followed by a named `navigate` in the same handler it replaces the current view, also when that view is the only one.
 - A `navigate` step (`back` included) of a handler that runs in a view below the top first closes the views above that view, so opening another record from a list shown beside the record replaces the one that was open. A link that opens a view does the same. A handler that does not navigate closes nothing, whichever view it runs in, and neither does a write through a binding or a control's own behaviour (a table's sort, a tab).
 - A `navigate` in an embedded part view's handler does nothing; the runtime lists it in the handler's result (`ignoredNavigations`), and the presenter reports it as a `view.navigate` diagnostic.
+- When the handler succeeded, the event's result carries what the app says it did (`done: { message, by }`, the `done` message of the last action the handler's own `run` steps ran that has one), also when the handler navigated; a served session carries it to the painter, checked as it comes. `doneLine(result)` gives it as the text form's line, `said: "..."`.
 - The stack keeps at most `limits.maxStack` (64) visits. When it is full it keeps its bottom visit, so the current section stays and Back still reaches it, and drops the oldest visit above it; navigating in a loop between visits with equal input does not grow it at all.
 
 ### View state and what the presenter keeps per visit

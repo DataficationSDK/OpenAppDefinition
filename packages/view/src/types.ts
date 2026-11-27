@@ -308,8 +308,20 @@ export interface ViewError {
   message: string;
 }
 
-/** What every request of a session returns. */
-export type SessionResult = { ok: true } | { ok: false; error: ViewError };
+/**
+ * What the app says it did once an event's handler succeeded: the `done`
+ * message of the last action the handler's own `run` steps ran that has one
+ * (core section 12.2). One line of plain text, at most 200 characters, in
+ * the app's words (`by: 'app'`) or, rarely, the host's (`by: 'host'`). A
+ * painter shows it as text, never as markup.
+ */
+export interface DoneMessage {
+  message: string;
+  by: 'app' | 'host';
+}
+
+/** What every request of a session returns. `done` is carried only by an event whose handler ran an action that says what it did. */
+export type SessionResult = { ok: true; done?: DoneMessage } | { ok: false; error: ViewError };
 
 /**
  * One person on the visual surface. A painter draws `current()` and reports

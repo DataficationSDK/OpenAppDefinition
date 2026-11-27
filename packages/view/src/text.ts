@@ -4,7 +4,7 @@
  * a browser. The output depends only on the tree, so it is deterministic.
  */
 import { isObject } from './json.ts';
-import type { Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
+import type { DoneMessage, Json, NavigationSectionItem, Question, ResolvedSurface, Section, ViewNode } from './types.ts';
 
 const CORE = 'org.openappdefinition.core:';
 
@@ -433,4 +433,33 @@ export function renderText(surface: ResolvedSurface): string {
     for (const d of surface.diagnostics) out.push(`  ${word(d.code)}: ${d.message}${d.pointer === undefined ? '' : ` at ${word(`${d.part !== undefined && d.part.length > 0 ? `${d.part.join('.')}:` : ''}${d.pointer}`)}`}`);
   }
   return `${out.join('\n')}\n`;
+}
+
+/** The longest done message carried, in characters: what a host keeps of it. */
+const MAX_DONE = 200;
+
+/**
+ * What a result says the app did (`SessionResult.done`), checked: a message
+ * of plain text on one line, at most 200 characters, and whose words they
+ * are. Undefined for a result that carries none, or none that fits.
+ */
+export function doneOf(result: unknown): DoneMessage | undefined {
+  const done = isObject(result) ? (result as Record<string, unknown>)['done'] : undefined;
+  if (!isObject(done) || typeof done['message'] !== 'string') return undefined;
+  const chars = [...done['message'].replace(/\s+/g, ' ').trim()];
+  if (chars.length === 0) return undefined;
+  const message = chars.length <= MAX_DONE ? chars.join('') : `${chars.slice(0, MAX_DONE - 1).join('')}…`;
+  return { message, by: done['by'] === 'host' ? 'host' : 'app' };
+}
+
+/**
+ * The line the text form gives what the app said after an act, such as
+ * `said: "Request sent."`, quoted so that it cannot pose as the outline's
+ * own words; the host's words are marked as such. Undefined when the result
+ * says nothing.
+ */
+export function doneLine(result: unknown): string | undefined {
+  const done = doneOf(result);
+  if (done === undefined) return undefined;
+  return `said${done.by === 'host' ? " (host's words)" : ''}: ${JSON.stringify(done.message)}`;
 }

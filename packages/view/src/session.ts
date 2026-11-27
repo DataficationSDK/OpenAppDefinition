@@ -19,7 +19,8 @@ import type { NavigationResult } from './navigation.ts';
 import { NavigationStack } from './stack.ts';
 import type { StackEntry } from './stack.ts';
 import { SupportDecider } from './support.ts';
-import type { FileRefLike, HostDiagnostic, Json, NodeError, Question, ResolvedSurface, SessionLimits, SessionOptions, SessionResult, ShownView, ViewDiagnostic, ViewEndReason, ViewError, ViewSession } from './types.ts';
+import { doneOf } from './text.ts';
+import type { DoneMessage, FileRefLike, HostDiagnostic, Json, NodeError, Question, ResolvedSurface, SessionLimits, SessionOptions, SessionResult, ShownView, ViewDiagnostic, ViewEndReason, ViewError, ViewSession } from './types.ts';
 
 export const DEFAULT_LIMITS: Required<SessionLimits> = { maxNodes: 10000, maxInstances: 2000, maxPending: 256, maxStack: 64, maxDepth: 128, maxWork: 50000 };
 
@@ -632,6 +633,7 @@ export class LocalSession implements ViewSession {
     }
     const handler = outcome.handler === false ? undefined : rec.handlers.get(name);
     const steps: { target: string; input: unknown }[] = [];
+    let done: DoneMessage | undefined;
     if (handler !== undefined) {
       const hostConfirm = this.options.confirm;
       const confirm = typeof hostConfirm === 'function' ? hostConfirm : (prompt: ConfirmPrompt, signal: AbortSignal): Promise<boolean> => this.ask('event', prompt, rec.key, signal);
@@ -650,6 +652,7 @@ export class LocalSession implements ViewSession {
       }
       if (r.viewState !== undefined) rec.holder.state = r.viewState;
       this.dirty = true;
+      done = doneOf(r);
       const requested = Array.isArray(r.navigations) ? r.navigations : [];
       // The runtime lists the navigate steps of an embedded part view's handler, which it ignored, apart.
       const ignored = Array.isArray(r.ignoredNavigations) ? r.ignoredNavigations : [];
@@ -667,7 +670,8 @@ export class LocalSession implements ViewSession {
       if (navigations.length > 0) this.applyNavigations(navigations.map((n) => ({ target: n.view, input: n.input })));
     }
     this.resolveNow();
-    return { ok: true };
+    // What the app says it did goes to the painter with the result, which outlives a navigation.
+    return done === undefined ? { ok: true } : { ok: true, done };
   }
 
   private eventContext(rec: NodeRecord, navigations: { view: string; input: Json }[], journal: Journal): EventContext {

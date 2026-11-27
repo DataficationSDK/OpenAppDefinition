@@ -7,7 +7,7 @@
 export { createSession, LocalSession, DEFAULT_LIMITS, MAX_QUESTIONS, MAX_SHOWN } from './session.ts';
 export { serveSession, connectSession, emptySurface, RemoteSession, PROTOCOL_VERSION, MAX_PROMPT_PENDING } from './protocol.ts';
 export type { ViewTransport, ClientMessage, ServerMessage, ServeOptions, SessionServer, ConnectOptions } from './protocol.ts';
-export { renderText } from './text.ts';
+export { doneLine, doneOf, renderText } from './text.ts';
 export { coreModels, CORE_CATALOG_ID, compareCells, itemIds, safeLinkAddress, TABLE_AUTO_PAGE_ABOVE, TABLE_AUTO_PAGE_SIZE } from './core-models.ts';
 export { DEFAULT_DESIGN, DEFAULT_DESIGN_ID, DEFAULT_DESIGN_RANGE } from './default-design.ts';
 export type {
@@ -44,6 +44,7 @@ export type {
   SessionLimits,
   SessionOptions,
   SessionResult,
+  DoneMessage,
   ShownView,
   SlotInstance,
   TypeStyle,

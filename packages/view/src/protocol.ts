@@ -23,6 +23,7 @@
  */
 import { deepFreeze, isObject, toJson } from './json.ts';
 import { END_REASONS, QUESTION_KINDS } from './session.ts';
+import { doneOf } from './text.ts';
 import type { ResolvedSurface, SessionResult, ViewSession } from './types.ts';
 
 export const PROTOCOL_VERSION = 2;
@@ -436,9 +437,11 @@ export class RemoteSession implements ViewSession {
         this.waiting.delete(id);
         const ok = isObject(result) && result['ok'] === true;
         const error = isObject(result) ? result['error'] : undefined;
+        // What the app said it did comes with the result, checked as any message from the other side is.
+        const done = ok ? doneOf(result) : undefined;
         resolve(
           ok
-            ? { ok: true }
+            ? done === undefined ? { ok: true } : { ok: true, done }
             : { ok: false, error: isObject(error) && typeof error['code'] === 'string' && typeof error['message'] === 'string' ? { code: error['code'], message: error['message'] } : { code: 'action.failed', message: 'the request failed' } },
         );
         return;
