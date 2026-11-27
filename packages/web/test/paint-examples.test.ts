@@ -1,5 +1,5 @@
 /**
- * The eight example apps with a visual surface, loaded with the runtime and
+ * The nine example apps with a visual surface, loaded with the runtime and
  * scripted providers, drawn by the painter in happy-dom. Every node of each
  * tree must be drawn; then every button and every form the view offers is
  * pressed, navigation is followed and undone, and no request may be
@@ -103,8 +103,8 @@ function fill(window: Window, form: Element): void {
 
 const visual = exampleNames().filter((n) => example(n).definition.surfaces?.visual !== undefined);
 
-test('the examples with a visual surface are the eight expected', () => {
-  assert.deepEqual(visual, ['expense-agent', 'purchase-approval','site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
+test('the examples with a visual surface are the nine expected', () => {
+  assert.deepEqual(visual, ['component-gallery', 'expense-agent', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'trip-planner', 'trip-savings', 'word-game']);
 });
 
 for (const name of visual) {
@@ -136,48 +136,63 @@ for (const name of visual) {
       checkDrawn('start');
       const startView = topView(loaded.session.current());
       const pressed = new Set<string>();
-      for (let round = 0; round < 60; round++) {
-        const candidates = Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((b) => !b.disabled && b.closest('[hidden], [inert]') === null);
-        const next = candidates.find((b) => {
-          const owner = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
-          return !pressed.has(`${topView(loaded.session.current())}|${owner}|${b.textContent}`);
-        });
-        if (next === undefined) break;
-        const owner = next.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
-        pressed.add(`${topView(loaded.session.current())}|${owner}|${next.textContent}`);
-        const before = topView(loaded.session.current());
-        const form = next.closest('.oad-c-form');
-        if (form !== null && next.getAttribute('data-action') === 'submit') {
-          fill(window, form);
+      const pressEverything = async (): Promise<void> => {
+        for (let round = 0; round < 60; round++) {
+          const candidates = Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((b) => !b.disabled && b.closest('[hidden], [inert]') === null);
+          const next = candidates.find((b) => {
+            const owner = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
+            return !pressed.has(`${topView(loaded.session.current())}|${owner}|${b.textContent}`);
+          });
+          if (next === undefined) break;
+          const owner = next.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
+          pressed.add(`${topView(loaded.session.current())}|${owner}|${next.textContent}`);
+          const before = topView(loaded.session.current());
+          const form = next.closest('.oad-c-form');
+          if (form !== null && next.getAttribute('data-action') === 'submit') {
+            fill(window, form);
+            await sync();
+          }
+          next.click();
           await sync();
-        }
-        next.click();
-        await sync();
-        checkDrawn(`after pressing ${next.textContent} in ${before}`);
-        if (topView(loaded.session.current()) !== before) {
-          // Followed navigation: look at the new view, then go back.
-          const back = root.app.querySelector<HTMLButtonElement>('.oad-surface-back');
-          assert.ok(back !== null && !back.hidden, 'a way back is shown after navigation');
-          for (const b of Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((x) => !x.disabled && x.closest('[hidden]') === null)) {
-            const o = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
-            if (pressed.has(`${topView(loaded.session.current())}|${o}|${b.textContent}`)) continue;
-            pressed.add(`${topView(loaded.session.current())}|${o}|${b.textContent}`);
-            const here = topView(loaded.session.current());
-            const f = b.closest('.oad-c-form');
-            if (f !== null && b.getAttribute('data-action') === 'submit') {
-              fill(window, f);
+          checkDrawn(`after pressing ${next.textContent} in ${before}`);
+          if (topView(loaded.session.current()) !== before) {
+            // Followed navigation: look at the new view, then go back.
+            const back = root.app.querySelector<HTMLButtonElement>('.oad-surface-back');
+            assert.ok(back !== null && !back.hidden, 'a way back is shown after navigation');
+            for (const b of Array.from(root.app.querySelectorAll<HTMLButtonElement>('.oad-surface-main button.oad-c-button, .oad-surface-main button[data-action="submit"]')).filter((x) => !x.disabled && x.closest('[hidden]') === null)) {
+              const o = b.closest('[data-oad-key]')?.getAttribute('data-oad-key') ?? '';
+              if (pressed.has(`${topView(loaded.session.current())}|${o}|${b.textContent}`)) continue;
+              pressed.add(`${topView(loaded.session.current())}|${o}|${b.textContent}`);
+              const here = topView(loaded.session.current());
+              const f = b.closest('.oad-c-form');
+              if (f !== null && b.getAttribute('data-action') === 'submit') {
+                fill(window, f);
+                await sync();
+              }
+              b.click();
+              await sync();
+              checkDrawn(`after pressing ${b.textContent} in ${here}`);
+              if (topView(loaded.session.current()) !== here) break;
+            }
+            while (loaded.session.current().canGoBack) {
+              root.app.querySelector<HTMLButtonElement>('.oad-surface-back')?.click();
               await sync();
             }
-            b.click();
-            await sync();
-            checkDrawn(`after pressing ${b.textContent} in ${here}`);
-            if (topView(loaded.session.current()) !== here) break;
-          }
-          while (loaded.session.current().canGoBack) {
-            root.app.querySelector<HTMLButtonElement>('.oad-surface-back')?.click();
-            await sync();
           }
         }
+      };
+      await pressEverything();
+      // A gallery of pages offers nothing to press on its start view, only links to its sections: each section is walked from its own view.
+      const sections = loaded.session.current().sections ?? [];
+      if (pressed.size === 0 && sections.length > 1) {
+        for (const section of sections.slice(1)) {
+          await loaded.session.chooseSection(section.key);
+          await sync();
+          checkDrawn(`section ${section.view}`);
+          await pressEverything();
+        }
+        await loaded.session.chooseSection((sections[0] as { key: string }).key);
+        await sync();
       }
       if (process.env["OAD_WALK_LOG"] === "1") process.stdout.write(`${name}: pressed ${[...pressed].join(" ; ")}\n${recording.results.map((r) => `  ${r.what} -> ${r.result.ok ? "ok" : (r.result as { error: { code: string; message: string } }).error.code + " " + (r.result as { error: { message: string } }).error.message}`).join("\n")}\n`);
       assert.ok(pressed.size > 0, "some button was pressed");

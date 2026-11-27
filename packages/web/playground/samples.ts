@@ -1,0 +1,77 @@
+/**
+ * The samples the playground lists: their order, the one line it says about
+ * each (which of the format's abilities the app shows), and the people of a
+ * sample that is about more than one person. The build adds each sample's
+ * name and icon from its definition and fails when an example of the
+ * repository with a visual surface is missing here.
+ */
+
+/** One person the playground opens an app for. */
+export interface SamplePerson {
+  id: string;
+  name: string;
+}
+
+/** What the playground says about a sample, beside what its definition says. */
+export interface SampleWords {
+  /** One line on what the app shows of the format. */
+  line: string;
+  /**
+   * Two people for a sample that is about more than one: the first opens
+   * the app and owns its instance, the second is admitted beside them.
+   */
+  people?: readonly [SamplePerson, SamplePerson];
+  /** What the second person beside the first shows, said on the control that opens it. */
+  together?: string;
+}
+
+/** A sample as the page lists it. */
+export interface SampleEntry extends SampleWords {
+  /** The example's folder name, as `?example=` names it. */
+  name: string;
+  /** The app's name, from its definition. */
+  title: string;
+  /** The app's icon name, from its definition, or null. */
+  icon: string | null;
+}
+
+/** The order of the list: the samples that tell most about the format first. */
+export const SAMPLE_ORDER: readonly string[] = [
+  'component-gallery',
+  'purchase-approval',
+  'support-dashboard',
+  'word-game',
+  'trip-planner',
+  'site-inspection',
+  'expense-agent',
+  'trip-savings',
+  'support-dashboard-premium',
+];
+
+/** The person a sample is opened for when it names nobody. */
+export const DEFAULT_PEOPLE: readonly [SamplePerson, SamplePerson] = [
+  { id: 'pat', name: 'Pat Example' },
+  { id: 'sam', name: 'Sam Example' },
+];
+
+export const SAMPLE_WORDS: Readonly<Record<string, SampleWords>> = {
+  'component-gallery': { line: 'Every built-in control, page by page: words and figures, inputs, forms, lists and tables, charts, layout and a canvas.' },
+  'purchase-approval': {
+    line: 'A flow with approvals: requests over the limit go to the manager, then finance, with roles, shared state and a timed escalation.',
+    people: [
+      { id: 'u-0388', name: 'Sam Ortiz' },
+      { id: 'u-0412', name: 'Marisol Vega' },
+    ],
+    together: 'Sam asks to buy something over the limit; Marisol, his manager, decides',
+  },
+  'support-dashboard': {
+    line: 'Sections, figures in the title band, a searchable table whose tickets open beside it, and a chart by priority.',
+    together: 'Two people on one help desk, each in a window of their own',
+  },
+  'word-game': { line: 'A game drawn on a canvas, with a timer, pointer and key events, and a word list run as code in a sandbox.' },
+  'trip-planner': { line: 'One app inside another: costs, dates and things to do for a trip, with Trip savings included as a part.' },
+  'site-inspection': { line: 'A checklist that works with no signal: photos, files, location, and reports sent once there is a connection.' },
+  'expense-agent': { line: 'Built for an agent: typed tools, policy checks and a confirmation, with a small screen of what was filed and paid.' },
+  'trip-savings': { line: 'Money arriving in savings accounts toward a goal and a date, with progress, a weekly amount and milestones.' },
+  'support-dashboard-premium': { line: 'A chart from a vendor’s catalog with a fallback: this host cannot draw it, so the core chart stands in.' },
+};

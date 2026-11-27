@@ -1,0 +1,10 @@
+/*
+ * The frame of the playground's own page, playground.html: the playground
+ * fills the window. A page that embeds the playground has its own frame
+ * and does not take this file.
+ */
+html, body { margin: 0; height: 100%; }
+body { background: #f6f7f9; }
+@media (prefers-color-scheme: dark) {
+  body { background: #121418; }
+}

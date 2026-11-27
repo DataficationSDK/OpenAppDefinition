@@ -223,9 +223,15 @@ async function openTarget(cdp: Protocol, url: string, width: number, height: num
   };
 }
 
-/** Helpers defined in the page for the checks below: they look inside the host root's shadow tree. */
+/**
+ * Helpers defined in the playground's page for the checks below: they look
+ * inside the host root's shadow tree, in the window the playground draws the
+ * app in (a frame inside its own shadow root).
+ */
 const PAGE_HELPERS = `(() => {
-  const shadow = () => [...document.querySelectorAll('.oad-host')].map((h) => h.shadowRoot).filter(Boolean)[0];
+  const pg = () => { const p = document.querySelector('oad-playground'); return p && p.shadowRoot ? p.shadowRoot.querySelector('.oadpg') : null; };
+  const frame = () => { const p = pg(); return p ? p.querySelector('.oadpg-device > iframe') : null; };
+  const shadow = () => { const f = frame(); const d = f ? f.contentDocument : document; return d ? [...d.querySelectorAll('.oad-host')].map((h) => h.shadowRoot).filter(Boolean)[0] : undefined; };
   const visible = (el) => el && el.closest('[hidden], [inert]') === null && el.getClientRects().length > 0;
   window.__oad = {
     shadow,
@@ -242,7 +248,8 @@ const PAGE_HELPERS = `(() => {
     },
     button: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim() === text && visible(b) && !b.disabled) || null,
     buttonStarting: (text) => [...shadow().querySelectorAll('.oad-surface button')].find((b) => b.textContent.trim().startsWith(text) && visible(b) && !b.disabled) || null,
-    center: (el) => { el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
+    center: (el) => { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect(); const f = frame(); const o = f && el.ownerDocument !== document ? f.getBoundingClientRect() : { left: 0, top: 0 }; return { x: o.left + r.left + r.width / 2, y: o.top + r.top + r.height / 2 }; },
+    data: (name) => { const p = pg(); return p ? p.dataset[name] : undefined; },
     text: () => shadow().querySelector('.oad-surface-main').innerText,
   };
   return true;
@@ -270,7 +277,7 @@ const INTERACTIONS: Record<string, Interaction> = {
   'word-game': { steps: [{ press: 'Start' }, { type: 'zzz', into: 'Type a word' }, { press: 'Try it' }], expectText: 'Pause', codeRuns: 1 },
 };
 
-const VISUAL_EXAMPLES = ['expense-agent', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
+const VISUAL_EXAMPLES = ['component-gallery', 'expense-agent', 'purchase-approval', 'site-inspection', 'support-dashboard', 'support-dashboard-premium', 'support-desk', 'trip-planner', 'trip-savings', 'word-game'];
 
 async function waitFor(evaluate: Evaluate, expression: string, ms: number): Promise<boolean> {
   for (let i = 0; i < ms / 100; i++) {
@@ -361,14 +368,14 @@ async function runSteps(cdp: Protocol, t: Target, name: string, steps: readonly 
 /** Opens the playground, captures the sheet as it first appears, approves it and waits for the app. */
 async function openApp(cdp: Protocol, base: string, name: string, query: string, width: number, height: number, mode: 'light' | 'dark', failures: string[], log: string[], sheetShot: boolean): Promise<Target | undefined> {
   const t = await openTarget(cdp, `${base}playground.html?${query}&mode=${mode}`, width, height, mode);
-  await waitFor(t.evaluate, 'document.readyState === "complete" && !!document.querySelector(".oad-host")', 15000);
+  await waitFor(t.evaluate, `document.readyState === "complete" && !!(${PAGE_HELPERS} && window.__oad.shadow())`, 15000);
   await t.evaluate(PAGE_HELPERS);
-  if (sheetShot && (await waitFor(t.evaluate, "!!window.__oad.dialog() || document.body.dataset.ready === 'yes'", 15000)) && (await t.evaluate('!!window.__oad.dialog()')) === true) {
+  if (sheetShot && (await waitFor(t.evaluate, "!!window.__oad.dialog() || window.__oad.data('ready') === 'yes'", 15000)) && (await t.evaluate('!!window.__oad.dialog()')) === true) {
     await wait(400);
     await capture(cdp, t, `${name}-sheet`, log);
   }
-  const ready = await approveDialogs(t.evaluate, "document.body.dataset.ready === 'yes' || document.body.dataset.ready === 'failed'", 30000);
-  const state = await t.evaluate('document.body.dataset.ready');
+  const ready = await approveDialogs(t.evaluate, "window.__oad.data('ready') === 'yes' || window.__oad.data('ready') === 'failed'", 30000);
+  const state = await t.evaluate("window.__oad.data('ready')");
   if (!ready || state !== 'yes') {
     failures.push(`${name}: the app did not open (${String(state)})`);
     for (const p of t.problems) failures.push(`${name}: ${p}`);
@@ -448,8 +455,8 @@ async function playgroundShots(cdp: Protocol, base: string, failures: string[], 
             await runSteps(cdp, t, name, plan.steps, failures);
             await wait(800);
             const after = (await t.evaluate('window.__oad.text()')) as string;
-            const viewName = (await t.evaluate('document.body.dataset.view')) as string;
-            const runs = Number((await t.evaluate('document.body.dataset.codeRuns || 0')) as string);
+            const viewName = (await t.evaluate("window.__oad.data('view')")) as string;
+            const runs = Number((await t.evaluate("window.__oad.data('codeRuns') || 0")) as string);
             log.push(`${name}: after the interaction the view is ${viewName}, ${runs} code run(s) through the worker`);
             if (after === before) failures.push(`${name}: the view did not change after the interaction`);
             if (plan.expectView !== undefined && viewName !== plan.expectView) failures.push(`${name}: expected the view ${plan.expectView} afterwards, got ${viewName}`);
