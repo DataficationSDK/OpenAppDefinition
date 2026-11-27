@@ -158,11 +158,11 @@ function facts(node: ViewNode): string[] {
       break;
     }
     case 'progress': {
-      // As the page shows it: the share of the most, which is 100 when none is given; only money is a format of its own.
+      // As the page shows it: the share of the most, which is 100 when none is given, and with a percent format the share alone; only money is a format of its own.
       const v = typeof p['value'] === 'number' && Number.isFinite(p['value']) ? p['value'] : undefined;
       const max = typeof p['max'] === 'number' && Number.isFinite(p['max']) && p['max'] > 0 ? p['max'] : 100;
       const share = v === undefined ? '' : SHARE.format(Math.min(max, Math.max(0, v)) / max);
-      out.push(v === undefined ? 'in progress' : `${q(v)} of ${q(max)} (${share})${formatWords(p['format'], p['currency'], CURRENCY_ONLY)}`);
+      out.push(v === undefined ? 'in progress' : p['format'] === 'percent' ? share : `${q(v)} of ${q(max)} (${share})${formatWords(p['format'], p['currency'], CURRENCY_ONLY)}`);
       break;
     }
     case 'badge':
@@ -273,8 +273,9 @@ function flags(node: ViewNode): string[] {
   return out;
 }
 
-function line(node: ViewNode, depth: number): string {
-  const head = `${'  '.repeat(depth)}- ${node.accessibility.role} (${shortName(node.control)})${node.accessibility.label === null ? '' : ` ${q(node.accessibility.label)}`}`;
+/** A node's line; `labelled` is false for a group that is a tab's panel, whose title its tab already shows, as the page does. */
+function line(node: ViewNode, depth: number, labelled = true): string {
+  const head = `${'  '.repeat(depth)}- ${node.accessibility.role} (${shortName(node.control)})${node.accessibility.label === null || !labelled ? '' : ` ${q(node.accessibility.label)}`}`;
   const rest = [...facts(node), ...flags(node).map((f) => `[${f}]`)];
   return rest.length === 0 ? head : `${head} ${rest.join(' ')}`;
 }
@@ -344,8 +345,8 @@ function records(node: ViewNode, depth: number, out: string[]): void {
   if (items.length > MAX_RECORDS) out.push(`${pad}and ${items.length - MAX_RECORDS} more`);
 }
 
-function walk(node: ViewNode, depth: number, out: string[]): void {
-  out.push(line(node, depth));
+function walk(node: ViewNode, depth: number, out: string[], panel = false): void {
+  out.push(line(node, depth, !(panel && node.control === `${CORE}group`)));
   if (node.control === `${CORE}chart`) records(node, depth, out);
   if (node.control === `${CORE}table`) {
     rows(node, depth, out);
@@ -358,7 +359,7 @@ function walk(node: ViewNode, depth: number, out: string[]): void {
       }
     }
   }
-  for (const c of node.children) walk(c, depth + 1, out);
+  for (const c of node.children) walk(c, depth + 1, out, node.control === `${CORE}tabs`);
 }
 
 /** Where a question waits: the node that asked, by role and label, or the host itself. */

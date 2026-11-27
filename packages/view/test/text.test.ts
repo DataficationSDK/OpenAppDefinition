@@ -121,8 +121,8 @@ test('a number format is named only beside a number, and a stat that holds a dat
   assert.match(text, /^ {2}- group \(stat\) "Due" value "2026-11-24" \(date\)$/m);
   assert.match(text, /^ {2}- group \(stat\) "At" value "2026-11-24T09:30:00Z" \(datetime\)$/m);
   assert.match(text, /^ {2}- group \(stat\) "Not a date" value "2026-02-30"$/m);
-  // A progress names no number format but money: its share is a percentage whatever the format.
-  assert.match(text, /^ {2}- progressbar \(progress\) "Done" 0\.3 of 1 \(30%\)$/m);
+  // A progress names no number format but money: its share is a percentage whatever the format, and with a percent format the share is all the page writes.
+  assert.match(text, /^ {2}- progressbar \(progress\) "Done" 30%$/m);
   assert.match(text, /^ {2}- progressbar \(progress\) "Steps" 120 of 100 \(100%\)$/m, 'with no most, it is 100, and the bar is full');
   assert.match(text, /^ {2}- progressbar \(progress\) "Waiting" in progress$/m);
 });
@@ -205,4 +205,13 @@ test('a word the outline prints unquoted is printed as it is only when it is a p
   assert.match(text, /^ {2}- button \(button\) "Plain" icon add$/m);
   assert.match(text, new RegExp(`^ {2}- button \\(button\\) "Sneaky" icon ${JSON.stringify(sneaky).replace(/[[\]{}()"\\]/g, (c) => `\\${c}`)}$`, 'm'));
   assert.match(text, /^view "home \[dialog open\]" "Home"$/m);
+});
+
+test('a group that is a tab\'s panel is printed without its title, which its tab already shows, as the page draws it', async () => {
+  const group = (title: string, description?: string): unknown => ({ control: 'core:group', props: { title, ...(description === undefined ? {} : { description }) }, children: [{ control: 'core:text', props: { value: 'Inside.' } }] });
+  const text = await outline(stack({ control: 'core:tabs', children: [group('Monthly', 'Paid each month.'), group('Yearly')] }, group('Elsewhere')));
+  assert.match(text, /^ {2}- tablist \(tabs\) tabs \*"Monthly", "Yearly"$/m);
+  assert.match(text, /^ {4}- group \(group\) "Paid each month\."$/m, 'the panel keeps its description');
+  assert.doesNotMatch(text, /^ {4}- group \(group\) "Monthly"/m);
+  assert.match(text, /^ {2}- group \(group\) "Elsewhere"$/m, 'a group anywhere else is printed with its title');
 });
