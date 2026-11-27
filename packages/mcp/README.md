@@ -54,6 +54,7 @@ The runtime ends an agent's session at the moment its access is taken away or ru
 | An action's `output`, when it is always an object | `outputSchema` and `structuredContent` (otherwise the output is JSON text) |
 | An action with `confirm` | A tool whose description says the agent's person is asked to confirm each call, or, under the `refuse` policy, that calls fail |
 | An action that fails | A tool result with `isError: true` and the text `{"code", "message"}` |
+| An action's `done` message, after a call that succeeded | A second text in the tool result, after the output's, `{"done": {"message"}}`, with `"by": "host"` when the host's words replace the app's; `structuredContent` is the output alone |
 | A state entry of the agent surface the agent may read, a part's as `part.name` | A resource at `oad://<app id>/<instance>/state/<name>` (each component percent-encoded), JSON text |
 | The agent manifest with the grants the app holds | `oad://<app id>/<instance>/manifest` |
 | The plain-language explanation (full access only) | `oad://<app id>/<instance>/explanation` (markdown) |

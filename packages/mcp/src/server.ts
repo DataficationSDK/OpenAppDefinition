@@ -245,6 +245,17 @@ function heldGrant(g: IssuedGrant): HeldGrant {
   return out;
 }
 
+/**
+ * What the app says it did once a call succeeded (the action's `done`
+ * message), as the text a model reads after the output: `{"done":
+ * {"message"}}`, with `"by": "host"` when the words are the host's.
+ */
+function doneText(done: unknown, max: number): string | undefined {
+  if (!isObject(done) || typeof done['message'] !== 'string' || done['message'] === '') return undefined;
+  const message = done['message'].length > max ? done['message'].slice(0, max) : done['message'];
+  return JSON.stringify({ done: { message, ...(done['by'] === 'host' ? { by: 'host' } : {}) } });
+}
+
 function toolError(code: string, message: string): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] };
 }
@@ -1007,6 +1018,9 @@ export function createAgentServer(options: AgentServerOptions): AgentServer {
         handOver(result.output);
         const out: CallToolResult = { content: [{ type: 'text', text }] };
         if (entry.outputSchema !== undefined && isObject(result.output)) out.structuredContent = JSON.parse(text) as Record<string, unknown>;
+        // What the app says it did, in a text of its own after the output's, which stays exactly as its schema describes it.
+        const done = doneText(result.done, limits.maxMessageLength);
+        if (done !== undefined) out.content.push({ type: 'text', text: done });
         return out;
       } catch {
         return toolError('action.failed', 'The action could not be run.');
