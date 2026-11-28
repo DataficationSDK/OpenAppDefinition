@@ -274,15 +274,15 @@ Screens, agents and voice all use the same actions, with the same checks. None o
 
 * Main sections
     - Its main sections, in this order:
-        - The screen overview, labelled “Overview”.
-        - The screen words, labelled “Words and figures”.
-        - The screen inputs, labelled “Inputs”.
-        - The screen actions, labelled “Forms and actions”.
-        - The screen data, labelled “Lists and tables”.
-        - The screen charts, labelled “Charts”.
-        - The screen diagrams, labelled “Diagrams”.
-        - The screen layout, labelled “Layout”.
-        - The screen canvas, labelled “Canvas”.
+        - The screen overview, with the icon “home”, labelled “Overview”.
+        - The screen words, with the icon “file”, labelled “Words and figures”.
+        - The screen inputs, with the icon “edit”, labelled “Inputs”.
+        - The screen actions, with the icon “check”, labelled “Forms and actions”.
+        - The screen data, with the icon “menu”, labelled “Lists and tables”.
+        - The screen charts, with the icon “image”, labelled “Charts”.
+        - The screen diagrams, with the icon “share”, labelled “Diagrams”.
+        - The screen layout, with the icon “copy”, labelled “Layout”.
+        - The screen canvas, with the icon “location”, labelled “Canvas”.
     - Choosing a section opens its screen afresh. Whether a section is offered decides only what is shown, never what is allowed: a section that is not offered restricts nothing, its screen can still be opened from other screens, and what a person may do is decided by each action’s own checks.
 
 * The screen overview

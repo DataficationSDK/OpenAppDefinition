@@ -15,7 +15,7 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-fHPTrEAxzKo-XcKLUYMCB_kmH-ciGHW1tOaTuD84IKg"
+      "digest": "sha256-s6zCNArB_IjZj6Y6udUv9Mj_GFDpTNEnEm3E3pE41tY"
     }
   },
   "instructions": "Use findTickets to look tickets up. The counts by priority come from the 500 most recently updated open tickets; chartIsPartial says whether there are more.",

@@ -179,10 +179,10 @@ Actions are the only way to change what the app holds or make it act. Whoever st
 * Sort tickets
     Described as: “Order the ticket list by a column.”
     - It needs:
-        - Field: text. Described as: “The column to order by: subject, priority, status, requester, assignee, createdAt or updatedAt.”
+        - Field: text. Described as: “The column to order by: subject, requester, assignee, createdAt or updatedAt.”
         - Direction: one of “asc” or “desc”. Described as: “asc for smallest or earliest first, desc for largest or latest first.”
     - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
-    - It runs only when the field given is one of “subject”, “priority”, “status”, “requester”, “assignee”, “createdAt” or “updatedAt”. Otherwise it is refused.
+    - It runs only when the field given is one of “subject”, “requester”, “assignee”, “createdAt” or “updatedAt”. Otherwise it is refused.
     - What it does:
         - Set sort key to a record with:
             - Field: the field given
