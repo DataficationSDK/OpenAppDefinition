@@ -1094,6 +1094,16 @@
               "type": "number",
               "initial": 40,
               "description": "The volume set with the slider."
+            },
+            "ink": {
+              "type": "string?",
+              "initial": "teal",
+              "description": "The ink color picked."
+            },
+            "tool": {
+              "type": "string?",
+              "initial": "pen",
+              "description": "The drawing tool picked."
             }
           },
           "body": {
@@ -1211,7 +1221,7 @@
                 "control": "core:group",
                 "props": {
                   "title": "Choice",
-                  "description": "core:choice. One option of several. The host picks the form that suits how many there are."
+                  "description": "core:choice. One option of several. The host picks the form that suits how many there are, and draws options that all carry a color or a symbol as a palette."
                 },
                 "children": [
                   {
@@ -1285,6 +1295,90 @@
                     "control": "core:text",
                     "props": {
                       "value": "=`Size ${upper(default(view.size, 'none'))}, office ${default(view.city, 'not picked')}.`",
+                      "style": "caption"
+                    }
+                  },
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Ink",
+                      "options": [
+                        {
+                          "value": "black",
+                          "label": "Black",
+                          "swatch": "text"
+                        },
+                        {
+                          "value": "teal",
+                          "label": "Teal",
+                          "swatch": "accent"
+                        },
+                        {
+                          "value": "red",
+                          "label": "Red",
+                          "swatch": "danger"
+                        },
+                        {
+                          "value": "green",
+                          "label": "Green",
+                          "swatch": "success"
+                        },
+                        {
+                          "value": "amber",
+                          "label": "Amber",
+                          "swatch": "warning"
+                        }
+                      ]
+                    },
+                    "bind": {
+                      "value": "view.ink"
+                    }
+                  },
+                  {
+                    "control": "core:choice",
+                    "props": {
+                      "label": "Tool",
+                      "options": [
+                        {
+                          "value": "select",
+                          "label": "Select",
+                          "icon": "pointer"
+                        },
+                        {
+                          "value": "pen",
+                          "label": "Pen",
+                          "icon": "edit"
+                        },
+                        {
+                          "value": "eraser",
+                          "label": "Eraser",
+                          "icon": "eraser"
+                        },
+                        {
+                          "value": "line",
+                          "label": "Line",
+                          "icon": "line"
+                        },
+                        {
+                          "value": "rectangle",
+                          "label": "Rectangle",
+                          "icon": "rectangle"
+                        },
+                        {
+                          "value": "text",
+                          "label": "Text",
+                          "icon": "text"
+                        }
+                      ]
+                    },
+                    "bind": {
+                      "value": "view.tool"
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`Drawing in ${default(view.ink, 'no ink')} with the ${lower(default(view.tool, 'no tool'))} tool.`",
                       "style": "caption"
                     }
                   }
@@ -3135,6 +3229,21 @@
             "target": {
               "type": "string?",
               "description": "The named shape that was under the pointer when it last went down."
+            },
+            "marks": {
+              "type": "any[]",
+              "initial": [],
+              "description": "What was drawn on the sketch, one mark for each press."
+            },
+            "ink": {
+              "type": "string",
+              "initial": "accent",
+              "description": "The ink of the sketch, a color name."
+            },
+            "tool": {
+              "type": "string",
+              "initial": "pen",
+              "description": "The tool of the sketch."
             }
           },
           "body": {
@@ -3242,6 +3351,169 @@
                         }
                       }
                     ]
+                  }
+                ]
+              },
+              {
+                "control": "core:group",
+                "props": {
+                  "title": "Canvas with tools",
+                  "description": "A canvas's tools slot: a choice of tools and a choice of inks, drawn as a strip beside the surface, and its actions in a bar above it. Press the surface to draw with the tool and ink picked."
+                },
+                "children": [
+                  {
+                    "control": "core:canvas",
+                    "props": {
+                      "label": "Sketch",
+                      "summary": "=`A sketch of ${size(view.marks)} marks.`",
+                      "aspect": 1.5,
+                      "background": "surface",
+                      "scene": "=view.marks.map(m, m.tool == 'rectangle' ? {kind: 'rect', x: m.x - 0.04, y: m.y - 0.08, width: 0.08, height: 0.16, stroke: m.ink, strokeWidth: 0.006} : (m.tool == 'text' ? {kind: 'text', x: m.x, y: m.y, text: 'Aa', size: 0.05, fill: m.ink} : {kind: 'circle', x: m.x, y: m.y, r: 0.012, fill: m.ink}))"
+                    },
+                    "on": {
+                      "pointer": {
+                        "if": "event.phase == 'down'",
+                        "then": [
+                          {
+                            "if": "view.tool == 'eraser'",
+                            "then": [
+                              {
+                                "set": "view.marks",
+                                "to": "=view.marks.filter(m, abs(m.x - event.x) > 0.05 || abs(m.y - event.y) > 0.1)"
+                              }
+                            ],
+                            "else": [
+                              {
+                                "append": "view.marks",
+                                "value": {
+                                  "x": "=event.x",
+                                  "y": "=event.y",
+                                  "tool": "=view.tool",
+                                  "ink": "=view.ink"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "slots": {
+                      "actions": {
+                        "control": "core:stack",
+                        "props": {
+                          "direction": "horizontal",
+                          "gap": "small"
+                        },
+                        "children": [
+                          {
+                            "control": "core:button",
+                            "props": {
+                              "label": "Undo",
+                              "icon": "undo",
+                              "iconOnly": true,
+                              "emphasis": "low",
+                              "disabled": "=size(view.marks) == 0"
+                            },
+                            "on": {
+                              "press": {
+                                "set": "view.marks",
+                                "to": "=slice(view.marks, 0, size(view.marks) - 1)"
+                              }
+                            }
+                          },
+                          {
+                            "control": "core:button",
+                            "props": {
+                              "label": "Clear",
+                              "icon": "delete",
+                              "iconOnly": true,
+                              "emphasis": "low",
+                              "disabled": "=size(view.marks) == 0"
+                            },
+                            "on": {
+                              "press": {
+                                "set": "view.marks",
+                                "to": []
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "tools": {
+                        "control": "core:stack",
+                        "children": [
+                          {
+                            "control": "core:choice",
+                            "props": {
+                              "label": "Tool",
+                              "options": [
+                                {
+                                  "value": "pen",
+                                  "label": "Pen",
+                                  "icon": "edit"
+                                },
+                                {
+                                  "value": "rectangle",
+                                  "label": "Rectangle",
+                                  "icon": "rectangle"
+                                },
+                                {
+                                  "value": "text",
+                                  "label": "Text",
+                                  "icon": "text"
+                                },
+                                {
+                                  "value": "eraser",
+                                  "label": "Eraser",
+                                  "icon": "eraser"
+                                }
+                              ]
+                            },
+                            "bind": {
+                              "value": "view.tool"
+                            }
+                          },
+                          {
+                            "control": "core:choice",
+                            "props": {
+                              "label": "Ink",
+                              "options": [
+                                {
+                                  "value": "text",
+                                  "label": "Black",
+                                  "swatch": "text"
+                                },
+                                {
+                                  "value": "accent",
+                                  "label": "Teal",
+                                  "swatch": "accent"
+                                },
+                                {
+                                  "value": "danger",
+                                  "label": "Red",
+                                  "swatch": "danger"
+                                },
+                                {
+                                  "value": "success",
+                                  "label": "Green",
+                                  "swatch": "success"
+                                }
+                              ]
+                            },
+                            "bind": {
+                              "value": "view.ink"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "control": "core:text",
+                    "props": {
+                      "value": "=`${size(view.marks)} marks, drawing with the ${view.tool}.`",
+                      "style": "caption"
+                    }
                   }
                 ]
               }

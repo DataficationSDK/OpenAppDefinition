@@ -312,6 +312,8 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - City: text, or nothing (it starts empty). Described as: “The city picked.”
         - Toppings: a list of text values (it starts as a list of 1 entry). Described as: “The toppings picked.”
         - Volume: a number (it starts as 40). Described as: “The volume set with the slider.”
+        - Ink: text, or nothing (it starts as “teal”). Described as: “The ink color picked.”
+        - Tool: text, or nothing (it starts as “pen”). Described as: “The drawing tool picked.”
     - It changes these values directly as you use it: pictures.
     - It shows content named by uri of picture (for the image control). The app has no permission to load anything from the web, so only content the host already holds can appear.
 
@@ -353,7 +355,11 @@ Screens, agents and voice all use the same actions, with the same checks. None o
         - X: a number (it starts as 0.5). Described as: “How far across the dot is, from 0 to 1.”
         - Y: a number (it starts as 0.74). Described as: “How far down the dot is, from 0 to 1.”
         - Target: text, or nothing (it starts empty). Described as: “The named shape that was under the pointer when it last went down.”
+        - Marks: a list of values of any kind (it starts as an empty list). Described as: “What was drawn on the sketch, one mark for each press.”
+        - Ink: text (it starts as “accent”). Described as: “The ink of the sketch, a color name.”
+        - Tool: text (it starts as “pen”). Described as: “The tool of the sketch.”
     - It shows content named by a list of (a record with kind set to “rect”, id set to “rectangle”, x set to 0.07, y set to 0.12, width set to 0.16, height set to 0.32 and fill set to “category1”), (a record with kind set to “circle”, id set to “circle”, x set to 0.38, y set to 0.28, r set to 0.08 and fill set to “category2”), (a record with kind set to “line”, id set to “line”, x set to 0.54, y set to 0.14, x 2 set to 0.7, y 2 set to 0.42, stroke set to “category3” and stroke width set to 0.008), (a record with kind set to “text”, id set to “text”, x set to 0.86, y set to 0.28, text set to “Text”, size set to 0.06 and fill set to “text”), (a record with kind set to “text”, x set to 0.15, y set to 0.54, text set to “rect”, size set to 0.022 and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.38, y set to 0.54, text set to “circle”, size set to 0.022 and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.62, y set to 0.54, text set to “line”, size set to 0.022 and fill set to “textMuted”), (a record with kind set to “text”, x set to 0.86, y set to 0.54, text set to “text”, size set to 0.022 and fill set to “textMuted”) and 2 more (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
+    - It shows content named by ((a record with kind set to “rect”, x set to (x minus 0.04), y set to (y minus 0.08), width set to 0.08, height set to 0.16, stroke set to ink and stroke width set to 0.006) if tool is “rectangle”; (a record with kind set to “text”, x set to x, y set to y, text set to “Aa”, size set to 0.05 and fill set to ink) if tool is “text”; otherwise a record with kind set to “circle”, x set to x, y set to y, r set to 0.012 and fill set to ink) for each of this screen's marks (for the canvas control). The app has no permission to load anything from the web, so only content the host already holds can appear.
 
 WHAT IT INCLUDES
 ----------------
