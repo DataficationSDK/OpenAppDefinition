@@ -43,6 +43,12 @@ Things to know:
 - **Charts.** Say what the numbers are: `unit` for what they count (`"hours"`, `"kg"`; money and percentages take `format` instead) and `valueLabel` for what they are, with `categoryLabel` for the categories. For a ranking or long category names, lay bars on their side with `"orientation": "horizontal"`. Show a target on a bar, line or area chart with `"goal": { "value": 40, "label": "Weekly target" }`.
 - **Tables.** With `complete` true (the default) the host sorts and pages `items` itself. `selected` holds the `itemKey` values of picked rows. A column shows its field as it is. For a stored code in words, give each element the words in a field of their own (see `flows`), or draw them in the `cell` slot of a `"format": "custom"` column, as the reading list does.
 - **Images.** `core:image` `source` and a canvas `image` shape are remote props: a web address there needs a grant (see `capabilities`).
+- **Formatted text.** Text that arrives formatted, such as a model's reply, notes people write or a description from a service, often uses Markdown. Give its `core:text` `"format": "markdown"`: the host draws its headings, lists, tables, code and links, the same on every host, and shows anything else, HTML included, as its characters. Keep the app's own labels and sentences plain, and never join strings to put marks such as two asterisks or a hash around your own words: `style`, `core:heading`, `core:badge` and `core:group` do that. A link in it is followed as a `core:link` with a `url` is.
+
+```json quiet=weather#/surfaces/visual/views/home/body/children/4/slots/item
+{ "control": "core:text", "props": { "value": "=item.summary", "format": "markdown" } }
+```
+
 - **Variants.** `variant` names a preset of props from the design system. You can always set the props themselves instead, which works with every design system.
 
 <!-- generated: icons -->

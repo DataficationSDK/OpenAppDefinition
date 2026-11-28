@@ -176,6 +176,12 @@ Fix: `"valueLabel": "Glasses", "unit": "glasses", "goal": { "value": 8, "label":
 { "control": "core:heading", "props": { "value": "Water today" } }
 ```
 
+**`prop.markdownInPlainText`** (warning): a plain `core:text` holds words written in Markdown (two asterisks around words, lines that start with a hash or a dash, a link written as words in brackets followed by an address), so the person sees the marks. Fix: write the words plainly, with `style` or a `core:heading` for what should stand out; when the text really is formatted, give it `"format": "markdown"`.
+
+```json wrong=water#/surfaces/visual/views/home/body/children/0 expect=prop.markdownInPlainText
+{ "control": "core:text", "props": { "value": "Drink **eight** glasses a day." } }
+```
+
 ## Capabilities and grants
 
 **`grant.uncovered`**: an operation is called, or read as a source, with no grant request for its scope.
