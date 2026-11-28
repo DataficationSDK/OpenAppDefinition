@@ -12,7 +12,7 @@
     "derivedFrom": {
       "id": "com.example.support-dashboard",
       "version": "1.0.0",
-      "digest": "sha256-fHPTrEAxzKo-XcKLUYMCB_kmH-ciGHW1tOaTuD84IKg"
+      "digest": "sha256-s6zCNArB_IjZj6Y6udUv9Mj_GFDpTNEnEm3E3pE41tY"
     }
   },
   "uses": {
@@ -230,14 +230,14 @@
       "input": {
         "field": {
           "type": "string",
-          "description": "The column to order by: subject, priority, status, requester, assignee, createdAt or updatedAt."
+          "description": "The column to order by: subject, requester, assignee, createdAt or updatedAt."
         },
         "direction": {
           "type": { "type": "string", "enum": ["asc", "desc"] },
           "description": "asc for smallest or earliest first, desc for largest or latest first."
         }
       },
-      "allow": "input.field in ['subject', 'priority', 'status', 'requester', 'assignee', 'createdAt', 'updatedAt']",
+      "allow": "input.field in ['subject', 'requester', 'assignee', 'createdAt', 'updatedAt']",
       "steps": [
         { "set": "state.sortKey", "to": {"field": "=input.field", "direction": "=input.direction"} },
         { "set": "state.page", "to": 1 },
@@ -422,8 +422,8 @@
                   "sort": "=state.sortKey",
                   "columns": [
                     { "field": "subject", "label": "Subject", "sortable": true },
-                    { "field": "priority", "label": "Priority", "format": "custom", "sortable": true },
-                    { "field": "status", "label": "Status", "format": "custom", "sortable": true },
+                    { "field": "priority", "label": "Priority", "format": "custom" },
+                    { "field": "status", "label": "Status", "format": "custom" },
                     { "field": "requester", "label": "Requester", "sortable": true },
                     { "field": "assignee", "label": "Assignee", "sortable": true },
                     { "field": "updatedAt", "label": "Last activity", "format": "datetime", "sortable": true }

@@ -314,20 +314,20 @@ test('narrowing the list from the page: priority, status, both, a search and Cle
   await readOnceMore(app, n++, listQuery([{ field: 'status', op: 'eq', value: 'pending' }]));
   await showsTickets(page, listed((x) => x.status === 'pending'), 'the tickets waiting on the customer');
   assert.ok(shown(page).every((r) => r[2] === 'pending'));
-  assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'any'), { ok: true });
-  await readOnceMore(app, n++, listQuery([]));
+  assert.deepEqual(await page.input({ control: 'choice', text: 'Status' }, 'active'), { ok: true });
+  await readOnceMore(app, n++, listQuery([ACTIVE]));
 
-  // The search is applied when submitted, trimmed, and finds the words as written, capitals and all.
+  // The search is applied when submitted, trimmed, and finds the words in any letter case.
   await page.input({ control: 'textInput' }, '  refund ');
   await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === '  refund ', 'the words to be typed');
   assert.equal(await pageReadCount(app), n, 'typing alone does not search');
   assert.deepEqual(await page.submit(), { ok: true });
-  await readOnceMore(app, n++, listQuery([{ field: 'subject', op: 'contains', value: 'refund' }]));
-  const refunds = listed((x) => x.subject.includes('refund'));
-  await showsTickets(page, refunds, 'the tickets whose subject says refund');
-  assert.equal(refunds.length, 5);
-  assert.ok(shown(page).every((r) => String(r[0]).includes('refund')));
-  assert.equal(shown(page).some((r) => r[0] === 'Refund not received for order'), false, 'a subject that starts with a capital is not found by the word in small letters');
+  await readOnceMore(app, n++, listQuery([ACTIVE, { field: 'subject', op: 'contains', value: 'refund' }]));
+  const refunds = listed((x) => isActive(x) && x.subject.toLowerCase().includes('refund'));
+  assert.ok(refunds.some((x) => x.subject.includes('refund')) && refunds.some((x) => !x.subject.includes('refund')), 'the sample writes the word both with and without a capital');
+  await showsTickets(page, refunds, 'every open ticket whose subject says refund, in any case');
+  assert.ok(shown(page).every((r) => String(r[0]).toLowerCase().includes('refund')));
+  assert.ok(shown(page).some((r) => r[0] === 'Refund not received for order'), 'a subject that starts with a capital is found by the word in small letters');
 
   assert.deepEqual(await page.press({ control: 'button', text: 'Clear filters' }), { ok: true });
   await readOnceMore(app, n++, listQuery([ACTIVE]));
@@ -386,7 +386,7 @@ test('ordering the list by a column, both ways: the help desk orders every page,
   await showsTickets(page, listed(isActive), 'page 2', 2);
   let n = (await pageQueries(app, 2)).length;
 
-  for (const field of ['subject', 'priority', 'status', 'requester', 'assignee', 'updatedAt']) {
+  for (const field of ['subject', 'requester', 'assignee', 'updatedAt']) {
     for (const direction of ['asc', 'desc']) {
       assert.deepEqual(await page.event({ control: 'table' }, 'sort', { field, direction }), { ok: true }, `${field} ${direction}`);
       await readOnceMore(app, n++, listQuery([ACTIVE], [{ field, direction }]));
@@ -394,11 +394,12 @@ test('ordering the list by a column, both ways: the help desk orders every page,
       assert.deepEqual(table(page).props['sort'], { field, direction });
     }
   }
-  // Priorities are words, ordered as text: from the top, Urgent, Normal, Low, then High.
-  await page.event({ control: 'table' }, 'sort', { field: 'priority', direction: 'desc' });
-  await readOnceMore(app, n++, listQuery([ACTIVE], [{ field: 'priority', direction: 'desc' }]));
-  await showsTickets(page, listed(isActive, { field: 'priority', direction: 'desc' }), 'by priority, from the top');
-  assert.deepEqual([...new Set(shown(page).map((r) => r[1]))], ['urgent', 'normal'], 'the nine urgent tickets, then normal ones');
+  // Priority and status are stored as words whose order as text means nothing to a person: neither column offers an order, and the action refuses both.
+  const columns = table(page).props['columns'] as { field: string; sortable?: boolean }[];
+  assert.deepEqual(columns.filter((c) => c.sortable === true).map((c) => c.field), ['subject', 'requester', 'assignee', 'updatedAt']);
+  for (const field of ['priority', 'status']) {
+    assert.equal(code(await page.event({ control: 'table' }, 'sort', { field, direction: 'asc' })), 'action.invalidInput', field);
+  }
   // Tickets nobody is assigned to come first in ascending order.
   await page.event({ control: 'table' }, 'sort', { field: 'assignee', direction: 'asc' });
   await readOnceMore(app, n++, listQuery([ACTIVE], [{ field: 'assignee', direction: 'asc' }]));
@@ -782,8 +783,8 @@ test('what persists across a restart: the filters and the order, but not the pag
   const app = await open(t);
   const page = app.page;
   const byRequester = { field: 'requester', direction: 'desc' };
-  const found = listed((x) => x.subject.includes('not'), byRequester);
-  assert.equal(found.length, 51, 'two pages of tickets whose subject says not');
+  const found = listed((x) => x.subject.toLowerCase().includes('not'), byRequester);
+  assert.equal(Math.ceil(found.length / 50), 2, 'two pages of tickets whose subject says not');
   await page.input({ control: 'choice', text: 'Status' }, 'any');
   await page.input({ control: 'textInput' }, 'not');
   await page.waitFor((p) => p.get({ control: 'textInput' }).props['value'] === 'not', 'the words to be typed');

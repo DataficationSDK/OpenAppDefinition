@@ -428,39 +428,48 @@
       "navigation": [
         {
           "view": "overview",
-          "label": "Overview"
+          "label": "Overview",
+          "icon": "home"
         },
         {
           "view": "words",
-          "label": "Words and figures"
+          "label": "Words and figures",
+          "icon": "file"
         },
         {
           "view": "inputs",
-          "label": "Inputs"
+          "label": "Inputs",
+          "icon": "edit"
         },
         {
           "view": "actions",
-          "label": "Forms and actions"
+          "label": "Forms and actions",
+          "icon": "check"
         },
         {
           "view": "data",
-          "label": "Lists and tables"
+          "label": "Lists and tables",
+          "icon": "menu"
         },
         {
           "view": "charts",
-          "label": "Charts"
+          "label": "Charts",
+          "icon": "image"
         },
         {
           "view": "diagrams",
-          "label": "Diagrams"
+          "label": "Diagrams",
+          "icon": "share"
         },
         {
           "view": "layout",
-          "label": "Layout"
+          "label": "Layout",
+          "icon": "copy"
         },
         {
           "view": "canvas",
-          "label": "Canvas"
+          "label": "Canvas",
+          "icon": "location"
         }
       ],
       "views": {

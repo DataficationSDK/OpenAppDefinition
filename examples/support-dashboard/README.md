@@ -6,7 +6,7 @@
 
 A team dashboard over the help desk's ticket collection, with two sections.
 
-- **Tickets** leads with four figures in its title band (open, urgent and unassigned tickets, and the age of the oldest one) and when they were last updated. Below them, the list can be narrowed by priority, status and words in the subject, ordered by any column and paged. Priority and status are badges in words ("High", "Waiting on customer"). Picking a row opens the ticket beside the list, titled by its subject, with its requester, assignee, the date it was opened, how it came in, its number and its last activity.
+- **Tickets** leads with four figures in its title band (open, urgent and unassigned tickets, and the age of the oldest one) and when they were last updated. Below them, the list can be narrowed by priority, status and words in the subject, ordered by subject, requester, assignee or last activity, and paged. Priority and status are badges in words ("High", "Waiting on customer"). Picking a row opens the ticket beside the list, titled by its subject, with its requester, assignee, the date it was opened, how it came in, its number and its last activity.
 - **Overview** shows the same figures and a stacked bar chart of open tickets by priority, split into those waiting on the team and those waiting on the customer. Picking a bar narrows the list to that priority and goes to Tickets.
 
 Both the counts and the list refresh every hour while the dashboard is open. The app never changes a ticket. An agent gets one tool, `findTickets`, and the counts as resources. `findTickets` refuses a priority or a status the page does not offer, as the page's filters do.
@@ -40,6 +40,5 @@ Open the address it prints and allow reading the tickets; they come from `sample
 
 - Counting is capped at the 500 most recently updated open tickets: the figures and the chart are worked out in expressions from one `list` read, and a source is a single call. The records contract also has `count` and `aggregate`, which count in the help desk itself; this app does not use them. When there are more than 500 open tickets, the Overview says so under the chart. See the friction log.
 - `sample-data.json` gives the help desk's tickets under `$records`: 240 tickets, 190 of them open, every priority and status among them, and no urgent ticket closed. The host's own records provider answers every read from them, so the filters, the search, the order and the pages show what a help desk holding those tickets would. The header then reads 190 open, 9 urgent and 34 unassigned.
-- The search finds the words as they are written, capitals included, as the records contract's `contains` compares: `refund` does not find "Refund not received for order".
-- Priorities are ordered as words, so ordering by priority from the top gives Urgent, Normal, Low and then High.
+- Priority and status cannot be ordered: the help desk would order their stored words as text (high, low, normal, urgent), which means nothing to a person. Both remain filters.
 - The tickets' dates are fixed, in October and November 2026, so the age of the oldest open ticket, and how long ago each ticket last changed, grow as the calendar moves on.

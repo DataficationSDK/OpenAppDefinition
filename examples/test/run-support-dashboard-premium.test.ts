@@ -28,7 +28,7 @@ const CHART_ITEMS = [
   { label: 'Low', waitingOnUs: 28, waitingOnCustomer: 11 },
 ];
 /** The help desk's tickets as the sample gives them, in the order they were created. */
-const TICKETS = (exampleSample(EXAMPLE)['helpdesk'] as { $records: { subject: string; priority: string }[] })['$records'];
+const TICKETS = (exampleSample(EXAMPLE)['helpdesk'] as { $records: { subject: string; priority: string; requester: string }[] })['$records'];
 
 interface ReportItem {
   kind: string;
@@ -117,7 +117,7 @@ async function visit(app: Driven, chartId: string): Promise<{ screens: string[];
   screens.push(page.text());
   await step(() => page.event(chartId, 'select', { index: 2, series: 'waitingOnUs' }), 1);
   await step(() => page.input({ control: 'choice', text: 'Status' }, 'any'), 1);
-  await step(() => page.event({ control: 'table' }, 'sort', { field: 'priority', direction: 'asc' }), 1);
+  await step(() => page.event({ control: 'table' }, 'sort', { field: 'requester', direction: 'asc' }), 1);
   await step(() => page.event({ control: 'table' }, 'page', { page: 2 }), 1);
   assert.deepEqual(await page.event({ control: 'table' }, 'select', { index: 4 }), { ok: true });
   await page.waitForView('ticket');
@@ -193,18 +193,19 @@ test('the dashboard works as before: the same visit gives the same screens and t
   // And the queries are what each step asks for.
   const normal = { field: 'priority', op: 'eq', value: 'normal' };
   const invoice = { field: 'subject', op: 'contains', value: 'invoice' };
-  const byPriority = [{ field: 'priority', direction: 'asc' }];
+  const byRequester = [{ field: 'requester', direction: 'asc' }];
   assert.deepEqual(a.queries.slice(1), [
     { filter: [ACTIVE], sort: NEWEST, limit: 50, cursor: null },
     { filter: [normal, ACTIVE], sort: NEWEST, limit: 50, cursor: null },
     { filter: [normal], sort: NEWEST, limit: 50, cursor: null },
-    { filter: [normal], sort: byPriority, limit: 50, cursor: null },
-    { filter: [normal], sort: byPriority, limit: 50, cursor: '<cursor>' },
-    { filter: [normal, invoice], sort: byPriority, limit: 50, cursor: null },
-    { filter: [ACTIVE], sort: byPriority, limit: 50, cursor: null },
+    { filter: [normal], sort: byRequester, limit: 50, cursor: null },
+    { filter: [normal], sort: byRequester, limit: 50, cursor: '<cursor>' },
+    { filter: [normal, invoice], sort: byRequester, limit: 50, cursor: null },
+    { filter: [ACTIVE], sort: byRequester, limit: 50, cursor: null },
   ], 'clearing the filters keeps the order');
-  // Every ticket on the list is normal, so the order by priority is the order they came in: the fifth row of page 2 is the 55th.
-  const fifth = TICKETS.filter((x) => x.priority === 'normal')[54]!.subject;
+  // The normal tickets ordered by requester, by code point with ties in the order they came in: the fifth row of page 2 is the 55th.
+  const byName = (x: { requester: string }, y: { requester: string }): number => (x.requester === y.requester ? 0 : x.requester < y.requester ? -1 : 1);
+  const fifth = TICKETS.filter((x) => x.priority === 'normal').sort(byName)[54]!.subject;
   assert.ok(a.screens[6]!.startsWith(`# Tickets\n# ${fifth}\n`), 'the ticket beside the list');
 });
 
