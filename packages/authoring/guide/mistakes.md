@@ -162,6 +162,14 @@ The message of `prop.unknown` names the props the control has. A text field's ex
 
 Fix: `"hint": "Such as Middlemarch"`.
 
+A chart's names are its own: what the values are is `valueLabel`, not `"yLabel"`, with `unit` for what they count; the categories are `categoryLabel`, not `"xLabel"`; a target line is `goal`, not `"target"`; and a series has no `"kind"`, as one chart draws one kind. The message lists the chart's props:
+
+```json wrong=water#/surfaces/visual/views/home/body/children/1 expect=prop.unknown
+{ "control": "core:chart", "props": { "kind": "bar", "label": "Glasses by day", "category": "day", "items": [{ "day": "Mon", "glasses": 6 }], "series": [{ "field": "glasses", "label": "Glasses" }], "yLabel": "Glasses", "target": 8 } }
+```
+
+Fix: `"valueLabel": "Glasses", "unit": "glasses", "goal": { "value": 8, "label": "Daily goal" }`.
+
 **`view.headingRepeatsTitle`** (warning): the view begins with a heading that says its `title` again. The host already draws the title as the page's heading, so the words show twice. Fix: remove the heading.
 
 ```json wrong=water#/surfaces/visual/views/home/body/children/0 expect=view.headingRepeatsTitle

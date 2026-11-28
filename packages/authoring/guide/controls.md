@@ -40,6 +40,7 @@ Things to know:
 { "control": "core:choice", "props": { "label": "Item", "options": "=state.items.map(i, {value: i.id, label: i.name})" } }
 ```
 
+- **Charts.** Say what the numbers are: `unit` for what they count (`"hours"`, `"kg"`; money and percentages take `format` instead) and `valueLabel` for what they are, with `categoryLabel` for the categories. For a ranking or long category names, lay bars on their side with `"orientation": "horizontal"`. Show a target on a bar, line or area chart with `"goal": { "value": 40, "label": "Weekly target" }`.
 - **Tables.** With `complete` true (the default) the host sorts and pages `items` itself. `selected` holds the `itemKey` values of picked rows. A column shows its field as it is. For a stored code in words, give each element the words in a field of their own (see `flows`), or draw them in the `cell` slot of a `"format": "custom"` column, as the reading list does.
 - **Images.** `core:image` `source` and a canvas `image` shape are remote props: a web address there needs a grant (see `capabilities`).
 - **Variants.** `variant` names a preset of props from the design system. You can always set the props themselves instead, which works with every design system.
