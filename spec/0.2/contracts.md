@@ -35,6 +35,30 @@ A **catalog** is a versioned, publishable JSON document (`*.oadcatalog.json`) th
 
 The core catalog, `org.openappdefinition.core` in `catalogs/core/`, is described for readers in `catalogs/core/README.md`, generated from the catalog. It is the reference for the core controls with their props, events and slots, and for the core capabilities with their operations and scopes. Sections 8 and 9 below settle how those controls and capabilities behave where their declarations do not say.
 
+**Known values.** A type in a catalog's `types` whose `type` is `string` MAY carry `known`: a list of 1 to 256 distinct strings, each 1 to 64 characters long, that are the values every implementation of the catalog should know. Each of them MUST be a value of the type itself, matching its `pattern` and within its `minLength` and `maxLength` (`type.invalid`). Such a type takes only `type`, `known`, `pattern`, `minLength`, `maxLength`, `default`, `description` and `title`, and `known` appears nowhere else: not inside another type, not on a field's own type, and not in a definition. A contract's field refers to the type by name, as `Name`, or as `alias:Name` from another catalog.
+
+`known` never refuses a value. Any string that is a value of the rest of the type is valid wherever the type is expected, and an implementation MAY know more values than the list holds. A host gives each known value its meaning and treats a value it does not know as the type's `description` says. A checker warns where a definition gives a control prop of such a type a literal value outside the list (`value.notKnown`, `validation.md` section 6), and names the known values nearest to it by spelling; the definition stays valid, and a value given by an expression is not checked. A catalog MAY add values to `known` in a minor version, since no value becomes invalid; removing one is breaking.
+
+```json
+{
+  "oadCatalog": "0.2",
+  "id": "com.example.weather",
+  "version": "1.0.0",
+  "meta": { "name": "Weather", "description": "Forecasts and the words for them." },
+  "types": {
+    "Sky": {
+      "description": "What the sky does. A host draws each known value with a picture of its own; it shows another value as its words.",
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9]*$",
+      "known": ["clear", "cloudy", "rain", "snow", "storm"]
+    }
+  },
+  "contracts": {}
+}
+```
+
+The core catalog's `IconName` is such a type, and its `known` list is the **icon vocabulary**: the names every host draws a symbol for. The core `icon` control's `name`, the core `button`'s `icon`, a definition's `meta.icon` and the `icon` of a main section (core.md section 12.2) all take an `IconName`.
+
 **Names.** Contract names, and the names of props, outputs, events, slots, slot scope variables, operations, config fields, token and variant names, follow the name rule of core.md section 3. Scope names are one or more such names joined by dots (`transactions.read`).
 
 A catalog MAY be **private**: scoped to an organization and distributed through that organization's host configuration. Private and public catalogs share one format, so a private catalog is published later by changing where it is hosted, not what it contains.
@@ -240,7 +264,7 @@ This section settles behaviour that a control's props and events do not show on 
 - **link.** `link` declares the event `activate`, with payload `{}`, raised when the person follows it. For a `view` link the host opens the view with `input` as a `navigate` step would; for a `url` link it shows the destination before leaving the app.
 - **canvas.** Positions in a scene and in `pointer` events are fractions of the canvas: `x` of its width from the left edge, `y` of its height from the top. Lengths that do not follow one axis (a radius, a stroke width, a text size) are fractions of the width, so hit testing uses `aspect`. `target` is the `id` of the topmost shape with an `id` under the pointer, or `null`. In a scene, only the `source` of an `image` shape can cause a fetch, and it is the address the egress rule applies to (core.md section 6.3).
 - **chart.** A `unit`, the chart's or a series' own, which overrides it, is shown after each plain number exactly as written: a host neither translates it nor makes it plural, and the number keeps the person's notation. A value whose format is `currency` or `percent` is shown without it, and the host reports a view diagnostic. `categoryLabel` and `valueLabel` say what the axes show (for `scatter` the category axis is the horizontal number); a `pie` has no axes, so they are only read aloud and head the columns of the data's table. `orientation: "horizontal"` applies to `bar`, stacked or not: the categories run down the side with the first at the top, and the values along the bottom. A host MAY draw only the first categories of a long horizontal chart when it says so to the person and in a view diagnostic, and the data's table holds them all. A `goal` of a `bar`, `line` or `area` chart is drawn across the plot at its value, which the value axis always includes; in a stacked chart it is compared with the whole stack. `orientation` with another kind, and `goal` with `pie` or `scatter`, are ignored with a view diagnostic. The unit, what the axes show and the goal are part of what assistive technology and a voice surface are told.
-- **icon.** An icon whose `name` the host does not know shows no symbol; its `label`, if any, is still given to assistive technology.
+- **icon.** Every host draws a symbol for each name of the icon vocabulary (section 1). An icon whose `name` the host does not know shows no symbol; its `label`, if any, is still given to assistive technology.
 - **actions.** The `actions` slot of `group`, `chart`, `table`, `list`, `canvas` and `diagram` is drawn on the line of the control's title (a group's `title`, the others' `label`; a `table`, `list` or `canvas` that has actions shows its `label` as that title), at its trailing end, or under the title when the line has no room for both. An `alert` draws its actions after its message, apart from its control to dismiss it. Assistive technology meets them after the title and before the content, as the control's own. A surface without a visual form offers them by their labels after the control's summary.
 - **button.** With `iconOnly` true and an `icon` the host draws the icon alone; the `label` stays the accessible name and is shown when the pointer rests on the button or keyboard focus is on it. Without an `icon` it draws the label (`prop.iconOnlyWithoutIcon`). While the handler of a press has not finished, the host does not raise `press` again from the same button, and after a short wait shows that the button is working, without changing its size; a form's submit action behaves the same. A label that does not fit the button's place wraps onto more lines.
 - **text.** `format` is `plain` (the default) or `markdown`. A plain text shows its `value` as it is. A markdown text reads the subset of Markdown below, the same on every host, and shows everything else as the characters it is. `style` sets the size and weight of ordinary text in both formats.

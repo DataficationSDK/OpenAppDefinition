@@ -33,8 +33,8 @@
       "$ref": "#/$defs/uses"
     },
     "types": {
-      "description": "Optional shared type definitions, referenced from contracts by name and from definitions as alias:TypeName.",
-      "$ref": "common.schema.json#/$defs/types"
+      "description": "Optional shared type definitions, referenced from contracts by name and from definitions as alias:TypeName. A string type among them may list its known values.",
+      "$ref": "#/$defs/types"
     },
     "contracts": {
       "description": "Contracts keyed by contract name.",
@@ -45,6 +45,47 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "types": {
+      "title": "catalog types",
+      "description": "An object of type name to restricted JSON Schema object, or to a string type with known values.",
+      "type": "object",
+      "propertyNames": { "$ref": "common.schema.json#/$defs/typeName" },
+      "additionalProperties": { "$ref": "#/$defs/catalogType" }
+    },
+    "catalogType": {
+      "title": "catalog type",
+      "description": "A type of a catalog: a string type with known values when it has known, otherwise a restricted JSON Schema object.",
+      "if": { "type": "object", "required": ["known"], "properties": { "known": true } },
+      "then": { "$ref": "#/$defs/knownStringType" },
+      "else": { "$ref": "common.schema.json#/$defs/typeSchema" }
+    },
+    "knownStringType": {
+      "title": "string type with known values",
+      "description": "A string type that lists the values every implementation should know. Any other string that conforms to the type is a valid value too.",
+      "type": "object",
+      "required": ["type", "known"],
+      "properties": {
+        "type": {
+          "description": "Always string.",
+          "const": "string"
+        },
+        "known": {
+          "description": "The values every implementation should know: 1 to 256 distinct strings of 1 to 64 characters, each conforming to the type. Other values are allowed.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "pattern": { "description": "A pattern every value and every known value must match, in the restricted pattern dialect of the expression language.", "$ref": "common.schema.json#/$defs/typeSchema/properties/pattern" },
+        "minLength": { "description": "Minimum length of a value.", "$ref": "common.schema.json#/$defs/typeSchema/properties/minLength" },
+        "maxLength": { "description": "Maximum length of a value.", "$ref": "common.schema.json#/$defs/typeSchema/properties/maxLength" },
+        "default": { "description": "The value assumed when none is given.", "$ref": "common.schema.json#/$defs/typeSchema/properties/default" },
+        "description": { "description": "Plain-language description of the value.", "$ref": "common.schema.json#/$defs/typeSchema/properties/description" },
+        "title": { "description": "Short human-readable title.", "$ref": "common.schema.json#/$defs/typeSchema/properties/title" }
+      },
+      "additionalProperties": false
+    },
     "uses": {
       "title": "catalog uses",
       "description": "References to other catalogs. The graph of catalogs using catalogs must be acyclic.",

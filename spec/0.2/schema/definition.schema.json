@@ -135,7 +135,7 @@
           "uniqueItems": true
         },
         "icon": {
-          "description": "A semantic icon name, as taken by an icon control.",
+          "description": "A name of the core catalog's icon vocabulary (its type IconName), as an icon control's name takes. A host that does not know the name shows no symbol.",
           "$ref": "common.schema.json#/$defs/text"
         },
         "homepage": {
@@ -1858,7 +1858,7 @@
           "$ref": "common.schema.json#/$defs/dynamicValue"
         },
         "icon": {
-          "description": "A semantic icon name, as meta.icon takes.",
+          "description": "A name of the core catalog's icon vocabulary, as meta.icon takes. A host that does not know the name shows no symbol.",
           "$ref": "common.schema.json#/$defs/text"
         },
         "when": {

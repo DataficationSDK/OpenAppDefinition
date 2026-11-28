@@ -224,6 +224,8 @@ These are defined in `expressions.md`.
 
 **Type schemas** gain `minItems`, `maxItems` and `uniqueItems`. *No change.*
 
+**Known values and the icon vocabulary.** A string type in a catalog's `types` MAY list `known`, the values every implementation should know (`contracts.md` section 1). It never refuses a value: a checker warns about a literal value outside the list (`value.notKnown`) and names the nearest known values by spelling. The core catalog's `IconName` is such a type, and its list is the icon vocabulary that `meta.icon`, a main section's `icon`, the `icon` control's `name` and a `button`'s `icon` take; the vocabulary gains `chart`, `dashboard`, `list`, `table`, `folder`, `tag`, `inbox` and `money`. *No change needed: a name outside the list is still valid, shows no symbol as before, and is now told.*
+
 **Digests and sidecars.** The digest of a resource that is not JSON, such as a code module or a control implementation, is `sha256-` and the base64url SHA-256 of its bytes; 0.1 defined digests only for JSON. A signature sidecar is named after the document's file name with `.json` replaced by `.sig.json`. Fetching a control's implementation module, or a code module's `module.uri`, is the host's act at install, checked against its digest, and is not egress. *0.1 sidecars* named otherwise must be renamed; digests of JSON documents are unchanged.
 
 **The core catalog README** is now named by the specification as the reference for core controls, their props and the core capabilities.

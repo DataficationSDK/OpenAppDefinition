@@ -83,7 +83,7 @@ Only `oad`, `id`, `version` and `meta` are required. Every other key defaults to
 | `oad` | Spec version the document targets, `MAJOR.MINOR`. `0.2` for this specification (section 16). |
 | `id` | Globally unique identifier in reverse-DNS form, lowercase, segments of `[a-z0-9-]`, at least two segments. |
 | `version` | Semantic version (semver 2.0.0) of this definition. |
-| `meta` | `name` (required), `description` (required), and optional `authors` (array of strings), `license` (SPDX expression), `tags` (array of strings), `icon` (a semantic icon name, as taken by an icon control), `homepage` (absolute URI), `derivedFrom` (`{ "id", "version", "digest" }` with `digest` optional, set when a definition is forked or remixed). |
+| `meta` | `name` (required), `description` (required), and optional `authors` (array of strings), `license` (SPDX expression), `tags` (array of strings), `icon` (a name of the core catalog's icon vocabulary, its type `IconName`, as an icon control's `name` takes; `contracts.md` section 1), `homepage` (absolute URI), `derivedFrom` (`{ "id", "version", "digest" }` with `digest` optional, set when a definition is forked or remixed). |
 
 ### 3.2 Values and expressions
 
@@ -107,7 +107,7 @@ A **type reference** is either a string shorthand or a JSON Schema object.
 - A name defined in this document's `types`: `Transaction`.
 - A type defined by a catalog, written `alias:TypeName` with an alias from `uses.catalogs`: `finance:Transaction`.
 - Suffix `[]` for a list and `?` for nullable, list first: `Transaction[]`, `string?`, `finance:Transaction[]?`. At most one of each is allowed; deeper nesting needs a named type.
-- A JSON Schema object (2020-12) restricted to: `type` (a JSON type name, or an array of them such as `["string", "null"]`), `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `enum`, `const`, `oneOf`, `format` (`date`, `date-time`, `duration` or `uri`), `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `default`, `description`, `title` and `$ref`. A `$ref` is `#/types/Name` for a type in the same document or, in a definition or in a catalog that declares `uses.catalogs`, `alias:TypeName` for a catalog type, and MAY appear wherever a schema object may, including inside `items` and `properties`. Members of `oneOf` SHOULD be objects told apart by a `const` property, so hosts and people can name the variants. The one other accepted pattern is a nullable reference: a `$ref` beside `{ "type": "null" }`. Any other JSON Schema keyword is an error.
+- A JSON Schema object (2020-12) restricted to: `type` (a JSON type name, or an array of them such as `["string", "null"]`), `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `enum`, `const`, `oneOf`, `format` (`date`, `date-time`, `duration` or `uri`), `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `default`, `description`, `title` and `$ref`. A `$ref` is `#/types/Name` for a type in the same document or, in a definition or in a catalog that declares `uses.catalogs`, `alias:TypeName` for a catalog type, and MAY appear wherever a schema object may, including inside `items` and `properties`. Members of `oneOf` SHOULD be objects told apart by a `const` property, so hosts and people can name the variants. The one other accepted pattern is a nullable reference: a `$ref` beside `{ "type": "null" }`. Any other JSON Schema keyword is an error. A string type in a catalog's `types` MAY also carry `known` (`contracts.md` section 1).
 - A `pattern` is written in the restricted pattern dialect of `expressions.md`, section "Patterns", which can be matched in time linear in the input. A pattern outside the dialect is an error (`type.invalid`).
 
 `types` is an object of type name to JSON Schema object.
@@ -794,7 +794,7 @@ A **view** has these fields. `start` names the first view; when the app lists ma
 
 ```json
 "navigation": [
-  { "view": "activity", "label": "Activity", "icon": "bell" },
+  { "view": "activity", "label": "Activity", "icon": "notification" },
   { "group": "Channels", "sections": [
     { "each": { "in": "state.channels", "as": "c", "key": "c.id" }, "view": "channel", "with": { "id": "=c.id" }, "label": "=c.name", "count": "=state.messages.count(m, m.channelId == c.id && !m.read)" },
     { "view": "newChannel", "label": "New channel", "icon": "add" }
@@ -808,7 +808,7 @@ The list holds 1 to 12 entries. Each entry is a **section**, a **repeated sectio
 | --- | --- |
 | `view` | A declared view. Required. |
 | `label` | Dynamic value giving the section's name. Required. |
-| `icon` | A semantic icon name, as `meta.icon` takes. Optional. |
+| `icon` | A name of the core catalog's icon vocabulary, as `meta.icon` takes. A host that does not know the name shows no symbol. Optional. |
 | `when` | *Expression*. The section is offered only while it is `true`. Optional. |
 | `with` | Dynamic value: the input the section opens its view with, as the `with` of a `navigate` step. It MUST give every required input of the view and MUST fit the view's input as a `navigate` step's `with` does. Without it the view is opened with no input, so its view MUST then take no required input. Optional. |
 | `count` | Dynamic value giving a whole number not below zero, or `null`: how many things wait in the section, such as unread messages or open tasks. Optional. |
