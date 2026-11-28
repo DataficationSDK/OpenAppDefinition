@@ -27,8 +27,10 @@ async function loadExample(name: string, config: Partial<HostConfig> = {}): Prom
     const m = capabilityContract(checked.linked!, alias);
     if (m === undefined) continue;
     const handlers: Record<string, () => unknown> = {};
+    // Records a sample gives under `$records` stand in for one unfiltered page of a list; the providers package answers them truly.
+    const records = sample[alias]?.['$records'];
     for (const op of Object.keys(m.contract.interface.operations ?? {})) {
-      const data = sample[alias]?.[op];
+      const data = Array.isArray(records) && op === 'list' ? { items: records, next: null, total: records.length } : sample[alias]?.[op];
       handlers[op] = () => {
         if (data === undefined) throw new Error(`no sample output for ${alias}.${op}`);
         return structuredClone(data);
