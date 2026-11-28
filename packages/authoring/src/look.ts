@@ -46,6 +46,19 @@ export type LookAct =
   | { press: string; in?: string; nth?: number }
   /** Write a value to the input with this accessible name; a choice takes an option's value or its label. `in` and `nth` as for `press`. */
   | { set: string; value: unknown; in?: string; nth?: number }
+  /**
+   * Select a row of the list or the table with this accessible name, by its number from 1 in the order the screen prints the rows,
+   * as a person's press on the row selects it. Only a list or a table whose selection the app takes can be selected in.
+   */
+  | { select: string; row: number; nth?: number }
+  /**
+   * Press on the canvas with this accessible name, as a person's pointer does. `grid` lays columns and rows over the canvas
+   * (a number for as many of each, or `[columns, rows]`), and each of `cells` is `[column, row]`, counted from 0 at the top left;
+   * the canvas is pressed at the middle of each cell. Each cell is pressed and released in turn; with `drag`, the pointer is
+   * pressed at the first cell, moved through the others in order and released at the last. Only a canvas that takes the pointer
+   * can be painted on. For both, `nth` (from 1) picks among controls of the name, counted in the order the screen prints them.
+   */
+  | { paint: string; grid: number | [number, number]; cells: [number, number][]; drag?: boolean; nth?: number }
   /** Go on as another of the look's `people`, by id: the same app, with what the others did to it, on that person's screen. */
   | { as: string }
   /**
@@ -104,6 +117,12 @@ export interface LookScreen {
    * otherwise it is one more than the screen before it.
    */
   number?: number;
+  /**
+   * The main section chosen on this screen, by its id as `sections` lists it; `null` when the app has main sections and none of
+   * them is chosen (a view that is not a section's is at the bottom), and absent when the app has none. Each screen says its own,
+   * since an act may choose another.
+   */
+  section?: string | null;
 }
 
 export interface LookResult {
@@ -142,7 +161,12 @@ export interface LookResult {
   };
   /** Every request the definition declares, each in the words the permission sheet uses, and how this look answered it: `not asked` when nothing the look did needed it. */
   asked: { key: string; required: boolean; text: string; answer: 'allowed' | 'declined' | 'not asked' }[];
-  sections: { id: string; label: string }[];
+  /**
+   * The main sections offered as the app opened, in order: each by its id and label, the heading of the group it is in when it is in
+   * one (each at most 200 characters), and how many things wait in it then, when that is above zero. Which one is chosen is said
+   * by each screen (`LookScreen.section`).
+   */
+  sections: { id: string; label: string; group?: string; count?: number }[];
   /** How many sections there are beyond those in `sections`, left out to keep the look within `maxChars`. */
   sectionsBeyond?: number;
   /**
@@ -166,6 +190,13 @@ export interface LookResult {
 
 /** Acts done in one look, at most. */
 export const MAX_ACTS = 40;
+/** The largest row number a `select` act gives, and the largest `nth` of an act. */
+export const MAX_SELECT_ROW = 10_000;
+export const MAX_NTH = 10_000;
+/** Cells one `paint` act presses, at most: a picture of 16 by 16 in one act. */
+export const MAX_PAINT_CELLS = 256;
+/** Columns, and rows, of the grid a `paint` act lays over a canvas, at most. */
+export const MAX_PAINT_GRID = 1000;
 /** Characters of screen text returned by default, and at most. */
 export const DEFAULT_MAX_CHARS = 60_000;
 export const MAX_MAX_CHARS = 1_000_000;
@@ -305,6 +336,65 @@ function longerThan(value: unknown, limit: number): boolean {
   return false;
 }
 
+/** A whole number from `min` to `max`. */
+function whole(v: unknown, min: number, max: number): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+}
+
+/** Why a `select` act is not one a look takes, by its shape and bounds alone; undefined when it is. */
+export function selectProblem(act: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(act);
+  if (!keys.every((k) => k === 'select' || k === 'row' || k === 'nth') || !keys.includes('row')) return 'a select act is { "select": "Layers", "row": 2 }, with "nth" when several have the name, and no other fields';
+  if (typeof act['select'] !== 'string') return 'select names a list or a table by its label, as a text';
+  if (act['select'].length > MAX_ACT_TEXT) return `select is ${act['select'].length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
+  if (!whole(act['row'], 1, MAX_SELECT_ROW)) return `row must be a whole number from 1 to ${MAX_SELECT_ROW}`;
+  if (act['nth'] !== undefined && !whole(act['nth'], 1, MAX_NTH)) return `nth must be a whole number from 1 to ${MAX_NTH}`;
+  return undefined;
+}
+
+/** A `paint` act as it is done: the canvas's name, the grid over it, the cells in order, and whether they are one drag. */
+export interface PaintPlan {
+  name: string;
+  columns: number;
+  rows: number;
+  cells: [number, number][];
+  drag: boolean;
+  nth?: number;
+}
+
+/**
+ * A `paint` act as it is done, or why it is not one a look takes, by its
+ * shape and bounds alone: the count of cells is checked before any cell is
+ * read, and each column and row is a whole number inside the grid.
+ */
+export function paintPlan(act: Record<string, unknown>): PaintPlan | string {
+  const keys = Object.keys(act);
+  if (!keys.every((k) => ['paint', 'grid', 'cells', 'drag', 'nth'].includes(k)) || !keys.includes('grid') || !keys.includes('cells')) return 'a paint act is { "paint": "Picture", "grid": 16, "cells": [[3, 4], [4, 4]] }, with "drag": true when the cells are one drag, "nth" when several have the name, and no other fields';
+  const name = act['paint'];
+  if (typeof name !== 'string') return 'paint names a canvas by its label, as a text';
+  if (name.length > MAX_ACT_TEXT) return `paint is ${name.length} characters long, and a name is at most ${MAX_ACT_TEXT} characters`;
+  const grid = act['grid'];
+  const gridWords = `grid must be a whole number from 1 to ${MAX_PAINT_GRID}, or [columns, rows] of two such numbers`;
+  let columns: number;
+  let rows: number;
+  if (whole(grid, 1, MAX_PAINT_GRID)) columns = rows = grid;
+  else if (Array.isArray(grid) && grid.length === 2 && whole(grid[0], 1, MAX_PAINT_GRID) && whole(grid[1], 1, MAX_PAINT_GRID)) [columns, rows] = [grid[0], grid[1]];
+  else return gridWords;
+  if (act['drag'] !== undefined && typeof act['drag'] !== 'boolean') return 'drag must be true or false';
+  const nth = act['nth'];
+  if (nth !== undefined && !whole(nth, 1, MAX_NTH)) return `nth must be a whole number from 1 to ${MAX_NTH}`;
+  const cells = act['cells'];
+  if (!Array.isArray(cells) || cells.length === 0) return `cells must be a list of 1 to ${MAX_PAINT_CELLS} cells, each [column, row]`;
+  if (cells.length > MAX_PAINT_CELLS) return `cells lists ${cells.length} cells; one paint act presses at most ${MAX_PAINT_CELLS}, so paint in several acts`;
+  const out: [number, number][] = [];
+  for (let i = 0; i < cells.length; i++) {
+    const c: unknown = cells[i];
+    if (!Array.isArray(c) || c.length !== 2 || !whole(c[0], 0, columns - 1) || !whole(c[1], 0, rows - 1)) return `cell ${i + 1} must be [column, row], a column a whole number from 0 to ${columns - 1} and a row from 0 to ${rows - 1}, for a grid of ${columns} by ${rows}`;
+    out.push([c[0], c[1]]);
+  }
+  return { name, columns, rows, cells: out, drag: act['drag'] === true, ...(typeof nth === 'number' ? { nth } : {}) };
+}
+
 /**
  * Why act `n` cannot be handed to the look's thread, checked by the lengths
  * and counts of its parts alone; undefined when it can. A text longer than
@@ -319,6 +409,15 @@ function actBounds(act: unknown, n: number): string | undefined {
   if (Array.isArray(act)) return `act ${n} is a list; ${shape}`;
   const keys = Object.keys(act);
   if (keys.length > MAX_ACT_KEYS) return `act ${n} has ${keys.length} keys; ${shape}, with at most ${MAX_ACT_KEYS} keys`;
+  // The two acts with numbers and cells are checked whole, their bounds included, before anything runs.
+  if (keys.includes('paint')) {
+    const plan = paintPlan(act as Record<string, unknown>);
+    return typeof plan === 'string' ? `act ${n}: ${plan}` : undefined;
+  }
+  if (keys.includes('select')) {
+    const why = selectProblem(act as Record<string, unknown>);
+    return why === undefined ? undefined : `act ${n}: ${why}`;
+  }
   for (const key of keys) {
     if (key.length > MAX_ACT_KEY) return `act ${n} has a key of ${key.length} characters; a key of an act is at most ${MAX_ACT_KEY}`;
     if (key === 'value') continue;

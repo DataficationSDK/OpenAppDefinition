@@ -449,12 +449,50 @@ function allAskedLines(r: LookResult): string[] {
   return ['asked:', ...r.asked.flatMap(askedLines)];
 }
 
+/** A count of things waiting in a section, as a result may give it: a whole number above zero, else none. */
+function countOf(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined;
+}
+
+/** One section in words: its id, its label, and how many things waited in it as the app opened. */
+function sectionWords(s: LookResult['sections'][number]): string {
+  const count = countOf(s.count);
+  return `${token(text(s.id), 204)} ${said(text(s.label), 204)}${count === undefined ? '' : ` (count ${count} when opened)`}`;
+}
+
+/**
+ * The sections in one line, in order: each by its id, its label and its
+ * count; the sections of one group in square brackets after the word group
+ * and the group's heading, so that where a group ends is plain.
+ */
 function sectionLines(r: LookResult): string[] {
   if (!r.ok) return [];
   const beyond = typeof r.sectionsBeyond === 'number' && Number.isSafeInteger(r.sectionsBeyond) && r.sectionsBeyond > 0 ? r.sectionsBeyond : 0;
-  const listed = r.sections.map((s) => `${token(text(s.id), 204)} ${said(text(s.label), 204)}`).join(', ');
-  const words = r.sections.length === 0 ? (beyond === 0 ? 'none' : `${beyond} not listed`) : `${listed}${beyond > 0 ? ` and ${beyond} more` : ''}`;
+  const parts: string[] = [];
+  for (let i = 0; i < r.sections.length; ) {
+    const group = r.sections[i]!.group;
+    if (typeof group !== 'string') {
+      parts.push(sectionWords(r.sections[i]!));
+      i++;
+      continue;
+    }
+    const inner: string[] = [];
+    for (; i < r.sections.length && r.sections[i]!.group === group; i++) inner.push(sectionWords(r.sections[i]!));
+    parts.push(`group ${said(group, 204)} [${inner.join(', ')}]`);
+  }
+  const words = r.sections.length === 0 ? (beyond === 0 ? 'none' : `${beyond} not listed`) : `${parts.join(', ')}${beyond > 0 ? ` and ${beyond} more` : ''}`;
   return [one(`sections: ${words}`, Number.MAX_SAFE_INTEGER)];
+}
+
+/** Which main section a screen shows as chosen, in words after its line: nothing when the app has none. */
+function chosenWords(s: LookScreen): string {
+  if (s.section === undefined) return '';
+  return typeof s.section === 'string' ? ` [section ${token(s.section, 204)} chosen]` : ' [no section chosen]';
+}
+
+/** A screen's own line: its number, what led to it, and the section chosen on it. */
+function screenHead(s: LookScreen, n: number): string {
+  return one(`screen ${n}: ${text(s.after)}${chosenWords(s)}`);
 }
 
 /** What an entry the app keeps is, in plain words. */
@@ -484,7 +522,7 @@ function screenLine(l: string): string {
 }
 
 function screenLines(s: LookScreen, n: number): string[] {
-  return [one(`screen ${n}: ${text(s.after)}`), ...lines(text(s.text)).map(screenLine), ...s.problems.map((p) => `  problem: ${one(p)}`)];
+  return [screenHead(s, n), ...lines(text(s.text)).map(screenLine), ...s.problems.map((p) => `  problem: ${one(p)}`)];
 }
 
 /** The largest screen number a result gives. */
@@ -575,6 +613,7 @@ export function unprinted(s: LookScreen): LookScreen {
   const diagnostics = at < 0 ? [] : ['diagnostics:', ...listed.slice(0, MAX_SHORT_DIAGNOSTICS).map((l) => fitLine(l, MAX_SHORT_LINE)), ...(beyond > 0 ? [`  and ${beyond} more`] : [])];
   const out: LookScreen = { after: s.after, text: [NOT_PRINTED, ...saidLines, ...ended, ...questions, ...permissions, ...diagnostics].join('\n'), problems: s.problems };
   if (s.number !== undefined) out.number = s.number;
+  if (s.section !== undefined) out.section = s.section;
   return out;
 }
 
@@ -646,7 +685,10 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
     const note = `${left} more requests of the app are not listed under asked, to keep what was asked within a third of maxChars`;
     if (!notes.includes(note)) notes.push(note);
   }
-  out.sections = (Array.isArray(r.sections) ? r.sections : []).map((s) => ({ id: cutLine(s.id, 200), label: cutLine(s.label, 200) }));
+  out.sections = (Array.isArray(r.sections) ? r.sections : []).map((s) => {
+    const count = countOf(s.count);
+    return { id: cutLine(s.id, 200), label: cutLine(s.label, 200), ...(typeof s.group === 'string' ? { group: cutLine(s.group, 200) } : {}), ...(count === undefined ? {} : { count }) };
+  });
   if (typeof r.sectionsBeyond === 'number' && Number.isSafeInteger(r.sectionsBeyond) && r.sectionsBeyond > 0) out.sectionsBeyond = r.sectionsBeyond;
   if (Array.isArray(r.keeps)) {
     const scopes = ['shared', 'user', 'device', 'session'] as const;
@@ -664,6 +706,8 @@ function normalized(r: LookResult, maxChars: number): { r: LookResult; own: stri
       problems: (Array.isArray(s.problems) ? s.problems : []).map((p) => one(p, MAX_PROBLEM)),
     };
     if (n !== previous + 1) screen.number = n;
+    if (s.section === null) screen.section = null;
+    else if (s.section !== undefined) screen.section = cutLine(s.section, 200);
     previous = n;
     return screen;
   });
@@ -686,7 +730,7 @@ function endingSize(list: LookScreen[], show: 'all' | 'last'): number {
   const last = list[list.length - 1];
   if (last === undefined || (show === 'all' && last.problems.length === 0)) return 0;
   const n = list.length;
-  return size([one(`screen ${n}: ${last.after}`), `  ${NOT_PRINTED_BUDGET}`, ...last.problems.slice(0, ENDING_PROBLEMS).map((p) => `  problem: ${fitLine(p, SHORTEST_PROBLEM)}`)]) + (n > 1 ? size([leftOutWords(1, n - 1)]) : 0);
+  return size([screenHead(last, n), `  ${NOT_PRINTED_BUDGET}`, ...last.problems.slice(0, ENDING_PROBLEMS).map((p) => `  problem: ${fitLine(p, SHORTEST_PROBLEM)}`)]) + (n > 1 ? size([leftOutWords(1, n - 1)]) : 0);
 }
 
 /** Counts what was left out, for the note that says it. */
@@ -703,7 +747,7 @@ type Count = (n: number, one: string, many: string) => void;
  * `fitResult` makes room for them by taking what comes before them.
  */
 function fitScreen(s: LookScreen, n: number, room: number, gone: string[], count: Count, must = false): { screen: LookScreen; size: number } | undefined {
-  const head = size([one(`screen ${n}: ${s.after}`)]);
+  const head = size([screenHead(s, n)]);
   const marker = size([`  ${NOT_PRINTED_BUDGET}`]);
   if (head + marker > room && !must) return undefined;
   let used = head + marker;
@@ -748,6 +792,7 @@ function fitScreen(s: LookScreen, n: number, room: number, gone: string[], count
   if (!whole) gone.push(kept.length === 0 ? `the tree of screen ${n}` : `the rest of screen ${n}`);
   const screen: LookScreen = { after: s.after, text, problems };
   if (s.number !== undefined) screen.number = s.number;
+  if (s.section !== undefined) screen.section = s.section;
   return { screen, size: size(screenLines(screen, n)) };
 }
 
@@ -813,7 +858,7 @@ function fitScreens(list: LookScreen[], room: number, show: 'all' | 'last', gone
     return [...list.slice(first, L).map((s, k) => numbered(s, first + k)), last.screen];
   }
   const ending = list[L]!.problems.length > 0 ? lastOf(room, true) : undefined;
-  const reserve = ending === undefined ? 0 : size([one(`screen ${total}: ${list[L]!.after}`), `  ${NOT_PRINTED_BUDGET}`, ...ending.screen.problems.map((p) => `  problem: ${p}`)]) + gap(1, total - 1);
+  const reserve = ending === undefined ? 0 : size([screenHead(list[L]!, total), `  ${NOT_PRINTED_BUDGET}`, ...ending.screen.problems.map((p) => `  problem: ${p}`)]) + gap(1, total - 1);
   const out: LookScreen[] = [];
   let left = room;
   for (let k = 0; k <= L; k++) {

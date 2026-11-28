@@ -21,8 +21,9 @@ import type { ScreenMap, Target } from './look-scope.ts';
 import { MAX_APP_ID, MAX_APP_NAME, MAX_APP_VERSION, MAX_KEEPS, MAX_WARNINGS, MIN_MAX_CHARS, MAX_CLEANED, MAX_PROBLEM, OFFERS, boundedPerson, cutLine, fitLine, fitResult, fitText, fitted, personWords, said, token, unprinted } from './look-fit.ts';
 import { MAX_ASKED, MAX_SENT, declaredRoles, lookHost, unreachableInLook, wording } from './look-host.ts';
 import type { AskedRequest, LookClock, LookHost } from './look-host.ts';
-import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS } from './look.ts';
-import type { LookOptions, LookResult, LookScreen, LookSource } from './look.ts';
+import { DEFAULT_MAX_CHARS, DEFAULT_TIMEOUT_MS, MAX_ACTS, MAX_MAX_CHARS, MAX_TIMEOUT_MS, paintPlan, selectProblem } from './look.ts';
+import type { LookOptions, LookResult, LookScreen, LookSource, PaintPlan } from './look.ts';
+import { hitTest } from '@openappdefinition/web';
 
 /** For tests only: stand-ins a test uses to watch what a look does. */
 export interface LookHooks {
@@ -574,6 +575,28 @@ function sectionId(s: Section): string {
 }
 
 /**
+ * The sections offered, as the look lists them: each by its id and label,
+ * the heading of the group it is in, and how many things wait in it.
+ */
+function sectionsListed(surface: ResolvedSurface): LookResult['sections'] {
+  const all = surface.sections ?? [];
+  const groups = new Map<number, string>();
+  for (const item of surface.navigation?.items ?? []) if (item.kind === 'group') for (const entry of item.items) for (const i of entry.sections) groups.set(i, clean(item.heading, 200));
+  return all.map((x, i) => {
+    const group = groups.get(i);
+    const count = typeof x.count === 'number' && Number.isSafeInteger(x.count) && x.count > 0 ? x.count : undefined;
+    return { id: sectionId(x), label: clean(x.label, 200), ...(group === undefined ? {} : { group }), ...(count === undefined ? {} : { count }) };
+  });
+}
+
+/** The section chosen on a screen, by its id: null when the app has sections and none is chosen, undefined when it has none. */
+function chosenSection(surface: ResolvedSurface): string | null | undefined {
+  if (surface.sections === null) return undefined;
+  const s = surface.sections.find((x) => x.current);
+  return s === undefined ? null : sectionId(s);
+}
+
+/**
  * The sections a look with no acts visits, and how many it leaves out: of
  * the sections one repeated section offers for the items of its list, only
  * the first, so that a list of fifty items is not fifty screens.
@@ -689,7 +712,9 @@ function valueFor(n: ViewNode, value: unknown): { ok: true; value: unknown } | {
 const MAX_ACT_TEXT = 500;
 /** The largest `nth`. */
 const MAX_NTH = 10_000;
-const ACT_SHAPES = '{ section }, { press, in?, nth? }, { set, value, in?, nth? }, { back: true }, { answer: "yes" | "no" }, { as } or { wait }';
+const ACT_SHAPES = '{ section }, { press, in?, nth? }, { set, value, in?, nth? }, { select, row, nth? }, { paint, grid, cells, drag?, nth? }, { back: true }, { answer: "yes" | "no" }, { as } or { wait }';
+/** Cells a screen's line names of a paint act, at most; the rest are counted. */
+const MAX_CELLS_NAMED = 8;
 /** Requests named in the note about those never asked, at most. */
 const MAX_UNASKED_NAMED = 10;
 /** People whose screens one look opens, at most. */
@@ -1821,7 +1846,7 @@ async function open(source: LookSource, o: Read, hooks: LookHooks, held: Held, r
       sections: [...result.sections], asked: askedOf(held).list, notes: [...result.notes], screen });
   const screens = new Screens(first, people, result, notes, o.maxChars, o.show, deadline, share, report, boundsOf(hooks.bounds));
   await screens.settle('opened');
-  result.sections = (presenter.current().sections ?? []).map((x) => ({ id: sectionId(x), label: clean(x.label, 200) }));
+  result.sections = sectionsListed(presenter.current());
   if (before !== undefined) {
     const after = issuesOf(presenter.current());
     const only = before.issues.filter((p) => !after.includes(p));
@@ -2103,6 +2128,8 @@ class Screens {
     // Problem lines count against the same budget; the whole result is fitted to it at the end.
     if (this.show === 'all') this.used += Math.min(text.length, Math.max(0, kept)) + shown.reduce((n, p) => n + p.length + 12, 0);
     const screen: LookScreen = { after: fitLine(clean(after, MAX_CLEANED), 300), text, problems: shown };
+    const chosen = chosenSection(surface);
+    if (chosen !== undefined) screen.section = chosen;
     this.result.screens.push(screen);
     this.report(screen, short);
   }
@@ -2122,6 +2149,16 @@ class Screens {
       const where = whereOf(act);
       if (typeof where === 'string') return { after: `set ${said(act['set'], 120)} to ${valueWords(act['value'])}`, problems: [where], failed: true };
       return this.set(act['set'], act['value'], where);
+    }
+    if (has('select')) {
+      const why = selectProblem(act);
+      if (why !== undefined) return { after: `the act ${actWords(act)}`, problems: [`${why}; the act was skipped`], failed: true };
+      return this.select(act['select'] as string, act['row'] as number, typeof act['nth'] === 'number' ? act['nth'] : undefined);
+    }
+    if (has('paint')) {
+      const plan = paintPlan(act);
+      if (typeof plan === 'string') return { after: `the act ${actWords(act)}`, problems: [`${plan}; the act was skipped`], failed: true };
+      return this.paint(plan);
     }
     if (has('back') && act['back'] === true && keys.length === 1) return this.back();
     if (has('answer') && (act['answer'] === 'yes' || act['answer'] === 'no') && keys.length === 1) return this.answer(act['answer'] === 'yes');
@@ -2292,6 +2329,132 @@ class Screens {
     // What the app says the press did, as the person is told it.
     if (outcome !== undefined && outcome !== 'asked' && outcome.ok) this.said = doneLine(outcome);
     await this.settleAfter(outcome, after);
+    return { after, problems };
+  }
+
+  /**
+   * The one node of the kinds `kinds` that `name` names on this screen, by
+   * its accessible name as a person reads it; or the problem line that says
+   * why there is none: no such name, a control of another kind, or several.
+   */
+  private namedOfKind(name: string, nth: number | undefined, kinds: string[], what: { one: string; none: string; many: string; done: string }): ViewNode | string {
+    if (name.length > MAX_ACT_TEXT) return `a control is named in at most ${MAX_ACT_TEXT} characters; ${what.done}`;
+    // In the order the screen prints them, which nth counts by.
+    const printed: ViewNode[] = [];
+    const visit = (n: ViewNode): void => {
+      if (n.hidden) return;
+      printed.push(n);
+      for (const m of inside(n)) visit(m);
+    };
+    for (const v of this.presenter.current().views) if (v.root !== null) visit(v.root);
+    const labelled = printed.filter((n) => n.accessibility.label !== null && n.accessibility.label !== '');
+    const of = labelled.filter((n) => kinds.includes(shortControl(n.control))).map((n) => ({ name: n.accessibility.label!, node: n }));
+    const hits = byName(of, name);
+    if (nth !== undefined && hits.length > 0) return nth <= hits.length ? hits[nth - 1]!.node : `${said(name, 120)} names ${hits.length === 1 ? `1 of the ${what.many}` : `${hits.length} ${what.many}`} on this screen, so there is no number ${nth}; ${what.done}`;
+    if (hits.length === 1) return hits[0]!.node;
+    if (hits.length > 1) {
+      const which = hits.slice(0, 2).map((h, k) => `"nth": ${k + 1} for the ${k === 0 ? 'first' : 'second'}, ${nodeWords(h.node)}`);
+      return `${said(name, 120)} names ${hits.length} ${what.many} on this screen; ${what.done}. Say which with nth, counted in the order the look prints them: ${which.join(', ')}${hits.length > 2 ? `, and ${hits.length - 2} more` : ''}`;
+    }
+    const other = byName(labelled.filter((n) => !kinds.includes(shortControl(n.control))).map((n) => ({ name: n.accessibility.label!, node: n })), name)[0];
+    const listed = `the ${what.many} on this screen are: ${namesListed(of)}`;
+    if (other !== undefined) return `${said(name, 120)} names ${nodeWords(other.node)}, not ${what.one}; ${what.done}; ${listed}`;
+    return `no ${what.none} called ${said(name, 120)} is on this screen; ${what.done}; ${listed}`;
+  }
+
+  /**
+   * Selects row `row` (from 1) of the list or the table `name` names, as a
+   * person's press on the row does: the same event with the row's position,
+   * raised only where the page would raise it, on a list or a table that
+   * takes a selection.
+   */
+  private async select(name: string, row: number, nth?: number): Promise<Done> {
+    const after = `select row ${row} of ${said(name, 120)}${nth === undefined ? '' : ` number ${nth}`}`;
+    const blocked = this.blocked('nothing was selected');
+    if (blocked !== undefined) return { after, problems: [blocked], failed: true };
+    const found = this.namedOfKind(name, nth, ['list', 'table'], { one: 'a list or a table', none: 'list or table', many: 'lists and tables', done: 'nothing was selected' });
+    if (typeof found === 'string') return { after, problems: [found], failed: true };
+    const node = found;
+    if (node.disabled) return { after, problems: [`${said(name, 120)} is disabled; nothing was selected`], failed: true };
+    const table = shortControl(node.control) === 'table';
+    // As the page decides it: a list takes a selection when the app handles it; a table also when its selection is bound or multiple.
+    const takes = node.events.includes('select') && (node.handled.includes('select') || (table && (node.writable['selected'] === 'bound' || node.props['selection'] === 'multiple')));
+    if (!takes) return { after, problems: [`${said(name, 120)} does not take a selection: pressing one of its rows does nothing on the page; nothing was selected`], failed: true };
+    const display = isObject(node.display) ? node.display : {};
+    const positions = table ? (Array.isArray(display['rows']) ? (display['rows'] as unknown[]) : []).flatMap((r) => (isObject(r) && typeof r['index'] === 'number' && Number.isInteger(r['index']) ? [r['index']] : [])) : (node.slots['item'] ?? []).map((_, i) => i);
+    if (row > positions.length) return { after, problems: [`no such row: ${said(name, 120)} shows ${positions.length === 1 ? '1 row' : `${positions.length} rows`} on this screen, so there is no row ${row}; nothing was selected`], failed: true };
+    const behind = this.behind(name, node.key, 'nothing was selected');
+    if (behind !== undefined) return { after, problems: [behind], failed: true };
+    const problems: string[] = [];
+    const run = this.presenter.event(node.key, 'select', { index: positions[row - 1]! });
+    const outcome = await this.untilAnswerOrQuestion(run);
+    if (outcome === 'asked') this.pending = run;
+    else if (outcome !== undefined && !outcome.ok) {
+      if (!this.byApp(node.key, outcome)) return { after, problems: [`row ${row} of ${said(name, 120)} could not be selected: ${refusal(outcome)}; nothing was done`], failed: true };
+      problems.push(`selecting row ${row} of ${said(name, 120)} was refused: ${refusal(outcome)}`);
+    }
+    if (outcome !== undefined && outcome !== 'asked' && outcome.ok) this.said = doneLine(outcome);
+    await this.settleAfter(outcome, after);
+    return { after, problems };
+  }
+
+  /**
+   * Presses on the canvas a plan names, as a person's pointer does: at the
+   * middle of each cell, pressed and released, or pressed at the first and
+   * dragged through the others. Each event goes through the presenter as the
+   * page sends it, with the id of the shape under the pointer, one after the
+   * other once the one before has been answered.
+   */
+  private async paint(plan: PaintPlan): Promise<Done> {
+    const named = plan.cells.slice(0, MAX_CELLS_NAMED).map(([c, r]) => `[${c}, ${r}]`).join(', ');
+    const more = plan.cells.length - Math.min(plan.cells.length, MAX_CELLS_NAMED);
+    const after = `paint ${plan.cells.length === 1 ? '1 cell' : `${plan.cells.length} cells`} of a grid of ${plan.columns} by ${plan.rows} on ${said(plan.name, 120)}${plan.nth === undefined ? '' : ` number ${plan.nth}`}${plan.drag ? ' in one drag' : ''}: ${named}${more > 0 ? ` and ${more} more` : ''}`;
+    const blocked = this.blocked('nothing was painted');
+    if (blocked !== undefined) return { after, problems: [blocked], failed: true };
+    const found = this.namedOfKind(plan.name, plan.nth, ['canvas'], { one: 'a canvas', none: 'canvas', many: 'canvases', done: 'nothing was painted' });
+    if (typeof found === 'string') return { after, problems: [found], failed: true };
+    const key = found.key;
+    if (found.disabled) return { after, problems: [`${said(plan.name, 120)} is disabled; nothing was painted`], failed: true };
+    // As the page decides it: a canvas that the app takes no pointer on is a picture.
+    if (!found.events.includes('pointer') || !found.handled.includes('pointer')) return { after, problems: [`this canvas cannot be painted on: the app takes no pointer on ${said(plan.name, 120)}, so the page shows it as a picture; nothing was painted`], failed: true };
+    const behind = this.behind(plan.name, key, 'nothing was painted');
+    if (behind !== undefined) return { after, problems: [behind], failed: true };
+    const at = plan.cells.map(([c, r]) => ({ x: Number(((c + 0.5) / plan.columns).toFixed(4)), y: Number(((r + 0.5) / plan.rows).toFixed(4)) }));
+    const events: { phase: 'down' | 'move' | 'up'; x: number; y: number }[] = plan.drag
+      ? [{ phase: 'down', ...at[0]! }, ...at.slice(1).map((p) => ({ phase: 'move' as const, ...p })), { phase: 'up', ...at[at.length - 1]! }]
+      : at.flatMap((p) => [{ phase: 'down' as const, ...p }, { phase: 'up' as const, ...p }]);
+    const problems: string[] = [];
+    let last: SessionResult | 'asked' | undefined;
+    for (const [k, e] of events.entries()) {
+      // The canvas as it is now: its scene follows what the events before did.
+      const node = drawn(this.presenter.current()).find((n) => n.key === key);
+      const left = `${events.length - k} of the ${events.length} pointer events were not sent`;
+      if (node === undefined || node.disabled) {
+        problems.push(`${said(plan.name, 120)} is ${node === undefined ? 'no longer on the screen' : 'disabled now'}; ${left}`);
+        break;
+      }
+      const scene = Array.isArray(node.props['scene']) ? (node.props['scene'] as unknown[]) : [];
+      const a = typeof node.props['aspect'] === 'number' && node.props['aspect'] >= 0.1 && node.props['aspect'] <= 10 ? node.props['aspect'] : 1;
+      const run = this.presenter.event(key, 'pointer', { phase: e.phase, x: e.x, y: e.y, target: hitTest(scene, e.x, e.y, a) });
+      last = await this.untilAnswerOrQuestion(run);
+      if (last === 'asked') {
+        this.pending = run;
+        if (k < events.length - 1) problems.push(`a question is waiting for an answer; ${events.length - k - 1} of the ${events.length} pointer events were not sent`);
+        break;
+      }
+      if (last === undefined) {
+        if (k < events.length - 1) problems.push(`the app had not answered a pointer event within its share of time; ${events.length - k - 1} of the ${events.length} pointer events were not sent`);
+        break;
+      }
+      if (!last.ok) {
+        if (!this.byApp(key, last)) return { after, problems: [...problems, `${said(plan.name, 120)} could not be painted on: ${refusal(last)}; ${left}`], failed: true };
+        if (!problems.some((p) => p.startsWith('painting on '))) problems.push(`painting on ${said(plan.name, 120)} was refused: ${refusal(last)}`);
+      } else {
+        const line = doneLine(last);
+        if (line !== undefined) this.said = line;
+      }
+    }
+    await this.settleAfter(last, after);
     return { after, problems };
   }
 
