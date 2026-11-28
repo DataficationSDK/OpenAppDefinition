@@ -1,8 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
   // The tests compare what this package declares of the host with the host package's own types, which reach the page's.
+  // The launcher in bin is plain JavaScript, checked against the types its comments give.
   "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "bin"]
 }

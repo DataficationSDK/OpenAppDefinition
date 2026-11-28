@@ -121,7 +121,7 @@ test('oad author --print-config prints the entry for an MCP client and says wher
   const config = JSON.parse(r.stdout) as { mcpServers: { 'oad-author': { command: string; args: string[] } } };
   const entry = config.mcpServers['oad-author'];
   assert.equal(entry.command, process.execPath);
-  assert.equal(entry.args[0], resolve(repo, 'packages', 'cli', 'src', 'bin.ts'));
+  assert.equal(entry.args[0], resolve(repo, 'packages', 'cli', 'bin', 'oad.js'));
   assert.ok(existsSync(entry.args[0]!));
   assert.deepEqual(entry.args.slice(1), ['author', '--drafts', '/var/my-drafts']);
   assert.match(r.stderr, /^The Claude desktop app keeps this in .*claude_desktop_config\.json: add the "oad-author" entry to its "mcpServers", then restart the app\.\n$/);
@@ -137,7 +137,7 @@ test('oad author answers an initialize over real pipes in a process of its own, 
   const { dir, done } = tempDir();
   try {
     const drafts = join(dir, 'drafts');
-    const child = spawn(process.execPath, [join(repo, 'packages', 'cli', 'src', 'bin.ts'), 'author', '--drafts', drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
+    const child = spawn(process.execPath, [join(repo, 'packages', 'cli', 'bin', 'oad.js'), 'author', '--drafts', drafts], { stdio: ['pipe', 'pipe', 'pipe'], env: process.env });
     // Ended after a minute at most, whatever it is doing.
     const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
     let stdout = '';

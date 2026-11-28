@@ -57,9 +57,9 @@ export const LOOK_OPTIONS: OptionSpecs = {
   json: {},
 };
 
-/** The file the `oad` command starts from, which an MCP client runs with node. */
+/** The file the `oad` command starts from, which an MCP client runs with node: the launcher that checks the Node version first. */
 export function entryFile(): string {
-  return fileURLToPath(new URL('../bin.ts', import.meta.url));
+  return fileURLToPath(new URL('../../bin/oad.js', import.meta.url));
 }
 
 /** Where the Claude desktop app keeps its MCP configuration on this platform. */

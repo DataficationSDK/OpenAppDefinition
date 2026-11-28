@@ -34,11 +34,14 @@ directly. From the root of the checkout:
 
 ```sh
 npm ci
-node packages/cli/src/bin.ts --help
+node packages/cli/bin/oad.js --help
 ```
 
-After `npm ci`, `npx oad` runs the same command from anywhere inside the
-checkout. `packages/cli/src/bin.ts` is executable, so it can also be linked
+`packages/cli/bin/oad.js` is a small launcher in plain JavaScript: on an
+older Node it prints `oad needs Node 24.3 or later (this is <version>).` to
+standard error and exits with 1, and otherwise it starts the command in
+`src/bin.ts`. After `npm ci`, `npx oad` runs the same launcher from anywhere
+inside the checkout. The launcher is executable, so it can also be linked
 onto your `PATH` under the name `oad`. The examples below write `oad` and are
 run from the root of the checkout.
 
@@ -654,7 +657,7 @@ node and of the command:
   "mcpServers": {
     "oad-author": {
       "command": "/usr/local/bin/node",
-      "args": ["/path/to/OpenAppDefinition/packages/cli/src/bin.ts", "author"]
+      "args": ["/path/to/OpenAppDefinition/packages/cli/bin/oad.js", "author"]
     }
   }
 }

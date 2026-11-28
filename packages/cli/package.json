@@ -1,11 +1,22 @@
 {
   "name": "@openappdefinition/cli",
   "version": "0.2.0",
+  "private": true,
   "description": "The oad command: validate, explain, diff, patch, upgrade and run Open App Definition apps.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DataficationSDK/OpenAppDefinition.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://openappdefinition.org",
+  "bugs": "https://github.com/DataficationSDK/OpenAppDefinition/issues",
+  "engines": {
+    "node": ">=24.3"
+  },
   "bin": {
-    "oad": "./src/bin.ts"
+    "oad": "./bin/oad.js"
   },
   "exports": {
     ".": "./src/index.ts"
