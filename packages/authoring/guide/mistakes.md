@@ -52,6 +52,22 @@ These are not reported: the app checks clean and looks right when you try it alo
 { "control": "core:stack", "props": { "direction": "horizontal" }, "children": [ { "control": "core:heading", "props": { "value": "Next days", "level": 3 } }, { "control": "core:button", "props": { "label": "Refresh", "icon": "refresh" }, "on": { "press": { "refresh": "state.forecast" } } } ] }
 ```
 
+**One section written by hand for each item of the app's data.** The navigation keeps the notebooks there were when it was written: one made later never gets a section, and one taken away keeps a section that opens an empty page. Fix: one section with `each` over the list, as the notes app does (see `views`).
+
+```json quiet=notes#/surfaces/visual/navigation/1/sections
+[
+  { "view": "notebook", "with": { "id": "work" }, "label": "Work", "icon": "file" },
+  { "view": "notebook", "with": { "id": "home" }, "label": "Home", "icon": "file" },
+  { "view": "newNotebook", "label": "New notebook", "icon": "add" }
+]
+```
+
+**Records in the navigation.** Every note as a main section: the navigation grows with the data until a host shows only the first ones and how many more there are, and a person cannot search, sort or act on them there. Fix: keep records in a list inside a view, as the notebook's view lists its notes, and repeat sections only for places a person goes to and stays in.
+
+```json quiet=notes#/surfaces/visual/navigation/1/sections/0
+{ "each": { "in": "state.notes", "as": "n", "key": "n.id" }, "view": "notebook", "with": { "id": "=n.notebook" }, "label": "=n.text", "icon": "file" }
+```
+
 ## The document
 
 **`schema.invalid`**: a key the format does not have, a required key left out, or a value of the wrong shape. The commonest: an action without `description`.

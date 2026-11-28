@@ -45,11 +45,11 @@ Everything is read synchronously from the files in `guide/` beside the sources, 
 | `agents` | Tools, resources, events and instructions on the agent surface. |
 | `changing` | Patches, changes that need a person's yes, history, versions, and people's data across an update. |
 
-Every topic other than `start` is at most 16 KB, except `controls`, a generated reference, which is at most 24 KB. Each topic ends with a "Next" section that names the topics a reader may want after it.
+Every topic other than `start` is at most 16 KB, except `controls` and `capabilities`, which hold generated references and are at most 24 KB and 20 KB, and `mistakes`, a list that grows with what the catalog offers, which is at most 18 KB. Each topic ends with a "Next" section that names the topics a reader may want after it.
 
 ### Examples
 
-Six small apps (each at most 10 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning:
+Eight small apps (each at most 10 KB) in `guide/examples/`, each passing `oad validate` with no error and no warning:
 
 | Example | Shows |
 | --- | --- |
@@ -59,6 +59,8 @@ Six small apps (each at most 10 KB) in `guide/examples/`, each passing `oad vali
 | `weather` | A `core:http` source answered by `weather.sample.json`, loading and error states. |
 | `plants` | `core:scheduler` wakes, a rule on the `wake` event, `once`, and notification and schedule permissions asked at first use. |
 | `groceries` | A shared list with an agent surface, an internal helper, an emitted event and a `becomes` rule. |
+| `booking` | A form in steps kept in view state, and tabs whose panels are groups named by their titles. |
+| `notes` | Main sections made from the app's data: one section for each notebook, under a group's heading, with a count. |
 
 ## The marks
 

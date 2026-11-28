@@ -1,0 +1,143 @@
+{
+  "oad": "0.2",
+  "id": "com.example.notes",
+  "version": "1.0.0",
+  "meta": {
+    "name": "Notes",
+    "description": "Notes kept in notebooks: each notebook is a main section, with the number of its notes beside it.",
+    "icon": "edit"
+  },
+  "uses": { "catalogs": { "core": { "id": "org.openappdefinition.core", "version": "^0.2.0" } } },
+  "types": {
+    "Notebook": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+    },
+    "Note": {
+      "type": "object",
+      "required": ["id", "notebook", "text"],
+      "properties": { "id": { "type": "string" }, "notebook": { "type": "string" }, "text": { "type": "string" } }
+    }
+  },
+  "state": {
+    "notebooks": {
+      "type": "Notebook[]",
+      "description": "The notebooks, in the order they were made.",
+      "initial": [
+        { "id": "work", "name": "Work" },
+        { "id": "home", "name": "Home" }
+      ]
+    },
+    "notes": {
+      "type": "Note[]",
+      "description": "Every note, each in one notebook.",
+      "initial": [
+        { "id": "n1", "notebook": "work", "text": "Send the slides to Sam" },
+        { "id": "n2", "notebook": "home", "text": "Call the plumber" }
+      ]
+    }
+  },
+  "actions": {
+    "addNotebook": {
+      "description": "Make a new, empty notebook.",
+      "input": { "name": { "type": "string", "description": "The notebook's name." } },
+      "output": "string",
+      "require": [{ "that": "size(trim(input.name)) > 0", "message": "Give the notebook a name." }],
+      "steps": [
+        { "let": "id", "to": "=uuid()" },
+        { "append": "state.notebooks", "value": { "id": "=id", "name": "=trim(input.name)" } },
+        { "return": "=id" }
+      ]
+    },
+    "addNote": {
+      "description": "Write a note in a notebook.",
+      "input": {
+        "notebook": { "type": "string", "description": "Which notebook it goes in." },
+        "text": { "type": "string", "description": "What the note says." }
+      },
+      "require": [
+        { "that": "state.notebooks.exists(b, b.id == input.notebook)", "message": "That notebook is gone." },
+        { "that": "size(trim(input.text)) > 0", "message": "Write something first." }
+      ],
+      "steps": [{ "append": "state.notes", "value": { "id": "=uuid()", "notebook": "=input.notebook", "text": "=trim(input.text)" } }]
+    },
+    "removeNote": {
+      "description": "Throw a note away.",
+      "input": { "id": { "type": "string", "description": "Which note." } },
+      "steps": [{ "remove": "state.notes", "where": "item.id == input.id" }]
+    }
+  },
+  "surfaces": {
+    "visual": {
+      "start": "all",
+      "navigation": [
+        { "view": "all", "label": "All notes", "icon": "home" },
+        {
+          "group": "Notebooks",
+          "sections": [
+            {
+              "each": { "in": "state.notebooks", "as": "book", "key": "book.id" },
+              "view": "notebook",
+              "with": { "id": "=book.id" },
+              "label": "=book.name",
+              "icon": "file",
+              "count": "=size(state.notes.filter(n, n.notebook == book.id))"
+            },
+            { "view": "newNotebook", "label": "New notebook", "icon": "add" }
+          ]
+        }
+      ],
+      "views": {
+        "all": {
+          "title": "All notes",
+          "body": {
+            "control": "core:list",
+            "props": { "label": "Every note", "items": "=state.notes", "empty": "No notes yet. Open a notebook to write one." },
+            "slots": { "item": { "control": "core:text", "props": { "value": "=item.text" } } }
+          }
+        },
+        "notebook": {
+          "title": "=default(state.notebooks.find(b, b.id == view.id).name, 'Notebook')",
+          "input": { "id": { "type": "string", "description": "Which notebook to show." } },
+          "state": { "text": { "type": "string?", "description": "The note being written." } },
+          "body": {
+            "control": "core:stack",
+            "children": [
+              {
+                "control": "core:form",
+                "props": { "submitLabel": "Add note" },
+                "on": { "submit": [{ "run": "addNote", "with": { "notebook": "=view.id", "text": "=default(view.text, '')" } }, { "set": "view.text", "to": null }] },
+                "children": [{ "control": "core:textInput", "props": { "label": "New note", "required": true }, "bind": { "value": "view.text" } }]
+              },
+              {
+                "control": "core:list",
+                "props": { "label": "Notes", "items": "=state.notes.filter(n, n.notebook == view.id)", "empty": "This notebook is empty." },
+                "slots": {
+                  "item": {
+                    "control": "core:stack",
+                    "props": { "direction": "horizontal" },
+                    "children": [
+                      { "control": "core:text", "props": { "value": "=item.text" } },
+                      { "control": "core:button", "props": { "label": "Remove", "destructive": true, "emphasis": "low" }, "on": { "press": { "run": "removeNote", "with": { "id": "=item.id" } } } }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "newNotebook": {
+          "title": "New notebook",
+          "state": { "name": { "type": "string?", "description": "The name being typed." } },
+          "body": {
+            "control": "core:form",
+            "props": { "submitLabel": "Make it" },
+            "on": { "submit": [{ "run": "addNotebook", "with": { "name": "=default(view.name, '')" }, "as": "id" }, { "navigate": "notebook", "with": { "id": "=id" } }] },
+            "children": [{ "control": "core:textInput", "props": { "label": "Name", "required": true }, "bind": { "value": "view.name" } }]
+          }
+        }
+      }
+    }
+  }
+}

@@ -47,6 +47,20 @@ The visual surface is the app's screens. A view shows state through controls and
 
 A section's `when` decides whether it is offered, never what is allowed: guards on the actions decide that. `with` opens the section's view with input, as a `navigate` step's `with` does, and must give every required input. `count` shows a number beside the label and is hidden at 0. Without `navigation` the app has no main sections.
 
+Sections can come from the app's own data. A section with `each` is offered once for every element of its list, named by `as` and told apart by `key`; its `label`, `count` and `with` read the element. A `group` stands its `sections` under a heading. The notes app offers one section for each notebook, under the heading Notebooks:
+
+```json example=notes#/surfaces/visual/navigation/1
+{
+  "group": "Notebooks",
+  "sections": [
+    { "each": { "in": "state.notebooks", "as": "book", "key": "book.id" }, "view": "notebook", "with": { "id": "=book.id" }, "label": "=book.name", "icon": "file", "count": "=size(state.notes.filter(n, n.notebook == book.id))" },
+    { "view": "newNotebook", "label": "New notebook", "icon": "add" }
+  ]
+}
+```
+
+Repeat sections for places a person goes to and stays in, such as notebooks, channels or projects, when there are few enough to scan, and always give `each` a `key`, so that the chosen section stays chosen when the list changes. Records a person searches, sorts or acts on, such as notes, orders or tickets, belong in a list inside a view. Give every section an `icon`: a host may show the navigation as icons alone, and a section without one is then the first letter of its label.
+
 A view has `title` (text or `=` expression), `input` (a field map of what it is opened with, read as `view.id`), `state` and `body`. View state and input names must differ (`name.collision`). The host draws the `title` as the page's heading, so the `body` does not begin with a `core:heading` that says it again (`view.headingRepeatsTitle`).
 
 ## Nodes

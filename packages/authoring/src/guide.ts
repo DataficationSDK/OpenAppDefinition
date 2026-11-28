@@ -55,7 +55,7 @@ const TOPICS: readonly { id: string; title: string; summary: string }[] = [
 ];
 
 /** The example apps, in the order the guide introduces them. */
-const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking'];
+const EXAMPLES: readonly string[] = ['water', 'reading', 'timeoff', 'weather', 'plants', 'groceries', 'booking', 'notes'];
 
 const GENERATED = /^<!-- generated: ([a-z-]+) -->$/;
 const CHECK_COMMENT = /^<!-- (expr|names)\b[^>]*-->$/;
