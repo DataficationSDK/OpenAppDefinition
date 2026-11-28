@@ -136,7 +136,7 @@ Each value is stored (kept and changed by the app), calculated from other values
 
 * Chart is partial
     Described as: “Whether there are more open tickets than the chart counts.”
-    - Calculated: whether next of overview is present.
+    - Calculated: whether next of overview is set.
     - It holds yes or no.
     - Agents can read it.
 
@@ -196,7 +196,7 @@ Actions are the only way to change what the app holds or make it act. Whoever st
     - It needs:
         - Page: a whole number. Described as: “The page to show, counting from 1.”
     - Only the app’s own steps can run it. People and agents cannot start it directly, and it is never offered to agents, voice or apps that include this one.
-    - It runs only when the page given is at least 1 and (the page given is at most the number of entries in cursors or (the page given is the number of entries in cursors plus 1 and next of ticket page is present)). Otherwise it is refused.
+    - It runs only when the page given is at least 1 and (the page given is at most the number of entries in cursors or (the page given is the number of entries in cursors plus 1 and next of ticket page is set)). Otherwise it is refused.
     - What it does:
         - If the page given is more than the number of entries in cursors:
             - Add next of ticket page to cursors
