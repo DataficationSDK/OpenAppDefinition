@@ -99,7 +99,7 @@
     },
     "TicketPage": {
       "title": "Ticket page",
-      "description": "One page of tickets from the help desk, with the cursor for the next page and the total when the help desk knows it.",
+      "description": "One page of tickets from the help desk, with the cursor for the next page (null on the last page) and the total when the help desk knows it.",
       "type": "object",
       "properties": {
         "items": {
@@ -109,7 +109,10 @@
           }
         },
         "next": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "total": {
           "type": "integer",
@@ -320,7 +323,7 @@
     },
     "chartIsPartial": {
       "type": "boolean",
-      "derive": "has(state.overview.next)",
+      "derive": "default(state.overview.next, null) != null",
       "description": "Whether there are more open tickets than the chart counts."
     }
   },
@@ -401,7 +404,7 @@
       "input": {
         "field": {
           "type": "string",
-          "description": "The column to order by: subject, priority, status, requester, assignee, createdAt or updatedAt."
+          "description": "The column to order by: subject, requester, assignee, createdAt or updatedAt."
         },
         "direction": {
           "type": {
@@ -414,7 +417,7 @@
           "description": "asc for smallest or earliest first, desc for largest or latest first."
         }
       },
-      "allow": "input.field in ['subject', 'priority', 'status', 'requester', 'assignee', 'createdAt', 'updatedAt']",
+      "allow": "input.field in ['subject', 'requester', 'assignee', 'createdAt', 'updatedAt']",
       "steps": [
         {
           "set": "state.sortKey",
@@ -444,7 +447,7 @@
           "description": "The page to show, counting from 1."
         }
       },
-      "allow": "input.page >= 1 && (input.page <= size(state.cursors) || (input.page == size(state.cursors) + 1 && has(state.ticketPage.next)))",
+      "allow": "input.page >= 1 && (input.page <= size(state.cursors) || (input.page == size(state.cursors) + 1 && default(state.ticketPage.next, null) != null))",
       "steps": [
         {
           "if": "input.page > size(state.cursors)",
@@ -767,13 +770,11 @@
                         {
                           "field": "priority",
                           "label": "Priority",
-                          "format": "custom",
-                          "sortable": true
+                          "format": "custom"
                         },
                         {
                           "field": "status",
                           "label": "Status",
-                          "sortable": true,
                           "format": "custom"
                         },
                         {
