@@ -99,7 +99,7 @@ test('meta.icon and the icon of each main section, in a group too, are told when
     { group: 'More', sections: [{ view: 'other', label: 'Other', icon: 'bell' }, { view: 'other', label: 'Plain', with: {} }] },
   ];
   assert.deepEqual(notKnown(doc), [
-    ['/meta/icon', 'meta.icon: "graph" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are add, search, back'],
+    ['/meta/icon', 'the icon of the app: "graph" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are add, search, back'],
     ['/surfaces/visual/navigation/1/sections/0/icon', 'the icon of a main section: "bell" is not an icon name every host knows, and a host that does not know it shows no symbol; the nearest known names by spelling are help, menu, back'],
   ]);
   (doc['meta'] as Doc)['icon'] = 'chart';

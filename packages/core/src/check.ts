@@ -2755,7 +2755,7 @@ class DefinitionChecker {
   private iconChecks(navigation: unknown): void {
     const type = this.iconName();
     if (type === undefined) return;
-    this.notKnown(type, own(own(this.def, 'meta'), 'icon'), '/meta/icon', 'meta.icon');
+    this.notKnown(type, own(own(this.def, 'meta'), 'icon'), '/meta/icon', 'the icon of the app');
     for (const { section, pointer } of declaredSections(navigation)) {
       if (Object.hasOwn(section, 'icon')) this.notKnown(type, section['icon'], `${pointer}/icon`, 'the icon of a main section');
     }
